@@ -39,7 +39,7 @@ public final class Arrivals {
   private static final int KEPT = 1 << 10;
   private static final long LATELY_ENDS = TimeUnit.MINUTES.toNanos(10);
   /** Bytes that all of them may take together, beyond the first ones of each. */
-  private static final long BUDGET = Math.max(1L << 24, Runtime.getRuntime().maxMemory() >> 5);
+  static final long BUDGET = Math.max(1L << 24, Runtime.getRuntime().maxMemory() >> 5);
   static final int FREE = 1 << 12;
 
   private static final AtomicReferenceArray<Room> LATELY = new AtomicReferenceArray<>(KEPT);

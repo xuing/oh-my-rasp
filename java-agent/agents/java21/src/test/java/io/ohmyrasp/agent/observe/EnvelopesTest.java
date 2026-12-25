@@ -278,6 +278,23 @@ class EnvelopesTest {
   }
 
   @Test
+  void manySocketsTakeTurnsAndEachIsStillRead() {
+    byte[] message = masked(0xC1, 0x01020304, packed(ascii(HIDDEN), 9));
+    var sockets = new ArrayList<Object>();
+    for (int i = 0; i < 5000; i++) sockets.add(new Object());
+    for (Object each : sockets) {
+      Arrivals.accepted(each);
+      Arrivals.received(each, HANDSHAKE, 0, HANDSHAKE.length);
+    }
+    for (int round = 0; round < 2; round++) {
+      for (Object each : sockets) {
+        Arrivals.received(each, message, 0, message.length);
+        assertEquals(HIDDEN, Arrivals.here().context().body());
+      }
+    }
+  }
+
+  @Test
   void headersThatUnpackToTooMuchDoNoHarm() {
     // One long header, which is said again with a single byte.
     byte[] kept = joined(new byte[] {0x40, 1, 'a', 0x7F, (byte) 0xE1, 0x1D}, new byte[4000 - 32]);

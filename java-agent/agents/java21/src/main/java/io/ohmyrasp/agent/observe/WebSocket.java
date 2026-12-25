@@ -4,6 +4,8 @@ import io.ohmyrasp.agent.observe.Arrivals.Connection;
 import io.ohmyrasp.agent.observe.Arrivals.Envelope;
 import io.ohmyrasp.agent.observe.Arrivals.Growing;
 import java.nio.ByteBuffer;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.zip.DataFormatException;
 import java.util.zip.Inflater;
 
@@ -25,6 +27,12 @@ final class WebSocket implements Envelope {
   /** A message that was unpacked may be this large, and this many times larger than it came. After that it is there to do harm. */
   private static final int MOST = 1 << 20;
   private static final int MOST_TIMES = 1 << 6;
+  /**
+   * Those that unpack, the oldest of which makes room for the next. One takes forty kilobytes that are not Java's, and a
+   * server may have many thousand sockets open. All together take as much as the messages may.
+   */
+  private static final AtomicReferenceArray<Inflater> INFLATERS = new AtomicReferenceArray<>((int) Math.min(Arrivals.BUDGET / 40_000, 1 << 16));
+  private static final AtomicInteger NEXT = new AtomicInteger();
   /** A client leaves this out at the end of a packed message. */
   private static final byte[] END = {0, 0, -1, -1};
 
@@ -41,8 +49,9 @@ final class WebSocket implements Envelope {
   private Growing message;
   private Growing word;
   private boolean isPacked;
-  /** Knows what the last messages said, because the next one may refer to it. Its memory is not Java's. */
+  /** Knows what the last messages said, because the next one may refer to it. */
   private Inflater inflater;
+  private int place;
   private long allowed;
 
   /** @param request the head of the request that opened the socket */
@@ -138,7 +147,7 @@ final class WebSocket implements Envelope {
 
   private void unpack(byte[] packed) {
     if (allowed < 0) return;
-    if (inflater == null) inflater = new Inflater(true);
+    if (inflater == null || INFLATERS.get(place) != inflater) open();
     inflater.setInput(packed);
     byte[] text = new byte[Math.min(1 << 13, 64 + 8 * packed.length)];
     try {
@@ -153,11 +162,19 @@ final class WebSocket implements Envelope {
         if (rest == 0) return;
         inflater.setInput(packed, packed.length - rest, rest);
       }
-    } catch (DataFormatException broken) {
+    } catch (DataFormatException | NullPointerException broken) {
+      // Or it had to make room just now.
       allowed = -1;
     }
     // A client that packs each message by itself can still be read afterwards.
-    if (allowed < 0) inflater.reset();
+    if (allowed < 0) close();
+  }
+
+  private void open() {
+    inflater = new Inflater(true);
+    place = Math.floorMod(NEXT.getAndIncrement(), INFLATERS.length());
+    Inflater oldest = INFLATERS.getAndSet(place, inflater);
+    if (oldest != null) oldest.end();
   }
 
   private void close() {
