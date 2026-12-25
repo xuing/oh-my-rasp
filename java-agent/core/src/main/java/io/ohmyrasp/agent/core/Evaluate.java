@@ -57,11 +57,13 @@ public record Evaluate(String text, Language language) implements Operation {
   public Choice decidedBy(int index, Part part) {
     Tokens tokens = Tokens.of(text, language);
     if (language == Language.PAGE ? isBroken(tokens, tokens.at(part.from() - 1), part) : tokens.insideOne(part.from(), part.to())) return null;
-    boolean divides = false;
+    // In a page a slash divides or begins a pattern, and it takes a browser to tell. What looks like a text or a comment behind
+    // one may be code. So whoever writes a slash, or a comment, answers for every sign of code behind it.
+    int last = language != Language.PAGE ? -1 : Math.max(text.lastIndexOf('`', part.to() - 1), Math.max(text.lastIndexOf('(', part.to() - 1), text.lastIndexOf('=', part.to() - 1)));
     for (int i = tokens.at(part.from()); i < tokens.list().size() && tokens.list().get(i).from() < part.to(); i++) {
-      // Nobody divides by a text. The slash begins a pattern, and what looks like a text in there may hide code.
-      divides |= language == Language.PAGE && tokens.is(i, '/');
-      if (divides && tokens.list().get(i).kind() == Kind.LITERAL || makesCode(tokens, i, part)) return Choice.WRITE_CODE;
+      int from = tokens.list().get(i).from();
+      boolean hides = text.charAt(from) == '/' || text.startsWith("<!--", from) || text.startsWith("-->", from);
+      if (hides && from >= part.from() && from < last || makesCode(tokens, i, part)) return Choice.WRITE_CODE;
     }
     return null;
   }
@@ -95,10 +97,10 @@ public record Evaluate(String text, Language language) implements Operation {
     // A script calls more than words, as in (f)(1), [f][0](1) and f?.(1), and f`1` is a call, too. People look for window.print();
     // and the page may call that itself.
     boolean isCall = (sign == '(' || isPage && sign == '`') && part.covers(before.from(), token.from() + 1)
-        && (before.kind() == Kind.WORD || isPage && ")].".indexOf(text.charAt(before.from())) >= 0) && !(isSearch && sign == '(' && text.charAt(after.from()) == ')');
+        && (before.kind() == Kind.WORD || isPage && ")]}.".indexOf(text.charAt(before.from())) >= 0) && !(isSearch && sign == '(' && text.charAt(after.from()) == ')');
     // A path compares with one equals sign, and an at sign stands before an attribute.
     if (language == Language.XPATH) return isCall && !(tokens.isOneOf(i - 1, FUNCTIONS) && isPlain(tokens, i - 1));
-    if (token.kind() == Kind.WORD) return tokens.is(token, "new") && !isSearch && part.covers(token.from(), after.to());
+    if (token.kind() == Kind.WORD) return (tokens.is(token, "new") && !isSearch || isPage && tokens.isOneOf(i, List.of("import", "export"))) && part.covers(token.from(), after.to());
     // A browser finds code in a text in backquotes.
     if (token.kind() != Kind.SYMBOL) return isCall || isPage && sign == '`' && text.substring(Math.max(token.from(), part.from()), Math.min(token.to(), part.to())).contains("${");
     // They look for var self = this; too, and to set a number does nothing.

@@ -18,8 +18,8 @@ record Tokens(String text, Language language, List<Token> list) {
   /** @param closed whether a literal or comment ends inside the text */
   record Token(Kind kind, int from, int to, boolean closed) {}
 
-  /** What a browser compares a text with. It stands behind a sign that wants a value, and nothing in it is a text of its own. */
-  private static final Pattern PATTERN = Pattern.compile("(?<=[(,=:\\[!&|?{;*%~^<>]\\s{0,9})/(?:[^/\\\\\\[\n\r]|\\\\.|\\[(?:[^\\]\\\\\n\r]|\\\\.)*+\\])++/");
+  /** What a browser compares a text with. It stands where a script wants a value, and nothing in it is a text of its own. */
+  private static final Pattern PATTERN = Pattern.compile("(?<=(?:[(,=:\\[!&|?{;*%~^<>]|(?<!\\+)\\+|(?<!-)-|\\b(?:return|typeof|case|in|void))\\s{0,9})/(?:[^/\\\\\\[\n\r]|\\\\.|\\[(?:[^\\]\\\\\n\r]|\\\\.)*+\\])++/");
   /** What this thread cut last. Whoever looks at many parts of one text asks for it again and again. */
   private static final ThreadLocal<SoftReference<Tokens>> LAST = new ThreadLocal<>();
 
@@ -41,13 +41,12 @@ record Tokens(String text, Language language, List<Token> list) {
     int at = 0;
     while (at < text.length()) {
       char c = text.charAt(at);
-      if (Character.isWhitespace(c) && !(c == '\n' && language.isShell())) {
+      if ((Character.isWhitespace(c) || language == Language.PAGE && (Character.isSpaceChar(c) || c == '\ufeff')) && !(c == '\n' && language.isShell())) {
         at++;
         continue;
       }
       Token next = next(text, at, language);
-      // Between the words of a script a comment is no more than a blank.
-      if (next.kind != Kind.COMMENT || language != Language.PAGE) list.add(next);
+      list.add(next);
       at = next.to;
     }
     return new Tokens(text, language, list);
@@ -129,11 +128,10 @@ record Tokens(String text, Language language, List<Token> list) {
     char quote = text.charAt(from);
     // In a POSIX shell a backslash is an ordinary character between single quotes.
     boolean backslash = language.backslash && !(language == Language.SHELL && quote == '\'');
-    boolean endsWithLine = language == Language.PAGE && quote != '`';
-    for (int at = from + 1; at < text.length() && !(endsWithLine && "\n\r".indexOf(text.charAt(at)) >= 0); at++) {
+    for (int at = from + 1; at < text.length() && !(language == Language.PAGE && quote != '`' && "\n\r".indexOf(text.charAt(at)) >= 0); at++) {
       char c = text.charAt(at);
       if (c == '\\' && backslash) {
-        at++;
+        at += text.startsWith("\r\n", at + 1) ? 2 : 1;
       } else if (c == quote) {
         if (language.doubled && at + 1 < text.length() && text.charAt(at + 1) == quote) at++;
         else return new Token(Kind.LITERAL, from, at + 1, true);

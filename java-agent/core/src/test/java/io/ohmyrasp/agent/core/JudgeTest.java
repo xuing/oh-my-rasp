@@ -494,8 +494,15 @@ class JudgeTest {
       // This breaks the script, and a browser runs nothing of it.
       for (String sent : new String[] {"O'Neill (Bob); 5' 10\"", "the dogs' bed (large)", "5' 10\" (oak)"}) fill("<script>var q = '", sent, "';</script>").isAllowed();
       fill("<script>var q = '", "'in f(1)in'", "';</script>").isBlocked(Choice.PAGE_GRAMMAR);
-      // A quote in a pattern begins no text either, whoever writes the pattern.
-      fill("<script>var q = '", "'-/\"/-f(1)//\"", "';</script>").isBlocked(Choice.PAGE_GRAMMAR);
+      // To a browser a slash may begin a pattern, and then what looks like a text or a comment behind it is none.
+      for (String sent : new String[] {"'-/\"/-f(1)//\"", "'+/x//f(1)//", "'+typeof/**//x//f(1)//", "'\nf\n-->\n(1)//"}) {
+        fill("<script>var q = '", sent, "';</script>").isBlocked(Choice.PAGE_GRAMMAR);
+      }
+      fill("<script>var w = (a + b) / 2, q = '", "f(x); \"y\" / 2", "', c = d / 2;</script>").isAllowed();
+      // It knows more blanks and more ways to write a name than others do, and a text of it may go on in the next line.
+      for (String sent : new String[] {"'-f\u00a0(1)-'", "'-f\ufeff(1)-'", "'-\\u{66}(1)-'", "'+'\\\r\n'-f(1)-'", "'\nimport\"//evil.example/x.js\"//"}) {
+        fill("<script type=\"module\">var q = '", sent, "';</script>").isBlocked(Choice.PAGE_GRAMMAR);
+      }
       // A comment ends with its line, and a browser knows more ends than other readers do.
       for (String end : new String[] {"\n", "\r", "\u2028", "\u2029"}) fill("<script>// asked for ", "x" + end + "document.title=1", "\n</script>").isBlocked(Choice.PAGE_GRAMMAR);
       fill("<script>// asked for ", "x document.title=1", "\n</script>").isAllowed();
