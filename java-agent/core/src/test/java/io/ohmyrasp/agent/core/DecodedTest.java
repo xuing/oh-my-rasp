@@ -72,6 +72,8 @@ class DecodedTest {
   void aLetterThatJavaWritesByItsNumberIsFound() {
     assertTrue(sent("\\u0027 or 1=1").knows("' or 1=1"));
     assertTrue(sent("x\\uuu0027 or 1\\u003d1").knows("x' or 1=1"));
+    // These four digits are a number.
+    assertTrue(sent("\\u0027 or 2026=2026").knows("' or 2026=2026"));
     // An engine that undoes this is handed most of its texts without any.
     evaluate(Evaluate.unescaped("user.name == 'Kim'")).sends("form name", "Kim").isAllowed();
   }
@@ -98,6 +100,16 @@ class DecodedTest {
   @Test
   void aTextOfShortLinesInBase64IsFound() {
     for (String text : List.of("id\nls\n", "a\tb\tc", "a\r\nb\r\n")) assertTrue(sent(base64(text)).knows(text), text);
+  }
+
+  /** Mail puts Base64 in lines, a header folds them, and an address has other letters for two of its signs. */
+  @Test
+  void aTextInBase64IsFoundHoweverItsLettersAreWritten() {
+    String text = "id ??? >>> a.txt; id ??? >>> b.txt; id ??? >>> c.txt; id ??? >>> d.txt";
+    String lines = Base64.getMimeEncoder().encodeToString(text.getBytes(UTF_8));
+    for (String line : List.of("\r\n", "\n", " ", "\t")) assertTrue(sent(lines.replace("\r\n", line)).knows(text), lines.replace("\r\n", line));
+    assertTrue(sent(base64(text).replace('+', '-')).knows(text));
+    assertTrue(sent(base64(text).replace('/', '_')).knows(text));
   }
 
   @Test

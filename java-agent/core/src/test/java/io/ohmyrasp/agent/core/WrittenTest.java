@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.core;
 
 import static io.ohmyrasp.agent.core.Seen.query;
 import static io.ohmyrasp.agent.core.Seen.read;
+import static io.ohmyrasp.agent.core.Seen.script;
 import static io.ohmyrasp.agent.core.Seen.sql;
 import static io.ohmyrasp.agent.core.Seen.start;
 import static io.ohmyrasp.agent.core.Seen.template;
@@ -78,6 +79,22 @@ class WrittenTest {
     // Some libraries write 0x7f.1 as 127.0.0.1 before the program sees it.
     String hooks = "SELECT a, b FROM hooks WHERE url = 'http://127.0.0.1/' OR 1=1 --' ORDER BY a";
     sql(hooks).sends("query sql", hooks).sends("query url", "http://0x7f.1/' OR 1=1 --").isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
+  /** A server decodes a value once, and many programs do it again. A short call says little, so it counts only when somebody sent it as such. */
+  @Test
+  void aShortValueIsStillTheClientsWhenItWasEncodedTwice() {
+    for (String form : List.of("run(1)", "%72un(1)", "%2572un(1)", "{\"step\": \"%72un(1)\"}")) {
+      script("total = 1; run(1)").sends("body", form).isBlocked(Choice.WRITE_CODE);
+      script("total = 1; run(1)").sends("body", "Please " + form + " for me").isAllowed();
+    }
+  }
+
+  /** In a document somebody put each value where it is. In a sentence nobody can tell what the quotes are for. */
+  @Test
+  void aShortValueInQuotesIsTheClientsInADocumentOnly() {
+    for (String body : List.of("{\"step\": \"run(1)\"}", "[\"run(1)\"]", "\"Kim\",\"run(1)\"", "<step do=\"run(1)\"/>")) script("total = 1; run(1)").sends("body", body).isBlocked(Choice.WRITE_CODE);
+    script("total = 1; run(1)").sends("body", "Please \"run(1)\" for me").isAllowed();
   }
 
   /** Two dots mean something in a path only. Whoever looks for something beside another element of a document asks one question. */
@@ -176,6 +193,12 @@ class WrittenTest {
     template(page).sends("body", "{\"page\":\"" + page.replace("\n", "\\n") + "\",\"short\":\"${shop.close(now())}\"}").byUser().isRecorded(Choice.WRITE_CODE);
   }
 
+  /** Names of settings have all kinds of signs in them. */
+  @Test
+  void whatIsSetToAValueIsThereWithoutItsName() {
+    for (String name : List.of("home", "data_dir", "data.dir", "data-dir", "shop:dir", "kim@shop", "c++")) assertTrue(body("# mine\n" + name + " = /srv/my shop\n").contains("/srv/my shop"), name);
+  }
+
   @Test
   void ordinaryTextIsNotTakenApart() {
     assertEquals(Set.of("p2", "alice"), withName("alice"));
@@ -271,6 +294,17 @@ class WrittenTest {
       for (int i = 0; body.length() < 900_000; i++) body.append(String.format(filler, i));
       assertTrue(body(body + "\"1\\u0027 or 1=1\"]").contains("1' or 1=1"), filler);
     }
+  }
+
+  /** Four ways to write a letter can stand in each other in any order, and every order gives another text. Nobody can fill the memory with those. */
+  @Test
+  void aTextInManyFormsTakesLittleRoom() {
+    var written = new Written();
+    written.addParameter("id", List.of("7a"));
+    String sent = "it's %2541 \\u0026amp; &#37;42 %5cu0043\r\n".repeat(2000);
+    written.add("body", sent);
+    int kept = written.all().inputs().stream().mapToInt(each -> each.text().length()).filter(length -> length > sent.length() / 3).sum();
+    assertTrue(kept < 12 * sent.length(), () -> kept + " characters of " + sent.length());
   }
 
   @Test

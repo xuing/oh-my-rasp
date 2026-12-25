@@ -31,6 +31,8 @@ class IndexTest {
     assertEquals(List.of("q: 1 UNION SELECT X"), found("where id = 1 UNION SELECT X", Look.PIECES));
     assertEquals(List.of("f: c:/data/plan.txt"), found("c:/data/plan.txt", Look.PIECES));
     assertEquals(List.of("s: A SELECT B"), found("(A SELECT B)", Look.PIECES));
+    index.add("p", "Quick brown FOX jumps over THE LAZY dog");
+    assertEquals(List.of("p: QUICK BROWN fox JUMPS OVER the lazy DOG"), found("QUICK BROWN fox JUMPS OVER the lazy DOG", Look.PIECES));
   }
 
   @Test
@@ -134,7 +136,8 @@ class IndexTest {
       assertTrue(new Written(text).all().namesFiles(), text);
     }
     for (String text : new String[] {
-        "/report.txt", "// see below", "yes/no/maybe", "yes / no / maybe", "24/12/2024", "http://example.com/a/b", "./srv/report.txt", "../srv/report.txt", "~/srv/report.txt", "12:/30/x"}) {
+        "/report.txt", "// see below", "yes/no/maybe", "yes / no / maybe", "24/12/2024", "http://example.com/a/b", "./srv/report.txt", "../srv/report.txt", "~/srv/report.txt", "12:/30/x",
+        "${shop}/srv/report.txt", "$(shop)/srv/report.txt", "my-/srv/report.txt", "{\"page\":\"/help\",\"or\":\"tea/milk\"}", "{'page':'/help','or':'tea/milk'}", "/help<br/>", "</b>tea/milk", "/help|tea/milk"}) {
       assertFalse(new Written(text).all().namesFiles(), text);
     }
     for (String text : new String[] {"..", "../a", "a/..", "a\\..\\b", "v1..v2 ../a"}) assertTrue(new Written(text).all().climbs(), text);
@@ -148,6 +151,14 @@ class IndexTest {
     assertEquals(-1, index.add("n", "one more"));
     assertTrue(index.knows("\u4000\u4000"));
     assertFalse(index.knows("one more"));
+  }
+
+  /** One letter tells nothing. However often somebody sends one, what comes behind it is found. */
+  @Test
+  void aSingleLetterTakesNoRoom() {
+    for (int i = 0; i < 1 << 20; i++) index.add("n", "7");
+    index.add("q", "1 or 1=1");
+    assertTrue(index.knows("1 or 1=1"));
   }
 
   @Test
