@@ -36,7 +36,7 @@ public final class Index {
   private static final int MOST = 1 << 20;
   private static final int LONGEST = (1 << 22) - 1;
   /** Without one of these a text only says something, wherever in a page it ends up. */
-  private static final Pattern RUNS = Pattern.compile("[<\"'`(;]|t\\s*:|(?:\\bon|[.\\]])\\w*\\s*=");
+  private static final Pattern RUNS = Pattern.compile("[<\"'`(;]|[apst]\\s*:|/\\s*/|(?:\\bon|[.\\]])\\w*\\s*=");
   /** Each character in the one case in which everything is compared. */
   private static final char[] FOLDED = new char[128];
 

@@ -28,7 +28,7 @@ final class RequestScope {
   final Object request;
   final Object response;
   final RequestContext context;
-  /** The answer as far as it is written, or null when nobody asked to look at answers. */
+  /** The answer as far as it is written, or null while the program has written nothing. */
   ResponseHooks.Answer answer;
   /** What a model was told about this request, or null. */
   SemanticRequestTrace trace;

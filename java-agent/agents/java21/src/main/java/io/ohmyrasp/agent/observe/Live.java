@@ -8,6 +8,7 @@ import io.ohmyrasp.agent.core.Frame;
 import io.ohmyrasp.agent.core.Judge;
 import io.ohmyrasp.agent.core.Observation;
 import io.ohmyrasp.agent.core.Operation;
+import io.ohmyrasp.agent.core.Show;
 import io.ohmyrasp.agent.core.UseFile;
 import io.ohmyrasp.agent.core.Verdict;
 import io.ohmyrasp.agent.hook.ServedRequest;
@@ -28,6 +29,8 @@ final class Live implements Observation {
   private boolean isNew;
   private boolean isLate;
   private List<String> literals;
+  /** What became of it, or null while it is not judged. */
+  Verdict verdict;
 
   /**
    * @param context the request that a servlet container serves in this thread, or an empty one
@@ -106,9 +109,10 @@ final class Live implements Observation {
     if (request != null && operation instanceof UseFile file && file.use() == UseFile.Use.WRITE) Keeping.put(file.path());
   }
 
+  /** Most pages are written by a template, and nobody asks who wrote that. */
   @Override
   public Content content() {
-    return given != null ? given : Contents.on(callStack(), request());
+    return given != null || operation instanceof Show ? given : Contents.on(callStack(), request());
   }
 
   @Override

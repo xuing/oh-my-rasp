@@ -271,9 +271,9 @@ before the hooked code existed). `never`: not reported.
 | `org.elasticsearch:elasticsearch` | 7.17.29 | 1 |
 | `org.elasticsearch:elasticsearch` | 8.19.23 | 2 |
 | `org.elasticsearch:elasticsearch` | 9.6.0 | 1 |
-| `org.apache.spark:spark-core_2.12` | 2.4.8 | 40 |
-| `org.apache.spark:spark-core_2.12` | 3.5.10 | 44 |
-| `org.apache.spark:spark-core_2.13` | 4.3.0 | 42 |
+| `org.apache.spark:spark-core_2.12` | 2.4.8 | 42 |
+| `org.apache.spark:spark-core_2.12` | 3.5.10 | 46 |
+| `org.apache.spark:spark-core_2.13` | 4.3.0 | 44 |
 | `org.apache.hadoop:hadoop-yarn-server-resourcemanager` | 2.7.7 | 1 |
 | `org.apache.hadoop:hadoop-yarn-server-resourcemanager` | 2.8.1 | 1 |
 | `org.apache.hadoop:hadoop-yarn-server-resourcemanager` | 3.3.6 | 1 |
@@ -316,28 +316,28 @@ before the hooked code existed). `never`: not reported.
 | `jakarta.servlet:jakarta.servlet-api` | 5.0.0 | 3 |
 | `jakarta.servlet:jakarta.servlet-api` | 6.0.0 | 3 |
 | `jakarta.servlet:jakarta.servlet-api` | 6.1.0 | 3 |
-| `org.apache.tomcat:tomcat-catalina` | 7.0.109 | 51 |
-| `org.apache.tomcat:tomcat-catalina` | 8.5.100 | 49 |
-| `org.apache.tomcat:tomcat-catalina` | 9.0.124 | 48 |
-| `org.apache.tomcat:tomcat-catalina` | 10.0.27 | 47 |
-| `org.apache.tomcat:tomcat-catalina` | 10.1.62 | 48 |
-| `org.apache.tomcat:tomcat-catalina` | 11.0.29 | 46 |
-| `org.apache.tomcat.embed:tomcat-embed-core` | 9.0.124 | 55 |
-| `org.apache.tomcat.embed:tomcat-embed-core` | 10.1.62 | 55 |
-| `org.apache.tomcat.embed:tomcat-embed-core` | 11.0.29 | 53 |
-| `io.undertow:undertow-servlet` | 1.4.28.Final | 17 |
-| `io.undertow:undertow-servlet` | 2.0.42.Final | 17 |
-| `io.undertow:undertow-servlet` | 2.2.39.Final | 17 |
-| `io.undertow:undertow-servlet` | 2.3.27.Final | 17 |
-| `io.undertow:undertow-servlet-jakarta` | 2.2.20.Final | 17 |
-| `org.eclipse.jetty:jetty-server` | 9.4.57.v20241219 | 11 |
-| `org.eclipse.jetty:jetty-server` | 10.0.26 | 14 |
-| `org.eclipse.jetty:jetty-server` | 11.0.26 | 14 |
-| `org.eclipse.jetty.ee10:jetty-ee10-servlet` | 12.0.41 | 25 |
-| `org.eclipse.jetty.ee10:jetty-ee10-servlet` | 12.1.15 | 29 |
-| `org.eclipse.jetty.ee11:jetty-ee11-servlet` | 12.1.15 | 29 |
-| `org.eclipse.jetty.ee9:jetty-ee9-nested` | 12.0.41 | 14 |
-| `org.eclipse.jetty.ee8:jetty-ee8-nested` | 12.0.41 | 14 |
+| `org.apache.tomcat:tomcat-catalina` | 7.0.109 | 54 |
+| `org.apache.tomcat:tomcat-catalina` | 8.5.100 | 52 |
+| `org.apache.tomcat:tomcat-catalina` | 9.0.124 | 51 |
+| `org.apache.tomcat:tomcat-catalina` | 10.0.27 | 50 |
+| `org.apache.tomcat:tomcat-catalina` | 10.1.62 | 51 |
+| `org.apache.tomcat:tomcat-catalina` | 11.0.29 | 49 |
+| `org.apache.tomcat.embed:tomcat-embed-core` | 9.0.124 | 58 |
+| `org.apache.tomcat.embed:tomcat-embed-core` | 10.1.62 | 58 |
+| `org.apache.tomcat.embed:tomcat-embed-core` | 11.0.29 | 56 |
+| `io.undertow:undertow-servlet` | 1.4.28.Final | 18 |
+| `io.undertow:undertow-servlet` | 2.0.42.Final | 18 |
+| `io.undertow:undertow-servlet` | 2.2.39.Final | 18 |
+| `io.undertow:undertow-servlet` | 2.3.27.Final | 18 |
+| `io.undertow:undertow-servlet-jakarta` | 2.2.20.Final | 18 |
+| `org.eclipse.jetty:jetty-server` | 9.4.57.v20241219 | 13 |
+| `org.eclipse.jetty:jetty-server` | 10.0.26 | 16 |
+| `org.eclipse.jetty:jetty-server` | 11.0.26 | 16 |
+| `org.eclipse.jetty.ee10:jetty-ee10-servlet` | 12.0.41 | 27 |
+| `org.eclipse.jetty.ee10:jetty-ee10-servlet` | 12.1.15 | 31 |
+| `org.eclipse.jetty.ee11:jetty-ee11-servlet` | 12.1.15 | 31 |
+| `org.eclipse.jetty.ee9:jetty-ee9-nested` | 12.0.41 | 16 |
+| `org.eclipse.jetty.ee8:jetty-ee8-nested` | 12.0.41 | 16 |
 | `xerces:xercesImpl` | 2.9.1 | 2 |
 | `xerces:xercesImpl` | 2.11.0 | 2 |
 | `xerces:xercesImpl` | 2.12.2 | 2 |
@@ -487,8 +487,8 @@ signature); each is a place to check that the hook still covers what it did.
 | `org.apache.fury:fury-core` | 0.10.3 | 0.5.1 | `org/apache/fury/util/ClassLoaderUtils$FuryJarClassLoader.loadClass` |
 | `org.apache.groovy:groovy` | 4.0.31 | 5.0.8 | `org/codehaus/groovy/reflection/SunClassLoader.loadClass` |
 | `org.apache.logging.log4j:log4j-core` | 2.0 | 2.14.1 2.26.1 | `org/apache/logging/log4j/core/util/BundleResourceLoader.loadClass`<br>`org/apache/logging/log4j/core/util/ClassLoaderResourceLoader.loadClass` |
-| `org.apache.spark:spark-core_2.12` | 2.4.8 | 3.5.10 | `org/spark_project/jetty/continuation/ContinuationFilter.doFilter`<br>`org/spark_project/jetty/http/MultiPartFormInputStream$MultiPart.getSubmittedFileName`<br>`org/spark_project/jetty/server/HttpInput.read`<br>`org/spark_project/jetty/server/HttpOutput.write`<br>and 30 more |
-| `org.apache.spark:spark-core_2.12` | 3.5.10 | 2.4.8 | `org/apache/spark/ui/HttpSecurityFilter.doFilter`<br>`org/apache/spark/ui/XssSafeRequest.getParameter`<br>`org/apache/spark/ui/XssSafeRequest.getParameterMap`<br>`org/apache/spark/ui/XssSafeRequest.getParameterValues`<br>and 34 more |
+| `org.apache.spark:spark-core_2.12` | 2.4.8 | 3.5.10 | `org/spark_project/jetty/continuation/ContinuationFilter.doFilter`<br>`org/spark_project/jetty/http/MultiPartFormInputStream$MultiPart.getSubmittedFileName`<br>`org/spark_project/jetty/server/HttpInput.read`<br>`org/spark_project/jetty/server/HttpOutput.resetBuffer`<br>and 31 more |
+| `org.apache.spark:spark-core_2.12` | 3.5.10 | 2.4.8 | `org/apache/spark/ui/HttpSecurityFilter.doFilter`<br>`org/apache/spark/ui/XssSafeRequest.getParameter`<br>`org/apache/spark/ui/XssSafeRequest.getParameterMap`<br>`org/apache/spark/ui/XssSafeRequest.getParameterValues`<br>and 35 more |
 | `org.apache.struts:struts2-core` | 2.5.30 6.3.0.2 6.13.0 | 7.0.3 7.5.1 | `com/opensymphony/xwork2/ognl/OgnlUtil.getValue`<br>`com/opensymphony/xwork2/ognl/OgnlUtil.setValue`<br>`com/opensymphony/xwork2/util/classloader/ReloadingClassLoader.loadClass`<br>`com/opensymphony/xwork2/util/classloader/ResourceStoreClassLoader.loadClass`<br>and 1 more |
 | `org.apache.struts:struts2-core` | 6.3.0.2 6.13.0 | 2.5.30 7.0.3 7.5.1 | `com/opensymphony/xwork2/config/providers/XmlDocConfigurationProvider.loadClass` |
 | `org.apache.struts:struts2-core` | 7.0.3 7.5.1 | 2.5.30 6.3.0.2 6.13.0 | `org/apache/struts2/config/providers/XmlDocConfigurationProvider.loadClass`<br>`org/apache/struts2/ognl/OgnlUtil.getValue`<br>`org/apache/struts2/ognl/OgnlUtil.setValue`<br>`org/apache/struts2/util/classloader/ReloadingClassLoader.loadClass`<br>and 2 more |

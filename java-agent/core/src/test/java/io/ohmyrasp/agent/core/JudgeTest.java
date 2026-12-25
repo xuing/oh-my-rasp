@@ -448,13 +448,17 @@ class JudgeTest {
     void theClientMayNotChooseAnAddressThatRuns() {
       fill("<a href=\"", "javascript:document.title=1", "\">back</a>").isBlocked(Choice.PAGE_GRAMMAR);
       fill("<a href=\"", "java&#115;cript&#58document.title=1", "\">back</a>").isBlocked(Choice.PAGE_GRAMMAR);
-      fill("<script src=\"", "//evil.example/x.js", "\"></script>").isBlocked(Choice.PAGE_GRAMMAR);
+      for (String sent : new String[] {"//evil.example/x.js", "\\/evil.example/x.js", "/\t/evil.example/x.js", "https:evil.example/x.js", "data:,document.title=1"}) {
+        fill("<script src=\"", sent, "\"></script>").isBlocked(Choice.PAGE_GRAMMAR);
+      }
       for (String sent : new String[] {"javascript:void(0)", "javascript:void(0);", "javascript:;", "javascript:", "https://other.example/javascript:x", "/orders?sort=(date)"}) {
         fill("<a href=\"", sent, "\">back</a>").isAllowed();
       }
       fill("<iframe src=\"", "https://video.example/7", "\"></iframe>").isAllowed();
       fill("<script src=\"/js/messages_", "de", ".js\"></script>").isAllowed();
-      show("<script src=\"https://shop.example/js/shop.js\"></script>").sends("parameter back", "https://shop.example/").isAllowed();
+      for (String sent : new String[] {"https://shop.example/", "why does https://shop.example/js/shop.js not work?"}) {
+        show("<script src=\"https://shop.example/js/shop.js\"></script>").sends("parameter q", sent).isAllowed();
+      }
     }
 
     @Test

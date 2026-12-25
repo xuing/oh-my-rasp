@@ -26,7 +26,8 @@ public final class Markup {
   private static final Pattern ATTRIBUTE = Pattern.compile("[ \t\n\f\r/]*+([^ \t\n\f\r/>][^ \t\n\f\r/>=]*+)"
       + "(?:[ \t\n\f\r]*+=[ \t\n\f\r]*+(?:\"([^\"]*+)\"|'([^']*+)'|([^ \t\n\f\r>\"'][^ \t\n\f\r>]*+)|([\"'])))?+");
   private static final Pattern CODE = Pattern.compile("(?i)[\\x00- ]*(?:j\\s*a\\s*v\\s*a\\s*s\\s*c\\s*r\\s*i\\s*p\\s*t\\s*:|data:text/html)");
-  private static final Pattern ELSEWHERE = Pattern.compile("(?i)(?:https?:)?[/\\\\]{2}|data:");
+  /** An address with a host of its own, or with none. Without slashes it may have one, too. */
+  private static final Pattern ELSEWHERE = Pattern.compile("(?i)(?:https?|data):|[/\\\\]{2}");
   /** Code that does nothing or only leaves the page. Programs hand such addresses around, as {@code javascript:void(0)}. */
   private static final Pattern IDLE = Pattern.compile("(?:void|return|undefined|null|true|false|(?:window\\.|self\\.)?(?:history\\.(?:back|go)|close|print)|[-\\s\\d;()/#])*+");
   /** We know no more of what was sent either. */
@@ -128,7 +129,7 @@ public final class Markup {
       places.accept(new Show(script + held.charAt(to), 0, 0));
     }
     if (LOADED.contains(tag + ' ' + name)) places.accept(new Show(held.toString(), 1, from + 1));
-    if (tag.equals("script") && ELSEWHERE.matcher(says).lookingAt()) places.accept(new Show(says, 0, says.length()));
+    if (tag.equals("script") && ELSEWHERE.matcher(says.replaceAll("[\t\n\r]", "")).lookingAt()) places.accept(new Show(says, 0, says.length()));
     if (name.equals("srcdoc")) new Markup(places).read(says);
   }
 
@@ -136,7 +137,7 @@ public final class Markup {
     draws |= tag.equals("svg") || tag.equals("math");
     boolean isClosed = draws && held.charAt(held.length() - 2) == '/';
     boolean isVerbatim = VERBATIM.contains(tag);
-    if (isClosed && isVerbatim) places.accept(new Show(held.toString(), 0, held.length()));
+    if (isClosed && isVerbatim) places.accept(new Show(held.toString(), 0, held.length() - 1));
     isRun = tag.equals("script") && (type.isEmpty() || type.contains("script") || type.equals("module") || type.equals("importmap"));
     opening = held.toString();
     hidesTag = false;

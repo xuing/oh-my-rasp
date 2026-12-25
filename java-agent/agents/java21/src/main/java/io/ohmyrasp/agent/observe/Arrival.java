@@ -246,7 +246,7 @@ final class Arrival extends Sent {
     if (http() instanceof Http request) {
       addParameters(written, context().parameters());
       addHead(written, context(), request.path, request.query);
-      for (RequestBodySnapshot body : context().bodyPieces()) addBody(written, body);
+      for (RequestBodySnapshot body : context().bodyPieces()) addBody(written, body, request.headers.get("content-type"));
     } else {
       for (String text : Strings.in(bytes, size)) written.addMessage(text);
     }
@@ -307,6 +307,11 @@ final class Arrival extends Sent {
     // A server in front of this one, on the same machine, speaks HTTP and does not always say for whom.
     if (connection.isHere && !connection.speaksHttp) return From.HERE;
     return from(address(), http() instanceof Http request ? request.headers : Map.of());
+  }
+
+  @Override
+  public synchronized Cause cause() {
+    return http() instanceof Http request ? cause(request.headers) : Cause.NOT_KNOWN;
   }
 
   /** Of a file or of what no language is written in nobody expects to see all. */

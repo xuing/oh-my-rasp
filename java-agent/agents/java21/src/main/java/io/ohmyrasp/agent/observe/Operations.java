@@ -16,6 +16,7 @@ import io.ohmyrasp.agent.core.Operation;
 import io.ohmyrasp.agent.core.Query;
 import io.ohmyrasp.agent.core.Resolve;
 import io.ohmyrasp.agent.core.Serve;
+import io.ohmyrasp.agent.core.Show;
 import io.ohmyrasp.agent.core.Start;
 import io.ohmyrasp.agent.core.UseFile;
 import io.ohmyrasp.agent.core.Verdict;
@@ -101,7 +102,7 @@ public final class Operations {
         long started = System.nanoTime();
         try {
           if (seen.isLoaders()) return null;
-          Verdict verdict = Checkpoint.judge(seen);
+          Verdict verdict = seen.verdict = Checkpoint.judge(seen);
           RequestContext asking = seen.request() instanceof Arrival arrival ? arrival.context() : request;
           boolean isUnexplained = verdict.author() == Author.UNKNOWN && verdict.action() == Action.RECORD;
           if (isUnexplained || verdict.choice() == null) seen.isTheProgramsOwn();
@@ -643,6 +644,14 @@ public final class Operations {
   /** The program hands the request on to another page of its own. */
   public static void forward(String page) {
     if (!off() && page != null && OhMyRaspHooks.currentRequest().active()) judge(new Serve(page, Serve.By.PROGRAM));
+  }
+
+  /** A page that goes to a browser makes it run something here. @return whether the client wrote that */
+  static boolean show(Show place) {
+    RequestContext request = OhMyRaspHooks.currentRequest();
+    var seen = new Live(place, request, null);
+    judge(seen, request);
+    return seen.verdict != null && seen.verdict.choice() != null;
   }
 
   /** The program read parameters. Their {@code names} may be paths into its objects. */
