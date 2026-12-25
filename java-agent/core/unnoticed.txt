@@ -178,7 +178,6 @@ Places.namesPrivate: edge of part.to() <= name
 Places.suffix: edge of stream > 0
 Places.suffix: edge of at < 0
 Places.isAbsolute: edge of path.length() > 2
-Places.climbs: edge of at <= path.length()
 Places.climbs: edge of size > 0
 Places.hasDirectories: edge of resolve(path).indexOf('/', 1) > 0
 Places.resolve: edge of clean.length() > 1
