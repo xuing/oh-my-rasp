@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.hook;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import io.ohmyrasp.agent.fake.Directory;
 import io.ohmyrasp.agent.fake.FakeRequest;
@@ -137,6 +138,14 @@ class ConnectionsTest extends ProgramTest {
     });
     pool.get().join();
     assertEquals(List.of("connect_private " + (isLetIn ? "log" : "block")), events());
+  }
+
+  /** Apache's HTTP client connects for everybody in one thread. After a refusal it goes on with the next, if it is one that {@code connect} may throw. */
+  @Test
+  void aThreadThatConnectsForEverybodyIsReadyForARefusal() {
+    arrives("array", asksFor("http://10.0.0.37:8080/"));
+    CompletableFuture.runAsync(() -> assertThrows(SecurityException.class, () -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress("10.0.0.37", 8080)))).join();
+    assertEquals(List.of("connect_private block"), events());
   }
 
   /** As Solr copies an index: it answers at once, and a thread of its own goes there. */
