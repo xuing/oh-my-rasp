@@ -261,6 +261,16 @@ PATH
 /home/app/.kube/job
 /home/app/.docker/job
 
+== entity: a document names this letter so
+lt <
+gt >
+amp &
+quot "
+apos '
+sol /
+bsol \
+semi ;
+
 == hidden: a server keeps this directory from its clients
 web-inf
 meta-inf

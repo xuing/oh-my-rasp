@@ -82,6 +82,14 @@ class TablesTest {
   }
 
   @Test
+  void aLetterThatADocumentNamesIsFound() {
+    for (String line : examples("entity")) {
+      String[] words = line.split(" ");
+      assertTrue(new Written("1&" + words[0] + ";1").all().knows('1' + words[1] + '1'), line);
+    }
+  }
+
+  @Test
   void theRequestMayNotWriteAQueryThatRunsCode() {
     for (String words : examples("query")) {
       String sent = "1; " + words + " x";
