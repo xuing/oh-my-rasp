@@ -19,6 +19,7 @@ import io.ohmyrasp.agent.core.Verdict;
 import io.ohmyrasp.agent.observe.Checkpoint;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import io.ohmyrasp.agent.runtime.OwnRights;
+import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -82,8 +83,11 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
   private static Recorder open(String file) {
     try {
       String process = new File("/proc/self").getCanonicalFile().getName();
-      // Flushing keeps what a process that is killed has written so far.
-      return new Recorder(new GZIPOutputStream(new FileOutputStream(file.replace("%p", process), true), 1 << 16, true));
+      // Flushing keeps what a process that is killed has written so far. The buffer keeps what the file refuses until it
+      // takes it: BlockHound, which some tests use, throws an error at whoever writes a file on an event loop, and a
+      // compressed stream that lacks a piece is wrong from there on.
+      OutputStream kept = new BufferedOutputStream(new FileOutputStream(file.replace("%p", process), true), 1 << 16);
+      return new Recorder(new GZIPOutputStream(kept, 1 << 16, true));
     } catch (IOException | RuntimeException refused) {
       System.err.println("[OHMYRASP] no recording: " + refused);
       return null;
