@@ -32,6 +32,7 @@ import java.net.URI;
 import java.net.URL;
 import java.net.URLConnection;
 import java.nio.ByteBuffer;
+import java.nio.channels.CompletionHandler;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.PrivilegedAction;
@@ -39,6 +40,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.Future;
 
 /**
  * What the hooks saw, as operations. Every method says in one or two lines which operation its arguments mean, has it
@@ -321,8 +323,8 @@ public final class Operations {
     if (!off()) quietly(() -> Arrivals.received(from, buffer, count));
   }
 
-  public static void receivedByNetty(Object channel, ByteBuffer buffer, int count) {
-    if (!off()) quietly(() -> Arrivals.receivedByNetty(channel, buffer, count));
+  public static void receivedByNetty(Object pipeline, Object message) {
+    if (!off()) quietly(() -> Arrivals.receivedByNetty(pipeline, message));
   }
 
   public static Object receiving(Object from, ByteBuffer[] buffers, int offset, int length) {
@@ -333,6 +335,22 @@ public final class Operations {
       Findings.failed("note", failure);
       return null;
     }
+  }
+
+  /** The program reads from an asynchronous channel. @return the handler to call when the bytes are there */
+  @SuppressWarnings("unchecked")
+  public static CompletionHandler<?, ?> receiving(Object from, ByteBuffer one, ByteBuffer[] several, CompletionHandler<?, ?> own) {
+    if (own == null) return null;
+    ByteBuffer[] buffers = several == null ? new ByteBuffer[] {one} : several;
+    int[] positions = (int[]) receiving(from, buffers, 0, buffers.length);
+    return positions == null ? own : new AsynchronousRead.Handler<>(from, buffers, positions, (CompletionHandler<Number, Object>) own);
+  }
+
+  /** The same without a handler. @return what the program asks for the number of bytes */
+  @SuppressWarnings("unchecked")
+  public static Future<?> receiving(Object from, ByteBuffer buffer, Future<?> own) {
+    boolean isKnown = own != null && receiving(from, new ByteBuffer[] {buffer}, 0, 1) != null;
+    return isKnown ? new AsynchronousRead.Answer(from, buffer, (Future<Integer>) own) : own;
   }
 
   public static void received(Object from, ByteBuffer[] buffers, int offset, Object positions) {

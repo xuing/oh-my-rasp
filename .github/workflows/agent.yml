@@ -64,7 +64,7 @@ jobs:
             -v "$PWD/java-agent:/workspace" \
             -w /workspace \
             "$gradle_image" \
-            gradle --no-daemon --no-problems-report clean check :stageYarnProbe :stageServletProbe :stageRuleCasesProbe :stageReactiveContext :stageReplayJdbc :stageElasticLz4Probe :stageHookTargets :stageEntrancesProbe :stageConnectionsProbe :stageLibrariesProbe :stageNettyProbe \
+            gradle --no-daemon --no-problems-report clean check :stageYarnProbe :stageServletProbe :stageRuleCasesProbe :stageReactiveContext :stageReplayJdbc :stageElasticLz4Probe :stageHookTargets :stageEntrancesProbe :stageConnectionsProbe :stageLibrariesProbe :stageOwnServersProbe \
             :agents:all:agentAllJar :agents:all:shirudoUpatchJar \
             :playgrounds:jakarta:war \
             :playgrounds:javax:war "${replay_tasks[@]}")

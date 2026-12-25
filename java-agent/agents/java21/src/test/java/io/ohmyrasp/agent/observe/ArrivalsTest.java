@@ -85,6 +85,9 @@ class ArrivalsTest {
     }
     new Client().sends("POST / HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Encoding: gzip\r\n\r\n").sends(packed.toByteArray());
     assertTrue(textsAt("parameter file").contains("/srv/b.txt"));
+    // Few servers care when a client says this and does not do it.
+    new Client().sends("POST / HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Encoding: gzip\r\n\r\nfile=/srv/c.txt");
+    assertTrue(textsAt("parameter file").contains("/srv/c.txt"));
   }
 
   @Test
@@ -169,6 +172,14 @@ class ArrivalsTest {
       Arrivals.accepted(accepted);
       byte[] preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".getBytes(StandardCharsets.UTF_8);
       Arrivals.received(accepted, preface, 0, preface.length);
+      assertEquals(Request.Caller.NOT_KNOWN, Arrivals.here().caller());
+
+      Arrivals.accepted(accepted);
+      byte[] opening = "GET /ws HTTP/1.1\r\nUpgrade: websocket\r\nX-Forwarded-For: 8.8.8.8\r\n\r\n".getBytes(StandardCharsets.UTF_8);
+      Arrivals.received(accepted, opening, 0, opening.length);
+      Arrivals.received(accepted, new byte[] {(byte) 0x81, (byte) 0x82, 0, 0, 0, 0, 'h', 'i'}, 0, 8);
+      assertEquals("hi", Arrivals.here().context().body());
+      assertEquals(Request.From.FAR, Arrivals.here().from());
       assertEquals(Request.Caller.NOT_KNOWN, Arrivals.here().caller());
     }
   }

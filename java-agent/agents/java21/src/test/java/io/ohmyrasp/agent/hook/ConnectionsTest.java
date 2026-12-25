@@ -25,6 +25,10 @@ class ConnectionsTest extends ProgramTest {
   /** As Netty has it: the channel that accepted this one, and both ends. */
   public record Channel(Object parent, InetSocketAddress remoteAddress, InetSocketAddress localAddress) {}
 
+  public record Pipeline(Channel channel) {}
+
+  public record Message(ByteBuffer nioBuffer) {}
+
   private static final InetSocketAddress FAR = new InetSocketAddress("192.0.2.1", 4711);
   private static final InetSocketAddress HERE = new InetSocketAddress("10.0.0.7", 80);
 
@@ -40,10 +44,9 @@ class ConnectionsTest extends ProgramTest {
   /** A message comes in on a new connection, and {@code how} is the way in which the server reads it. */
   private void arrives(String how, String message) {
     var connection = new Object();
-    var channel = new Channel("server", FAR, HERE);
     ByteBuffer buffer = read(message);
     int count = buffer.position();
-    if (!how.equals("native")) OhMyRaspHooks.afterAccept(connection);
+    if (!how.equals("netty")) OhMyRaspHooks.afterAccept(connection);
     switch (how) {
       case "array" -> OhMyRaspHooks.afterReceive(count, connection, buffer.array(), 0);
       case "buffer" -> OhMyRaspHooks.afterReceive(count, connection, buffer);
@@ -59,15 +62,12 @@ class ConnectionsTest extends ProgramTest {
         OhMyRaspHooks.afterStreamOpen(stream, connection);
         OhMyRaspHooks.afterReceive(count, stream, buffer.array(), 0);
       }
-      default -> {
-        var direct = ByteBuffer.wrap(buffer.array(), 0, count);
-        OhMyRaspHooks.afterNativeReceive(count, channel, direct);
-      }
+      default -> OhMyRaspHooks.beforeNettyRead(new Pipeline(new Channel("server", FAR, HERE)), new Message(ByteBuffer.wrap(buffer.array(), 0, count)));
     }
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"array", "buffer", "buffers", "stream", "native"})
+  @ValueSource(strings = {"array", "buffer", "buffers", "stream", "netty"})
   void whatAThreadReadsDecidesWhatItDoes(String how) {
     arrives(how, asksFor("ldap://" + how + ".example/a"));
     refused(() -> OhMyRaspHooks.beforeLookup("ldap://" + how + ".example/a"));
@@ -110,8 +110,8 @@ class ConnectionsTest extends ProgramTest {
     var own = new Object();
     ByteBuffer answer = read(asksFor("ldap://answer.example/a"));
     OhMyRaspHooks.afterReceive(answer.position(), own, answer);
-    var alike = new Channel(null, FAR, HERE);
-    OhMyRaspHooks.afterNativeReceive(answer.position(), alike, ByteBuffer.wrap(answer.array(), 0, answer.position()));
+    var alike = new Pipeline(new Channel(null, FAR, HERE));
+    OhMyRaspHooks.beforeNettyRead(alike, new Message(ByteBuffer.wrap(answer.array(), 0, answer.position())));
     allowed(() -> OhMyRaspHooks.beforeLookup("ldap://answer.example/a"));
   }
 
@@ -192,7 +192,7 @@ class ConnectionsTest extends ProgramTest {
     // Who connects to an address of his own machine comes from that address.
     for (boolean here : new boolean[] {true, false}) {
       var channel = new Channel("server", here ? new InetSocketAddress("10.0.0.7", 4711) : new InetSocketAddress("10.0.0.8", 4711), HERE);
-      OhMyRaspHooks.afterNativeReceive(message.length, channel, ByteBuffer.wrap(message));
+      OhMyRaspHooks.beforeNettyRead(new Pipeline(channel), new Message(ByteBuffer.wrap(message)));
       Executable connects = () -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress("127.0.0.1", 3888));
       if (here) allowed(connects);
       else refused(connects);

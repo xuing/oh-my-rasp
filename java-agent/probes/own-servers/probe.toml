@@ -1,4 +1,4 @@
 [[fixture]]
-flag = "--netty"
-path = "build/netty-probe"
-gradle = ":stageNettyProbe"
+flag = "--libraries"
+path = "build/own-servers-probe"
+gradle = ":stageOwnServersProbe"
