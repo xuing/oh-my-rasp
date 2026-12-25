@@ -31,7 +31,7 @@ test("old data of one application is previewed, then deleted once its phrase is 
     environment_id: environment.id,
     agent_id: instance.id,
     hook: "sql",
-    algorithm: "sql_userinput",
+    algorithm: "query_grammar",
     severity: "high",
   } as const;
   await agent.attack({ ...attack, message: "Recent attack" });

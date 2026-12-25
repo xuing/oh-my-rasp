@@ -8,7 +8,7 @@ test("the attack count and rankings reflect the seeded attack", async ({ page, s
   const severities = page.getByRole("list", { name: t.overview.bySeverity });
   await expect(severities.getByRole("listitem").filter({ hasText: t.events.severity.critical })).toContainText("1");
   await expect(page.getByRole("list", { name: t.overview.byHook }).getByRole("link", { name: "sql", exact: true })).toBeVisible();
-  await expect(page.getByRole("list", { name: t.overview.byAlgorithm }).getByRole("link", { name: "sql_userinput", exact: true })).toBeVisible();
+  await expect(page.getByRole("list", { name: t.overview.byAlgorithm }).getByRole("link", { name: "query_grammar", exact: true })).toBeVisible();
 });
 
 test("choosing an environment narrows the view to it", async ({ page, seed }) => {

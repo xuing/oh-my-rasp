@@ -52,7 +52,7 @@ export async function seed(client: Client): Promise<Seed> {
       name: `${tag} policy`,
       description: "Created by the live suite",
       application_id: application.id,
-      rules: [{ name: "Block SQL tautology", hook: "sql", algorithm: "sql_userinput", action: "block", severity: "high", expression: "' OR '1'='1" }],
+      rules: [{ name: "Block SQL tautology", hook: "sql", algorithm: "query_grammar", action: "block", severity: "high", expression: "' OR '1'='1" }],
     },
   });
   const scope = { kind: "application" as const, application_id: application.id };
@@ -65,7 +65,7 @@ export async function seed(client: Client): Promise<Seed> {
   await asAgent.attack({
     ...event,
     hook: "sql",
-    algorithm: "sql_userinput",
+    algorithm: "query_grammar",
     severity: "critical",
     message: attack.message,
     attributes: { path: "/checkout", latency_us: 900, "request.remote_addr": attack.source },
@@ -145,7 +145,7 @@ export async function reportAttack(reporter: Reporter, message: string, source =
   await agentClient(reporter.application.id, reporter.secret).attack({
     ...origin(reporter),
     hook: "sql",
-    algorithm: "sql_userinput",
+    algorithm: "query_grammar",
     severity: "critical",
     message,
     attributes: { "request.remote_addr": source },
