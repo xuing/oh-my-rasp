@@ -26,7 +26,7 @@ final class Replay {
       var total = new LongAdder();
       var changed = new LongAdder();
       try (Stream<Path> files = Files.walk(Path.of(directory))) {
-        files.filter(Files::isRegularFile).filter(file -> file.toString().endsWith(".jsonl")).toList().parallelStream().forEach(file -> {
+        files.filter(Recording::isRecording).toList().parallelStream().forEach(file -> {
           try {
             Recording.read(file, (seen, before) -> {
               Verdict verdict = Judge.judge(seen);

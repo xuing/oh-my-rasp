@@ -505,6 +505,19 @@ class JudgeTest {
     }
 
     @Test
+    void theClientMayNotPutCodeAnywhereOnTheDisk() {
+      Seen store = write("/opt/broker/bin/start.sh").sends("message", "configStorePath=/opt/broker/bin/start.sh");
+      store.isBlocked(Choice.WRITE_ELSEWHERE);
+      store.byUser().isRecorded(Choice.WRITE_ELSEWHERE);
+      write("/usr/lib/jvm/jre/lib/charsets.jar").sends("form path", "/usr/lib/jvm/jre/lib/charsets.jar").isBlocked(Choice.WRITE_ELSEWHERE);
+      write("/etc/cron.d/job").sends("form path", "/etc/cron.d/job").byUser().isBlocked(Choice.WRITE_RUNNABLE);
+      // Programs pass whole paths back and forth, and a name alone does not say where the file goes.
+      write("/data/tmp/4711.xlsx").sends("form file", "/data/tmp/4711.xlsx").isAllowed();
+      write("/data/files/deploy.sh").sends("filename", "deploy.sh").isAllowed();
+      write("/releases/shop/1.0/shop-1.0.jar").sends("path", "/releases/shop/1.0/shop-1.0.jar").isAllowed();
+    }
+
+    @Test
     void peopleWhoAreLetInMayDeployAnApplicationButNotAScript() {
       Seen deploy = write("/srv/webapps/shop.war").sends("filename", "shop.war");
       deploy.isBlocked(Choice.DEPLOY);

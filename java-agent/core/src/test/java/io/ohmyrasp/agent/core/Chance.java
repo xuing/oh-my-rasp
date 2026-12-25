@@ -36,7 +36,7 @@ final class Chance {
     var requests = new LongAdder();
     for (String directory : directories) {
       try (Stream<Path> files = Files.walk(Path.of(directory))) {
-        files.filter(Files::isRegularFile).filter(file -> file.toString().endsWith(".jsonl")).toList().parallelStream().forEach(file -> {
+        files.filter(Recording::isRecording).toList().parallelStream().forEach(file -> {
           try {
             Recording.read(file, (seen, _) -> {
               if (!known.add(seen.operation().toString().replaceAll("[0-9]+", "0"))) return;

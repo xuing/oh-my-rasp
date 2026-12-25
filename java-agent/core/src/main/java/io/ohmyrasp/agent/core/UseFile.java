@@ -61,9 +61,16 @@ public record UseFile(String path, Use use, boolean served, String content) impl
     if (index > 0) return decidedInCode(part);
     if (use == Use.WRITE && Places.isSystemScript(path) && Places.choosesFile(path, part) || namesPage(part)) return Choice.WRITE_RUNNABLE;
     if (choosesPrivate(part)) return changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_PRIVATE;
+    // The address that somebody asks for may read like a path of this disk, because a disk can be laid out like a site.
+    if (isCodeInPlace() && part.covers(0, path.length()) && !"path".equals(part.place())) return Choice.WRITE_ELSEWHERE;
     String piece = path.substring(part.from(), part.to());
     if (!Places.climbs(piece) && (part.known() == null || !Places.climbs(around(part.known(), piece)))) return null;
     return changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_ELSEWHERE;
+  }
+
+  /** Whether something that can be run is put where the path says from the root of the disk on. No program lets its clients choose that. */
+  private boolean isCodeInPlace() {
+    return use == Use.WRITE && Places.isAbsolute(path) && Places.isCode(path);
   }
 
   private Choice decidedInCode(Part part) {
@@ -120,7 +127,7 @@ public record UseFile(String path, Use use, boolean served, String content) impl
 
   @Override
   public boolean isTelling() {
-    return isRare() || isPage() || changes() && (Places.isPrivate(path) || Places.isSystemScript(path));
+    return isRare() || isPage() || isCodeInPlace() || changes() && (Places.isPrivate(path) || Places.isSystemScript(path));
   }
 
   /** Whether the server runs something in this stretch of a page instead of sending it to the client. */

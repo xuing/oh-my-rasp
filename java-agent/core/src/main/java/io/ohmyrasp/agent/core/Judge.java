@@ -112,7 +112,9 @@ public final class Judge {
       // A product for web sites lets people edit its pages, and knows how their names end.
       case WRITE_RUNNABLE -> letIn && part.author() == Author.OUTSIDE && isInCode(seen) ? Action.RECORD : Action.BLOCK;
       // A configuration file may name a class that writes a file, and a program cleans up through all kinds of helpers.
-      case WRITE_ELSEWHERE -> part.author() == Author.CONTENT && seen.content() == null && !Places.isPrivate(text) ? Action.ALLOW : Action.BLOCK;
+      // Somebody who was let in may look after the files of a machine, but not after those of its operating system.
+      case WRITE_ELSEWHERE -> Places.isPrivate(text) || Places.climbs(text) ? Action.BLOCK
+          : part.author() == Author.CONTENT && seen.content() == null ? Action.ALLOW : letIn && part.author() == Author.OUTSIDE ? Action.RECORD : Action.BLOCK;
       default -> Action.BLOCK;
     };
   }

@@ -22,6 +22,10 @@ import java.util.zip.ZipException;
 final class Recording {
   private Recording() {}
 
+  static boolean isRecording(Path file) {
+    return Files.isRegularFile(file) && (file.toString().endsWith(".jsonl") || file.toString().endsWith(".jsonl.gz"));
+  }
+
   /** Calls {@code each} for every operation with the verdict it got when it was recorded. */
   static void read(Path file, BiConsumer<Observation.Known, String> each) throws IOException {
     try (var lines = new BufferedReader(new InputStreamReader(open(file), StandardCharsets.UTF_8), 1 << 16)) {
