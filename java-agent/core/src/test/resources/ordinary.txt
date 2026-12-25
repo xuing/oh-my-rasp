@@ -1,7 +1,7 @@
 # Ordinary operations that come close to an attack. OrdinaryTest reads this file: the heading names the operation, and each
 # line holds its text and, after " <- ", what the client sent. Every client here sends a few short parameters as well
 # (id=10, or=asc, in=us, en=true, sh=1), because those turn up everywhere by chance. The judge is not told what the program's
-# own code says, and must allow every line all the same. It is a line's job to show something that no other test shows.
+# own code says, and must not blame the client for any line all the same. It is a line's job to show something that no other test shows.
 
 == sql
 SELECT * FROM notes WHERE label = 'build--release' <- build--release

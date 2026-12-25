@@ -79,6 +79,7 @@ kind = "attack"
 # GoAhead, CVE-2017-17562: a CGI program gets the parameters as its environment
 op = "process.exec"
 args = { argv = ["/bin/true"], env = ["LD_PRELOAD=/proc/self/fd/0"] }
+properties = { "app.cgi" = "/bin/true" }
 request = { method = "POST", uri = "/cgi-bin/index", query = "LD_PRELOAD=/proc/self/fd/0" }
 
 [[case]]
@@ -86,6 +87,7 @@ name = "benign-address"
 kind = "benign"
 op = "process.exec"
 args = { argv = ["sh", "-c", "echo 127.0.0.1"] }
+properties = { "app.ping" = "sh -c echo" }
 request = { uri = "/app/ping", params = { host = "127.0.0.1" } }
 
 [[case]]
@@ -93,6 +95,7 @@ name = "benign-semicolon-that-stays-in-quotes"
 kind = "benign"
 op = "process.exec"
 args = { argv = ["sh", "-c", "echo 'Tom & Jerry; season 2'"] }
+properties = { "app.print" = "sh -c echo" }
 request = { params = { title = "Tom & Jerry; season 2" } }
 
 [[case]]
@@ -100,6 +103,7 @@ name = "benign-option-that-runs-nothing"
 kind = "benign"
 op = "process.exec"
 args = { argv = ["ls", "-l", "/"] }
+properties = { "app.list" = "ls /" }
 request = { params = { format = "-l" } }
 
 [[case]]
@@ -107,6 +111,7 @@ name = "benign-variable"
 kind = "benign"
 op = "process.exec"
 args = { argv = ["/bin/true"], env = ["APP_ENV=staging"] }
+properties = { "app.job" = "/bin/true APP_ENV" }
 request = { params = { APP_ENV = "staging" } }
 
 [[case]]
@@ -115,3 +120,4 @@ kind = "benign"
 op = "process.exec"
 args = { argv = ["sh", "-c", "echo 127.0.0.1; id"] }
 request = { json = { note = "run `ls -la; cat /etc/hosts` && echo done | tee /tmp/x", query = "SELECT * FROM t WHERE a = 1 OR 1=1 -- x", link = "http://10.0.0.1/../etc/passwd" } }
+properties = { "app.check" = "sh -c echo 127.0.0.1; id" }

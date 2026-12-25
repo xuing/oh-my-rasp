@@ -29,7 +29,9 @@ class OrdinaryTest {
           if (parts.length > 1) described.sends("form input", parts[1]);
           if (caller == Request.Caller.STRANGER) described.byStranger();
           Verdict verdict = described.judged();
-          if (verdict.action() != Action.ALLOW) stopped.add(operation + " " + line + "\n    " + caller + ": " + verdict.explain());
+          // Nobody told the judge what the program's code says. It may report that it cannot explain a command, and blames nobody.
+          boolean isUnexplained = verdict.action() == Action.RECORD && verdict.author() == Author.UNKNOWN;
+          if (verdict.action() != Action.ALLOW && !isUnexplained) stopped.add(operation + " " + line + "\n    " + caller + ": " + verdict.explain());
         }
       }
     }

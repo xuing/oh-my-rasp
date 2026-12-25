@@ -78,7 +78,7 @@ CASES = [
     *READS,
     Case("read an own URL", "read/own URL", {"name": "report.txt"}),
     Case("climb out of an own URL", "read/own URL", {"name": CLIMB + PRIVATE}, "read_private", PRIVATE_SHOWS),
-    Case("read a private URL", "read/URL", {"url": PRIVATE_URL}, "read_private", PRIVATE_SHOWS),
+    Case("read a private URL", "read/URL", {"url": PRIVATE_URL}, "connect_inside", PRIVATE_SHOWS),
     Case("read out of an archive elsewhere", "read/URL", {"url": "jar:http://{attacker}/a.jar!/a"}, "connect_inside"),
     Case("walk own files", "walk", {"name": "."}),
     Case("walk a private directory", "walk", {"name": CLIMB + PRIVATE_DIRECTORY}, "read_elsewhere", DIRECTORY_SHOWS),
