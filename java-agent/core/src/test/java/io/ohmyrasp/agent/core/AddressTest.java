@@ -158,4 +158,34 @@ class AddressTest {
   void theSchemeOfAFileIsReadInAnyCase() {
     connect("FILE:///etc/passwd").sends("query url", "FILE:///etc/passwd").isBlocked(Choice.READ_PRIVATE);
   }
+
+  /** The first is how the console of ActiveMQ joins two brokers. Whoever writes tcp only says that he wants a connection. */
+  @Test
+  void aConnectionIsNoProtocolThatSomebodyChose() {
+    String joins = "static:(tcp://10.213.0.6:61616)?networkTTL=2&userName=admin&password=admin";
+    connect("tcp://10.213.0.6:61616", "10.213.0.6").sends("json arguments", joins).byUser().isRecorded(Choice.CONNECT_PRIVATE);
+    connect("tcp://10.213.0.6:61616", "10.213.0.6").sends("json arguments", joins).byStranger().isBlocked(Choice.CONNECT_PRIVATE);
+    for (String broker : new String[] {"tcp://10.0.0.5:1883", "ssl://10.0.0.5:1883", "failover:(tcp://10.0.0.5:1883,tcp://10.0.0.6:1883)"}) {
+      connect("tcp://10.0.0.5:1883", "10.0.0.5").sends("form broker", broker).isRecorded(Choice.CONNECT_PRIVATE);
+    }
+    for (String asks : new String[] {"http://10.0.0.5:1883", "tcp://10.0.0.5:1883 http://10.0.0.5:1883", "gopher://10.0.0.5:1883/_x", "tcp://10.0.0.5:1883/x"}) {
+      connect("tcp://10.0.0.5:1883", "10.0.0.5").sends("form broker", asks).isBlocked(Choice.CONNECT_PRIVATE);
+    }
+    connect("gopher://10.0.0.5:1883/_x", "10.0.0.5").sends("form url", "gopher://10.0.0.5:1883/_x").byUser().isBlocked(Choice.CONNECT_INSIDE);
+    connect("tcp://127.0.0.1:6379", "127.0.0.1").sends("form broker", "tcp://127.0.0.1:6379").byStranger().isBlocked(Choice.CONNECT_INSIDE);
+  }
+
+  /** What Openfire is told in the browser when it is set up. Its pool connects in another thread, for which the whole form is one text. */
+  @Test
+  void theAddressOfADatabaseIsOneWhereverItStands() {
+    String form = "csrf=x7&serverURL=jdbc:postgresql://10.213.0.3:5432/openfire&password=company-1&driver=org.postgresql.Driver&username=chat";
+    for (String sent : new String[] {form, "{\"name\": \"shop\", \"url\": \"jdbc:postgresql://chat:x@10.213.0.3:5432/shop\"}", "jdbc:postgresql://10.213.0.2:5432,10.213.0.3:5432/shop",
+        "jdbc:oracle:thin:@//10.213.0.3:5432/shop"}) {
+      connect("tcp://10.213.0.3:5432", "10.213.0.3").sends("body", sent).isRecorded(Choice.CONNECT_PRIVATE);
+      connect("tcp://10.213.0.3:5432", "10.213.0.3").sends("body", sent).byStranger().isBlocked(Choice.CONNECT_PRIVATE);
+    }
+    for (String sent : new String[] {"http://10.213.0.3:5432/x", form + "&next=http://10.213.0.3:5432/x", "a=jdbc:x&url=http://10.213.0.3:5432/x", "http://10.213.0.3:5432/jdbc:x"}) {
+      connect("tcp://10.213.0.3:5432", "10.213.0.3").sends("body", sent).isBlocked(Choice.CONNECT_PRIVATE);
+    }
+  }
 }

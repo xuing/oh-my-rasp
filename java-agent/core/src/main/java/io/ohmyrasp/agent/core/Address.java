@@ -9,6 +9,10 @@ import java.util.Locale;
 public final class Address {
   /** Schemes that ask a server for a document, which is what a program that fetches a URL expects. */
   private static final List<String> EXPECTED = List.of("http", "https", "ws", "wss");
+  /** Names for a connection. What the program says there is not decided by them, and every socket has the first one here. */
+  private static final List<String> CONNECTIONS = List.of("tcp", "ssl");
+  /** So much may stand between the beginning of a URL and its host. */
+  private static final int FARTHEST = 1 << 8;
 
   private Address() {}
 
@@ -18,7 +22,7 @@ public final class Address {
    */
   static boolean choosesProtocol(String url, Part part) {
     int scheme = url.indexOf(':');
-    if (scheme <= 1 || isOrdinary(url) || !part.covers(0, scheme + 1)) return false;
+    if (scheme <= 1 || isOrdinary(url) || CONNECTIONS.contains(url.substring(0, scheme)) || !part.covers(0, scheme + 1)) return false;
     return host(url).isEmpty() ? Places.choosesFile(url, part) : choosesHost(url, part);
   }
 
@@ -69,14 +73,21 @@ public final class Address {
   static boolean isMoreThanHost(String url, Part part) {
     String known = part.known();
     if (known == null) return true;
-    if (known.regionMatches(true, 0, "jdbc:", 0, 5)) return false;
     return part.isAnywhere(url, end -> {
       int from = end + hostStart(url) - part.to();
       int to = behindPort(known, from + host(url).length());
+      if (isOfDatabase(known, from)) return false;
+      if (to + 1 < known.length() && known.charAt(to) == '/') return true;
       // A name and a password may stand between the protocol and the host.
-      while (from > 0 && UseFile.inPath(known.charAt(from - 1)) && known.charAt(from - 1) != '/') from--;
-      return known.startsWith("://", from - 3) || to + 1 < known.length() && known.charAt(to) == '/';
+      for (int least = from - FARTHEST; from > 0 && from > least && UseFile.inPath(known.charAt(from - 1)) && known.charAt(from - 1) != '/'; ) from--;
+      return known.startsWith("://", from - 3) && !CONNECTIONS.contains(known.substring(Math.max(from - 6, 0), from - 3));
     });
+  }
+
+  /** Whether a URL for the driver of a database begins in {@code text} and goes on to {@code at}. */
+  private static boolean isOfDatabase(String text, int at) {
+    for (int i = at - 1; i >= 0 && i > at - FARTHEST && text.charAt(i) > ' ' && "\"'<>&".indexOf(text.charAt(i)) < 0; i--) if (text.regionMatches(true, i, "jdbc:", 0, 5)) return true;
+    return false;
   }
 
   /** The port that follows a host which ends at {@code end}, without zeros in front, or nothing. */

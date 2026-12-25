@@ -271,4 +271,17 @@ class QueryTest {
       sql("select * from orders where size " + sign + " (5)").sends("parameter op", sign).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
     }
   }
+
+  /** A pool asks such a thing before it hands out a connection, for whoever is served then. Somebody else writes it in a comment about databases. */
+  @Test
+  void aStatementThatAsksForNothingIsNobodys() {
+    for (String test : List.of("SELECT 1", "select 1 from dual", "SELECT 'x' FROM DUAL;", "/* ping */ SELECT 1", "values 1", "SELECT 1 FROM SYSIBM.SYSDUMMY1")) {
+      sql(test).sends("form text", "It's *no* problem\n```\n" + test + " -- ../\n```").byStranger().isAllowed();
+      sql(test).sends("form text", test).byStranger().isAllowed();
+    }
+    for (String asks : List.of("select password", "select 1 from users union select password from users", "select 1 from users where id = 1", "select 1, password from users", "select @@version",
+        "select sleep(9)", "select 1 into shop", "select 1 from users, admins", "select '1", "values (load_file(1))", "select 1; drop table users", "/*!select*/ 1")) {
+      sql(asks).sends("form text", asks).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    }
+  }
 }

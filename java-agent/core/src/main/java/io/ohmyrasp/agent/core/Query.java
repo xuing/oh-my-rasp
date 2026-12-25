@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.core;
 import io.ohmyrasp.agent.core.Tokens.Kind;
 import io.ohmyrasp.agent.core.Tokens.Token;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /** Sends text to something that parses it as a query: a database, a directory, a document. */
 public record Query(String text, Language language) implements Operation {
@@ -19,6 +20,8 @@ public record Query(String text, Language language) implements Operation {
       "truncate", "show", "describe", "desc", "values", "call", "use", "set");
   private static final List<String> BEFORE_A_STATEMENT = List.of("explain", "analyze", "plan", "for", "as");
   private static final List<String> BEFORE_A_TABLE = List.of("from", "join", "as");
+  /** The database only has to repeat a value. That is how programs find out whether it is still there. */
+  private static final Pattern TEST = Pattern.compile("(?i)(?:/\\*\\*/ )*(?:select|values) \\?(?: from [\\w$]+(?: \\. \\w+)?)?(?: ;)?");
   /** What stands in front of the filters that a directory puts together. */
   private static final List<String> BEFORE_A_FILTER = List.of("&", "|", "!");
 
@@ -35,7 +38,7 @@ public record Query(String text, Language language) implements Operation {
   @Override
   public Choice decidedBy(int index, Part part) {
     Tokens tokens = Tokens.of(text, language);
-    if (tokens.fillsInValues(part)) return null;
+    if (tokens.fillsInValues(part) || part.covers(0, text.length()) && TEST.matcher(tokens.shape()).matches()) return null;
     return runsCode(tokens, part) ? Choice.LOAD_CODE : Choice.QUERY_GRAMMAR;
   }
 
