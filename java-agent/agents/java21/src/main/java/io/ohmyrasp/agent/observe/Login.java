@@ -17,7 +17,8 @@ public final class Login {
 
   // Products with a login of their own keep whom they let in under a name of their own. One belongs here when the product sets
   // it only after it has checked who the client is, and never for a guest.
-  private static final List<String> IN_SESSION = List.of("userLogin" /* OFBiz */, "jive.admin.authToken" /* Openfire */);
+  private static final List<String> IN_SESSION = List.of("userLogin" /* OFBiz */, "jive.admin.authToken" /* Openfire */,
+      "org.securityfilter.filter.SecurityRequestWrapper.PRINCIPAL" /* SecurityFilter, as in XWiki */);
   /** These look the client up again for each request. The calls lead from what they keep there to him. */
   private static final Map<String, String[]> IN_REQUEST = Map.of(
       "XXL_JOB_LOGIN_IDENTITY" /* XXL-JOB 2 */, new String[0],

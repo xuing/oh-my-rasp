@@ -83,7 +83,7 @@ class CallerTest extends ProgramTest {
 
   /** These products put him there after they compared his password, and nobody else. */
   @ParameterizedTest
-  @ValueSource(strings = {"userLogin", "jive.admin.authToken"})
+  @ValueSource(strings = {"userLogin", "jive.admin.authToken", "org.securityfilter.filter.SecurityRequestWrapper.PRINCIPAL"})
   void theSessionMayKnowHim(String name) {
     assertEquals(Caller.LET_IN, caller(page().session(new Session(name))));
     assertEquals(Caller.NOT_KNOWN, caller(page().session(new Session("theme"))));
