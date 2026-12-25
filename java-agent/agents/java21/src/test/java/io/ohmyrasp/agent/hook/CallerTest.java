@@ -76,11 +76,18 @@ class CallerTest extends ProgramTest {
   }
 
   @Test
-  void theServerOrTheSessionMayKnowHim() {
+  void theServerMayKnowHim() {
     assertEquals(Caller.NOT_KNOWN, caller(page()));
     assertEquals(Caller.LET_IN, caller(page().user("alice")));
-    assertEquals(Caller.LET_IN, caller(page().session(new Session("userLogin"))));
+  }
+
+  /** These products put him there after they compared his password, and nobody else. */
+  @ParameterizedTest
+  @ValueSource(strings = {"userLogin", "jive.admin.authToken"})
+  void theSessionMayKnowHim(String name) {
+    assertEquals(Caller.LET_IN, caller(page().session(new Session(name))));
     assertEquals(Caller.NOT_KNOWN, caller(page().session(new Session("theme"))));
+    assertEquals(Caller.NOT_KNOWN, caller(page().with(name, "alice").attribute(name, "alice")));
   }
 
   /** These products put him there after they compared his cookie or his token with their database. A client can only send that, or a parameter. */

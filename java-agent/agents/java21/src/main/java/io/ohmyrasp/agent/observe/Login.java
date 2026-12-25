@@ -4,7 +4,6 @@ import io.ohmyrasp.agent.core.Request.Caller;
 import java.lang.ref.WeakReference;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /** Reads from the program's own login whether it let the client in. Asked only when an operation is about to be refused. */
@@ -18,7 +17,7 @@ public final class Login {
 
   // Products with a login of their own keep whom they let in under a name of their own. One belongs here when the product sets
   // it only after it has checked who the client is, and never for a guest.
-  private static final Set<String> IN_SESSION = Set.of("userLogin" /* OFBiz */);
+  private static final List<String> IN_SESSION = List.of("userLogin" /* OFBiz */, "jive.admin.authToken" /* Openfire */);
   /** These look the client up again for each request. The calls lead from what they keep there to him. */
   private static final Map<String, String[]> IN_REQUEST = Map.of(
       "XXL_JOB_LOGIN_IDENTITY" /* XXL-JOB 2 */, new String[0],
