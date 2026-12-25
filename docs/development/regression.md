@@ -18,7 +18,8 @@ only the observation, so what real programs did is recorded once and judged agai
 | Known vulnerabilities: `vulnerabilities.yml` | once a day | a few minutes | For everything about Java that CISA lists as used in attacks, somebody has written down what the agent does, also where that is nothing. Every kind of known vulnerability has a [card](../../java-agent/docs/VULNERABILITIES.md). It downloads the public lists and reads descriptions; no program runs. | That what is written there is right: it names the test that shows it, and the steps above run those. That a product is written in Java when no description says so. |
 | Complete suites: `live-weekly.yml` | once a week | hours, in 16 jobs | Every application's complete suite and every attack with the recording JAR. It chooses the test classes again and says which kinds of operation the choice lacked. Its recordings are what the corpus is made from. | It blocks nothing, so it does not show what block mode breaks. |
 
-`scripts/gates.py` knows the first three as the gate `judgement` and the live check as the slow gate `live`.
+`scripts/gates.py` knows the first three as the gate `judgement` and the live check as the slow gate `live`. The gate
+`vulnerabilities` checks the cards against the tests they name.
 
 ## The files
 

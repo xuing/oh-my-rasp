@@ -51,6 +51,7 @@ Do not edit generated files by hand; regenerate them from source and verify with
 | [DETECTION-COVERAGE.md](../java-agent/docs/DETECTION-COVERAGE.md) | `python3 java-agent/scripts/gen-detection-coverage.py` |
 | [HOOK-TARGETS.md](../java-agent/docs/HOOK-TARGETS.md) | `python3 java-agent/scripts/gen-hook-targets.py` |
 | [RULE-CASES.md](../java-agent/docs/RULE-CASES.md) | `python3 java-agent/scripts/gen-rule-cases.py` |
+| [VULNERABILITIES.md](../java-agent/docs/VULNERABILITIES.md) | `python3 java-agent/vulnerabilities/cards.py` |
 | [Shirudo top-level README](../deploy/shirudo/README.md) & [package README](../deploy/shirudo/ohmyrasp/README.md) | `python3 deploy/shirudo/gen-readmes.py` |
 
 ## Maintaining documentation

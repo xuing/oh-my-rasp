@@ -37,6 +37,11 @@ jobs:
         run: python3 -m unittest discover -s java-agent/probes -p 'test_*.py'
       - name: Check the rule-case files against the catalogue and the uncovered list
         run: python3 -m unittest discover -s java-agent/scripts -p 'test_rule_cases.py'
+      - name: Check the cards about known vulnerabilities
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s java-agent/vulnerabilities -p 'test_*.py'
+          python3 java-agent/vulnerabilities/cards.py --check
       - name: Reuse downloaded Gradle dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
