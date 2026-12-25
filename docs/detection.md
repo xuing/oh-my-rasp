@@ -97,7 +97,7 @@ Some products exist to do what would be an attack elsewhere: a database console 
 
 What a script does while it runs is judged by the same four questions. A script of a logged-in user may start programs, and the agent records it.
 
-The agent knows a login from the servlet API (`getUserPrincipal`), Spring Security, Apache Shiro and OFBiz. If your product has a login of its own, the agent reads *not known*, which is stricter than *logged in*.
+The agent knows a login from the servlet API (`getUserPrincipal`), Spring Security, Apache Shiro and Sureness, and in products with a login of their own: OFBiz, Openfire, Keycloak, SonarQube, Solr, XXL-JOB and DolphinScheduler. If your product has a login of its own that is not in this list, the agent reads *not known*, which is stricter than *logged in*.
 
 A client that shows a secret from the program's settings counts as logged in, too. That is how a scheduler such as XXL-JOB proves itself to the machines that run its jobs. The secret has to be one that a machine made: at least 16 characters, with digits among the letters. Anybody can try out words, so a token such as `default_token` or `my-shop-2024` proves nothing, and those machines then refuse the scripts that they are sent. `openssl rand -hex 16` makes a good one.
 

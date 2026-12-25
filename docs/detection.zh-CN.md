@@ -97,7 +97,7 @@ Agent 不搜索危险词。一段含有 `Runtime.getRuntime().exec` 的文字，
 
 脚本运行时做的每件事，仍然用这四个问题来判断。已登录用户的脚本可以启动程序，Agent 会记录下来。
 
-Agent 从 Servlet API（`getUserPrincipal`）、Spring Security、Apache Shiro 和 OFBiz 得知用户是否登录。如果你的产品用的是自己写的登录，Agent 得到的是“不知道”，处理起来比“已登录”严格。
+Agent 从 Servlet API（`getUserPrincipal`）、Spring Security、Apache Shiro 和 Sureness 得知用户是否登录，也认得这些产品自己的登录：OFBiz、Openfire、Keycloak、SonarQube、Solr、XXL-JOB 和 DolphinScheduler。如果你的产品用的是自己写的登录，又不在这个名单里，Agent 得到的是“不知道”，处理起来比“已登录”严格。
 
 客户端如果拿得出程序配置里的密钥，也算已登录。XXL-JOB 这类调度中心就是这样向执行任务的机器证明自己的。这个密钥必须是机器生成的：至少 16 个字符，字母中间夹着数字。单词谁都可以逐个去试，所以 `default_token` 或 `my-shop-2024` 这样的令牌证明不了什么，执行任务的机器会拒绝用它发来的脚本。用 `openssl rand -hex 16` 就能生成一个合格的密钥。
 
