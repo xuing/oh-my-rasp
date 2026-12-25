@@ -42,7 +42,7 @@ public final class ManagementCases {
     }
   }
 
-  static String directory(String operation) throws Exception {
+  static String directory(String operation, String url) throws Exception {
     if ("local".equals(operation)) {
       String module = System.getProperty("os.name").startsWith("Windows") ? "NTLoginModule" : "UnixLoginModule";
       final AppConfigurationEntry local = new AppConfigurationEntry("com.sun.security.auth.module." + module,
@@ -59,8 +59,8 @@ public final class ManagementCases {
       }
     }
     Map<String, String> options = new HashMap<String, String>();
-    options.put("user.provider.url", "ldap://127.0.0.1/empty");
-    options.put("group.provider.url", "ldap://127.0.0.1/empty");
+    options.put("user.provider.url", url);
+    options.put("group.provider.url", url);
     AppConfigurationEntry entry = new AppConfigurationEntry(JndiLoginModule.class.getName(),
         AppConfigurationEntry.LoginModuleControlFlag.REQUIRED, options);
     if ("declare".equals(operation)) return entry.getLoginModuleName();

@@ -167,11 +167,7 @@ public final class VulnerableServlet extends HttpServlet {
     response.setHeader("Access-Control-Allow-Headers", "Content-Type, User-Agent");
     response.setContentType("text/plain");
     String action = resolveAction(request);
-    boolean agentRequestEntered = false;
     try {
-      if (!action.equals("/blocked")) {
-        agentRequestEntered = PlaygroundSupport.enterAgentRequest(request, response);
-      }
       String result = dispatch(request, action);
       request.getParameterMap(); // As the real products do.
       if (Set.of("/", "/ui", "/blocked").contains(action)) {
@@ -189,10 +185,6 @@ public final class VulnerableServlet extends HttpServlet {
       response.setStatus(500);
       try (PrintWriter writer = response.getWriter()) {
         writer.println(e);
-      }
-    } finally {
-      if (agentRequestEntered) {
-        PlaygroundSupport.exitAgentRequest();
       }
     }
   }

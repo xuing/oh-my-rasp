@@ -35,7 +35,7 @@ class PolicyComparisonTest(unittest.TestCase):
         )
         self.path = folder / "checks/retained-policy-comparison/comparison.json"
         obs = {
-            "rule": "archive_traversal",
+            "rule": "write_elsewhere",
             "basis": None,
             "archived_action": "block",
             "count": 3,
@@ -61,13 +61,13 @@ class PolicyComparisonTest(unittest.TestCase):
             },
             "policy_comparisons": [
                 dict(
-                    rule="archive_traversal",
+                    rule="write_elsewhere",
                     basis=None,
                     engine=e,
                     request=r,
                     host_outside_blocks=h,
-                    archived=[True, "archive_traversal", "BLOCK"],
-                    candidate=[True, "archive_traversal", "BLOCK"],
+                    archived=[True, "write_elsewhere", "BLOCK"],
+                    candidate=[True, "write_elsewhere", "BLOCK"],
                 )
                 for e, r, h in itertools.product(
                     ["primary", "backport"], [False, True], [False, True]
@@ -102,11 +102,11 @@ class PolicyComparisonTest(unittest.TestCase):
                 "pairs": 1,
                 "changed": 0,
                 "shared": True,
-                "rules": ["archive_traversal"],
+                "rules": ["write_elsewhere"],
             },
         )
         self.assertEqual(
-            entry["rules"]["archive_traversal"],
+            entry["rules"]["write_elsewhere"],
             {"pairs": 1, "comparisons": 8, "changed": 0},
         )
         self.assertNotIn(self.sha, a["cases"][case]["receipts"])
@@ -114,7 +114,7 @@ class PolicyComparisonTest(unittest.TestCase):
         self.assertNotIn("PRIVATE-", json.dumps(a))
         self.data["policy_comparisons"][0]["candidate"] = [
             False,
-            "archive_traversal",
+            "write_elsewhere",
             "LOG",
         ]
         self.data["counts"].update(

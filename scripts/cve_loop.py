@@ -117,7 +117,7 @@ def triage_brief(brief: dict) -> dict:
         "existing_vulhub_acceptance": vulhub_scripts,
         "already_covered_in_vulhub": len(vulhub_scripts) > 0,
         "recommended_tracks": recommended_tracks,
-        "implementation_requirement": "Add the check to its detector under java-agent/agents/java21 or java-agent/shared. The one JAR runs on JDK 8 and later, so its rule case must pass on every tested JDK.",
+        "implementation_requirement": "Say in java-agent/core what the operation is and which part of it others may not choose; a hook module under java-agent/agents/java21 only reports it. The one JAR runs on JDK 8 and later, so its rule case must pass on every tested JDK.",
     }
 
 

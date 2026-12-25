@@ -67,6 +67,25 @@ tasks.register<Sync>("stageServletProbe") {
     into(layout.buildDirectory.dir("servlet-probe"))
 }
 
+// The libraries that the rule cases call, each with its own class path. All of them run on every Java version we test on.
+// Most are old on purpose: there an attack still gets past the library and reaches the agent. The versions stand apart from
+// the names because Dependabot would move them.
+tasks.register<Sync>("stageRuleCasesProbe") {
+    val libraries = mapOf(
+        "com.alibaba:fastjson" to "1.2.24", "com.h2database:h2" to "2.1.214", "com.thoughtworks.xstream:xstream" to "1.4.21",
+        "commons-jxpath:commons-jxpath" to "1.3", "ognl:ognl" to "3.1.26", "org.apache.commons:commons-text" to "1.9",
+        "org.apache.logging.log4j:log4j-core" to "2.14.1", "org.apache.velocity:velocity-engine-core" to "2.3",
+        "org.codehaus.groovy:groovy" to "3.0.25", "org.freemarker:freemarker" to "2.3.34", "org.mozilla:rhino" to "1.7.14",
+        "org.springframework:spring-expression" to "5.3.39", "org.yaml:snakeyaml" to "1.33",
+    )
+    for ((library, version) in libraries) {
+        into(library.substringAfter(':')) {
+            from(rootProject.configurations.detachedConfiguration(rootProject.dependencies.create("$library:$version")))
+        }
+    }
+    into(layout.buildDirectory.dir("rule-cases-probe"))
+}
+
 // WebFlux replay uses the same Spring Boot platform as the real servlet replay.
 tasks.register<Sync>("stageReactiveContext") {
     val platform = rootProject.dependencies.platform("org.springframework.boot:spring-boot-dependencies:4.2.1")

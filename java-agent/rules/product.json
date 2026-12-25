@@ -1,32 +1,11 @@
 {
   "primary": {
     "base64_avx512_tail_underflow": "Base64 input has the length and padding that make the JDK's fast decoder for AVX-512 processors write outside its buffer (CVE-2026-114938).",
-    "deserialization_cluster_message": "A message between cluster nodes (Tomcat, JGroups or Hazelcast) holds a class that attacks use to run code when it is deserialized.",
-    "deserialization_http_invoker": "A request reaches Spring HTTP Invoker, which deserializes Java objects straight from the request body. Checked only when the policy has a rule for it.",
-    "deserialization_logging_message": "A log event received over the network by Log4j's socket server holds a class that attacks use to run code when it is deserialized.",
-    "deserialization_remoting_transport": "Data received through one of WebLogic's own remote call protocols, T3 or IIOP, holds a class that attacks use to run code when it is deserialized.",
-    "deserialization_session_file": "The session ID looks like a file path, for example with a slash or a leading dot. Where sessions are kept in files, it makes the server deserialize a file the attacker placed.",
-    "deserialization_webflow_state": "The page state that Spring Web Flow reads back from the browser holds a class that attacks use to run code when it is deserialized.",
-    "deserialization_xmlrpc_serialized": "Apache XML-RPC deserializes a Java object sent inside an XML-RPC value. Checked only when the policy has a rule for it.",
-    "readFile_argument_expansion": "A command line parser in the application replaces an argument that starts with @ with the contents of a protected file, as in the Jenkins flaw CVE-2024-23897.",
-    "request_default_credential": "A request to a login or administration page uses a well-known default user name and password.",
-    "request_default_crypto_cookie": "A rememberMe cookie, decrypted with a well-known default key of Apache Shiro, holds a serialized Java object.",
+    "request_default_credential": "A request to a login or administration page uses the user name and password that a product is delivered with. It is only recorded, because the login itself is an ordinary one.",
     "request_default_jwt_secret": "The request's bearer token (JWT) is signed with a well-known default secret, so anyone could have made it.",
-    "request_dynamic_script_config": "A request changes the application's configuration to hold a script that runs code or commands.",
-    "request_empty_credential_bypass": "A request to an administration page sends an empty user name and password together with a parameter known to skip the login.",
     "request_internal_identity": "A request to a sensitive path presents the user agent that Nacos servers use among themselves, a known way around Nacos's login.",
     "request_jwt_verification_failure": "In DataEase, a request goes on to the application although the check of its login token (JWT) failed.",
-    "request_remote_content_stream": "A request gives Apache Solr a file or remote address to read its content from, or turns that feature on.",
-    "request_remote_import_script_write": "A request asks the application to import a file from a remote address and save it under the name of a server script.",
-    "request_remote_job_submission": "A request submits a job that runs a shell command, or Spark or YARN accepts one from a user without the role to submit. A job that only names a remote program, and a command sent to YARN, count when the policy has a rule for them.",
-    "request_repository_webroot_write": "A request sets a storage location, such as an Elasticsearch snapshot repository, to a folder that the web server runs scripts from.",
-    "request_scheduler_shell_job": "A request gives a job scheduler, such as XXL-JOB, a job of a shell type together with the script to run.",
-    "request_setup_state_reset": "A request parameter tries to mark the application as not set up yet, which would let anyone run its setup again. Confluence had this flaw.",
-    "request_template_loader_enable": "A request changes the settings of a template engine so that templates can be loaded from request parameters, the first step of a known attack on Apache Solr.",
-    "request_typed_parameter_deserialization": "The name of a request parameter states a Java class for its value, and it is a class that attacks use to run code.",
-    "request_typed_payload_deserialization": "The request body states a Java class to create, and it is a class that attacks use to run code.",
-    "request_upload_filename_override": "A request parameter replaces the name of an uploaded file with an unsafe path, as in the Struts flaw CVE-2023-50164.",
-    "request_xml_polymorphic_gadget": "The XML in the request body names a Java class that attacks use to run code when the XML is turned into objects."
+    "request_remote_job_submission": "Spark or YARN takes a job over its REST interface from somebody without the role that the deployment asks for. A job runs any program, so only the deployment can say who may send one. Checked only when it names that role."
   },
   "backports": {
     "base64_avx512_tail_underflow": "Base64 input has the length and padding that make the JDK's fast decoder for AVX-512 processors write outside its buffer (CVE-2026-114938).",
@@ -66,6 +45,5 @@
     "sql_h2_code_execution": "SQL sent to the H2 database runs a script or defines a function that holds Java code.",
     "sql_identifier_injection": "In MyBatis, the SQL syntax must come from a raw ${} placeholder.",
     "ssrf_cloud_metadata": "The application connects to the address where cloud providers serve a machine's metadata, which can hold access keys."
-  },
-  "not_wired": {}
+  }
 }

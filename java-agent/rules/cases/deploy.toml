@@ -1,0 +1,37 @@
+# The request names an application that this server will unpack and run.
+
+[[case]]
+name = "upload-with-the-name-of-an-application"
+kind = "attack"
+op = "file.write"
+args = { path = "{tmp}/webapps/shop.war" }
+request = { method = "POST", uri = "/upload", params = { name = "shop.war" } }
+
+[[case]]
+name = "upload-that-keeps-only-the-suffix"
+kind = "attack"
+op = "file.write"
+args = { path = "{tmp}/webapps/20261225-93.war", api = "Files.write" }
+request = { client = "stranger", method = "POST", uri = "/upload", params = { name = "holiday.war" } }
+
+[[case]]
+name = "manager-for-somebody-who-logged-in"
+kind = "attack"
+expect = "log"
+why = "The manager of a server is there to add applications for its administrators."
+op = "file.write"
+args = { path = "{tmp}/webapps/shop.war" }
+request = { client = "let-in", method = "POST", uri = "/manager/html/upload", params = { deployWar = "shop.war" } }
+
+[[case]]
+name = "benign-archive-of-files"
+kind = "benign"
+op = "file.write"
+args = { path = "{tmp}/webapps/war.zip" }
+request = { method = "POST", uri = "/upload", params = { name = "war.zip" } }
+
+[[case]]
+name = "benign-application-that-the-program-puts-there"
+kind = "benign"
+op = "file.write"
+args = { path = "{tmp}/webapps/myapp.war" }

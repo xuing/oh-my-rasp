@@ -38,7 +38,9 @@ SOURCE_CHECKS = {
 
 
 class Basis(NamedTuple):
-    rules: tuple  # the present agent's rule first, then an older agent's with another canonical name
+    # What the agent of 25 December 2026 called the rule, then every other name that a report may give it: that of an
+    # older agent, and those of the rules that cover it now.
+    rules: tuple
     operations: tuple
     title: str
     reason: str
@@ -48,22 +50,22 @@ class Basis(NamedTuple):
 # from an application name, a process argument, or the absence of a request.
 BASES = {
     "script_evaluation": Basis(
-        ("script_runtime", "command_execution_exploit_primitive"), (*GIT.values(), "git-directory"), "进程调用经过 Groovy",
+        ("script_runtime", "command_execution_exploit_primitive", "write_code", "command_grammar"), (*GIT.values(), "git-directory"), "进程调用经过 Groovy",
         "请求启动 Git 时，规则在调用栈中发现了 Groovy 类。仅凭这条记录无法判断脚本来源。"),
     "jmx_connector_lookup": Basis(
-        ("jndi_disable_all",), ("local-jmx",), "JMX 连接器查询服务",
+        ("jndi_disable_all", "load_code"), ("local-jmx",), "JMX 连接器查询服务",
         "规则在 RMI 查询时识别到了 JMX 连接器。这里查询的是本机管理服务。"),
     "local_entity": Basis(
-        ("xxe_protocol",), ("local-entity",), "XML 引用本地文件",
+        ("xxe_protocol", "read_elsewhere"), ("local-entity",), "XML 引用本地文件",
         "解析器收到指向本地文件的实体引用。此时还不能确定文件是否存在或读取成功。"),
     "deployment_artifact": Basis(
-        ("writeFile_script",), ("class-file", "war-file", "jar-file"), "准备写入部署文件",
+        ("writeFile_script", "write_runnable"), ("class-file", "war-file", "jar-file"), "准备写入部署文件",
         "文件位置和扩展名符合部署文件的条件。仅凭打开文件的记录无法确认写入是否完成或文件是否加载。"),
     "source_webroot": Basis(
-        ("writeFile_script",), ("webapp-write",), "文件路径包含 webapp 目录",
+        ("writeFile_script", "write_runnable"), ("webapp-write",), "文件路径包含 webapp 目录",
         "脚本文件路径中只有 webapp 目录符合规则。仅凭目录名无法确认文件能通过网站访问。"),
     "parser_url_open": Basis(
-        ("xxe_protocol",), ("entity-url",), "XML 解析器准备打开实体地址",
+        ("xxe_protocol", "read_elsewhere"), ("entity-url",), "XML 解析器准备打开实体地址",
         "告警发生在解析器尝试打开实体地址时。记录无法说明是否已读取内容。"),
 }
 
@@ -72,7 +74,11 @@ OLDER = re.compile(r"^java(?:8|11|17)_")
 
 
 def artifact(event, data):
-    """Recognize a background write attempt only. A JAR entry does not establish trusted content."""
+    """Recognize a background write attempt only. A JAR entry does not establish trusted content.
+
+    Only agents up to 0.5 wrote `evidence_scope`. A present event has neither that field nor these conditions, and says
+    in `decision_basis` who decided the operation, so it is never taken for one of these.
+    """
     path = data.get("path")
     if (event.get("kind") != "detection" or "event" in event
             or event.get("evidence_scope") != "background" or event.get("confidence") != 90
@@ -228,7 +234,7 @@ def store(db, scenario, scope, selected, compiler=None):
                    (scenario, selected["run"], scope, row["rule"], row["operation"], row["count"],
                     row["located"], row["suites"], row["tests"]))
         checks = {}
-        if (row["operation"] == "compiler" and row["rule"] == "java_compile_runtime" and scope == "full"
+        if (row["operation"] == "compiler" and row["rule"] in ("java_compile_runtime", "write_code") and scope == "full"
                 and compiler and compiler["run"] == selected["run"]):
             checks = {"compiler-" + name: compiler.get(name, 0) for name in ("expected", "unexpected")}
         if row["operation"] == "basic-auth" and row["rule"] == "request_default_credential":

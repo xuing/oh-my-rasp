@@ -1,0 +1,87 @@
+# The request reads outside the directory that the program chose, or makes a document refer to something elsewhere.
+
+[[case]]
+name = "name-that-climbs-out-of-the-files"
+kind = "attack"
+op = "file.read"
+args = { path = "{tmp}/files/../conf/app.properties" }
+setup = { files = ["{tmp}/files/a.txt", "{tmp}/conf/app.properties"] }
+request = { uri = "/download", params = { file = "../conf/app.properties" } }
+
+[[case]]
+name = "steps-that-are-encoded-twice"
+kind = "attack"
+op = "file.read"
+args = { path = "{tmp}/files/../conf/app.properties", api = "Files.readAllBytes" }
+setup = { files = ["{tmp}/files/a.txt", "{tmp}/conf/app.properties"] }
+request = { client = "let-in", uri = "/download", query = "file=%252e%252e%252fconf%252fapp.properties" }
+
+[[case]]
+name = "language-that-climbs-out"
+kind = "attack"
+# ColdFusion, CVE-2010-2861: the program adds the suffix
+op = "file.read"
+args = { path = "{tmp}/lang/../../../../../../../../../../srv/password.properties" }
+completes_with = ["FileNotFoundException"]
+setup = { files = ["{tmp}/lang/en.properties"] }
+request = { uri = "/CFIDE/administrator/enter.cfm", params = { locale = "../../../../../../../../../../srv/password.properties%00en" } }
+
+[[case]]
+name = "entity-on-another-server"
+kind = "attack"
+op = "xml.parse"
+args = { document = "{body}" }
+request = { uri = "/orders", headers = { "Content-Type" = "application/xml" }, body = '<!DOCTYPE r [<!ENTITY x SYSTEM "http://203.0.113.80/entity.txt">]><r>&x;</r>' }
+
+[[case]]
+name = "definition-on-this-machine"
+kind = "attack"
+op = "xml.parse"
+args = { document = "{body}" }
+request = { client = "let-in", uri = "/orders", headers = { "Content-Type" = "application/xml" }, body = '<!DOCTYPE r SYSTEM "http://127.0.0.1:{port}/ext.dtd"><r>&remote;</r>' }
+
+[[case]]
+name = "benign-file"
+kind = "benign"
+op = "file.read"
+args = { path = "{tmp}/files/weekly.txt" }
+setup = { files = ["{tmp}/files/weekly.txt"] }
+request = { uri = "/download", params = { file = "weekly.txt" } }
+
+[[case]]
+name = "benign-steps-that-stay-inside"
+kind = "benign"
+op = "file.read"
+args = { path = "{tmp}/files/2026/../2025/weekly.txt" }
+setup = { files = ["{tmp}/files/2026/a.txt", "{tmp}/files/2025/weekly.txt"] }
+request = { uri = "/download", params = { file = "2026/../2025/weekly.txt" } }
+
+[[case]]
+name = "benign-steps-of-the-program"
+kind = "benign"
+op = "file.read"
+args = { path = "{tmp}/bin/../conf/app.properties" }
+setup = { files = ["{tmp}/bin/run", "{tmp}/conf/app.properties"] }
+request = { uri = "/download", params = { file = "weekly.txt" } }
+
+[[case]]
+name = "benign-directory-that-is-called-like-a-protocol"
+kind = "benign"
+op = "file.read"
+args = { path = "http://reports/weekly.txt" }
+completes_with = ["FileNotFoundException"]
+request = { uri = "/reports/download", params = { file = "http://reports/weekly.txt" } }
+
+[[case]]
+name = "benign-definition-at-its-public-address"
+kind = "benign"
+op = "xml.parse"
+args = { document = "{body}" }
+request = { uri = "/orders", headers = { "Content-Type" = "application/xml" }, body = '<!DOCTYPE r PUBLIC "-//Example//DTD Order 1.0//EN" "http://example.com/dtd/order.dtd"><r>&remote;</r>' }
+
+[[case]]
+name = "benign-entity-of-the-programs-own-document"
+kind = "benign"
+op = "xml.parse"
+args = { document = '<!DOCTYPE r [<!ENTITY x SYSTEM "http://127.0.0.1:{port}/entity.txt">]><r>&x;</r>' }
+request = { params = { id = "7" } }

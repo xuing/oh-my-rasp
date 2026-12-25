@@ -2,16 +2,14 @@
 """Generate docs/DETECTION-COVERAGE.md from the agent sources and test suite.
 
 This is the single source of truth for "what OhMyRASP can detect". It is
-derived, not written by hand, so it stays correct as hooks, detectors, and
-acceptance scenarios are added. Re-run it after changing any of:
+derived, not written by hand. Re-run it after changing any of:
 
-  * agents/java21/src/main/java/io/ohmyrasp/agent/asm/HookRegistry.java  (hook families)
-  * agents/java21/src/main/java/io/ohmyrasp/agent/detect/       (detector classes)
-  * acceptance/vulhub/*/*.sh                                      (verified scenarios)
-  * acceptance/runtime/java25.sh  (its required_algorithms array)
+  * agents/java21/src/main/java/io/ohmyrasp/agent/asm/  (the hook modules and what each says it watches)
+  * rules/*.json                 (the rules)
+  * rules/cases/*.toml           (the attacks and look-alikes that show a rule at work)
   * probes/*/                    (rules a packaged-agent probe names)
+  * acceptance/                  (rules a script names, and the verified scenarios)
   * probes/lines.toml            (the JDKs the probes run the JAR on)
-  * rules/*.json                 (rule scope descriptions, and the "not_wired" ids)
 
 It also owns the "By the numbers" region of the root README.md and
 README.zh-CN.md, between these markers (one region per file):
@@ -19,8 +17,7 @@ README.zh-CN.md, between these markers (one region per file):
   <!-- BEGIN GENERATED metrics (java-agent/scripts/gen-detection-coverage.py) ... -->
   <!-- END GENERATED metrics -->
 
-A rule id that no hook module can reach is "not wired" (rules/general.json, checked against the sources by
-scripts/test_rule_cases.py). No count here includes one; the report lists them in a section of their own.
+A script or a probe may name a rule by an old id; rules/registry.json says which rule that is now.
 
 Hand-written docs must not restate these counts; link to this report instead.
 
@@ -29,7 +26,6 @@ Usage:  python3 scripts/gen-detection-coverage.py [--check]
 """
 from __future__ import annotations
 
-import functools
 import json
 import re
 import sys
@@ -38,8 +34,9 @@ from pathlib import Path
 
 # The docs checker's tests load this file by path, so the sibling module is not importable by default.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "probes" / "common"))
 import acceptance_scripts  # noqa: E402
-import detector_entry_points  # noqa: E402
+import rule_cases  # noqa: E402
 import rule_catalogue  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -61,97 +58,37 @@ REGION_END = f"<!-- END GENERATED {REGION_SLUG} -->"
 JDK_ORDER = ["java7-legacy", "java8", "java11", "java17", "java21"]
 
 
-def hook_families() -> list[str]:
-    """Default hook modules registered by HookRegistry.defaults()."""
-    text = (AGENT / "asm" / "HookRegistry.java").read_text(encoding="utf-8")
-    names = re.findall(r"new ([A-Za-z0-9]+HookModule)\(", text)
-    return sorted(set(names))
+def hook_modules() -> dict[str, str]:
+    """Each module that HookRegistry installs -> what its class says it watches."""
+    asm = AGENT / "asm"
+    found = {}
+    for name in re.findall(r"new ([A-Za-z0-9]+HookModule)\(", (asm / "HookRegistry.java").read_text(encoding="utf-8")):
+        text = (asm / f"{name}.java").read_text(encoding="utf-8")
+        comment = re.search(r"/\*\*(.*?)\*/\s*(?:public )?final class ", text, re.S)
+        if not comment:
+            raise SystemExit(f"{name}: the class needs a comment that says what it watches")
+        found[name] = " ".join(re.sub(r"^\s*\* ?", "", line).strip() for line in comment.group(1).splitlines()).strip()
+        found[name] = re.sub(r"\{@\w+ ([^}]*)\}", r"`\1`", found[name])
+    return found
 
 
-def detector_capabilities() -> list[str]:
-    """Distinct public detect* entry points across the detector classes."""
-    return detector_entry_points.capabilities()
-
-
-@functools.cache
-def _named_in_scripts() -> frozenset[str]:
-    algos: set[str] = set()
+def scripts_that_name_rules() -> dict[str, int]:
+    """Rule -> how many runtime and Vulhub acceptance scripts name it, by whatever id."""
+    count: dict[str, int] = {}
     for script in acceptance_scripts.runtime_and_vulhub_scripts(ACCEPTANCE):
-        algos |= rule_catalogue.asserted(script.read_text(encoding="utf-8", errors="ignore"))
-    return frozenset(algos)
-
-
-def asserted_algorithms() -> list[str]:
-    """Rule ids the acceptance scripts assert: each catalogue id written in a script as a whole token, except a
-    not wired one (a script that names it reaches it through the playground servlet, which calls its entry directly)."""
-    return sorted(_named_in_scripts() - rule_catalogue.not_wired().keys())
-
-
-ARRAY = "required_algorithms"
-# `required_algorithms=(` or `+=(`, optionally declared; the rest of the line may hold entries.
-ARRAY_ASSIGN = re.compile(rf"^\s*(?:(?:declare|local|typeset)(?:\s+-\w+)*\s+)?{ARRAY}(\+?)=\((.*)$")
-ARRAY_READ = re.compile(rf"\$\{{#?{ARRAY}\[[@*]\]\}}")
-ARRAY_ENTRY = re.compile(r"""(["']?)([A-Za-z]\w*)\1""")
-COMMENT = re.compile(r"(?:^|\s)#.*")
-
-
-def parse_required_algorithms(text: str, name: str) -> list[str]:
-    """The ids in a script's required_algorithms array: one `=(...)` assignment and any `+=(...)` appends.
-
-    Entries may be quoted and followed by comments; the closing parenthesis may sit anywhere. A use of
-    the array this parser does not read exits with the line, so the generated list is never short.
-    """
-    required: list[str] = []
-    assigned = False
-    open_at = 0
-    for no, raw in enumerate(text.split("\n"), start=1):
-        line = COMMENT.sub("", raw)
-        if not open_at:
-            assign = ARRAY_ASSIGN.match(line)
-            if not assign:
-                if ARRAY in ARRAY_READ.sub("", line):
-                    raise SystemExit(f"{name}:{no}: cannot read this use of {ARRAY}: {raw.strip()}")
-                continue
-            if not assign.group(1):
-                if assigned or required:
-                    raise SystemExit(f"{name}:{no}: {ARRAY} is assigned after it already holds entries;"
-                                     " use one `=(...)` and `+=(...)` appends after it")
-                assigned = True
-            open_at, line = no, assign.group(2)
-        body, closed, rest = line.partition(")")
-        for word in body.split():
-            entry = ARRAY_ENTRY.fullmatch(word)
-            if not entry:
-                raise SystemExit(f"{name}:{no}: cannot read {ARRAY} entry `{word}`; write a rule id")
-            required.append(entry.group(2))
-        if closed:
-            if rest.strip():
-                raise SystemExit(f"{name}:{no}: cannot read `{rest.strip()}` after the closing parenthesis")
-            open_at = 0
-    if open_at:
-        raise SystemExit(f"{name}:{open_at}: {ARRAY}=( is never closed")
-    if not assigned:
-        raise SystemExit(f"{name}: the {ARRAY}=( ... ) array was not found")
-    return list(dict.fromkeys(required))
-
-
-def jdk25_required_algorithms() -> list[str]:
-    """The required_algorithms array of the JDK 25 runtime suite, in script order."""
-    script = ACCEPTANCE / "runtime" / "java25.sh"
-    required = parse_required_algorithms(script.read_text(encoding="utf-8"), str(script.relative_to(REPO)))
-    if unknown := [r for r in required if r not in rule_catalogue.rule_ids()]:
-        raise ValueError(f"{script.name} requires rules missing a scope description: {unknown}")
-    return required
+        for rule in rule_catalogue.asserted(script.read_text(encoding="utf-8", errors="ignore")):
+            count[rule] = count.get(rule, 0) + 1
+    return count
 
 
 def probe_checked_rules() -> dict[str, list[str]]:
-    """Rule id -> the packaged-agent probes whose sources name it as a string literal."""
-    ids = rule_catalogue.rule_ids()
+    """Rule -> the packaged-agent probes whose sources name it as a string literal, by whatever id."""
+    names = rule_catalogue.names()
     found: dict[str, set[str]] = {}
     for probe in sorted(p for p in PROBES.iterdir() if (p / "check.py").is_file()):
         for src in (*probe.rglob("*.py"), *probe.rglob("*.java")):
-            for name in set(re.findall(r'"(\w+)"', src.read_text(encoding="utf-8"))) & ids:
-                found.setdefault(name, set()).add(probe.name)
+            for name in set(re.findall(r'"(\w+)"', src.read_text(encoding="utf-8"))) & names.keys():
+                found.setdefault(names[name], set()).add(probe.name)
     return {name: sorted(probes) for name, probes in sorted(found.items())}
 
 
@@ -209,69 +146,26 @@ def fp_overall() -> tuple[int, int, int]:
     return int(overall.group(1)), int(overall.group(2)), len(rows) - 1
 
 
-def rule_scope_tables() -> list[str]:
-    """Index decision branches independently of the algorithms exercised by acceptance scripts."""
-    rules = ROOT / "rules"
-    general = json.loads((rules / "general.json").read_text(encoding="utf-8"))
-    product = json.loads((rules / "product.json").read_text(encoding="utf-8"))
-    sources = sorted((AGENT / "detect").rglob("*.java")) + sorted((AGENT / "hook").rglob("*.java"))
-    source = "\n".join(path.read_text(encoding="utf-8") for path in sources)
-    literal = set(re.findall(r'Detection\.log\(\s*(?:"[^"]+"|\w+)\s*,\s*"(\w+)"', source))
-    if missing := literal - rule_catalogue.rule_ids():
-        raise ValueError(f"Rules missing a scope description: {sorted(missing)}")
-
-    lines = ["| Algorithm identifier | Cross-product evidence | Product or component dependency |", "|---|---|---|"]
-    for rule in sorted(rule_catalogue.wired_ids()):
-        lines.append(f"| `{rule}` | {general['primary'].get(rule, '—')} | {product['primary'].get(rule, '—')} |")
-    lines.append("")
-    return lines
-
-
-def not_wired_section() -> list[str]:
-    """The "Defined, not wired" section: each rule id no hook module can reach, and why."""
-    not_wired = rule_catalogue.not_wired()
-    if not not_wired:
-        return [
-            "## Defined, not wired",
-            "",
-            "None. Every rule id in the [general catalog](../rules/general.json) and",
-            "[product-specific catalog](../rules/product.json) is wired to at least one hook module",
-            "(verified statically against the sources by `scripts/test_rule_cases.py`).",
-            "",
-        ]
-    rules = ROOT / "rules"
-    described = {}
-    for name in ("general.json", "product.json"):
-        for rule, text in json.loads((rules / name).read_text(encoding="utf-8"))["primary"].items():
-            described.setdefault(rule, []).append(text)
-    probes = probe_checked_rules()
-    lines = [
-        "## Defined, not wired",
-        "",
-        "These rule ids have a description in the catalog and code behind them, but no hook module injects a",
-        "call that reaches that code, so the packaged agent cannot report them on a protected application. Unit",
-        "tests call their detectors; the playground servlet and a probe's stub servlet call their `OhMyRaspHooks`",
-        "entry methods directly, which is how the suites in the last column reach them. No count in this report or in the README",
-        "includes them. The list is the `not_wired` object of the [general catalog](../rules/general.json), checked",
-        "against the sources by `scripts/test_rule_cases.py`.",
-        "",
-        "| Rule id | Why no hook reaches it | Scope | Exercised only through |",
-        "|---|---|---|---|",
-    ]
-    for rule, reason in sorted(not_wired.items(), key=lambda kv: kv[0].lower()):
-        through = []
-        if rule in _named_in_scripts():
-            through.append("the JDK 25 runtime suite, via the playground servlet")
-        through += [f"the [{p}](../probes/{p}/) probe" for p in probes.get(rule, [])]
-        lines.append(f"| `{rule}` | {reason} | {' '.join(described[rule])} | {', '.join(through) or '—'} |")
-    lines.append("")
+def rules_table() -> list[str]:
+    """Every rule: what it means, and what shows it at work."""
+    titles = {rule["canonical_id"]: rule["title"] for rule in
+              json.loads((ROOT / "rules" / "registry.json").read_text(encoding="utf-8"))["rules"]}
+    texts = rule_catalogue.descriptions()
+    cases = {case.rule for case in rule_cases.load()}
+    probes, scripts = probe_checked_rules(), scripts_that_name_rules()
+    lines = ["| Rule | It fires when | Shown by |", "|---|---|---|"]
+    for rule in sorted(titles, key=str.lower):
+        shown = [f"[cases](../rules/cases/{rule}.toml)"] if rule in cases else []
+        shown += [f"[{probe}](../probes/{probe}/)" for probe in probes.get(rule, [])]
+        if scripts.get(rule):
+            shown.append(f"{scripts[rule]} acceptance script{'s' if scripts[rule] > 1 else ''}")
+        lines.append(f"| `{rule}`<br>{titles[rule]} | {texts[rule]} | {', '.join(shown) or '-'} |")
     return lines
 
 
 def render() -> str:
-    families = hook_families()
-    capabilities = detector_capabilities()
-    algos = asserted_algorithms()
+    modules = hook_modules()
+    covered = rule_cases.covered(rule_cases.load())
     matrix = vulnerability_matrix()
 
     by_jdk: dict[str, list[str]] = {}
@@ -287,107 +181,37 @@ def render() -> str:
     w("")
     w("> **Generated** by `scripts/gen-detection-coverage.py` — derived from the agent")
     w("> sources and acceptance suite, not written by hand. Re-run after changing hooks,")
-    w("> detectors, or acceptance scripts. `--check` fails CI when this file is stale.")
+    w("> rules, cases or acceptance scripts. `--check` fails CI when this file is stale.")
     w("")
     w("## Summary")
     w("")
-    w(f"| Metric | Count |")
-    w(f"|--------|------:|")
-    w(f"| Hook families (instrumentation points) | {len(families)} |")
-    w(f"| Detector capabilities (public `detect*` entry points) | {len(capabilities)} |")
-    w(f"| Algorithm signatures asserted in acceptance scripts | {len(algos)} |")
+    w("| Metric | Count |")
+    w("|--------|------:|")
+    w(f"| Hook modules (places where the agent watches) | {len(modules)} |")
+    w(f"| Rules | {len(rule_catalogue.rule_ids())} |")
+    w(f"| Rules that the rule cases show at work | {len(covered)} |")
     w(f"| End-to-end vulnerability acceptance scenarios | {len(matrix)} |")
     w(f"| JDK versions the scenarios run on | {len([j for j in by_jdk if j != 'unknown'])} |")
-    w(f"| Rule ids defined, not wired (in none of the counts above) | {len(rule_catalogue.not_wired())} |")
     w("")
 
-    w("## Hook families")
+    w("## Where the agent watches")
     w("")
-    w("Instrumentation points registered by `HookRegistry.defaults()`. Each module")
-    w("rewrites a family of risky call sites and routes them to a detector class.")
+    w("The modules that `HookRegistry` installs. Each adds calls to the methods that carry out one kind of operation.")
     w("")
-    w("| Family | Hook module |")
-    w("|--------|-------------|")
-    for module in families:
-        family = module[: -len("HookModule")]
-        w(f"| {family} | `{module}` |")
+    w("| Hook module | What it watches |")
+    w("|-------------|-----------------|")
+    for module, text in modules.items():
+        w(f"| `{module}` | {text} |")
     w("")
-
-    w("## Detector capabilities")
-    w("")
-    w(f"The detector classes in `agents/java21/src/main/java/io/ohmyrasp/agent/detect/` expose **{len(capabilities)}**")
-    w("distinct public `detect*` entry points. Hooks call the class that owns each one;")
-    w("`DetectorEngine.detectRequest` runs the request-level detectors in a fixed first-match order.")
-    w("")
-    w("| Class | Entry points |")
-    w("|-------|--------------|")
-    for owner, names in detector_entry_points.by_class().items():
-        w(f"| `{owner}` | " + " · ".join(f"`detect{n}`" for n in names) + " |")
-    w("")
-    skipped = detector_entry_points.not_wired_by_class()
-    stubs = detector_entry_points.stubs_by_class()
-    if skipped:
-        w(f"Not counted: **{sum(len(names) for names in skipped.values())}** public `detect*` entry points that serve only rules")
-        w("[defined, not wired](#defined-not-wired): " + ", ".join(
-            f"`{owner}` " + " · ".join(f"`detect{n}`" for n in names) for owner, names in skipped.items()) + ".")
-        w("")
-    if stubs:
-        prefix = "Also not counted" if skipped else "Not counted"
-        w(f"{prefix}: **{sum(len(names) for names in stubs.values())}** compatibility stubs whose every overload only returns an")
-        w("empty result, so they decide nothing (the rule each is named for is decided by another entry point): " + ", ".join(
-            f"`{owner}` " + " · ".join(f"`detect{n}`" for n in names) for owner, names in stubs.items()) + ".")
-        w("")
 
     w("## Rule scope")
     w("")
-    w("The index covers the detection IDs written in the detectors and hooks, and reviewed computed IDs. A row with both columns populated has distinct branches or a product-specific exclusion. General request indicators still need runtime evidence to establish an effect.")
+    w("A rule is named after what somebody else decided about an operation, so one rule covers every product and library")
+    w("in which that can happen. [Rule cases](RULE-CASES.md) run one operation each and check the answer on every tested")
+    w("Java version. A [probe](../probes/run.py) runs the packaged agent on one scenario, and an acceptance script runs a")
+    w("real application. Stored policies may still use the older names in the [registry](../rules/registry.json).")
     w("")
-    if rule_catalogue.not_wired():
-        w("The descriptions live in the [general catalog](../rules/general.json) and [product-specific catalog](../rules/product.json). Scope describes applicability. Policy selection continues to use the exact event ID. The table leaves out the rule ids that no hook reaches, which have their own section below.")
-    else:
-        w("The descriptions live in the [general catalog](../rules/general.json) and [product-specific catalog](../rules/product.json). Scope describes applicability. Policy selection continues to use the exact event ID.")
-    w("")
-    lines.extend(rule_scope_tables())
-    lines.extend(not_wired_section())
-    w("## Algorithm signatures asserted in acceptance scripts")
-    w("")
-    w("Each rule id of the [catalog](../rules/) that a runtime or Vulhub acceptance script writes as a whole token:")
-    w("as the algorithm of an expected event, as the argument of a helper that checks one, or in a list the script")
-    w("loops over, such as the JDK 25 suite's `required_algorithms`. Runtime evidence for individual environments is")
-    w("tracked in the [Vulhub coverage ledger](../../docs/development/vulhub-coverage.md).")
-    w("")
-    for algorithm in algos:
-        w(f"- `{algorithm}`")
-    w("")
-
-    required = jdk25_required_algorithms()
-    not_wired = rule_catalogue.not_wired()
-    w("## Rules the JDK 25 runtime suite requires")
-    w("")
-    w("[`acceptance/runtime/java25.sh`](../acceptance/runtime/java25.sh) fails unless the protected log of every Tomcat")
-    w("line it runs holds a block event for each identifier in its `required_algorithms` array:")
-    w("")
-    for algorithm in required:
-        if algorithm not in not_wired:
-            w(f"- `{algorithm}`")
-    w("")
-    skipped_required = [algorithm for algorithm in required if algorithm in not_wired]
-    if skipped_required:
-        w(f"The array also names {len(skipped_required)} rules [defined, not wired](#defined-not-wired). The suite reaches them")
-        w("through the playground servlet, which calls their hook entry methods itself, so a block event for one shows that")
-        w("the detector and the policy work, not that a hook reaches it: "
-          + ", ".join(f"`{a}`" for a in skipped_required) + ".")
-        w("")
-    w("### Other rules a probe checks")
-    w("")
-    w("These rules are not in that array. A [packaged-agent probe](../probes/run.py) names each one")
-    w("in its check; the probe runs against the built agent JAR.")
-    w("")
-    w("| Rule | Probes |")
-    w("|------|--------|")
-    for name, probes in probe_checked_rules().items():
-        if name not in required and name not in not_wired:
-            w(f"| `{name}` | " + ", ".join(f"[{p}](../probes/{p}/)" for p in probes) + " |")
+    lines.extend(rules_table())
     w("")
 
     w("## Tested vulnerability matrix")
@@ -434,10 +258,9 @@ def render() -> str:
 
 def render_metrics(lang: str) -> str:
     """The README "By the numbers" table, in English or Simplified Chinese."""
-    hooks = len(hook_families())
-    capabilities = len(detector_capabilities())
-    algos = len(asserted_algorithms())
-    unwired = len(rule_catalogue.not_wired())
+    hooks = len(hook_modules())
+    rules = len(rule_catalogue.rule_ids())
+    covered = len(rule_cases.covered(rule_cases.load()))
     scenarios = len(vulnerability_matrix())
     roots, cves = vulhub_scope()
     inputs, fps, categories = fp_overall()
@@ -447,31 +270,21 @@ def render_metrics(lang: str) -> str:
     fp = "[FALSE-POSITIVE-REPORT.md](java-agent/docs/FALSE-POSITIVE-REPORT.md)"
     agent = "[docs/agent.zh-CN.md](docs/agent.zh-CN.md)" if lang == "zh" else "[docs/agent.md](docs/agent.md)"
     if lang == "zh":
-        engine_summary = (
-            f"{capabilities} 项检测能力，验收脚本中有 {algos} 个算法签名断言；另有 {unwired} 个规则 ID 已定义但未接入 hook，不计入"
-            if unwired
-            else f"{capabilities} 项检测能力，验收脚本中有 {algos} 个算法签名断言（目录中全部规则 ID 均已接入 hook）"
-        )
         rows = [
             "| 维度 | 当前状态 | 依据 |",
             "|---|---|---|",
-            f"| 插桩调用点家族 | {hooks} 个 ASM hook 模块（`agents/java21`） | {coverage} |",
-            f"| 检测引擎 | {engine_summary} | {coverage} |",
+            f"| 插桩位置 | {hooks} 个 ASM hook 模块（`agents/java21`） | {coverage} |",
+            f"| 检测规则 | {rules} 条，其中 {covered} 条由规则用例验证：每条都有必须拦下的攻击和必须放行的相似操作 | {coverage} |",
             f"| 漏洞回放矩阵 | {scenarios} 个场景，覆盖 {roots} 个 [Vulhub](https://github.com/vulhub/vulhub) 组件根（追踪 {cves} 个 CVE） | {vulhub} |",
             f"| 正常语料误报率 | {categories} 类共 {inputs} 条真实构造正常输入，`{fps} / {inputs}` 误报 | {fp} |",
             f"| 运行时支持 | JDK 8 及之后的所有版本共用一个 JAR，自动化探针在 JDK {'、'.join(jdks[:-1])} 和 {jdks[-1]} 上运行它；兼容 `javax.servlet` 与 `jakarta.servlet` | {agent} |",
         ]
     else:
-        engine_summary = (
-            f"{capabilities} detector capabilities, {algos} algorithm signatures asserted in acceptance scripts; {unwired} rule ids are defined but not wired, and not counted"
-            if unwired
-            else f"{capabilities} detector capabilities, {algos} algorithm signatures asserted in acceptance scripts (all catalog rule ids wired)"
-        )
         rows = [
             "| Metric | Value | Source |",
             "|---|---|---|",
-            f"| Instrumented sink families | {hooks} ASM hook modules (`agents/java21`) | {coverage} |",
-            f"| Detection engine | {engine_summary} | {coverage} |",
+            f"| Where the agent watches | {hooks} ASM hook modules (`agents/java21`) | {coverage} |",
+            f"| Detection rules | {rules}, of which the rule cases show {covered} at work on attacks to stop and on look-alikes to allow | {coverage} |",
             f"| Exploit replay suite | {scenarios} scenarios across {roots} [Vulhub](https://github.com/vulhub/vulhub) roots ({cves} CVEs tracked) | {vulhub} |",
             f"| Benign corpus precision | `{fps} / {inputs}` false positives across {categories} categories | {fp} |",
             f"| Supported JVMs | One JAR for JDK 8 and later (`javax.servlet` & `jakarta.servlet`); probes run it on JDK {', '.join(jdks[:-1])}, and {jdks[-1]} | {agent} |",

@@ -1,119 +1,14 @@
-# Rule ids that no case file covers yet, each group with the reason.
-#
-# An id is covered when some case file has an attack case that expects it to block or log on that
-# engine, and the same file has a benign case. java-agent/scripts/test_rule_cases.py fails for an id
-# listed here that is covered (take it off the list), and for an uncovered id that is not listed.
-# Backport ids are families, without the java8_/java11_/java17_ prefix.
-#
-# A primary id that no hook module can reach ("not_wired" in rules/general.json) is not listed here: its
-# reason lives in the catalogue, and scripts/rule_catalogue.py adds it to this list wherever the list is
-# read. Listing such an id here fails scripts/test_rule_cases.py.
+# Rules that no case shows, each group with the reason. scripts/test_rule_cases.py fails when a rule has neither a case
+# nor a line here, and when it has both.
 
-# ---- primary --------------------------------------------------------------------------------
+[[uncovered]]
+reason = "needs a library whose classes the agent changes; the probes jwt-verification, spark-submit and yarn-submit show it"
+ids = ["request_jwt_verification_failure", "request_remote_job_submission"]
 
-[[primary]]
-reason = "selected only by a loaded policy; the cases run with no policy"
-ids = ["command_reflect", "deserialization_http_object_stream", "directory_reflect", "directory_unwanted",
-       "eval_regex", "readFile_outsideWebroot", "request_scanner", "request_sql_identifier_injection",
-       "request_sql_sort_injection", "response_dataLeak", "sql_exception", "sql_regex", "xss_echo",
-       "xss_userinput"]
+[[uncovered]]
+reason = "looks at what the program answers, and the requests here have no answer"
+ids = ["response_dataLeak"]
 
-[[primary]]
-reason = "requires compiled JSP stack frames (org.apache.jsp.*) for default triggering or a loaded explicit policy on non-JSP stacks; the cases run with neither"
-ids = ["webshell_callable", "webshell_command", "webshell_eval"]
-
-[[primary]]
-reason = "decided from a Windows named data stream path and selected only by a loaded policy; the probes run on Linux with no policy"
-ids = ["writeFile_NTFS"]
-
-[[primary]]
-reason = "decided from a Windows UNC native library path (\\\\server\\share\\...); the probes run on Linux"
-ids = ["loadLibrary_unc"]
-
-[[primary]]
-reason = "needs an expression engine on the driver's class path (EL, JEXL, Jiffle, OGNL, Groovy or MVEL, Spring Expression, Velocity, AviatorScript, BeanShell, QLExpress); the JDK ships none of them"
-ids = ["el_runtime", "expression_runtime", "jexl_runtime", "jiffle_runtime", "ognl_blacklist", "ognl_length_limit",
-       "ognl_runtime", "script_runtime", "spel_runtime", "template_runtime"]
-
-[[primary]]
-reason = "needs a servlet container RequestDispatcher (Tomcat ApplicationDispatcher, Jetty Dispatcher, Undertow RequestDispatcherImpl) or JSTL ImportSupport on the driver's class path"
-ids = ["include_protocol", "include_userinput"]
-
-[[primary]]
-reason = "needs Rhino or a standalone Nashorn on the driver's class path; JDK 21 and 25 ship no JavaScript engine"
-ids = ["javascript_runtime"]
-
-[[primary]]
-reason = "decided from the frames of a specific product on the stack (RocketMQ filter server, Solr RunExecutableListener, Spring bean init, RocketMQ configuration persistence); needs that product's classes"
-ids = ["command_config_injection", "command_config_listener", "command_spring_remote_init", "writeFile_config_path"]
-
-[[primary]]
-reason = "decided from the frames of a deserializing transport on the stack (cluster messaging, JMS ObjectMessage, logging socket server, WebLogic-style remoting, signed-object remoting, Spring Web Flow state); needs that transport"
-ids = ["deserialization_cluster_message", "deserialization_jms_object_message", "deserialization_logging_message",
-       "deserialization_remoting_transport", "deserialization_signed_object", "deserialization_webflow_state"]
-
-[[primary]]
-reason = "a protected-file entity is stopped as xxe_protocol before the parser's file open; making xxe_file the leading rule needs xxe_protocol disabled, which the case control schema cannot express"
-ids = ["xxe_file"]
-
-[[primary]]
-reason = "needs a third-party library on the driver's class path whose classes the hook instruments (fastjson, Hessian, a polymorphic JSON or XML binder, ActiveMQ OpenWire, Apache XML-RPC, Spring remoting or Spring context, args4j, MyBatis, Spark or YARN, DataEase)"
-ids = ["deserialization_fastjson_resource_url", "deserialization_hessian_type", "deserialization_http_invoker",
-       "deserialization_polymorphic_type", "deserialization_protocol_class", "deserialization_xmlrpc_serialized",
-       "readFile_argument_expansion", "request_jwt_verification_failure", "request_remote_job_submission",
-       "spring_remote_config", "sql_identifier_injection"]
-
-[[primary]]
-reason = "decided from a multipart part's file name; the driver's stub request carries no multipart parts yet"
-ids = ["fileUpload_java_archive", "fileUpload_multipart_exe", "fileUpload_multipart_expression",
-       "fileUpload_multipart_html", "fileUpload_multipart_script", "fileUpload_path_traversal"]
-
-[[primary]]
-reason = "ordinary remote registrations have a benign rule case; the primary-only rmi-registration-policy probe asserts the opt-in log and denial outside the cross-engine attack corpus"
-ids = ["deserialization_rmi_registry_bind"]
-
-[[primary]]
-reason = "rmi-registration-policy verifies RMI rejection of a Class literal before the report receiver runs, and monitor-mode delivery; the ordinary lookup is in this corpus. The transport check contains only schema metadata."
-ids = ["deserialization_rmi_transport"]
-
-[[primary]]
-reason = "a host lookup the agent lets through outside a request would query DNS off the machine, and the probes send nothing off the machine"
-ids = ["dns_blacklist"]
-
-[[primary]]
-reason = "file-read verifies the explicit primary callback with correlated and unrelated URI strings. FileInputStream opens a local report in the real filesystem cases. The Tomcat playground calls the callback directly."
-ids = ["readFile_userinput_http", "readFile_userinput_unwanted"]
-
-[[primary]]
-reason = "opt-in semantic decision model probe; disabled by default and requires an active decision model broker endpoint"
-ids = ["command_semantic_decision", "deserialization_semantic_decision", "expression_semantic_decision",
-       "fileUpload_semantic_decision", "jndi_semantic_decision", "readFile_semantic_decision",
-       "request_semantic_decision", "sql_semantic_decision", "ssrf_semantic_decision",
-       "writeFile_semantic_decision", "xxe_semantic_decision"]
-
-# ---- backport -------------------------------------------------------------------------------
-
-[[backport]]
-reason = "decided from a multipart part's file name; the driver's stub request carries no multipart parts yet"
-ids = ["fileUpload_java_archive", "fileUpload_multipart_exe", "fileUpload_multipart_expression",
-       "fileUpload_multipart_html", "fileUpload_multipart_script", "fileUpload_path_traversal"]
-
-[[backport]]
-reason = "needs an expression engine on the driver's class path (a Unified EL implementation, Commons JEXL); the JDK ships neither"
-ids = ["el_runtime_execution", "jexl_runtime_execution"]
-
-[[backport]]
-reason = "needs a JSR-223 script engine: JDK 8 and 11 ship Nashorn, JDK 17 and 21 ship none, so one expectation cannot hold on every backport line"
-ids = ["script_engine_runtime_execution"]
-
-[[backport]]
-reason = "needs a third-party library on the driver's class path whose classes the hook instruments (fastjson, Hessian, ActiveMQ OpenWire, DataEase, Spark or YARN, SkyWalking or MyBatis)"
-ids = ["deserialization_fastjson_resource_url", "deserialization_hessian_type", "deserialization_protocol_class",
-       "request_jwt_verification_failure", "request_remote_job_submission", "sql_identifier_injection"]
-
-[[backport]]
-reason = "opt-in semantic decision model probe; disabled by default and requires an active decision model broker endpoint"
-ids = ["command_semantic_decision", "deserialization_semantic_decision", "expression_semantic_decision",
-       "fileUpload_semantic_decision", "jndi_semantic_decision", "readFile_semantic_decision",
-       "request_semantic_decision", "sql_semantic_decision", "ssrf_semantic_decision",
-       "writeFile_semantic_decision", "xxe_semantic_decision"]
+[[uncovered]]
+reason = "asks a model of the customer, which a case has none of"
+ids = ["command_semantic_decision", "deserialization_semantic_decision", "expression_semantic_decision", "fileUpload_semantic_decision", "jndi_semantic_decision", "readFile_semantic_decision", "request_semantic_decision", "sql_semantic_decision", "ssrf_semantic_decision", "writeFile_semantic_decision", "xxe_semantic_decision"]

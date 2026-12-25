@@ -6,8 +6,9 @@ Checked here, with comments and string literals masked out so examples in prose 
   - AgentLauncher uses only java.* imports, names no io.ohmyrasp class outside its package
     declaration, and has no lambda or method reference;
   - preloaded static initialisers do not construct JDK objects that freeze runtime settings;
-  - DetectorEngine exposes only the HTTP request-chain methods;
-  - OhMyRaspHooks methods start inert and stay thin dispatch facades;
+  - OhMyRaspHooks methods do nothing while the agent is inactive, and otherwise only pass on;
+  - every method of OhMyRaspHooks that a table or a module in asm/ calls exists with those types;
+  - core uses only Java, names products only in the classes made for it, and stays small;
   - acceptance scripts live in the directories the coverage tooling scans.
 
 Run: python3 java-agent/scripts/check-agent-rules.py
@@ -21,15 +22,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LAUNCHER = Path("shared/src/main/java/io/ohmyrasp/agent/launch/AgentLauncher.java")
-DETECTOR_ENGINE = Path("agents/java21/src/main/java/io/ohmyrasp/agent/detect/DetectorEngine.java")
 HOOKS = Path("agents/java21/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java")
+TABLES = Path("agents/java21/src/main/java/io/ohmyrasp/agent/asm")
+CORE = Path("core/src/main/java/io/ohmyrasp/agent/core")
+# The classes of core that hold knowledge about programs, databases, attackers and the platform. The judgement itself is
+# the same for every product. Start knows variables such as GIT_SSH, and Address the names that clouds give to metadata.
+CORE_KNOWS_PRODUCTS = frozenset({
+    "CommandLine", "Places", "Database", "KnownAttack", "Query", "Platform", "WebPath", "Start", "Address"})
+CORE_MAX_LINES = 3000
 # Methods of OhMyRaspHooks that no injected code calls.
-NOT_HOOKS = frozenset({
-    "installPolicy",
-    "currentRequest",
-    "isDangerousDeserialization",
-    "blockingEnabled",
-})
+NOT_HOOKS = frozenset({"installPolicy", "currentRequest", "blockingEnabled"})
 # The sources of the classes the agent loads before the application starts.
 PRELOADED_SOURCES = ("shared/src/main", "shared/src/jdk9", "agents/java21/src/main")
 
@@ -41,14 +43,16 @@ class Violation:
     message: str
 
 
-def mask_java(text: str) -> str:
-    """Java source with comments and string/character literals blanked, preserving line positions."""
+def mask_java(text: str, literals: bool = True) -> str:
+    """Java source with comments and, unless told otherwise, string/character literals blanked. Positions stay the same."""
     out = list(text)
     i = 0
     state = "code"
     quote = ""
 
-    def blank(start: int, end: int) -> None:
+    def blank(start: int, end: int, literal: bool = False) -> None:
+        if literal and not literals:
+            return
         for j in range(start, end):
             if out[j] != "\n":
                 out[j] = " "
@@ -70,25 +74,25 @@ def mask_java(text: str) -> str:
             elif text.startswith('\"\"\"', i):
                 end = text.find('\"\"\"', i + 3)
                 end = len(text) if end < 0 else end + 3
-                blank(i, end)
+                blank(i, end, True)
                 i = end
             elif ch in "\"'":
                 quote = ch
                 state = "string"
-                blank(i, i + 1)
+                blank(i, i + 1, True)
                 i += 1
             else:
                 i += 1
         elif state == "string":
             if ch == "\\":
-                blank(i, min(i + 2, len(text)))
+                blank(i, min(i + 2, len(text)), True)
                 i += 2
             elif ch == quote:
-                blank(i, i + 1)
+                blank(i, i + 1, True)
                 state = "code"
                 i += 1
             else:
-                blank(i, i + 1)
+                blank(i, i + 1, True)
                 i += 1
     return "".join(out)
 
@@ -202,96 +206,162 @@ def check_static_initializers(root: Path) -> list[Violation]:
 METHOD_START = re.compile(
     r"\bpublic\s+static\s+[^;{}]*?\b([A-Za-z_$][\w$]*)\s*\([^;{}]*\)\s*(?:throws\s+[^{;]+)?\{"
 )
-
-
-INACTIVE_GUARD = re.compile(
-    r"^if\s*\(\s*(?:HookActivation\s*\.\s*)?inactive\s*\(\s*\)(?:\s*\|\|\s*respOff\s*\(\s*\))?\s*\)\s*(?:\{\s*return\b[^;]*;\s*\}|return\b[^;]*;)"
-)
-TOKEN_EXIT_GUARD = re.compile(
-    r"^if\s*\(\s*[A-Za-z_][A-Za-z0-9_]*\s*==\s*null\s*\)\s*(?:\{\s*return\b[^;]*;\s*\}|return\b[^;]*;)"
-)
-CONTROL_FLOW = re.compile(r"\b(?:if|for|while|try|switch)\b")
-
-
-def top_level_statement_count(text: str) -> int:
-    """Semicolon-terminated statements at nesting depth zero in already-masked Java source."""
-    paren = bracket = brace = 0
-    count = 0
-    for ch in text:
-        if ch == "(":
-            paren += 1
-        elif ch == ")":
-            paren = max(0, paren - 1)
-        elif ch == "[":
-            bracket += 1
-        elif ch == "]":
-            bracket = max(0, bracket - 1)
-        elif ch == "{":
-            brace += 1
-        elif ch == "}":
-            brace = max(0, brace - 1)
-        elif ch == ";" and not paren and not bracket and not brace:
-            count += 1
-    return count
+# What the body of a hook may be: one statement that asks first whether the agent is active, and then calls or answers.
+# ignoresAnswers() is that question for the hooks of answers, so it has to ask inactive() first itself.
+ASKS = r"!(?:inactive|ignoresAnswers)\(\)"
+HOOK_BODIES = tuple(re.compile(body) for body in (
+    rf"if \({ASKS}[^;{{}}]*\) [\w$.]+\([^;{{}}]*\);",
+    rf"return {ASKS} && [^;{{}}]*;",
+    r"return inactive\(\) \? \w+ : [^;{}]*;",
+))
+# The end of something that another hook began. That hook gave out no token if the agent was inactive.
+END_BODIES = tuple(re.compile(body) for body in (
+    r"if \(\w+ != null[^;{}]*\) [\w$.]+\([^;{}]*\);",
+    r"return \w+ == [\w$.]+;",
+))
+ANSWERS_HELPER = re.compile(r"\bboolean ignoresAnswers\(\) \{ return inactive\(\) \|\| ")
 
 
 def check_hooks_facade(root: Path) -> list[Violation]:
-    """Every non-empty OhMyRaspHooks entry starts inert and remains a thin dispatch facade."""
     masked = mask_java((root / HOOKS).read_text(encoding="utf-8"))
     found: list[Violation] = []
     for match in METHOD_START.finditer(masked):
         name = match.group(1)
         opening = masked.find("{", match.start(), match.end())
-        closing = matching_brace(masked, opening)
-        body = masked[opening + 1:closing].strip()
+        body = " ".join(masked[opening + 1:matching_brace(masked, opening)].split())
         if not body or name in NOT_HOOKS:
             continue
-        guard = INACTIVE_GUARD.match(body)
-        if not guard and name.startswith(("after", "exit")):
-            guard = TOKEN_EXIT_GUARD.match(body)
-        if not guard:
+        allowed = HOOK_BODIES + (END_BODIES if name.startswith(("after", "exit", "is")) else ())
+        if not any(shape.fullmatch(body) for shape in allowed):
             found.append(Violation(HOOKS, line_of(masked, match.start()),
-                                   f"OhMyRaspHooks.{name} must start with `if (inactive()) return ...;` "
-                                   "(or a null-token guard on scope exits) so injected calls stay inert while hooks are off"))
-            continue
-        remainder = body[guard.end():].strip()
-        statements = top_level_statement_count(remainder)
-        if CONTROL_FLOW.search(remainder) or statements > 1 or (remainder and statements == 0):
-            found.append(Violation(HOOKS, line_of(masked, match.start()),
-                                   f"OhMyRaspHooks.{name} must stay a thin dispatch facade: at most one top-level "
-                                   "statement after the inactive guard, with classification logic in a family helper"))
+                                   f"OhMyRaspHooks.{name} must be one statement that asks `inactive()` first and then only "
+                                   "passes on (the end of something may ask for its token instead), so that injected calls "
+                                   "do nothing while the agent is off and every decision is made elsewhere"))
+    if "ignoresAnswers()" in masked and not ANSWERS_HELPER.search(" ".join(masked.split())):
+        found.append(Violation(HOOKS, 1, "OhMyRaspHooks.ignoresAnswers must begin with `return inactive() ||`"))
     return found
 
 
-PUBLIC_METHOD = re.compile(
-    r"\bpublic\s+(?!class\b|interface\b|enum\b|record\b)[^;{}]*?"
-    r"\b([A-Za-z_$][\w$]*)\s*\([^;{}]*\)\s*(?:throws\s+[^{;]+)?\{"
-)
+STRING = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
+IMPORT = re.compile(r"(?m)^import (?:static )?([\w.]+)(?:\.\*)?;")
+PRIMITIVES = {"boolean": "Z", "byte": "B", "char": "C", "short": "S", "int": "I", "long": "J", "float": "F", "double": "D", "void": "V"}
+FACADE_METHOD = re.compile(r"\bpublic\s+static\s+([\w.<>?, \[\]]+?)\s+(\w+)\s*\(([^)]*)\)")
+# How a table or a module names a hook, and which argument of that call it is.
+HOOK_ARGUMENT = {"before": 1, "after": 1, "given": 0, "invokeHook": 0}
+HOOK_CALL = re.compile(r"(?<![\w.])(before|after|given|invokeHook)\(")
+DIRECT_CALL = re.compile(r'invokeStatic\(HOOKS, new Method\("(\w+)", "([^"]+)"\)\)')
+HOOK = re.compile(r"\w+\([\w/$;\[]*\)\[*(?:[ZBCSIJFDV]|L[\w/$]+;)")
 
 
-def brace_depth_before(text: str, index: int) -> int:
-    return text.count("{", 0, index) - text.count("}", 0, index)
+def descriptor(java_type: str, imports: dict[str, str]) -> str:
+    name = re.sub(r"<.*>", "", java_type).replace(" ", "")
+    arrays = name.count("[]")
+    name = name.replace("[]", "")
+    if name not in PRIMITIVES and "." not in name:
+        name = imports.get(name, "java.lang." + name)
+    return "[" * arrays + PRIMITIVES.get(name, "L" + name.replace(".", "/") + ";")
 
 
-def check_detector_engine(root: Path) -> list[Violation]:
-    rel = DETECTOR_ENGINE
-    text = (root / rel).read_text(encoding="utf-8")
-    masked = mask_java(text)
-    class_match = re.search(r"\bclass\s+DetectorEngine\b[^{]*\{", masked)
-    if not class_match:
-        return [Violation(rel, 1, "DetectorEngine class not found")]
-    class_open = masked.find("{", class_match.start())
-    class_close = matching_brace(masked, class_open)
-    allowed = {"detectRequest", "detectRequestEntryChain", "requestChainFindings", "alertOnly", "detectScannerUserAgent"}
+def facade_methods(root: Path) -> set[str]:
+    """The public methods of the facade, written as the tables write them."""
+    text = mask_java((root / HOOKS).read_text(encoding="utf-8"))
+    imports = {name.rsplit(".", 1)[-1]: name for name in IMPORT.findall(text)}
+    found = set()
+    for returned, name, parameters in FACADE_METHOD.findall(text):
+        types = [each.rsplit(None, 1)[0] for each in re.sub(r"<[^>]*>", "", parameters).split(",") if each.strip()]
+        found.add(f"{name}({''.join(descriptor(each, imports) for each in types)}){descriptor(returned, imports)}")
+    return found
+
+
+def call_arguments(text: str, masked: str, opening: int) -> list[str]:
+    """The arguments of the call whose parenthesis is at ``opening``. ``masked`` has no text in its strings."""
+    found, depth, start = [], 0, opening + 1
+    for i in range(opening, len(masked)):
+        if masked[i] in "([{":
+            depth += 1
+        elif masked[i] in ")]}":
+            depth -= 1
+        if depth == 0 or depth == 1 and masked[i] == ",":
+            found.append(text[start:i].strip())
+            start = i + 1
+        if depth == 0:
+            break
+    return found
+
+
+def texts_of(expression: str, constants: dict[str, str], depth: int = 0) -> list[str]:
+    """What a text put together from literals and constants can be. Both sides of a choice count."""
+    if "?" in STRING.sub("", expression):
+        # A question mark or a colon inside a literal would split here; descriptors have neither.
+        _, _, choice = expression.partition("?")
+        return [text for side in choice.split(" : ") for text in texts_of(side.strip(), constants, depth)]
+    whole = ""
+    for part in re.split(r"\s*\+\s*", expression):
+        literal = STRING.fullmatch(part)
+        if literal:
+            whole += literal.group(1)
+        elif part in constants and depth < 5:
+            whole += "".join(texts_of(constants[part], constants, depth + 1)[:1])
+        else:
+            return []
+    return [whole]
+
+
+def check_table_hooks(root: Path) -> list[Violation]:
+    known = facade_methods(root)
     found: list[Violation] = []
-    for match in PUBLIC_METHOD.finditer(masked, class_open + 1, class_close):
-        if brace_depth_before(masked, match.start()) != 1:
+    for path in sorted((root / TABLES).glob("*.java")):
+        rel = path.relative_to(root)
+        # HookTable and EntryAdvice pass on what the tables wrote.
+        if path.name in ("HookTable.java", "EntryAdvice.java"):
             continue
-        name = match.group(1)
-        if name not in allowed:
-            found.append(Violation(rel, line_of(masked, match.start()),
-                                   f"DetectorEngine public method {name} is outside the HTTP request chain; "
-                                   "put non-request detector families in <Family>Detector"))
+        text = path.read_text(encoding="utf-8")
+        masked = mask_java(text)
+        constants = {name: value.strip() for name, value in re.findall(r"\bString (\w+) =\s*([^\n]+?);\s*\n", text)}
+        named: list[tuple[int, str]] = [(m.start(), m.group(1) + m.group(2)) for m in DIRECT_CALL.finditer(text)]
+        for call in HOOK_CALL.finditer(masked):
+            arguments = call_arguments(text, masked, call.end() - 1)
+            index = HOOK_ARGUMENT[call.group(1)]
+            hooks = texts_of(arguments[index], constants) if index < len(arguments) else []
+            if not hooks:
+                found.append(Violation(rel, line_of(text, call.start()),
+                                       "names its hook in a way that this check cannot read; write it as a text or a constant of the class"))
+            named += [(call.start(), hook) for hook in hooks]
+        for at, hook in named:
+            if not HOOK.fullmatch(hook) or hook not in known:
+                found.append(Violation(rel, line_of(text, at), f"calls OhMyRaspHooks.{hook}, which does not exist"))
+    return found
+
+
+# The name of a class or a package, or of a program or product that people install.
+PRODUCT = re.compile(
+    r"\b(?:org|com|net|io|javax?|jakarta|sun|jdk)[./][a-z]\w*"
+    r"|(?i:apache|tomcat|jetty|undertow|weblogic|websphere|jboss|spring|struts|hibernate|mybatis|jackson|fastjson|xstream|log4j"
+    r"|velocity|freemarker|thymeleaf|groovy|ognl|mvel|jexl|nacos|dubbo|shiro|druid|solr|elastic|kafka|activemq|hadoop|spark|flink"
+    r"|jenkins|confluence|ofbiz|geoserver|mysql|mariadb|postgres|oracle|sqlite|derby|mongo|redis|powershell|bash|python|perl|ruby"
+    r"|php|node_|git_|curl|wget|gnuplot|google|amazon|aliyun|azure|ec2)")
+
+
+def check_core(root: Path) -> list[Violation]:
+    found: list[Violation] = []
+    lines = 0
+    for path in sorted((root / CORE).rglob("*.java")):
+        rel = path.relative_to(root)
+        text = mask_java(path.read_text(encoding="utf-8"), literals=False)
+        masked = mask_java(text)
+        lines += sum(1 for line in text.splitlines() if line.strip())
+        for match in IMPORT.finditer(masked):
+            if not match.group(1).startswith(("java.", "io.ohmyrasp.agent.core.")):
+                found.append(Violation(rel, line_of(masked, match.start()), f"core imports {match.group(1)}; it needs nothing but Java"))
+        if path.stem in CORE_KNOWS_PRODUCTS:
+            continue
+        # What the two differ in is the text of literals.
+        only_literals = "".join(a if a != b or a == "\n" else " " for a, b in zip(text, masked))
+        for match in PRODUCT.finditer(only_literals):
+            found.append(Violation(rel, line_of(text, match.start()), f'core names a product or a library in a text ("{match.group()}"); '
+                                   f"only {', '.join(sorted(CORE_KNOWS_PRODUCTS))} may"))
+    if lines > CORE_MAX_LINES:
+        found.append(Violation(CORE, 1, f"core has {lines} lines of code, more than {CORE_MAX_LINES}; make it simpler"))
     return found
 
 
@@ -319,7 +389,7 @@ def check_acceptance_layout(root: Path) -> list[Violation]:
 
 def check_tree(root: Path = ROOT) -> list[Violation]:
     return (check_launcher(root) + check_static_initializers(root) + check_hooks_facade(root) +
-            check_detector_engine(root) + check_acceptance_layout(root))
+            check_table_hooks(root) + check_core(root) + check_acceptance_layout(root))
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -48,7 +48,7 @@ public record Start(List<String> argv, List<String> settings, String script) imp
 
   @Override
   public Choice decidedBy(int index, Part part) {
-    if (index == argv.size() + settings.size()) return part.covers(0, script.length()) ? Choice.RUN_SCRIPT : null;
+    if (index == argv.size() + settings.size()) return writesLines(part) ? Choice.RUN_SCRIPT : null;
     if (index >= argv.size()) return writesEntry(settings.get(index - argv.size()), part) ? Choice.COMMAND_GRAMMAR : null;
     CommandLine line = CommandLine.of(argv);
     String argument = argv.get(index);
@@ -83,6 +83,11 @@ public record Start(List<String> argv, List<String> settings, String script) imp
    */
   private static boolean isByChance(Part part, String text, String next) {
     return part.isWordOf(text) && !part.known().contains(next);
+  }
+
+  /** Whether the part writes whole lines of the script. Programs put a few of their own above what they are sent. */
+  private boolean writesLines(Part part) {
+    return (part.from() == 0 || script.charAt(part.from() - 1) == '\n') && (part.to() == script.length() || script.charAt(part.to()) == '\n');
   }
 
   /** Whether the part writes a file or a directory that the setting names. Several stand between colons. */

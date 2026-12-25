@@ -69,7 +69,7 @@ class LayerViewTest(unittest.TestCase):
                 "status": "equal" if source else "no-input",
                 "comparisons": int(bool(source)),
                 "differences": 0,
-                "rules": ["archive_traversal", "PRIVATE_RULE"] if source else [],
+                "rules": ["write_elsewhere", "PRIVATE_RULE"] if source else [],
                 "sources": {source: 1} if source else {},
             }
 
@@ -293,7 +293,7 @@ class LayerViewTest(unittest.TestCase):
         detector = advisory["layers"]["detector"]
         self.assertEqual(
             (detector["sources"], detector["rules"], detector["outsideCatalogue"]),
-            ({"archived-event": 1}, ["archive_traversal"], 1),
+            ({"archived-event": 1}, ["write_elsewhere"], 1),
         )
         self.assertEqual(
             view["rows"]["app-mybatis-3"]["layers"]["detector"]["sources"],
@@ -539,9 +539,9 @@ class LayerViewTest(unittest.TestCase):
     def test_runner_findings_are_bound_to_a_single_archived_case_and_policy_layer(self):
         fingerprint = "a" * 24
         self.seed["cases"][self.case].update(historical_runner=dict(fingerprint=fingerprint, jar_sha256="1" * 64),
-                                             observations=["archive_traversal|"])
-        self.seed["expected"] = {"archive_traversal|": {}}
-        findings = {"archive_traversal|": {"block": 2}}
+                                             observations=["write_elsewhere|"])
+        self.seed["expected"] = {"write_elsewhere|": {}}
+        findings = {"write_elsewhere|": {"block": 2}}
         receipt = dict(summary_sha256="2" * 64, log_sha256="3" * 64, fingerprint=fingerprint,
                        status="failed", decisions=findings)
         self.seed["runner_findings"] = dict(schema=1, archive_sha256="4" * 64, jar_sha256="1" * 64,
@@ -550,7 +550,7 @@ class LayerViewTest(unittest.TestCase):
         row = self.report["cases"][self.case]
         row["runner_findings"] = findings
         policy = row["layers"]["policy"]
-        policy.update(sources={"runner-finding": 8}, rules=["archive_traversal"], comparisons=8)
+        policy.update(sources={"runner-finding": 8}, rules=["write_elsewhere"], comparisons=8)
         self.publish(self.report)
         view = self.snapshot()["layerReports"][self.sha]
         key = "advisory-" + script_id("activemq/java11.sh")

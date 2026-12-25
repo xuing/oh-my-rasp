@@ -255,7 +255,7 @@ curl -i -G --data-urlencode "value=' OR '1'='1" \
   "http://localhost:${OHMYRASP_DEMO_PORT:-18090}/rasp/sql"
 ```
 
-Expected result: `HTTP/1.1 302` with `Location: /rasp/blocked?hook=sql&algorithm=sql_userinput&...`. Inspect the logged `sql_userinput` block event from the daemon API or view it in a browser at `http://localhost:7070`:
+Expected result: `HTTP/1.1 302` with `Location: /rasp/blocked?hook=sql&algorithm=query_grammar&...`. The request decided the grammar of a query, not only a value in it ([how the agent decides](detection.md)). Inspect the logged `query_grammar` block event from the daemon API or view it in a browser at `http://localhost:7070`:
 
 ```bash
 curl -s "http://localhost:${OHMYRASP_DAEMON_CONSOLE_PORT:-7070}/api/events?limit=5"
@@ -282,16 +282,10 @@ docker compose up -d --build
 | 10 | `http://localhost:18082/rasp/ui` | `http://localhost:18083/rasp/ui` |
 | 11 | `http://localhost:18084/rasp/ui` | `http://localhost:18085/rasp/ui` |
 
-`/rasp/ui` fires test cases across SQL injection, command injection, JNDI/Log4Shell, deserialization, XXE, file read/write, SSRF, Base64 AVX-512 tail-underflow, and expression injection (OGNL/SpEL/FreeMarker) covering the algorithm signatures asserted in the acceptance scripts listed in [DETECTION-COVERAGE.md](../java-agent/docs/DETECTION-COVERAGE.md).
+`/rasp/ui` lists test cases for SQL and command injection, JNDI, deserialization, XXE, file access, SSRF and expression injection. On a protected port, a blocked case leads to `/rasp/blocked`, and its event is in `java-agent/logs/tomcat{9,10,11}-protected/events.jsonl`. Two kinds of cases are not blocked:
 
-### Option C: Automated acceptance script
-
-```bash
-cd java-agent
-bash acceptance/runtime/java25.sh
-```
-
-This builds the agent and playground WARs (`playground` and `playgrounds/javax`), starts all three Tomcat baseline/protected pairs, runs the attack suite, and verifies that protected ports redirect to `/rasp/blocked` and emit the expected NDJSON records while baselines do not.
+- Most cases answer `500` with `NoSuchMethodException`. They call a method of an earlier agent and do nothing in the application.
+- A case passes when its input is also a default value in the playground's own code, because the agent takes such a text for the program's own. `/rasp/file/read?path=/etc/passwd` passes for this reason; `/rasp/file/read?path=/etc/shadow` is blocked.
 
 ## 5. Local Development Setup
 

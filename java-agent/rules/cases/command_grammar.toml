@@ -1,0 +1,117 @@
+# The request writes more than a value into a command: another command, or an option that runs code.
+
+[[case]]
+name = "address-goes-on-with-a-command"
+kind = "attack"
+op = "process.exec"
+args = { argv = ["sh", "-c", "echo 127.0.0.1; id"] }
+request = { uri = "/app/ping", params = { host = "127.0.0.1; id" } }
+
+[[case]]
+name = "the-same-from-somebody-who-logged-in"
+kind = "attack"
+op = "process.exec"
+args = { argv = ["sh", "-c", "echo 127.0.0.1; id"] }
+request = { client = "let-in", uri = "/app/ping", params = { host = "127.0.0.1; id" } }
+
+[[case]]
+name = "form-field-goes-on-with-a-command"
+kind = "attack"
+op = "process.exec"
+args = { argv = ["sh", "-c", "echo 127.0.0.1; id"] }
+request = { method = "POST", uri = "/app/ping", params = { host = "127.0.0.1; id" } }
+
+[[case]]
+name = "json-goes-on-with-a-command"
+kind = "attack"
+op = "process.exec"
+args = { argv = ["sh", "-c", "echo 127.0.0.1; id"] }
+request = { uri = "/app/ping", body_api = "reader", json = { username = "a", host = "127.0.0.1; id" } }
+
+[[case]]
+name = "json-that-arrives-in-pieces"
+kind = "attack"
+# A piece ends in the middle of a character.
+op = "process.exec"
+args = { argv = ["sh", "-c", "echo 中文; id"] }
+request = { uri = "/app/ping", body_chunk = 7, json = { username = "a", host = "中文; id" } }
+
+[[case]]
+name = "json-far-into-a-long-body"
+kind = "attack"
+op = "process.exec"
+args = { argv = ["sh", "-c", "echo 127.0.0.1; id"] }
+request = { uri = "/app/import", body_chunk = 4096, body_repeat = 2000, headers = { "Content-Type" = "application/x-ndjson" }, body = '''{"name":"sensor-0001","host":"127.0.0.1; id"}
+''' }
+
+[[case]]
+name = "quoted-text-that-the-shell-still-expands"
+kind = "attack"
+op = "process.exec"
+args = { argv = ["sh", "-c", "echo \"Report for $(id)\""] }
+request = { params = { name = "$(id)" } }
+
+[[case]]
+name = "name-that-closes-its-quote"
+kind = "attack"
+op = "process.exec"
+args = { argv = ["sh", "-c", "echo 'Tom'; id; ''"] }
+request = { client = "let-in", params = { name = "Tom'; id; '" } }
+
+[[case]]
+name = "value-is-an-option-that-starts-a-program"
+kind = "attack"
+# Gogs, CVE-2024-39930, and many other fronts for Git
+op = "process.exec"
+args = { argv = ["/nonexistent/git", "ls-remote", "--upload-pack=touch /tmp/ran", "origin"] }
+request = { params = { branch = "--upload-pack=touch /tmp/ran" } }
+
+[[case]]
+name = "value-goes-on-with-a-command-on-windows"
+kind = "attack"
+op = "process.exec"
+args = { argv = ["cmd.exe", "/c", "type report.txt & whoami"] }
+request = { params = { file = "report.txt & whoami" } }
+
+[[case]]
+name = "variable-that-loads-a-library"
+kind = "attack"
+# GoAhead, CVE-2017-17562: a CGI program gets the parameters as its environment
+op = "process.exec"
+args = { argv = ["/bin/true"], env = ["LD_PRELOAD=/proc/self/fd/0"] }
+request = { method = "POST", uri = "/cgi-bin/index", query = "LD_PRELOAD=/proc/self/fd/0" }
+
+[[case]]
+name = "benign-address"
+kind = "benign"
+op = "process.exec"
+args = { argv = ["sh", "-c", "echo 127.0.0.1"] }
+request = { uri = "/app/ping", params = { host = "127.0.0.1" } }
+
+[[case]]
+name = "benign-semicolon-that-stays-in-quotes"
+kind = "benign"
+op = "process.exec"
+args = { argv = ["sh", "-c", "echo 'Tom & Jerry; season 2'"] }
+request = { params = { title = "Tom & Jerry; season 2" } }
+
+[[case]]
+name = "benign-option-that-runs-nothing"
+kind = "benign"
+op = "process.exec"
+args = { argv = ["ls", "-l", "/"] }
+request = { params = { format = "-l" } }
+
+[[case]]
+name = "benign-variable"
+kind = "benign"
+op = "process.exec"
+args = { argv = ["/bin/true"], env = ["APP_ENV=staging"] }
+request = { params = { APP_ENV = "staging" } }
+
+[[case]]
+name = "benign-text-about-commands-and-a-fixed-command"
+kind = "benign"
+op = "process.exec"
+args = { argv = ["sh", "-c", "echo 127.0.0.1; id"] }
+request = { json = { note = "run `ls -la; cat /etc/hosts` && echo done | tee /tmp/x", query = "SELECT * FROM t WHERE a = 1 OR 1=1 -- x", link = "http://10.0.0.1/../etc/passwd" } }

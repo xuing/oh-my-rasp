@@ -8,7 +8,7 @@ python3 scripts/coverage-dashboard/progress.py --next
 python3 scripts/coverage-dashboard/progress.py --slowest
 python3 scripts/coverage-dashboard/progress.py --tree --case app-jetty
 python3 scripts/coverage-dashboard/progress.py --case CVE-2023-46604
-python3 scripts/coverage-dashboard/progress.py --rule java_compile_runtime
+python3 scripts/coverage-dashboard/progress.py --rule write_code
 ```
 
 [Advisories](advisories.json) describe causes and fixes. [Rule checks](rule_checks.json) explain the operation, the distinguishing evidence and a normal comparison. Their associations never establish detection. The database counts each CVE once across scenarios and keeps combined results separate from outcomes for individual vulnerabilities.

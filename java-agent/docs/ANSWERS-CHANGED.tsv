@@ -1,0 +1,312 @@
+old case	kind	old answer	new case	new answer	reason
+archive_traversal::entry-escapes-outside-request	attack	block archive_traversal	write_elsewhere::archive-entry-that-climbs-out-outside-a-request	block write_elsewhere	The same attack.
+archive_traversal::entry-escapes-in-request	attack	block archive_traversal	write_elsewhere::archive-entry-that-climbs-out	block write_elsewhere	The same attack.
+archive_traversal::benign-entry-inside	benign	none	write_elsewhere::benign-archive-entry	none	The same.
+archive_traversal::entry-escapes-outside-request-log-only	attack	log archive_traversal	dropped	log write_elsewhere	Repeats the case above; start_program::document-from-elsewhere-when-that-is-only-recorded shows what the switch does.
+archive_traversal::entry-escapes-in-request-log-only	attack	block archive_traversal	dropped	block write_elsewhere	Repeats the case above with a switch that changes nothing inside a request.
+base64_avx512_tail_underflow::tail-underflow-outside-request	attack	block base64_avx512_tail_underflow	base64_avx512_tail_underflow::text-that-ends-so-outside-a-request	block base64_avx512_tail_underflow	The same attack.
+base64_avx512_tail_underflow::tail-underflow-outside-request-log-only	attack	block base64_avx512_tail_underflow	base64_avx512_tail_underflow::text-that-ends-so-outside-a-request	block base64_avx512_tail_underflow	The same attack.
+base64_avx512_tail_underflow::tail-underflow-in-request	attack	block base64_avx512_tail_underflow	base64_avx512_tail_underflow::text-that-ends-so	block base64_avx512_tail_underflow	The same attack.
+base64_avx512_tail_underflow::benign-whole-quanta	benign	none	base64_avx512_tail_underflow::benign-long-text	none	The same.
+classloader_remote::http-codebase-outside-request	attack	block classloader_remote	load_code::benign-class-loader-of-the-program	none	The program does this by itself; from a request it is stopped (load_code::class-loader-for-an-address-of-the-request).
+classloader_remote::http-codebase-in-request	attack	block classloader_remote	load_code::class-loader-for-an-address-of-the-request	block load_code	The same attack, with its text in the request that causes it.
+classloader_remote::benign-file-codebase	benign	none	dropped	none	A loader for a directory of the program is less like the attack than the remote one that the case now allows.
+classloader_remote::http-codebase-outside-request-log-only	attack	log classloader_remote	dropped	none	The program does this by itself; from a request it is stopped (load_code::class-loader-for-an-address-of-the-request).
+classloader_remote::http-codebase-in-request-log-only	attack	block classloader_remote	dropped	none	The request does not hold the text, so this is the program's own; from a request it is stopped (load_code::class-loader-for-an-address-of-the-request).
+command_common::shell-reads-passwd-outside-request	attack	block command_common	start_program::benign-command-of-the-program-that-reads-like-an-attack	none	The program does this by itself; from a request it is stopped (run_script::parameter-is-the-script).
+command_common::shell-reads-passwd-in-request	attack	block command_common	run_script::parameter-is-the-script	block run_script	The same attack, with its text in the request that causes it.
+command_common::benign-shell-echo	benign	none	command_grammar::benign-address	none	An ordinary command line, now with a value of the request in it.
+command_common::benign-echo-argv	benign	none	start_program::benign-argument-from-the-request	none	The same, now with a value of the request.
+command_common::reverse-shell-shape	attack	block command_common	known_attack::shell-for-another-machine	block known_attack	The same attack.
+command_common::runtime-exec-reads-passwd	attack	block command_common	start_program::benign-command-of-the-program-that-reads-like-an-attack	none	The program does this by itself; from a request it is stopped (start_program::json-names-the-program uses the same Runtime.exec).
+command_common::shell-reads-passwd-outside-request-log-only	attack	block command_common	dropped	none	The program does this by itself; from a request it is stopped (run_script::parameter-is-the-script).
+command_common::shell-reads-passwd-in-request-log-only	attack	block command_common	dropped	none	The request does not hold the text, so this is the program's own; from a request it is stopped (run_script::parameter-is-the-script).
+command_dnslog::callback-domain-lookup	attack	block command_dnslog	known_attack::look-up-of-a-name-that-tells-an-attacker	block known_attack	The same attack.
+command_dnslog::callback-domain-lookup-in-request	attack	block command_dnslog	known_attack::look-up-of-a-name-that-tells-an-attacker	block known_attack	The same attack; who wrote it does not matter.
+command_dnslog::benign-partner-domain	benign	none	known_attack::benign-name-that-only-ends-like-that-of-an-attacker	none	A name of somebody else, now one that is closer to the attack.
+command_error::unclosed-quote	attack	block command_error	dropped	none	No attack: a shell refuses a quote that is not closed and runs nothing. Text of a request that closes its quote is stopped (command_grammar::name-that-closes-its-quote).
+command_error::unclosed-quote-in-request	attack	block command_error	dropped	none	No attack: a shell refuses a quote that is not closed and runs nothing. Text of a request that closes its quote is stopped (command_grammar::name-that-closes-its-quote).
+command_error::benign-closed-quote	benign	none	command_grammar::benign-semicolon-that-stays-in-quotes	none	Quotes that are closed, now around text of the request.
+command_userinput::request-shell-syntax	attack	block command_userinput	command_grammar::address-goes-on-with-a-command	block command_grammar	The same attack.
+command_userinput::shell-syntax-outside-request	attack	none	start_program::benign-job-without-a-request	none	The program's own job, as before.
+command_userinput::benign-request-host	benign	none	command_grammar::benign-address	none	The same.
+command_userinput::request-shell-syntax-in-json-body	attack	block command_userinput	command_grammar::json-goes-on-with-a-command	block command_grammar	The same attack.
+command_userinput::body-canary-fields-never-reach-the-event	attack	block command_userinput	command_grammar::json-goes-on-with-a-command	block command_grammar	Every JSON body holds the password now, and the probe looks for it in the events.
+command_userinput::request-shell-syntax-in-json-body-via-reader	attack	block command_userinput	command_grammar::json-that-arrives-in-pieces	block command_grammar	The same attack; the case reads through the reader.
+command_userinput::request-shell-syntax-split-across-reads	attack	block command_userinput	command_grammar::json-that-arrives-in-pieces	block command_grammar	The same attack.
+command_userinput::request-shell-syntax-with-multibyte-character-split-across-reads	attack	block command_userinput	command_grammar::json-that-arrives-in-pieces	block command_grammar	The same attack.
+command_userinput::request-shell-syntax-in-form-body-read-by-the-handler	attack	block command_userinput	command_grammar::form-field-goes-on-with-a-command	block command_grammar	The same attack.
+command_userinput::request-shell-syntax-past-the-body-cap	attack	none	command_grammar::json-far-into-a-long-body	block command_grammar	Stopped now: the agent keeps more of a body than before.
+command_userinput::benign-json-with-shell-sql-url-and-path-text-and-a-fixed-command	benign	none	command_grammar::benign-text-about-commands-and-a-fixed-command	none	The same.
+deleteFile_userinput::request-escapes-delete-root	attack	block deleteFile_userinput	write_elsewhere::delete-outside-the-directory	block write_elsewhere	The same attack; nobody has to configure the directory any more.
+deleteFile_userinput::escapes-delete-root-outside-request	attack	none	write_elsewhere::benign-steps-of-the-program	none	The program's own path, as before.
+deleteFile_userinput::benign-request-deletes-own-entry	benign	none	write_elsewhere::benign-delete-of-ones-own-file	none	The same.
+deleteFile_userinput::request-escapes-delete-root-in-json-body	attack	block deleteFile_userinput	write_elsewhere::delete-outside-the-directory	block write_elsewhere	The same attack.
+deserialization_blacklist::templates-impl-outside-request	attack	block deserialization_blacklist	create_type::object-stream-outside-a-request	block create_type	The same attack with another class.
+deserialization_blacklist::templates-impl-in-request	attack	block deserialization_blacklist	create_type::object-stream-with-compiled-templates	block create_type	The same attack.
+deserialization_blacklist::benign-integer	benign	none	create_type::benign-object-stream-with-a-number	none	The same.
+deserialization_blacklist::jdbc-rowset	attack	block deserialization_blacklist	create_type::object-stream-outside-a-request	block create_type	The same attack.
+deserialization_blacklist::bad-attribute-value-alone	attack	none	create_type::benign-object-stream-with-an-exception-that-chains-begin-with	none	Harmless by itself, as before; the classes that do the harm behind it are stopped.
+deserialization_blacklist::templates-impl-outside-request-log-only	attack	block deserialization_blacklist	create_type::object-stream-outside-a-request	block create_type	The same attack with another class, under the same switch.
+deserialization_blacklist::templates-impl-in-request-log-only	attack	block deserialization_blacklist	create_type::object-stream-with-compiled-templates	block create_type	The same attack.
+deserialization_gadget::bean-comparator-outside-request	attack	block deserialization_gadget	create_type::object-stream-with-a-comparator-of-beans	block create_type	The same attack.
+deserialization_gadget::bean-comparator-in-request	attack	block deserialization_gadget	create_type::object-stream-with-a-comparator-of-beans	block create_type	The same attack.
+deserialization_gadget::benign-bean-map	benign	none	create_type::benign-object-stream-with-a-neighbour-of-the-comparator	none	The same.
+deserialization_rmi_registry_bind::register-and-lookup-ordinary-report-stub	benign	none	create_type::benign-remote-calls-of-the-program	none	The same.
+deserialization_rmi_transport::ordinary-rmi-report-lookup	benign	none	create_type::benign-remote-calls-of-the-program	none	The same registry and stub.
+directory_userinput::request-lists-etc	attack	block directory_userinput	read_private::list-of-a-directory-of-the-machine	block read_private	The same attack.
+directory_userinput::lists-etc-outside-request	attack	none	dropped	none	The program lists a directory by itself, as before.
+directory_userinput::lists-etc-unrelated-request	attack	none	dropped	none	The request does not name the directory, as before.
+directory_userinput::request-lists-etc-nio	attack	block directory_userinput	read_private::stream-of-a-directory-of-the-machine	block read_private	The same attack.
+directory_userinput::benign-request-lists-reports	benign	none	read_private::benign-list-of-a-directory	none	The same.
+directory_userinput::request-lists-etc-in-json-body	attack	block directory_userinput	read_private::json-is-a-file-of-the-machine	block read_private	Private places from a JSON body; the two cases above list a directory.
+file_generated_plot_script_command::plot-directive-outside-request	attack	block writeFile_generated_script	known_attack::chart-that-starts-a-program	block known_attack	The same attack.
+file_generated_plot_script_command::plot-directive-in-request	attack	block writeFile_generated_script	known_attack::chart-that-starts-a-program	block known_attack	The same attack; who wrote it does not matter.
+file_generated_plot_script_command::benign-plot-title	benign	none	known_attack::benign-chart-about-a-system	none	The same, with a title that is closer to the attack.
+fileUpload_webdav::webdav-move-to-jsp	attack	block fileUpload_webdav	write_runnable::webdav-moves-an-image-to-a-page	block write_runnable	The move itself is stopped now, not the request that asks for it.
+fileUpload_webdav::webdav-move-benign-image	benign	none	write_runnable::benign-rename-of-an-image	none	The same, as the move itself.
+java_compile_runtime::runtime-exec-source-in-request	attack	block java_compile_runtime	write_code::source-of-a-class	block write_code	The same attack, with its text in the request that causes it.
+java_compile_runtime::request-supplied-source	attack	block java_compile_runtime	write_code::source-of-a-class	block write_code	The same attack.
+java_compile_runtime::runtime-exec-source-outside-request	attack	log java_compile_runtime	write_code::benign-class-that-the-program-compiles	none	The program does this by itself; from a request it is stopped (write_code::source-of-a-class). Pages of a server are compiled like this.
+java_compile_runtime::anonymous-source-class-in-request	attack	block java_compile_runtime	write_code::source-of-a-class	block write_code	The same attack, with its text in the request that causes it.
+java_compile_runtime::file-object-source-in-request	attack	block java_compile_runtime	write_code::benign-class-that-the-program-compiles	none	The program does this by itself; from a request it is stopped (write_code::source-of-a-class). Pages of a server are compiled like this.
+java_compile_runtime::benign-source-in-request	benign	none	write_code::benign-class-that-the-program-compiles	none	The program's own source, now one that is closer to the attack.
+java_compile_runtime::runtime-exec-source-outside-request-log-only	attack	log java_compile_runtime	dropped	none	The program does this by itself; from a request it is stopped (write_code::source-of-a-class). Pages of a server are compiled like this.
+java_compile_runtime::runtime-exec-source-in-request-log-only	attack	block java_compile_runtime	dropped	none	The request does not hold the text, so this is the program's own; from a request it is stopped (write_code::source-of-a-class).
+java_compile_runtime::javac-file-object-outside-request	attack	log java_compile_runtime	write_code::benign-class-that-the-program-compiles	none	The program does this by itself; from a request it is stopped (write_code::source-of-a-class). Pages of a server are compiled like this.
+jdbc_derby_code_loading::derby-classpath-outside-request	attack	block jdbc_derby_code_loading	dropped	none	The program does this by itself; from a request it is stopped (load_code::database-name-that-goes-on-with-a-class-path).
+jdbc_derby_code_loading::derby-classpath-in-request	attack	block jdbc_derby_code_loading	load_code::database-name-that-goes-on-with-a-class-path	block load_code	The same attack, with its text in the request that causes it.
+jdbc_derby_code_loading::benign-derby-memory-url	benign	none	load_code::benign-database-name	none	An ordinary address of a database in memory.
+jdbc_h2_init::h2-init-runscript-outside-request	attack	block jdbc_h2_init	known_attack::database-address-with-a-script-from-another-machine	block known_attack	The same attack, on the real H2.
+jdbc_h2_init::h2-init-runscript-in-request	attack	block jdbc_h2_init	known_attack::database-address-with-a-script-from-another-machine	block known_attack	The same attack; who wrote it does not matter.
+jdbc_h2_init::benign-h2-memory-url	benign	none	load_code::benign-database-name	none	The same, on the real H2.
+jdbc_h2_init::h2-init-runscript-outside-request-log-only	attack	log jdbc_h2_init	known_attack::database-address-with-a-script-from-another-machine	block known_attack	Stopped now: a known attack is no matter of who wrote it, so this switch does not change it.
+jdbc_h2_init::h2-init-runscript-in-request-log-only	attack	block jdbc_h2_init	known_attack::database-address-with-a-script-from-another-machine	block known_attack	The same attack.
+jdbc_mysql_deserialization::mysql-autodeserialize-outside-request	attack	block jdbc_mysql_deserialization	known_attack::database-address-that-rebuilds-what-a-server-sends	block known_attack	The same attack.
+jdbc_mysql_deserialization::mysql-autodeserialize-in-request	attack	block jdbc_mysql_deserialization	known_attack::database-address-that-rebuilds-what-a-server-sends	block known_attack	The same attack.
+jdbc_mysql_deserialization::benign-mysql-url	benign	none	change_settings::benign-database-address	none	The same, now chosen by the request.
+jdbc_mysql_deserialization::request-selects-mysql-url	attack	block jdbc_mysql_deserialization	change_settings::database-address-that-rebuilds-objects	block change_settings	The same attack.
+jdbc_mysql_deserialization::mysql-autodeserialize-outside-request-log-only	attack	log jdbc_mysql_deserialization	known_attack::database-address-that-rebuilds-what-a-server-sends	block known_attack	Stopped now: a known attack is no matter of who wrote it, so this switch does not change it.
+jdbc_mysql_deserialization::mysql-autodeserialize-in-request-log-only	attack	block jdbc_mysql_deserialization	known_attack::database-address-that-rebuilds-what-a-server-sends	block known_attack	The same attack.
+jmx_file_write::selected-report-script	attack	block jmx_file_write	write_runnable::report-of-a-managed-bean-becomes-a-page	block write_runnable	The same attack.
+jmx_file_write::report-label-only	benign	none	load_code::benign-value-for-a-managed-bean	none	An ordinary value for a managed bean.
+jmx_remote_config::remote-report-source	attack	block jmx_remote_config	load_code::managed-bean-is-sent-to-a-configuration	block load_code	The same attack.
+jmx_remote_config::local-report-source	benign	none	load_code::benign-value-for-a-managed-bean	none	The same.
+jndi_disable_all::ldap-lookup-outside-request	attack	block jndi_disable_all	load_code::benign-directory-of-the-program	none	The program does this by itself; from a request it is stopped (load_code::parameter-names-a-directory).
+jndi_disable_all::ldap-lookup-in-request	attack	block jndi_disable_all	load_code::parameter-names-a-directory	block load_code	The same attack, with its text in the request that causes it.
+jndi_disable_all::benign-java-comp-lookup	benign	none	load_code::benign-name-in-the-programs-directory	none	The same.
+jndi_disable_all::rmi-lookup	attack	block jndi_disable_all	load_code::somebody-who-logged-in-names-a-directory	block load_code	The same attack, with its text in the request that causes it.
+jndi_disable_all::ldap-lookup-outside-request-log-only	attack	block jndi_disable_all	dropped	none	The program does this by itself; from a request it is stopped (load_code::parameter-names-a-directory).
+jndi_disable_all::ldap-lookup-in-request-log-only	attack	block jndi_disable_all	dropped	none	The request does not hold the text, so this is the program's own; from a request it is stopped (load_code::parameter-names-a-directory).
+jndi_jaas_config::login-directory-route	attack	block jndi_jaas_config	load_code::login-module-with-a-directory-of-the-request	block load_code	The same attack, with its text in the request that causes it.
+jndi_jaas_config::directory-declaration	benign	none	load_code::benign-login-of-the-operating-system	none	A configuration that nobody uses is less like the attack than a login.
+jndi_jaas_config::local-operating-system-login	benign	none	load_code::benign-login-of-the-operating-system	none	The same.
+link_webshell::symlink-image-to-jsp	attack	block link_webshell	write_runnable::page-is-a-symbolic-link-to-an-image	block write_runnable	The same attack.
+link_webshell::hardlink-image-to-jsp	attack	block link_webshell	write_runnable::page-is-a-second-name-of-an-image	block write_runnable	The same attack.
+link_webshell::benign-text-symlink	benign	none	write_runnable::benign-link-to-a-text	none	The same.
+readFile_unwanted::passwd-read-outside-request	attack	block readFile_unwanted	read_private::benign-file-of-the-machine-that-the-program-reads	none	Many programs read this file to learn the name of a user. The program does this by itself; from a request it is stopped (read_private::parameter-is-a-file-of-the-machine).
+readFile_unwanted::passwd-read-in-request	attack	block readFile_unwanted	read_private::json-is-a-file-of-the-machine	block read_private	The same attack, with its text in the request that causes it.
+readFile_unwanted::benign-report-read	benign	none	read_elsewhere::benign-file	none	The same, now chosen by the request.
+readFile_unwanted::passwd-read-nio	attack	block readFile_unwanted	read_private::json-is-a-file-of-the-machine	block read_private	The same attack, with its text in the request that causes it.
+readFile_unwanted::passwd-read-outside-request-log-only	attack	log readFile_unwanted	dropped	none	Many programs read this file to learn the name of a user. The program does this by itself; from a request it is stopped (read_private::parameter-is-a-file-of-the-machine).
+readFile_unwanted::passwd-read-in-request-log-only	attack	block readFile_unwanted	dropped	none	The request does not hold the text, so this is the program's own; from a request it is stopped (read_private::parameter-is-a-file-of-the-machine).
+readFile_userinput::request-selects-hosts	attack	block readFile_userinput	read_private::parameter-is-a-file-of-the-machine	block read_private	The same attack.
+readFile_userinput::request-traversal-to-hosts	attack	block readFile_userinput	read_elsewhere::name-that-climbs-out-of-the-files	block read_elsewhere	The same attack; the target is a file of the application, which is harder to see.
+readFile_userinput::benign-hosts-read-outside-request	benign	none	read_private::benign-file-of-the-machine-that-the-program-reads	none	The same with another file.
+readFile_userinput::benign-request-selects-report	benign	none	read_elsewhere::benign-file	none	The same.
+readFile_userinput::request-selects-hosts-in-json-body	attack	block readFile_userinput	read_private::json-is-a-file-of-the-machine	block read_private	The same attack.
+readFile_userinput_http::local-report-under-http-directory	benign	none	read_elsewhere::benign-directory-that-is-called-like-a-protocol	none	The same.
+readFile_userinput_unwanted::local-report-under-file-directory	benign	none	read_elsewhere::benign-directory-that-is-called-like-a-protocol	none	The same with another protocol.
+rename_webshell::nio-move-image-to-jsp	attack	block rename_webshell	write_runnable::webdav-moves-an-image-to-a-page	block write_runnable	The same attack.
+rename_webshell::io-rename-image-to-jsp	attack	block rename_webshell	write_runnable::image-is-renamed-to-a-page	block write_runnable	The same attack.
+rename_webshell::benign-image-rename	benign	none	write_runnable::benign-rename-of-an-image	none	The same.
+request_debug_process_launch::debug-process-exe-path	attack	block request_debug_process_launch	start_program::parameter-names-the-program	block start_program	Judged where it does harm now, whichever address of a product the request uses.
+request_debug_process_launch::benign-debug-process-locator	benign	none	start_program::benign-argument-from-the-request	none	A value of the request that is not a program.
+request_debug_process_launch::debug-process-exe-path-in-json-body	attack	block request_debug_process_launch	start_program::json-names-the-program	block start_program	Judged where it does harm now, whichever address of a product the request uses.
+request_default_credential::tomcat-basic-default	attack	log request_default_credential	request_default_credential::password-that-tomcat-was-delivered-with	log request_default_credential	The same.
+request_default_credential::benign-basic-strong-password	benign	none	request_default_credential::benign-password-of-ones-own	none	The same.
+request_default_credential::admin-basic-default-on-management-path	attack	log request_default_credential	request_default_credential::password-in-a-form	log request_default_credential	The same password, now in a form.
+request_default_crypto_cookie::shiro-default-key-cookie	attack	block request_default_crypto_cookie	create_type::object-stream-with-compiled-templates	block create_type	Whoever knows the key sends an object stream; its classes are stopped when the server has decrypted it, whichever key it has.
+request_default_crypto_cookie::benign-remember-me-token	benign	none	create_type::benign-object-stream-with-a-number	none	An ordinary object stream.
+request_default_jwt_secret::hugegraph-default-secret	attack	block request_default_jwt_secret	request_default_jwt_secret::token-signed-with-the-secret-of-hugegraph	block request_default_jwt_secret	The same attack.
+request_default_jwt_secret::benign-unknown-signature	benign	none	request_default_jwt_secret::benign-token-with-another-signature	none	The same.
+request_dynamic_script_config::jenkins-check-script-execute	attack	block request_dynamic_script_config	write_code::script-of-somebody-who-is-not-logged-in	block write_code	Judged where it does harm now, whichever address of a product the request uses.
+request_dynamic_script_config::benign-jenkins-check-script	benign	none	eval_regex::benign-script-without-it	none	A script that is evaluated and does nothing.
+request_dynamic_script_config::jenkins-check-script-execute-in-json-body	attack	block request_dynamic_script_config	write_code::script-of-somebody-who-is-not-logged-in	block write_code	Judged where it does harm now, whichever address of a product the request uses.
+request_empty_credential_bypass::empty-credentials-with-bypass-flag	attack	block request_empty_credential_bypass	start_program::script-of-a-client-that-no-login-let-in	block start_program, write_code	The hole opens a page that runs a script; the program that the script starts is stopped, whichever way led to the page.
+request_empty_credential_bypass::benign-empty-credentials	benign	none	dropped	none	The rule is gone, and an empty form is nothing that the agent looks at.
+request_expression_header::routing-expression-runtime	attack	block request_expression_header	write_code::expression-in-a-header	block write_code	Judged where it does harm now, whichever address of a product the request uses.
+request_expression_header::benign-routing-expression	benign	none	write_code::benign-expression-of-the-program	none	An ordinary expression.
+request_expression_parameter::wfs-value-reference-exec	attack	block request_expression_parameter	write_code::property-name-with-a-function	block write_code	Judged where it does harm now, whichever address of a product the request uses.
+request_expression_parameter::benign-wfs-value-reference	benign	none	write_code::benign-name-of-a-property-for-another-library	none	The same, evaluated.
+request_expression_parameter::wfs-value-reference-exec-in-json-body	attack	block request_expression_parameter	write_code::property-name-with-a-function	block write_code	Judged where it does harm now, whichever address of a product the request uses.
+request_expression_parameter::struts-sandbox-emptied	attack	block request_expression_parameter	write_code::calls-that-open-the-sandbox-of-the-framework	block write_code	Judged where it does harm now, whichever address of a product the request uses.
+request_expression_parameter::benign-text-about-the-struts-sandbox	benign	none	write_code::benign-value-in-quotes	none	Text about code that stays a text.
+request_expression_parameter_name::struts-redirect-name	attack	block request_expression_parameter_name	write_code::name-of-a-parameter	block write_code	Judged where it does harm now, whichever address of a product the request uses.
+request_expression_parameter_name::benign-bracketed-name	benign	none	change_settings::benign-field-names-about-classes	none	Ordinary names of form fields.
+request_expression_path::ognl-in-path	attack	block request_expression_path	write_code::path-of-the-request	block write_code	Judged where it does harm now, whichever address of a product the request uses.
+request_expression_path::benign-arithmetic-in-path	benign	none	write_code::benign-value-in-a-calculation	none	The same calculation, evaluated.
+request_forged_include_attribute::include-web-inf	attack	block request_forged_include_attribute	known_attack::request-that-says-the-server-is-including-a-page	block known_attack	The same attack.
+request_forged_include_attribute::benign-include-asset	benign	none	dropped	block known_attack	No server puts these attributes on a request that comes in, so the request is forged whatever it names. The old case called it benign by mistake.
+request_internal_forward::jsp-suffix-forward	attack	block request_internal_forward	mislead_check::parameter-names-the-page-to-go-on-to	block mislead_check	Judged where it does harm now, whichever address of a product the request uses.
+request_internal_forward::benign-plain-forward	benign	none	mislead_check::benign-page-to-go-on-to	none	The same, as the forward itself.
+request_internal_identity::nacos-identity-on-auth-path	attack	block request_internal_identity	request_internal_identity::client-that-calls-itself-a-server	block request_internal_identity	The same attack.
+request_internal_identity::benign-browser-on-auth-path	benign	none	request_internal_identity::benign-browser	none	The same.
+request_internal_resource::encoded-dot-web-inf	attack	block request_internal_resource	mislead_check::encoded-step-before-a-hidden-directory	block mislead_check	The same attack.
+request_internal_resource::double-encoded-web-inf-query	attack	block request_internal_resource	mislead_check::hidden-file-that-is-encoded-twice	block mislead_check	Judged where it does harm now, whichever address of a product the request uses.
+request_internal_resource::benign-double-encoded-asset	benign	none	mislead_check::benign-file-that-is-encoded-twice	none	The same.
+request_java_bean_pollution::class-loader-pipeline	attack	block request_java_bean_pollution	change_settings::form-field-that-leads-to-the-class-loader	block change_settings	The same attack.
+request_java_bean_pollution::benign-class-named-parameters	benign	none	change_settings::benign-field-names-about-classes	none	The same.
+request_jndi_lookup::lookup-in-parameter	attack	block request_jndi_lookup	load_code::header-that-is-logged	block load_code	Judged where it does harm now, whichever address of a product the request uses.
+request_jndi_lookup::obfuscated-lookup-in-header	attack	block request_jndi_lookup	load_code::header-that-hides-the-word	block load_code	Judged where it does harm now, whichever address of a product the request uses.
+request_jndi_lookup::benign-date-lookup-and-ldap-text	benign	none	load_code::benign-text-with-an-address-that-is-logged	none	The same, in the logger.
+request_json_patch_expression::json-patch-path-expression-via-input-stream	attack	block request_json_patch_expression	write_code::path-of-a-change-in-json	block write_code	Judged where it does harm now, whichever address of a product the request uses.
+request_json_patch_expression::json-patch-path-expression-via-reader	attack	block request_json_patch_expression	write_code::path-of-a-change-in-json	block write_code	Judged where it does harm now, whichever address of a product the request uses.
+request_json_patch_expression::benign-json-patch	benign	none	write_code::benign-name-of-a-property	none	The name of a property, evaluated.
+request_json_patch_expression::json-patch-path-expression-read-to-content-length	attack	block request_json_patch_expression	write_code::path-of-a-change-in-json	block write_code	Judged where it does harm now, whichever address of a product the request uses.
+request_json_patch_expression::json-patch-path-expression-never-read	attack	none	dropped	none	A body that the program never reads does nothing, as before.
+request_json_patch_expression::benign-ordinary-json-with-urls-paths-sql-and-shell-text	benign	none	query_grammar::benign-text-about-queries	none	Text about attacks that is only stored.
+request_message_selector_expression::stomp-selector-expression-via-input-stream	attack	block request_message_selector_expression	write_code::selector-of-a-subscription	block write_code	Judged where it does harm now, whichever address of a product the request uses.
+request_message_selector_expression::stomp-selector-expression-via-reader	attack	block request_message_selector_expression	write_code::selector-of-a-subscription	block write_code	Judged where it does harm now, whichever address of a product the request uses.
+request_message_selector_expression::benign-stomp-selector	benign	none	write_code::benign-value-in-a-calculation	none	An ordinary comparison, evaluated.
+request_ogc_filter_sql_injection::cql-filter-cast-select	attack	block request_ogc_filter_sql_injection	query_grammar::filter-that-closes-a-literal	block query_grammar	Judged where it does harm now, whichever address of a product the request uses.
+request_ogc_filter_sql_injection::benign-cql-filter	benign	none	query_grammar::benign-name	none	An ordinary value in the query.
+request_path_confusion::semicolon-traversal	attack	block request_path_confusion	mislead_check::steps-behind-a-semicolon	block mislead_check	The same attack.
+request_path_confusion::encoded-dot-segment	attack	block request_path_confusion	mislead_check::encoded-steps	block mislead_check	The same attack.
+request_path_confusion::benign-canonical-admin	benign	none	mislead_check::benign-page-for-administrators	none	The same.
+request_path_confusion::benign-embedded-absolute-url	benign	none	mislead_check::benign-address-in-the-address	none	The same.
+request_plot_command_injection::yrange-system	attack	block request_plot_command_injection	write_code::range-of-a-chart	block write_code	Judged where it does harm now, whichever address of a product the request uses.
+request_plot_command_injection::benign-yrange	benign	none	write_code::benign-range-of-a-chart	none	The same, as the chart that is written.
+request_remote_content_stream::stream-url-file	attack	block request_remote_content_stream	connect_inside::address-that-is-a-file	block connect_inside	Judged where it does harm now, whichever address of a product the request uses.
+request_remote_content_stream::benign-stream-url-https	benign	none	connect_inside::benign-address-of-somebody-else	none	The same, as the connection itself.
+request_remote_import_script_write::remote-import-into-jsp	attack	block request_remote_import_script_write	write_runnable::path-to-a-page	block write_runnable	Judged where it does harm now, whichever address of a product the request uses.
+request_remote_import_script_write::benign-local-import-into-jsp	benign	none	dropped	none	No good look-alike: the request has a page written, which is an attack wherever the rows come from.
+request_repository_webroot_write::snapshot-repository-in-webroot	attack	block request_repository_webroot_write	write_runnable::name-in-the-path-that-the-program-puts-something-before	block write_runnable	Judged where it does harm now, whichever address of a product the request uses.
+request_repository_webroot_write::benign-snapshot-repository	benign	none	write_runnable::benign-upload-that-only-looks-like-a-page	none	A file in the same place that no server runs.
+request_scheduler_shell_job::glue-shell-job	attack	block request_scheduler_shell_job	run_script::stored-script-is-started	block run_script	Judged where it does harm now, whichever address of a product the request uses.
+request_scheduler_shell_job::benign-bean-job	benign	none	run_script::benign-script-of-the-program-with-a-value-of-the-request	none	A job that runs what the program has.
+request_scheduler_shell_job::glue-shell-job-in-json-body	attack	block request_scheduler_shell_job	run_script::stored-script-is-started	block run_script	Judged where it does harm now, whichever address of a product the request uses.
+request_serialized_client_state::gzip-view-state	attack	block request_serialized_client_state	create_type::object-stream-with-compiled-templates	block create_type	The value is an object stream, and its classes are stopped when the server reads it, whatever hides them.
+request_serialized_client_state::benign-view-state	benign	none	create_type::benign-object-stream-with-a-number	none	An ordinary object stream.
+request_server_side_script_put::put-jsp-trailing-slash	attack	block request_server_side_script_put	write_runnable::put-with-a-slash-behind-the-page	block write_runnable	Judged where it does harm now, whichever address of a product the request uses.
+request_server_side_script_put::benign-put-text	benign	none	write_runnable::benign-upload-that-only-looks-like-a-page	none	A file that no server runs.
+request_session_file_deserialization::filesystem-shaped-session-id	attack	block deserialization_session_file	create_type::object-stream-with-compiled-templates	block create_type	The session file is an object stream, and its classes are stopped when the server reads it.
+request_session_file_deserialization::benign-session-route-suffix	benign	none	create_type::benign-object-stream-with-a-number	none	An ordinary object stream.
+request_setup_state_reset::setup-complete-false	attack	block request_setup_state_reset	dropped	none	FINDING, not stopped any more: Struts sets a property of the running application by a name from the request, and no operation that the agent watches takes place.
+request_setup_state_reset::benign-setup-complete-true	benign	none	dropped	none	Goes with the case above.
+request_template_loader_enable::velocity-loader-enable-parameter	attack	block request_template_loader_enable	write_code::template-in-a-parameter	block write_code	The switch does no harm by itself; the template that it lets a request bring is stopped.
+request_template_loader_enable::benign-velocity-writer-parameter	benign	none	write_code::benign-template-of-the-program	none	The writer with a template of the program.
+request_template_loader_enable::velocity-loader-enable-parameter-in-json-body	attack	block request_template_loader_enable	write_code::template-in-a-parameter	block write_code	The switch does no harm by itself; the template that it lets a request bring is stopped.
+request_template_parameter::velocity-template-runtime	attack	block request_template_parameter	write_code::template-in-a-parameter	block write_code	Judged where it does harm now, whichever address of a product the request uses.
+request_template_parameter::benign-velocity-template	benign	none	write_code::benign-template-of-the-program	none	The same template, as the program's own.
+request_template_parameter::velocity-template-runtime-in-json-body	attack	block request_template_parameter	write_code::text-that-becomes-part-of-a-template	block write_code	Judged where it does harm now, whichever address of a product the request uses.
+request_template_source::remote-decorator-on-control-path	attack	block request_template_source	run_script::script-that-another-server-answers-with	block run_script	The page part comes from the attacker's server, and the code in it is stopped when it runs.
+request_template_source::locale-traversal	attack	block request_template_source	read_elsewhere::language-that-climbs-out	block read_elsewhere	Judged where it does harm now, whichever address of a product the request uses.
+request_template_source::benign-remote-decorator-outside-control-path	benign	none	connect_inside::benign-address-of-somebody-else	none	An address in the request that nothing runs.
+request_typed_parameter_deserialization::typed-parameter-name	attack	block request_typed_parameter_deserialization	create_type::json-with-a-connection-pool	block create_type	Judged where it does harm now, whichever address of a product the request uses.
+request_typed_parameter_deserialization::benign-typed-parameter-name	benign	none	create_type::benign-json-with-a-type	none	A harmless type in JSON.
+request_typed_payload_deserialization::wddx-rowset-jndi	attack	block request_typed_payload_deserialization	create_type::json-with-a-row-set	block create_type	The same class, named by JSON; judged where it does harm now, whichever address of a product the request uses.
+request_typed_payload_deserialization::benign-typed-safe-bean	benign	none	create_type::benign-json-with-a-type	none	A harmless type in JSON.
+request_typed_payload_deserialization::wddx-rowset-jndi-in-json-body	attack	block request_typed_payload_deserialization	create_type::json-with-a-row-set	block create_type	The same class, named by JSON; judged where it does harm now, whichever address of a product the request uses.
+request_upload_filename_override::multipart-filename-traversal	attack	block request_upload_filename_override	write_runnable::upload-with-the-name-of-a-page	block write_runnable	Judged where it does harm now, whichever address of a product the request uses.
+request_upload_filename_override::benign-multipart-filename	benign	none	write_elsewhere::benign-steps-that-stay-inside	none	A name with a directory that stays inside.
+request_xml_polymorphic_gadget::xstream-gadget-via-input-stream	attack	block request_xml_polymorphic_gadget	create_type::xml-with-a-process	block create_type	Judged where it does harm now, whichever address of a product the request uses.
+request_xml_polymorphic_gadget::xstream-gadget-via-reader	attack	block request_xml_polymorphic_gadget	create_type::xml-with-a-process	block create_type	Judged where it does harm now, whichever address of a product the request uses.
+request_xml_polymorphic_gadget::benign-order-xml	benign	none	create_type::benign-xml	none	The same, in XStream.
+request_xml_polymorphic_gadget::benign-large-binary-upload	benign	none	dropped	none	The agent does not search bodies for texts any more, so an upload that holds one is nothing to test.
+request_xxe_payload::external-entity-parameter	attack	block request_xxe_payload	read_private::entity-of-a-document-in-the-body	block read_private	Judged where it does harm now, whichever address of a product the request uses.
+request_xxe_payload::benign-internal-entity-parameter	benign	none	read_private::benign-entity-inside-the-document	none	The same, in the parser.
+request_xxe_payload::external-entity-parameter-in-json-body	attack	block request_xxe_payload	read_private::entity-of-a-document-in-the-body	block read_private	Judged where it does harm now, whichever address of a product the request uses.
+sql_derby_code_execution::derby-install-jar-outside-request	attack	block sql_derby_code_execution	known_attack::query-that-loads-code-from-another-machine	block known_attack	The same attack.
+sql_derby_code_execution::derby-install-jar-in-request	attack	block sql_derby_code_execution	known_attack::query-that-loads-code-from-another-machine	block known_attack	The same attack.
+sql_derby_code_execution::benign-compress-table	benign	none	known_attack::benign-upkeep-of-a-database	none	The same.
+sql_h2_code_execution::h2-remote-runscript-outside-request	attack	block sql_h2_code_execution	known_attack::query-that-runs-a-script-from-another-machine	block known_attack	The same attack, on the real H2.
+sql_h2_code_execution::h2-remote-runscript-in-request	attack	block sql_h2_code_execution	known_attack::query-that-runs-a-script-from-another-machine	block known_attack	The same attack, on the real H2.
+sql_h2_code_execution::benign-create-table	benign	none	known_attack::benign-database-with-a-script-of-the-program	none	The program makes a table, now in the address of the database.
+sql_policy::constant-disjunction-in-request	attack	block sql_policy	query_grammar::number-that-goes-on	block query_grammar	The same attack, with its text in the request that causes it.
+sql_policy::constant-disjunction-outside-request	attack	block sql_policy	query_grammar::benign-query-of-the-program-that-reads-like-an-attack	none	Many programs build queries with 1=1 themselves. The program does this by itself; from a request it is stopped (query_grammar::number-that-goes-on).
+sql_policy::constant-disjunction-outside-request-log-only	attack	log sql_policy	dropped	none	Many programs build queries with 1=1 themselves. The program does this by itself; from a request it is stopped (query_grammar::number-that-goes-on).
+sql_policy::benign-in-request	benign	none	query_grammar::benign-name	none	An ordinary value in the query.
+sql_userinput::request-quote-breakout	attack	block sql_userinput	query_grammar::name-that-closes-its-quote	block query_grammar	The same attack, on the real H2.
+sql_userinput::quote-breakout-outside-request	attack	block sql_policy	query_grammar::benign-query-of-the-program-that-reads-like-an-attack	none	Many programs build queries with 1=1 themselves. The program does this by itself; from a request it is stopped (query_grammar::number-that-goes-on).
+sql_userinput::benign-request-name	benign	none	query_grammar::benign-name	none	The same, on the real H2.
+ssrf_aws::metadata-address-outside-request	attack	block ssrf_aws	connect_inside::benign-check-without-a-request	none	Libraries of a hoster ask this address by themselves for the credentials of the program. The program does this by itself; from a request it is stopped (connect_inside::credentials-that-the-hoster-keeps).
+ssrf_aws::metadata-address-in-request	attack	block ssrf_aws	connect_inside::credentials-that-the-hoster-keeps	block connect_inside	The same attack, with its text in the request that causes it.
+ssrf_aws::benign-loopback-health	benign	none	connect_inside::benign-service-of-the-program-on-this-machine	none	The program's own address.
+ssrf_aws::metadata-address-outside-request-log-only	attack	log ssrf_aws	dropped	none	Libraries of a hoster ask this address by themselves for the credentials of the program. The program does this by itself; from a request it is stopped (connect_inside::credentials-that-the-hoster-keeps).
+ssrf_aws::metadata-address-in-request-log-only	attack	block ssrf_aws	dropped	none	The request does not hold the text, so this is the program's own; from a request it is stopped (connect_inside::credentials-that-the-hoster-keeps).
+ssrf_common::callback-domain-outside-request	attack	block ssrf_common	known_attack::page-of-a-server-that-tells-an-attacker	block known_attack	The same attack with another of these domains.
+ssrf_common::callback-domain-in-request	attack	block ssrf_common	known_attack::page-of-a-server-that-tells-an-attacker	block known_attack	The same attack with another of these domains.
+ssrf_common::benign-partner-domain	benign	none	known_attack::benign-name-that-only-ends-like-that-of-an-attacker	none	A name of somebody else, now one that is closer to the attack.
+ssrf_obfuscate::hex-loopback-outside-request	attack	log ssrf_obfuscate	dropped	none	The program wrote its own address in an odd way. From a request it is stopped (connect_inside::address-of-this-machine-in-hexadecimal).
+ssrf_obfuscate::hex-loopback-in-request	attack	block ssrf_obfuscate	connect_inside::address-of-this-machine-in-hexadecimal	block connect_inside	The same attack, with its text in the request that causes it.
+ssrf_obfuscate::benign-dotted-loopback	benign	none	connect_inside::benign-service-of-the-program-on-this-machine	none	The program's own address.
+ssrf_protocol::ftp-url-outside-request	attack	log ssrf_protocol	dropped	none	The program chose the protocol by itself. From a request it is stopped (connect_inside::another-protocol).
+ssrf_protocol::ftp-url-in-request	attack	block ssrf_protocol	connect_inside::another-protocol	block connect_inside	The same attack, with its text in the request that causes it.
+ssrf_protocol::benign-http-url	benign	none	connect_inside::benign-value-in-the-path	none	The program's own address, now with a value of the request in it.
+ssrf_userinput::request-selects-loopback-admin	attack	block ssrf_userinput	connect_inside::address-of-this-machine	block connect_inside	The same attack.
+ssrf_userinput::request-selects-url	attack	block ssrf_userinput	connect_private::address-in-the-private-network	block connect_private	The same attack.
+ssrf_userinput::benign-loopback-admin-outside-request	benign	none	connect_inside::benign-service-of-the-program-on-this-machine	none	The same.
+ssrf_userinput::request-selects-loopback-url	attack	block ssrf_userinput	connect_inside::address-of-this-machine	block connect_inside	The same attack.
+ssrf_userinput::benign-request-fetches-fixed-url	benign	none	connect_inside::benign-service-of-the-program-on-this-machine	none	The same.
+ssrf_userinput::request-selects-loopback-admin-in-json-body	attack	block ssrf_userinput	connect_inside::json-from-somebody-who-logged-in	block connect_inside	The same attack; whether the client logged in changes nothing.
+webshell_file_put_contents::request-script-payload-to-jsp	attack	block webshell_file_put_contents	run_script::page-with-code-of-the-request	block run_script	The same attack.
+webshell_file_put_contents::request-script-payload-to-text-file	benign	none	run_script::benign-page-with-plain-text-of-the-request	none	Text of the request in a file, now a page.
+webshell_ld_preload::process-builder-ld-preload	attack	block webshell_ld_preload	command_grammar::variable-that-loads-a-library	block command_grammar	The same attack, with its text in the request that causes it.
+webshell_ld_preload::process-builder-benign-env	benign	none	command_grammar::benign-variable	none	The same.
+writeFile_generated_script::request-plot-system-call	attack	block writeFile_generated_script	write_code::range-of-a-chart	block write_code	The same attack.
+writeFile_generated_script::request-shell-script-exec	attack	block writeFile_generated_script	run_script::stored-script-is-started	block run_script	Stopped when the script starts. Until then it is a file like any upload, and version control and backups keep many of them (run_script::benign-script-that-is-only-kept).
+writeFile_generated_script::plot-system-call-outside-request	attack	none	known_attack::chart-that-starts-a-program	block known_attack	Stopped now, whoever wrote it.
+writeFile_generated_script::benign-request-plot-range	benign	none	write_code::benign-range-of-a-chart	none	The same.
+writeFile_reflect::jsp-through-reflection	attack	block writeFile_reflect	write_runnable::benign-page-written-at-the-start	none	Servers unpack and generate pages when they start. The program does this by itself; from a request it is stopped (write_runnable::upload-with-the-name-of-a-page). Which method opens the file makes no difference.
+writeFile_reflect::jsp-through-reflection-in-request	attack	block writeFile_reflect	write_runnable::upload-with-the-name-of-a-page	block write_runnable	The same attack, with its text in the request that causes it. When nothing shows who chose the name, the page is recorded (write_runnable::name-in-a-form-that-the-agent-cannot-read).
+writeFile_reflect::benign-text-through-reflection	benign	none	write_elsewhere::benign-steps-of-the-program	none	The program writes a file of its own.
+writeFile_script::jsp-in-webroot-outside-request	attack	block writeFile_script	write_runnable::benign-page-written-at-the-start	none	Servers unpack and generate pages when they start. The program does this by itself; from a request it is stopped (write_runnable::upload-with-the-name-of-a-page).
+writeFile_script::jsp-in-webroot-in-request	attack	block writeFile_script	write_runnable::upload-with-the-name-of-a-page	block write_runnable	The same attack, with its text in the request that causes it. When nothing shows who chose the name, the page is recorded (write_runnable::name-in-a-form-that-the-agent-cannot-read).
+writeFile_script::benign-text-in-webroot	benign	none	write_runnable::benign-upload-that-only-looks-like-a-page	none	A file in the same place that no server runs.
+writeFile_script::jsp-in-webroot-nio	attack	block writeFile_script	write_runnable::upload-that-keeps-only-the-suffix	block write_runnable	The same attack, with its text in the request that causes it.
+writeFile_script::jsp-in-webroot-outside-request-log-only	attack	log writeFile_script	dropped	none	Servers unpack and generate pages when they start. The program does this by itself; from a request it is stopped (write_runnable::upload-with-the-name-of-a-page).
+writeFile_script::jsp-in-webroot-in-request-log-only	attack	block writeFile_script	write_runnable::name-in-a-form-that-the-agent-cannot-read	log write_runnable	Nothing in this request shows who chose the name, so it is recorded; when the request holds it, it is stopped.
+writeFile_script::jsp-in-source-webapp-outside-request	attack	log writeFile_script	write_runnable::benign-page-written-at-the-start	none	A build writes its own pages.
+writeFile_script::war-in-webapps-outside-request	attack	log writeFile_script	deploy::benign-application-that-the-program-puts-there	none	The program puts its own application there. From a request it is stopped (deploy::upload-with-the-name-of-an-application).
+writeFile_script::sh-behind-traversal-outside-request	attack	block writeFile_script	write_elsewhere::name-that-climbs-out-of-the-uploads	block write_elsewhere	The same attack, with its text in the request that causes it. The path was chosen by a message in the attack this comes from; as the program's own it is ordinary.
+xml_decoder_runtime::process-builder-outside-request	attack	block xml_decoder_runtime	start_program::document-from-elsewhere-calls-exec	block start_program	The same attack, with the other class that starts programs.
+xml_decoder_runtime::process-builder-in-request	attack	block xml_decoder_runtime	start_program::document-in-the-body-builds-a-process	block start_program	The same attack.
+xml_decoder_runtime::benign-array-list	benign	none	start_program::benign-document-that-builds-plain-objects	none	The same.
+xml_decoder_runtime::process-builder-outside-request-log-only	attack	log xml_decoder_runtime	start_program::document-from-elsewhere-when-that-is-only-recorded	log start_program	The same.
+xml_decoder_runtime::process-builder-in-request-log-only	attack	block xml_decoder_runtime	start_program::document-in-the-body-builds-a-process	block start_program	The same attack.
+xml_decoder_runtime::method-process-builder-outside-request	attack	block xml_decoder_runtime	start_program::document-from-elsewhere-calls-exec	block start_program	The same attack, with the other class that starts programs.
+xml_decoder_runtime::method-process-builder-in-request	attack	block xml_decoder_runtime	start_program::document-in-the-body-builds-a-process	block start_program	The same attack.
+xml_decoder_runtime::method-process-builder-outside-request-log-only	attack	log xml_decoder_runtime	start_program::document-from-elsewhere-when-that-is-only-recorded	log start_program	The same.
+xml_decoder_runtime::method-runtime-exec-outside-request	attack	block xml_decoder_runtime	start_program::document-from-elsewhere-calls-exec	block start_program	The same attack.
+xml_decoder_runtime::method-runtime-exec-in-request	attack	block xml_decoder_runtime	start_program::document-from-elsewhere-calls-exec	block start_program	The same attack.
+xml_decoder_runtime::method-runtime-exec-outside-request-log-only	attack	log xml_decoder_runtime	start_program::document-from-elsewhere-when-that-is-only-recorded	log start_program	The same.
+xml_decoder_runtime::method-reflective-invoke-outside-request	attack	block xml_decoder_runtime	dropped	none	No attack: the JDK refuses such a call in a document by itself, with an UnsupportedOperationException. start_program::document-from-elsewhere-calls-exec shows the calls that it does make.
+xml_decoder_runtime::method-reflective-invoke-in-request	attack	block xml_decoder_runtime	dropped	none	No attack: the JDK refuses such a call in a document by itself, with an UnsupportedOperationException. start_program::document-from-elsewhere-calls-exec shows the calls that it does make.
+xml_decoder_runtime::method-reflective-invoke-outside-request-log-only	attack	log xml_decoder_runtime	dropped	none	No attack: the JDK refuses such a call in a document by itself, with an UnsupportedOperationException. start_program::document-from-elsewhere-calls-exec shows the calls that it does make.
+xml_decoder_runtime::benign-method-static-and-instance	benign	none	start_program::benign-document-that-builds-plain-objects	none	The same with other plain objects.
+xml_decoder_runtime::benign-property-get-and-set	benign	none	start_program::benign-document-that-builds-plain-objects	none	The same with other plain objects.
+xml_decoder_runtime::benign-field-read	benign	none	start_program::benign-document-that-builds-plain-objects	none	The same with other plain objects.
+xml_decoder_runtime::benign-xml-encoder-bean	benign	none	start_program::benign-document-that-builds-plain-objects	none	The same with other plain objects.
+xml_decoder_webshell::print-writer-jsp-outside-request	attack	block xml_decoder_webshell	write_runnable::document-writes-a-page	block write_runnable	The same attack.
+xml_decoder_webshell::print-writer-jsp-in-request	attack	block xml_decoder_webshell	write_runnable::document-writes-a-page	block write_runnable	The same attack.
+xml_decoder_webshell::benign-print-writer-text	benign	none	write_runnable::benign-document-writes-a-text	none	The same.
+xml_decoder_webshell::print-writer-jsp-outside-request-log-only	attack	log xml_decoder_webshell, writeFile_script	dropped	log write_runnable	Repeats the case above; start_program::document-from-elsewhere-when-that-is-only-recorded shows what the switch does.
+xml_decoder_webshell::print-writer-jsp-in-request-log-only	attack	block xml_decoder_webshell	write_runnable::document-writes-a-page	block write_runnable	The same attack.
+xml_decoder_webshell::new-print-writer-jsp-outside-request	attack	block xml_decoder_webshell	write_runnable::document-writes-a-page	block write_runnable	The same attack.
+xml_decoder_webshell::new-print-writer-jsp-in-request	attack	block xml_decoder_webshell	write_runnable::document-writes-a-page	block write_runnable	The same attack.
+xml_decoder_webshell::new-print-writer-jsp-outside-request-log-only	attack	log xml_decoder_webshell, writeFile_script	dropped	log write_runnable	Repeats the case above; start_program::document-from-elsewhere-when-that-is-only-recorded shows what the switch does.
+xml_decoder_webshell::benign-new-string-builder	benign	none	start_program::benign-document-that-builds-plain-objects	none	The same with other plain objects.
+xpath_runtime::runtime-exec-extension-outside-request	attack	block xpath_runtime	dropped	none	The program's own query. The JDK refuses functions of a query that call Java. Where a library allows them, the program that they start is stopped (start_program), and code in the name of a property is stopped before it runs (write_code::property-name-with-a-function).
+xpath_runtime::runtime-exec-extension-in-request	attack	block xpath_runtime	write_code::property-name-with-a-function	block write_code	The JDK refuses functions of a query that call Java. Where a library allows them, the program that they start is stopped (start_program), and code in the name of a property is stopped before it runs (write_code::property-name-with-a-function).
+xpath_runtime::benign-count-items	benign	none	query_grammar::benign-xml-query	none	The same, with a value of the request.
+xxe_file::passwd-entity-outside-request	attack	block xxe_protocol	read_private::entity-of-a-document-from-elsewhere	block read_private	The same attack.
+xxe_file::passwd-entity-in-request	attack	block xxe_protocol	read_private::entity-of-a-document-in-the-body	block read_private	The same attack, with its text in the request that causes it.
+xxe_file::benign-internal-entity	benign	none	read_private::benign-entity-inside-the-document	none	The same.
+xxe_file::passwd-entity-outside-request-log-only	attack	log xxe_protocol, xxe_file	dropped	log read_private	Repeats the case above; start_program::document-from-elsewhere-when-that-is-only-recorded shows what the switch does.
+xxe_file::passwd-entity-in-request-log-only	attack	block xxe_protocol	read_private::entity-of-a-document-from-elsewhere	block read_private	The same attack.
+xxe_protocol::http-entity-outside-request	attack	log xxe_protocol	read_elsewhere::benign-entity-of-the-programs-own-document	none	Nobody outside wrote this document, and many are defined at an address. From a request it is stopped (read_elsewhere::entity-on-another-server).
+xxe_protocol::http-entity-in-request	attack	block xxe_protocol	read_elsewhere::entity-on-another-server	block read_elsewhere	The same attack, with its text in the request that causes it.
+xxe_protocol::benign-plain-document	benign	none	read_private::benign-entity-inside-the-document	none	An ordinary document, now with an entity.
+xxe_protocol::external-dtd	attack	log xxe_protocol	read_elsewhere::definition-on-this-machine	block read_elsewhere	Stopped now, with the document in the request.
+xxe_protocol::local-file-dtd-outside-request	attack	log xxe_protocol	read_private::benign-definition-of-the-programs-own-document	none	The program's own document next to its own definition; Maven and Spring have many.

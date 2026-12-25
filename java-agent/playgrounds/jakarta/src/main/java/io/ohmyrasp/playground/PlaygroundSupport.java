@@ -1,7 +1,6 @@
 package io.ohmyrasp.playground;
 
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.ObjectOutputStream;
@@ -104,39 +103,6 @@ final class PlaygroundSupport {
         params,
         headers,
         body);
-  }
-
-  static boolean enterAgentRequest(HttpServletRequest request, HttpServletResponse response)
-      throws Exception {
-    try {
-      Class<?> hooks = Class.forName("io.ohmyrasp.agent.hook.OhMyRaspHooks");
-      hooks
-          .getMethod("enterHttpRequest", Object.class, Object.class)
-          .invoke(null, request, response);
-      return true;
-    } catch (ClassNotFoundException noAgent) {
-      return false;
-    } catch (InvocationTargetException e) {
-      Throwable cause = e.getCause();
-      if (isOhMyRaspBlock(cause) && cause instanceof RuntimeException runtimeException) {
-        throw runtimeException;
-      }
-      if (cause instanceof Exception exception) {
-        throw exception;
-      }
-      if (cause instanceof Error error) {
-        throw error;
-      }
-      throw e;
-    }
-  }
-
-  static void exitAgentRequest() {
-    try {
-      hook("exitHttpRequest", new Class<?>[] {});
-    } catch (Exception ignored) {
-      // Request teardown should never mask the playground response.
-    }
   }
 
   static boolean isOhMyRaspBlock(Throwable throwable) {

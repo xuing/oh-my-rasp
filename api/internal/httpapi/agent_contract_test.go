@@ -106,6 +106,68 @@ func TestTheDaemonsUploadsAtTheSharedLimitsPassTheEdge(t *testing.T) {
 	}
 }
 
+// A host may run an agent of an older release beside a current daemon and API.
+// Every example of a detection, from the present agent and from the older ones,
+// is stored with the rule and the action that the agent wrote.
+func TestDetectionsOfPresentAndOlderAgentsAreStored(t *testing.T) {
+	client := newTestClient(t)
+	token := client.login(t)
+	examples, err := filepath.Glob("../../../java-agent/contracts/agent-daemon/events/*/detection-*.json")
+	if err != nil || len(examples) == 0 {
+		t.Fatalf("expected examples of detections, got %v, %v", examples, err)
+	}
+	for _, path := range examples {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var event struct {
+			Hook, Algorithm, Action, Message string
+			Confidence                       int
+			Scope                            string `json:"evidence_scope"`
+			Details, Request                 map[string]any
+		}
+		if err := json.Unmarshal(raw, &event); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		// As detection_attributes in daemon/src/model.rs puts them together.
+		attributes := map[string]any{"action": event.Action, "confidence": event.Confidence}
+		if event.Scope != "" {
+			attributes["evidence_scope"] = event.Scope
+		}
+		for name, value := range event.Details {
+			attributes["detail."+name] = value
+		}
+		for _, name := range []string{"method", "uri", "query", "remote_addr"} {
+			if value, ok := event.Request[name]; ok {
+				attributes["request."+name] = value
+			}
+		}
+		stored := client.requestWithHeaders(t, http.MethodPost, "/api/v1/events/attack", defaultAppHeaders(), map[string]any{
+			"application_id": "app_default", "environment_id": "env_default",
+			"hook": event.Hook, "algorithm": event.Algorithm, "severity": "high", "message": event.Message, "attributes": attributes,
+		})
+		listed := client.request(t, http.MethodGet, "/api/v1/events/"+stringValue(t, stored, "id"), token, nil)
+		if listed["algorithm"] != event.Algorithm || !reflect.DeepEqual(listed["attributes"], decodedJSON(t, attributes)) {
+			t.Errorf("%s: expected the event as the agent wrote it, got %v", path, listed)
+		}
+	}
+}
+
+// decodedJSON returns the attributes as a JSON response holds them.
+func decodedJSON(t *testing.T, attributes map[string]any) map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(attributes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
 // The Java agent and the daemon parse these responses and branch on their
 // status and error codes, and agents in the field are not upgraded in step
 // with the control plane. A diff in testdata/agent_contract is a breaking

@@ -102,10 +102,10 @@ class WorkloadTests(unittest.TestCase):
                     groups = (
                         [
                             {
-                                "rule": "archive_traversal",
+                                "rule": "write_elsewhere",
                                 "action": "log",
                                 "count": 2,
-                                "algorithms": ["archive_traversal"],
+                                "algorithms": ["write_elsewhere"],
                             }
                         ]
                         if events and side == "block"
@@ -187,7 +187,7 @@ class WorkloadTests(unittest.TestCase):
                 (extra, "javalin-ordinary-files", 7, 2),
             )
             self.assertFalse(row["sameWorkload"])
-            self.assertEqual(row["rules"][0]["id"], "archive_traversal")
+            self.assertEqual(row["rules"][0]["id"], "write_elsewhere")
             for private in (
                 "unrelated-ref",
                 "unrelated-repo",

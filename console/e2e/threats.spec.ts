@@ -17,7 +17,7 @@ test("an attack opens from the keyboard, shows what the agent reported, and clos
   // The policy that judged it, at the version it ran: the link names both and opens the rules of
   // that version for what was detected.
   const policy = sheet.getByRole("link", { name: `${seed.policy.name} v1` });
-  await expect(policy).toHaveAttribute("href", `/policies/${seed.policy.id}?version=1&q=sql_userinput`);
+  await expect(policy).toHaveAttribute("href", `/policies/${seed.policy.id}?version=1&q=query_grammar`);
 
   // A modal: announced as one, and Tab never leaves it for the rows behind.
   await expect(sheet).toHaveAttribute("aria-modal", "true");

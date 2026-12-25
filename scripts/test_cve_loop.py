@@ -26,7 +26,7 @@ class CveLoopTest(unittest.TestCase):
     def test_a_report_names_the_case_that_failed(self) -> None:
         output = "\n".join([
             "compiling",
-            "FAIL command_common/benign-echo (benign, via sink) on the backport",
+            "FAIL command_grammar/benign-echo (benign, via sink) on the backport",
             "  declared: none",
             "  ended:    driver exited 1",
             *(f"    [Loaded java.lang.C{i} from rt.jar]" for i in range(200)),
@@ -34,7 +34,7 @@ class CveLoopTest(unittest.TestCase):
             "1 rule case(s) differ from what their file declares",
         ])
         lines = cve_loop.report_lines(output, 2)
-        self.assertEqual(lines[0], "FAIL command_common/benign-echo (benign, via sink) on the backport")
+        self.assertEqual(lines[0], "FAIL command_grammar/benign-echo (benign, via sink) on the backport")
         self.assertIn("  ended:    driver exited 1", lines)
         self.assertEqual(lines[-1], "1 rule case(s) differ from what their file declares")
         self.assertNotIn("compiling", lines)

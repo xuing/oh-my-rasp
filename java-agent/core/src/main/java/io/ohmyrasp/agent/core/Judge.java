@@ -118,7 +118,8 @@ public final class Judge {
       case QUERY_GRAMMAR, WRITE_CODE, RUN_SCRIPT, DEPLOY -> {
         boolean isQuestion = choice == Choice.QUERY_GRAMMAR || seen.operation() instanceof Load
             || seen.operation() instanceof Evaluate code && code.language() == Language.SCRIPT;
-        if (!part.covers(0, text.length())) yield Action.BLOCK;
+        // A script may be whole and still stand below lines of the program.
+        if (choice != Choice.RUN_SCRIPT && !part.covers(0, text.length())) yield Action.BLOCK;
         // Whoever speaks the protocol of a database does nothing else.
         if (isQuestion && caller == Request.Caller.PEER) yield Action.ALLOW;
         yield letIn || isQuestion && caller != Request.Caller.STRANGER ? Action.RECORD : Action.BLOCK;
@@ -126,9 +127,10 @@ public final class Judge {
       // A product for web sites lets people edit its pages, and knows how their names end.
       case WRITE_RUNNABLE -> letIn && part.author() == Author.OUTSIDE && isInCode(seen) ? Action.RECORD : Action.BLOCK;
       // A configuration file may name a class that writes a file, and a program cleans up through all kinds of helpers.
-      // Somebody who was let in may look after the files of a machine, but not after those of its operating system.
+      // Somebody who was let in may look after the files of a machine and says from the root on where they are, but not after
+      // those of its operating system. Nobody has to climb out of the directory that the program chose.
       case WRITE_ELSEWHERE -> Places.isPrivate(text) || Places.climbs(text) ? Action.BLOCK
-          : part.author() == Author.CONTENT && seen.content() == null ? Action.ALLOW : letIn && part.author() == Author.OUTSIDE ? Action.RECORD : Action.BLOCK;
+          : part.author() == Author.CONTENT && seen.content() == null ? Action.ALLOW : letIn && part.author() == Author.OUTSIDE && part.from() == 0 ? Action.RECORD : Action.BLOCK;
       case START_PROGRAM, LOAD_CODE, READ_PRIVATE -> isSetting ? Action.RECORD : Action.BLOCK;
       default -> Action.BLOCK;
     };

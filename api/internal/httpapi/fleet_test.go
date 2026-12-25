@@ -96,7 +96,7 @@ func TestPolicyVersionsAnswerCreatedOrExisting(t *testing.T) {
 	both := requireStatus(t, "an action beside rules", client.raw(t, http.MethodPost, "/api/v1/policies", token, nil, map[string]any{"name": "Both", "action": "log", "rules": []any{logRuleBody}}), http.StatusBadRequest)
 	requireFields(t, "an action beside rules", both, "/action not_allowed")
 	bare := map[string]any{"name": "Bare", "hook": "sql", "algorithm": "sql_userinput", "action": "block"}
-	contradictory := map[string]any{"name": "Never", "hook": "sql", "algorithm": "sql_userinput", "action": "block", "expression": `algorithm == "sql_policy"`}
+	contradictory := map[string]any{"name": "Never", "hook": "sql", "algorithm": "sql_userinput", "action": "block", "expression": `algorithm == "sql_regex"`}
 	never := requireStatus(t, "a rule that can never match", client.raw(t, http.MethodPost, path+"/versions", token, nil, map[string]any{"based_on_latest": 4, "rules": []any{bare, contradictory}}), http.StatusBadRequest)
 	requireFields(t, "a rule that can never match", never, "/rules/1/expression conflict")
 	version := requireStatus(t, "get version", client.raw(t, http.MethodGet, path+"/versions/1", token, nil, nil), http.StatusOK)

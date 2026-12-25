@@ -14,6 +14,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import pathlib
 import re
 import sys
@@ -26,8 +27,8 @@ FP_REPORT = JAVA_AGENT / "docs" / "FALSE-POSITIVE-REPORT.md"
 
 sys.path.insert(0, str(SCRIPTS_DIR))
 import acceptance_scripts  # noqa: E402
-import detector_entry_points  # noqa: E402
 import fixes_check  # noqa: E402  (deploy/shirudo/, which is on sys.path as this script's directory)
+import rule_catalogue  # noqa: E402
 
 PACKAGE = "ohmyrasp"
 JAR = f"{PACKAGE}.jar"
@@ -35,99 +36,20 @@ OPTION = f"-javaagent:/run/shirudo-java/{JAR}"  # what shirudo adds to JAVA_TOOL
 JAVA8_OPTIONS_LIMIT = 1024  # bytes of JAVA_TOOL_OPTIONS an OpenJDK 8 reads (JDK-8288483)
 REPO_URL = "https://github.com/xuing/oh-my-rasp"
 
-# The category of each hook module (its class name without HookModule)
-MODULE_CATEGORY = {
-    "Process": "Command Execution & RCE",
-    "ArgumentParser": "Command Execution & RCE",
-    "SparkSubmit": "Command Execution & RCE",
-    "YarnSubmit": "Command Execution & RCE",
-    "ElasticLz4": "Elasticsearch LZ4 Transport (CVE-2026-82303)",
-    "Base64": "OpenJDK Base64 AVX-512 Guard (CVE-2026-114938)",
-    "Sql": "SQL Injection & JDBC",
-    "Jndi": "JNDI, Deserialization & XML/XXE",
-    "ObjectInputStream": "JNDI, Deserialization & XML/XXE",
-    "PolymorphicDeserialization": "JNDI, Deserialization & XML/XXE",
-    "Hessian": "JNDI, Deserialization & XML/XXE",
-    "HttpInvoker": "JNDI, Deserialization & XML/XXE",
-    "OpenWire": "JNDI, Deserialization & XML/XXE",
-    "RmiRegistry": "JNDI, Deserialization & XML/XXE",
-    "Session": "JNDI, Deserialization & XML/XXE",
-    "XmlRpc": "JNDI, Deserialization & XML/XXE",
-    "JavaBeans": "JNDI, Deserialization & XML/XXE",
-    "Xxe": "JNDI, Deserialization & XML/XXE",
-    "XmlAttachment": "JNDI, Deserialization & XML/XXE",
-    "Servlet": "HTTP Request, Path Confusion, Auth & SSRF",
-    "Jwt": "HTTP Request, Path Confusion, Auth & SSRF",
-    "Network": "HTTP Request, Path Confusion, Auth & SSRF",
-    "RequestBody": "HTTP Request, Path Confusion, Auth & SSRF",
-    "Response": "HTTP Request, Path Confusion, Auth & SSRF",
-    "ServletParameter": "HTTP Request, Path Confusion, Auth & SSRF",
-    "WebFlux": "HTTP Request, Path Confusion, Auth & SSRF",
-    "File": "File I/O, Uploads & Archive Traversal",
-    "MultipartUpload": "File I/O, Uploads & Archive Traversal",
-    "Archive": "File I/O, Uploads & Archive Traversal",
-    "ContainerDeployment": "File I/O, Uploads & Archive Traversal",
-    "Include": "File I/O, Uploads & Archive Traversal",
-    "Expression": "Expression Engines, Scripting, ClassLoading & JMX",
-    "JavaCompilation": "Expression Engines, Scripting, ClassLoading & JMX",
-    "ClassLoader": "Expression Engines, Scripting, ClassLoading & JMX",
-    "Jmx": "Expression Engines, Scripting, ClassLoading & JMX",
-    "NativeLibrary": "Expression Engines, Scripting, ClassLoading & JMX",
-    "SpringConfig": "Expression Engines, Scripting, ClassLoading & JMX",
-}
 
-CATEGORY_DESCRIPTIONS = {
-    "Command Execution & RCE": (
-        "Blocks exploit-grade `ProcessBuilder.start` / `Runtime.exec` calls (including "
-        "OGNL, SpEL, MVEL, Groovy, JEXL, XStream, deserialization, and scheduler stacks) "
-        "and Spark/YARN REST job submissions."
-    ),
-    "Elasticsearch LZ4 Transport (CVE-2026-82303)": (
-        "In block mode, isolates the declared compressed transport block and checks the decoder consumed its exact length."
-    ),
-    "OpenJDK Base64 AVX-512 Guard (CVE-2026-114938)": (
-        "Zero-allocation arithmetic boundary check on `java.util.Base64$Decoder.decode0` "
-        "blocking x86-64 AVX-512 tail-underflow inputs (Java2Shell / Java4Shell) before the "
-        "native intrinsic runs."
-    ),
-    "SQL Injection & JDBC": (
-        "Detects and blocks structural SQL injection across JDBC `Statement` drivers, "
-        "MyBatis `BoundSql` order-by identifiers, GeoServer OGC CQL filters, H2 `INIT` "
-        "code execution, Derby SQLJ loading, and MySQL `autoDeserialize` URLs."
-    ),
-    "JNDI, Deserialization & XML/XXE": (
-        "Checks remote naming routes, including JDK JAAS directory lookups, and blocks dangerous "
-        "`ObjectInputStream` / RMI / OpenWire / Hessian / Fastjson `autoType` / `1.2.83` "
-        "class-resource gadgets, XMLDecoder graphs, and external XML entities (XXE)."
-    ),
-    "HTTP Request, Path Confusion, Auth & SSRF": (
-        "Six-form URI path-confusion decoding (Shiro, GlassFish, Jetty, Spring), weak/default "
-        "JWT HMAC secret checks, Shiro default `rememberMe` AES detection, forged internal "
-        "identities, and cloud-metadata / loopback-admin / obfuscated-IP SSRF guards."
-    ),
-    "File I/O, Uploads & Archive Traversal": (
-        "Guards sensitive reads (`/etc/passwd`, `/proc/self/environ`, SSH keys), webroot "
-        "script writes, ZipSlip archive traversal (`ZipEntry` / 7z), multipart upload path "
-        "traversal, and `.gnuplot` command injection."
-    ),
-    "Expression Engines, Scripting, ClassLoading & JMX": (
-        "Inspects Nashorn/Rhino `ScriptEngine`, JEXL, Jakarta/JSP EL, `JavacTool`/Janino "
-        "compilation, remote `URLClassLoader`/`RMIClassLoader` codebases, and mutating JMX MBean invocations."
-    ),
-    "Other / Newly Added": "Additional ASM instrumentation hooks detected in agent sources.",
-}
-
-CATEGORY_ORDER = list(CATEGORY_DESCRIPTIONS.keys())
-
-
-def hook_modules() -> dict[str, list[str]]:
-    """The hook modules HookRegistry installs, by category."""
+def hook_module_count() -> int:
     registry = (JAVA_AGENT / "agents" / "java21" / "src" / "main" / "java" / "io" / "ohmyrasp" / "agent"
                 / "asm" / "HookRegistry.java").read_text(encoding="utf-8")
-    grouped: dict[str, list[str]] = {category: [] for category in CATEGORY_ORDER}
-    for module in sorted(set(re.findall(r"new ([A-Za-z0-9]+HookModule)\(", registry))):
-        grouped[MODULE_CATEGORY.get(module.removesuffix("HookModule"), "Other / Newly Added")].append(module)
-    return {category: modules for category, modules in grouped.items() if modules}
+    return len(re.findall(r"new [A-Za-z0-9]+HookModule\(", registry))
+
+
+def rules_table() -> list[str]:
+    """Every rule but those of the optional decision model, for a reader who does not know the names."""
+    rules = json.loads((JAVA_AGENT / "rules" / "registry.json").read_text(encoding="utf-8"))["rules"]
+    texts = rule_catalogue.descriptions()
+    return ["| What it finds | When |", "|---|---|", *(
+        f"| **{rule['title']}** | {texts[rule['canonical_id']]} |" for rule in rules
+        if not rule["canonical_id"].endswith("_semantic_decision"))]
 
 
 def vulhub_script_count() -> int:
@@ -197,7 +119,7 @@ def render_active_section(w) -> None:
     w("")
 
 
-def render_top_readme(modules: dict[str, list[str]], vulhub: int, fp: tuple[int, int, int, str]) -> str:
+def render_top_readme(vulhub: int, fp: tuple[int, int, int, str]) -> str:
     fp_inputs, fp_hits, fp_cats, fp_rate = fp
     lines: list[str] = []
     w = lines.append
@@ -205,7 +127,7 @@ def render_top_readme(modules: dict[str, list[str]], vulhub: int, fp: tuple[int,
     w("# OhMyRASP Shirudo Java Upatch Package")
     w("")
     w("> **Generated** by `deploy/shirudo/gen-readmes.py` from `java-agent/` sources and test suites.")
-    w("> Re-run after changing hooks, transformers, or detectors; `--check` fails CI when stale.")
+    w("> Re-run after changing hooks or rules; `--check` fails CI when stale.")
     w("")
     w("Packages OhMyRASP's standalone, daemonless Java runtime self-protection agent as a")
     w("[shirudo](https://github.com/shirudo-dev/shirudo) Java upatch (a `.bee` package and")
@@ -235,8 +157,7 @@ def render_top_readme(modules: dict[str, list[str]], vulhub: int, fp: tuple[int,
     w("")
     w("## What the package contains")
     w("")
-    w(f"The agent installs **{sum(map(len, modules.values()))}** ASM hook modules and has "
-      f"**{len(detector_entry_points.capabilities())}** `detect*` capabilities, which "
+    w(f"The agent has **{hook_module_count()}** hook modules and **{len(rule_catalogue.rule_ids())}** rules, which "
       "[DETECTION-COVERAGE.md](../../java-agent/docs/DETECTION-COVERAGE.md) lists. "
       f"**{vulhub}** Vulhub acceptance scripts run the exploit on a supported JVM.")
     w("")
@@ -263,12 +184,9 @@ def render_top_readme(modules: dict[str, list[str]], vulhub: int, fp: tuple[int,
     w("")
     w("## Security Protections Included")
     w("")
-    w("The agent injects ASM bytecode hooks at JVM class-load / retransform time across the following attack surfaces:")
+    w("A rule works without a policy unless its text says otherwise. The optional decision model has further rules.")
     w("")
-    w("| Security Category | What It Inspects & Blocks | Hook Modules |")
-    w("|---|---|---|")
-    for category, names in modules.items():
-        w(f"| **{category}** | {CATEGORY_DESCRIPTIONS[category]} | {', '.join(f'`{name}`' for name in names)} |")
+    lines.extend(rules_table())
     w("")
     w("### Blocking Semantics")
     w("")
@@ -463,7 +381,7 @@ def main() -> int:
     current_beefile = beefile.read_text(encoding="utf-8")
     outputs: dict[pathlib.Path, str] = {
         beefile: fixes_check.render_beefile(current_beefile),
-        SHIRUDO_DIR / "README.md": render_top_readme(hook_modules(), vulhub, extract_fp_summary()),
+        SHIRUDO_DIR / "README.md": render_top_readme(vulhub, extract_fp_summary()),
         SHIRUDO_DIR / PACKAGE / "README.md": render_package_readme(vulhub),
     }
 

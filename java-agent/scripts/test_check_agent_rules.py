@@ -12,8 +12,14 @@ sys.modules[spec.name] = rules
 spec.loader.exec_module(rules)
 
 LAUNCHER = "shared/src/main/java/io/ohmyrasp/agent/launch/AgentLauncher.java"
-ENGINE = "agents/java21/src/main/java/io/ohmyrasp/agent/detect/DetectorEngine.java"
 HOOKS = "agents/java21/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java"
+
+TABLE = "agents/java21/src/main/java/io/ohmyrasp/agent/asm/QueryHookModule.java"
+CORE = "core/src/main/java/io/ohmyrasp/agent/core/"
+
+
+def table(*lines: str) -> str:
+    return "\n".join(["package io.ohmyrasp.agent.asm;", "final class QueryHookModule extends HookTable {", *lines, "}", ""])
 
 
 def valid_launcher() -> str:
@@ -31,53 +37,24 @@ public final class AgentLauncher {
 """
 
 
-def valid_engine() -> str:
-    return """package io.ohmyrasp.agent.detect;
-public final class DetectorEngine {
-  public Object detectRequest(Object request) { return null; }
-  public Object requestChainFindings(Object request) { return null; }
-  public Object detectScannerUserAgent(Object request) { return null; }
-  final class Inner {
-    public Object detectFileAccess(Object request) { return null; }
-  }
-}
-"""
+def hooks(*methods: str) -> str:
+    return "\n".join(["package io.ohmyrasp.agent.hook;", "public final class OhMyRaspHooks {", *methods, "}", ""])
 
 
-def valid_hooks() -> str:
-    return """package io.ohmyrasp.agent.hook;
-public final class OhMyRaspHooks {
-  public static void installPolicy(Object policy, String agentKey) {
-    AgentRuntime.get().installPolicy(policy, agentKey);
-  }
-  public static Object currentRequest() {
-    return RequestHooks.currentRequestRaw();
-  }
-  public static boolean isDangerousDeserialization(String className) {
-    return DeserializationHooks.isDangerousDeserialization(className);
-  }
-  public static boolean blockingEnabled() {
-    return HookEmission.blockingEnabled();
-  }
-  public static void legacyNoop(Object value) {}
-  public static void beforeSql(Object receiver, String query) {
-    if (inactive()) return;
-    SqlHooks.beforeSqlWithReceiver(receiver, query);
-  }
-  public static void observeResponseString(String text, int off, int len) {
-    if (inactive() || respOff()) return;
-    RequestHooks.observeResponseString(text, off, len);
-  }
-  public static java.util.Map<String, Object> enterBodyRead(Object source) {
-    if (HookActivation.inactive()) { return null; }
-    return BodyHooks.enterBodyRead(source);
-  }
-  public static void afterParameterAccess(Object token) {
-    if (token == null) return;
-    RequestHooks.afterParameterAccess(token);
-  }
-}
-"""
+VALID_HOOKS = hooks(
+    "public static void installPolicy(Object policy, String key) { AgentRuntime.get().installPolicy(policy, key); }",
+    "public static void nothing(Object value) {}",
+    "public static void beforeSql(Object receiver, String query) { if (!inactive()) Operations.sql(receiver, query); }",
+    "public static void exitBodyRead(int result, Object token) {",
+    "  if (!inactive() && Capture.exitByte(result, token)) RequestHooks.bodyRead();",
+    "}",
+    "private static boolean ignoresAnswers() { return inactive() || !AgentRuntime.get().isResponseInspectionEnabled(); }",
+    "public static void beforeResponseFlush() { if (!ignoresAnswers()) ResponseHooks.inspect(); }",
+    "public static java.util.Map<String, Object> enterBodyRead(Object source) { return inactive() ? null : Capture.enter(source); }",
+    "public static boolean enforceBounds() { return !inactive() && HookEmission.runtimeRepairEnabled(); }",
+    "public static boolean isRefused(Object entered) { return entered == RequestHooks.REFUSED; }",
+    "public static void exitRequest(Object entered) { if (entered != null) RequestHooks.exit(entered); }",
+)
 
 
 class Tree:
@@ -91,16 +68,19 @@ class Tree:
 
     def valid(self) -> None:
         self.write(LAUNCHER, valid_launcher())
-        self.write(ENGINE, valid_engine())
-        self.write(HOOKS, valid_hooks())
-        self.write("shared/src/main/java/io/ohmyrasp/agent/net/NetworkHost.java", """package io.ohmyrasp.agent.net;
-final class NetworkHost {
+        self.write(HOOKS, VALID_HOOKS)
+        self.write("shared/src/main/java/io/ohmyrasp/agent/net/Addresses.java", """package io.ohmyrasp.agent.net;
+final class Addresses {
   static final byte[] LOCALHOST = {127, 0, 0, 1};
   static String lookup(String host) {
     return java.net.InetAddress.getLoopbackAddress().getHostAddress();
   }
 }
 """)
+        self.write(TABLE, table(
+            'private static final String SQL = "beforeSql(Ljava/lang/Object;Ljava/lang/String;)V";',
+            'QueryHookModule() { before("a/B.query(Ljava/lang/String;)V", SQL, THIS, 0); }'))
+        self.write(CORE + "Judge.java", "package io.ohmyrasp.agent.core;\nimport java.util.List;\nfinal class Judge {}\n")
         self.write("acceptance/runtime/java8.sh", "#!/bin/sh\n")
 
 
@@ -207,63 +187,63 @@ final class Preloaded {
                         "package io.ohmyrasp.agent.platform; final class Jdk9Platform { static final Object L = java.util.Locale.getDefault(); }\n")
         self.assertIn("Locale.getDefault", self.messages(rules.check_static_initializers(self.root)))
 
-    def test_hook_without_the_inactive_guard_fails_with_its_name(self):
-        self.tree.write(HOOKS, """package io.ohmyrasp.agent.hook;
-public final class OhMyRaspHooks {
-  public static void beforeSql(String query) {
-    SqlHooks.beforeSql(null, query);
-  }
-  public static java.util.Map<String, Object> enterBodyRead(Object source) {
-    return BodyHooks.enterBodyRead(source);
-  }
+    def test_a_hook_that_does_more_than_ask_and_pass_on_fails_with_its_name(self):
+        for body in ("Operations.sql(null, query);",
+                     "if (query != null) Operations.sql(null, query);",
+                     "if (query != null && !inactive()) Operations.sql(null, query);",
+                     "if (!inactive()) { String copy = query; Operations.sql(null, copy); }",
+                     "if (!inactive()) Operations.sql(null, query); Operations.done();",
+                     "if (inactive()) return; for (String part : query.split(x)) Operations.sql(null, part);",
+                     "return query == Operations.KNOWN;"):
+            with self.subTest(body=body):
+                self.tree.write(HOOKS, hooks(f"public static void beforeSql(String query) {{ {body} }}"))
+                [found] = rules.check_hooks_facade(self.root)
+                self.assertIn("OhMyRaspHooks.beforeSql must be one statement", found.message)
+
+    def test_the_question_of_the_answer_hooks_has_to_ask_whether_the_agent_is_active(self):
+        self.tree.write(HOOKS, VALID_HOOKS.replace("return inactive() || ", "return "))
+        self.assertIn("ignoresAnswers", self.messages(rules.check_hooks_facade(self.root)))
+
+    def test_a_table_may_only_name_a_hook_that_exists_with_these_types(self):
+        for line, missing in (
+                ('after("a/B.c", "afterSql(I)V", RESULT);', "afterSql(I)V"),
+                ('before("a/B.c", "beforeSql(Ljava/lang/String;)V", 0);', "beforeSql(Ljava/lang/String;)V"),
+                ('given("beforeGone(Ljava/lang/String;)V", """\n a/B FIRST c\n""");', "beforeGone(Ljava/lang/String;)V"),
+                ('invokeHook(last ? "beforeSql(Ljava/lang/Object;Ljava/lang/String;)V" : "beforeGone()V");', "beforeGone()V"),
+                ('invokeStatic(HOOKS, new Method("isGone", "(Ljava/lang/Object;)Z"));', "isGone(Ljava/lang/Object;)Z")):
+            with self.subTest(line=line):
+                self.tree.write(TABLE, table("QueryHookModule() {", line, "}"))
+                [found] = rules.check_table_hooks(self.root)
+                self.assertIn(f"calls OhMyRaspHooks.{missing}, which does not exist", found.message)
+                self.assertEqual(4, found.line)
+
+    def test_a_hook_that_the_check_cannot_read_is_a_problem_of_its_own(self):
+        self.tree.write(TABLE, table('QueryHookModule() { before("a/B.c", name(), 0); }'))
+        self.assertIn("cannot read", self.messages(rules.check_table_hooks(self.root)))
+
+    def test_core_names_products_only_where_that_belongs(self):
+        self.tree.write(CORE + "Judge.java", """package io.ohmyrasp.agent.core;
+/** Tomcat does "org.apache.catalina" in a comment. */
+final class Judge {
+  static final String ONE = "org/apache/catalina/Host";
+  static final String TWO = \"\"\"
+      gnuplot -e
+      \"\"\";
 }
 """)
-        found = rules.check_hooks_facade(self.root)
-        self.assertEqual(2, len(found))
-        self.assertIn("OhMyRaspHooks.beforeSql must start", found[0].message)
-        self.assertIn("OhMyRaspHooks.enterBodyRead must start", found[1].message)
+        found = rules.check_core(self.root)
+        self.assertEqual([4, 6], sorted({each.line for each in found}))
+        self.tree.write(CORE + "CommandLine.java", (self.root / CORE / "Judge.java").read_text(encoding="utf-8"))
+        self.assertEqual({"Judge.java"}, {each.path.name for each in rules.check_core(self.root)})
 
-    def test_hook_with_logic_after_the_guard_fails_with_its_name(self):
-        self.tree.write(HOOKS, """package io.ohmyrasp.agent.hook;
-public final class OhMyRaspHooks {
-  public static void beforeFileRead(Object path) {
-    if (inactive()) return;
-    if (path != null) FileHooks.beforeFileRead(path);
-  }
-  public static void beforeFileWrite(Object path) {
-    if (inactive()) return;
-    Object copy = path;
-    FileHooks.beforeFileWrite(copy);
-  }
-}
-""")
-        found = rules.check_hooks_facade(self.root)
-        text = self.messages(found)
-        self.assertEqual(2, len(found))
-        self.assertIn("OhMyRaspHooks.beforeFileRead", text)
-        self.assertIn("OhMyRaspHooks.beforeFileWrite", text)
-        self.assertIn("thin dispatch facade", text)
-
-    def test_detector_engine_rejects_non_request_public_methods_only_at_top_level(self):
-        self.tree.write(ENGINE, """package io.ohmyrasp.agent.detect;
-public final class DetectorEngine {
-  public Object detectRequest(Object request) { return null; }
-  public Object detectFileAccess(Object request) { return null; }
-  final class Inner {
-    public Object detectEvenHere(Object request) { return null; }
-  }
-}
-""")
-        found = rules.check_detector_engine(self.root)
-        self.assertEqual(1, len(found))
-        self.assertIn("<Family>Detector", found[0].message)
-        self.assertIn("detectFileAccess", found[0].message)
-
-    def test_detector_engine_method_scan_is_not_line_layout_dependent(self):
-        self.tree.write(ENGINE, "package io.ohmyrasp.agent.detect; public final class DetectorEngine { public Object detectFileAccess(Object request) { return null; } }\n")
-        found = rules.check_detector_engine(self.root)
-        self.assertEqual(1, len(found))
-        self.assertIn("detectFileAccess", found[0].message)
+    def test_core_needs_nothing_but_java_and_stays_small(self):
+        self.tree.write(CORE + "Judge.java", "package io.ohmyrasp.agent.core;\nimport org.objectweb.asm.Type;\nfinal class Judge {}\n")
+        self.assertIn("core imports org.objectweb.asm.Type", self.messages(rules.check_core(self.root)))
+        full = "\n".join(["package io.ohmyrasp.agent.core;"] + ["class A {}"] * (rules.CORE_MAX_LINES - 1))
+        self.tree.write(CORE + "Judge.java", full + "\n// a comment is no code\n\n")
+        self.assertEqual([], rules.check_core(self.root))
+        self.tree.write(CORE + "Judge.java", full + "\nclass B {}\n")
+        self.assertIn("make it simpler", self.messages(rules.check_core(self.root)))
 
     def test_acceptance_layout_accepts_the_scan_directories_and_rejects_strays(self):
         for rel in ("runtime/x.sh", "vulhub/component/x.sh", "benign/x.sh", "lib/x.sh", "corpus/deep/x.sh"):

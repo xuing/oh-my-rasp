@@ -88,7 +88,7 @@ class ObservationTest(unittest.TestCase):
         self.events = [
             dict(
                 kind="detection",
-                algorithm="archive_traversal",
+                algorithm="write_elsewhere",
                 action="log",
                 details={"command": "PRIVATE-DATA-" + str(i)},
             )
@@ -120,7 +120,7 @@ class ObservationTest(unittest.TestCase):
             phases={"demo/block": dict(files_sha256=self.seal, junit_xml=1)},
         )
         write(self.root.parents[1] / "run.json", self.manifest)
-        self.alias = {"archive_traversal": "archive_traversal"}
+        self.alias = {"write_elsewhere": "write_elsewhere"}
 
     def check(self, source):
         self.row.pop("junitOutput", None)

@@ -533,6 +533,9 @@ class JudgeTest {
       Seen store = write("/opt/broker/bin/start.sh").sends("message", "configStorePath=/opt/broker/bin/start.sh");
       store.isBlocked(Choice.WRITE_ELSEWHERE);
       store.byUser().isRecorded(Choice.WRITE_ELSEWHERE);
+      // He may name a directory for what the program keeps there.
+      write("/data/backup/bin/start.sh").sends("form directory", "/data/backup/bin/").byUser().isAllowed();
+      write("/srv/shop/upload/../bin/start.sh").sends("form name", "../bin/start.sh").byUser().isBlocked(Choice.WRITE_ELSEWHERE);
       write("/usr/lib/jvm/jre/lib/charsets.jar").sends("form path", "/usr/lib/jvm/jre/lib/charsets.jar").isBlocked(Choice.WRITE_ELSEWHERE);
       write("/etc/cron.d/job").sends("form path", "/etc/cron.d/job").byUser().isBlocked(Choice.WRITE_RUNNABLE);
       // Programs pass whole paths back and forth, and a name alone does not say where the file goes.

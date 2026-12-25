@@ -38,7 +38,7 @@
 
 | 文档（英文） | 说明 |
 |---|---|
-| [Algorithm Coverage](development/algorithm-coverage.md) | 持久化检测器账本：每个算法的覆盖范围与对应验收脚本。 |
+| [Algorithm Coverage](development/algorithm-coverage.md) | 每条规则由哪些验收脚本检验。 |
 | [Vulhub Coverage](development/vulhub-coverage.md) | CVE 级基线利用与防护模式验收清单。 |
 
 ## 自动生成文档

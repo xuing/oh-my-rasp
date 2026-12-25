@@ -168,7 +168,7 @@ test("a policy chosen in the assign dialog and archived elsewhere is not replace
     throwOnError: true,
     body: {
       name: `${seed.tag} archived while chosen`,
-      rules: [{ name: "Block SQL tautology", hook: "sql", algorithm: "sql_userinput", action: "block", severity: "high", expression: "' OR '1'='1" }],
+      rules: [{ name: "Block SQL tautology", hook: "sql", algorithm: "query_grammar", action: "block", severity: "high", expression: "' OR '1'='1" }],
     },
   });
   await page.clock.install();
