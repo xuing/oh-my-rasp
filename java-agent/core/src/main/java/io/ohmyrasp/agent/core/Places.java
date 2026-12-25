@@ -143,6 +143,13 @@ final class Places {
     return at < 0 || at >= text.length() || text.charAt(at) != '.' && !Part.isWordCharacter(text.charAt(at));
   }
 
+  /** Whether a stretch of a path goes above the place it starts from. Two dots may be the end of a longer name. */
+  static boolean climbs(String path, int from, int to) {
+    boolean isInName = from > 0 && !isSeparator(path.charAt(from));
+    boolean endsInName = to < path.length() && !isSeparator(path.charAt(to - 1));
+    return climbs(path.substring(isInName ? from - 1 : from, endsInName ? to + 1 : to));
+  }
+
   /** Whether a path goes above the place it starts from. */
   static boolean climbs(String path) {
     if (path.indexOf("..") < 0) return false;

@@ -1,9 +1,8 @@
 # The test classes of geoserver that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 164 of 406 classes, 293 of 550 seconds, 1097 kinds.
+# 147 of 370 classes, 428 of 806 seconds, 668 kinds.
 org.geoserver.GeoServerInitStartupListenerTest
 org.geoserver.GeoServerNodeDataTest
-org.geoserver.catalog.AcceptableRangeTest
 org.geoserver.catalog.CatalogIntegrationTest
 org.geoserver.catalog.CoverageViewTest
 org.geoserver.catalog.ResourcePoolTest
@@ -16,21 +15,17 @@ org.geoserver.catalog.impl.util.LegacyCatalogImporterTest
 org.geoserver.config.DefaultGeoServerLoaderTest
 org.geoserver.config.datadir.DataDirectoryGeoServerLoaderTest
 org.geoserver.data.jdbc.GenericUnWrapperTest
-org.geoserver.filters.FlushSafeFilterTest
 org.geoserver.filters.GZipFilterTest
 org.geoserver.filters.HTTPMethodFilterTest
 org.geoserver.filters.LoggingFilterTest
 org.geoserver.filters.RemoteIpFilterTest
 org.geoserver.filters.SecurityHeadersFilterTest
-org.geoserver.filters.SessionDebugFilterTest
 org.geoserver.logging.LoggingStartupContextListenerTest
 org.geoserver.ows.ClasspathPublisherTest
 org.geoserver.ows.DispatcherTest
 org.geoserver.ows.FileItemCleanupCallbackTest
 org.geoserver.ows.StylePublisherTest
 org.geoserver.ows.URLManglersTest
-org.geoserver.ows.kvp.ElevationKvpParserTest
-org.geoserver.ows.kvp.NamespaceKvpParserTest
 org.geoserver.rest.CatalogReloadControllerTest
 org.geoserver.rest.FontListTest
 org.geoserver.rest.LoggingControllerTest
@@ -66,20 +61,16 @@ org.geoserver.rest.security.UserGroupServiceControllerMarshallingTest
 org.geoserver.rest.security.UserPasswordControllerTest
 org.geoserver.rest.security.XStreamParserTest
 org.geoserver.rest.system.status.MonitorRestTest
-org.geoserver.security.GeoServerHttpFirewallTest
 org.geoserver.security.csp.CSPHeaderDAOTest
-org.geoserver.security.decorators.ClipIntersectsFeatureCollectionTest
 org.geoserver.security.decorators.SecuredCoverageInfoTest
 org.geoserver.security.decorators.SecuredStructuredGridCoverage2DReaderTest
 org.geoserver.security.decorators.SecuredWMSLayerInfoTest
-org.geoserver.security.filter.GeoServerRequestHeaderAuthenticationFilterTest
 org.geoserver.security.urlchecks.URLChecksIntegrationTest
 org.geoserver.sld.SLDXmlRequestReaderTest
 org.geoserver.system.status.SystemInfoCollectorTest
 org.geoserver.template.DirectFeatureWrapperTest
 org.geoserver.util.EntityResolverProviderTest
 org.geoserver.util.FileTypesTest
-org.geoserver.util.NearestMatchFinderTest
 org.geoserver.wfs.AliasTest
 org.geoserver.wfs.BatchManagerTest
 org.geoserver.wfs.DescribeFeatureTest
@@ -90,12 +81,10 @@ org.geoserver.wfs.GetCapabilitiesTest
 org.geoserver.wfs.GetFeatureBboxTest
 org.geoserver.wfs.GetFeatureCachingTest
 org.geoserver.wfs.GetFeatureCurvesTest
-org.geoserver.wfs.JoinExtractingVisitorTest
 org.geoserver.wfs.ReprojectionWriteTest
 org.geoserver.wfs.ResourceAccessManagerWFSTest
 org.geoserver.wfs.SQLViewTest
 org.geoserver.wfs.json.ComplexGeoJsonWriterTest
-org.geoserver.wfs.json.GeoJSONBuilderTest
 org.geoserver.wfs.remote.v2_0.WfsRemoteStoreTest
 org.geoserver.wfs.response.CSVOutputFormatTest
 org.geoserver.wfs.response.ShapeZipTest
@@ -117,12 +106,8 @@ org.geoserver.wms.WMSServiceExceptionTest
 org.geoserver.wms.WMSTest
 org.geoserver.wms.WMSValidatorTest
 org.geoserver.wms.WMSVectorDimensionValidationTest
-org.geoserver.wms.capabilities.CapabilitiesXmlReaderTest
 org.geoserver.wms.capabilities.GetCapabilitiesSRCOrderTest
 org.geoserver.wms.capabilities.GetCapabilitiesTransformerTest
-org.geoserver.wms.decoration.MapDecorationLayoutTest
-org.geoserver.wms.decoration.ScaleLineDecorationTest
-org.geoserver.wms.decoration.TextDecorationTest
 org.geoserver.wms.decoration.WatermarkDecorationTest
 org.geoserver.wms.describelayer.DescribeLayerJsonTest
 org.geoserver.wms.describelayer.DescribeLayerTransformerTest
@@ -132,13 +117,11 @@ org.geoserver.wms.dimension.VectorTimeDimensionDefaultValueTest
 org.geoserver.wms.featureinfo.AttributeTableEnricherTest
 org.geoserver.wms.featureinfo.ColorMapLabelMatcherExtractorTest
 org.geoserver.wms.featureinfo.DynamicSizeStyleExtractorTest
-org.geoserver.wms.featureinfo.FreemarkerStaticsAccessRuleTest
 org.geoserver.wms.featureinfo.GetFeatureInfoJSONTest
 org.geoserver.wms.georss.AtomGeoRSSTransformerTest
 org.geoserver.wms.georss.RSSGeoRSSTransformerTest
 org.geoserver.wms.icons.IconPropertiesTest
 org.geoserver.wms.icons.IconServiceTest
-org.geoserver.wms.kvp.PaletteManagerTest
 org.geoserver.wms.legendgraphic.BufferedImageLegendGraphicOutputFormatTest
 org.geoserver.wms.legendgraphic.FeatureCountLegendGraphicTest
 org.geoserver.wms.legendgraphic.GetLegendGraphicKvpReaderTest

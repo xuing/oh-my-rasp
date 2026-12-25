@@ -1,12 +1,13 @@
 # The test classes of zookeeper that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 17 of 53 classes, 332 of 594 seconds, 186 kinds.
+# 18 of 53 classes, 316 of 546 seconds, 70 kinds.
 org.apache.zookeeper.test.ACLTest
 org.apache.zookeeper.test.CheckTest
 org.apache.zookeeper.test.ChrootAsyncTest
 org.apache.zookeeper.test.ChrootClientTest
 org.apache.zookeeper.test.CreateModeTest
 org.apache.zookeeper.test.FourLetterWordsTest
+org.apache.zookeeper.test.GetChildren2Test
 org.apache.zookeeper.test.HierarchicalQuorumTest
 org.apache.zookeeper.test.MultiOperationTest
 org.apache.zookeeper.test.QuorumMajorityTest

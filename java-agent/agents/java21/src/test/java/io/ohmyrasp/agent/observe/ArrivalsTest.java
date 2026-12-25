@@ -25,6 +25,8 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 import java.util.zip.GZIPOutputStream;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLEngine;
 import org.junit.jupiter.api.Test;
 
 class ArrivalsTest {
@@ -196,6 +198,53 @@ class ArrivalsTest {
       assertEquals(Request.From.FAR, Arrivals.here().from());
       assertEquals(Request.Caller.NOT_KNOWN, Arrivals.here().caller());
     }
+  }
+
+  /** One thread greets the client and reads his first request with that, and another one decrypts it. */
+  @Test
+  void whoeverDecryptsARequestItIsFromTheSameClient() throws Exception {
+    try (var server = new ServerSocket(0); var client = new Socket("127.0.0.1", server.getLocalPort()); Socket accepted = server.accept()) {
+      SSLEngine engine = SSLContext.getDefault().createSSLEngine();
+      engine.setUseClientMode(false);
+      Arrivals.accepted(accepted);
+      Arrivals.received(accepted, new byte[] {0x16, 3, 1, 0}, 0, 4);
+      decrypts(engine, "");
+      CompletableFuture.runAsync(() -> {
+        Arrivals.goOn(null);
+        decrypts(engine, asksFor("lamp"));
+        assertTrue(Arrivals.here().isFrom(client.getLocalPort()));
+        assertEquals(server.getLocalPort(), Arrivals.here().port());
+      }).join();
+    }
+  }
+
+  @Test
+  void whatTheProgramSaysToItselfIsNobodyElsesWordWhenItIsEncryptedEither() throws Exception {
+    try (var server = new ServerSocket(0); var client = new Socket()) {
+      OwnConnections.opened(client, server.getInetAddress());
+      client.connect(new InetSocketAddress("127.0.0.1", server.getLocalPort()));
+      SSLEngine engine = SSLContext.getDefault().createSSLEngine();
+      engine.setUseClientMode(false);
+      Socket accepted = server.accept();
+      Arrivals.accepted(accepted);
+      Arrivals.received(accepted, new byte[] {0x16, 3, 1, 0}, 0, 4);
+      decrypts(engine, "");
+      decrypts(engine, asksFor("ldap://my.own.example/a"));
+      assertNull(Arrivals.here());
+      assertNull(behind(load("ldap://my.own.example/a")));
+      accepted.close();
+    }
+  }
+
+  private static String asksFor(String name) {
+    return "GET /find?name=" + name + " HTTP/1.1\r\nHost: shop\r\n\r\n";
+  }
+
+  private static void decrypts(SSLEngine engine, String text) {
+    var buffers = new ByteBuffer[] {ByteBuffer.allocate(256)};
+    int[] positions = Arrivals.positions(engine, buffers, 0, 1);
+    buffers[0].put(text.getBytes(StandardCharsets.UTF_8));
+    Arrivals.received(engine, buffers, 0, positions);
   }
 
   @Test

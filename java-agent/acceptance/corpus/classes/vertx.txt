@@ -1,6 +1,6 @@
 # The test classes of vertx that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 34 of 82 classes, 251 of 523 seconds, 295 kinds.
+# 33 of 78 classes, 273 of 575 seconds, 75 kinds.
 io.vertx.it.networklogging.Http2Test
 io.vertx.it.networklogging.Http3Test
 io.vertx.tests.addressresolver.ResolvingHttpClientTest
@@ -18,7 +18,6 @@ io.vertx.tests.http.HttpAlternativesTest
 io.vertx.tests.http.HttpClientResolverTest
 io.vertx.tests.http.HttpDomainSocketTest
 io.vertx.tests.http.HttpResponseExpectationTest
-io.vertx.tests.http.HttpServerConfigTest
 io.vertx.tests.http.HttpsProxyTest
 io.vertx.tests.http.SharedHttpClientTest
 io.vertx.tests.http.VertxHttpRequestDecoderTest

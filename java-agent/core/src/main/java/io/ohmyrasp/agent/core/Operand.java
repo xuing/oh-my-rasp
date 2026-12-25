@@ -157,14 +157,18 @@ final class Operand {
 
   /** Whether the stretch of {@code length} characters at {@code from} is not a piece of a longer word. */
   static boolean isWhole(String text, int from, int length) {
-    if (edge(text, from - 1) && edge(text, from + length)) return true;
-    for (int i = from; i < from + length; i++) if (!Part.isWordCharacter(text.charAt(i))) return true;
-    return false;
+    return edge(text, from - 1) && edge(text, from + length) || has(text, from, length, false);
   }
 
-  /** Whether no word goes on beyond the stretch, at either end. */
+  /** Whether no word goes on beyond the stretch, at either end. Of a few signs without a word nobody can tell. */
   static boolean isApart(String text, int from, int length) {
-    return (edge(text, from - 1) || edge(text, from)) && (edge(text, from + length) || edge(text, from + length - 1));
+    return (edge(text, from - 1) || edge(text, from)) && (edge(text, from + length) || edge(text, from + length - 1))
+        && (length >= STRETCH || has(text, from, length, true));
+  }
+
+  private static boolean has(String text, int from, int length, boolean ofWord) {
+    for (int i = from; i < from + length; i++) if (Part.isWordCharacter(text.charAt(i)) == ofWord) return true;
+    return false;
   }
 
   /** Whether {@code text} occurs in {@code source} as something of its own, not as a piece of a longer word or path. */

@@ -1,6 +1,6 @@
 # The test classes of undertow that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 200 of 300 classes, 494 of 620 seconds, 688 kinds.
+# 189 of 280 classes, 485 of 608 seconds, 140 kinds.
 io.undertow.client.http.H2CUpgradeResetTestCase
 io.undertow.client.http.Http2ClientTestCase
 io.undertow.client.http.Http2ReadTimeoutTestCase
@@ -47,7 +47,6 @@ io.undertow.server.handlers.ResumeWritesTestCase
 io.undertow.server.handlers.SameSiteCookieHandlerTestCase
 io.undertow.server.handlers.SetAttributeTestCase
 io.undertow.server.handlers.StatusLineTestCase
-io.undertow.server.handlers.UserAgentAccessControlHandlerUnitTestCase
 io.undertow.server.handlers.accesslog.AccessLogFileTestCase
 io.undertow.server.handlers.accesslog.AccessLogFileWithUnescapedCharactersTestCase
 io.undertow.server.handlers.accesslog.AccessLogTestCase
@@ -77,7 +76,6 @@ io.undertow.server.handlers.session.InMemorySessionTestCase
 io.undertow.server.handlers.session.SSLSessionWithExpandedBufferTestCase
 io.undertow.server.handlers.sse.ServerSentEventTestCase
 io.undertow.server.protocol.ajp.AjpParsingUnitTestCase
-io.undertow.server.protocol.http.ParserResumeTestCase
 io.undertow.server.protocol.http2.HTTP2ViaUpgradeWithUnEncodedURLCharactersTestCase
 io.undertow.server.protocol.http2.Http2EndExchangeTestCase
 io.undertow.server.protocol.proxy.ProxyProtocolTestCase
@@ -119,7 +117,6 @@ io.undertow.servlet.test.listener.request.async.RequestListenerAsyncRequestTestC
 io.undertow.servlet.test.listener.request.async.onComplete.AsyncListenerOnCompleteTest
 io.undertow.servlet.test.listener.request.async.onError.AsyncListenerOnErrorTest
 io.undertow.servlet.test.listener.request.async.onTimeout.NestedListenerInvocationTestCase
-io.undertow.servlet.test.listener.servletcontext.ServletContextListenerTestCase
 io.undertow.servlet.test.listener.servletcontext.ServletContextRolesTestCase
 io.undertow.servlet.test.listener.session.ServletSessionInvalidateWithListenerTestCase
 io.undertow.servlet.test.metrics.ServletMetricsHandlerTestCase
@@ -148,7 +145,6 @@ io.undertow.servlet.test.security.basic.ServletCertAndDigestAuthTestCase
 io.undertow.servlet.test.security.basic.ServletClientCertAuthTestCase
 io.undertow.servlet.test.security.constraint.DenyUncoveredHttpMethodsTestCase
 io.undertow.servlet.test.security.constraint.SecurityConstraintUrlMappingWithUnspecifiedForbiddenTestCase
-io.undertow.servlet.test.security.custom.ServletCustomAuthFormEncodingTestCase
 io.undertow.servlet.test.security.digest.DigestAuthTestCase
 io.undertow.servlet.test.security.form.FormAuthenticationRootContextRedirectTestCase
 io.undertow.servlet.test.security.form.ServletFormAuthDefaultPageTestCase
@@ -169,7 +165,6 @@ io.undertow.servlet.test.session.ServletURLRewritingSessionTestCase
 io.undertow.servlet.test.session.SessionAttributesTestCase
 io.undertow.servlet.test.session.SessionIdHandlingTestCase
 io.undertow.servlet.test.session.invalidate.ServletSessionInvalidateTestCase
-io.undertow.servlet.test.spec.FilterMappingTestCase
 io.undertow.servlet.test.spec.ParameterEchoTestCase
 io.undertow.servlet.test.spec.PathTestCase
 io.undertow.servlet.test.spec.UnavailableServletTestCase
@@ -186,13 +181,7 @@ io.undertow.servlet.test.upgrade.SimpleUpgradeTestCase
 io.undertow.servlet.test.upgrade.SslUpgradeTestCase
 io.undertow.servlet.test.websocket.WebSocketServletTest
 io.undertow.servlet.test.wrapper.StandardResponseWrapperTestCase
-io.undertow.util.ByteRangeTestCase
-io.undertow.util.ETagUtilsTestCase
 io.undertow.util.MimeDecodingTestCase
-io.undertow.util.PathTemplateMatcherTestCase
-io.undertow.util.PathTemplateTestCase
-io.undertow.util.SimpleObjectPoolTestCase
-io.undertow.util.SubstringMapTestCase
 io.undertow.websockets.client.version13.WebSocketClient13TestCase
 io.undertow.websockets.core.BufferTortureTestCase
 io.undertow.websockets.core.FrameTortureTestCase

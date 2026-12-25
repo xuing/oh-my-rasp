@@ -1,6 +1,6 @@
 # The test classes of flink that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 126 of 377 classes, 131 of 214 seconds, 313 kinds.
+# 127 of 377 classes, 99 of 171 seconds, 85 kinds.
 org.apache.flink.api.common.ExecutionConfigTest
 org.apache.flink.api.common.eventtime.AscendingTimestampsWatermarksTest
 org.apache.flink.api.common.eventtime.WatermarkOutputMultiplexerTest
@@ -111,6 +111,7 @@ org.apache.flink.management.jmx.JMXServiceTest
 org.apache.flink.types.JavaToValueConverterTest
 org.apache.flink.types.NormalizableKeyTest
 org.apache.flink.types.parser.DoubleParserTest
+org.apache.flink.util.ClassLoaderUtilsTest
 org.apache.flink.util.CloseableIteratorTest
 org.apache.flink.util.CollectionUtilTest
 org.apache.flink.util.CompressedSerializedValueTest

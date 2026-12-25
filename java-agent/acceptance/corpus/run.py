@@ -1310,7 +1310,8 @@ def main() -> None:
                     if prepared["exit_code"] != 0:
                         fail(f"{name}: prepare failed ({prepared['exit_code']}), see {prepared['console']}")
                 for arm in arms:
-                    summary = run_arm(app, arm, src, recorder if arm == "record" else agent, archive=archive)
+                    jar = recorder if arm == "record" else agent
+                    summary = run_arm(app, arm, src, jar, archive=archive)
                     print(f"{name} {arm}: exit {summary['exit_code']}, {summary['tests']['total']} testcases, "
                           f"{summary['tests']['failed']} failed, agent starts {summary['agent']['starts']}, "
                           f"{sum(g['count'] for g in summary['detections'])} detections, {summary['seconds']} s")
@@ -1324,7 +1325,7 @@ def main() -> None:
                             # The first results stay where they are, and these go beside them.
                             results, first = RESULTS / name / arm, RESULTS / name / "first"
                             results.rename(first)
-                            summary = run_arm({**app, "only": doubtful}, arm, src, agent, archive=archive)
+                            summary = run_arm({**app, "only": doubtful}, arm, src, jar, archive=archive)
                             shutil.rmtree(RESULTS / name / "again", ignore_errors=True)
                             results.rename(RESULTS / name / "again")
                             first.rename(results)

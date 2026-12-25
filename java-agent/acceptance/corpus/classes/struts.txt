@@ -1,12 +1,11 @@
 # The test classes of struts that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 63 of 324 classes, 51 of 124 seconds, 221 kinds.
+# 48 of 275 classes, 38 of 100 seconds, 83 kinds.
 com.opensymphony.xwork2.ObjectFactoryTest
 com.opensymphony.xwork2.TextProviderSupportTest
 com.opensymphony.xwork2.config.impl.ActionConfigMatcherTest
 com.opensymphony.xwork2.config.providers.XmlConfigurationProviderWildCardIncludeTest
 com.opensymphony.xwork2.conversion.impl.DateConverterTest
-com.opensymphony.xwork2.util.AnnotationUtilsTest
 com.opensymphony.xwork2.util.GetPropertiesTest
 com.opensymphony.xwork2.util.MyBeanActionTest
 com.opensymphony.xwork2.util.ResolverUtilTest
@@ -20,7 +19,6 @@ org.apache.struts2.components.IteratorComponentTest
 org.apache.struts2.components.UIBeanTest
 org.apache.struts2.components.UIComponentTest
 org.apache.struts2.components.template.BaseTemplateEngineTest
-org.apache.struts2.config.StrutsJavaConfigurationProviderTest
 org.apache.struts2.conversion.UploadedFileConverterTest
 org.apache.struts2.dispatcher.DefaultDispatcherErrorHandlerTest
 org.apache.struts2.dispatcher.DispatcherTest
@@ -29,16 +27,12 @@ org.apache.struts2.dispatcher.StrutsPrepareAndExecuteFilterIntegrationTest
 org.apache.struts2.dispatcher.TwoFilterIntegrationTest
 org.apache.struts2.dispatcher.multipart.JakartaMultiPartRequestTest
 org.apache.struts2.interceptor.CookieInterceptorTest
-org.apache.struts2.interceptor.I18nInterceptorTest
 org.apache.struts2.interceptor.ServletConfigInterceptorTest
 org.apache.struts2.result.PlainResultTest
 org.apache.struts2.result.ServletDispatcherResultTest
-org.apache.struts2.tiles.StrutsTilesAnnotationProcessorTest
-org.apache.struts2.tiles.StrutsTilesContainerFactoryTest
 org.apache.struts2.tiles.StrutsWildcardServletApplicationContextTest
 org.apache.struts2.util.InvocationSessionStoreTest
 org.apache.struts2.util.StrutsUtilTest
-org.apache.struts2.util.TokenHelperTest
 org.apache.struts2.views.freemarker.FreemarkerResultMockedTest
 org.apache.struts2.views.freemarker.FreemarkerTest
 org.apache.struts2.views.jsp.ActionTagTest
@@ -49,18 +43,9 @@ org.apache.struts2.views.jsp.SubsetIteratorTagTest
 org.apache.struts2.views.jsp.ui.DebugTagTest
 org.apache.struts2.views.jsp.ui.UpDownSelectTagTest
 org.apache.tiles.autotag.freemarker.FMModelRepositoryGeneratorTest
-org.apache.tiles.autotag.freemarker.FMTemplateGeneratorFactoryTest
 org.apache.tiles.autotag.velocity.VelocityDirectiveGeneratorTest
 org.apache.tiles.core.definition.dao.ResolvingLocaleUrlDefinitionDAOTest
 org.apache.tiles.core.impl.BasicTilesContainerTest
-org.apache.tiles.core.impl.BasicTilesContainerUnitTest
 org.apache.tiles.el.ELAttributeEvaluatorTest
 org.apache.tiles.el.TilesContextELResolverTest
-org.apache.tiles.request.collection.AddableParameterMapTest
-org.apache.tiles.request.collection.HeaderValuesCollectionTest
-org.apache.tiles.request.collection.KeySetTest
-org.apache.tiles.request.collection.ScopeMapEntrySetTest
-org.apache.tiles.request.locale.LocaleUtilTest
-org.apache.tiles.template.DefaultAttributeResolverTest
-org.apache.tiles.template.InsertAttributeModelTest
 org.apache.tiles.web.jsp.taglib.UseAttributeTagTest

@@ -83,9 +83,66 @@ app = "activemq"
 rule = "create_type"
 details = 'java\.lang\.ProcessBuilder'
 tests = [
+    "org.apache.activemq.transport.stomp.StompNIOSSLTest",
+    "org.apache.activemq.transport.stomp.StompNIOTest",
+    "org.apache.activemq.transport.stomp.StompSslAuthTest",
+    "org.apache.activemq.transport.stomp.StompSslTest",
     "org.apache.activemq.transport.stomp.StompTest",
     "org.apache.activemq.transport.stomp.auto.StompAutoNioSslTest",
     "org.apache.activemq.transport.stomp.auto.StompAutoNioTest",
+    "org.apache.activemq.transport.stomp.auto.StompAutoSslTest",
     "org.apache.activemq.transport.stomp.auto.StompAutoTest",
 ]
 why = "They send an object in XML that would start a program, to see that the broker refuses it."
+
+[[expected]]
+app = "javalin"
+rule = "mislead_check"
+details = '(?i)%2e|%252e'
+tests = ["io.javalin.staticfiles.TestStaticFilesPathTraversal"]
+why = "It asks for /%2e%2e/secret.txt and /%252e%252e/secret.txt, to see that no file outside the public directory is sent."
+
+[[expected]]
+app = "spring-security"
+rule = "connect_inside"
+details = 'localhost'
+tests = [
+    "org.springframework.security.config.annotation.web.configurers.oauth2.client.OidcLogoutConfigurerTests",
+    "org.springframework.security.config.annotation.web.configurers.oauth2.server.resource.OAuth2ResourceServerConfigurerTests",
+    "org.springframework.security.config.http.OAuth2ResourceServerBeanDefinitionParserTests",
+]
+why = "The token of a request says that a server on this machine has signed it, and the program asks that server for the key. No configuration names it here."
+
+[[expected]]
+app = "jenkins"
+rule = "write_code"
+details = 'expression, \d+ chars'
+tests = ["jenkins.security.Security857Test"]
+why = "It sends a script to /eval without a login, and Jenkins runs it."
+
+[[expected]]
+app = "jenkins"
+rule = "read_elsewhere"
+details = 'secret\.key'
+tests = ["jenkins.security.Security3430Test"]
+why = "A build agent asks for a secret of the controller as if that were a JAR. This is the attack of CVE-2024-43044."
+
+[[expected]]
+app = "jenkins"
+rule = "read_private"
+details = 'WEB-INF/(optional-)?lib/'
+tests = ["jenkins.security.Security3430Test"]
+why = "Build agents from before August 2024 ask for a JAR by its path on the disk of the controller, just as that attack does. docs/detection.md says so."
+
+[[expected]]
+app = "jenkins"
+rule = "connect_inside"
+details = 'localhost'
+tests = ["jenkins.security.Security3501Test"]
+why = "The test tells Jenkins from outside at which address it finds itself, and has it fetch a page from there."
+
+[[expected]]
+app = "jenkins"
+rule = "request_default_credential"
+details = 'admin-default'
+why = "Tests log in as admin with the password admin."

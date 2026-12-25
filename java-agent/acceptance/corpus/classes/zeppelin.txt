@@ -1,11 +1,8 @@
 # The test classes of zeppelin that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 39 of 72 classes, 489 of 526 seconds, 378 kinds.
+# 33 of 50 classes, 527 of 601 seconds, 244 kinds.
 org.apache.zeppelin.dep.DependencyResolverTest
-org.apache.zeppelin.display.AngularObjectTest
 org.apache.zeppelin.helium.ApplicationLoaderTest
-org.apache.zeppelin.interpreter.ZeppCtxtVariableTest
-org.apache.zeppelin.interpreter.ZeppelinContextTest
 org.apache.zeppelin.interpreter.remote.RemoteInterpreterServerTest
 org.apache.zeppelin.jdbc.JDBCInterpreterInterpolationTest
 org.apache.zeppelin.jdbc.JDBCInterpreterTest
@@ -24,7 +21,6 @@ org.apache.zeppelin.rest.NotebookSecurityRestApiTest
 org.apache.zeppelin.rest.SessionRestApiTest
 org.apache.zeppelin.rest.ZeppelinRestApiTest
 org.apache.zeppelin.rest.filter.AllowedContentTypeFilterTest
-org.apache.zeppelin.scheduler.JobTest
 org.apache.zeppelin.scheduler.ParallelSchedulerTest
 org.apache.zeppelin.security.DirAccessTest
 org.apache.zeppelin.server.CorsFilterTest
@@ -36,7 +32,5 @@ org.apache.zeppelin.shell.ShellInterpreterTest
 org.apache.zeppelin.shell.TerminalInterpreterTest
 org.apache.zeppelin.socket.ConnectionManagerTest
 org.apache.zeppelin.socket.NotebookServerTest
-org.apache.zeppelin.tabledata.InterpreterResultTableDataTest
-org.apache.zeppelin.tabledata.TableDataProxyTest
 org.apache.zeppelin.utils.ExceptionUtilsTest
 org.apache.zeppelin.utils.PEMImporterTest

@@ -1,6 +1,6 @@
 # The test classes of activemq that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 59 of 172 classes, 727 of 1955 seconds, 417 kinds.
+# 55 of 148 classes, 590 of 1576 seconds, 150 kinds.
 org.apache.activemq.ActiveMQXASslConnectionFactoryTest
 org.apache.activemq.JmsQueueTransactionTest
 org.apache.activemq.TwoBrokerTopicSendReceiveUsingHttpTest
@@ -9,7 +9,6 @@ org.apache.activemq.blob.DownloadStrategyTest
 org.apache.activemq.broker.DefaultSslContextTest
 org.apache.activemq.broker.OpenwireConnectionTest
 org.apache.activemq.broker.RemoteAddressConnectorPolicyTest
-org.apache.activemq.broker.SingleTransportConnectionStateRegisterTest
 org.apache.activemq.broker.interceptor.MessageInterceptorTest
 org.apache.activemq.broker.jmx.ManagementContextSslTest
 org.apache.activemq.broker.view.BrokerDestinationViewTest
@@ -17,7 +16,6 @@ org.apache.activemq.bugs.AMQ2764Test
 org.apache.activemq.bugs.AMQ9255Test
 org.apache.activemq.command.ActiveMQMapMessageTest
 org.apache.activemq.command.ActiveMQMessageIsMarshalledTest
-org.apache.activemq.command.ScheduledValuesTest
 org.apache.activemq.jaas.EncryptedPropertiesLoginModuleTest
 org.apache.activemq.jaas.GuestLoginModuleTest
 org.apache.activemq.jaas.LDAPModuleRoleExpansionTest
@@ -26,11 +24,11 @@ org.apache.activemq.network.LdapNetworkConnectorTest
 org.apache.activemq.openwire.OpenWireValidationTest
 org.apache.activemq.plugin.SubQueueSelectorCacheBrokerWildcardTest
 org.apache.activemq.security.AuthorizationBrokerTest
-org.apache.activemq.store.MessageRecoveryContextTest
 org.apache.activemq.transport.SecureSocketConnectorFactorySniTest
 org.apache.activemq.transport.discovery.http.HttpDiscoveryTest
 org.apache.activemq.transport.http.HttpJMSMessagesWithCompressionTest
 org.apache.activemq.transport.http.HttpJettyConfigurationTest
+org.apache.activemq.transport.http.HttpJmsSendAndReceiveTest
 org.apache.activemq.transport.http.HttpTransportConnectTimeoutTest
 org.apache.activemq.transport.https.HttpsJmsSendAndReceiveTest
 org.apache.activemq.transport.https.HttpsNeedClientAuthSendAndReceiveTest
@@ -58,5 +56,3 @@ org.apache.activemq.transport.wss.WSSTransportTest
 org.apache.activemq.transport.xstream.XStreamWireFormatTest
 org.apache.activemq.util.DefaultIOExceptionHandlerTest
 org.apache.activemq.util.IOHelperTest
-org.apache.activemq.util.PropertyEditorTest
-org.apache.activemq.util.StringToListOfActiveMQDestinationConverterTest

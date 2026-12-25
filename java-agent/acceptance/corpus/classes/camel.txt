@@ -1,6 +1,6 @@
 # The test classes of camel that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 107 of 484 classes, 88 of 295 seconds, 313 kinds.
+# 129 of 482 classes, 110 of 327 seconds, 201 kinds.
 org.apache.camel.component.exec.DefaultExecBindingTest
 org.apache.camel.component.exec.ExecEndpointTest
 org.apache.camel.component.exec.ExecJava8IssueTest
@@ -9,18 +9,20 @@ org.apache.camel.component.exec.ExecOutFileTest
 org.apache.camel.component.exec.impl.ExecParseUtilsTest
 org.apache.camel.component.file.FileProducerMapBodyTest
 org.apache.camel.component.file.GenericFileConverterResumeOffsetTest
-org.apache.camel.component.file.GenericFileKeptDoneFilesTest
 org.apache.camel.component.file.cluster.FileLockClusterUtilsTest
 org.apache.camel.component.http.HeaderFilteringTest
 org.apache.camel.component.http.HttpAuthenticationTest
 org.apache.camel.component.http.HttpOAuth2CachedTokensKeyTest
 org.apache.camel.component.http.HttpProducerWithSpecialCharsBodyTest
+org.apache.camel.component.http.HttpsHostnameVerificationPolicyTest
 org.apache.camel.component.http.HttpsProducerWithSystemPropertiesTest
 org.apache.camel.component.http.HttpsTwoComponentsSslContextParametersGetTest
 org.apache.camel.component.jetty.ConvertPayloadToInputStreamTest
-org.apache.camel.component.jetty.CustomFiltersTest
+org.apache.camel.component.jetty.EnableCORSTest
+org.apache.camel.component.jetty.ExplicitJettyRouteTest
 org.apache.camel.component.jetty.HandlerTest
 org.apache.camel.component.jetty.HttpBasicAuthComponentConfiguredTest
+org.apache.camel.component.jetty.HttpBindingPreservePostFormUrlEncodedBodyTest
 org.apache.camel.component.jetty.HttpBindingQueryParametersUnreadableBodyTest
 org.apache.camel.component.jetty.HttpBindingTest
 org.apache.camel.component.jetty.HttpBridgeRouteTest
@@ -37,6 +39,7 @@ org.apache.camel.component.jetty.HttpProducerTwoParametersWithSameKeyTest
 org.apache.camel.component.jetty.HttpProducerUnsafeCharsTest
 org.apache.camel.component.jetty.HttpRedirectNoLocationTest
 org.apache.camel.component.jetty.HttpRedirectTest
+org.apache.camel.component.jetty.HttpRequestResponseTest
 org.apache.camel.component.jetty.HttpRouteTest
 org.apache.camel.component.jetty.HttpStreamCacheFileStopIssueTest
 org.apache.camel.component.jetty.HttpStreamCacheFileTest
@@ -44,7 +47,11 @@ org.apache.camel.component.jetty.HttpToFileTest
 org.apache.camel.component.jetty.HttpsRouteSslContextParametersInUriTest
 org.apache.camel.component.jetty.HttpsRouteTest
 org.apache.camel.component.jetty.JettyCamelHttpUrlCBRTest
+org.apache.camel.component.jetty.JettyContentBasedRouteTest
+org.apache.camel.component.jetty.JettyContentTypeTest
 org.apache.camel.component.jetty.JettyContinuationDisabledTest
+org.apache.camel.component.jetty.JettyGzipRequestEmptyBodyTest
+org.apache.camel.component.jetty.JettyGzipRequestExpectContinueTest
 org.apache.camel.component.jetty.JettyHandle404Test
 org.apache.camel.component.jetty.JettyHttpGetWithParamTest
 org.apache.camel.component.jetty.JettyHttpMapHttpMessageHeadersTest
@@ -52,30 +59,42 @@ org.apache.camel.component.jetty.JettyMuteExceptionTest
 org.apache.camel.component.jetty.JettyOAuthProfileTest
 org.apache.camel.component.jetty.JettyRouteTest
 org.apache.camel.component.jetty.JettyRouteWithSocketPropertiesTest
+org.apache.camel.component.jetty.JettyRouteWithUnknownSslSocketPropertiesTest
 org.apache.camel.component.jetty.JettySessionSupportTest
 org.apache.camel.component.jetty.JettySimulateInOnlyTest
 org.apache.camel.component.jetty.JettySuspendResumeTest
 org.apache.camel.component.jetty.JettySwitchingStatusCode204Test
 org.apache.camel.component.jetty.JettyValidatorStreamWithStreamCachingEnabledTest
 org.apache.camel.component.jetty.JettyValidatorTest
+org.apache.camel.component.jetty.JettyWithXPathChoiceTest
 org.apache.camel.component.jetty.JettyXsltTest
+org.apache.camel.component.jetty.MultiPartFormFileNameExtWhitelistTest
 org.apache.camel.component.jetty.MultiPartFormTest
 org.apache.camel.component.jetty.SpringHttpsRouteTest
 org.apache.camel.component.jetty.SpringJettyNoConnectionTest
 org.apache.camel.component.jetty.async.JettyAsyncCBRTest
 org.apache.camel.component.jetty.async.JettyAsyncContinuationDisabledTest
+org.apache.camel.component.jetty.async.JettyAsyncTest
 org.apache.camel.component.jetty.async.JettyAsyncTransformTest
+org.apache.camel.component.jetty.async.JettyAsyncTryCatchFinallyTest
+org.apache.camel.component.jetty.file.JettyFileConsumerTest
 org.apache.camel.component.jetty.rest.RestApiOverrideHostJettyTest
 org.apache.camel.component.jetty.rest.RestJettyBindingModeJacksonXmlTest
 org.apache.camel.component.jetty.rest.RestJettyBindingModeXmlTest
+org.apache.camel.component.jetty.rest.RestJettyContentTypeTest
+org.apache.camel.component.jetty.rest.RestJettyCustomContentTypeTest
 org.apache.camel.component.jetty.rest.RestJettyInvalidJSonClientResponseValidationTest
 org.apache.camel.component.jetty.rest.RestJettyNoContentRestConfigTest
 org.apache.camel.component.jetty.rest.RestJettyNoContentTest
+org.apache.camel.component.jetty.rest.RestJettyPostJsonPojoDisableFeatureTest
 org.apache.camel.component.jetty.rest.RestJettyPostJsonPojoListTest
 org.apache.camel.component.jetty.rest.RestJettyPostJsonPojoUnknownPropertyOtherFeatureTest
+org.apache.camel.component.jetty.rest.RestJettyPostJsonPojoUnknownPropertyTest
 org.apache.camel.component.jetty.rest.RestJettyPostNotMapHttpMessageHeadersTest
+org.apache.camel.component.jetty.rest.RestJettyPostXmlJaxbPojoTest
 org.apache.camel.component.jetty.rest.RestJettyRemoveAddRestAndRouteTest
 org.apache.camel.component.jetty.rest.RestJettyRequiredBodyTest
+org.apache.camel.component.jetty.rest.RestJettyRequiredQueryParameterTest
 org.apache.camel.component.jetty.rest.RestRequestLogTest
 org.apache.camel.component.jetty.rest.producer.JettyRestProducerPojoInOutTest
 org.apache.camel.component.jetty.rest.producer.JettyRestProducerThrowExceptionOnErrorTest
@@ -97,10 +116,13 @@ org.apache.camel.component.sql.stored.ProducerBatchInvalidTest
 org.apache.camel.component.sql.stored.ProducerBodyArrayTest
 org.apache.camel.component.sql.stored.SqlStoredAllowTemplateFromHeaderTest
 org.apache.camel.processor.aggregate.jdbc.JdbcAggregateConcurrentSameGroupTest
+org.apache.camel.processor.aggregate.jdbc.JdbcAggregateNotLostTest
+org.apache.camel.processor.aggregate.jdbc.JdbcAggregateOptimisticCompletedGroupTest
 org.apache.camel.processor.aggregate.jdbc.JdbcAggregationRepositoryAlotDataTest
 org.apache.camel.processor.aggregate.jdbc.JdbcAggregationRepositoryOptimisticAddTest
 org.apache.camel.processor.aggregate.jdbc.JdbcGrowIssueTest
 org.apache.camel.processor.aggregate.jdbc.JdbcSpringAggregateRecoverWithRedeliveryPolicyTest
+org.apache.camel.processor.idempotent.jdbc.JdbcCachedMessageIdRepositoryRestartTest
 org.apache.camel.processor.idempotent.jdbc.JdbcCachedMessageIdRepositoryTest
 org.apache.camel.processor.idempotent.jdbc.JdbcCachedMessageIdRepositoryTransactionTest
 org.apache.camel.processor.idempotent.jdbc.JdbcOrphanLockAwareIdempotentRepositoryOutageTest

@@ -1,6 +1,6 @@
 # The test classes of solr that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 108 of 272 classes, 443 of 715 seconds, 730 kinds.
+# 107 of 243 classes, 333 of 533 seconds, 223 kinds.
 org.apache.solr.handler.BinaryUpdateRequestHandlerTest
 org.apache.solr.handler.DocumentAnalysisRequestHandlerTest
 org.apache.solr.handler.FieldAnalysisRequestHandlerTest
@@ -68,6 +68,7 @@ org.apache.solr.handler.component.ShardRequestTest
 org.apache.solr.handler.component.SpellCheckComponentTest
 org.apache.solr.handler.component.StatsComponentTest
 org.apache.solr.handler.component.SuggestComponentContextFilterQueryTest
+org.apache.solr.handler.component.SuggestComponentTest
 org.apache.solr.handler.component.TermVectorComponentDistributedTest
 org.apache.solr.handler.component.TermVectorComponentTest
 org.apache.solr.handler.component.TermsComponentTest
@@ -105,7 +106,5 @@ org.apache.solr.util.SolrPluginUtilsTest
 org.apache.solr.util.TestCborDataFormat
 org.apache.solr.util.TestCircuitBreaker
 org.apache.solr.util.TestGlobalCircuitBreaker
-org.apache.solr.util.circuitbreaker.TestHeapPressureCircuitBreakers
-org.apache.solr.util.hll.BitVectorTest
 org.apache.solr.util.hll.SparseHLLTest
 org.apache.solr.util.stats.MetricUtilsTest

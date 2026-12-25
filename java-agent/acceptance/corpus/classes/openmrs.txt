@@ -1,7 +1,6 @@
 # The test classes of openmrs that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 55 of 280 classes, 165 of 292 seconds, 329 kinds.
-liquibase.ext.change.core.InsertWithUuidDataChangeTest
+# 49 of 251 classes, 166 of 295 seconds, 195 kinds.
 liquibase.ext.datatype.core.MySQLBooleanTypeTest
 org.openmrs.OpenmrsTestsTest
 org.openmrs.OrderEntryIntegrationTest
@@ -18,12 +17,11 @@ org.openmrs.api.ProviderServiceTest
 org.openmrs.api.UserServiceTest
 org.openmrs.api.cache.ExternalReadSpringCacheClusterTest
 org.openmrs.api.cache.RolePrivilegeCacheIntegrationTest
+org.openmrs.api.db.ContextDAOTest
 org.openmrs.api.db.hibernate.HibernatePatientDAOTest
 org.openmrs.api.storage.LocalStorageServiceTest
 org.openmrs.hl7.handler.ORUR01HandlerTest
 org.openmrs.logging.OpenmrsConfigurationFactoryTest
-org.openmrs.logic.result.ResultTest
-org.openmrs.messagesource.impl.CachedMessageSourceTest
 org.openmrs.module.ModuleFactoryTest
 org.openmrs.module.ModuleFileParserUnitTest
 org.openmrs.module.ModuleUtilTest
@@ -38,8 +36,6 @@ org.openmrs.util.DatabaseUpdaterTest
 org.openmrs.util.LocationUtilityTest
 org.openmrs.util.NaturalStringsTest
 org.openmrs.util.OpenmrsUtilTest
-org.openmrs.util.SecurityTest
-org.openmrs.util.ThreadSafeCircularFifoQueueTest
 org.openmrs.util.UpgradeUtilTest
 org.openmrs.validator.ConceptValidatorTest
 org.openmrs.validator.OrderTypeValidatorTest
@@ -52,7 +48,5 @@ org.openmrs.web.filter.initialization.DatabaseDetectiveTest
 org.openmrs.web.filter.initialization.InitializationFilterE2ETest
 org.openmrs.web.filter.initialization.InitializationFilterTest
 org.openmrs.web.filter.initialization.StartupFilterTest
-org.openmrs.web.filter.startuperror.StartupErrorFilterTest
 org.openmrs.web.filter.update.UpdateFilterE2ETest
-org.openmrs.web.filter.update.UpdateFilterModelTest
 org.openmrs.web.filter.update.util.FilterUtilTest
