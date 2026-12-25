@@ -147,10 +147,10 @@ public final class Address {
     return plain.toString();
   }
 
-  /** {@code text} with the host of the URL in it written the plain way. */
+  /** {@code text} with the host of the URL in it written the plain way. Java leaves out one that is empty. */
   public static String withPlainHost(String text) {
     String host = host(text);
-    if (host.isEmpty()) return text;
+    if (host.isEmpty()) return text.startsWith("file:///") ? "file:" + text.substring(7) : text;
     int from = hostStart(text);
     String plain = plain(host);
     return text.substring(0, from) + (plain.indexOf(':') < 0 ? plain : '[' + plain + ']') + text.substring(from + host.length());
