@@ -97,6 +97,7 @@ final class Inputs extends Sent {
 
   @Override
   public Caller caller() {
+    if (isForged(context.method(), context.headers())) return Caller.STRANGER;
     boolean serves = ServedRequest.is(context);
     Caller caller = Login.caller(serves ? ServedRequest.object() : null);
     if (serves) context.setCaller(caller);

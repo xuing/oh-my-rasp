@@ -102,6 +102,26 @@ class CallerTest extends ProgramTest {
     assertEquals(Caller.NOT_KNOWN, caller(page()));
   }
 
+  /** The browser adds the login of whoever looks at a page of another site to the forms that this page sends. */
+  @Test
+  void aFormOfAnotherSiteDoesNotSpeakForHim() {
+    String form = "application/x-www-form-urlencoded";
+    for (String type : List.of(form, "multipart/form-data; boundary=x", "text/plain;charset=UTF-8")) assertEquals(Caller.STRANGER, caller(sent(type, "cross-site")), type);
+    assertEquals(Caller.STRANGER, caller(sent("", "cross-site").header("Authorization", "Basic YWxpY2U6eA==")));
+    for (String site : List.of("same-origin", "same-site", "none")) assertEquals(Caller.LET_IN, caller(sent(form, site)), site);
+    // Whoever follows a link of another site asks for the page himself.
+    assertEquals(Caller.LET_IN, caller(page().user("alice").header("Sec-Fetch-Site", "cross-site")));
+    // A front end may be at another address than the program. Before the browser sends this, it asks the program whether it may.
+    assertEquals(Caller.LET_IN, caller(sent("application/json", "cross-site")));
+    assertEquals(Caller.LET_IN, caller(sent(form, "cross-site").header("Authorization", "Bearer eyJhbGciOiJub25lIn0")));
+    // A server in front of this one may have changed the name by which the browser called us.
+    assertEquals(Caller.LET_IN, caller(FakeRequest.form("/page").user("alice").header("Host", "10.1.2.3").header("Origin", "https://shop.example")));
+  }
+
+  private static FakeRequest sent(String type, String site) {
+    return FakeRequest.post("/page", type, "").user("alice").header("Sec-Fetch-Site", site);
+  }
+
   /** A session that tells what it was asked for. */
   public record Curious(List<String> questions) {
     public Object getAttribute(String asked) {

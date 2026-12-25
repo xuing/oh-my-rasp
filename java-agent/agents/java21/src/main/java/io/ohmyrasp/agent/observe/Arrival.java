@@ -295,8 +295,13 @@ final class Arrival extends Sent {
     return known;
   }
 
+  private synchronized boolean isForged() {
+    return http() instanceof Http request && isForged(request.method, request.headers);
+  }
+
   @Override
   public Caller caller() {
+    if (isForged()) return Caller.STRANGER;
     if (answered == null && !connection.speaksHttp && from() != From.FAR) return Caller.PEER;
     // Where this thread serves a request, the login speaks of the one who sent that.
     return orBySecret(answered != null ? answered : ServedRequest.object() == null ? Login.caller(null) : Caller.NOT_KNOWN);

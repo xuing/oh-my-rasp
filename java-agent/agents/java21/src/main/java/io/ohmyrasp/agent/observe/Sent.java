@@ -149,6 +149,17 @@ abstract class Sent implements Request {
     return Cause.NOT_KNOWN;
   }
 
+  /**
+   * Whether a page of another site may have sent this in the name of somebody who knows nothing of it. The browser adds his
+   * login to every form. What no form can send, or what holds a token that only a page of the program's own knows, it sends
+   * for another site only when the program has allowed that.
+   */
+  static boolean isForged(String method, Map<String, String> headers) {
+    String type = headers.getOrDefault("content-type", "");
+    return method.equals("POST") && (type.isEmpty() || isForm(type)) && cause(headers) == Cause.ANOTHER_SITE
+        && !headers.getOrDefault("authorization", "").regionMatches(true, 0, "bearer ", 0, 7);
+  }
+
   /** Whether the client calls this machine by a name that only holds on it, and nothing looks as if another server passed that on. */
   private static boolean isAskedDirectly(Map<String, String> headers) {
     // Only somebody who writes his requests by hand leaves the name out. A server in front of this one never does.
