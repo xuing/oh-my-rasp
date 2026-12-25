@@ -1,12 +1,7 @@
 """OpenSearch: what the shop sells and what its machines say, found, counted and watched."""
-import base64
 import json
 
 GOODS = [{"name": "O'Brien & Sons: a < b", "state": "open", "size": 3, "text": "50% off; today only. SELECT the best <b>tea</b> or C:\\Program Files\\x"}, {"name": "Tea pot", "state": "closed", "size": 9, "text": "../ is a folder, ${name} and {{name}} are not"}]
-
-
-def basic(name, password):
-    return "Basic " + base64.b64encode(f"{name}:{password}".encode()).decode()
 
 
 def use(product):
@@ -17,12 +12,12 @@ def use(product):
         "reindex.remote.allowlist": f"{other}:80,other.opensearch.example:80", "OPENSEARCH_JAVA_OPTS": "-Xms1g -Xmx1g"})
 
     product.does("lets its administrator in, who mistypes the password first and works under a name of her own")
-    product.user(Authorization=basic("admin", "admin")).get("/", expect=401)
-    first = product.user(Authorization=basic("admin", "Tea-pots-2026-are-blue"))
+    product.user("admin:admin").get("/", expect=401)
+    first = product.user("admin:Tea-pots-2026-are-blue")
     while first.get("/_cluster/health", expect=(200, 401, 503)).status != 200:
         product.pause(2)  # It sets up its list of people first.
     first.put("/_plugins/_security/api/internalusers/ann", data={"password": "Green-cups-2026", "backend_roles": ["admin"]})
-    admin = product.user(Authorization=basic("ann", "Green-cups-2026"))
+    admin = product.user("ann:Green-cups-2026")
     admin.get("/_plugins/_security/authinfo", says="all_access")
 
     product.does("learns what the shop sells")
@@ -66,7 +61,7 @@ def use(product):
     product.does("lets somebody else in, who sees only what is open")
     admin.put("/_plugins/_security/api/roles/seller", data={"cluster_permissions": ["cluster_composite_ops_ro"], "index_permissions": [{"index_patterns": ["goods*"], "dls": "{\"term\": {\"state\": \"open\"}}", "allowed_actions": ["read"]}]})
     admin.put("/_plugins/_security/api/internalusers/bob", data={"password": "Blue-tea-pots-2026", "description": "O'Brien", "opendistro_security_roles": ["seller"]})
-    user = product.program(Authorization=basic("bob", "Blue-tea-pots-2026"))
+    user = product.program("bob:Blue-tea-pots-2026")
     seen = user.get("/goods/_search?q=tea%20OR%20size:%5B1%20TO%2020%5D&sort=size:desc", says="O'Brien").text
     assert "Tea pot" not in seen, seen
     user.put("/goods/_doc/7", data={"name": "x"}, expect=403)

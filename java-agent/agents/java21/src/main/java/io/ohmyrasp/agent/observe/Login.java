@@ -13,7 +13,8 @@ public final class Login {
   private static final Keeper SHIRO = new Keeper("org.apache.shiro.util.ThreadContext");
   private static final Keeper SURENESS = new Keeper("com.usthe.sureness.util.SurenessContextHolder");
   private static final Keeper KEYCLOAK = new Keeper("org.keycloak.utils.KeycloakSessionUtil");
-  private static final List<Keeper> KEEPERS = List.of(SPRING_SECURITY, SHIRO, SURENESS, KEYCLOAK);
+  private static final Keeper SONARQUBE = new Keeper("org.sonar.server.user.ThreadLocalUserSession");
+  private static final List<Keeper> KEEPERS = List.of(SPRING_SECURITY, SHIRO, SURENESS, KEYCLOAK, SONARQUBE);
 
   // Products with a login of their own keep whom they let in under a name of their own. One belongs here when the product sets
   // it only after it has checked who the client is, and never for a guest.
@@ -81,7 +82,7 @@ public final class Login {
     Caller known = springSecurity();
     if (known == Caller.NOT_KNOWN) known = shiro();
     if (known == Caller.NOT_KNOWN && isInKeycloak()) known = Caller.LET_IN;
-    if (known == Caller.NOT_KNOWN && request != null && (isInSureness(request) || isInRequest(request) || isInSession(request))) known = Caller.LET_IN;
+    if (known == Caller.NOT_KNOWN && request != null && (isInSureness(request) || isInSonarQube(request) || isInRequest(request) || isInSession(request))) known = Caller.LET_IN;
     return known;
   }
 
@@ -110,6 +111,12 @@ public final class Login {
   /** It names a user only after it has checked his token or his cookie, and forgets him when the request ends. */
   private static boolean isInKeycloak() {
     return Ask.of(KEYCLOAK.type(), "getKeycloakSession", "getContext", "getUserSession") != null;
+  }
+
+  /** It notes in each request who sent it, once it has checked him, or a dash. Many programs may use this name for something else. */
+  private static boolean isInSonarQube(Object request) {
+    Object name = SONARQUBE.type() == null ? null : Ask.with(request, "getAttribute", "LOGIN");
+    return name != null && !name.equals("-");
   }
 
   /** Struts takes a name that it does not know for an expression, so we only ask for one that is there. */

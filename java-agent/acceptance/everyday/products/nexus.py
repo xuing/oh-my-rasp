@@ -113,7 +113,7 @@ def use(product):
     user = login(product, "bob", "company-2")
     user.get("/repository/maven-releases/com/company/shop/1.0/shop-1.0.jar")
     user.get("/repository/files/scripts/clean-up.sh", expect=403)
-    maven = product.program(Authorization="Basic " + base64.b64encode(b"builds:company-3").decode(), User_Agent="Apache-Maven/3.9.11 (Java 21.0.9; Linux 6.8.0)")
+    maven = product.program("builds:company-3", User_Agent="Apache-Maven/3.9.11 (Java 21.0.9; Linux 6.8.0)")
     maven.put("/repository/maven-releases/com/company/shop/1.1/shop-1.1.jar", data=library(), headers={"Content-Type": "application/java-archive"})
     maven.put("/repository/maven-releases/com/company/shop/1.1/shop-1.1.pom", data=b"<project><modelVersion>4.0.0</modelVersion><groupId>com.company</groupId><artifactId>shop</artifactId><version>1.1</version><name>${project.artifactId}</name></project>")
     maven.get("/repository/maven-public/com/company/shop/maven-metadata.xml", says="1.1")

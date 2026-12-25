@@ -17,6 +17,7 @@ one refusal does not hide the next.
 from __future__ import annotations
 
 import argparse
+import base64
 import http.client
 import http.cookiejar
 import importlib.util
@@ -233,12 +234,15 @@ class Product:
             time.sleep(1)
         raise Refused(f"it did not start within {seconds} s: {last[:300]}")
 
-    def user(self, **headers: str) -> User:
-        return User(self.base, {name.replace("_", "-"): value for name, value in headers.items()})
+    def user(self, basic: str = "", is_program: bool = False, **headers: str) -> User:
+        """Somebody new. `basic` is a name and a password, as in ann:secret, that he sends each time."""
+        if basic:
+            headers["Authorization"] = "Basic " + base64.b64encode(basic.encode()).decode()
+        return User(self.base, {name.replace("_", "-"): value for name, value in headers.items()}, is_program=is_program)
 
-    def program(self, **headers: str) -> User:
+    def program(self, basic: str = "", **headers: str) -> User:
         """A user that is no person with a browser."""
-        return User(self.base, {name.replace("_", "-"): value for name, value in headers.items()}, is_program=True)
+        return self.user(basic, is_program=True, **headers)
 
     def does(self, what: str) -> None:
         """Says what its user does next. What the agent reports from now on belongs to it."""

@@ -25,6 +25,7 @@ import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.keycloak.utils.KeycloakSessionUtil;
+import org.sonar.server.user.ThreadLocalUserSession;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 /** Who the client is, by the program's own login, and where he is. What he may do hangs on both. */
@@ -38,7 +39,8 @@ class CallerTest extends ProgramTest {
 
   @BeforeAll
   static void theProgramLoadedThem() {
-    for (Class<?> login : List.of(SecurityContextHolder.class, ThreadContext.class, SurenessContextHolder.class, KeycloakSessionUtil.class)) {
+    for (Class<?> login : List.of(SecurityContextHolder.class, ThreadContext.class, SurenessContextHolder.class, KeycloakSessionUtil.class,
+        ThreadLocalUserSession.class)) {
       Login.defined(login.getClassLoader(), login.getName().replace('.', '/'));
     }
   }
@@ -136,6 +138,13 @@ class CallerTest extends ProgramTest {
     assertEquals(Caller.LET_IN, caller(page()));
     KeycloakSessionUtil.user = null;
     assertEquals(Caller.NOT_KNOWN, caller(page()));
+  }
+
+  @Test
+  void sonarQubeKnowsHimAndNotesADashForAnybodyElse() {
+    assertEquals(Caller.LET_IN, caller(page().attribute("LOGIN", "alice")));
+    assertEquals(Caller.NOT_KNOWN, caller(page().attribute("LOGIN", "-")));
+    assertEquals(Caller.NOT_KNOWN, caller(page().with("LOGIN", "alice")));
   }
 
   @Test

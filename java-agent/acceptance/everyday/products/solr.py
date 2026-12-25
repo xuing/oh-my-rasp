@@ -14,10 +14,6 @@ def hashed(password):
     return base64.b64encode(hashlib.sha256(hashlib.sha256(salt + password).digest()).digest()).decode() + " " + base64.b64encode(salt).decode()
 
 
-def basic(name, password):
-    return "Basic " + base64.b64encode(f"{name}:{password}".encode()).decode()
-
-
 def use(product):
     who = {"authentication": {"blockUnknown": True, "class": "solr.BasicAuthPlugin", "credentials": {"ann": hashed(b"company-1"), "bob": hashed(b"company-2")}},
            "authorization": {"class": "solr.RuleBasedAuthorizationPlugin", "user-role": {"ann": ["admin", "reader"], "bob": ["reader"]}, "permissions": [{"name": "read", "role": "reader"}, {"name": "all", "role": "admin"}]}}
@@ -28,8 +24,8 @@ def use(product):
     product.within("other", "curl", "-sf", "http://127.0.0.1:8983/solr/goods/update?commit=true", "-H", "Content-Type: application/json", "-d", json.dumps(GOODS))
 
     product.does("lets its administrator in, who mistypes the password first")
-    product.user(Authorization=basic("ann", "company-2")).get("/solr/admin/info/system", expect=401)
-    admin = product.user(Authorization=basic("ann", "company-1"))
+    product.user("ann:company-2").get("/solr/admin/info/system", expect=401)
+    admin = product.user("ann:company-1")
     admin.get("/solr/admin/info/system?wt=json", says="9.11.0")
     admin.get("/solr/admin/cores?action=STATUS&wt=json", says='"shop"')
 
@@ -65,7 +61,7 @@ def use(product):
     admin.get("/solr/admin/cores?action=UNLOAD&core=copy-by-name&deleteInstanceDir=true&wt=json", says='"status":0')
 
     product.does("lets somebody else look for goods, by words and by formulas")
-    user = product.user(Authorization=basic("bob", "company-2"))
+    user = product.user("bob:company-2")
     for ask, says in (({"q": "name:\"O'Brien & Sons\" OR text:(50% AND off)"}, "O'Brien"), ({"q": "{!func}sum(size,1)", "fl": "id,twice:mul(size,2),score", "sort": "sum(size,product(id_i,0)) desc"}, '"twice":20'), ({"q": "*:*", "fq": "{!frange l=2 u=5}size", "sort": "size asc, id desc", "start": 0, "rows": 2}, '"numFound":2'),
                       ({"q": "{!edismax qf='name^2 text' v=$words}", "words": "tea; a < b ../ ${name}", "hl": "true", "hl.fl": "text", "hl.simple.pre": "<em>"}, "<em>"), ({"q": "*:*", "json.facet": '{sizes: {type: range, field: size, start: 0, end: 10, gap: 5}, mean: "avg(size)"}'}, '"mean"'), ({"q": "{!term f=id}1"}, "O'Brien")):
         user.get("/solr/shop/select?" + urllib.parse.urlencode({**ask, "wt": "json"}), says=says)

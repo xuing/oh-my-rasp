@@ -1,5 +1,4 @@
 """Jenkins: set up with its wizard, then scripts, pipelines, build machines, the company's directory, and a plugin."""
-import base64
 import io
 import json
 import re
@@ -197,7 +196,7 @@ def use(product):
 
     product.does("answers a program that has a token")
     token = user.post("/user/fry/descriptorByName/jenkins.security.ApiTokenProperty/generateNewToken", form={"newTokenName": "my laptop"}).json()["data"]["tokenValue"]
-    program = product.program(Authorization="Basic " + base64.b64encode(f"fry:{token}".encode()).decode())
+    program = product.program(f"fry:{token}")
     program.post("/createItem?name=copied", data=program.get("/job/shell/config.xml").body, headers={"Content-Type": "application/xml"})
     program.post("/scriptText", form={"script": "println Jenkins.get().items.collect { it.name }"}, says="copied")
     program.post("/job/copied/doDelete", expect=302)

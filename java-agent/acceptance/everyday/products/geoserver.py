@@ -1,5 +1,4 @@
 """GeoServer: maps made of the company's data, for everybody who looks at them."""
-import base64
 import urllib.parse
 
 TABLE = """create table places (id serial primary key, name text, state text, size int, geom geometry(Point, 4326));
@@ -30,7 +29,7 @@ def use(product):
     admin.post("/geoserver/j_spring_security_check", form={"username": "admin", "password": "geoserver"}, expect=302)
     admin.get("/geoserver/web/wicket/bookmarkable/org.geoserver.web.admin.StatusPage", expect=(200, 302))
     admin.put(f"{rest}/security/self/password", data={"newPassword": "company-1"})
-    admin = product.user(Authorization="Basic " + base64.b64encode(b"admin:company-1").decode())
+    admin = product.user("admin:company-1")
     while admin.get(f"{rest}/about/version.json", expect=(200, 401)).status == 401:
         product.pause(3)  # It reads its list of people again.
 
