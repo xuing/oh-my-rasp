@@ -11,11 +11,10 @@ import java.lang.ref.SoftReference;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.util.AbstractMap.SimpleImmutableEntry;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.zip.GZIPInputStream;
 
@@ -91,7 +90,7 @@ final class Arrival extends Sent {
     List<Input> known = inputs.get();
     if (known != null) return known;
     var written = new Written();
-    if (http() instanceof Http request) request.writeTo(written);
+    if (http() instanceof Http request) written.addRequest(context(), request.path, request.query);
     else for (String text : Strings.in(bytes, size)) written.add("message", text);
     known = written.all();
     inputs = new SoftReference<>(known);
@@ -113,7 +112,7 @@ final class Arrival extends Sent {
   public synchronized From from() {
     // A server in front of this one, on the same machine, speaks HTTP and does not always say for whom.
     if (connection.isHere && !connection.speaksHttp || OwnConnections.has(connection.client)) return From.HERE;
-    return isDistant(address(), http() instanceof Http request ? request.headers : List.of()) ? From.FAR : From.NEAR;
+    return isDistant(address(), http() instanceof Http request ? request.headers : Map.of()) ? From.FAR : From.NEAR;
   }
 
   private String address() {
@@ -124,13 +123,13 @@ final class Arrival extends Sent {
   /** The message as the rest of the agent writes a request down. */
   synchronized RequestContext context() {
     if (!(http() instanceof Http request)) return new RequestContext("", "tcp", "", Map.of(), Map.of()).withRemoteAddr(address());
-    var headers = new LinkedHashMap<String, String>();
-    for (Map.Entry<String, String> header : request.headers) headers.putIfAbsent(header.getKey(), header.getValue());
-    return new RequestContext(request.method, request.path, request.query, request.parameters, headers).withRemoteAddr(address());
+    var context = new RequestContext(request.method, request.path, request.query, ServletQueryParameters.parse(request.query), request.headers).withRemoteAddr(address());
+    context.observeBody(request.body);
+    return context;
   }
 
   /** A request of HTTP/1. Nothing is checked, because that is what the server does. */
-  private record Http(String method, String path, String query, List<Map.Entry<String, String>> headers, Map<String, List<String>> parameters, String body) {
+  private record Http(String method, String path, String query, Map<String, String> headers, RequestBodySnapshot body) {
 
     /** Reads what {@code size} bytes say, or null when they speak something else. */
     static Http read(byte[] bytes, int size) {
@@ -146,35 +145,22 @@ final class Arrival extends Sent {
       String path = question < 0 ? target : target.substring(0, question);
       String query = question < 0 ? "" : target.substring(question + 1);
 
-      var headers = new ArrayList<Map.Entry<String, String>>();
+      var headers = new LinkedHashMap<String, String>();
       for (int i = 1; i < lines.length; i++) {
         int colon = lines[i].indexOf(':');
-        if (colon > 0) headers.add(new SimpleImmutableEntry<>(lines[i].substring(0, colon).trim(), lines[i].substring(colon + 1).trim()));
+        if (colon < 1) continue;
+        String name = lines[i].substring(0, colon).trim().toLowerCase(Locale.ROOT);
+        // A header that came more than once is one list.
+        String between = name.equals("cookie") ? "; " : ", ";
+        headers.merge(name, lines[i].substring(colon + 1).trim(), (known, next) -> known + between + next);
       }
       int from = end + 1;
       while (from < size && bytes[from] == '\r') from++;
       if (from < size && bytes[from] == '\n') from++;
       byte[] sent = from >= size ? new byte[0] : Arrays.copyOfRange(bytes, from, size);
-      if (header(headers, "Transfer-Encoding").toLowerCase(java.util.Locale.ROOT).contains("chunked")) sent = joined(sent);
-      if (header(headers, "Content-Encoding").toLowerCase(java.util.Locale.ROOT).contains("gzip")) sent = unpacked(sent);
-      RequestBodySnapshot body = RequestBodySnapshot.of(sent, header(headers, "Content-Type"));
-
-      var parameters = new LinkedHashMap<>(ServletQueryParameters.parse(query));
-      for (Map.Entry<String, List<String>> field : body.values().parameters().entrySet()) {
-        var values = new ArrayList<>(parameters.getOrDefault(field.getKey(), List.of()));
-        values.addAll(field.getValue());
-        parameters.put(field.getKey(), values);
-      }
-      return new Http(first[0], path, query, headers, parameters, body.isText() ? body.text() : "");
-    }
-
-    void writeTo(Written written) {
-      written.addRequest(parameters, headers, path, query, body);
-    }
-
-    private static String header(List<Map.Entry<String, String>> headers, String name) {
-      for (Map.Entry<String, String> header : headers) if (header.getKey().equalsIgnoreCase(name)) return header.getValue();
-      return "";
+      if (headers.getOrDefault("transfer-encoding", "").toLowerCase(Locale.ROOT).contains("chunked")) sent = joined(sent);
+      if (headers.getOrDefault("content-encoding", "").toLowerCase(Locale.ROOT).contains("gzip")) sent = unpacked(sent);
+      return new Http(first[0], path, query, headers, RequestBodySnapshot.of(sent, headers.get("content-type")));
     }
 
     /** The pieces of a body that came one by one, each after a line with its length. */

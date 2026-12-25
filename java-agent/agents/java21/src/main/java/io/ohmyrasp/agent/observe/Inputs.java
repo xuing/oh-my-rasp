@@ -1,15 +1,9 @@
 package io.ohmyrasp.agent.observe;
 
 import io.ohmyrasp.agent.hook.ServedRequest;
-import io.ohmyrasp.agent.http.RequestBodySnapshot;
-import io.ohmyrasp.agent.http.ServletQueryParameters;
 import io.ohmyrasp.agent.model.RequestContext;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 
 /** The request this thread serves, each fact worked out when somebody asks for it. */
 final class Inputs extends Sent {
@@ -17,32 +11,28 @@ final class Inputs extends Sent {
   private static final ThreadLocal<Inputs> LAST = new ThreadLocal<>();
 
   private final RequestContext context;
-  private final List<RequestContext> dispatches;
-  /** The request as it came in. The program may have handed it on to other pages of its own, with another address and more parameters. */
-  private final RequestContext arrival;
-  private final RequestBodySnapshot body;
+  /** What the program had read of the request by the time we made this. */
+  private final Object state;
   private final int answers;
   private List<Input> inputs;
 
   private Inputs(RequestContext context) {
     this.context = context;
-    this.dispatches = ServedRequest.dispatchesOf(context);
-    this.arrival = dispatches.get(dispatches.size() - 1);
-    this.body = context.bodySnapshot();
+    this.state = context.state();
     this.answers = Answers.size();
   }
 
   static Inputs of(RequestContext context) {
     Inputs last = LAST.get();
-    if (last == null || last.context != context || last.body != context.bodySnapshot() || last.answers != Answers.size()) {
+    if (last == null || last.context != context || last.state != context.state() || last.answers != Answers.size()) {
       LAST.set(last = new Inputs(context));
     }
     return last;
   }
 
-  /** The request as it came in: the same object as long as it is served. */
-  RequestContext arrival() {
-    return arrival;
+  /** The request is answered. What it said can take a lot of room, and nobody needs it any more. */
+  static void forget() {
+    LAST.remove();
   }
 
   /** Everything a client can write in a request, each text in every form in which the program may take it up. The most telling place comes first. */
@@ -50,41 +40,16 @@ final class Inputs extends Sent {
   public List<Input> inputs() {
     if (inputs == null) {
       var written = new Written();
-      written.addRequest(sentParameters(), arrival.headers().entrySet(), asked("request_uri", arrival.uri()), asked("query_string", arrival.query()),
-          body == null || body.isText() ? context.body() : "");
-      Answers.addTo(written, arrival);
+      written.addRequest(context, asked("request_uri", context.uri()), asked("query_string", context.query()));
+      Answers.addTo(written, context);
       inputs = written.all();
     }
     return inputs;
   }
 
-  private Map<String, List<String>> sentParameters() {
-    Map<String, List<String>> own = addedByTheProgram();
-    if (own.isEmpty()) return context.inputParameters();
-    var sent = new LinkedHashMap<String, List<String>>();
-    for (Map.Entry<String, List<String>> parameter : context.inputParameters().entrySet()) {
-      var values = new ArrayList<>(parameter.getValue());
-      values.removeAll(own.getOrDefault(parameter.getKey(), List.of()));
-      if (!values.isEmpty()) sent.put(parameter.getKey(), values);
-    }
-    return sent;
-  }
-
-  /** The program may write parameters of its own into the address of the page it hands the request on to. */
-  private Map<String, List<String>> addedByTheProgram() {
-    var added = new HashMap<String, List<String>>();
-    for (RequestContext dispatch : dispatches) if (!dispatch.query().equals(arrival.query())) added.putAll(ServletQueryParameters.parse(dispatch.query()));
-    if (dispatches.size() > 1 && attribute("servlet.include.query_string") instanceof String included) added.putAll(ServletQueryParameters.parse(included));
-    for (Map.Entry<String, List<String>> sent : arrival.parameters().entrySet()) {
-      List<String> same = added.get(sent.getKey());
-      if (same != null) same.removeAll(sent.getValue());
-    }
-    return added;
-  }
-
   /** What the client asked for, when another thread takes the request up again under an address that the program chose. */
   private String asked(String what, String known) {
-    String type = arrival.dispatcherType();
+    String type = context.dispatcherType();
     if (type == null || type.equals("REQUEST") || type.equals("INCLUDE")) return known;
     return attribute("servlet." + type.toLowerCase(Locale.ROOT) + '.' + what) instanceof String asked ? asked : known;
   }
@@ -103,6 +68,6 @@ final class Inputs extends Sent {
   @Override
   public From from() {
     if (OwnConnections.brought(ServedRequest.object())) return From.HERE;
-    return isDistant(arrival.remoteAddr(), arrival.headers().entrySet()) ? From.FAR : From.NEAR;
+    return isDistant(context.remoteAddr(), context.headers()) ? From.FAR : From.NEAR;
   }
 }

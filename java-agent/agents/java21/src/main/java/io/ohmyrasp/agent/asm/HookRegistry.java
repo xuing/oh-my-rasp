@@ -1,62 +1,50 @@
 package io.ohmyrasp.agent.asm;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import org.objectweb.asm.MethodVisitor;
+import java.util.Set;
 
+/** All modules, in the order in which their calls are added to a method. */
 public final class HookRegistry {
-  private static final HookRegistry DEFAULT =
-      new HookRegistry(
-          List.of(
-              new AgentReachHookModule(),
-              new ProcessHookModule(),
-              new NativeLibraryHookModule(),
-              new Base64HookModule(),
-              new ElasticLz4HookModule(),
-              new FileHookModule(),
-              new ContainerDeploymentHookModule(),
-              new ArchiveHookModule(),
-              new NetworkHookModule(),
-              new ArrivalHookModule(),
-              new JndiHookModule(),
-              new ClassLoaderHookModule(),
-              new SpringConfigHookModule(),
-              new JmxHookModule(),
-              new ArgumentParserHookModule(),
-              new ExpressionHookModule(),
-              new JavaCompilationHookModule(),
-              new PolymorphicDeserializationHookModule(),
-              new RmiRegistryHookModule(),
-              new ObjectInputStreamHookModule(),
-              new OpenWireHookModule(),
-              new HttpInvokerHookModule(),
-              new HessianHookModule(),
-              new XmlRpcHookModule(),
-              new JavaBeansHookModule(),
-              new SessionHookModule(),
-              new SqlHookModule(),
-              new ServletHookModule(),
-              new ServletParameterHookModule(),
-              new WebFluxHookModule(),
-              new IncludeHookModule(),
-              new ResponseHookModule(),
-              new JwtHookModule(),
-              new SparkSubmitHookModule(),
-              new YarnSubmitHookModule(),
-              new MultipartUploadHookModule(),
-              new XmlAttachmentHookModule(),
-              new XxeHookModule(),
-              new RequestBodyHookModule()));
+  private static final HookRegistry DEFAULT = new HookRegistry(List.of(
+      new AgentReachHookModule(),
+      // Where a request comes in, and what the program learns from it.
+      new EntranceHookModule(),
+      new ParameterHookModule(),
+      new RequestBodyHookModule(),
+      new WebFluxHookModule(),
+      new ArrivalHookModule(),
+      // What the program does.
+      new ProcessHookModule(),
+      new LoadHookModule(),
+      new FileHookModule(),
+      new ArchiveHookModule(),
+      new ConnectHookModule(),
+      new EvaluateHookModule(),
+      new CreateHookModule(),
+      new QueryHookModule(),
+      new IncludeHookModule(),
+      new ManageHookModule(),
+      new ForwardHookModule(),
+      new ResponseHookModule(),
+      // What nothing general can stop.
+      new KnownBugHookModule(),
+      new NamedRuleHookModule()));
+
+  /** What the classes of a program that a module chooses by their looks extend or implement. */
+  private static final Set<String> LOOKS = Set.of("java.lang.ClassLoader",
+      "java.sql.Connection", "java.sql.Statement", "java.sql.Driver", "javax.sql.DataSource",
+      "javax.servlet.Filter", "javax.servlet.Servlet", "javax.servlet.ServletRequest", "javax.servlet.ServletContext", "javax.servlet.ServletInputStream",
+      "jakarta.servlet.Filter", "jakarta.servlet.Servlet", "jakarta.servlet.ServletRequest", "jakarta.servlet.ServletContext", "jakarta.servlet.ServletInputStream");
 
   private final List<HookModule> modules;
   private final Map<String, HookModule> byName = new HashMap<>();
 
   private HookRegistry(List<HookModule> modules) {
     this.modules = List.copyOf(modules);
-    for (HookModule module : this.modules) {
-      byName.put(module.getClass().getSimpleName(), module);
-    }
+    for (HookModule module : this.modules) byName.put(module.getClass().getSimpleName(), module);
   }
 
   /** A registry of exactly these modules, for a test that needs a module the defaults do not have. */
@@ -64,59 +52,37 @@ public final class HookRegistry {
     return new HookRegistry(modules);
   }
 
-  /** The module of this registry with that simple class name, as the recorded hook maps name it, or null. */
-  HookModule module(String simpleName) {
-    return byName.get(simpleName);
-  }
-
   public static HookRegistry defaults() {
     return DEFAULT;
   }
 
-  public boolean isDirectTarget(String className) {
-    if (className == null || className.isBlank()) {
-      return false;
-    }
-    String internalName = className.replace('.', '/');
-    for (HookModule module : modules) {
-      if (module.matchesClass(internalName)) {
-        return true;
-      }
-    }
+  /** The module with that simple class name, as the recorded hook maps name it, or null. */
+  HookModule module(String simpleName) {
+    return byName.get(simpleName);
+  }
+
+  /** @param className with slashes */
+  boolean names(String className) {
+    for (HookModule module : modules) if (module.names(className)) return true;
     return false;
   }
 
-  public boolean isRetransformTarget(String className) {
-    return isDirectTarget(className);
+  List<HookModule> concernedBy(ClassShape type) {
+    var concerned = new ArrayList<HookModule>();
+    for (HookModule module : modules) if (module.concerns(type)) concerned.add(module);
+    return concerned;
   }
 
-  MethodVisitor visitMethod(
-      String className,
-      MethodVisitor methodVisitor,
-      int access,
-      String methodName,
-      String descriptor, boolean jdbcImplementation) {
-    MethodMatchContext context =
-        new MethodMatchContext(
-            className, null, null, true, jdbcImplementation, access, methodName, descriptor, new TransformState());
-    return visitMethod(context, methodVisitor);
+  /** Whether a class that the program had loaded before the agent came may have something to tell. */
+  public boolean mayConcern(Class<?> loaded) {
+    return !loaded.isInterface() && !loaded.isArray() && (names(loaded.getName().replace('.', '/')) || loaded.getClassLoader() != null && looksLikeOne(loaded));
   }
 
-  /**
-   * The first module that matches and wraps the method wins and marks {@code context.state()} modified.
-   * Nothing of the hook-miss report is in this chain: it reads the finished class afterwards (see HookMissProbe).
-   */
-  MethodVisitor visitMethod(MethodMatchContext context, MethodVisitor methodVisitor) {
-    for (HookModule module : modules) {
-      if (!module.matchesMethod(context)) {
-        continue;
-      }
-      MethodVisitor next = module.visitMethod(context, methodVisitor);
-      if (next != methodVisitor) {
-        context.state().markModified();
-        return next;
-      }
+  private static boolean looksLikeOne(Class<?> type) {
+    for (Class<?> each = type; each != null; each = each.getSuperclass()) {
+      if (LOOKS.contains(each.getName())) return true;
+      for (Class<?> implemented : each.getInterfaces()) if (looksLikeOne(implemented)) return true;
     }
-    return methodVisitor;
+    return false;
   }
 }

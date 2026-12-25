@@ -31,9 +31,9 @@ public final class OhMyRaspAgent {
     "io.ohmyrasp.agent.hook.HookActivation",
     "io.ohmyrasp.agent.hook.OhMyRaspHooks",
     "io.ohmyrasp.agent.platform.Platform",
-    "io.ohmyrasp.agent.hook.GeneratedLineWrite",
+    "io.ohmyrasp.agent.hook.AgentReach",
+    "io.ohmyrasp.agent.hook.WebFluxRequestScope",
     "io.ohmyrasp.agent.hook.OhMyRaspBlockException",
-    "io.ohmyrasp.agent.file.HostDirectory",
   };
 
   private static void start(String agentArgs, Instrumentation instrumentation) {

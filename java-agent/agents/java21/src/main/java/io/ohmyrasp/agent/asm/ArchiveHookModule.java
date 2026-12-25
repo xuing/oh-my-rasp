@@ -1,83 +1,55 @@
 package io.ohmyrasp.agent.asm;
 
+import java.util.List;
 import org.objectweb.asm.MethodVisitor;
-import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 
-final class ArchiveHookModule implements HookModule {
-  @Override
-  public boolean matchesClass(String className) {
-    return className.equals("java/util/zip/ZipInputStream")
-        || className.equals("java/util/zip/ZipFile");
+/** Which entry of an archive the program is unpacking. Its name is the word of whoever made the archive. */
+final class ArchiveHookModule extends HookTable {
+  private static final String NEXT = "java/util/zip/ZipInputStream.getNextEntry()Ljava/util/zip/ZipEntry;";
+  private static final String OPEN = "java/util/zip/ZipFile.getInputStream(Ljava/util/zip/ZipEntry;)Ljava/io/InputStream;";
+
+  ArchiveHookModule() {
+    before(NEXT, "clearArchiveEntry()V");
+    after(NEXT, "afterZipEntryRead(Ljava/lang/Object;Ljava/lang/Object;)V", RESULT, THIS);
+    for (String close : List.of("ZipInputStream.closeEntry()V", "ZipInputStream.close()V", "ZipFile.close()V")) {
+      before("java/util/zip/" + close, "closeArchiveReader(Ljava/lang/Object;)V", THIS);
+    }
   }
 
   @Override
-  public MethodVisitor visitMethod(
-      String className,
-      MethodVisitor methodVisitor,
-      int access,
-      String methodName,
-      String descriptor) {
-    if (className.equals("java/util/zip/ZipInputStream")
-        && methodName.equals("getNextEntry")
-        && descriptor.equals("()Ljava/util/zip/ZipEntry;")) {
-      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-        @Override protected void onMethodEnter() {
-          invokeHook("clearArchiveEntry", "()V");
-        }
+  public MethodVisitor add(Target method, MethodVisitor visitor) {
+    if (!method.toString().equals(OPEN)) return super.add(method, visitor);
+    return new EntryAdvice(method, visitor) {
+      private int name;
 
-        @Override
-        protected void onMethodExit(int opcode) {
-          if (opcode == Opcodes.ARETURN) {
-            dup();
-            loadThis();
-            invokeHook("afterZipEntryRead", "(Ljava/lang/Object;Ljava/lang/Object;)V");
-          }
-        }
-      };
-    }
-    if (matchesClass(className) && (methodName.equals("close") || methodName.equals("closeEntry")) && descriptor.equals("()V")) {
-      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-        @Override
-        protected void onMethodEnter() {
-          loadThis();
-          invokeHook("closeArchiveReader", "(Ljava/lang/Object;)V");
-        }
-      };
-    }
-    if (className.equals("java/util/zip/ZipFile")
-        && methodName.equals("getInputStream")
-        && descriptor.equals("(Ljava/util/zip/ZipEntry;)Ljava/io/InputStream;")) {
-      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-        private int selectedName;
+      @Override
+      protected void onMethodEnter() {
+        invokeHook("clearArchiveEntry()V");
+        name = newLocal(Type.getType(String.class));
+        visitInsn(ACONST_NULL);
+        checkCast(Type.getType(String.class));
+        storeLocal(name);
+      }
 
-        @Override protected void onMethodEnter() {
-          invokeHook("clearArchiveEntry", "()V");
-          selectedName = newLocal(Type.getType(String.class));
-          visitInsn(ACONST_NULL);
-          checkCast(Type.getType(String.class));
-          storeLocal(selectedName);
+      /** An entry is an object of the program. The name that counts is the one that the archive looks for. */
+      @Override
+      public void visitFieldInsn(int opcode, String owner, String field, String descriptor) {
+        super.visitFieldInsn(opcode, owner, field, descriptor);
+        if (opcode == GETFIELD && owner.equals("java/util/zip/ZipEntry") && field.equals("name")) {
+          dup();
+          storeLocal(name);
         }
+      }
 
-        @Override public void visitFieldInsn(int op, String owner, String name, String desc) {
-          super.visitFieldInsn(op, owner, name, desc);
-          if (op == GETFIELD && owner.equals("java/util/zip/ZipEntry") && name.equals("name")
-              && desc.equals("Ljava/lang/String;")) {
-            dup();
-            storeLocal(selectedName);
-          }
-        }
-
-        @Override protected void onMethodExit(int op) {
-          if (op == ARETURN) {
-            dup();
-            loadLocal(selectedName);
-            loadThis();
-            invokeHook("afterZipLookup", "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/Object;)V");
-          }
-        }
-      };
-    }
-    return methodVisitor;
+      @Override
+      protected void onMethodExit(int opcode) {
+        if (opcode != ARETURN) return;
+        dup();
+        loadLocal(name);
+        loadThis();
+        invokeHook("afterZipLookup(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/Object;)V");
+      }
+    };
   }
 }

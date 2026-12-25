@@ -1,6 +1,5 @@
 package io.ohmyrasp.agent;
 
-import io.ohmyrasp.agent.sql.JdbcSqlMethod;
 import io.ohmyrasp.agent.asm.HookRegistry;
 import io.ohmyrasp.agent.asm.OhMyRaspTransformer;
 import io.ohmyrasp.agent.config.StartupSettings;
@@ -212,7 +211,6 @@ public final class BootstrapAgent {
 
   private static void begin(
       String agentArgs, Instrumentation instrumentation, java.io.File agentJar, List<String> preload, Started started) {
-    io.ohmyrasp.agent.xml.SystemArchiveOrigins.initialize(instrumentation);
     HookRegistry hookRegistry = HookRegistry.defaults();
 
     // Local runtime control: detection mode, algorithm switches and the cloud policy the daemon
@@ -295,17 +293,8 @@ public final class BootstrapAgent {
         retransform(instrumentation, loaded, retransformed);
       }
     }
-    var multipartOwners = io.ohmyrasp.agent.http.MultipartFilename.loadedOwners(classes);
     for (Class<?> loaded : classes) {
-      if (!instrumentation.isModifiableClass(loaded)) {
-        continue;
-      }
-      String name = loaded.getName();
-      if (hookRegistry.isRetransformTarget(name) || multipartOwners.contains(loaded) || JdbcSqlMethod.isJdbcImplementation(loaded)
-          || io.ohmyrasp.agent.http.RequestBodyVisitor.loadedTarget(loaded)
-          || io.ohmyrasp.agent.http.ServletParameterVisitor.loadedTarget(loaded)) {
-        retransform(instrumentation, loaded, retransformed);
-      }
+      if (hookRegistry.mayConcern(loaded) && instrumentation.isModifiableClass(loaded)) retransform(instrumentation, loaded, retransformed);
     }
   }
 

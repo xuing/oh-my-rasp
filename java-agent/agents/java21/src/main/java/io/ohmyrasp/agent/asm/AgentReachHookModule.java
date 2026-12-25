@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.asm;
 
+import java.util.List;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
@@ -11,23 +12,19 @@ import org.objectweb.asm.Opcodes;
  */
 final class AgentReachHookModule implements HookModule {
   private static final String REACH = "io/ohmyrasp/agent/hook/AgentReach";
+  private static final List<String> LOADS = List.of("loadClass(Ljava/lang/String;)Ljava/lang/Class;", "loadClass(Ljava/lang/String;Z)Ljava/lang/Class;");
 
   @Override
-  public boolean matchesClass(String className) {
-    return false;
+  public boolean concerns(ClassShape type) {
+    return type.declares(LOADS.get(0)) || type.declares(LOADS.get(1));
   }
 
   @Override
-  public boolean matchesMethod(MethodMatchContext context) {
-    return context.methodName().equals("loadClass")
-        && (context.descriptor().equals("(Ljava/lang/String;)Ljava/lang/Class;") || context.descriptor().equals("(Ljava/lang/String;Z)Ljava/lang/Class;"))
-        && (context.access() & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) == 0;
-  }
-
-  @Override
-  public MethodVisitor visitMethod(String className, MethodVisitor methodVisitor, int access, String methodName, String descriptor) {
-    Object[] locals = descriptor.indexOf('Z') < 0 ? new Object[] {className, "java/lang/String"} : new Object[] {className, "java/lang/String", Opcodes.INTEGER};
-    return new MethodVisitor(OhMyRaspTransformer.api(), methodVisitor) {
+  public MethodVisitor add(Target method, MethodVisitor visitor) {
+    if (!method.hasCode() || method.isStatic() || !LOADS.contains(method.signature())) return visitor;
+    String owner = method.type().name();
+    Object[] locals = method.descriptor().indexOf('Z') < 0 ? new Object[] {owner, "java/lang/String"} : new Object[] {owner, "java/lang/String", Opcodes.INTEGER};
+    return new MethodVisitor(OhMyRaspTransformer.api(), visitor) {
       @Override
       public void visitCode() {
         super.visitCode();

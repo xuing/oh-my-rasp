@@ -81,27 +81,13 @@ public final class RequestBodyVisitor {
     return isStream(superName) || isReader(className);
   }
 
-  /** Whether a class this loader defines is one of the program's. The platform's own come from the bootstrap loader. */
-  public static boolean loaderSeesAgent(ClassLoader loader) {
-    return loader != null;
-  }
-
-  /** An already-loaded class the hook applies to, for retransformation on a late attach. */
-  public static boolean loadedTarget(Class<?> type) {
-    if (type == null || type.isInterface() || !loaderSeesAgent(type.getClassLoader())) return false;
-    Class<?> parent = type.getSuperclass();
-    return isReader(type.getName().replace('.', '/'))
-        || (parent != null && isStream(parent.getName().replace('.', '/')));
-  }
-
   /**
    * The method visitor that records what this method returns, or {@code visitor} itself for a method that is
-   * not a read method of this kind of source. {@code owner} is the internal name of the class being rewritten
-   * and {@code hooks} the agent's hooks class, which has the enterBodyRead, abortBodyRead, exitBodyRead,
+   * not a read method of this kind of source. {@code hooks} is the agent's hooks class, which has the enterBodyRead, abortBodyRead, exitBodyRead,
    * exitBodyChars and exitBodyLine methods named above. The class reader must expand frames
    * ({@code ClassReader.EXPAND_FRAMES}): the local variable sorter renumbers the method's locals in its frames.
    */
-  public static MethodVisitor wrap(boolean reader, MethodVisitor visitor, String owner, int access, String name,
+  public static MethodVisitor wrap(boolean reader, MethodVisitor visitor, int access, String name,
       String descriptor, Type hooks) {
     if ((access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE | Opcodes.ACC_BRIDGE)) != 0
         || "<init>".equals(name) || "<clinit>".equals(name)) {

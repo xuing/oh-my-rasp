@@ -13,8 +13,6 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p>One object per thread, made the first time the thread serves a request and reused for each request after
  * it; nothing is recorded until the request's first body byte, and the buffers grow to the cap and no further.
- * A distinct request served inside another one on the same thread (a dispatch whose request is not the outer
- * request or a wrapper of it) gets a recorder of its own for as long as its dispatch lasts ({@link #parent}).
  * Only one source is recorded per request: the stream or reader whose read was the first to return data inside
  * the request ({@link #claim}, then {@link #own}); a read that throws, returns nothing or returns end of stream
  * before that claims nothing, and reads of any other object on the thread are not recorded. When the request
@@ -30,7 +28,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * of stream, or when the cap is reached; recording stops then, so a wrapper that re-serves a body it already
  * read whole is not recorded twice. Each record makes a new state ({@link #version}), and so does the end of the
  * body (the decoding of a complete body can differ from that of its prefix). The rules that read the body are
- * decided at most once per state and dispatch. At most {@link #MAX_STATES} states before the body is
+ * decided at most once per state. At most {@link #MAX_STATES} states before the body is
  * complete get a snapshot of their own; after that the last one stands until the body completes, whose final
  * state always gets one. That bounds the work a request's body causes on its thread (see docs/agent.md).
  */
@@ -41,10 +39,7 @@ public final class RequestBody {
   static final int MAX_BINARY = 1 << 16;
   /** The states before the body completes that get a snapshot (and a decision) of their own. */
   public static final int MAX_STATES = 16;
-  /**
-   * The rule evaluations the body states of one request may cause, over every dispatch of the request: past it,
-   * no body state of the request is decided again ({@link #evaluate}).
-   */
+  /** The rule evaluations the body states of one request may cause: past it, none of them is decided again ({@link #evaluate}). */
   public static final int MAX_EVALUATIONS = 2 * MAX_STATES + 2;
   private static final int FIRST_CAPACITY = 1024;
   /** A buffer this size or smaller is kept, zeroed, for the thread's next request; a larger one is dropped. */
@@ -64,14 +59,9 @@ public final class RequestBody {
 
   // Thread confinement: every field is read and written by the thread that serves the request.
   private boolean active;
-  private boolean inspecting;
   private boolean done;
   boolean open;
 
-  // The recorder of the request this one's dispatch was served inside, while that dispatch lasts; else null.
-  RequestBody parent;
-  // Dispatches of this recorder's request entered on the thread and not left yet.
-  int dispatches;
   // Rewritten reads in progress on the thread (entered and not yet returned or thrown out of), and the depth of
   // the one that holds the claim (0: none). The claim is released by the read at that depth only.
   private int depth;
@@ -113,30 +103,21 @@ public final class RequestBody {
 
   private int version;
   private RequestBodySnapshot snapshot;
-  /** Whatever the engine keeps between decisions of one request (the last finding it reported). */
-  public Object engineState;
 
   RequestBody() {}
 
-  // ---- the request's lifetime, driven by the servlet hooks' entry and exit ------------------------------------
+  // ---- the request's lifetime ---------------------------------------------------------------------------------
 
   void start(Object request) {
     reset();
     servletRequest = request;
     active = true;
-    dispatches = 1;
     recompute();
   }
 
   void end() {
     reset();
     servletRequest = null;
-    dispatches = 0;
-    recompute();
-  }
-
-  void inspecting(boolean value) {
-    inspecting = value;
     recompute();
   }
 
@@ -152,7 +133,6 @@ public final class RequestBody {
     lineOpen = false;
     builds = 0;
     active = false;
-    inspecting = false;
     done = false;
     kind = UNKNOWN;
     encoding = null;
@@ -167,7 +147,6 @@ public final class RequestBody {
     truncated = false;
     version = 0;
     snapshot = null;
-    engineState = null;
   }
 
   /** Overwrites what was recorded and drops a buffer too large to keep for the next request. */
@@ -184,17 +163,13 @@ public final class RequestBody {
     taken = 0;
   }
 
-  /** Whether a request is being recorded (the outermost dispatch entered with detection on). */
+  /** Whether a request is being recorded. */
   boolean active() {
     return active;
   }
 
   private void recompute() {
-    open = active && !inspecting && !done && claimDepth == 0;
-  }
-
-  boolean inspecting() {
-    return inspecting;
+    open = active && !done && claimDepth == 0;
   }
 
   /** Whether {@code from} is the stream or reader whose data this request recorded. */
@@ -404,10 +379,7 @@ public final class RequestBody {
     return toEnd ? ended() || due : due;
   }
 
-  /**
-   * Whether the request's body may cause one more rule evaluation; counts it when it may. At most
-   * {@link #MAX_EVALUATIONS} per request, over all its dispatches.
-   */
+  /** Whether the request's body may cause one more rule evaluation; counts it when it may. At most {@link #MAX_EVALUATIONS} per request. */
   public boolean evaluate() {
     if (evaluations >= MAX_EVALUATIONS) return false;
     evaluations++;
@@ -423,11 +395,6 @@ public final class RequestBody {
 
   public int version() {
     return version;
-  }
-
-  /** The servlet request the outermost dispatch of this request was entered with. */
-  public Object servletRequest() {
-    return servletRequest;
   }
 
   public boolean truncated() {

@@ -4,10 +4,11 @@ import io.ohmyrasp.agent.core.Address;
 import io.ohmyrasp.agent.core.Request.Input;
 import io.ohmyrasp.agent.http.BodyValues;
 import io.ohmyrasp.agent.http.InputCorrelation;
+import io.ohmyrasp.agent.http.RequestBodySnapshot;
+import io.ohmyrasp.agent.model.RequestContext;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -40,18 +41,19 @@ final class Written {
     add(place, text, 0);
   }
 
-  /** What a request says, the most telling place first. */
-  void addRequest(Map<String, List<String>> parameters, Collection<Map.Entry<String, String>> headers, String path, String query, String body) {
-    for (Map.Entry<String, List<String>> parameter : parameters.entrySet()) addParameter(parameter.getKey(), parameter.getValue());
-    for (Map.Entry<String, String> header : headers) if (isCookie(header)) addHeader("cookie", header.getValue());
+  /**
+   * What a request says, the most telling place first.
+   *
+   * @param path the path and the query as the client wrote them, which may not be those that the request has by now
+   */
+  void addRequest(RequestContext request, String path, String query) {
+    for (Map.Entry<String, List<String>> parameter : request.inputParameters().entrySet()) addParameter(parameter.getKey(), parameter.getValue());
+    addHeader("cookie", request.headers().get("cookie"));
     addPath(path);
     add("query", query);
-    for (Map.Entry<String, String> header : headers) if (!isCookie(header)) addHeader(header.getKey(), header.getValue());
-    add("body", body);
-  }
-
-  private static boolean isCookie(Map.Entry<String, String> header) {
-    return header.getKey().equalsIgnoreCase("cookie");
+    for (Map.Entry<String, String> header : request.headers().entrySet()) if (!header.getKey().equals("cookie")) addHeader(header.getKey(), header.getValue());
+    RequestBodySnapshot body = request.bodySnapshot();
+    if (body != null && body.isText()) add("body", body.text());
   }
 
   private void add(String place, String text, int depth) {

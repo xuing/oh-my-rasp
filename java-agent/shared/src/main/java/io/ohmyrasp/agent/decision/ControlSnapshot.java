@@ -58,12 +58,6 @@ public final class ControlSnapshot {
     return mode != StartupSettings.Mode.OFF;
   }
 
-  /** Only the built-in detectors decide. A caller must also check any separately loaded policy. */
-  public boolean usesDefaultRules() {
-    return detectionEnabled() && rawPolicyJson == null && algorithms.isEmpty()
-        && !decisionModel.enabled && !declarativeRules.isActive();
-  }
-
   /**
    * Whether {@code algorithm} (a canonical ID, an alias of one, or either in another letter case) is
    * enabled. An algorithm is enabled unless explicitly mapped to {@code false}.

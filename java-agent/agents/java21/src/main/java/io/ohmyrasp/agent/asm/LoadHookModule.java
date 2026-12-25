@@ -1,0 +1,21 @@
+package io.ohmyrasp.agent.asm;
+
+/** Where a program gets code or whole objects from: a directory, a class loader, a library, a configuration that names classes. */
+final class LoadHookModule extends HookTable {
+  private static final String LOOKUP = "beforeLookup(Ljava/lang/Object;)V";
+  private static final String CLASS_LOADER = "beforeClassLoader(Ljava/lang/Object;)V";
+
+  LoadHookModule() {
+    // Every operation of a directory begins by finding out which directory the name means.
+    before("javax/naming/InitialContext.getURLOrDefaultInitCtx(Ljava/lang/String;)Ljavax/naming/Context;", LOOKUP, 0);
+    before("javax/naming/InitialContext.getURLOrDefaultInitCtx(Ljavax/naming/Name;)Ljavax/naming/Context;", LOOKUP, 0);
+    before("com/sun/jndi/toolkit/url/GenericURLContext.lookup(Ljava/lang/String;)Ljava/lang/Object;", LOOKUP, 0);
+    before("java/rmi/Naming.lookup(Ljava/lang/String;)Ljava/rmi/Remote;", LOOKUP, 0);
+    before("javax/naming/spi/NamingManager.getInitialContext(Ljava/util/Hashtable;)Ljavax/naming/Context;", "beforeDirectory(Ljava/util/Map;)V", 0);
+
+    given(CLASS_LOADER, "java/net/URLClassLoader URL[] <init>");
+    given(CLASS_LOADER, "java/net/URLClassLoader URL addURL");
+    before("java/lang/Runtime.load0(Ljava/lang/Class;Ljava/lang/String;)V", "beforeLibrary(Ljava/lang/String;)V", 1);
+    given("beforeConfiguration(Ljava/lang/Object;)V", "*/springframework/beans/factory/xml/XmlBeanDefinitionReader Resource loadBeanDefinitions");
+  }
+}

@@ -15,10 +15,8 @@ import io.ohmyrasp.agent.rules.RuleIds;
  *       before any policy or enforcement step.
  *   <li>Policy evaluation: {@link PolicyAction#IGNORE}, which a finding that needs an explicit policy rule also
  *       carries when none selects it: {@link Decision.Outcome#SUPPRESS}.
- *   <li>Block scope ({@link OutsideRequest#scopeHere}): inside a request always may block; outside
- *       a request, {@link OutsideRequest#INTRINSIC} attack signatures always block in block mode,
- *       {@link OutsideRequest#REQUEST_ONLY} never blocks, and {@link OutsideRequest#CONTEXT}
- *       follows {@link ControlSnapshot#outsideRequestBlocks}.
+ *   <li>Block scope ({@link OutsideRequest#scope}): with a request a finding may always block, without one the setting
+ *       {@code outside_request} decides for all but {@link OutsideRequest#INTRINSIC} findings.
  *   <li>Mode &amp; action resolution ({@code BLOCK} vs {@code MONITOR} vs {@code LOG}).
  * </ol>
  *
@@ -42,36 +40,18 @@ public final class DecisionCore {
   /** Normalized finding evidence supplied to {@link #decide}. */
   public static final class Finding {
     public final String algorithm;
-    public final String decisionBasis;
     public final boolean requiresExplicitRule;
     public final PolicyAction policyAction;
     /** Whether the detector itself produced a {@code block} action prior to policy evaluation. */
     public final boolean detectorBlocks;
 
-    public Finding(
-        String algorithm,
-        String decisionBasis,
-        boolean requiresExplicitRule,
-        PolicyAction policyAction) {
-      this(algorithm, decisionBasis, requiresExplicitRule, policyAction, false);
-    }
-
-    public Finding(
-        String algorithm,
-        String decisionBasis,
-        boolean requiresExplicitRule,
-        PolicyAction policyAction,
-        boolean detectorBlocks) {
+    public Finding(String algorithm, boolean requiresExplicitRule, PolicyAction policyAction, boolean detectorBlocks) {
       this.algorithm = algorithm == null ? "" : algorithm;
-      this.decisionBasis = decisionBasis;
       this.requiresExplicitRule = requiresExplicitRule;
       this.policyAction = policyAction == null ? PolicyAction.UNCONTROLLED : policyAction;
       this.detectorBlocks = detectorBlocks;
     }
 
-    public static Finding uncontrolled(String algorithm, String decisionBasis) {
-      return new Finding(algorithm, decisionBasis, false, PolicyAction.UNCONTROLLED, false);
-    }
   }
 
   /** Request and runtime context for one enforcement decision. */
@@ -110,8 +90,7 @@ public final class DecisionCore {
       return Decision.suppress(OutsideRequest.CONTEXT);
     }
 
-    String family = OutsideRequest.family(finding.algorithm);
-    int scope = OutsideRequest.scopeHere(family, finding.decisionBasis, evidence.inRequest);
+    int scope = OutsideRequest.scope(finding.algorithm);
     boolean blockScope = OutsideRequest.mayBlock(scope, evidence.inRequest, control.outsideRequestBlocks);
     if (scope == OutsideRequest.ALERT_ONLY && finding.policyAction == PolicyAction.BLOCK) {
       blockScope = true;

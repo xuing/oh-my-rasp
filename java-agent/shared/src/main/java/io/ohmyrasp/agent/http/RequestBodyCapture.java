@@ -8,8 +8,8 @@ import java.nio.CharBuffer;
  * The request-body hooks: which thread serves a request, and what its body read calls
  * returned (see {@link RequestBody}). {@link RequestBodyVisitor} injects {@link #enter} at the start of each
  * read method of a servlet input stream (or container reader), an exit call with the read's result at each
- * return and {@link #abort} where the read throws; the servlet hooks call the lifetime methods where a dispatch
- * enters and leaves.
+ * return and {@link #abort} where the read throws; {@link #begin} and {@link #end} are called where the request
+ * enters the program and where it leaves.
  *
  * <p>Costs on an application thread: a read on a thread that serves no request is one thread-local read and a
  * branch in {@link #enter} and in its exit; one past the cap or after the body completed adds a counter.
@@ -18,166 +18,44 @@ import java.nio.CharBuffer;
  * stream than the one whose read first returned data inside the request (a mock stream, a replay of cached
  * bytes, another request's stream) records nothing either.
  *
- * <p>A dispatch of a distinct request inside another one (its request object is neither the outer one nor a
- * wrapper around it, nor wrapped by it) gets a recorder of its own while it lasts, and the outer request's
- * recorder is current again when it leaves: one request's body is never decided under another's dispatch.
- *
- * <p>Nothing here throws to the application, except {@link #enter} with the block the engine latched by
- * {@link #deny}, and only for a read of the stream whose data the blocked request recorded, outside the
- * agent's own inspection: a failure while recording stops recording for the request.
- * The exit methods return true when the read completed a body that has a state no decision has seen,
- * and the engine then decides the rules that read the body.
+ * <p>Nothing here throws to the application, except {@link #enter} with the block latched by {@link #deny}, and
+ * only for a read of the stream whose data the blocked request recorded: a failure while recording stops recording
+ * for the request. The exit methods return true when the read completed a body that has a state no decision has
+ * seen, and the engine then decides the rules that read the body.
  */
 public final class RequestBodyCapture {
   private static final ThreadLocal<RequestBody> CURRENT = new ThreadLocal<RequestBody>();
 
   private RequestBodyCapture() {}
 
-  // ---- lifetime, from the servlet hooks' entry and exit --------------------------------------------------------
-
-  private static final ThreadLocal<ServletDispatchScope<?, ?>> DENIAL_SCOPE =
-      new ThreadLocal<ServletDispatchScope<?, ?>>();
-
-  public static void rememberParameterDenial(ServletDispatchScope<?, ?> scope, RuntimeException block) {
-    scope.rememberParameterDenial(block);
-    DENIAL_SCOPE.set(scope);
-  }
-
-  public static RuntimeException parameterDenial() {
-    ServletDispatchScope<?, ?> scope = DENIAL_SCOPE.get();
-    return scope == null ? null : scope.currentParameterDenial();
-  }
-
-  public static RuntimeException parameterDenial(Object receiver) {
-    ServletDispatchScope<?, ?> scope = DENIAL_SCOPE.get();
-    return scope == null ? null : scope.parameterDenial(receiver);
-  }
-
-  public static void clearParameterDenial() {
-    DENIAL_SCOPE.remove();
-  }
-
-  /** Called before a servlet multipart lookup can consume or return any parts. */
-  public static void beforePartLookup(Object receiver) {
-    if (io.ohmyrasp.agent.hook.HookActivation.inactive()) return;
-    ServletDispatchScope<?, ?> scope = DENIAL_SCOPE.get();
-    if (scope == null || !MultipartFilename.servletRequest(receiver)) return;
-    RuntimeException block = scope.parameterDenial(receiver);
-    if (block != null) throw block;
-  }
-
-  /**
-   * A servlet dispatch was entered on this thread and is being inspected: reads from now until
-   * {@link #applicationEntered} are the agent's own (a parameter lookup can make the container read a form
-   * body) and are not recorded.
-   */
-  public static void dispatchEntered() {
+  /** This thread serves {@code servletRequest} from now on. What it reads of the body is recorded. */
+  public static void begin(Object servletRequest) {
     RequestBody body = CURRENT.get();
-    if (body == null) return;
-    body.dispatches++;
-    body.inspecting(true);
+    if (body == null) CURRENT.set(body = new RequestBody()); // once per thread; reused by every later request on it
+    body.start(servletRequest);
   }
 
-  /**
-   * The application runs inside the dispatch. The outermost dispatch of a request starts recording for
-   * {@code servletRequest} when {@code record} (detection is on); an inner dispatch of the same request resumes
-   * the request's recorder, and one of a distinct request starts a recorder of its own until it leaves.
-   */
-  public static void applicationEntered(boolean outermost, Object servletRequest, boolean record) {
+  /** The request is over, and nothing of its body stays. */
+  public static void end() {
     RequestBody body = CURRENT.get();
-    if (outermost) {
-      if (body != null) body = root(body);
-      if (!record) {
-        if (body != null) body.end();
-        return;
-      }
-      if (body == null) {
-        body = new RequestBody(); // once per thread; reused by every later request on it
-      }
-      CURRENT.set(body);
-      body.start(servletRequest);
-    } else if (body != null) {
-      body.inspecting(false);
-      if (record && body.active() && servletRequest != null
-          && !sameRequest(body.servletRequest(), servletRequest)) {
-        // This dispatch belongs to the inner recorder from now on.
-        body.dispatches--;
-        RequestBody inner = new RequestBody();
-        inner.parent = body;
-        inner.start(servletRequest);
-        CURRENT.set(inner);
-      }
-    }
+    if (body != null) body.end();
   }
 
-  /**
-   * A dispatch left; when it was the outermost ({@code requestEnded}), the request's record is dropped, and
-   * when it was the last of a distinct inner request, the outer request's recorder is current again.
-   */
-  public static void dispatchExited(boolean requestEnded) {
-    RequestBody body = CURRENT.get();
-    if (body == null) return;
-    if (requestEnded) {
-      while (body.parent != null) {
-        RequestBody outer = body.parent;
-        body.parent = null;
-        body.end();
-        body = outer;
-      }
-      CURRENT.set(body);
-      body.end();
-      return;
-    }
-    if (body.dispatches > 0) body.dispatches--;
-    if (body.dispatches == 0 && body.parent != null) {
-      RequestBody outer = body.parent;
-      body.parent = null;
-      body.end();
-      CURRENT.set(outer);
-      outer.inspecting(false);
-    } else {
-      body.inspecting(false);
-    }
-  }
-
-  /** The body of the request this thread serves, or null outside a request. */
+  /** The body of the request this thread serves, or null when it never served one. */
   public static RequestBody current() {
     return CURRENT.get();
-  }
-
-  /** The recorder itself is retained between requests on a worker thread. */
-  public static boolean active() {
-    RequestBody body = CURRENT.get();
-    return body != null && body.active();
-  }
-
-  private static RequestBody root(RequestBody body) {
-    RequestBody outermost = body;
-    while (outermost.parent != null) {
-      RequestBody outer = outermost.parent;
-      outermost.parent = null;
-      outermost.end();
-      outermost = outer;
-    }
-    return outermost;
-  }
-
-  /** A servlet dispatch can reuse the recorder for the same request or one of its API wrappers. */
-  static boolean sameRequest(Object outer, Object inner) {
-    return outer == null || inner == null || MultipartFilename.relatedRequests(outer, inner);
   }
 
   /**
    * At the start of a read of {@code source}: the recorder when this read is the outermost one of a request and
    * {@code source} is the stream or reader the request reads its body from (or, before any read returned data,
-   * may be), else null. After a block on the request's body, every read of that stream throws the block again
-   * (not a read of another stream, and not the agent's own reads while it inspects a dispatch).
+   * may be), else null. After a block on the request's body, every read of that stream throws the block again.
    */
   public static Object enter(Object source) {
     RequestBody body = CURRENT.get();
     if (body == null) return null;
     RuntimeException denial = body.denial;
-    if (denial != null && !body.inspecting() && body.owns(source)) throw denial;
+    if (denial != null && body.owns(source)) throw denial;
     return body.claim(source) ? body : null;
   }
 
@@ -199,7 +77,7 @@ public final class RequestBodyCapture {
   }
 
   /**
-   * The request was blocked on its body: from now until it ends, every read of the stream its body was recorded from
+   * The request was refused: from now until it ends, every read of the stream its body was recorded from
    * throws {@code block}.
    */
   public static void deny(RuntimeException block) {

@@ -8,7 +8,6 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Enumeration;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -18,15 +17,8 @@ import java.util.Map;
  * does: linking its lambdas and method references and loading the JDK classes (streams, for one) it first uses.
  * Doing that here keeps it off the first request's thread.
  *
- * <p>The entries are the ones the transformers really call: servlet admission and exit
- * ({@link OhMyRaspHooks#admitServletRequest}, {@link OhMyRaspHooks#exitHttpRequest}), the request-body reads
- * inside a POST as a rewritten read makes them, on a stream object of the warm-up's own that the request's recorder
- * binds to ({@link OhMyRaspHooks#enterBodyRead(Object)} with {@link OhMyRaspHooks#exitBodyRead(int, Object, byte[],
- * int)}, a read that throws and is released by {@link OhMyRaspHooks#abortBodyRead()}, and the end of the body through a
- * buffer read, {@link OhMyRaspHooks#enterBodyRead(Object, java.nio.Buffer)} with
- * {@link OhMyRaspHooks#exitBodyRead(int, Object, java.nio.ByteBuffer)}),
- * the receiver-aware JDBC entry ({@link OhMyRaspHooks#beforeSql(Object, String)}) inside and outside a request,
- * and the decision at the deserialization class check ({@link DeserializationGuard#rejects(Class, java.io.ObjectInputStream)}).
+ * <p>It calls what the changed classes call: two requests come in, one is asked for its parameters and the other for its
+ * body, both run queries, one query runs without any request, and a stream of objects asks about its classes.
  *
  * <p>No side effect on the application or anything outside the agent: it runs on a thread of its own, which ends
  * with it, so no thread-local the hooks set survives it; the hooks act for that thread alone before the start
@@ -148,45 +140,36 @@ public final class Warmup {
   private static void call(int step) {
     switch (step) {
       case 0 -> {
-        Request get = new Request("GET", "/index.html", "page=2&sort=name", "",
-            Map.of("page", new String[] {"2"}, "sort", new String[] {"name"}),
+        Request get = new Request("GET", "/index.html", "page=2&sort=name", Map.of("page", new String[] {"2"}, "sort", new String[] {"name"}),
             Map.of("User-Agent", "Mozilla/5.0 (X11; Linux x86_64)", "Accept", "text/html", "Host", "localhost"));
-        if (OhMyRaspHooks.admitServletRequest(get, null, false)) {
-          try {
-            OhMyRaspHooks.beforeSql(Statement.INSTANCE, "SELECT id, name FROM items WHERE id = ?");
-          } finally {
-            OhMyRaspHooks.exitHttpRequest();
-          }
+        Object entered = OhMyRaspHooks.enterRequest(get, null);
+        try {
+          OhMyRaspHooks.afterParameterAccess("2", get, "page");
+          OhMyRaspHooks.afterParameterAccess(get.getParameterMap(), get, null);
+          OhMyRaspHooks.beforeSql(Statement.INSTANCE, "SELECT id, name FROM items WHERE id = ?");
+        } finally {
+          OhMyRaspHooks.exitRequest(entered);
         }
       }
       case 1 -> {
-        String form = "name=widget&count=3&tag=a&tag=b";
-        Request post = new Request("POST", "/api/items", "", "application/x-www-form-urlencoded",
-            Map.of("name", new String[] {"widget"}, "count", new String[] {"3"}, "tag", new String[] {"a", "b"}),
+        byte[] body = "name=widget&count=3&tag=a&tag=b".getBytes(StandardCharsets.US_ASCII);
+        Request post = new Request("POST", "/api/items", null, Map.of(),
             Map.of("User-Agent", "curl/8.5.0", "Content-Type", "application/x-www-form-urlencoded",
-                "Content-Length", Integer.toString(form.length()), "Cookie", "theme=dark", "Host", "localhost"));
-        if (OhMyRaspHooks.admitServletRequest(post, null, false)) {
-          try {
-            byte[] body = form.getBytes(StandardCharsets.US_ASCII);
-            // The recorder binds to the first object that reads inside the request, as it binds to a container's
-            // input stream: here an object of the warm-up's own, which nothing else can read from.
-            BodyStream stream = new BodyStream();
-            Object token = OhMyRaspHooks.enterBodyRead(stream);
-            if (token == null && AgentRuntime.get().mode() != DetectionMode.OFF) {
-              // With detection on the request records its body; a null token means this pass warmed nothing.
-              throw new IllegalStateException("the warm-up's body read was not recorded");
-            }
-            OhMyRaspHooks.exitBodyRead(body.length, token, body, 0);
-            // A read that throws: the handler of a rewritten read releases the recorder, and the exception goes on.
-            OhMyRaspHooks.enterBodyRead(stream);
-            OhMyRaspHooks.abortBodyRead();
-            // The end of the body, through a read into an NIO buffer, as Tomcat's read(ByteBuffer) returns it.
-            ByteBuffer buffer = ByteBuffer.allocate(16);
-            OhMyRaspHooks.exitBodyRead(-1, OhMyRaspHooks.enterBodyRead(stream, buffer), buffer);
-            OhMyRaspHooks.beforeSql(Statement.INSTANCE, "INSERT INTO items (name, count) VALUES (?, ?)");
-          } finally {
-            OhMyRaspHooks.exitHttpRequest();
-          }
+                "Content-Length", Integer.toString(body.length), "Cookie", "theme=dark", "Host", "localhost"));
+        Object entered = OhMyRaspHooks.enterRequest(post, null);
+        try {
+          // The recorder follows the first object that reads inside a request. This one is ours, and nothing else reads from it.
+          BodyStream stream = new BodyStream();
+          Object token = OhMyRaspHooks.enterBodyRead(stream);
+          if (token == null && AgentRuntime.get().mode() != DetectionMode.OFF) throw new IllegalStateException("the warm-up's body read was not recorded");
+          OhMyRaspHooks.exitBodyRead(body.length, token, body, 0);
+          OhMyRaspHooks.enterBodyRead(stream);
+          OhMyRaspHooks.abortBodyRead();
+          ByteBuffer buffer = ByteBuffer.allocate(16);
+          OhMyRaspHooks.exitBodyRead(-1, OhMyRaspHooks.enterBodyRead(stream, buffer), buffer);
+          OhMyRaspHooks.beforeSql(Statement.INSTANCE, "INSERT INTO items (name, count) VALUES (?, ?)");
+        } finally {
+          OhMyRaspHooks.exitRequest(entered);
         }
       }
       case 2 -> OhMyRaspHooks.beforeSql(Statement.INSTANCE, "SELECT id, name FROM items WHERE id = 1");
@@ -206,26 +189,20 @@ public final class Warmup {
     static final Statement INSTANCE = new Statement();
   }
 
-  /**
-   * The servlet request surface the request entries read by reflection (method, URI, query, parameters, headers,
-   * attributes, content type and length), as constants. Public methods on a class of the hooks' own package.
-   */
+  /** A request, with the methods that the hooks ask a servlet request for. */
   public static final class Request {
     private final String method;
     private final String uri;
     private final String query;
-    private final String contentType;
     private final Map<String, String[]> parameters;
     private final Map<String, String> headers;
 
-    Request(String method, String uri, String query, String contentType, Map<String, String[]> parameters,
-        Map<String, String> headers) {
+    Request(String method, String uri, String query, Map<String, String[]> parameters, Map<String, String> headers) {
       this.method = method;
       this.uri = uri;
       this.query = query;
-      this.contentType = contentType;
-      this.parameters = new LinkedHashMap<>(parameters);
-      this.headers = new LinkedHashMap<>(headers);
+      this.parameters = parameters;
+      this.headers = headers;
     }
 
     public String getMethod() {
@@ -237,7 +214,11 @@ public final class Warmup {
     }
 
     public String getQueryString() {
-      return query.isEmpty() ? null : query;
+      return query;
+    }
+
+    public String getRemoteAddr() {
+      return "127.0.0.1";
     }
 
     public Map<String, String[]> getParameterMap() {
@@ -245,15 +226,15 @@ public final class Warmup {
     }
 
     public Enumeration<String> getHeaderNames() {
-      return Collections.enumeration(List.copyOf(headers.keySet()));
+      return Collections.enumeration(headers.keySet());
+    }
+
+    public Enumeration<String> getHeaders(String name) {
+      return Collections.enumeration(headers.containsKey(name) ? List.of(headers.get(name)) : List.of());
     }
 
     public String getHeader(String name) {
       return headers.get(name);
-    }
-
-    public Enumeration<String> getAttributeNames() {
-      return Collections.emptyEnumeration();
     }
 
     public Object getAttribute(String name) {
@@ -261,7 +242,7 @@ public final class Warmup {
     }
 
     public String getContentType() {
-      return contentType.isEmpty() ? null : contentType;
+      return headers.get("Content-Type");
     }
 
     public String getCharacterEncoding() {
@@ -269,12 +250,7 @@ public final class Warmup {
     }
 
     public long getContentLengthLong() {
-      String length = headers.get("Content-Length");
-      return length == null ? -1 : Long.parseLong(length);
-    }
-
-    public int getContentLength() {
-      return (int) getContentLengthLong();
+      return headers.containsKey("Content-Length") ? Long.parseLong(headers.get("Content-Length")) : -1;
     }
   }
 }
