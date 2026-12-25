@@ -265,19 +265,14 @@
   },
   "response": {
     "label": "HTTP 响应",
-    "when": "应用准备输出响应或发送缓冲内容时",
-    "fields": "在当前请求上下文里核对响应格式、内容类型和回显来源。",
-    "limit": "响应内容匹配不证明浏览器已执行内容。",
+    "when": "应用准备发送响应时",
+    "fields": "核对响应格式、内容类型和其中的个人信息。",
+    "limit": "号码符合校验规则，也可能只是碰巧。",
     "methods": [
-      "observeResponseBytes",
-      "observeResponseChars",
-      "observeResponseString",
-      "observeResponseByteBuffer",
       "beforeResponseFlush"
     ],
     "older_methods": [
-      "beforeResponseDataLeak",
-      "beforeXssEcho"
+      "beforeResponseDataLeak"
     ]
   },
   "sql": {
@@ -364,6 +359,24 @@
       "beforeWebshellFileWrite",
       "beforeWebshellLdPreload",
       "beforeWindowsStreamWrite"
+    ]
+  },
+  "xss": {
+    "label": "页面输出",
+    "when": "应用把页面的一段内容写给浏览器时",
+    "fields": "按浏览器的读法找出会执行的位置，再核对那里的文字是不是链接或表单带来的。",
+    "limit": "只能看到经过服务器的内容，看不到页面自己的脚本在浏览器里拼出来的部分。",
+    "methods": [
+      "observeResponseBytes",
+      "observeResponseByte",
+      "observeResponseChars",
+      "observeResponseChar",
+      "observeResponseString",
+      "observeResponseByteBuffer",
+      "afterResponseReset"
+    ],
+    "older_methods": [
+      "beforeXssEcho"
     ]
   },
   "xxe": {
