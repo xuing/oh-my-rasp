@@ -31,7 +31,7 @@ it. The lists it changed and the recordings are what to commit and to make the c
 The shares are cut from corpus/seconds.tsv: how long it took the last time somebody measured to get an application
 ready, to run its chosen classes, and to run its complete suite. An application that is not in the file counts as
 ten minutes. One whose chosen classes take longer than LONGEST is cut into parts that run in different shares. What
-takes more than twice its seconds and some minutes is ended, so that it does not take the rest of its share with it.
+takes half as long again and five more minutes is ended, so that a share with it still ends within half an hour.
 vulhub/seconds.tsv says the same of the attack scenarios.
 """
 from __future__ import annotations
@@ -225,7 +225,7 @@ def application(unit: str, options: argparse.Namespace) -> dict:
     """Runs the chosen classes of one application, or one part of them, in block mode and says what happened."""
     started = time.time()
     name, _, part = unit.partition(" ")
-    limit = 2 * units([name], False).get(unit, UNMEASURED) + 300
+    limit = 1.5 * units([name], False).get(unit, UNMEASURED) + 300
     command = runner(name, options, "--arm", "block", "--chosen", "--part", part or "1/1", "--recheck", "--limit", str(round(limit)))
     for stale in ("block", "baseline", "again"):
         for file in ("summary.json", "tests.json"):
