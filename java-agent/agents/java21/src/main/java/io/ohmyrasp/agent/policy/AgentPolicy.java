@@ -370,9 +370,9 @@ public final class AgentPolicy {
       }
       if (blockReflectionAbuse
           && ("eval".equals(hook)
-              || "ognl".equals(hook)
+              || "expression".equals(hook)
               || "deserialization".equals(hook)
-              || "jndi".equals(hook))) {
+              || "classloader".equals(hook))) {
         return detection.withAction("block");
       }
       return null;
