@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import io.ohmyrasp.agent.fake.Directory;
+import io.ohmyrasp.agent.fake.FakeApplication;
 import io.ohmyrasp.agent.fake.FakeRequest;
+import io.ohmyrasp.agent.observe.Login;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -14,6 +16,7 @@ import java.net.URL;
 import java.net.URLConnection;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -21,6 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
+import org.apache.shiro.util.ThreadContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -48,6 +52,10 @@ class ConnectionsTest extends ProgramTest {
 
   private static String asksFor(String name) {
     return "GET /find?name=" + name + " HTTP/1.1\r\nHost: shop\r\n\r\n";
+  }
+
+  private void arrivesFrom(InetSocketAddress client, String message) {
+    OhMyRaspHooks.beforeNettyRead(new Pipeline(new Channel("server", client, HERE)), new Message(ByteBuffer.wrap(message.getBytes(StandardCharsets.UTF_8))));
   }
 
   /** A message comes in on a new connection, and {@code how} is the way in which the server reads it. */
@@ -200,6 +208,120 @@ class ConnectionsTest extends ProgramTest {
       allowed(starts);
       refused(() -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://10.0.0.42/run").toURL()));
     }).join();
+    assertEquals(List.of("connect_private log", "connect_private block"), events());
+  }
+
+  /** A client chooses its port, and nothing keeps it from having the same one as somebody who was let in. */
+  @Test
+  void theLoginSpeaksOfOneClientAndNotOfAnotherWithTheSamePort() {
+    arrivesFrom(FAR, "POST /save HTTP/1.1\r\nHost: shop\r\n\r\n");
+    arrivesFrom(new InetSocketAddress("198.51.100.9", FAR.getPort()), asksFor("http://10.0.0.61:8080/admin"));
+    serve(FakeRequest.form("/save").from("192.0.2.1", FAR.getPort()).user("alice"), () -> {});
+    connects("10.0.0.61", false);
+    assertEquals(List.of("connect_private block"), events());
+  }
+
+  /** Threads that help remember for whom they worked before, and Shiro even hands that on to every thread that one of them starts. */
+  @Test
+  void whatTheLoginSaidOfAMessageCountsMoreThanWhomAThreadRemembers() {
+    Login.defined(ThreadContext.class.getClassLoader(), ThreadContext.class.getName().replace('.', '/'));
+    String page = "/find?name=http://10.0.0.62:8080/admin";
+    arrives("netty", "GET " + page + " HTTP/1.1\r\nHost: shop\r\n\r\n");
+    try {
+      ThreadContext.subject = new ThreadContext.Subject(false, false);
+      serve(FakeRequest.get(page).from("192.0.2.1", 4711), () -> {});
+      ThreadContext.subject = new ThreadContext.Subject(true, false);
+      connects("10.0.0.62", false);
+    } finally {
+      ThreadContext.subject = null;
+    }
+    assertEquals(List.of("connect_private block"), events());
+  }
+
+  private void connects(String host, boolean isAllowed) {
+    Executable connects = () -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(host, 8080));
+    CompletableFuture.runAsync(() -> {
+      if (isAllowed) allowed(connects);
+      else refused(connects);
+    }).join();
+  }
+
+  /** A client that names only the machine asks for less than one that says what to do there. It may be the same one. */
+  @Test
+  void nobodyIsExcusedByAMessageThatAsksForLess() {
+    arrives("array", asksFor("http://10.0.0.51:8080/admin"));
+    arrives("array", asksFor("10.0.0.51"));
+    connects("10.0.0.51", false);
+    assertEquals(List.of("connect_private block"), events());
+  }
+
+  /** What one says is longer and more like it, and leads elsewhere. */
+  @Test
+  void nobodyIsHiddenBehindAMessageThatSaysMore() {
+    arrives("array", asksFor("http://10.0.0.54:8080/run"));
+    arrives("array", asksFor("10.0.0.55"));
+    connects("10.0.0.55", true);
+    arrives("array", asksFor("http://10.0.0.56:8080/run&to=10.0.0.57"));
+    connects("10.0.0.57", true);
+    assertEquals(List.of("connect_private log", "connect_private log"), events());
+  }
+
+  @Test
+  void whatSomebodyUnknownMayAskForIsNoHabitOfTheProgram() {
+    arrives("array", asksFor("10.0.0.52"));
+    connects("10.0.0.52", true);
+    arrives("array", asksFor("http://10.0.0.52:8080/admin"));
+    connects("10.0.0.52", false);
+    assertEquals(List.of("connect_private log", "connect_private block"), events());
+  }
+
+  /** A service says where it is, and the program looks after it from then on. People who look at the list name it too. */
+  @Test
+  void whatSomebodyMayAskForIsAHabitOfTheProgram() {
+    arrivesFrom(new InetSocketAddress("10.0.0.9", 4711), asksFor("http://10.0.0.58:8080/health"));
+    Executable looks = () -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://10.0.0.58:8080/health").toURL());
+    CompletableFuture.runAsync(() -> allowed(looks)).join();
+    arrivesFrom(FAR, asksFor("http://10.0.0.58:8080/health"));
+    CompletableFuture.runAsync(() -> allowed(looks)).join();
+    // The first time may be while the program serves somebody else.
+    arrivesFrom(new InetSocketAddress("10.0.0.9", 4712), asksFor("http://10.0.0.59:8080/health"));
+    Executable looksThere = () -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://10.0.0.59:8080/health").toURL());
+    serve(FakeRequest.get("/any"), () -> allowed(looksThere));
+    arrivesFrom(FAR, asksFor("http://10.0.0.59:8080/health"));
+    CompletableFuture.runAsync(() -> allowed(looksThere)).join();
+    assertEquals(List.of(), events());
+    arrivesFrom(FAR, asksFor("http://10.0.0.58:8080/stop"));
+    CompletableFuture.runAsync(() -> refused(() -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://10.0.0.58:8080/stop").toURL()))).join();
+    assertEquals(List.of("connect_private block"), events());
+  }
+
+  /** Many servers look for new applications in a thread of their own. */
+  @Test
+  void aServerMayUnpackLaterWhatSomebodyBrought() {
+    var manager = new FakeApplication(Path.of("/srv/apps/manager"));
+    for (boolean isLetIn : new boolean[] {true, false}) {
+      String name = isLetIn ? "garden" : "pond";
+      String brings = "/deploy?path=/" + name + "&holds=" + name + "-tips.jsp";
+      arrives("netty", "POST " + brings + " HTTP/1.1\r\nHost: shop\r\n\r\n");
+      serve(FakeRequest.form(brings).from("192.0.2.1", 4711).in(manager).user(isLetIn ? "alice" : null), () -> allowed(() -> OhMyRaspHooks.beforeWrite("/srv/apps/" + name + ".war")));
+      Executable unpacks = () -> OhMyRaspHooks.beforeWrite("/srv/apps/" + name + "/" + name + "-tips.jsp");
+      CompletableFuture.runAsync(() -> {
+        if (isLetIn) allowed(unpacks);
+        else refused(unpacks);
+        refused(() -> OhMyRaspHooks.beforeWrite("/srv/apps/shop/" + name + "-tips.jsp"));
+      }).join();
+    }
+  }
+
+  /** The program goes there for one of them, so the other one does not matter, not even before the first time. */
+  @Test
+  void whoeverMaySendsTheProgramThereWhateverAStrangerSays() {
+    String sets = "/jobs?machine=http://10.0.0.53:8080/";
+    arrives("netty", "POST " + sets + " HTTP/1.1\r\nHost: shop\r\n\r\n");
+    serve(FakeRequest.form(sets).from("192.0.2.1", 4711).user("alice"), () -> {});
+    arrives("array", asksFor("http://10.0.0.53:8080/run"));
+    connects("10.0.0.53", true);
+    CompletableFuture.runAsync(() -> refused(() -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://10.0.0.53:8080/run").toURL()))).join();
     assertEquals(List.of("connect_private log", "connect_private block"), events());
   }
 

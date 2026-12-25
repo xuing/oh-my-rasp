@@ -18,6 +18,7 @@ record Tokens(String text, Language language, List<Token> list) {
 
   /** With these words one compares something with a value. */
   private static final List<String> COMPARES = List.of("not", "like", "ilike", "rlike", "regexp", "in", "between", "is");
+  private static final List<String> SORTS = List.of("asc", "desc", "nulls", "first", "last");
 
   /** What this thread cut last. Whoever looks at many parts of one text asks for it again and again. */
   static final ThreadLocal<SoftReference<List<Tokens>>> LAST = new ThreadLocal<>();
@@ -94,7 +95,7 @@ record Tokens(String text, Language language, List<Token> list) {
         }
         // Two values in a row are a clause, unless the second one only says how to sort.
         case WORD, NUMBER, LITERAL, TEXT -> {
-          if (before != null && before.kind != Kind.SYMBOL && !isSortOrder(token)) return false;
+          if (before != null && before.kind != Kind.SYMBOL && !isOneOf(i, SORTS)) return false;
         }
         case SYMBOL -> {
           char c = text.charAt(token.from);
@@ -150,17 +151,14 @@ record Tokens(String text, Language language, List<Token> list) {
     return at;
   }
 
-  private boolean isSortOrder(Token word) {
-    return is(word, "asc") || is(word, "desc") || is(word, "nulls") || is(word, "first") || is(word, "last");
-  }
-
   /**
-   * The text without its values. A list of values counts as one, and so does a list of rows. What changes the shape
-   * changes the grammar, and what does not only fills in values.
+   * What the part has a share in, without the values. A list of values counts as one, and so does a list of rows. What
+   * changes the shape changes the grammar, and what does not only fills in values.
    */
-  String shape() {
-    var words = new ArrayList<String>(list.size());
-    for (Token token : list) {
+  String shape(Part part) {
+    var words = new ArrayList<String>();
+    for (int i = at(part.from()); i < list.size() && list.get(i).from < part.to(); i++) {
+      Token token = list.get(i);
       words.add(switch (token.kind) {
         case NUMBER -> "?";
         case LITERAL -> token.closed ? "?" : "'";
@@ -208,8 +206,8 @@ record Tokens(String text, Language language, List<Token> list) {
     return false;
   }
 
-  boolean areClosed() {
-    return areClosed(new Part(Author.UNKNOWN, 0, text.length(), null, null));
+  Part all() {
+    return new Part(Author.UNKNOWN, 0, text.length(), null, null);
   }
 
   /** Whether everything that is opened in the part is closed there, and nothing else. */

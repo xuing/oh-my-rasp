@@ -16,13 +16,13 @@ final class Places {
   private static final List<String> CODE = List.of(".jar", ".class", ".so", ".dll", ".dylib", ".exe", ".jmod");
 
   /**
-   * Files that the operating system runs, or that let somebody in. A directory ends with a slash. Two stars stand for any
-   * place; everything else counts from the root of the disk.
+   * Files that the operating system runs, or that let somebody in. A file ends with a slash as a directory does, because
+   * nothing is below it. Two stars stand for any place; everything else counts from the root of the disk.
    */
   private static final List<String> SYSTEM_SCRIPTS = List.of(
-      "/etc/crontab", "/etc/cron.d/", "/etc/cron.hourly/", "/etc/cron.daily/", "/etc/cron.weekly/", "/etc/cron.monthly/", "/var/spool/cron/",
-      "/etc/init.d/", "/etc/rc.d/", "/etc/rc.local", "/etc/profile", "/etc/profile.d/", "/etc/ld.so.preload", "/etc/systemd/",
-      "**/.ssh/authorized_keys", "**/.bashrc", "**/.bash_profile", "**/.profile", "**/.zshrc", "**/start menu/programs/startup/");
+      "/etc/crontab/", "/etc/cron.d/", "/etc/cron.hourly/", "/etc/cron.daily/", "/etc/cron.weekly/", "/etc/cron.monthly/", "/var/spool/cron/",
+      "/etc/init.d/", "/etc/rc.d/", "/etc/rc.local/", "/etc/profile/", "/etc/profile.d/", "/etc/ld.so.preload/", "/etc/systemd/",
+      "**/.ssh/authorized_keys/", "**/.bashrc/", "**/.bash_profile/", "**/.profile/", "**/.zshrc/", "**/start menu/programs/startup/");
 
   /** Places that belong to the operating system or keep somebody's keys. A program that serves files does not mean these. */
   private static final List<String> MACHINES = List.of(
@@ -202,14 +202,8 @@ final class Places {
   }
 
   private static boolean isIn(List<String> places, String path) {
-    String clean = resolve(path);
-    for (String place : places) {
-      boolean anywhere = place.startsWith("**");
-      String name = anywhere ? place.substring(2) : place;
-      boolean directory = name.endsWith("/");
-      String here = directory ? clean + '/' : clean;
-      if (anywhere ? directory ? here.contains(name) : here.endsWith(name) : directory ? here.startsWith(name) : here.equals(name)) return true;
-    }
+    String here = resolve(path) + '/';
+    for (String place : places) if (place.startsWith("**") ? here.contains(place.substring(2)) : here.startsWith(place)) return true;
     return false;
   }
 

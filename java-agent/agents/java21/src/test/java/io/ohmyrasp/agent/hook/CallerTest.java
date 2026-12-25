@@ -94,8 +94,10 @@ class CallerTest extends ProgramTest {
   @ParameterizedTest
   @ValueSource(strings = {"XXL_JOB_LOGIN_IDENTITY", "xxl_sso_user", "session.user"})
   void theRequestMayKnowHim(String name) {
-    assertEquals(Caller.LET_IN, caller(page().attribute(name, "alice")));
-    assertEquals(Caller.NOT_KNOWN, caller(page().attribute("theme", "alice")));
+    assertEquals(Caller.LET_IN, caller(page().attribute(name, List.of("alice"))));
+    assertEquals(Caller.NOT_KNOWN, caller(page().attribute("theme", List.of("alice"))));
+    // An old Tomcat lets everybody who speaks AJP with it add attributes, as CVE-2020-1938 showed. They can only be texts.
+    assertEquals(Caller.NOT_KNOWN, caller(page().attribute(name, "alice")));
     assertEquals(Caller.NOT_KNOWN, caller(page().header("Cookie", name + "=7b7d").with(name, "alice")));
   }
 

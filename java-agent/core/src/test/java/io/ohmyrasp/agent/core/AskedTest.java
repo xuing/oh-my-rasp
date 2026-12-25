@@ -47,6 +47,15 @@ class AskedTest {
     }
   }
 
+  /** The longer text explains the start of the address best, and decides nothing. */
+  @Test
+  void nobodyHidesWhatHeAsksForBehindMore() {
+    var fetches = new Connect("tcp://10.0.0.52:8080", "10.0.0.52", false);
+    assertEquals(Choice.CONNECT_PRIVATE, new AskedTest().sent("query host", "10.0.0.52").in(fetches));
+    assertNull(new AskedTest().sent("query url", "http://10.0.0.53:8080/run").in(fetches));
+    assertEquals(Choice.CONNECT_PRIVATE, new AskedTest().sent("query url", "http://10.0.0.53:8080/run").sent("query host", "10.0.0.52").in(fetches));
+  }
+
   @Test
   void aCommandInAReturnAddressIsTheWorkOfWhoeverWroteIt() {
     Operation counts = start("sh", "-c", "echo https://shop.example.com/$(id) >> visits");

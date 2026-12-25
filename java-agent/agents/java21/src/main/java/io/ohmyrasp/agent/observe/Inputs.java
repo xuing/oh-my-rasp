@@ -6,6 +6,7 @@ import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.http.RequestBodySnapshot;
 import io.ohmyrasp.agent.model.RequestContext;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -38,6 +39,13 @@ final class Inputs extends Sent {
     Inputs last = LAST.get();
     if (last == null || last.context != context) LAST.set(last = new Inputs(context));
     return last;
+  }
+
+  /** Another thread may unpack it later, and only knows what came in over the connection. */
+  @Override
+  void brings(Path directory) {
+    super.brings(directory);
+    if (Arrivals.served(ServedRequest.object()) instanceof Arrival message) message.brings(directory);
   }
 
   /** The request is answered. What it said can take a lot of room, and nobody needs it any more. */
@@ -104,15 +112,12 @@ final class Inputs extends Sent {
   @Override
   public Caller caller() {
     if (isForged(context.method(), context.headers())) return Caller.STRANGER;
-    boolean serves = ServedRequest.is(context);
-    Caller caller = Login.caller(serves ? ServedRequest.object() : null);
-    if (serves) {
-      context.setCaller(caller);
-      Arrivals.known(ServedRequest.object(), caller);
-    } else if (caller == Caller.NOT_KNOWN) {
-      caller = context.caller();
+    if (ServedRequest.is(context)) {
+      context.setCaller(Login.caller(ServedRequest.object()));
+      Arrivals.known(ServedRequest.object(), context.caller());
     }
-    return orBySecret(caller);
+    // A thread that helps may still know somebody for whom it worked before.
+    return orBySecret(context.caller() != Caller.NOT_KNOWN ? context.caller() : Login.caller(null));
   }
 
   @Override

@@ -263,6 +263,12 @@ final class Seen {
     return this;
   }
 
+  /** The program works on {@code text}, which the request brought. */
+  Seen interpretsWhatItSent(Content.Kind kind, String text) {
+    content = new Content(kind, text, true);
+    return sends("parameter text", text);
+  }
+
   /** A script is at work that {@code caller} handed in earlier. */
   Seen interpretsWhatWasSentBy(Request.Caller caller, String text) {
     content = new Content(Content.Kind.SCRIPT, text, true, caller);

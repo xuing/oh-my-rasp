@@ -6,8 +6,12 @@ import io.ohmyrasp.agent.core.Connect;
 import io.ohmyrasp.agent.core.Content;
 import io.ohmyrasp.agent.core.Frame;
 import io.ohmyrasp.agent.core.Judge;
+import io.ohmyrasp.agent.core.Language;
 import io.ohmyrasp.agent.core.Observation;
 import io.ohmyrasp.agent.core.Operation;
+import io.ohmyrasp.agent.core.Part;
+import io.ohmyrasp.agent.core.Query;
+import io.ohmyrasp.agent.core.Request.Caller;
 import io.ohmyrasp.agent.core.Show;
 import io.ohmyrasp.agent.core.UseFile;
 import io.ohmyrasp.agent.core.Verdict;
@@ -27,6 +31,7 @@ final class Live implements Observation {
   private boolean asked;
   /** The program did not do it before, and nobody who sent something lately named it. */
   private boolean isNew;
+  /** The program did not do it before, and somebody who sent something lately named it. */
   private boolean isLate;
   private List<String> literals;
   /** What became of it, or null while it is not judged. */
@@ -98,15 +103,42 @@ final class Live implements Observation {
     if (!late || Habits.has(operation)) return request;
     Arrival earlier = Arrivals.behind(operation);
     isNew = earlier == null;
-    isLate = earlier != null && (!serves || Judge.asked(earlier, operation).action() != Action.ALLOW);
-    if (isLate) request = earlier;
-    return request;
+    isLate = !isNew;
+    return isNew ? request : (request = earlier);
   }
 
-  /** Nobody decided anything here. What the program does by itself, nobody can ask for later. */
-  void isTheProgramsOwn() {
-    if (isNew || isLate) Habits.add(operation);
-    if (request != null && operation instanceof UseFile file && file.use() == UseFile.Use.WRITE) Keeping.put(file.path());
+  /**
+   * Whether {@code found} is about a piece of a statement that the program asks anyway. People write about databases, too, and
+   * the words that both use do not make it another statement. Who sends all of it asks for it, and a star asks a directory
+   * for everybody.
+   */
+  boolean isAskedAnyway(Verdict found) {
+    if (found.author() != Author.OUTSIDE || !(operation instanceof Query query) || query.language() == Language.LDAP) return false;
+    return !query.isAll(found.text(), new Part(found.author(), found.from(), found.to(), null, found.place())) && Habits.has(operation);
+  }
+
+  /**
+   * Whether the file that {@code found} is about belongs to an application which the same message brought. Its pages can do no
+   * more than the rest of it, and somebody who may bring that sent them.
+   */
+  boolean isUnpacked(Verdict found) {
+    return found.choice() != null && request != null && operation instanceof UseFile file && request.brought(Keeping.path(file.path()));
+  }
+
+  /**
+   * What the program does by itself, nobody can ask for later. The same is true once it did it for somebody who may ask: a
+   * timer goes again and again where he once sent it. For others it is no habit, or they could ask for less first, and then
+   * for more.
+   */
+  void remember(Verdict found) {
+    if (found.action() != Action.BLOCK && request != null && operation instanceof UseFile file && file.kept() == UseFile.Kept.TO_RUN
+        && UseFile.unpacked(file.path()) instanceof String directory && WebRoots.starts(directory) && request.caller() == Caller.LET_IN) request.brings(Keeping.path(directory));
+    if (found.choice() != null && found.author() != Author.UNKNOWN) {
+      if (isLate && (found.action() == Action.ALLOW || found.action() == Action.RECORD && request.caller() == Caller.LET_IN)) Habits.add(operation);
+    } else if (found.action() != Action.BLOCK) {
+      if (isNew || isLate || operation instanceof Query) Habits.add(operation);
+      if (request != null && operation instanceof UseFile file && file.use() == UseFile.Use.WRITE) Keeping.put(file.path());
+    }
   }
 
   /** Most pages are written by a template, and nobody asks who wrote that. */
@@ -135,11 +167,9 @@ final class Live implements Observation {
 
   /**
    * Whether a person should hear of {@code found}, which is only noted. Of what nobody can explain, one finding for each
-   * place in the program is enough, and none when its settings mention the first word. A timer goes again and again where
-   * somebody once sent it. That is the program's own from then on.
+   * place in the program is enough, and none when its settings mention the first word.
    */
   boolean isNews(Verdict found) {
-    if (isLate) Habits.add(operation);
     if (found.author() != Author.UNKNOWN) return !isLate || Habits.isNews(List.of(found.choice(), operation.shape()));
     var place = new ArrayList<Object>(4);
     place.add(found.choice());

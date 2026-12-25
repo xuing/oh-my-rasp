@@ -26,12 +26,6 @@ final class KnownAttack {
   private static final Pattern GLUE = Pattern.compile("\\$[@*]\\s*\\|\\s*\\w*sh\\b|\\{(?:echo|base64),[^}]*}\\s*\\|\\s*\\{");
 
   /**
-   * The way from a page of Confluence to the switch that opens its installation again, CVE-2023-22515. Many programs fill
-   * their objects by such paths, and nothing but the name tells this one from theirs.
-   */
-  private static final String SETUP = "bootstrapStatusProvider.";
-
-  /**
    * What ColdFusion keeps for its administrators, asked for so that its own list does not match, CVE-2023-29298. Two slashes
    * are ordinary everywhere else.
    */
@@ -43,8 +37,12 @@ final class KnownAttack {
     return BESIDE_THE_LIST.matcher(path).find();
   }
 
+  /**
+   * The way from a page of Confluence to the switch that opens its installation again, CVE-2023-22515. Many programs fill
+   * their objects by such paths, and nothing but the name tells this one from theirs.
+   */
   static boolean opensSetup(String property) {
-    return property.startsWith(SETUP);
+    return property.startsWith("bootstrapStatusProvider.");
   }
 
   static boolean isGlue(String script) {

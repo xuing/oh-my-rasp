@@ -4,11 +4,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import example.Tools;
+import io.ohmyrasp.agent.fake.FakeApplication;
 import io.ohmyrasp.agent.fake.FakeRequest;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import io.ohmyrasp.agent.hook.ProgramTest;
 import java.lang.ref.Reference;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -16,7 +18,6 @@ import java.nio.file.attribute.FileTime;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
@@ -24,11 +25,6 @@ import org.junit.jupiter.api.io.TempDir;
 /** What the agent knows of a program beside its code: its database, its disk, its server and its configuration. */
 class SurroundingsTest extends ProgramTest {
   @TempDir Path directory;
-
-  @AfterEach
-  void forget() {
-    WebRoots.SEEN.clear();
-  }
 
   // The name of its class tells which database a statement is for.
   private record mysql() {}
@@ -128,22 +124,9 @@ class SurroundingsTest extends ProgramTest {
 
   // ---- The server ----
 
-  /** What a server tells its programs about themselves. */
-  public static final class Application {
-    private final Path root;
-
-    Application(Path root) {
-      this.root = root;
-    }
-
-    public String getRealPath(String path) {
-      return root == null ? null : root.toString();
-    }
-  }
-
   /** Uploads a page to {@code file} under a name that the client chose. */
   private void upload(Path file, Path root, boolean runs) {
-    var request = FakeRequest.get("/upload?name=" + file.getFileName()).in(new Application(root));
+    var request = FakeRequest.get("/upload?name=" + file.getFileName()).in(new FakeApplication(root));
     serve(request, () -> {
       if (runs) refused(() -> OhMyRaspHooks.beforeWrite(file.toString()));
       else allowed(() -> OhMyRaspHooks.beforeWrite(file.toString()));
@@ -160,6 +143,59 @@ class SurroundingsTest extends ProgramTest {
     // Any directory that looks like an application may be one.
     Files.createDirectories(directory.resolve("deployed/WEB-INF"));
     upload(directory.resolve("deployed/a.jsp"), root, true);
+  }
+
+  /** As Tomcat's manager does it: the archive is written first, and unpacked beside that. */
+  @Test
+  void whoeverMayBringAnApplicationBringsItsPages() {
+    var manager = new FakeApplication(Path.of("/srv/apps/manager"));
+    List<String> parts = List.of("index.jsp", "more/prices.jsp", "WEB-INF/docs/tea.txt");
+    String names = "&a=index.jsp&b=more/prices.jsp&c=WEB-INF/docs/tea.txt";
+    serve(FakeRequest.get("/upload?file=tea%20shop.war" + names).in(manager).user("admin"), () -> {
+      allowed(() -> OhMyRaspHooks.beforeWrite("/srv/apps/tea shop.war"));
+      for (String part : parts) allowed(() -> OhMyRaspHooks.beforeWrite("/srv/apps/tea shop/" + part));
+      for (String part : parts) allowed(() -> OhMyRaspHooks.beforeDelete("/srv/apps/tea shop/" + part));
+      refused(() -> OhMyRaspHooks.beforeWrite("/srv/apps/shop/index.jsp"));
+      refused(() -> OhMyRaspHooks.beforeWrite("/srv/apps/tea shop/../shop/index.jsp"));
+    });
+    assertEquals(List.of("deploy log", "write_runnable block", "write_runnable block"), events());
+    // The program may also give it its name.
+    serve(FakeRequest.get("/deploy?path=/garden" + names).in(manager).user("admin"), () -> {
+      allowed(() -> OhMyRaspHooks.beforeWrite("/srv/apps/garden.war"));
+      for (String part : parts) allowed(() -> OhMyRaspHooks.beforeWrite("/srv/apps/garden/" + part));
+    });
+    // Later the same directory is an application like any other.
+    serve(FakeRequest.get("/save?" + names).in(manager).user("admin"), () -> {
+      for (String part : parts) refused(() -> OhMyRaspHooks.beforeWrite("/srv/apps/garden/" + part));
+    });
+    // Nobody knows whether this one may do that.
+    serve(FakeRequest.get("/deploy?path=/garden" + names).in(manager), () -> {
+      allowed(() -> OhMyRaspHooks.beforeWrite("/srv/apps/garden.war"));
+      for (String part : parts) refused(() -> OhMyRaspHooks.beforeWrite("/srv/apps/garden/" + part));
+    });
+  }
+
+  /** A server does not start an archive that lies among uploads. So it allows nothing. */
+  @Test
+  void anArchiveThatNobodyStartsBringsNothing() throws Exception {
+    Path shop = Files.createDirectories(directory.resolve("shop/WEB-INF")).getParent();
+    for (Path uploads : List.of(shop, shop.resolve("uploads"))) {
+      serve(FakeRequest.get("/upload?a=x.war&b=x/index.jsp").in(new FakeApplication(shop)).user("ann"), () -> {
+        allowed(() -> OhMyRaspHooks.beforeWrite(uploads.resolve("x.war").toString()));
+        refused(() -> OhMyRaspHooks.beforeWrite(uploads.resolve("x/index.jsp").toString()));
+      });
+    }
+  }
+
+  /** Among packed bytes there is always something that reads like code. */
+  @Test
+  void anArchiveIsNoScript() {
+    var request = FakeRequest.get("/deploy").with("note", "x`; ls; `y").user("admin");
+    serve(request, () -> {
+      byte[] piece = ("PK\u0003\u0004 1 " + request.getParameter("note") + " 2").getBytes(StandardCharsets.UTF_8);
+      allowed(() -> OhMyRaspHooks.beforeContent("/srv/work/shop.war", piece));
+      refused(() -> OhMyRaspHooks.beforeContent("/srv/work/shop.sh", piece));
+    });
   }
 
   @Test

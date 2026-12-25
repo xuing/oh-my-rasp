@@ -13,6 +13,7 @@ import io.ohmyrasp.agent.core.Query;
 import io.ohmyrasp.agent.core.Request.Input;
 import io.ohmyrasp.agent.core.Request;
 import io.ohmyrasp.agent.core.Start;
+import io.ohmyrasp.agent.core.Verdict;
 import io.ohmyrasp.agent.model.RequestContext;
 import java.io.ByteArrayOutputStream;
 import java.net.InetSocketAddress;
@@ -62,7 +63,7 @@ class ArrivalsTest {
   private static Arrival behind(Operation operation) {
     var seen = new Live(operation, RequestContext.empty(), null);
     Sent request = seen.request();
-    if (request == null) seen.isTheProgramsOwn();
+    if (request == null) seen.remember(Verdict.NOTHING);
     return (Arrival) request;
   }
 
@@ -223,7 +224,7 @@ class ArrivalsTest {
       CompletableFuture.runAsync(() -> {
         Arrivals.goOn(null);
         decrypts(engine, asksFor("lamp"));
-        assertTrue(Arrivals.here().isFrom(client.getLocalPort()));
+        assertEquals(Arrival.FITS, Arrivals.here().fits(client.getLocalPort(), "127.0.0.1", "/"));
         assertEquals(server.getLocalPort(), Arrivals.here().port());
       }).join();
     }

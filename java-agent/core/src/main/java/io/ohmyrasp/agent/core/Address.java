@@ -45,15 +45,14 @@ public final class Address {
   /** Whether the location is on another machine. */
   static boolean isRemote(String location) {
     String clean = location.startsWith("jar:") ? location.substring(4) : location;
-    if (clean.startsWith("\\\\")) return true;
-    int scheme = clean.indexOf("://");
-    return scheme > 0 && !clean.regionMatches(true, 0, "file", 0, scheme) && !host(clean).isEmpty()
-        || clean.regionMatches(true, 0, "file://", 0, 7) && !host(clean).isEmpty() && !host(clean).equals("localhost");
+    String host = host(clean);
+    return !host.isEmpty() && !(host.equals("localhost") && clean.regionMatches(true, 0, "file:", 0, 5));
   }
 
   /**
    * Whether the part decides which machine a URL leads to: it writes all of the host. A word may be a host's name by chance, but
    * not {@code 167772165}, which is an address, and a request that says {@code localhost:3000} did not ask for {@code localhost:9200}.
+   * Nor does {@code 10.0.0.51} ask for {@code 10.0.0.5}.
    */
   static boolean choosesHost(String url, Part part) {
     String host = host(url);
@@ -61,7 +60,10 @@ public final class Address {
     int to = from + host.length();
     if (host.isEmpty() || !part.covers(from, to) || part.isWordOf(url) && !isInside(host) && !isNumeric(host)) return false;
     return part.known() == null || part.isAnywhere(url, end -> {
-      String port = port(part.known(), end + to - part.to());
+      int behind = end + to - part.to();
+      int next = part.known().startsWith(".", behind) ? behind + 1 : behind;
+      if (next < part.known().length() && Character.isLetterOrDigit(part.known().charAt(next))) return false;
+      String port = port(part.known(), behind);
       return port.isEmpty() || port.equals(port(url, to));
     });
   }
@@ -152,9 +154,7 @@ public final class Address {
 
   /** Whether the host is an address and not a name. */
   public static boolean isNumeric(String host) {
-    for (int i = 0; i < host.length() && host.charAt(i) != '%'; i++) {
-      if (host.charAt(i) < 128 && "0123456789abcdefABCDEFxX.:[]".indexOf(host.charAt(i)) < 0) return false;
-    }
+    for (int i = 0; i < host.length() && host.charAt(i) != '%'; i++) if (host.charAt(i) < 128 && "0123456789abcdefABCDEFxX.:[]".indexOf(host.charAt(i)) < 0) return false;
     String name = plain(host);
     return number(name) >= 0 || groups(name) != null;
   }

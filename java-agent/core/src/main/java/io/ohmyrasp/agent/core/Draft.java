@@ -49,7 +49,7 @@ final class Draft {
     if (first <= from && to < behind) return statement();
     // Many programs count the lines first, with select count(*) from (...). He has only written the same words in his own statement.
     if (behind > 0 && (to < first || from >= behind)) return new Part(Author.PROGRAM, part.from(), part.to(), sent.text(), place);
-    if (query.language() == Language.LDAP || !sent.areClosed()) return null;
+    if (query.language() == Language.LDAP || !sent.areClosed(sent.all())) return null;
     int same = 0;
     for (int there = 0; there + to - from < sent.list().size() && same < MOST; there++) {
       int size = 0;

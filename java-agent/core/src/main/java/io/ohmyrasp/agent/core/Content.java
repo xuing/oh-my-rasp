@@ -16,6 +16,14 @@ public record Content(Kind kind, String text, boolean outside, Request.Caller by
     return outside ? Author.OUTSIDE : Author.CONTENT;
   }
 
+  /**
+   * Whether {@code piece} of an operation stands in the text. Anybody can send a script of the program along, and that does not
+   * say what the script works on.
+   */
+  boolean holds(String piece) {
+    return text != null && new Written(text).all().holds(piece, false);
+  }
+
   /** Whether it is an expression that nobody outside sent, as far as we can see. Most of them stand in configuration files. */
   boolean isConfigured() {
     return kind == Kind.EXPRESSION && !outside && text != null && !text.isBlank();

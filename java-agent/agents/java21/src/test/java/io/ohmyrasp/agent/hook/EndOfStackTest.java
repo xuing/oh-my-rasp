@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 
@@ -39,6 +40,12 @@ class EndOfStackTest extends ProgramTest {
   private static final String SCRIPT = "<script>document.title='seen'</script>";
 
   private static int left;
+
+  /** The agent does this at its start. A class that fails while it sets itself up never works again. */
+  @BeforeAll
+  static void setsUpEveryClass() {
+    Warmup.judgeOneOfEach();
+  }
 
   /** Does {@code work} so many calls further down. */
   private static void below(int calls, Executable work) throws Throwable {
@@ -141,7 +148,6 @@ class EndOfStackTest extends ProgramTest {
         .with("expression", EXPRESSION).with("directory", DIRECTORY).with("library", LIBRARY).with("q", SCRIPT);
     inThread(() -> serve(request, () -> {
       request.getParameterMap();
-      // The start of the agent loads and sets up every class that this uses. Here the first ones do.
       for (Executable attack : attacks().values()) refused(attack);
       for (Map.Entry<String, Executable> attack : attacks().entrySet()) {
         Map<String, Integer> became = everywhere(attack.getValue(), "OhMyRaspBlockException");

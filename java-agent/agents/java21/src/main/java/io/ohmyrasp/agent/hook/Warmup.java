@@ -213,17 +213,20 @@ public final class Warmup {
     }
   }
 
-  private static void judgeOneOfEach() {
+  static void judgeOneOfEach() {
     var written = new Written();
     written.addPath("/a;b/%2e%2e/%u002e%u002e/etc/passwd");
     written.addHeader("authorization", "Basic bmFtZTpwYXNzd29yZA==");
-    written.addParameter("value", List.of("http://\uff11\uff12\uff17.0.0.1:80/", "{\"a\": [\"\\u0069d; ls\"]}", "<a b=\"&#105;d\">${1 + 1}</a>", "' or '1'='1",
+    written.addParameter("value", List.of("http://\uff11\uff12\uff17.0.0.1:80/", "{\"a\": [\"\\u0069d; ls\"]}", "<a b=\"&#105;d\">${1 + 1}</a>", "' or '1'='1", "*",
+        "SELECT a FROM b WHERE c = ${c} or 2 = 2",
         "H4sIAAAAAAAACA8tMUbBWyCkGAPRlE4YGAAAA", PAGE));
     var request = new io.ohmyrasp.agent.core.Request.Known(written.all(), Caller.STRANGER, From.FAR, false, false, 80, Cause.NOT_KNOWN);
     List<Operation> operations = new ArrayList<>(List.of(
         new Start(List.of("sh", "-c", "id; ls"), List.of("PATH=/bin", "PAGER=id; ls"), null),
         new Start(List.of("bash", "/srv/a.sh"), List.of(), "\\id \"$(ls)\"; ls\n"),
         new Query("SELECT a FROM b WHERE c = '' or '1'='1'", Language.SQL),
+        new Query("SELECT a FROM b WHERE c = 7 or 2 = 2", Language.SQL),
+        new Query("(a=*)", Language.LDAP),
         new Evaluate("${1 + 1}", Language.EXPRESSION),
         new Evaluate("a ${1 + 1} $b.c('d')", Language.TEMPLATE),
         new Evaluate("a = \"b ${1 + 1}\"; c()", Language.SCRIPT),

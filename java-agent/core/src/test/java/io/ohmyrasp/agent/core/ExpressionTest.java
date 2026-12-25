@@ -70,9 +70,26 @@ class ExpressionTest {
     String typed = "x = [1, 2]\nshow(x)";
     for (String text : new String[] {"import shop.Items\n" + typed, " " + typed + "\nclose()", "import shop.Items\n\t " + typed + " \n", typed + " "}) {
       script(text).sends("form script", typed).byUser().isRecorded(Choice.WRITE_CODE);
+      script(text).sends("form script", typed + "\n").byUser().isRecorded(Choice.WRITE_CODE);
     }
+    script("import shop.Items\n" + typed + "\nclose()").sends("form script", typed + "\n").byUser().isRecorded(Choice.WRITE_CODE);
     script("!" + typed).sends("form script", typed).byUser().isBlocked(Choice.WRITE_CODE);
     script("x = [\n1]; run(1); y = [2\n]").sends("form list", "1]; run(1); y = [2").byUser().isBlocked(Choice.WRITE_CODE);
+  }
+
+  /** As in NiFi, which puts its own imports before the script. What is sent with the script names a type of the same package. */
+  @Test
+  void whoeverNamesATypeDidNotWriteTheImportsOfTheProgram() {
+    String imports = "import org.apache.nifi.components.*\nimport org.apache.nifi.flowfile.FlowFile\nimport org.apache.nifi.processor.*\nimport org.apache.nifi.processor.io.*\nimport org.apache.nifi.processors.script.*\n";
+    String typed = "def file = session.get()\nif (file == null) return\nfile = session.putAttribute(file, 'greeting', \"it's open\")\nsession.transfer(file, REL_SUCCESS)";
+    String body = "{\"component\": {\"type\": \"org.apache.nifi.processors.script.ExecuteScript\", \"bundle\": {\"group\": \"org.apache.nifi\"}, \"properties\": {\"Script Body\": \""
+        + typed.replace("\"", "\\\"").replace("\n", "\\n") + "\"}}}";
+    script(imports + typed).sends("member Script Body", typed).sends("body", body).byUser().isRecorded(Choice.WRITE_CODE);
+    script(imports + typed).sends("member Script Body", typed).sends("body", body).byStranger().isBlocked(Choice.WRITE_CODE);
+    // One who writes from the middle of a line on writes it into something that the program does.
+    script("x = 1\nrun(2)\nshow(x)").sends("form number", "1\nrun(2)").byUser().isBlocked(Choice.WRITE_CODE);
+    script("important 1\nrun(2)\nshow(x)").sends("form number", "1\nrun(2)").byUser().isBlocked(Choice.WRITE_CODE);
+    script("import shop.Items; x = 1\nrun(2)\nshow(x)").sends("form number", "1\nrun(2)").byUser().isBlocked(Choice.WRITE_CODE);
   }
 
   /** Velocity, JFinal and Beetl run what stands behind these signs. */

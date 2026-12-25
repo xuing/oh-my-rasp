@@ -28,6 +28,11 @@ final class WebRoots {
     });
   }
 
+  /** Whether a server starts an application that it finds at {@code directory}. It keeps them side by side, and none inside another one. */
+  static boolean starts(String directory) {
+    return Keeping.path(directory) instanceof Path application && SEEN.contains(application.getParent()) && !Files.isDirectory(application.resolveSibling("WEB-INF"));
+  }
+
   private static boolean isServed(String file, Object request) {
     if (Ask.with(Ask.of(request, "getServletContext"), "getRealPath", "/") instanceof String root) {
       Path directory = Keeping.path(root);
