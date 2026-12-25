@@ -161,6 +161,8 @@ public final class Written {
 
   private void decode(Piece piece) {
     if (piece.has(Kinds.PERCENT)) addDecoded(piece, Decoded.percent(piece.value()));
+    // In a query a plus sign is a blank.
+    if (piece.decoded == 0 && piece.place.equals("query") && piece.text.indexOf('+') >= 0) addDecoded(piece, Decoded.percent(piece.value().replace('+', ' ')));
     if (piece.has(Kinds.BACKSLASH)) addDecoded(piece, Decoded.unicode(piece.value()));
     if (piece.has(Kinds.AMPERSAND)) addDecoded(piece, Decoded.entities(piece.value()));
     if (Kinds.mayBeBase64(piece.kinds)) addDecoded(piece, Decoded.base64(piece.value()));

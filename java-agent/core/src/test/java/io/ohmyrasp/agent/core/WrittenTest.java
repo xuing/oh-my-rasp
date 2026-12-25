@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -46,6 +47,15 @@ class WrittenTest {
     assertTrue(parameter("1,2,3) or (1=1").contains("3) or (1=1"));
     assertTrue(parameter("http://①②⑦.⓪.⓪.①:9200/x").contains("http://127.0.0.1:9200/x"));
     assertTrue(parameter("[::ffff:7f00:1]").contains("127.0.0.1"));
+  }
+
+  /** A program that reads the query by itself takes a plus sign for a blank. Elsewhere it is one. */
+  @Test
+  void aPlusSignInAQueryIsABlank() {
+    var written = new Written();
+    written.add("query", "id=1+or+1%3D1&page=2");
+    assertTrue(texts(written).contains("id=1 or 1=1&page=2"));
+    assertFalse(parameter("1+or+1=1").contains("1 or 1=1"));
   }
 
   /** A client that nests something deeply uses up the stack of whoever reads it level by level. */

@@ -559,6 +559,8 @@ class JudgeTest {
       show("<script>var id=1,location=name;</script>").sends("query", "page=2&id=1,location=name&sort=price").isBlocked(Choice.PAGE_GRAMMAR);
       show("<script>go(location=name)</script>").sends("query", "page=2&id=location=name&sort=price").isBlocked(Choice.PAGE_GRAMMAR);
       show("<script src=\"//evil.example/x.js\"></script>").sends("query", "page=2&theme=//evil.example/x.js&sort=price").isBlocked(Choice.PAGE_GRAMMAR);
+      // In a query a plus sign is a blank.
+      show("<p><script src=//evil.example/x.js></script></p>").sends("query", "page=2&q=%3Cscript+src%3D//evil.example/x.js%3E%3C/script%3E&sort=price").isBlocked(Choice.PAGE_GRAMMAR);
       // Between a name and its value stands the same sign.
       show("<script>go(a=s.createElement(o),m=s.getElementsByTagName(o)[0])</script>").sends("query", "a=s&m=s&q=<b>").isAllowed();
     }
@@ -582,6 +584,8 @@ class JudgeTest {
       sql("SELECT * FROM users WHERE id = 1 UNION SELECT password FROM admin").sends("query id", "1 UNION SELECT password FROM admin")
           .isBlocked(Choice.QUERY_GRAMMAR);
       sql("SELECT * FROM users WHERE id = 1 or 1").sends("query id", "1 or 1").isBlocked(Choice.QUERY_GRAMMAR);
+      // A server that the agent cannot ask for parameters gives it the query alone.
+      sql("SELECT * FROM users WHERE id = 1 or 1=1").sends("query", "page=2&id=1+or+1%3D1").isBlocked(Choice.QUERY_GRAMMAR);
       sql("SELECT * FROM users WHERE id = 1 AND sleep(5)").sends("query id", "1 AND sleep(5)").isBlocked(Choice.QUERY_GRAMMAR);
       sql("SELECT * FROM users WHERE name = 'admin'-- ' AND password = 'x'").sends("form user", "admin'-- ").isBlocked(Choice.QUERY_GRAMMAR);
       sql("SELECT * FROM t ORDER BY (CASE WHEN 1=1 THEN id ELSE name END)").sends("query sort", "(CASE WHEN 1=1 THEN id ELSE name END)")
