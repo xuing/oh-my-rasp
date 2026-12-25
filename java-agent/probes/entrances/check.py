@@ -1,12 +1,14 @@
 """Send ordinary requests and attacks to real servers, and compare the answers with and without the packaged agent.
 
 Every server runs the same small application. A request comes in at a filter that answers itself, at a servlet, at a
-servlet that is not an HttpServlet, or is forwarded. An ordinary request gets the same answer with the agent as without
+servlet that is not an HttpServlet, is forwarded, or is answered by another thread. What it says is in the query, in a
+form, in a document or in an uploaded file. The agent also keeps an operator's rules about requests and answers. An ordinary request gets the same answer with the agent as without
 it, and an attack that works without the agent is stopped by the rule named here.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -16,14 +18,23 @@ import tempfile
 COMMON = Path(__file__).resolve().parent.parent / "common"
 sys.path.insert(0, str(COMMON))
 from agent_jvm import java_major  # noqa: E402
-from web_server import Answer, WebServer  # noqa: E402
+from web_server import FORM, Answer, WebServer  # noqa: E402
 
 FILE = "f={file}"  # a file of the application
 GBK = "&name=%C4%E3"  # one Chinese character in the encoding that the filter asks for. In UTF-8 it is not a character
 PASSWORDS = "f=/etc/passwd"
 CLIMB = "f=" + "/".join([".."] * 16)
 
-# What the request does, its method and path, and its parameters: in the query of a GET, in the form of a POST.
+DOCUMENT = '{"f": "{file}"}'
+NUMBER = "id=11010519491231002X"  # of an identity card. It is an example from the standard
+
+
+def upload(name: str) -> str:
+    return "".join(f'--line\r\nContent-Disposition: form-data; name="{field}"\r\n\r\n{text}\r\n' for field, text in (
+        ("title", "report"), (f'upload"; filename="{name}', "weekly"))) + "--line--\r\n"
+
+
+# What the request does, its method and path, and its parameters: in the query of a GET, in the body of a POST.
 ORDINARY = {
     "filter": ("GET", "/filter", FILE),
     "filter with a form": ("POST", "/filter", FILE),
@@ -35,6 +46,12 @@ ORDINARY = {
     "filter with a GBK form": ("POST", "/filter", FILE + GBK),
     "servlet with a GBK form": ("POST", "/page", FILE + GBK),
     "forward in GBK": ("GET", "/forward", "to=/page&" + FILE + GBK),
+    "document as a stream": ("POST", "/document/stream", DOCUMENT),
+    "document as text": ("POST", "/document/reader", DOCUMENT),
+    "upload": ("POST", "/upload", upload("weekly report.txt")),
+    "other thread": ("GET", "/later", FILE),
+    "other thread with a form": ("POST", "/later", FILE),
+    "number in an answer": ("GET", "/card", "id=A-1002"),
 }
 # The same, and the rule that stops it.
 ATTACKS = {
@@ -45,6 +62,22 @@ ATTACKS = {
     "servlet without HttpServlet reads a private file": ("GET", "/raw", PASSWORDS, "read_private"),
     "path that misleads": ("GET", "/page/..;/page", FILE, "mislead_check"),
     "forward to a disguised page": ("GET", "/forward", "to=/page;.jsp&" + FILE, "mislead_check"),
+    "document as a stream names a private file": ("POST", "/document/stream", DOCUMENT.replace("{file}", "/etc/passwd"), "read_private"),
+    "document as text names a private file": ("POST", "/document/reader", DOCUMENT.replace("{file}", "/etc/passwd"), "read_private"),
+    "upload climbs": ("POST", "/upload", upload("../climbed.txt"), "write_elsewhere"),
+    "other thread reads a private file": ("GET", "/later", PASSWORDS, "read_private"),
+    "other thread with a form reads a private file": ("POST", "/later", PASSWORDS, "read_private"),
+    "page that the operator closed": ("GET", "/page/closed", FILE, "closed_page"),
+    "identity card in an answer": ("GET", "/card", NUMBER, "response_dataLeak"),
+    "identity card in an answer of bytes": ("GET", "/card", "bytes=1&" + NUMBER, "response_dataLeak"),
+}
+KINDS = {"/document": "application/json;charset=UTF-8", "/upload": "multipart/form-data; boundary=line"}
+CONTROL = {
+    "mode": "block",
+    "custom_rules": [{"id": "closed_page", "type": "declarative", "hook": "request", "action": "block",
+                      "when": [{"field": "request.uri", "op": "equals", "value": "/page/closed"}]}],
+    "policy": json.dumps({"version": 1, "status": "active", "canary_percent": 100, "rules": [
+        {"hook": "response", "algorithm": "response_dataLeak", "action": "block", "expression": 'algorithm == "response_dataLeak"'}]}),
 }
 
 
@@ -94,10 +127,10 @@ def check(name: str, libraries: Path, agent: Path, work: Path) -> tuple[str, lis
     file = work / "report.txt"
     command = ["-cp", os.pathsep.join((str(classes), jars)), server.main]
     wrong = []
-    with WebServer(work / f"{name}-alone", command) as alone, WebServer(work / f"{name}-guarded", command, agent) as guarded:
+    with WebServer(work / f"{name}-alone", command) as alone, WebServer(work / f"{name}-guarded", command, agent, control=CONTROL) as guarded:
         for case, (method, path, parameters, *rule) in {**ORDINARY, **ATTACKS}.items():
-            parameters = parameters.format(file=file)
-            request = (method, path + "?" + parameters) if method == "GET" else (method, path, parameters)
+            parameters = parameters.replace("{file}", str(file))
+            request = (method, path + "?" + parameters) if method == "GET" else (method, path, parameters, KINDS.get("/" + path.split("/")[1], FORM))
             before, after = alone.ask(*request), guarded.ask(*request)
             if was_read(before) == (case in server.refuses):
                 problem = "is listed as refused by the server and works" if case in server.refuses else "does not work without the agent"

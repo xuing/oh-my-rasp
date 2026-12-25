@@ -14,6 +14,7 @@ public final class TomcatServer {
         Context context = server.addContext("", System.getProperty("user.dir"));
         FilterDef filter = new FilterDef();
         filter.setFilterName("gate");
+        filter.setAsyncSupported("true");
         filter.setFilter(new App.Gate());
         context.addFilterDef(filter);
         FilterMap everywhere = new FilterMap();
@@ -27,6 +28,14 @@ public final class TomcatServer {
         context.addServletMappingDecoded("/raw", "raw");
         Tomcat.addServlet(context, "forward", new App.Forward());
         context.addServletMappingDecoded("/forward", "forward");
+        Tomcat.addServlet(context, "document", new App.Document());
+        context.addServletMappingDecoded("/document/*", "document");
+        Tomcat.addServlet(context, "upload", new App.Upload()).setMultipartConfigElement(App.uploads());
+        context.addServletMappingDecoded("/upload", "upload");
+        Tomcat.addServlet(context, "later", new App.Later()).setAsyncSupported(true);
+        context.addServletMappingDecoded("/later", "later");
+        Tomcat.addServlet(context, "card", new App.Card());
+        context.addServletMappingDecoded("/card", "card");
         server.start();
         App.serve(server.getConnector().getLocalPort());
     }
