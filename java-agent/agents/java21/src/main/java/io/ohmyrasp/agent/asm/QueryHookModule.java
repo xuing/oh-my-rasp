@@ -14,6 +14,7 @@ final class QueryHookModule extends HookTable {
   private static final List<String> METHODS = List.of("executeQuery(Ljava/lang/String;)Ljava/sql/ResultSet;",
       "prepareStatement(Ljava/lang/String;)Ljava/sql/PreparedStatement;", "prepareCall(Ljava/lang/String;)Ljava/sql/CallableStatement;");
   private static final Set<String> TAKE_SQL = Set.of("prepareStatement", "prepareCall", "execute", "executeQuery", "executeUpdate", "executeLargeUpdate", "addBatch");
+  private static final String DATABASE = "beforeDatabase(Ljava/lang/String;Ljava/util/Properties;)V";
   private static final String CONNECT = "connect(Ljava/lang/String;Ljava/util/Properties;)Ljava/sql/Connection;";
 
   QueryHookModule() {
@@ -42,6 +43,11 @@ final class QueryHookModule extends HookTable {
         EXPRESSION org/neo4j/driver/Query                                           FIRST   <init>
         EXPRESSION org/neo4j/driver/v1/Statement                                    FIRST   <init>
         """);
+    // The data sources of these two go past the method that the standard has for a driver.
+    var url = new Argument("String", false);
+    var properties = new Argument("Properties", false);
+    before("org/h2/jdbc/JdbcConnection.<init>", DATABASE, url, properties);
+    before("*/jdbc/InternalDriver.connect(Ljava/lang/String;Ljava/util/Properties;I)Ljava/sql/Connection;", DATABASE, url, properties);
   }
 
   @Override
@@ -83,7 +89,7 @@ final class QueryHookModule extends HookTable {
         if (!connects) loadThis();
         loadArg(0);
         if (connects) loadArg(1);
-        invokeHook(connects ? "beforeDatabase(Ljava/lang/String;Ljava/util/Properties;)V" : "beforeSql(Ljava/lang/Object;Ljava/lang/String;)V");
+        invokeHook(connects ? DATABASE : "beforeSql(Ljava/lang/Object;Ljava/lang/String;)V");
       }
     };
   }

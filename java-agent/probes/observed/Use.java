@@ -33,6 +33,11 @@ public abstract class Use {
     System.out.println(line);
   }
 
+  /** Nobody may take {@code text} for the text of this operation: it is only the name of something. */
+  protected static void never(String operation, String text) {
+    System.out.println("never " + encoded(operation) + ' ' + encoded(text));
+  }
+
   private static String encoded(String text) {
     try {
       return '=' + URLEncoder.encode(text, "UTF-8");

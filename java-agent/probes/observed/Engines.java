@@ -331,6 +331,7 @@ public final class Engines {
       same(SAYS, interpreter.eval("shelf.getNote()"));
       evaluatesItself("shelf.getNote()");
       reads("SCRIPT", "shelf.getNote()");
+      never("Evaluate", "shelf.getNote();");
     }
   }
 
@@ -384,6 +385,108 @@ public final class Engines {
       output.flush();
       same(SAYS, out.toString().trim());
       evaluates("EXPRESSION", "shelf.note");
+    }
+  }
+
+  /** The expressions of a page. The shelf is a variable of it. */
+  static final class JBossEl extends Engine {
+    @Override
+    protected void run() throws Exception {
+      javax.el.ExpressionFactory factory = new org.jboss.el.ExpressionFactoryImpl();
+      javax.el.CompositeELResolver resolver = new javax.el.CompositeELResolver();
+      resolver.add(new javax.el.BeanELResolver());
+      javax.el.ValueExpression shelf = factory.createValueExpression(shelf(), Object.class);
+      javax.el.ELContext page = new javax.el.ELContext() {
+        @Override
+        public javax.el.ELResolver getELResolver() {
+          return resolver;
+        }
+
+        @Override
+        public javax.el.FunctionMapper getFunctionMapper() {
+          return null;
+        }
+
+        @Override
+        public javax.el.VariableMapper getVariableMapper() {
+          return new javax.el.VariableMapper() {
+            @Override
+            public javax.el.ValueExpression resolveVariable(String name) {
+              return name.equals("shelf") ? shelf : null;
+            }
+
+            @Override
+            public javax.el.ValueExpression setVariable(String name, javax.el.ValueExpression expression) {
+              return null;
+            }
+          };
+        }
+      };
+      same(SAYS, factory.createValueExpression(page, "#{shelf.note}", String.class).getValue(page));
+      evaluates("TEMPLATE", "#{shelf.note}");
+      same(SAYS, factory.createMethodExpression(page, "#{shelf.getNote}", String.class, new Class<?>[0]).invoke(page, new Object[0]));
+      evaluates("TEMPLATE", "#{shelf.getNote}");
+    }
+  }
+
+  /** It computes the points of a picture. The script becomes a class. */
+  static final class Jiffle extends Engine {
+    @Override
+    protected void run() throws Exception {
+      java.awt.image.BufferedImage picture = new java.awt.image.BufferedImage(2, 2, java.awt.image.BufferedImage.TYPE_BYTE_GRAY);
+      Map<String, it.geosolutions.jaiext.jiffle.Jiffle.ImageRole> images = new HashMap<>();
+      images.put("picture", it.geosolutions.jaiext.jiffle.Jiffle.ImageRole.DEST);
+      String script = "picture = 6 * 7;";
+      it.geosolutions.jaiext.jiffle.runtime.JiffleDirectRuntime runtime = new it.geosolutions.jaiext.jiffle.Jiffle(script, images).getRuntimeInstance();
+      runtime.setDestinationImage("picture", picture);
+      runtime.evaluateAll(null);
+      same(42, picture.getRaster().getSample(1, 1, 0));
+      evaluates("SCRIPT", script);
+      never("Evaluate", "DEST");
+    }
+  }
+
+  static final class Jexl3 extends Engine {
+    @Override
+    protected void run() throws Exception {
+      org.apache.commons.jexl3.JexlEngine engine = new org.apache.commons.jexl3.JexlBuilder().create();
+      org.apache.commons.jexl3.MapContext context = new org.apache.commons.jexl3.MapContext(new HashMap<>(Collections.singletonMap("who", "Anna")));
+      same("anna", engine.createExpression("who.toLowerCase()").evaluate(context));
+      evaluates("EXPRESSION", "who.toLowerCase()");
+      never("Evaluate", "toLowerCase");
+      StringWriter out = new StringWriter();
+      engine.createJxltEngine().createTemplate("$$", new StringReader("Hello ${who}")).evaluate(context, out);
+      same("Hello Anna", out.toString().trim());
+      evaluates("EXPRESSION", "Hello ${who}");
+      never("Evaluate", "$$");
+    }
+  }
+
+  static final class Jexl2 extends Engine {
+    @Override
+    protected void run() throws Exception {
+      org.apache.commons.jexl2.JexlEngine engine = new org.apache.commons.jexl2.JexlEngine();
+      org.apache.commons.jexl2.MapContext context = new org.apache.commons.jexl2.MapContext(new HashMap<>(Collections.singletonMap("who", "Anna")));
+      same("anna", engine.createExpression("who.toLowerCase()").evaluate(context));
+      evaluates("EXPRESSION", "who.toLowerCase()");
+      never("Evaluate", "toLowerCase");
+      StringWriter out = new StringWriter();
+      new org.apache.commons.jexl2.UnifiedJEXL(engine).createTemplate("$$", new StringReader("Hello ${who}"), new String[0]).evaluate(context, out);
+      same("Hello Anna", out.toString().trim());
+      evaluates("EXPRESSION", "Hello ${who}");
+      never("Evaluate", "$$");
+    }
+  }
+
+  static final class AviatorWithKey extends Engine {
+    @Override
+    protected void run() throws Exception {
+      same(SAYS + "!", com.googlecode.aviator.AviatorEvaluator.execute("note", "shelf.note + '!'", model(), true));
+      expression("shelf.note + '!'");
+      never("Evaluate", "note");
+      same(5L, com.googlecode.aviator.AviatorEvaluator.compile("sum", "2 + 3", true).execute());
+      evaluates("EXPRESSION", "2 + 3");
+      never("Evaluate", "sum");
     }
   }
 }

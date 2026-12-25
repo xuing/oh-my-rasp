@@ -23,7 +23,7 @@ final class EvaluateHookModule extends HookTable {
 
   EvaluateHookModule() {
     // ELProcessor puts the braces around the expression itself, so what it is given is no template. Aviator may be given
-    // a name for the expression first; the method inside has the expression alone.
+    // a name for the expression first.
     given("beforeEvaluate(Ljava/lang/String;Ljava/lang/Object;)V", """
         spel       org/springframework/expression/spel/standard/SpelExpression  THIS             getValue setValue
         ognl       ognl/Ognl                                                    FIRST            getValue setValue parseExpression
@@ -35,9 +35,8 @@ final class EvaluateHookModule extends HookTable {
         jexl       org/apache/commons/jexl/ScriptFactory                        FIRST            createScript
         jexl       org/apache/commons/jexl2/JexlEngine                          FIRST            createExpression createScript
         jexl       org/apache/commons/jexl2/UnifiedJEXL                         FIRST            createTemplate parse
-        jexl       org/apache/commons/jexl2/internal/*                          FIRST            <init>
         jexl       org/apache/commons/jexl3/JexlEngine                          FIRST            createExpression createScript
-        jexl       org/apache/commons/jexl3/internal/*                          FIRST            createExpression createScript createTemplate parse <init>
+        jexl       org/apache/commons/jexl3/internal/*                          FIRST            createExpression createScript createTemplate parse
         expression javax/el/ELProcessor                                         FIRST            eval getValue setValue
         expression jakarta/el/ELProcessor                                       FIRST            eval getValue setValue
         el         */ExpressionFactoryImpl                                      FIRST            createValueExpression createMethodExpression
@@ -48,10 +47,12 @@ final class EvaluateHookModule extends HookTable {
         template   org/apache/velocity/runtime/RuntimeInstance                  LAST             evaluate
         jxpath     org/apache/commons/jxpath/JXPathContext                      FIRST            compile selectNodes selectSingleNode
         jxpath     org/apache/commons/jxpath/ri/JXPath*                         FIRST            getValue setValue iterate removePath createPath createPathAndSetValue <init>
-        expression com/googlecode/aviator/AviatorEvaluator*                     FIRST            execute compile innerCompile
+        expression com/googlecode/aviator/AviatorEvaluator*                     LAST             execute
+        expression com/googlecode/aviator/AviatorEvaluator*                     FIRST            innerCompile
         expression com/ql/util/express/ExpressRunner                            FIRST            execute
         expression com/alibaba/qlexpress4/Express4Runner                        FIRST            execute executeTemplate executeWithAliasObjects addFunctionsDefinedInScript
-        jiffle     it/geosolutions/jaiext/jiffle/Jiffle*                        FIRST            setScript script <init>
+        jiffle     it/geosolutions/jaiext/jiffle/Jiffle                         FIRST            setScript
+        jiffle     it/geosolutions/jaiext/jiffle/JiffleBuilder                  FIRST            script
         script     *ScriptEngine                                                FIRST            eval compile
         script     *ScriptEngineImpl                                            FIRST            eval compile
         groovy     groovy/lang/GroovyShell                                      FIRST            evaluate parse
@@ -59,6 +60,7 @@ final class EvaluateHookModule extends HookTable {
         javascript org/mozilla/javascript/Context                               FIRST            evaluateString compileString compileFunction
         python     org/python/util/PythonInterpreter                            FIRST            exec eval compile
         ruby       org/jruby/embed/ScriptingContainer                           FIRST            runScriptlet parse
+        beanshell  bsh/Interpreter                                              FIRST            eval
         jshell     jdk/jshell/JShell                                            FIRST            eval
         script     org/graalvm/polyglot/Context                                 Source           eval parse
         template   com/jfinal/template/Engine                                   LAST             getTemplateByString
@@ -76,9 +78,29 @@ final class EvaluateHookModule extends HookTable {
         expression co/elastic/clients/elasticsearch/_types/ScriptSource$Builder FIRST            scriptString
         """);
 
-    // The third argument of the longest one is a name for error messages.
-    before("bsh/Interpreter.eval(Ljava/lang/String;)Ljava/lang/Object;", "beforeEvaluate(Ljava/lang/String;Ljava/lang/Object;)V", "beanshell", 0);
-    before("bsh/Interpreter.eval(Ljava/lang/String;Lbsh/NameSpace;)Ljava/lang/Object;", "beforeEvaluate(Ljava/lang/String;Ljava/lang/Object;)V", "beanshell", 0);
+    // The same when the text comes from a reader. Groovy makes a GroovyCodeSource of one, and MVEL an array of a file.
+    given("beforeEvaluate(Ljava/lang/String;Ljava/lang/Object;)V", """
+        template   org/apache/velocity/app/VelocityEngine                       Reader           evaluate
+        template   org/apache/velocity/app/Velocity                             Reader           evaluate
+        template   org/apache/velocity/runtime/RuntimeInstance                  Reader           evaluate
+        mvel       org/mvel2/MVEL                                               char[]           eval* compile*
+        jexl       org/apache/commons/jexl2/UnifiedJEXL                         Reader           createTemplate
+        jexl       org/apache/commons/jexl3/internal/TemplateEngine             Reader           createTemplate
+        script     *ScriptEngine                                                Reader           eval compile
+        script     *ScriptEngineImpl                                            Reader           eval compile
+        javascript org/mozilla/javascript/Context                               Reader           evaluateReader compileReader
+        python     org/python/util/PythonInterpreter                            Reader           compile
+        python     org/python/util/PythonInterpreter                            InputStream      execfile
+        ruby       org/jruby/embed/ScriptingContainer                           Reader           runScriptlet parse
+        ruby       org/jruby/embed/ScriptingContainer                           InputStream      runScriptlet parse
+        beanshell  bsh/Interpreter                                              Reader           eval
+        """);
+
+    before("com/googlecode/aviator/AviatorEvaluator*.compile(Ljava/lang/String;Z)Lcom/googlecode/aviator/Expression;",
+        "beforeEvaluate(Ljava/lang/String;Ljava/lang/Object;)V", "expression", 0);
+    before("com/googlecode/aviator/AviatorEvaluator*.compile(Ljava/lang/String;Ljava/lang/String;Z)Lcom/googlecode/aviator/Expression;",
+        "beforeEvaluate(Ljava/lang/String;Ljava/lang/Object;)V", "expression", 1);
+
     // The rules of a program are files that it puts into a file system of its own. They become classes.
     before("org/drools/compiler/kie/builder/impl/KieFileSystemImpl.write(Ljava/lang/String;Ljava/lang/String;)Lorg/kie/api/builder/KieFileSystem;",
         "beforeEvaluate(Ljava/lang/String;Ljava/lang/Object;)V", "script", 1);

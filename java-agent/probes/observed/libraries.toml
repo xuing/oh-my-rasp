@@ -271,7 +271,7 @@ uses = ["Engines$OgnlSince32"]
 [[library]]
 name = "aviator-5.4.4"
 jars = ["com.googlecode.aviator:aviator:5.4.4"]
-uses = ["Engines$Aviator"]
+uses = ["Engines$Aviator", "Engines$AviatorWithKey"]
 
 [[library]]
 name = "aviator-3.3.0"
@@ -391,13 +391,13 @@ since = 11
 [[library]]
 name = "nashorn-15.7"
 jars = ["org.openjdk.nashorn:nashorn-core:15.7"]
-uses = ["Engines$Nashorn"]
+uses = ["Engines$Nashorn", "Readers$OfTheStandard"]
 since = 11
 
 [[library]]
 name = "nashorn-jdk"
 jars = []
-uses = ["Engines$Nashorn"]
+uses = ["Engines$Nashorn", "Readers$OfTheStandard"]
 until = 11
 
 [[library]]
@@ -410,17 +410,17 @@ until = 21
 [[library]]
 name = "jython-2.7.4"
 jars = ["org.python:jython-standalone:2.7.4"]
-uses = ["Engines$Jython"]
+uses = ["Engines$Jython", "Readers$Jython"]
 
 [[library]]
 name = "jruby-9.4.16"
 jars = ["org.jruby:jruby-complete:9.4.16.1"]
-uses = ["Engines$JRuby"]
+uses = ["Engines$JRuby", "Readers$JRuby"]
 
 [[library]]
 name = "groovy-2.4.21"
 jars = ["org.codehaus.groovy:groovy-all:2.4.21"]
-uses = ["Engines$Groovy"]
+uses = ["Engines$Groovy", "Readers$Groovy"]
 
 [[library]]
 name = "groovy-3.0.25"
@@ -430,12 +430,12 @@ uses = ["Engines$Groovy"]
 [[library]]
 name = "groovy-4.0.34"
 jars = ["org.apache.groovy:groovy:4.0.34"]
-uses = ["Engines$Groovy"]
+uses = ["Engines$Groovy", "Readers$Groovy"]
 
 [[library]]
 name = "beanshell-2.0b6"
 jars = ["org.apache-extras.beanshell:bsh:2.0b6"]
-uses = ["Engines$BeanShell"]
+uses = ["Engines$BeanShell", "Readers$BeanShell"]
 
 [[library]]
 name = "janino-3.1.12"
@@ -485,6 +485,56 @@ name = "graaljs-25.0.5"
 jars = ["org.graalvm.polyglot:polyglot:25.0.5", "org.graalvm.polyglot:js-community:25.0.5", "org.graalvm.js:js-scriptengine:25.0.5"]
 uses = ["Engines$GraalScriptEngine", "EnginesSince11$Graal"]
 since = 21
+
+[[library]]
+name = "velocity-2.4.1"
+jars = ["org.apache.velocity:velocity-engine-core:2.4.1", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Readers$Velocity"]
+
+[[library]]
+name = "velocity-1.7"
+jars = ["org.apache.velocity:velocity:1.7"]
+uses = ["Readers$Velocity"]
+
+[[library]]
+name = "mvel-2.5.0"
+jars = ["org.mvel:mvel2:2.5.0.Final"]
+uses = ["Readers$Mvel"]
+
+[[library]]
+name = "rhino-1.7.15"
+jars = ["org.mozilla:rhino:1.7.15"]
+uses = ["Readers$Rhino"]
+
+[[library]]
+name = "jboss-el-1.1.1"
+jars = ["com.github.albfernandez:jboss-el:1.1.1"]
+uses = ["Engines$JBossEl"]
+
+[[library]]
+name = "jiffle-1.1.31"
+jars = ["it.geosolutions.jaiext.jiffle:jt-jiffle-language:1.1.31"]
+uses = ["Engines$Jiffle"]
+
+[[library]]
+name = "jiffle-1.1.20"
+jars = ["it.geosolutions.jaiext.jiffle:jt-jiffle-language:1.1.20"]
+uses = ["Engines$Jiffle"]
+
+[[library]]
+name = "jexl-3.6.0"
+jars = ["org.apache.commons:commons-jexl3:3.6.0"]
+uses = ["Engines$Jexl3"]
+
+[[library]]
+name = "jexl-3.2.1"
+jars = ["org.apache.commons:commons-jexl3:3.2.1"]
+uses = ["Engines$Jexl3"]
+
+[[library]]
+name = "jexl-2.1.1"
+jars = ["org.apache.commons:commons-jexl:2.1.1"]
+uses = ["Engines$Jexl2"]
 
 # --- Documents that name others ------------------------------------------------------------------
 
@@ -644,7 +694,7 @@ uses = ["Fetches$Apache4", "Fetches$Apache4First"]
 [[library]]
 name = "httpclient-4.0.3"
 jars = ["org.apache.httpcomponents:httpclient:4.0.3"]
-uses = ["Fetches$Apache4First"]
+uses = ["Fetches$Apache40"]
 
 [[library]]
 name = "httpasyncclient-4.1.5"
@@ -654,7 +704,7 @@ uses = ["Fetches$Apache4Async"]
 [[library]]
 name = "httpasyncclient-4.0.2"
 jars = ["org.apache.httpcomponents:httpasyncclient:4.0.2"]
-uses = ["Fetches$Apache4Async"]
+uses = ["Fetches$Apache40Async"]
 
 [[library]]
 name = "httpclient5-5.7"
@@ -692,6 +742,16 @@ jars = ["com.squareup.okhttp3:okhttp-jvm:5.5.1"]
 uses = ["Fetches$OkHttp"]
 
 [[library]]
+name = "okhttp3-with-server-4.12.0"
+jars = ["com.squareup.okhttp3:okhttp:4.12.0", "com.squareup.okhttp3:mockwebserver:4.12.0"]
+uses = ["Fetches$OkHttpOverHttp2"]
+
+[[library]]
+name = "httpclient5-with-server-5.7"
+jars = ["org.apache.httpcomponents.client5:httpclient5:5.7", "com.squareup.okhttp3:mockwebserver:4.12.0", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Fetches$Apache5OverHttp2"]
+
+[[library]]
 name = "jetty-client-9.4.58"
 jars = ["org.eclipse.jetty:jetty-client:9.4.58.v20250814"]
 uses = ["Fetches$Jetty"]
@@ -699,7 +759,7 @@ uses = ["Fetches$Jetty"]
 [[library]]
 name = "jetty-client-12.1.16"
 jars = ["org.eclipse.jetty:jetty-client:12.1.16", "org.slf4j:slf4j-nop:2.0.17"]
-uses = ["Fetches$Jetty"]
+uses = ["FetchesSince17$Jetty"]
 since = 17
 
 [[library]]
@@ -731,7 +791,7 @@ uses = ["Fetches$AsyncHttpClientOfNing"]
 [[library]]
 name = "vertx-4.5.38"
 jars = ["io.vertx:vertx-web-client:4.5.38"]
-uses = ["Fetches$Vertx", "Fetches$VertxWeb"]
+uses = ["Fetches$VertxWeb"]
 
 [[library]]
 name = "vertx-3.9.16"
@@ -741,18 +801,18 @@ uses = ["Fetches$VertxWeb"]
 [[library]]
 name = "vertx-5.2.5"
 jars = ["io.vertx:vertx-core:5.2.5"]
-uses = ["Fetches$Vertx"]
+uses = ["FetchesSince11$Vertx"]
 since = 11
 
 [[library]]
 name = "jersey-2.48"
 jars = ["org.glassfish.jersey.core:jersey-client:2.48", "org.glassfish.jersey.inject:jersey-hk2:2.48"]
-uses = ["Fetches$JaxRs"]
+uses = ["Fetches$Jersey"]
 
 [[library]]
 name = "resteasy-3.15.6"
 jars = ["org.jboss.resteasy:resteasy-client:3.15.6.Final"]
-uses = ["Fetches$JaxRs"]
+uses = ["Fetches$RestEasy"]
 
 [[library]]
 name = "google-http-client-2.1.1"
@@ -777,7 +837,7 @@ uses = ["Fetches$Unirest3"]
 [[library]]
 name = "unirest-4.14.0"
 jars = ["com.konghq:unirest-java-core:4.14.0"]
-uses = ["Fetches$Unirest4"]
+uses = ["FetchesSince11$Unirest4"]
 since = 11
 
 [[library]]
@@ -787,10 +847,74 @@ uses = ["Fetches$Hutool"]
 
 [[library]]
 name = "hutool-4.0.12"
-jars = ["cn.hutool:hutool-http:4.0.12"]
+jars = ["cn.hutool:hutool-http:4.0.12", "javax.activation:activation:1.1.1"]
 uses = ["Fetches$Hutool"]
+until = 8
 
 [[library]]
 name = "forest-1.8.1"
-jars = ["com.dtflys.forest:forest-core:1.8.1"]
+jars = ["com.dtflys.forest:forest-core:1.8.1", "com.alibaba:fastjson:1.2.83"]
 uses = ["Fetches$Forest"]
+
+# --- The rest ------------------------------------------------------------------------------------
+
+[[library]]
+name = "felix-7.0.5"
+jars = ["org.apache.felix:org.apache.felix.framework:7.0.5"]
+uses = ["Rest$Osgi"]
+
+[[library]]
+name = "felix-4.6.1"
+jars = ["org.apache.felix:org.apache.felix.framework:4.6.1"]
+uses = ["Rest$Osgi"]
+until = 8
+
+[[library]]
+name = "equinox-3.18.600"
+jars = ["org.eclipse.platform:org.eclipse.osgi:3.18.600"]
+uses = ["Rest$Osgi"]
+since = 17
+
+[[library]]
+name = "equinox-3.12.100"
+jars = ["org.eclipse.platform:org.eclipse.osgi:3.12.100"]
+uses = ["Rest$Osgi"]
+
+[[library]]
+name = "script-engines"
+jars = []
+uses = ["Rest$ScriptEngines"]
+
+# Java 21 has no MLet any more.
+[[library]]
+name = "mlet"
+jars = []
+uses = ["RestUntil17$MLet"]
+until = 17
+
+[[library]]
+name = "h2-1.4.200"
+jars = ["com.h2database:h2:1.4.200"]
+uses = ["Rest$H2"]
+
+[[library]]
+name = "h2-2.3.232"
+jars = ["com.h2database:h2:2.3.232"]
+uses = ["Rest$H2"]
+since = 11
+
+[[library]]
+name = "derby-10.14.2"
+jars = ["org.apache.derby:derby:10.14.2.0"]
+uses = ["Rest$Derby"]
+
+[[library]]
+name = "derby-10.16.1"
+jars = ["org.apache.derby:derby:10.16.1.1", "org.apache.derby:derbytools:10.16.1.1"]
+uses = ["Rest$Derby"]
+since = 17
+
+[[library]]
+name = "javax-mail-1.6.2"
+jars = ["com.sun.mail:javax.mail:1.6.2"]
+uses = ["Rest$JavaMail"]
