@@ -66,7 +66,7 @@ MARKS = ("RuleCaseDriver$OperationStart", "RuleCaseDriver$OperationEnd")
 # The class that calls the library of an operation. The Java sources are in library/.
 LIBRARY_CLASSES = {"commons-text": "CommonsText", "fastjson": "Fastjson", "freemarker": "Freemarker", "groovy": "Groovy", "h2": "H2",
                    "commons-jxpath": "JxPath", "log4j-core": "Log4j", "ognl": "Ognl", "rhino": "Rhino", "snakeyaml": "SnakeYaml",
-                   "spring-expression": "Spel", "velocity-engine-core": "Velocity", "xstream": "Xstream"}
+                   "spring-expression": "Spel", "unboundid-ldapsdk": "UnboundId", "velocity-engine-core": "Velocity", "xstream": "Xstream"}
 # A named class of the agent that loads during the operation is a class missing from the agent's preload list. A
 # lambda's hidden class is reported separately. A lambda linked at startup does not count as a load during the operation.
 HIDDEN = re.compile(r"^(.*)\$\$Lambda(\$\d+)?/(0x[0-9a-f]+|\d+)$")

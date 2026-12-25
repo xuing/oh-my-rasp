@@ -116,3 +116,93 @@ kind = "benign"
 op = "xpath.evaluate"
 args = { expression = "count(/r/item[. = 'weekly'])" }
 request = { params = { item = "weekly" } }
+
+[[case]]
+name = "statement-with-a-place-that-the-program-filled-in"
+kind = "attack"
+expect = "log"
+why = "Schedulers and reports let people leave places open in their own statements, and the program puts a value there."
+# DolphinScheduler, an SQL task
+op = "sql.execute"
+args = { sql = "SELECT state, count(*) AS size FROM orders WHERE state <> 'closed' GROUP BY state ORDER BY 2 DESC" }
+request = { client = "let-in", uri = "/tasks", json = { name = "daily", sql = "SELECT state, count(*) AS size FROM orders WHERE state <> '${who}' GROUP BY state ORDER BY 2 DESC" } }
+
+[[case]]
+name = "statement-behind-a-comment-that-says-who-asked"
+kind = "attack"
+expect = "log"
+why = "A console for a database is there to send the queries that its user writes, and this one notes who asked."
+# Metabase, a native question
+op = "sql.execute"
+args = { sql = "-- Metabase:: userID: 1 queryType: native queryHash: 762c5f\nSELECT name, city FROM people WHERE name LIKE 'A%'" }
+request = { client = "let-in", uri = "/api/dataset", json = { query = "SELECT name, city FROM people WHERE name LIKE 'A%'" } }
+
+[[case]]
+name = "value-that-goes-beyond-the-place-in-a-statement"
+kind = "attack"
+op = "sql.execute"
+args = { sql = "SELECT state FROM orders WHERE state = 'x' OR lower('a') = 'a'" }
+request = { client = "let-in", uri = "/reports", params = { sql = "SELECT state FROM orders WHERE state = '${who}'", who = "x' OR lower('a') = 'a" } }
+
+[[case]]
+name = "star-as-a-name-in-a-directory"
+kind = "attack"
+# CVE-2015-1169 (Apereo CAS), CVE-2022-24832 (GoCD): whoever logs in as a star is the first one in the directory
+op = "ldap.filter"
+args = { text = "(&(objectClass=person)(uid=*))" }
+request = { uri = "/login", params = { username = "*", password = "x" } }
+
+[[case]]
+name = "name-that-closes-the-filter-of-a-directory"
+kind = "attack"
+op = "ldap.filter"
+args = { text = "(&(uid=kim)(|(uid=*))(role=user))" }
+request = { client = "let-in", uri = "/people", params = { user = "kim)(|(uid=*)" } }
+
+[[case]]
+name = "filter-of-an-administrator-for-a-directory"
+kind = "attack"
+expect = "log"
+why = "Products that let people in from a directory have a field for a filter of one's own."
+# Nexus Repository, the field User filter, which stands between parentheses of the program
+op = "ldap.filter"
+args = { text = "(&(objectClass=inetOrgPerson)(uid=*)(|(uid=fry)(uid=leela)))" }
+request = { client = "let-in", uri = "/settings/ldap", json = { userLdapFilter = "|(uid=fry)(uid=leela)" } }
+
+[[case]]
+name = "benign-name-in-a-directory-that-holds-equals-signs"
+kind = "benign"
+# Jenkins, the button Test LDAP settings
+op = "ldap.filter"
+args = { text = "(|(member=cn=Philip J. Fry,ou=people,dc=example,dc=com)(memberUid=fry))" }
+request = { client = "stranger", uri = "/validate", params = { base = "ou=people,dc=example,dc=com", user = "fry" } }
+
+[[case]]
+name = "benign-domain-in-front-of-a-name-in-a-directory"
+kind = "benign"
+op = "ldap.filter"
+args = { text = '(sAMAccountName=CORP\5ckim)' }
+request = { client = "stranger", uri = "/login", params = { username = 'CORP\kim' } }
+
+[[case]]
+name = "benign-filter-in-another-language"
+kind = "benign"
+# GeoServer writes the statement itself
+op = "sql.execute"
+args = { sql = "SELECT count(*) AS gt_result_ FROM (SELECT * FROM \"public\".\"places\" WHERE (lower(\"name\") LIKE '%brien%' OR (\"name\" = 'a < b; SELECT 1 -- x' AND \"name\" IS NOT NULL )) LIMIT 1000000) gt_limited_" }
+request = { client = "stranger", uri = "/geoserver/ows", params = { CQL_FILTER = "strToLowerCase(name) LIKE '%brien%' OR name = 'a < b; SELECT 1 -- x'" } }
+
+[[case]]
+name = "benign-comparison-from-a-list"
+kind = "benign"
+op = "sql.execute"
+args = { sql = "SELECT id FROM orders WHERE size >= 5" }
+request = { client = "stranger", uri = "/orders", params = { how = ">=", size = "5" } }
+
+[[case]]
+name = "benign-test-of-a-connection-while-somebody-writes-about-one"
+kind = "benign"
+# SonarQube, a comment with an example in it
+op = "sql.execute"
+args = { sql = "SELECT 1" }
+request = { client = "stranger", uri = "/comments", params = { text = "How do I test a connection?\n```\nSELECT 1 -- like this?\n```" } }

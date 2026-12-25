@@ -42,6 +42,12 @@ public record Query(String text, Language language) implements Operation {
     return runsCode(tokens, part) ? Choice.LOAD_CODE : Choice.QUERY_GRAMMAR;
   }
 
+  /** Whatever reads the filters of a directory has a star in its own code. Only a text with a word in it says that the program asks for everybody. */
+  @Override
+  public boolean mayComeFrom(int index, String literal) {
+    return language != Language.LDAP || literal.chars().anyMatch(Character::isLetterOrDigit);
+  }
+
   @Override
   public boolean isCode(int index) {
     return true;

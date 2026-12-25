@@ -62,3 +62,30 @@ kind = "benign"
 op = "net.open"
 args = { url = "http://10.1.2.3:8080/orders/A-1007" }
 request = { uri = "/orders", params = { id = "A-1007" } }
+
+[[case]]
+name = "broker-that-an-administrator-joins"
+kind = "attack"
+expect = "log"
+why = "A broker is told by its administrator which others belong to it."
+# ActiveMQ, the operation addNetworkConnector
+op = "net.socket"
+args = { address = "10.1.2.3:61616" }
+request = { client = "let-in", uri = "/api/jolokia/", json = { arguments = ["static:(tcp://10.1.2.3:61616)?networkTTL=2"] } }
+
+[[case]]
+name = "database-that-somebody-names-while-he-installs-a-product"
+kind = "attack"
+expect = "log"
+why = "Nobody has an account yet when a product is set up in the browser, and the program says what it asks the database."
+# Openfire, the page Database Settings
+op = "net.socket"
+args = { address = "10.1.2.3:5432" }
+request = { method = "POST", uri = "/setup/setup-datasource-standard.jsp", params = { csrf = "x7", serverURL = "jdbc:postgresql://10.1.2.3:5432/openfire", username = "chat" } }
+
+[[case]]
+name = "page-in-the-private-network-over-a-connection-of-ones-own"
+kind = "attack"
+op = "net.socket"
+args = { address = "10.1.2.3:8080" }
+request = { uri = "/fetch", params = { url = "http://10.1.2.3:8080/internal" } }

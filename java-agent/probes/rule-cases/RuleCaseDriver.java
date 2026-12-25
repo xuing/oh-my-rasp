@@ -20,8 +20,10 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.net.URLConnection;
@@ -282,6 +284,7 @@ public class RuleCaseDriver extends HttpServlet {
     if ("request.forward".equals(op)) return "found " + current.getRequestDispatcher(spec("path"));
     if ("jndi.lookup".equals(op)) return "returned " + typeOf(new InitialContext().lookup(spec("name")));
     if ("net.open".equals(op)) return netOpen(spec("url"));
+    if ("net.socket".equals(op)) return netSocket(spec("address"));
     if ("classloader.remote".equals(op)) return classLoad(spec("url"), spec("class"));
     if ("library.load".equals(op)) {
       System.load(spec("path"));
@@ -442,6 +445,18 @@ public class RuleCaseDriver extends HttpServlet {
           ? "status " + ((HttpURLConnection) connection).getResponseCode() : "read " + read + " bytes";
     } finally {
       in.close();
+    }
+  }
+
+  /** A socket at the loopback address reaches no other machine, so the attempt ends here in every network. */
+  private static String netSocket(String address) throws IOException {
+    int colon = address.lastIndexOf(':');
+    try (Socket socket = new Socket()) {
+      socket.bind(new InetSocketAddress("127.0.0.1", 0));
+      socket.connect(new InetSocketAddress(address.substring(0, colon), Integer.parseInt(address.substring(colon + 1))), 2000);
+      return "connected";
+    } catch (SocketException noWay) {
+      return "tried to connect";
     }
   }
 

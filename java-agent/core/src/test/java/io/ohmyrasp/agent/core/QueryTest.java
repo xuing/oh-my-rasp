@@ -164,6 +164,8 @@ class QueryTest {
       login.byUser().isRecorded(Choice.QUERY_GRAMMAR);
     }
     query(Language.LDAP, "(&(uid=*)(userPassword=*))").sends("parameter username", "*").sends("parameter a", "(&(uid=*)(userPassword=*))").isBlocked(Choice.QUERY_GRAMMAR);
+    // The library that reads the filter knows the signs, too.
+    query(Language.LDAP, "(&(objectClass=person)(uid=*))").sends("parameter username", "*").writes("(&(objectClass=person)(uid=", "*", "=*)", "))").isBlocked(Choice.QUERY_GRAMMAR);
     // The program asks for everybody by itself, and a browser says that it takes everything.
     query(Language.LDAP, "(&(objectClass=*)(uid=kim))").sends("parameter username", "kim").sends("header accept", "*").byStranger().isAllowed();
     query(Language.LDAP, "(&(objectClass=*)(uid=kim))").sends("parameter username", "kim").sends("parameter show", "*").writes("(&(objectClass=*)(uid=").byStranger().isAllowed();
