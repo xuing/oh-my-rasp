@@ -27,31 +27,84 @@ final class Arrival extends Sent {
   /** What follows after such a pause is another message, unless the first one is a request that says how long it is. */
   private static final long PAUSE = 1_000_000_000L;
 
+  private static final SoftReference<?> NOTHING = new SoftReference<>(null);
+  /** No method has a longer name. */
+  private static final int LONGEST_NAME = 16;
+
   final Arrivals.Connection connection;
   final SoftReference<Arrival> here = new SoftReference<>(this);
   private final Arrivals.Room room;
   private byte[] bytes = {};
   private int size;
-  private long touched = System.nanoTime();
+  private long touched;
+  /** The head of the request to which this belongs when it does not hold that itself, or null when nobody took it out of anything. */
+  private final byte[] opening;
   private boolean isRequest;
+  /** Where the request ends, or null when it does not say, or when the server has to know better. */
+  private RequestEnd end;
   /** What the program's login said of the client when the program had answered, or null while it had not. */
   private volatile Caller answered;
-  private SoftReference<Http> http = new SoftReference<>(null);
-  private SoftReference<RequestContext> context = new SoftReference<>(null);
+  private SoftReference<Http> http = nothing();
+  private SoftReference<RequestContext> context = nothing();
 
-  Arrival(Arrivals.Connection connection, Arrivals.Room room) {
+  Arrival(Arrivals.Connection connection, Arrivals.Room room, byte[] opening) {
     this.connection = connection;
     this.room = room;
+    this.opening = opening;
+    isRequest = opening != null;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static <T> SoftReference<T> nothing() {
+    return (SoftReference<T>) NOTHING;
   }
 
   /** Whether {@code piece}, which came in over the same connection, belongs to this message. */
   synchronized boolean goesOn(ByteBuffer piece) {
-    if (isRequest(piece)) return false;
-    return isRequest || size < MOST_UNKNOWN && System.nanoTime() - touched < PAUSE;
+    if (room.left() || isRequest(piece) && !isCutShort()) return false;
+    if (isRequest) return !isWhole() || !isSomethingElse(piece);
+    return isCutShort() || size < MOST_UNKNOWN && System.nanoTime() - touched < PAUSE;
+  }
+
+  /** Whether there are only the first letters of a request so far. */
+  private boolean isCutShort() {
+    return !isRequest && size > 0 && size < LONGEST_NAME && mayStartRequest(ByteBuffer.wrap(bytes, 0, size));
+  }
+
+  synchronized boolean isRequest() {
+    return isRequest;
+  }
+
+  synchronized boolean hasLeft() {
+    return room.left();
+  }
+
+  synchronized int size() {
+    return size;
+  }
+
+  /** Whether this is a request of which nothing is missing any more. */
+  synchronized boolean isWhole() {
+    return end != null && end.isWhole();
+  }
+
+  /** Whether the client goes on with a WebSocket after this. */
+  synchronized boolean opensSocket() {
+    return isWhole() && end.opensSocket();
+  }
+
+  /** The request up to its body. */
+  synchronized byte[] head() {
+    return Arrays.copyOf(bytes, end.readHead(bytes, size));
   }
 
   boolean isFrom(int port) {
     return connection.client != null && connection.client.getPort() == port;
+  }
+
+  /** Whether this may be the request for {@code page}. Over HTTP/2 a client sends many at the same time. */
+  synchronized boolean asksFor(String page) {
+    return opening == null || !(http() instanceof Http request) || request.path.equals(page);
   }
 
   void answered(Caller client) {
@@ -68,21 +121,75 @@ final class Arrival extends Sent {
     return now - touched;
   }
 
+  /** Takes what came in next. When something else follows in the same piece after the end of this request, that is left. */
   synchronized void add(ByteBuffer piece) {
-    touched = System.nanoTime();
-    if (size == 0) isRequest = isRequest(piece);
-    int more = Math.min(piece.remaining(), (isRequest ? MOST : MOST_UNKNOWN) - size);
-    if (more <= 0) return;
-    if (size + more > bytes.length) {
-      int larger = Math.max(size + more, Math.min(MOST, bytes.length * 2));
-      if (!room.take(larger - bytes.length)) return;
-      bytes = Arrays.copyOf(bytes, larger);
-    }
+    int from = piece.position();
+    int before = size;
+    if (before == 0 && isRequest(piece)) begin();
+    int more = Math.min(piece.remaining(), makeRoom(piece.remaining()));
     piece.get(bytes, size, more);
     size += more;
+    touched = System.nanoTime();
     changed();
-    http.clear();
-    context.clear();
+    http = nothing();
+    context = nothing();
+    Arrivals.move(piece, piece.limit());
+    if (before > 0 && before < LONGEST_NAME && !isRequest && isRequest(ByteBuffer.wrap(bytes, 0, size))) begin();
+    if (end != null) leaveWhatFollows(piece, from, before);
+  }
+
+  private void begin() {
+    isRequest = true;
+    if (opening == null) end = new RequestEnd();
+  }
+
+  private void leaveWhatFollows(ByteBuffer piece, int from, int before) {
+    int body = from;
+    if (!end.hasHead()) {
+      int head = end.readHead(bytes, size);
+      if (head < 0) return;
+      body += head - before;
+    }
+    Arrivals.move(piece, body);
+    Arrivals.move(piece, end.readBody(piece));
+    if (!piece.hasRemaining()) return;
+    if (isSomethingElse(piece)) {
+      size = Math.min(size, before + piece.position() - from);
+    } else {
+      // Some servers read whatever comes until the client is silent.
+      end = null;
+      Arrivals.move(piece, piece.limit());
+    }
+  }
+
+  /** Whether what comes after the end of this request is none of it. */
+  private boolean isSomethingElse(ByteBuffer rest) {
+    return end.opensSocket() || mayStartRequest(rest);
+  }
+
+  /** @return how many of {@code more} bytes there is room for */
+  private int makeRoom(int more) {
+    int needed = Math.min(size + more, isRequest ? MOST : MOST_UNKNOWN);
+    if (needed > bytes.length) {
+      int larger = Math.max(needed, Math.min(MOST, bytes.length * 2));
+      if (!room.take(larger - bytes.length)) larger = Math.min(needed, Arrivals.FREE);
+      if (larger > bytes.length) bytes = Arrays.copyOf(bytes, larger);
+    }
+    return Math.max(Math.min(needed, bytes.length) - size, 0);
+  }
+
+  /** Takes away what stands at {@code from} and after it. */
+  synchronized byte[] cut(int from) {
+    byte[] rest = Arrays.copyOfRange(bytes, Math.min(from, size), size);
+    size -= rest.length;
+    return rest;
+  }
+
+  /** Puts {@code text} at {@code at}, before what stands there. */
+  synchronized void insert(int at, byte[] text) {
+    byte[] rest = cut(at);
+    add(ByteBuffer.wrap(text));
+    add(ByteBuffer.wrap(rest));
   }
 
   synchronized boolean holds(byte[] piece) {
@@ -106,23 +213,45 @@ final class Arrival extends Sent {
 
   /** Whether the bytes begin like {@code GET /}. Many protocols of text begin a message with a word like that. */
   static boolean startsRequest(ByteBuffer piece) {
+    int blank = endOfName(piece);
+    return blank - piece.position() >= 3 && blank + 1 < piece.limit() && piece.get(blank) == ' ' && piece.get(blank + 1) > ' ';
+  }
+
+  /** Whether they do so as far as they go. */
+  private static boolean mayStartRequest(ByteBuffer piece) {
+    int blank = endOfName(piece);
+    return blank == piece.limit() || blank == piece.limit() - 1 && piece.get(blank) == ' ' || startsRequest(piece);
+  }
+
+  private static int endOfName(ByteBuffer piece) {
     int at = piece.position();
-    int from = at;
     while (at < piece.limit() && piece.get(at) >= 'A' && piece.get(at) <= 'Z') at++;
-    return at - from >= 3 && at + 1 < piece.limit() && piece.get(at) == ' ' && piece.get(at + 1) > ' ';
+    return at;
   }
 
   @Override
   synchronized List<Input> read() {
     var written = new Written();
-    if (http() instanceof Http request) written.addRequest(context(), request.path, request.query);
-    else for (String text : Strings.in(bytes, size)) written.add("message", text);
+    if (http() instanceof Http request) {
+      written.addRequest(context(), request.path, request.query);
+      if (request.isBinary()) for (String text : Strings.in(request.body, Math.min(request.body.length, MOST_UNKNOWN))) written.add("body", text);
+    } else {
+      for (String text : Strings.in(bytes, size)) written.add("message", text);
+    }
     return written.all();
   }
 
   private Http http() {
     Http known = http.get();
-    if (known == null && isRequest) http = new SoftReference<>(known = Http.read(bytes, size));
+    if (known == null && isRequest) {
+      byte[] whole = bytes;
+      int from = opening == null ? 0 : opening.length;
+      if (from > 0) {
+        whole = Arrays.copyOf(opening, from + size);
+        System.arraycopy(bytes, 0, whole, from, size);
+      }
+      http = new SoftReference<>(known = Http.read(whole, from + size));
+    }
     return known;
   }
 
@@ -157,7 +286,7 @@ final class Arrival extends Sent {
     if (known != null) return known;
     if (http() instanceof Http request) {
       known = new RequestContext(request.method, request.path, request.query, ServletQueryParameters.parse(request.query), request.headers).withRemoteAddr(address());
-      if (request.body != null) known.observeBody(request.body);
+      if (request.body.length > 0) known.observeBody(RequestBodySnapshot.of(request.body, request.headers.get("content-type")));
     } else {
       known = new RequestContext("", "tcp", "", Map.of(), Map.of()).withRemoteAddr(address());
     }
@@ -167,10 +296,8 @@ final class Arrival extends Sent {
 
   /**
    * A request of HTTP/1. Nothing is checked, because that is what the server does.
-   *
-   * @param body null when there is none
    */
-  private record Http(String method, String path, String query, Map<String, String> headers, RequestBodySnapshot body) {
+  private record Http(String method, String path, String query, Map<String, String> headers, byte[] body) {
 
     /** Reads what {@code size} bytes say, or null when they speak something else. */
     static Http read(byte[] bytes, int size) {
@@ -200,8 +327,16 @@ final class Arrival extends Sent {
       if (from < size && bytes[from] == '\n') from++;
       byte[] sent = from >= size ? new byte[0] : Arrays.copyOfRange(bytes, from, size);
       if (headers.getOrDefault("transfer-encoding", "").toLowerCase(Locale.ROOT).contains("chunked")) sent = joined(sent);
-      if (headers.getOrDefault("content-encoding", "").toLowerCase(Locale.ROOT).contains("gzip")) sent = unpacked(sent);
-      return new Http(first[0], path, query, headers, sent.length == 0 ? null : RequestBodySnapshot.of(sent, headers.get("content-type")));
+      if (headers.getOrDefault("content-encoding", "").toLowerCase(Locale.ROOT).contains("gzip")) sent = unzipped(sent);
+      if (headers.getOrDefault("content-type", "").startsWith(Grpc.TYPE)) sent = Grpc.unpacked(sent);
+      return new Http(first[0], path, query, headers, sent);
+    }
+
+    /** Whether something else than text stands between the texts in the body. We leave files that somebody uploads to others. */
+    boolean isBinary() {
+      if (headers.getOrDefault("content-type", "").startsWith("multipart/")) return false;
+      for (byte each : body) if (each >= 0 && each < '\t') return true;
+      return false;
     }
 
     /** The pieces of a body that came one by one, each after a line with its length. */
@@ -221,18 +356,18 @@ final class Arrival extends Sent {
       }
       return whole.toByteArray();
     }
+  }
 
-    /** A client may say that a body is packed when it is not, and few servers care. */
-    private static byte[] unpacked(byte[] packed) {
-      if (packed.length < 2 || packed[0] != 0x1F || packed[1] != (byte) 0x8B) return packed;
-      var whole = new ByteArrayOutputStream();
-      try (InputStream in = new GZIPInputStream(new ByteArrayInputStream(packed))) {
-        byte[] some = new byte[8192];
-        for (int count; whole.size() < MOST && (count = in.read(some)) > 0; ) whole.write(some, 0, count);
-      } catch (IOException notThereYet) {
-        // What could be read so far has to do.
-      }
-      return whole.toByteArray();
+  /** A client may say that a body is packed when it is not, and few servers care. */
+  static byte[] unzipped(byte[] packed) {
+    if (packed.length < 2 || packed[0] != 0x1F || packed[1] != (byte) 0x8B) return packed;
+    var whole = new ByteArrayOutputStream();
+    try (InputStream in = new GZIPInputStream(new ByteArrayInputStream(packed))) {
+      byte[] some = new byte[8192];
+      for (int count; whole.size() < MOST && (count = in.read(some)) > 0; ) whole.write(some, 0, count);
+    } catch (IOException notThereYet) {
+      // What could be read so far has to do.
     }
+    return whole.toByteArray();
   }
 }

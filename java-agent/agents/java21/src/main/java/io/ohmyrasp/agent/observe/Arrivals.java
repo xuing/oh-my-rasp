@@ -17,6 +17,9 @@ import java.net.SocketAddress;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.channels.SocketChannel;
+import java.nio.charset.StandardCharsets;
+import java.util.Iterator;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReferenceArray;
@@ -35,7 +38,7 @@ public final class Arrivals {
   private static final long LATELY_ENDS = TimeUnit.MINUTES.toNanos(10);
   /** Bytes that all of them may take together, beyond the first ones of each. */
   private static final long BUDGET = Math.max(1L << 24, Runtime.getRuntime().maxMemory() >> 5);
-  private static final int FREE = 1 << 12;
+  static final int FREE = 1 << 12;
 
   private static final AtomicReferenceArray<Room> LATELY = new AtomicReferenceArray<>(KEPT);
   private static final AtomicLong COUNT = new AtomicLong();
@@ -52,15 +55,19 @@ public final class Arrivals {
     private long taken;
     private boolean left;
 
-    Room(Connection connection) {
-      message = new Arrival(connection, this);
+    Room(Connection connection, byte[] opening) {
+      message = new Arrival(connection, this, opening);
+    }
+
+    boolean left() {
+      return left;
     }
 
     /** Whether there are {@code more} bytes left for it. */
     boolean take(int more) {
       if (left) return false;
       long counted = Math.max(0, taken + more - FREE) - Math.max(0, taken - FREE);
-      if (TAKEN.addAndGet(counted) > BUDGET) {
+      if (counted > 0 && TAKEN.addAndGet(counted) > BUDGET) {
         TAKEN.addAndGet(-counted);
         return false;
       }
@@ -71,13 +78,60 @@ public final class Arrivals {
     /** Another message gets the place. Whoever still holds this one can read it, but it does not grow any more. */
     void leave() {
       synchronized (message) {
-        TAKEN.addAndGet(-Math.max(0, taken - FREE));
+        if (taken > FREE) TAKEN.addAndGet(FREE - taken);
         left = true;
       }
     }
   }
 
+  /** What the messages on a connection are packed in after the client has left HTTP/1. */
+  interface Envelope {
+    /** Takes the next piece apart. @return false when it is something else. What was not looked at is left in the piece then */
+    boolean receive(ByteBuffer piece);
+  }
+
+  /**
+   * A message that is taken out of an envelope piece by piece. When it had to make room for others before its end, another one
+   * takes what follows.
+   */
+  static final class Growing {
+    /** An envelope keeps the head of a request for as long as it lives. */
+    private static final int MOST_KEPT = 1 << 12;
+
+    private final Connection connection;
+    private final byte[] opening;
+    private WeakReference<Arrival> message = new WeakReference<>(null);
+
+    /** @param opening the head of the request that the message belongs to, or nothing when it has one itself */
+    Growing(Connection connection, byte[] opening) {
+      this.connection = connection;
+      this.opening = opening;
+    }
+
+    /** The message, which this thread is busy with. */
+    Arrival now() {
+      Arrival known = message.get();
+      if (known == null || known.hasLeft()) message = new WeakReference<>(known = connection.begin(opening));
+      HERE.set(known.here);
+      return known;
+    }
+
+    /** The head of a request for the messages that follow it, without what it says of its own body. */
+    static byte[] opening(byte[] head) {
+      var kept = new StringBuilder();
+      for (String line : new String(head, StandardCharsets.ISO_8859_1).split("\r?\n")) {
+        String name = line.substring(0, Math.max(line.indexOf(':'), 0)).trim().toLowerCase(Locale.ROOT);
+        boolean isOfBody = name.equals("transfer-encoding") || name.startsWith("content-") && line.indexOf(Grpc.TYPE) < 0;
+        if (!line.isEmpty() && !isOfBody && kept.length() + line.length() < MOST_KEPT) kept.append(line).append("\r\n");
+      }
+      return kept.append("\r\n").toString().getBytes(StandardCharsets.ISO_8859_1);
+    }
+  }
+
   static final class Connection {
+    /** The first bytes show what a connection speaks. They may come one by one. */
+    private static final int FIRST = 16;
+
     /** Who opened it, or null when it does not say. */
     final InetSocketAddress client;
     /** Whether that was somebody on this machine. */
@@ -87,11 +141,15 @@ public final class Arrivals {
     /** What it began with. */
     volatile boolean speaksHttp;
     private WeakReference<Arrival> last = new WeakReference<>(null);
-    private boolean begun;
+    private long received;
     /** What comes in is encrypted. It comes a second time when it was decrypted. */
     private boolean secret;
     /** This program is the client too. When it passes on what others told it, we heard that from them. */
     private boolean own;
+    /** What the messages are packed in, or null while they come as they are. */
+    private Envelope envelope;
+    /** How much of the preface of HTTP/2 the client has said. */
+    private int preface;
 
     Connection(SocketAddress client, SocketAddress own) {
       this(client instanceof InetSocketAddress known ? known : null, isHere(client, own), own instanceof InetSocketAddress here ? here.getPort() : 0);
@@ -108,26 +166,79 @@ public final class Arrivals {
       return new Connection(client, isHere, port);
     }
 
-    void receive(ByteBuffer piece) {
-      if (!begun) {
-        begun = true;
+    synchronized void receive(ByteBuffer piece) {
+      if (received == 0) {
         int at = piece.position();
         secret = piece.remaining() > 2 && piece.get(at) == 0x16 && piece.get(at + 1) == 3;
-        speaksHttp = Arrival.startsRequest(piece);
         own = OwnConnections.has(client);
       }
-      if (own) {
-        HERE.remove();
+      if (own || secret) {
+        received++;
+        if (own) HERE.remove();
+        else HERE.set(marker().here);
         return;
       }
-      Arrival message = last.get();
-      if (message == null || !secret && !message.goesOn(piece)) {
-        var room = new Room(this);
-        last = new WeakReference<>(message = room.message);
-        if (!secret) keep(room);
+      while (piece.hasRemaining()) {
+        if (envelope != null) {
+          if (envelope.receive(piece)) return;
+          envelope = null;
+        } else if (!isLeftForAnother(piece)) {
+          take(piece);
+        }
       }
+    }
+
+    /** Stands for what is encrypted, which is not kept. */
+    private Arrival marker() {
+      Arrival known = last.get();
+      if (known == null) last = new WeakReference<>(known = new Room(this, null).message);
+      return known;
+    }
+
+    /** Whether the client speaks another protocol from here on. It may say so only where a request could begin. */
+    private boolean isLeftForAnother(ByteBuffer piece) {
+      Arrival before = last.get();
+      int said = Http2.countSaid(piece, preface);
+      int more = said - preface;
+      boolean isPreface = said == Http2.PREFACE.length || more == piece.remaining();
+      isPreface = isPreface && (preface > 0 || received == 0 || before != null && before.isWhole());
+      preface = isPreface && said < Http2.PREFACE.length ? said : 0;
+      if (isPreface && preface == 0) {
+        move(piece, piece.position() + more);
+        // Whoever serves this has something to hold on to before the first request comes.
+        plain(ByteBuffer.wrap(Http2.PREFACE));
+        speaksHttp = true;
+        envelope = new Http2(this);
+        return true;
+      }
+      if (before == null || !WebSocket.mayBegin(piece.get(piece.position())) || Arrival.startsRequest(piece) || !before.opensSocket()) return false;
+      envelope = new WebSocket(this, before.head());
+      return true;
+    }
+
+    /** Reads a piece as it is. */
+    void plain(ByteBuffer piece) {
+      while (piece.hasRemaining()) take(piece);
+    }
+
+    /** Takes as much of a piece as belongs to one message. */
+    private void take(ByteBuffer piece) {
+      Arrival message = last.get();
+      if (message == null || !message.goesOn(piece)) last = new WeakReference<>(message = begin(null));
       HERE.set(message.here);
-      if (!secret) message.add(piece);
+      int before = piece.position();
+      message.add(piece);
+      // The server waits for us, so we never look at the same bytes again.
+      if (piece.position() == before) move(piece, piece.limit());
+      if (received < FIRST) speaksHttp |= message.isRequest();
+      received += piece.position() - before;
+    }
+
+    /** A new message, with the head of the request that it belongs to when it came in an envelope. */
+    Arrival begin(byte[] opening) {
+      var room = new Room(this, opening);
+      keep(room);
+      return room.message;
     }
   }
 
@@ -228,23 +339,56 @@ public final class Arrivals {
     return piece;
   }
 
+  static void move(ByteBuffer piece, int to) {
+    ((Buffer) piece).position(to);
+  }
+
+  /** Takes the next bytes out of {@code piece}, {@code most} of them when there are so many. */
+  static ByteBuffer cut(ByteBuffer piece, long most) {
+    int from = piece.position();
+    int to = from + (int) Math.min(most, piece.remaining());
+    move(piece, to);
+    return between(piece, from, to);
+  }
+
   static boolean any() {
     return COUNT.get() > 0;
   }
 
-  /** The message that came in as number {@code at}, or the one that took its place, or null. */
-  private static Arrival kept(long at) {
-    Room room = LATELY.get((int) (at % KEPT));
-    return room == null ? null : room.message;
+  /** The messages that are kept, the latest first. */
+  static Iterable<Arrival> lately() {
+    long count = COUNT.get();
+    return () -> new Iterator<Arrival>() {
+      private long at = count;
+
+      @Override
+      public boolean hasNext() {
+        // Whoever took a number may not have put its message there yet.
+        while (at > 0 && at > count - KEPT && LATELY.get((int) ((at - 1) % KEPT)) == null) at--;
+        return at > 0 && at > count - KEPT;
+      }
+
+      @Override
+      public Arrival next() {
+        return LATELY.get((int) (--at % KEPT)).message;
+      }
+    };
   }
 
   /** The message with what this thread serves: {@code request} if a servlet container says so, and else what it read last. */
   private static Arrival served(Object request) {
     Arrival here = here();
-    if (!(Ask.of(request, "getRemotePort") instanceof Integer port) || here != null && here.isFrom(port)) return here;
-    long count = COUNT.get();
-    for (long at = count - 1; at >= Math.max(count - KEPT, 0); at--) if (kept(at) instanceof Arrival message && message.isFrom(port)) return message;
-    return null;
+    if (!(Ask.of(request, "getRemotePort") instanceof Integer port)) return here;
+    String page = Ask.text(request, "getRequestURI");
+    if (here != null && here.isFrom(port) && here.asksFor(page)) return here;
+    Arrival other = null;
+    for (Arrival message : lately()) {
+      if (!message.isFrom(port)) continue;
+      if (message.asksFor(page)) return message;
+      // The program may have handed the request on to another page.
+      if (other == null) other = message;
+    }
+    return other;
   }
 
   /** The program has answered {@code request}, and its login still knows the client. */
@@ -267,9 +411,8 @@ public final class Arrivals {
 
   /** What somebody sent lately with {@code piece} in it, or null. */
   static Sent holding(byte[] piece) {
-    long count = COUNT.get();
-    for (long at = count - 1; at >= Math.max(count - KEPT, 0); at--) {
-      if (!(kept(at) instanceof Arrival message) || !message.holds(piece)) continue;
+    for (Arrival message : lately()) {
+      if (!message.holds(piece)) continue;
       RequestContext serving = OhMyRaspHooks.currentRequest();
       return serving.active() && message == served(ServedRequest.object()) ? Inputs.of(serving) : message;
     }
@@ -278,14 +421,12 @@ public final class Arrivals {
 
   /** The message that asked for {@code operation}, other than the one with what this thread serves, or null when none did. */
   static Arrival behind(Operation operation) {
-    long count = COUNT.get();
-    if (count == 0) return null;
+    if (!any()) return null;
     Arrival served = served(ServedRequest.object());
     Arrival allowed = null;
     long now = System.nanoTime();
-    for (long at = count - 1; at >= Math.max(count - KEPT, 0); at--) {
-      Arrival message = kept(at);
-      if (message == null || message == served || message.age(now) > LATELY_ENDS) continue;
+    for (Arrival message : lately()) {
+      if (message == served || message.age(now) > LATELY_ENDS) continue;
       Verdict asked = Judge.asked(message, operation);
       if (asked.action() != Action.ALLOW) return message;
       if (asked.choice() != null && allowed == null) allowed = message;
