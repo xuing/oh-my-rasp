@@ -161,6 +161,16 @@ ENCRYPTED = {"https", "nio2 tls", "nio ffm", *NETTY_TLS}
 
 # They serve as ports too, at which nobody listens.
 NUMBERS = itertools.count(1100)
+# The ports of servers that a message named. The agent notes only once that the program goes to one of them.
+NAMED = set()
+
+
+def listen() -> socket.socket:
+    """Listens at a port that no message has named yet."""
+    while (listening := socket.create_server(("127.0.0.1", 0))).getsockname()[1] in NAMED:
+        listening.close()
+    NAMED.add(listening.getsockname()[1])
+    return listening
 
 
 def problem_of(case: str, way, number: str, before: str, after: str, findings: list[dict]) -> str | None:
@@ -197,7 +207,7 @@ def compare(name: str, work: Path, agent: Path, command: list[str], doors: dict)
             for case, (what, value, *_) in CASES.items():
                 for way in ways:
                     number = next(NUMBERS)
-                    with socket.create_server(("127.0.0.1", 0)) as listening:
+                    with listen() as listening:
                         given = value.replace("{number}", str(number)).replace("{open}", str(listening.getsockname()[1]))
                         before, after = (way(port, scheme, what, given, str(number)) for port in ports)
                     findings = guarded.findings()
