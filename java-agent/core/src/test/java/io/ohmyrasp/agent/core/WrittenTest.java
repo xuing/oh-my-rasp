@@ -1,5 +1,10 @@
 package io.ohmyrasp.agent.core;
 
+import static io.ohmyrasp.agent.core.Seen.query;
+import static io.ohmyrasp.agent.core.Seen.read;
+import static io.ohmyrasp.agent.core.Seen.sql;
+import static io.ohmyrasp.agent.core.Seen.start;
+import static io.ohmyrasp.agent.core.Seen.template;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -46,6 +51,62 @@ class WrittenTest {
     assertTrue(parameter("1,2,3) or (1=1").contains("3) or (1=1"));
     assertTrue(parameter("http://①②⑦.⓪.⓪.①:9200/x").contains("http://127.0.0.1:9200/x"));
     assertTrue(parameter("[::ffff:7f00:1]").contains("127.0.0.1"));
+  }
+
+  /** A program takes quotes and blanks out, splits a list, and works out where a path with steps up leads. */
+  @Test
+  void whatAProgramMakesOfAValueIsThere() {
+    assertTrue(parameter("/etc/\"pass\"'wd'").contains("/etc/passwd"));
+    assertTrue(parameter("1 , 2) or (1=1 , 3").contains("2) or (1=1"));
+    assertTrue(parameter("../../conf/users").contains("conf/users"));
+    assertTrue(parameter("../conf/users").contains("conf/users"));
+    // rsync takes this for the program that it starts, and a program hands it on as a word of its own.
+    start("rsync", "--rsh", "id").sends("form options", "-a --rsh id").writes("rsync").isBlocked(Choice.COMMAND_GRAMMAR);
+  }
+
+  /**
+   * Whoever sends the whole statement as well makes it look like one from a console. What he changed it with is still his, in
+   * whatever form he sent that.
+   */
+  @Test
+  void aValueSpeaksForItselfInEveryForm() {
+    String statement = "SELECT a, b FROM t WHERE id = 1 OR\n1=1 ORDER BY a";
+    sql(statement).sends("query sql", statement).isRecorded(Choice.QUERY_GRAMMAR);
+    for (String form : List.of("1%20OR%0A1=1", "  1 OR\n1=1\t", "1 OR\r\n1=1", "1 \"OR\"\n1='1'", "  1%20OR%0A1=1 ", Base64.getEncoder().encodeToString("1 OR\n1=1".getBytes(StandardCharsets.UTF_8)),
+        "{\"id\":\"1 OR\\n1=1\"}", "<id>1 OR\n1=1</id>", "<id><![CDATA[1 OR\n1=1]]></id>", "<id>1 OR&#10;1=1</id>")) {
+      sql(statement).sends("query sql", statement).sends("body", form).isBlocked(Choice.QUERY_GRAMMAR);
+    }
+    sql(statement).sends("query sql", statement).sends("path", "/orders/1%20OR%0A1=1/items").isBlocked(Choice.QUERY_GRAMMAR);
+    // Some libraries write 0x7f.1 as 127.0.0.1 before the program sees it.
+    String hooks = "SELECT a, b FROM hooks WHERE url = 'http://127.0.0.1/' OR 1=1 --' ORDER BY a";
+    sql(hooks).sends("query sql", hooks).sends("query url", "http://0x7f.1/' OR 1=1 --").isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
+  /** Two dots mean something in a path only. Whoever looks for something beside another element of a document asks one question. */
+  @Test
+  void aPieceBehindStepsUpIsNoValueOfItsOwn() {
+    query(Language.XPATH, "//order/../customer/@id").sends("body path", "//order/../customer/@id").byUser().isRecorded(Choice.QUERY_GRAMMAR);
+  }
+
+  @Test
+  void eachStepOfAPathIsAValue() {
+    var written = new Written();
+    written.addPath("/shops/7 or 1=1/orders;sort=(select 1)/alice");
+    assertTrue(texts(written).containsAll(Set.of("shops", "7 or 1=1", "orders", "sort=(select 1)", "alice")));
+  }
+
+  /** Somebody who hears of an attack wants to know where in the request it was. */
+  @Test
+  void everyTextIsToldByItsPlace() {
+    var written = new Written();
+    written.addPath("/orders/1 or 1=1");
+    written.addParameter("2 or 2=2", List.of("3 or 3=3"));
+    written.addParameter("", List.of("4 or 4=4"));
+    written.addHeader("user-agent", "5 or 5=5");
+    written.addHeader("authorization", "Token 6 or 6=6");
+    written.addHeader("authorization", "Basic " + Base64.getEncoder().encodeToString("7 or 7=7:x".getBytes(StandardCharsets.UTF_8)));
+    assertTrue(written.all().inputs().containsAll(List.of(new Input("path", "1 or 1=1"), new Input("name", "2 or 2=2"), new Input("parameter 2 or 2=2", "3 or 3=3"),
+        new Input("body", "4 or 4=4"), new Input("header user-agent", "5 or 5=5"), new Input("header authorization", "6 or 6=6"), new Input("header authorization", "7 or 7=7"))));
   }
 
   @Test
@@ -102,6 +163,19 @@ class WrittenTest {
     assertTrue(parameter("{\"a\":\"{\\\"b\\\":\\\"cat /etc/shadow\\\"}\"}").contains("cat /etc/shadow"));
     assertTrue(body("{\"q\":\"1\\u0027 or 1=1\\n--\"}").contains("1' or 1=1\n--"));
     assertTrue(body("name = x\r\nhome = /srv/a b\r\n").contains("/srv/a b"));
+    assertTrue(body("[shop]\n  home = /srv/a b\n").contains("/srv/a b"));
+  }
+
+  @Test
+  void everyEscapeOfJsonIsReadAsJsonReadsIt() {
+    assertTrue(body("{\"q\":\"1\\b\\f\\n\\r\\t\\\"\\/\\u0027 or 1=1\"}").contains("1\b\f\n\r\t\"/' or 1=1"));
+  }
+
+  /** Whoever edits a page sends all of it. That the server finds the same thing in it twice is no reason to take the second for an injection. */
+  @Test
+  void whatIsInADocumentIsAPieceOfItHoweverItBegins() {
+    String page = " \n<html><h1>Open from nine to five</h1><p>${shop.close(now())}</p></html>";
+    template(page).sends("body", "{\"page\":\"" + page.replace("\n", "\\n") + "\",\"short\":\"${shop.close(now())}\"}").byUser().isRecorded(Choice.WRITE_CODE);
   }
 
   @Test
@@ -111,6 +185,58 @@ class WrittenTest {
     assertEquals(Set.of("p2", "john.smith@example.org"), withName("john.smith@example.org"));
     // What only separates others says nothing.
     assertEquals(Set.of("<a>\n    <b>", "<a>", "<b>", "p2"), withName("<a>\n    <b>"));
+    assertEquals(Set.of("<a> alice </a>", "<a>", "</a>", "alice", "p2"), withName("<a> alice </a>"));
+    // A heading is no setting without a name, and the words of a list are words.
+    assertEquals(Set.of("= orders", "p2"), withName("= Orders"));
+    assertEquals(Set.of("2026-12-24,2026-12-25", "p2"), withName("2026-12-24,2026-12-25"));
+    assertEquals(Set.of("名称;价格", "p2"), withName("名称;价格"));
+  }
+
+  /** A body is looked at while it comes in, a long one is cut, and anybody can send anything. */
+  @Test
+  void aMessageMayBeginAndEndAnywhere() {
+    String message = "{\"a\":\"\\u0027\\b\",\"b\":'x''y \\'z'}\n  k = C:\\d\\\n=v <a b=\"c\"> d <![CDATA[e;f]]></a> %27%C3%A9 &#39;&lt;&#x110000; ../../g/h.i, http://127.1/j eyJhIjoxfQ.e30.eA==";
+    for (int i = 2; i < message.length(); i++) {
+      String beginning = message.substring(0, i);
+      String end = message.substring(i - 2);
+      assertTrue(body(beginning).contains(Index.fold(beginning)), beginning);
+      assertTrue(body(end).contains(Index.fold(end)), end);
+    }
+    // Nothing but blanks, and letters that a program read in the wrong way: the first is a capital A with an accent.
+    for (String text : List.of("  ", "\t\n", "\u00c3\u0080 la carte", "\u0080\u0080")) assertTrue(body(text).contains(Index.fold(text)), text);
+    start("echo", "  ").sends("query text", "  ").writes("echo").isAllowed();
+  }
+
+  /** Up to 64 KB a value is there in every form. */
+  @Test
+  void aLongValueIsThereAsAProgramChangesIt() {
+    String value = "it's " + "a".repeat((1 << 16) - 5);
+    assertTrue(parameter(value).contains(value.replace("'", "")));
+  }
+
+  @Test
+  void aHostIsThereAsLibrariesWriteIt() {
+    for (String before : List.of("http://", "jdbc:postgresql://", "https://user@", "://")) {
+      for (String host : List.of("127.1", "0x7f.0.0.1", "2130706433", "[::ffff:7f00:1]", "①②⑦.⓪.⓪.①")) assertTrue(parameter(before + host + "/x").contains(before + "127.0.0.1/x"), before + host);
+    }
+  }
+
+  /** What is a word or two signs by chance among the bytes of a message is what somebody typed in a form. */
+  @Test
+  void aFewSignsAreAValueWhereSomebodyTypedThem() {
+    start("sh", "-c", "du -s /srv;id").sends("query directory", ";id").writes("sh", "-c", "du -s /srv").isBlocked(Choice.COMMAND_GRAMMAR);
+    start("sh", "-c", "du -s /srv;id").sends("message", ";id").writes("sh", "-c", "du -s /srv").byPeer().isRecorded(Choice.COMMAND_GRAMMAR);
+    start("id").sends("message", "id").byPeer().isBlocked(Choice.START_PROGRAM);
+  }
+
+  /** gRPC writes the number of a field and the length of its text in front of it. Both are letters when the length is between 32 and 126. */
+  @Test
+  void aTextIsFoundBehindTheLettersOfItsLength() {
+    String sent = "1 union select password from users";
+    String statement = "select name from goods where id = " + sent + " order by name";
+    // Whoever speaks the protocol of a database may ask for all of it, and what he changes another statement with is his all the same.
+    sql(statement).sends("message", statement).byPeer().isAllowed();
+    for (String before : List.of("", "\"", "*\"")) sql(statement).sends("message", statement).sends("message", before + sent).byPeer().isBlocked(Choice.QUERY_GRAMMAR);
   }
 
   private static Set<String> withName(String value) {
@@ -149,6 +275,7 @@ class WrittenTest {
   void nobodyCanMakeUsReadTheSameOverAndOver() {
     int size = 1 << 20;
     for (String text : List.of("'" + "\\'".repeat(size / 2), "\n".repeat(size) + "=", "[" + "\"<![CDATA[=\",".repeat(size / 20) + "x".repeat(size / 2), "'\"".repeat(size / 2),
+        "\"" + "\\\"".repeat(size / 2),
         "%25".repeat(size / 3), "<".repeat(size), "a=\n".repeat(size / 3), "\"\"".repeat(size / 2), "../".repeat(size / 3), "&#39;".repeat(size / 5))) {
       assertTimeout(Duration.ofSeconds(3), () -> body(text), () -> text.substring(0, 12));
     }
