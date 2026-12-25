@@ -23,7 +23,6 @@ SHIRUDO_DIR = pathlib.Path(__file__).resolve().parent
 REPO_ROOT = SHIRUDO_DIR.parent.parent
 JAVA_AGENT = REPO_ROOT / "java-agent"
 SCRIPTS_DIR = JAVA_AGENT / "scripts"
-FP_REPORT = JAVA_AGENT / "docs" / "FALSE-POSITIVE-REPORT.md"
 
 sys.path.insert(0, str(SCRIPTS_DIR))
 import acceptance_scripts  # noqa: E402
@@ -59,18 +58,6 @@ def vulhub_script_count() -> int:
     boundary script shows no block, so the count leaves both out (acceptance_scripts.is_boundary).
     """
     return sum(not acceptance_scripts.is_boundary(script) for script in acceptance_scripts.vulhub_scripts())
-
-
-def extract_fp_summary() -> tuple[int, int, int, str]:
-    text = FP_REPORT.read_text(encoding="utf-8")
-    m = re.search(
-        r"\|\s*\*\*Overall\*\*\s*\|\s*\*\*(\d+)\*\*\s*\|\s*\*\*(\d+)\*\*\s*\|\s*\*\*([0-9.]+%)\*\*\s*\|",
-        text,
-    )
-    cats = len(re.findall(r"^\| [A-Za-z0-9 ]+ \| \d+ \| \d+ \| [0-9.]+% \|$", text, re.M))
-    if not m:
-        return 0, 0, cats, "n/a"
-    return int(m.group(1)), int(m.group(2)), cats, m.group(3)
 
 
 def render_active_section(w) -> None:
@@ -119,8 +106,7 @@ def render_active_section(w) -> None:
     w("")
 
 
-def render_top_readme(vulhub: int, fp: tuple[int, int, int, str]) -> str:
-    fp_inputs, fp_hits, fp_cats, fp_rate = fp
+def render_top_readme(vulhub: int) -> str:
     lines: list[str] = []
     w = lines.append
 
@@ -161,11 +147,8 @@ def render_top_readme(vulhub: int, fp: tuple[int, int, int, str]) -> str:
       "[DETECTION-COVERAGE.md](../../java-agent/docs/DETECTION-COVERAGE.md) lists. "
       f"**{vulhub}** Vulhub acceptance scripts run the exploit on a supported JVM.")
     w("")
-    w(
-        f"Benign-traffic precision across the curated engine corpus: **{fp_hits} / {fp_inputs}** "
-        f"false positives across **{fp_cats}** categories ({fp_rate}; see "
-        "[FALSE-POSITIVE-REPORT.md](../../java-agent/docs/FALSE-POSITIVE-REPORT.md))."
-    )
+    w("The [rule cases](../../java-agent/docs/RULE-CASES.md) run ordinary operations that look like an attack next to the "
+      "attacks, on every tested Java version. The tests fail when the agent stops one.")
     w("")
     render_active_section(w)
     w("## Advisories the package lists")
@@ -381,7 +364,7 @@ def main() -> int:
     current_beefile = beefile.read_text(encoding="utf-8")
     outputs: dict[pathlib.Path, str] = {
         beefile: fixes_check.render_beefile(current_beefile),
-        SHIRUDO_DIR / "README.md": render_top_readme(vulhub, extract_fp_summary()),
+        SHIRUDO_DIR / "README.md": render_top_readme(vulhub),
         SHIRUDO_DIR / PACKAGE / "README.md": render_package_readme(vulhub),
     }
 

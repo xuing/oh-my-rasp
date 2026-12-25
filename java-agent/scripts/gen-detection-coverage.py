@@ -45,7 +45,7 @@ ACCEPTANCE = acceptance_scripts.ACCEPTANCE
 PROBES = ROOT / "probes"
 OUT = ROOT / "docs" / "DETECTION-COVERAGE.md"
 REPO = ROOT.parent
-FP_REPORT = ROOT / "docs" / "FALSE-POSITIVE-REPORT.md"
+ORDINARY = ROOT / "core" / "src" / "test" / "resources" / "ordinary.txt"
 VULHUB_LEDGER = REPO / "docs" / "development" / "vulhub-coverage.md"
 README_REGIONS = {REPO / "README.md": "en", REPO / "README.zh-CN.md": "zh"}
 REGION_SLUG = "metrics"
@@ -132,18 +132,10 @@ def vulhub_scope() -> tuple[int, int]:
     return int(roots.group(1)), int(cves.group(1))
 
 
-def fp_overall() -> tuple[int, int, int]:
-    """(benign inputs, false positives, categories) from the generated FP report."""
-    # The first table under "## Result": header, separator, one row per
-    # category, then the **Overall** row.
-    result = re.search(r"^## Result\n+((?:\|[^\n]*\n)+)", FP_REPORT.read_text(encoding="utf-8"), re.M)
-    if not result:
-        raise SystemExit(f"{FP_REPORT}: '## Result' table not found")
-    rows = result.group(1).splitlines()[2:]
-    overall = re.match(r"^\| \*\*Overall\*\* \| \*\*(\d+)\*\* \| \*\*(\d+)\*\* \|", rows[-1] if rows else "")
-    if not overall:
-        raise SystemExit(f"{FP_REPORT}: the Result table does not end with an **Overall** row")
-    return int(overall.group(1)), int(overall.group(2)), len(rows) - 1
+def ordinary_operations() -> int:
+    """The operations that OrdinaryTest hands to the judge."""
+    lines = ORDINARY.read_text(encoding="utf-8").splitlines()
+    return sum(bool(line) and not line.startswith(("#", "== ")) for line in lines)
 
 
 def rules_table() -> list[str]:
@@ -263,11 +255,13 @@ def render_metrics(lang: str) -> str:
     covered = len(rule_cases.covered(rule_cases.load()))
     scenarios = len(vulnerability_matrix())
     roots, cves = vulhub_scope()
-    inputs, fps, categories = fp_overall()
+    benign = sum(case.kind == "benign" for case in rule_cases.load())
+    ordinary = ordinary_operations()
     jdks = probed_jdks()
     coverage = "[DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md)"
     vulhub = "[vulhub-coverage.md](docs/development/vulhub-coverage.md)"
-    fp = "[FALSE-POSITIVE-REPORT.md](java-agent/docs/FALSE-POSITIVE-REPORT.md)"
+    allowed = ("[RULE-CASES.md](java-agent/docs/RULE-CASES.md), "
+               "[ordinary.txt](java-agent/core/src/test/resources/ordinary.txt)")
     agent = "[docs/agent.zh-CN.md](docs/agent.zh-CN.md)" if lang == "zh" else "[docs/agent.md](docs/agent.md)"
     if lang == "zh":
         rows = [
@@ -276,7 +270,7 @@ def render_metrics(lang: str) -> str:
             f"| 插桩位置 | {hooks} 个 ASM hook 模块（`agents/java21`） | {coverage} |",
             f"| 检测规则 | {rules} 条，其中 {covered} 条由规则用例验证：每条都有必须拦下的攻击和必须放行的相似操作 | {coverage} |",
             f"| 漏洞回放矩阵 | {scenarios} 个场景，覆盖 {roots} 个 [Vulhub](https://github.com/vulhub/vulhub) 组件根（追踪 {cves} 个 CVE） | {vulhub} |",
-            f"| 正常语料误报率 | {categories} 类共 {inputs} 条真实构造正常输入，`{fps} / {inputs}` 误报 | {fp} |",
+            f"| 必须放行的正常操作 | 每个受测 JDK 上运行 {benign} 个规则用例，单元测试里再判断 {ordinary} 个操作；拦下任何一个，测试就失败 | {allowed} |",
             f"| 运行时支持 | JDK 8 及之后的所有版本共用一个 JAR，自动化探针在 JDK {'、'.join(jdks[:-1])} 和 {jdks[-1]} 上运行它；兼容 `javax.servlet` 与 `jakarta.servlet` | {agent} |",
         ]
     else:
@@ -286,7 +280,7 @@ def render_metrics(lang: str) -> str:
             f"| Where the agent watches | {hooks} ASM hook modules (`agents/java21`) | {coverage} |",
             f"| Detection rules | {rules}, of which the rule cases show {covered} at work on attacks to stop and on look-alikes to allow | {coverage} |",
             f"| Exploit replay suite | {scenarios} scenarios across {roots} [Vulhub](https://github.com/vulhub/vulhub) roots ({cves} CVEs tracked) | {vulhub} |",
-            f"| Benign corpus precision | `{fps} / {inputs}` false positives across {categories} categories | {fp} |",
+            f"| Ordinary use that must pass | {benign} rule cases on every tested JDK and {ordinary} more operations in the unit tests; stopping one fails the test | {allowed} |",
             f"| Supported JVMs | One JAR for JDK 8 and later (`javax.servlet` & `jakarta.servlet`); probes run it on JDK {', '.join(jdks[:-1])}, and {jdks[-1]} | {agent} |",
         ]
     return "\n".join([REGION_BEGIN, *rows, REGION_END])

@@ -50,7 +50,7 @@ agent 运行在 `block` 模式时，会拦下阻断规则命中的调用。只�
 
 仓库用真实利用来测试规则。[`java-agent/acceptance/vulhub/`](java-agent/acceptance/vulhub/) 下的每个脚本对两个 [Vulhub](https://github.com/vulhub/vulhub) 容器跑同一个利用。一个容器不挂 agent，利用必须在那里成功。在另一个容器里，agent 必须拦下利用。Confluence 和 Jira 的 setup-boundary 脚本是例外。CI 每晚运行 Java 8 及更高版本的全部脚本。已覆盖的 Vulhub 目标包括 GhostBits、Spring4Shell、Log4Shell、ZipSlip、Tomcat Tribes、ActiveMQ Jolokia、DataEase 和 GeoServer RCE。有六个利用 agent 还拦不下，Ghostcat 是其中之一（[已知限制](docs/detection.zh-CN.md#已知限制)）。独立探针和规则测试还验证了 [Java2Shell](docs/detection.zh-CN.md#base64-avx-512-尾部越界防护cve-2026-114938) 和 [Elasticsearch LZ4 传输漏洞](docs/detection.zh-CN.md#elasticsearch-lz4-传输块隔离cve-2026-82303)。[`docs/development/vulhub-coverage.md`](docs/development/vulhub-coverage.md) 列出已审计的 Vulhub 快照里的每个 Java 目标及其证据。
 
-误报方面，[`java-agent/scripts/FpReport.java`](java-agent/scripts/FpReport.java) 把正常输入交给检测器。`benign-app-replay` 探针让普通流量经过一个挂着 agent 的 servlet 应用，agent 处于 `block` 模式。
+正常使用必须放行。[规则用例](java-agent/docs/RULE-CASES.md)里有看起来像攻击、其实不是攻击的操作，探针在每个受测 JDK 上运行它们。[`ordinary.txt`](java-agent/core/src/test/resources/ordinary.txt) 为单元测试列出更多这样的操作。`benign-app-replay` 探针让普通流量经过一个挂着 agent 的 servlet 应用，agent 处于 `block` 模式。
 
 ## 实测数据
 
@@ -62,7 +62,7 @@ agent 运行在 `block` 模式时，会拦下阻断规则命中的调用。只�
 | 插桩位置 | 20 个 ASM hook 模块（`agents/java21`） | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
 | 检测规则 | 39 条，其中 25 条由规则用例验证：每条都有必须拦下的攻击和必须放行的相似操作 | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
 | 漏洞回放矩阵 | 139 个场景，覆盖 53 个 [Vulhub](https://github.com/vulhub/vulhub) 组件根（追踪 130 个 CVE） | [vulhub-coverage.md](docs/development/vulhub-coverage.md) |
-| 正常语料误报率 | 33 类共 416 条真实构造正常输入，`0 / 416` 误报 | [FALSE-POSITIVE-REPORT.md](java-agent/docs/FALSE-POSITIVE-REPORT.md) |
+| 必须放行的正常操作 | 每个受测 JDK 上运行 98 个规则用例，单元测试里再判断 35 个操作；拦下任何一个，测试就失败 | [RULE-CASES.md](java-agent/docs/RULE-CASES.md), [ordinary.txt](java-agent/core/src/test/resources/ordinary.txt) |
 | 运行时支持 | JDK 8 及之后的所有版本共用一个 JAR，自动化探针在 JDK 8、11、17、21 和 25 上运行它；兼容 `javax.servlet` 与 `jakarta.servlet` | [docs/agent.zh-CN.md](docs/agent.zh-CN.md) |
 <!-- END GENERATED metrics -->
 

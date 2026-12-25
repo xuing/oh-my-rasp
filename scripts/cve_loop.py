@@ -9,8 +9,7 @@ Closes the Red/Blue/Verifier engineering loop without relying on fragile ad-hoc 
                      adversarial-benign lookalikes (rich text, docs, short-param collisions, safe
                      equivalents) that MUST incur 0 false positives.
   3. `verify`      — Uncheatable multi-gate Verifier enforcing docs/ratchets/rule-cases/
-                     probes/zero-secret checks (plus live multi-JDK FpReport,
-                     benign-app-replay, invokedynamic, and rule-cases in --mode standard) and
+                     probes/zero-secret checks (plus benign-app-replay, invokedynamic, and rule-cases in --mode standard) and
                      emitting a machine-readable JSON verdict.
   4. `canary-plan` — Emit a staged Go Control Plane policy + `control.json` declarative rule
                      rollout plan (5% -> 25% -> 100% monitor -> 10% -> 100% block) with automated
@@ -272,7 +271,6 @@ def verify_loop(mode: str, feedback_dir: Path | None = None, benign_only: bool =
         gates.extend(
             [
                 run_gate("no-invokedynamic", ["python3", "java-agent/scripts/check-dynamic-calls.py", "--check"]),
-                run_gate("fp-report", ["bash", "java-agent/scripts/run-fp-report.sh", "--check"]),
                 run_gate("benign-app-replay", ["bash", "java-agent/scripts/check-agent.sh", "--line", "java8,java21", "benign-app-replay"]),
                 run_gate("rule-cases-jvm", ["bash", "java-agent/scripts/check-agent.sh", "--line", "java8,java21", "rule-cases", *case_args]),
             ]

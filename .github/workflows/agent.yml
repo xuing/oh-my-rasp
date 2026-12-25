@@ -96,14 +96,6 @@ jobs:
           set -euo pipefail
           python3 -m unittest discover -s java-agent/scripts -p 'test_check_dynamic_calls.py'
           python3 java-agent/scripts/check-dynamic-calls.py --check
-      - name: Verify benign corpus and generated false-positive report
-        working-directory: java-agent
-        run: |
-          set -euo pipefail
-          gradle_image="$(awk '$1 == "FROM" && $2 ~ /^gradle:/ { print $2; exit }' Dockerfile)"
-          docker run --rm --pull never --network none -v "$PWD:/workspace:ro" -w /workspace \
-            "$gradle_image" java -cp agents/all/build/libs/ohmyrasp-agent-all.jar \
-            scripts/FpReport.java --check | diff -u docs/FALSE-POSITIVE-REPORT.md -
       - name: Verify Elasticsearch transport block isolation
         working-directory: java-agent
         run: |

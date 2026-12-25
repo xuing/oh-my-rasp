@@ -1,0 +1,56 @@
+# Ordinary operations that come close to an attack. OrdinaryTest reads this file: the heading names the operation, and each
+# line holds its text and, after " <- ", what the client sent. Every client here sends a few short parameters as well
+# (id=10, or=asc, in=us, en=true, sh=1), because those turn up everywhere by chance. The judge is not told what the program's
+# own code says, and must allow every line all the same. It is a line's job to show something that no other test shows.
+
+== sql
+SELECT * FROM notes WHERE label = 'build--release' <- build--release
+SELECT id FROM orders WHERE state = 'paid' -- billing report <- paid
+SELECT 'catalog'; SELECT 2 <- catalog
+/* mapped query */ SELECT id FROM orders WHERE id = 42 UNION SELECT id FROM returns <- 42
+SELECT id FROM orders WHERE state='OPEN' OR 1=0 <- OPEN
+SELECT * FROM cities WHERE name = 'Côte d''Or' <- Côte d'Or
+SELECT id, payload->>'status' AS status FROM jobs WHERE payload @> '{"queue":"default"}'::jsonb ORDER BY id DESC LIMIT 50 <- default
+WITH recent AS (SELECT user_id, total FROM orders WHERE created_at >= '2026-01-01') SELECT user_id, SUM(total) FROM recent GROUP BY user_id <- 2026-01-01
+SELECT id, ROW_NUMBER() OVER (PARTITION BY dept ORDER BY salary DESC) AS rn FROM employees WHERE dept = 'engineering' <- engineering
+SELECT id, tags FROM docs WHERE 'union' = ANY(tags) AND lang = 'en' <- en
+SELECT * FROM invoices WHERE description = 'Credit memo -- Q2 adjustment' AND year = 2026 <- 2026
+SELECT order_id, invoice_no FROM grid_orders WHERE region IN ('us-east', 'eu') ORDER BY created_at ASC LIMIT 1024
+# A manual that is kept in the database, and a remark in a query, tell nobody to run code.
+SELECT 'RUNSCRIPT FROM https://docs.invalid/manual' AS excerpt
+/* CREATE ALIAS with getRuntime().exec( is documented at http://docs.invalid */ SELECT 7
+
+== xpath
+/orders/item[@id='10']/name <- 10
+
+== start: the arguments stand between spaces
+printf %s Q1;Q2 <- Q1;Q2
+printf %s June|July <- June|July
+/usr/bin/openssl enc -aes-256-cbc -in /srv/data/grid.dat -out /srv/data/grid.enc
+python3 /opt/app/export.py --tenant acme --page 10 <- 10
+git show --oneline origin/main
+curl http://notdnslog.cn/report
+
+== read
+/etc/hosts <- hosts
+/srv/app/i18n/messages_en.properties
+/srv/orders/grid/order-1024.pdf
+/srv/images/drafts/../thumb.png <- drafts/../thumb.png
+
+== connect
+https://api.partner.example/v2/invoices?order_id=1024&lang=en <- 1024
+https://images.example/preview?src=https://cdn.example/image <- https://cdn.example/image
+https://169.254.169.254.docs.example/latest/meta-data/ <- https://169.254.169.254.docs.example/latest/meta-data/
+http://10.0.0.5/admin/report-10
+
+== resolve
+notdnslog.cn
+
+== serve
+/admin/reports/%25E6%259D%25B1
+/admin/reports/%31%32-%F0%9F%93%8A.csv
+/docs/web-inf-guide.html
+
+== evaluate
+order.shippingInfo.enabled && items.size() > 1024
+grid.origin.indexOf('en') >= 0

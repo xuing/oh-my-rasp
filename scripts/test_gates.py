@@ -98,7 +98,7 @@ class GatesTest(unittest.TestCase):
             return [gate.id for gate, _ in gates.select(paths, slow)]
         self.assertEqual(ids(["README.md"]), ["docs"])
         self.assertEqual(ids(["daemon/src/main.rs"]), ["docs", "daemon"])
-        for module in ("agents/java21", "shared"):
+        for module in ("agents/java21", "core", "shared"):
             self.assertEqual(ids([f"java-agent/{module}/src/main/java/X.java"]),
                              ["docs", "agent", "packaged-readers", "agent-tooling"])
         self.assertIn("packaged-readers", ids(["scripts/coverage-dashboard/ArchivedClassifiers.java"]))

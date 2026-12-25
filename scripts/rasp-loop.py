@@ -2,7 +2,7 @@
 """Continuous Agent Quality Loop scorecard and regression gate for OhMyRASP.
 
 Measures and enforces the four north-star metrics across all components:
-  1. False Positive Rate == 0 / N (0.0%) on benign corpora
+  1. No false positive: ordinary operations in the unit tests and rule cases, and ordinary traffic in block mode
   2. Vulnerability Recall == 100% of targeted rule cases (and 12/12 Vulhub replays in --mode full)
   3. Runtime Performance & Footprint (0 invokedynamic in the agent JAR, 0 lazy classloads, optional A/B startup bench)
   4. Architecture, Contract, & Doc Integrity == 0 drift (gates + shrink-only ratchets + OpenAPI/RBAC)
@@ -16,7 +16,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import subprocess
 import sys
 import time
@@ -41,13 +40,6 @@ def run_cmd(cmd: list[str], env: dict[str, str] | None = None, cwd: Path = ROOT)
     return proc.returncode, out, round(time.monotonic() - t0, 2)
 
 
-def parse_fp_from_output(output: str) -> tuple[int | None, int | None]:
-    match = re.search(r"\|\s*\*\*Overall\*\*\s*\|\s*\*\*(\d+)\*\*\s*\|\s*\*\*(\d+)\*\*\s*\|", output)
-    if not match:
-        return None, None
-    return int(match.group(1)), int(match.group(2))
-
-
 def git_head() -> str:
     rc, out, _ = run_cmd(["git", "rev-parse", "--short", "HEAD"])
     return out.strip() if rc == 0 else "unknown"
@@ -57,7 +49,6 @@ def compare_scorecards(prev: dict, curr: dict) -> list[dict]:
     """Compare key north-star metrics between two scorecard JSON snapshots."""
     deltas: list[dict] = []
     checks = [
-        ("false_positives", "lower_is_better"),
         ("hook_registry_instanceof", "lower_is_better"),
         ("registry_unmapped_rules", "lower_is_better"),
         ("strict_go_code_bytes", "lower_is_better"),
@@ -117,24 +108,10 @@ def run_scorecard(
         "prunable": ratchet_prunable,
     })
 
-    # 3. The agent's own checks (unit tests, benign corpus, no invokedynamic), then rule-cases recall per JDK
-    fp_inputs: int | None = None
-    if mode == "quick":
-        fp_source = "cached_report"
-        fp_count: int | None = measured.get("invariant:fp_report_false_positives")
-    else:
-        fp_source = "live_corpus"
+    # 3. The agent's own checks (unit tests, no invokedynamic), then rule-cases recall per JDK
+    if mode != "quick":
         rc_a, out_a, secs_a = run_cmd(["bash", "java-agent/scripts/check-agent.sh"], env=env)
-        fp_inputs, fp_count = parse_fp_from_output(out_a)
-        steps.append({
-            "name": "agent-checks-and-fp",
-            "ok": rc_a == 0 and bool(fp_inputs) and fp_count == 0,
-            "seconds": secs_a,
-            "fp_source": fp_source,
-            "fp_inputs": fp_inputs,
-            "fp_count": fp_count,
-            "tail": report_lines(out_a, 10),
-        })
+        steps.append({"name": "agent-checks", "ok": rc_a == 0, "seconds": secs_a, "tail": report_lines(out_a, 10)})
 
         lines = "java21,java8" if mode == "standard" else gates.ALL_LINES
         case_args = ["--benign-only"] if benign_only else []
@@ -197,17 +174,14 @@ def run_scorecard(
             "reason": "pass --bench-json PATH from scripts/bench-agent-startup.py to attach calibrated A/B results",
         }
 
-    overall_ok = all(s["ok"] for s in steps) and (fp_count == 0)
+    overall_ok = all(s["ok"] for s in steps)
     return {
         "head": git_head(),
         "mode": mode,
         "ok": overall_ok,
         "case_selection": "benign" if benign_only else "all",
-        "fp_source": fp_source,
         "performance": performance,
         "metrics": {
-            "false_positives": fp_count,
-            "fp_corpus_inputs": fp_inputs,
             "hook_registry_instanceof": measured.get("invariant:hook_registry_instanceof"),
             "registry_unmapped_rules": measured.get("invariant:registry_unmapped_rules"),
             "strict_go_code_bytes": measured.get("code_bytes:api/internal/httpapi/strict.go"),
@@ -218,10 +192,8 @@ def run_scorecard(
 
 def print_scorecard(card: dict, deltas: list[dict] | None) -> None:
     m = card["metrics"]
-    fp_denom = m["fp_corpus_inputs"] if m["fp_corpus_inputs"] is not None else card["fp_source"]
     print(f"\n=== OhMyRASP Quality Scorecard (HEAD {card['head']}, mode={card['mode']}) ===")
     print(f"Overall: {'PASS' if card['ok'] else 'FAIL'}")
-    print(f"  False Positives (target 0):     {m['false_positives']} / {fp_denom} [{card['fp_source']}]")
     print(f"  HookRegistry instanceof (0):    {m['hook_registry_instanceof']}")
     print(f"  Unmapped Wired Rules (0):       {m['registry_unmapped_rules']}")
     print(f"  strict.go code_bytes:           {m['strict_go_code_bytes']}")

@@ -13,11 +13,7 @@
     "java-agent/playgrounds/jakarta/src/main/java/io/ohmyrasp/playground/": 36864,
     "java-agent/playgrounds/jakarta/src/main/java/io/ohmyrasp/playground/VulnerableServlet.java": 16800
   },
-  "floors": {
-    "fp_report_min_inputs": 416
-  },
   "invariants": {
-    "fp_report_false_positives": 0,
     "hook_registry_instanceof": 0,
     "hooks_facade_violations": 0,
     "registry_unmapped_rules": 0

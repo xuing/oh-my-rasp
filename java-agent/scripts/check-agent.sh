@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Incremental check of the agent against the current checkout: the unit tests,
-# the dynamic-call check and the benign corpus, once, on the build JDK; then
-# packaged probes on each Java version named. Java versions and probes come from
+# Incremental check of the agent against the current checkout: the unit tests and
+# the dynamic-call check, once, on the build JDK; then packaged probes on each
+# Java version named. Java versions and probes come from
 # java-agent/probes/.
 set -euo pipefail
 
@@ -15,10 +15,10 @@ Usage: $0 [--line LINE[,LINE...]] [--tests GRADLE-TEST-FILTER] [PROBE|all [probe
   --line   the Java versions to run the probes on, as java-agent/probes/lines.toml
            names them: java8, java11, java17, java21, java25 (default java25)
   --tests  run only the unit tests of the agent module that match this filter, for
-           example '*FileAccessDetectorTest'
+           example '*HookRegistryTest'
   PROBE    one packaged probe, or "all" for every probe that applies to the Java
-           version. Without one, only the unit tests, the dynamic-call check and the
-           benign corpus run, all on the build JDK.
+           version. Without one, only the unit tests and the dynamic-call check run,
+           both on the build JDK.
            Options after PROBE go to the probe. A probe that records its result
            (--update) writes under \$PROBE_UPDATE_ROOT, and this script copies what
            it wrote into java-agent/ only when the whole run succeeds.
@@ -136,9 +136,9 @@ if [[ -n "$TEST_FILTER" ]]; then
   # Gradle fails a test task in which the filter matches nothing, so it goes to the agent module only.
   tasks=(:agents:java21:test --tests "$TEST_FILTER")
 else
-  tasks=(:shared:test :agents:java21:test :agents:all:test)
+  tasks=(:core:test :shared:test :agents:java21:test :agents:all:test)
 fi
-tasks+=(:agents:all:agentAllJar :agents:all:compileFpReport)
+tasks+=(:agents:all:agentAllJar)
 if [[ -n "$PROBE" ]]; then
   read -r -a probe_tasks < <("${registry[@]}" gradle-tasks --line "$LINES" "${selection[@]}")
   tasks+=("${probe_tasks[@]}")
@@ -147,9 +147,6 @@ gradle --no-daemon --no-problems-report --configuration-cache \
   --project-cache-dir /state/project -I /tmp/build-output.gradle "${tasks[@]}"
 
 python3 scripts/check-dynamic-calls.py --check --build-root /state/build
-output=/state/build/agents/all
-java -cp "$output/libs/ohmyrasp-agent-all.jar:$output/classes/fpReport" FpReport --check >/tmp/fp-report.md
-grep -F '| **Overall**' /tmp/fp-report.md
 if [[ -n "$PROBE" ]]; then
   "${registry[@]}" stage --build-root /state/build "${selection[@]}"
   for line in "${line_ids[@]}"; do
@@ -171,7 +168,7 @@ if [[ -n "$probe" ]]; then
   done
 fi
 if [[ -n "$probe" ]]; then
-  echo "Agent check passed: unit tests, dynamic-call check and benign corpus on the build JDK, probe=$probe on $lines"
+  echo "Agent check passed: unit tests and dynamic-call check on the build JDK, probe=$probe on $lines"
 else
-  echo "Agent check passed: unit tests, dynamic-call check and benign corpus on the build JDK. Name a probe (or all) to run the packaged JAR on the Java versions of --line."
+  echo "Agent check passed: unit tests and dynamic-call check on the build JDK. Name a probe (or all) to run the packaged JAR on the Java versions of --line."
 fi

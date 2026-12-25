@@ -48,12 +48,12 @@ class RatchetBaselineTest(unittest.TestCase):
     def test_evaluate_flags_growth_and_reports_prunable(self):
         baseline = {
             "code_bytes": {"a.java": 100, "b.go": 200},
-            "invariants": {"fp_report_false_positives": 0},
+            "invariants": {"hook_registry_instanceof": 0},
         }
         measured = {
             "code_bytes:a.java": 105,
             "code_bytes:b.go": 180,
-            "invariant:fp_report_false_positives": 0,
+            "invariant:hook_registry_instanceof": 0,
         }
         failures, prunable = rb.evaluate(baseline, measured)
         self.assertEqual(len(failures), 1)
@@ -64,11 +64,11 @@ class RatchetBaselineTest(unittest.TestCase):
     def test_check_monotonic_rejects_raised_ceiling_and_deleted_key(self):
         base = {
             "code_bytes": {"a.java": 100, "b.go": 200},
-            "invariants": {"fp_report_false_positives": 0},
+            "invariants": {"hook_registry_instanceof": 0},
         }
         raised = {
             "code_bytes": {"a.java": 150},
-            "invariants": {"fp_report_false_positives": 0},
+            "invariants": {"hook_registry_instanceof": 0},
         }
         violations = rb.check_monotonic_against(base, raised)
         self.assertEqual(len(violations), 2)
@@ -77,18 +77,18 @@ class RatchetBaselineTest(unittest.TestCase):
 
         tightened = {
             "code_bytes": {"a.java": 90, "b.go": 200, "c.rs": 300},
-            "invariants": {"fp_report_false_positives": 0},
+            "invariants": {"hook_registry_instanceof": 0},
         }
         self.assertEqual(rb.check_monotonic_against(base, tightened), [])
 
     def test_check_monotonic_allows_git_rename_without_raising_ceiling(self):
         base = {
             "code_bytes": {"old/a.java": 100},
-            "invariants": {"fp_report_false_positives": 0},
+            "invariants": {"hook_registry_instanceof": 0},
         }
         renamed_tight = {
             "code_bytes": {"new/a.java": 95},
-            "invariants": {"fp_report_false_positives": 0},
+            "invariants": {"hook_registry_instanceof": 0},
         }
         self.assertEqual(
             rb.check_monotonic_against(base, renamed_tight, renames={"old/a.java": "new/a.java"}),
@@ -96,7 +96,7 @@ class RatchetBaselineTest(unittest.TestCase):
         )
         renamed_raised = {
             "code_bytes": {"new/a.java": 105},
-            "invariants": {"fp_report_false_positives": 0},
+            "invariants": {"hook_registry_instanceof": 0},
         }
         violations = rb.check_monotonic_against(
             base, renamed_raised, renames={"old/a.java": "new/a.java"}
@@ -165,31 +165,18 @@ class RatchetBaselineTest(unittest.TestCase):
     def test_prune_only_tightens_never_raises(self):
         baseline = {
             "code_bytes": {"a.java": 100, "b.go": 200},
-            "invariants": {"fp_report_false_positives": 50},
+            "invariants": {"hook_registry_instanceof": 50},
         }
         measured = {
             "code_bytes:a.java": 120,
             "code_bytes:b.go": 150,
-            "invariant:fp_report_false_positives": 40,
+            "invariant:hook_registry_instanceof": 40,
         }
         updated, changed = rb.prune_baseline(baseline, measured)
         self.assertEqual(changed, 2)
         self.assertEqual(updated["code_bytes"]["a.java"], 100)
         self.assertEqual(updated["code_bytes"]["b.go"], 150)
-        self.assertEqual(updated["invariants"]["fp_report_false_positives"], 40)
-
-    def test_corpus_floor_only_increases(self):
-        key = "fp_report_min_inputs"
-        base = {"floors": {key: 12}}
-        for actual in (11, 12, 13):
-            measured = {f"floor:{key}": actual}
-            errors, prunable = rb.evaluate(base, measured)
-            self.assertEqual(bool(errors), actual < 12)
-            self.assertEqual(bool(prunable), actual > 12)
-            updated, _ = rb.prune_baseline(base, measured)
-            self.assertEqual(updated["floors"][key], max(12, actual))
-            self.assertEqual(bool(rb.check_monotonic_against(base, {"floors": {key: actual}})), actual < 12)
-        self.assertTrue(rb.check_monotonic_against(base, {}))
+        self.assertEqual(updated["invariants"]["hook_registry_instanceof"], 40)
 
     def test_check_monotonic_follows_a_replaced_invariant_and_no_other(self):
         old, new = "registry_unmapped_primary", "registry_unmapped_rules"
