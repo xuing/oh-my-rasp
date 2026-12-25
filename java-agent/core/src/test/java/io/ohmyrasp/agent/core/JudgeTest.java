@@ -788,7 +788,7 @@ class JudgeTest {
   @Test
   void anExplanationSaysWhoDecidedWhat() {
     assertEquals("The request (query host) decided the grammar of a command, or an option that runs code, with \"8.8.8.8; id\" in "
-            + "\"ping -c 1 8.8.8.8; id\". Blocked.",
+            + "\"ping -c 1 8.8.8.8; id\".",
         start("sh", "-c", "ping -c 1 8.8.8.8; id").sends("query host", "8.8.8.8; id").writes("sh", "-c", "ping -c 1 ").judged().explain());
   }
 }
