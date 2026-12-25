@@ -11,7 +11,8 @@ public final class Login {
   private static final Keeper SPRING_SECURITY = new Keeper("org.springframework.security.core.context.SecurityContextHolder");
   private static final Keeper SHIRO = new Keeper("org.apache.shiro.util.ThreadContext");
   private static final Keeper SURENESS = new Keeper("com.usthe.sureness.util.SurenessContextHolder");
-  private static final List<Keeper> KEEPERS = List.of(SPRING_SECURITY, SHIRO, SURENESS);
+  private static final Keeper KEYCLOAK = new Keeper("org.keycloak.utils.KeycloakSessionUtil");
+  private static final List<Keeper> KEEPERS = List.of(SPRING_SECURITY, SHIRO, SURENESS, KEYCLOAK);
 
   // Products with a login of their own keep whom they let in under a name of their own. One belongs here when the product sets
   // it only after it has checked who the client is, and never for a guest.
@@ -75,6 +76,7 @@ public final class Login {
     if (request != null && Ask.of(request, "getUserPrincipal") != null) return Caller.LET_IN;
     Caller known = springSecurity();
     if (known == Caller.NOT_KNOWN) known = shiro();
+    if (known == Caller.NOT_KNOWN && isInKeycloak()) known = Caller.LET_IN;
     if (known == Caller.NOT_KNOWN && request != null && (isInSureness(request) || isInRequest(request) || isInSession(request))) known = Caller.LET_IN;
     return known;
   }
@@ -99,6 +101,11 @@ public final class Login {
     if (subject == null) return false;
     String page = Ask.text(request, "getContextPath") + '/' + Ask.text(request, "getServletPath") + Ask.text(request, "getPathInfo");
     return (page.replace("//", "/") + "===" + Ask.text(request, "getMethod")).equalsIgnoreCase(Ask.text(subject, "getTargetResource"));
+  }
+
+  /** It names a user only after it has checked his token or his cookie, and forgets him when the request ends. */
+  private static boolean isInKeycloak() {
+    return Ask.of(KEYCLOAK.type(), "getKeycloakSession", "getContext", "getUserSession") != null;
   }
 
   /** Struts takes a name that it does not know for an expression, so we only ask for one that is there. */

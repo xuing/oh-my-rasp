@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.keycloak.utils.KeycloakSessionUtil;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 /** Who the client is, by the program's own login, and where he is. What he may do hangs on both. */
@@ -37,7 +38,7 @@ class CallerTest extends ProgramTest {
 
   @BeforeAll
   static void theProgramLoadedThem() {
-    for (Class<?> login : List.of(SecurityContextHolder.class, ThreadContext.class, SurenessContextHolder.class)) {
+    for (Class<?> login : List.of(SecurityContextHolder.class, ThreadContext.class, SurenessContextHolder.class, KeycloakSessionUtil.class)) {
       Login.defined(login.getClassLoader(), login.getName().replace('.', '/'));
     }
   }
@@ -47,6 +48,7 @@ class CallerTest extends ProgramTest {
     SecurityContextHolder.login = null;
     ThreadContext.subject = null;
     SurenessContextHolder.subject = null;
+    KeycloakSessionUtil.user = null;
   }
 
   private Caller caller(FakeRequest request) {
@@ -114,6 +116,14 @@ class CallerTest extends ProgramTest {
     SurenessContextHolder.subject = new SurenessContextHolder.Subject("/socket===get");
     assertEquals(Caller.NOT_KNOWN, caller(page()));
     SurenessContextHolder.subject = null;
+    assertEquals(Caller.NOT_KNOWN, caller(page()));
+  }
+
+  @Test
+  void keycloakKnowsWhoseTokenItChecked() {
+    KeycloakSessionUtil.user = "alice";
+    assertEquals(Caller.LET_IN, caller(page()));
+    KeycloakSessionUtil.user = null;
     assertEquals(Caller.NOT_KNOWN, caller(page()));
   }
 
