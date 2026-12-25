@@ -4,7 +4,10 @@ import static io.ohmyrasp.agent.core.Seen.evaluate;
 import static io.ohmyrasp.agent.core.Seen.path;
 import static io.ohmyrasp.agent.core.Seen.script;
 import static io.ohmyrasp.agent.core.Seen.template;
+import static io.ohmyrasp.agent.core.Seen.write;
 
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /** What a client may write into an expression, a script or a template of the program. */
@@ -97,5 +100,64 @@ class ExpressionTest {
       template(text).sends("form text", text).isAllowed();
     }
     template("Dear $new customer").sends("form variable", "$new").isAllowed();
+  }
+
+  /** In these languages code may stand in a text. */
+  @Test
+  void aTextOfAScriptMayHoldCode() {
+    for (String[] each : new String[][] {{"print(\"Hello ", "${run(1)}", "\")"}, {"print(\"\"\"Hello ", "${run(1)}", "\"\"\")"}, {"print(`Hello ", "${run(1)}", "`)"}, {"puts \"Hello ", "#{run(1)}", "\""}}) {
+      script(each[0] + each[1] + each[2]).sends("query name", each[1]).writes(each[0], each[2]).isBlocked(Choice.WRITE_CODE);
+    }
+  }
+
+  /** Groovy takes a text in front of another one for the name of what it shall call, so this is evaluate('run(1)'). */
+  @Test
+  void twoTextsSideBySideAreACallInGroovy() {
+    for (String sent : List.of("evaluate''run(1)", "evaluate' 'run(1)")) script("title = '" + sent + "'").sends("form title", sent).writes("title = '").isBlocked(Choice.WRITE_CODE);
+  }
+
+  /** In Groovy, Ruby, gnuplot and a shell a command ends with its line, and a call needs no parentheses. */
+  @Test
+  void aNewLineBeginsANewCommand() {
+    script("title = 'x'\nevaluate 'run(1)'").sends("form title", "x'\nevaluate 'run(1)").writes("title = '").isBlocked(Choice.WRITE_CODE);
+    write("/tmp/chart.gp", "set title \"x\"\nsystem \"id\"\n").sends("form title", "x\"\nsystem \"id").writes("set title \"").isBlocked(Choice.WRITE_CODE);
+    write("/tmp/a.sh", "echo x\nid\n").sends("form title", "x\nid").writes("echo ").isBlocked(Choice.WRITE_CODE);
+  }
+
+  /** The agent hands over Pebble, Jinjava, Handlebars, Beetl, JFinal and Rythm as templates. This is how they mark code. */
+  @Test
+  void everyTemplateHasItsOwnSigns() {
+    Map<Language, List<String>> signs = Map.of(
+        Language.TEMPLATE, List.of("<% x.run(); %>", "#(x.run())"), Language.TEMPLATE_BRACES, List.of("{{x.run()}}", "{%set x=run(1)%}"),
+        Language.TEMPLATE_AT, List.of("@(x.run())", "@x.run()", "@{x.run()}"));
+    signs.forEach((language, codes) -> {
+      for (String code : codes) {
+        evaluate(language, code).sends("form text", code).isBlocked(Choice.WRITE_CODE);
+        evaluate(language, "Hello " + code + "!").sends("form text", code).writes("Hello ", "!").isBlocked(Choice.WRITE_CODE);
+      }
+    });
+  }
+
+  @Test
+  void aSettingOfAScriptMayBeNamedLikeOneOfThePage() {
+    for (String line : List.of("@size=20", "int[]size=20")) script(line + "\nshow(size)").sends("path", "/list?size=20").sends("query", "size=20").isAllowed();
+  }
+
+  @Test
+  void aNameInATemplateMayBeAnyWord() {
+    template("$new and old").sends("form text", "$new and old").isAllowed();
+  }
+
+  /** FreeMarker needs parentheses around a name of which any part may be missing. */
+  @Test
+  void twoExpressionsSideBySideAreNoCall() {
+    template("${first} ${(user.last)!}").sends("form text", "${first} ${(user.last)!}").isAllowed();
+    template("${first}${(user.last)!}").sends("form text", "${first}${(user.last)!}").isAllowed();
+  }
+
+  /** JEXL compares the beginning and the end of a text like that. */
+  @Test
+  void aComparisonIsNoAssignment() {
+    for (String text : List.of("name =^ 'kim'", "name =$ 'kim'")) evaluate(text).sends("query filter", text).isAllowed();
   }
 }

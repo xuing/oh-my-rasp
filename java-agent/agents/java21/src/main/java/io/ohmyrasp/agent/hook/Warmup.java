@@ -212,11 +212,15 @@ public final class Warmup {
         "H4sIAAAAAAACA8tMUbBWyCkGAPRlE4YGAAAA"));
     var request = new io.ohmyrasp.agent.core.Request.Known(written.all(), Caller.STRANGER, From.FAR, false, false, 80);
     List<Operation> operations = List.of(
-        new Start(List.of("sh", "-c", "id; ls"), List.of("PATH=/bin"), null),
+        new Start(List.of("sh", "-c", "id; ls"), List.of("PATH=/bin", "PAGER=id; ls"), null),
+        new Start(List.of("bash", "/srv/a.sh"), List.of(), "\\id \"$(ls)\"; ls\n"),
         new Query("SELECT a FROM b WHERE c = '' or '1'='1'", Language.SQL),
         new Evaluate("${1 + 1}", Language.EXPRESSION),
+        new Evaluate("a ${1 + 1} $b.c('d')", Language.TEMPLATE),
+        new Evaluate("a = \"b ${1 + 1}\"; c()", Language.SCRIPT),
         new UseFile("/srv/../etc/passwd", UseFile.Use.READ, UseFile.Kept.NOT_KNOWN, null),
         new UseFile("/srv/a.jsp", UseFile.Use.WRITE, UseFile.Kept.TO_RUN, "<% id %>"),
+        new UseFile("/srv/a.sh", UseFile.Use.WRITE, UseFile.Kept.NOT_KNOWN, "ls\nid; ls"),
         new Connect("http://\uff11\uff12\uff17.0.0.1:80/", "127.0.0.1", false),
         new Load("http://127.0.0.1/a.jar", false),
         new Include("file:///etc/passwd", null, false),

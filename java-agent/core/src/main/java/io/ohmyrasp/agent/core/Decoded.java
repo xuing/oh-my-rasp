@@ -101,9 +101,9 @@ final class Decoded {
     int from = 0;
     for (int at = text.indexOf('&'); at >= 0; at = text.indexOf('&', at + 1)) {
       int end = at + 1;
-      while (end < text.length() && end < at + 11 && text.charAt(end) != ';') end++;
+      while (end < text.length() && (text.charAt(end) == '#' || Part.isWordCharacter(text.charAt(end)))) end++;
       int point = end < text.length() && text.charAt(end) == ';' ? entity(text.substring(at + 1, end).toLowerCase(Locale.ROOT)) : -1;
-      if (point <= 0) continue;
+      if (point < 0) continue;
       decoded.append(text, from, at).appendCodePoint(point);
       from = end + 1;
       at = end;
@@ -186,7 +186,8 @@ final class Decoded {
     return decoded.length() < 2 || 8 * strange > decoded.length() ? null : decoded;
   }
 
+  /** Whether no text has the character. Those from the tabulator to the return are blanks. */
   private static boolean isControl(char c) {
-    return c < ' ' && c != '\t' && c != '\r' && c != '\n';
+    return c < ' ' && (c < '\t' || c > '\r');
   }
 }

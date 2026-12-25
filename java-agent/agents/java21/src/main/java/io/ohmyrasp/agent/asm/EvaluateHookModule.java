@@ -42,9 +42,9 @@ final class EvaluateHookModule extends HookTable {
         el         */ExpressionFactoryImpl                                      FIRST            createValueExpression createMethodExpression
         el         */lang/ExpressionBuilder                                     FIRST            createNode <init>
         freemarker freemarker/core/Environment                                  THIS             process
-        template   org/apache/velocity/app/VelocityEngine                       LAST             evaluate
-        template   org/apache/velocity/app/Velocity                             LAST             evaluate
-        template   org/apache/velocity/runtime/RuntimeInstance                  LAST             evaluate
+        velocity   org/apache/velocity/app/VelocityEngine                       LAST             evaluate
+        velocity   org/apache/velocity/app/Velocity                             LAST             evaluate
+        velocity   org/apache/velocity/runtime/RuntimeInstance                  LAST             evaluate
         jxpath     org/apache/commons/jxpath/JXPathContext                      FIRST            compile selectNodes selectSingleNode
         jxpath     org/apache/commons/jxpath/ri/JXPath*                         FIRST            getValue setValue iterate removePath createPath createPathAndSetValue <init>
         expression com/googlecode/aviator/AviatorEvaluator*                     LAST             execute
@@ -65,12 +65,12 @@ final class EvaluateHookModule extends HookTable {
         jshell     jdk/jshell/JShell                                            FIRST            eval
         script     org/graalvm/polyglot/Context                                 Source           eval parse
         template   com/jfinal/template/Engine                                   LAST             getTemplateByString
-        template   */pebble/loader/StringLoader                                 FIRST            getReader
-        template   com/hubspot/jinjava/interpret/JinjavaInterpreter             FIRST            render renderFlat
+        pebble     */pebble/loader/StringLoader                                 FIRST            getReader
+        jinjava    com/hubspot/jinjava/interpret/JinjavaInterpreter             FIRST            render renderFlat
         template   org/beetl/core/resource/StringTemplateResource               FIRST            <init>
-        template   org/rythmengine/RythmEngine                                  LAST             renderStr renderString substitute
-        template   org/rythmengine/resource/StringTemplateResource              FIRST            <init>
-        template   com/github/jknack/handlebars/Handlebars                      FIRST            compileInline
+        rythm      org/rythmengine/RythmEngine                                  LAST             renderStr renderString substitute
+        rythm      org/rythmengine/resource/StringTemplateResource              FIRST            <init>
+        handlebars com/github/jknack/handlebars/Handlebars                      FIRST            compileInline
         template   org/stringtemplate/v4/ST                                     LAST             <init>
         template   org/apache/camel/language/simple/SimpleLanguage              FIRST            createExpression createPredicate
         expression com/mongodb/client/model/Filters                             FIRST            where
@@ -81,9 +81,9 @@ final class EvaluateHookModule extends HookTable {
 
     // The same when the text comes from a reader. Groovy makes a GroovyCodeSource of one, and MVEL an array of a file.
     given("beforeEvaluate(Ljava/lang/String;Ljava/lang/Object;)V", """
-        template   org/apache/velocity/app/VelocityEngine                       Reader           evaluate
-        template   org/apache/velocity/app/Velocity                             Reader           evaluate
-        template   org/apache/velocity/runtime/RuntimeInstance                  Reader           evaluate
+        velocity   org/apache/velocity/app/VelocityEngine                       Reader           evaluate
+        velocity   org/apache/velocity/app/Velocity                             Reader           evaluate
+        velocity   org/apache/velocity/runtime/RuntimeInstance                  Reader           evaluate
         mvel       org/mvel2/MVEL                                               char[]           eval* compile*
         jexl       org/apache/commons/jexl2/UnifiedJEXL                         Reader           createTemplate
         jexl       org/apache/commons/jexl3/internal/TemplateEngine             Reader           createTemplate

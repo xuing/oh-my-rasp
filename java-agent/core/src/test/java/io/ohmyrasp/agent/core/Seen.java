@@ -81,7 +81,11 @@ final class Seen {
   }
 
   static Seen template(String text) {
-    return new Seen(new Evaluate(text, Language.TEMPLATE));
+    return evaluate(Language.TEMPLATE, text);
+  }
+
+  static Seen evaluate(Language language, String text) {
+    return new Seen(new Evaluate(text, language));
   }
 
   static Seen evaluate(String text) {

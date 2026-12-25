@@ -167,6 +167,11 @@ reason = "The block is right. WMSServiceExceptionTest lets a stranger name a fil
 
 [[miss]]
 file = "ordinary/geoserver"
+kind = "Connect file for NOT_KNOWN SEEMS_HERE | BLOCK READ_ELSEWHERE OUTSIDE | org.geotools.xsd.Parser"
+reason = "The block is right. ExternalEntitiesTest sends a document that names a schema by the address of a file on the disk of the server, to see that it is not read."
+
+[[miss]]
+file = "ordinary/geoserver"
 kind = "Connect file for NOT_KNOWN SEEMS_HERE | BLOCK READ_ELSEWHERE OUTSIDE | org.vfny.geoserver.util.Requests"
 reason = "The block is right. GetMapIntegrationTest lets a stranger name a style by the address of a file on the disk of the server, externalEntities.sld."
 
@@ -189,6 +194,16 @@ reason = "It is recorded and not blocked. The client and the server that its sty
 file = "ordinary/geoserver"
 kind = "Include  for NOT_KNOWN SEEMS_HERE in DOCUMENT | BLOCK READ_ELSEWHERE OUTSIDE | org.geotools.xsd.Parser"
 reason = "The block is right. ExternalEntitiesTest sends a document that includes a file from the disk of the server, to see that it is not read."
+
+[[miss]]
+file = "ordinary/geoserver"
+kind = "UseFile READ NOT_KNOWN for NOT_KNOWN SEEMS_HERE | RECORD READ_ELSEWHERE OUTSIDE | org.geoserver.wms.legendgraphic.GetLegendGraphicKvpReader"
+reason = "It is recorded and not blocked. WMSServiceExceptionTest lets a stranger name a file as the style of a legend, with a script in its name, to see how the error page shows it."
+
+[[miss]]
+file = "ordinary/geoserver"
+kind = "UseFile READ NOT_KNOWN for NOT_KNOWN SEEMS_HERE | RECORD READ_ELSEWHERE OUTSIDE | org.vfny.geoserver.util.Requests"
+reason = "It is recorded and not blocked. GetMapIntegrationTest lets a stranger name a style by the path of a file on the disk of the server, externalEntities.sld."
 
 [[miss]]
 file = "ordinary/geoserver"

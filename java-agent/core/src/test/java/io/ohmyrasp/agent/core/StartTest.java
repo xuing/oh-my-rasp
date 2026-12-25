@@ -92,6 +92,15 @@ class StartTest {
     start("bash", "-c", "-e", "ping 8.8.8.8; id").sends("query host", "8.8.8.8; id").writes("bash", "-c", "-e", "ping ").isBlocked(Choice.COMMAND_GRAMMAR);
   }
 
+  /** Two commands begin alike when they come from the same place, and each names a file of its own. */
+  @Test
+  void whoeverNamesAnotherFileDidNotWriteTheOption() {
+    String agent = "-javaagent:/srv/a.jar";
+    start("java", agent).sends("query options", agent).writes("java").isBlocked(Choice.COMMAND_GRAMMAR);
+    start("java", agent).sends("message", "-javaagent:/srv/b.jar").writes("java").holds("/srv/a.jar").isAllowed();
+    start("sh", "-c", "java " + agent).sends("message", "-javaagent:/srv/b.jar").writes("sh", "-c", "java ", "/srv/a.jar").isAllowed();
+  }
+
   /** It prints something or waits for more. */
   @Test
   void aCommandMayEndWithAnOption() {
@@ -108,7 +117,7 @@ class StartTest {
 
   @Test
   void aValueInAProgramOfAnInterpreterStaysAValue() {
-    start("python3", "-c", "show('kim'); run('id')").sends("query name", "kim'); run('id").writes("python3", "-c", "show('", "')").isBlocked(Choice.START_PROGRAM);
+    start("python3", "-c", "show('kim'); run('id')").sends("query name", "kim'); run('id").writes("python3", "-c", "show('", "')").isBlocked(Choice.COMMAND_GRAMMAR);
     // Where Java does not start the program itself, an argument ends at a zero.
     start("git", "archive", "--prefix=x\0--exec=id").sends("query prefix", "\0--exec=id").writes("git", "archive", "--prefix=x").isBlocked(Choice.COMMAND_GRAMMAR);
   }
@@ -120,6 +129,33 @@ class StartTest {
     startScript("cd /srv\ndate\nexit 0", "bash", "/tmp/run").sends("query script", "date").isBlocked(Choice.RUN_SCRIPT);
     // So much was sent that not all of it was kept. The program shares a word with this script, and that explains nothing.
     startScript("echo one", "bash", "/tmp/run").sends("query id", "7").isCut().writes("bash", "/tmp/run", "echo").isBlocked(Choice.RUN_SCRIPT);
+  }
+
+  /** The program writes its script to a file first. */
+  @Test
+  void aScriptInAFileIsReadLikeAnyOther() {
+    for (String sent : List.of("data; id", "data\nid")) {
+      startScript("cd /tmp\ntar czf backup.tgz " + sent, "bash", "/tmp/run7").sends("query name", sent).writes("bash", "cd /tmp\ntar czf backup.tgz ").isBlocked(Choice.COMMAND_GRAMMAR);
+    }
+    startScript("cd /tmp\ntar czf backup.tgz data", "bash", "/tmp/run7").sends("query name", "data").writes("bash", "cd /tmp\ntar czf backup.tgz ").isAllowed();
+    // The name of the file says what it is written in when it runs by itself.
+    startScript("print('kim'); run('id')", "/srv/jobs/a.py").sends("query name", "kim'); run('id").writes("print('", "')").isBlocked(Choice.COMMAND_GRAMMAR);
+    startScript("print('kim; id')", "/srv/jobs/a.py").sends("query name", "kim; id").writes("/srv/jobs/a.py", "print('", "')").isAllowed();
+  }
+
+  /** Many programs have a name of one letter. The program's own code names it, or the client does. */
+  @Test
+  void aProgramMayHaveANameOfOneLetter() {
+    start("w").serving().writes("w").isAllowed();
+    start("w").sends("query name", "w").isBlocked(Choice.START_PROGRAM);
+  }
+
+  /** In these variables a blank separates one option or library from the next. */
+  @Test
+  void theClientMayNotAddToAVariableThatRunsCode() {
+    for (String[] each : new String[][] {{"JAVA_TOOL_OPTIONS=-Xmx1g ", "-javaagent:/tmp/a.jar"}, {"NODE_OPTIONS=--max-old-space-size=100 ", "--require /tmp/a.js"}, {"LD_PRELOAD=a.so ", "/tmp/a.so"}, {"GIT_SSH_COMMAND=ssh ", "; id"}}) {
+      startWith(each[0] + each[1], "java").sends("query name", each[1]).writes("java", each[0], each[0].substring(each[0].indexOf('=') + 1)).isBlocked(Choice.COMMAND_GRAMMAR);
+    }
   }
 
   /** A program looks for others in the places that this names, one after another. */

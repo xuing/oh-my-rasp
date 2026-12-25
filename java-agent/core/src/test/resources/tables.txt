@@ -12,6 +12,24 @@ nice -n v sh -c
 ionice -c v -n v sh -c
 stdbuf -i v -o v -e v sh -c
 time -f v -o v sh -c
+timeout -s v -k v 10 sh -c
+flock -w v -E v /tmp/lock sh -c
+doas -u v -C v sh -c
+chroot /srv sh -c
+xargs -n v -I v -L v -P v -s v -d v -a v sh -c
+busybox sh -c
+exec -a v sh -c
+command sh -c
+builtin eval
+if eval
+then eval
+elif eval
+else eval
+while eval
+until eval
+do eval
+! eval
+{ eval
 
 == shell: the request sent its script
 sh
@@ -19,32 +37,96 @@ bash
 dash
 ash
 ksh
+mksh
 zsh
+rbash
+fish
+csh
+tcsh
+sh -o v
+sh +o v
+sh -O v
+sh +O v
+sh --rcfile v
+sh --init-file v
 
 == interpreter: the request sent the code after the option
+eval
+watch
+watch -n v
+ssh -b v -c v -D v -E v -e v -F v -I v -i v -J v -L v -l v -m v -O v -o v -p v -Q v -R v -S v -W v -w v host
+su -c
+su app -c
+su app --command
+runuser app -c
+runuser app --command
+script -c
+script /tmp/log --command
+rsync a b:c -e
+rsync a b:c --rsh
+zip a.zip a -TT
+zip a.zip a --unzip-command
+tar cf a.tar a -I
+tar cf a.tar a --use-compress-program
+tar xf a.tar --to-command
+split a --filter
+awk
+awk -F v -v v
+gawk
+mawk
+nawk
 python -c
+python -W v -X v -c
 perl -e
 perl -E
+perl -I v -M v -e
 ruby -e
+ruby -I v -r v -C v -e
+gnuplot -e
+rscript -e
+r -e
 node -e
 node --eval
 node -p
 node --print
+node -r v --require v --import v -e
 php -r
+php -d v -c v -r
 lua -e
+lua -l v -e
 groovy -e
+groovy -cp v -classpath v -e
 osascript -e
+osascript -l v -e
+powershell
+powershell -ex v -ep v -executionpolicy v -w v -windowstyle v -v v -version v -inputformat v -outputformat v
 powershell -c
 powershell -command
+powershell -e
 powershell -ec
 powershell -encodedcommand
+pwsh -ex v -ep v -executionpolicy v -w v -windowstyle v -v v -version v -inputformat v -outputformat v -c
 pwsh -c
 pwsh -command
+pwsh -e
 pwsh -ec
 pwsh -encodedcommand
 cmd /c
 cmd /k
 cmd /r
+
+== file of a script: the program runs the file that the last word names
+sh a.sh
+sh -o v a.sh
+python -W v a.py
+awk -f a.awk
+gawk -F v -f a.awk
+powershell -f a.ps1
+powershell -file a.ps1
+pwsh -f a.ps1
+pwsh -file a.ps1
+pwsh a.ps1
+/srv/a.sh
 
 == option: the request sent an argument that the program takes for this option, which runs code or writes a file
 git --upload-pack
@@ -110,7 +192,6 @@ wget -i
 wget --input-file
 wget -e
 wget --execute
-perl -E
 java -javaagent
 java -agentpath
 java -agentlib
@@ -167,7 +248,6 @@ LD_AUDIT
 DYLD_INSERT_LIBRARIES
 BASH_ENV
 ENV
-PROMPT_COMMAND
 JAVA_TOOL_OPTIONS
 _JAVA_OPTIONS
 JDK_JAVA_OPTIONS
@@ -177,13 +257,16 @@ PERL5OPT
 PERL5LIB
 RUBYOPT
 NODE_OPTIONS
+PATH
+
+== command variable: a program that is started with it hands the value to a shell
+PROMPT_COMMAND
 GIT_SSH
 GIT_SSH_COMMAND
 GIT_ASKPASS
 GIT_EXTERNAL_DIFF
 PAGER
 EDITOR
-PATH
 
 == server script: a file of this kind is run when a client asks for it
 .jsp
@@ -220,6 +303,25 @@ PATH
 .gp
 .plt
 .plot
+
+== language: what a file of this kind is written in
+.sh SHELL
+.bash SHELL
+.ksh SHELL
+.bat WINDOWS_SHELL
+.cmd WINDOWS_SHELL
+.ps1 POWERSHELL
+.py SCRIPT_HASH
+.pl SCRIPT_HASH
+.rb SCRIPT_HASH
+.r SCRIPT_HASH
+.gnuplot SCRIPT_HASH
+.gp SCRIPT_HASH
+.plt SCRIPT_HASH
+.plot SCRIPT_HASH
+.php SCRIPT
+.js SCRIPT
+.lua SCRIPT
 
 == code: a file of this kind is code
 .jar

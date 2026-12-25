@@ -1,53 +1,71 @@
 package io.ohmyrasp.agent.core;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 /**
- * What the arguments of a command mean: which one names the program, and which ones are themselves code.
+ * What the words of a command mean: which one names the program, and which ones are themselves code.
  *
- * @param program the index of the argument that names the program
- * @param script the index of the first argument that holds code, or -1
- * @param lastScript the index of the last one; the Windows command interpreter joins all that follow
+ * @param program the number of the word that names the program
+ * @param option the number of the word that says that code follows, or -1 when there is none or nobody has to say so
+ * @param script the number of the first word that holds code, or -1
+ * @param from where the code begins in that word, which is behind an option in {@code --command=id}
+ * @param lastScript the number of the last one; some programs join all that follow
  * @param language what the code is written in, or null
  */
-record CommandLine(List<String> argv, int program, int script, int lastScript, Language language) {
+record CommandLine(List<String> words, int program, int option, int script, int from, int lastScript, Language language) {
+  /** Nobody has more words than this in front of the shell that he starts. */
+  private static final int SEARCHED = 32;
 
   /**
-   * Programs that only start another one, named by the first argument that is neither an option nor an assignment. Each with
-   * its options that take a value.
+   * Programs that run what stands behind them, which is another program or code in one of our languages, and how to find it.
+   * An option that takes a value stands here as it is. Behind an equals sign is one that says that the code follows, and
+   * behind a less-than sign one that says that the name of a file follows. A star stands for another word that comes first. A
+   * plus sign says that the code needs no option, two dots that it goes on to the end, a tilde that the options may stand
+   * anywhere, and an ampersand that each letter of one is an option. The words of a shell start a program too.
    */
-  private static final Map<String, List<String>> LAUNCHERS = table("""
-      env -u -C
-      nohup
-      setsid
-      sudo -u -g -h -p -C -r -t
-      nice -n
-      ionice -c -n
-      stdbuf -i -o -e
-      time -f -o
-      """);
-
-  private static final List<String> POSIX_SHELLS = List.of("sh", "bash", "dash", "ash", "ksh", "zsh");
-
-  /** Interpreters, each with the options whose value is a program text. */
-  private static final Map<String, List<String>> INTERPRETERS = table("""
-      python -c
-      perl -e -E
-      ruby -e
-      node -e --eval -p --print
-      php -r
-      lua -e
-      groovy -e
-      osascript -e
-      powershell -c -command -ec -encodedcommand
-      pwsh -c -command -ec -encodedcommand
+  private static final Map<String, Runner> RUNNERS = read("""
+      PROGRAM nohup,setsid,busybox,command,builtin,if,then,elif,else,while,until,do,!,{
+      PROGRAM env -u -C
+      PROGRAM sudo -u -g -h -p -C -r -t
+      PROGRAM doas -u -C
+      PROGRAM nice -n
+      PROGRAM ionice -c -n
+      PROGRAM stdbuf -i -o -e
+      PROGRAM time -f -o
+      PROGRAM timeout * -s -k
+      PROGRAM flock * -w -E
+      PROGRAM chroot *
+      PROGRAM xargs -n -I -L -P -s -d -a
+      PROGRAM exec -a
+      SHELL sh,bash,dash,ash,ksh,mksh,zsh,rbash,fish,csh,tcsh & =-c -o +o -O +O --rcfile --init-file
+      SHELL eval + ..
+      SHELL watch + .. -n
+      SHELL ssh + .. * -b -c -D -E -e -F -I -i -J -L -l -m -O -o -p -Q -R -S -W -w
+      SHELL su,runuser,script ~ =-c =--command
+      SHELL rsync ~ =-e =--rsh
+      SHELL zip ~ =-TT =--unzip-command
+      SHELL tar ~ =-I =--use-compress-program =--to-command
+      SHELL split ~ =--filter
+      WINDOWS_SHELL cmd .. =/c =/k =/r
+      POWERSHELL powershell + .. =-c =-command =-e =-ec =-encodedcommand <-f <-file -ex -ep -executionpolicy -w -windowstyle -v -version -inputformat -outputformat
+      POWERSHELL pwsh .. =-c =-command =-e =-ec =-encodedcommand <-f <-file -ex -ep -executionpolicy -w -windowstyle -v -version -inputformat -outputformat
+      SCRIPT_HASH awk,gawk,mawk,nawk + <-f -F -v
+      SCRIPT_HASH python =-c -W -X
+      SCRIPT_HASH perl =-e =-E -I -M
+      SCRIPT_HASH ruby =-e -I -r -C
+      SCRIPT_HASH gnuplot,rscript,r =-e
+      SCRIPT node =-e =--eval =-p =--print -r --require --import
+      SCRIPT php =-r -d -c
+      SCRIPT lua,osascript =-e -l
+      SCRIPT groovy =-e -cp -classpath
       """);
 
   /** Options of common programs that start another program, or write a file the caller names. */
-  private static final Map<String, List<String>> OPTIONS = table("""
+  private static final Map<String, List<String>> OPTIONS = Map.copyOf(table("""
       git --upload-pack --receive-pack --exec -c --config --config-env --ext-diff --output --open-files-in-pager -O
       hg --config --debugger
       svn --config-option --diff-cmd --diff3-cmd --editor-cmd
@@ -56,7 +74,7 @@ record CommandLine(List<String> argv, int program, int script, int lastScript, L
       sftp -o -F -S
       rsync -e --rsh --rsync-path
       tar --checkpoint-action --to-command -I --use-compress-program --rsh-command -F --info-script --new-volume-script
-      zip -T -TT --unzip-command
+      zip -T --unzip-command
       find -exec -execdir -ok -okdir -delete -fprint -fprintf -fls
       curl -o -O --output --remote-name -K --config -T --upload-file
       wget -O --output-document --use-askpass --post-file -i --input-file -e --execute
@@ -74,88 +92,198 @@ record CommandLine(List<String> argv, int program, int script, int lastScript, L
       sendmail -C -X -O
       chrome --gpu-launcher --renderer-cmd-prefix --utility-cmd-prefix --browser-subprocess-path
       chromium --gpu-launcher --renderer-cmd-prefix --utility-cmd-prefix --browser-subprocess-path
-      """);
+      """));
 
-  static CommandLine of(List<String> argv) {
+  static CommandLine of(List<String> words) {
     int program = 0;
-    while (program + 1 < argv.size() && LAUNCHERS.get(name(argv.get(program))) instanceof List<String> valued) {
-      program++;
-      while (program + 1 < argv.size() && (argv.get(program).startsWith("-") || argv.get(program).indexOf('=') > 0)) {
-        program = Math.min(argv.size() - 1, program + (valued.contains(argv.get(program)) ? 2 : 1));
-      }
+    for (int next = 0; next < words.size(); ) {
+      program = next;
+      // The variables that are set for a program stand in front of it.
+      while (program + 1 < words.size() && isAssignment(words.get(program))) program++;
+      Runner known = runner(words.get(program));
+      next = known != null && known.language == null ? known.behind(words, program).word : words.size();
     }
-    String name = argv.isEmpty() ? "" : name(argv.get(program));
-    int last = argv.size() - 1;
-    if (POSIX_SHELLS.contains(name)) {
-      for (int i = program + 1; i < last && argv.get(i).startsWith("-"); i++) {
-        // -c may be one letter of a group, as in -lc. What follows the options is the script.
-        if (argv.get(i).startsWith("--") || argv.get(i).indexOf('c') < 0) continue;
-        int script = i + 1;
-        while (script < last && argv.get(script).startsWith("-")) script++;
-        return new CommandLine(argv, program, script, script, Language.SHELL);
-      }
-    } else if (name.equals("cmd")) {
-      for (int i = program + 1; i < last; i++) {
-        String option = argv.get(i).toLowerCase(Locale.ROOT);
-        if (option.equals("/c") || option.equals("/k") || option.equals("/r")) {
-          return new CommandLine(argv, program, i + 1, last, Language.WINDOWS_SHELL);
-        }
-      }
-    } else if (interpreter(name) instanceof List<String> options) {
-      for (int i = program + 1; i < last; i++) {
-        if (options.contains(argv.get(i).toLowerCase(Locale.ROOT))) {
-          return new CommandLine(argv, program, i + 1, i + 1, name.startsWith("p") && name.contains("sh") ? Language.SHELL : Language.EXPRESSION);
-        }
-      }
+    int last = words.size() - 1;
+    for (int at = program; at < Math.min(last, program + SEARCHED); at++) {
+      Runner known = runner(words.get(at));
+      if (known == null || known.language == null) continue;
+      Behind behind = known.behind(words, at);
+      // A word such as script may also be what another program looks for.
+      boolean isRun = at == program || !known.has("~");
+      boolean isCode = (behind.says == Runner.CODE || behind.says > 0) && isRun || at == program && known.has("+") && behind.says == Runner.NOTHING;
+      if (isCode && behind.word <= last) return new CommandLine(words, program, behind.option, behind.word, Math.max(0, behind.says), known.has("..") ? last : behind.word, known.language);
     }
-    return new CommandLine(argv, program, -1, -1, null);
+    return new CommandLine(words, program, -1, -1, 0, -1, null);
+  }
+
+  /** The words of the script in front of word number {@code to}, without the option that may stand in the first one. */
+  List<String> scriptBefore(int to) {
+    var before = new ArrayList<>(words.subList(script, to));
+    if (from > 0 && to > script) before.set(0, before.get(0).substring(from));
+    return before;
   }
 
   /** The file that holds the code, or null when the command holds it, or none is known. */
   String file() {
-    if (script >= 0 || argv.isEmpty()) return null;
-    String path = argv.get(program);
-    String name = name(path);
-    if (!POSIX_SHELLS.contains(name) && interpreter(name) == null) return path.indexOf('/') < 0 && path.indexOf('\\') < 0 ? null : path;
-    for (int i = program + 1; i < argv.size(); i++) if (!argv.get(i).startsWith("-")) return argv.get(i);
-    return null;
+    if (script >= 0 || words.isEmpty()) return null;
+    String path = words.get(program);
+    Runner known = runner(path);
+    if (known == null) return path.indexOf('/') < 0 && path.indexOf('\\') < 0 ? null : path;
+    int file = known.behind(words, program).word;
+    return file < words.size() ? words.get(file) : null;
+  }
+
+  /** What the file is written in that holds the code. */
+  Language fileLanguage() {
+    Runner known = runner(words.get(program));
+    Language language = known != null ? known.language : Places.scriptLanguage(words.get(program));
+    return language != null ? language : Language.SHELL;
   }
 
   boolean isScript(int index) {
     return script >= 0 && script <= index && index <= lastScript;
   }
 
-  boolean runsCode(String option) {
-    return runsCode(name(argv.get(program)), option);
+  /**
+   * Whether the part of {@code word}, which is number {@code index}, has a program run code or write a file that the caller
+   * names. It is an option then, or sets a variable in front of the program. Two commands may begin alike and name different files.
+   */
+  boolean runsCode(int index, String word, Part part) {
+    if (index < program) return Start.runsCode(word, part);
+    return part.from() == 0 && isOption(index) && !part.isOfAnotherPath(word);
   }
 
-  /** Whether {@code option} makes {@code program} start another program or write a file that the caller names. */
-  static boolean runsCode(String program, String option) {
-    List<String> options = OPTIONS.get(name(program));
-    if (options == null) options = interpreter(name(program));
-    if (options == null || !option.startsWith("-")) return false;
-    int equals = option.indexOf('=');
-    String word = equals < 0 ? option : option.substring(0, equals);
-    for (String dangerous : options) {
-      // The value of a one-letter option may follow it directly.
-      if (word.equals(dangerous) || dangerous.length() == 2 && option.startsWith(dangerous)) return true;
+  private boolean isOption(int index) {
+    String option = words.get(index);
+    for (int at = program; at < index; at++) {
+      Runner known = runner(words.get(at));
+      // The last one counts that says what to run.
+      if (known != null && known.has("~") && known.isOption(option) && known.meaning(option) > 0) return true;
+      for (String dangerous : OPTIONS.getOrDefault(name(words.get(at)), List.of())) if (isOption(option, dangerous)) return true;
     }
     return false;
   }
 
-  private static List<String> interpreter(String name) {
-    List<String> options = INTERPRETERS.get(name);
-    if (options != null) return options;
-    // A version may follow the name, as in python3.12.
+  private static boolean isOption(String word, String option) {
+    if (word.length() < 2 || word.charAt(0) != '-') return false;
+    int end = option.length();
+    if (word.startsWith(option) && (word.length() == end || "=:".indexOf(word.charAt(end)) >= 0)) return true;
+    // A long option may be cut short.
+    int equals = word.indexOf('=') < 0 ? word.length() : word.indexOf('=');
+    if (equals > 3 && option.startsWith("--") && option.startsWith(word.substring(0, equals))) return true;
+    // One of a single letter may stand behind others, and its value follows it directly.
+    for (int i = 1; end == 2 && i < word.length() && Character.isLetter(word.charAt(i)); i++) if (word.charAt(i) == option.charAt(1)) return true;
+    return false;
+  }
+
+  /**
+   * @param says what the options announce that stand in front of word number {@code word}, or where the code begins in it
+   * @param option the number of the one that does, or -1
+   */
+  private record Behind(int word, int says, int option) {}
+
+  /** @param options what each option announces, and the signs that say something about the program */
+  private record Runner(Language language, Map<String, Integer> options) {
+    static final int NOTHING = 0;
+    static final int VALUE = -1;
+    static final int CODE = -2;
+    static final int FILE = -3;
+
+    boolean has(String sign) {
+      return options.containsKey(sign);
+    }
+
+    boolean isOption(String word) {
+      return word.length() > 1 && ("-+".indexOf(word.charAt(0)) >= 0 || word.charAt(0) == '/' && language == Language.WINDOWS_SHELL);
+    }
+
+    /** The first word behind number {@code at} that belongs to no option, or that holds code. */
+    Behind behind(List<String> words, int at) {
+      int others = has("*") ? 1 : 0;
+      int says = NOTHING;
+      int option = -1;
+      for (at++; at < words.size(); at++) {
+        String word = words.get(at);
+        if (!isOption(word)) {
+          if (says != NOTHING || !has("~") && others-- == 0) break;
+          continue;
+        }
+        int here = at;
+        for (String each : has("&") && !word.startsWith("--") ? letters(word) : List.of(word)) {
+          int meaning = meaning(each);
+          if (meaning > 0) return new Behind(at, meaning, at);
+          if (meaning == VALUE) {
+            at++;
+          } else if (meaning != NOTHING) {
+            says = meaning;
+            option = here;
+          }
+        }
+      }
+      return new Behind(Math.min(at, words.size()), says, option);
+    }
+
+    private static List<String> letters(String word) {
+      var letters = new ArrayList<String>();
+      for (int i = 1; i < word.length(); i++) letters.add("" + word.charAt(0) + word.charAt(i));
+      return letters;
+    }
+
+    /** What the option announces, or where the code begins when that follows in the same word. */
+    int meaning(String word) {
+      boolean isForWindows = language == Language.WINDOWS_SHELL || language == Language.POWERSHELL;
+      String option = isForWindows ? Index.fold(word) : word;
+      if (options.containsKey(option)) return options.get(option);
+      if (option.length() > 2 && (option.startsWith("--") || language == Language.POWERSHELL)) {
+        // A long option may be cut short.
+        int equals = option.indexOf('=');
+        String name = equals < 0 ? option : option.substring(0, equals);
+        for (Map.Entry<String, Integer> each : options.entrySet()) if (each.getKey().startsWith(name)) return equals < 0 ? each.getValue() : each.getValue() == CODE ? equals + 1 : NOTHING;
+        return NOTHING;
+      }
+      // Several of a single letter may stand together. What the last one takes follows there, or is the next word.
+      for (int i = 1; i < option.length(); i++) {
+        Integer meaning = options.get("" + option.charAt(0) + option.charAt(i));
+        if (meaning != null) return i == option.length() - 1 ? meaning : meaning == CODE ? i + 1 : NOTHING;
+      }
+      return NOTHING;
+    }
+  }
+
+  /** What is known of the program at {@code path}, or null. A version may follow its name, as in {@code python3.12}. */
+  private static Runner runner(String path) {
+    String name = name(path);
     int end = name.length();
     while (end > 0 && (Character.isDigit(name.charAt(end - 1)) || name.charAt(end - 1) == '.')) end--;
-    return INTERPRETERS.get(name.substring(0, end));
+    return RUNNERS.get(name.substring(0, end));
+  }
+
+  /** Whether the word sets a variable, as in {@code LANG=C}. */
+  private static boolean isAssignment(String word) {
+    int end = 0;
+    while (end < word.length() && Part.isWordCharacter(word.charAt(end))) end++;
+    return end > 0 && word.startsWith("=", end);
   }
 
   /** The program's name without its directory and without the suffix Windows adds. */
   private static String name(String path) {
-    String name = path.substring(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1).toLowerCase(Locale.ROOT);
+    String name = Places.name(Index.fold(path));
     return name.endsWith(".exe") ? name.substring(0, name.length() - 4) : name;
+  }
+
+  private static Map<String, Runner> read(String lines) {
+    var runners = new HashMap<String, Runner>();
+    for (String line : lines.split("\n")) {
+      String[] words = line.split(" ");
+      var options = new LinkedHashMap<String, Integer>();
+      for (int i = 2; i < words.length; i++) {
+        int meaning = words[i].startsWith("=") ? Runner.CODE : words[i].startsWith("<") ? Runner.FILE : Runner.VALUE;
+        options.put(meaning == Runner.VALUE ? words[i] : words[i].substring(1), meaning);
+      }
+      var runner = new Runner(words[0].equals("PROGRAM") ? null : Language.valueOf(words[0]), options);
+      for (String name : words[1].split(",")) runners.put(name, runner);
+    }
+    return Map.copyOf(runners);
   }
 
   private static Map<String, List<String>> table(String lines) {
@@ -164,6 +292,6 @@ record CommandLine(List<String> argv, int program, int script, int lastScript, L
       List<String> words = List.of(line.split(" "));
       table.put(words.get(0), words.subList(1, words.size()));
     }
-    return Map.copyOf(table);
+    return table;
   }
 }

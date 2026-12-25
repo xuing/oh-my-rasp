@@ -60,9 +60,8 @@ public record Part(Author author, int from, int to, String known, String place) 
    */
   static List<Part> each(String text, int index, Observation seen) {
     var parts = new ArrayList<Part>();
-    if (!(seen.request() instanceof Request request)) return parts;
     boolean shared = seen.operation().look(index) == Look.STRETCHES && !seen.operation().isCode(index);
-    request.index().findEach(text, shared, (input, from, to) -> parts.add(new Part(Author.OUTSIDE, from, to, input.text(), input.place())));
+    seen.request().index().findEach(text, shared, (input, from, to) -> parts.add(new Part(Author.OUTSIDE, from, to, input.text(), input.place())));
     if (parts.isEmpty()) return parts;
     // Here too the program wrote what its own strings explain as well.
     var explained = new int[text.length()];
@@ -140,13 +139,37 @@ public record Part(Author author, int from, int to, String known, String place) 
     return false;
   }
 
-  /** Whether the author wrote {@code before} in front of this part of {@code text}, with nothing but blanks and quotes in between. */
-  boolean isBehind(String before, String text) {
-    return known != null && isAnywhere(text, end -> {
-      int at = end - (to - from);
-      while (at > 0 && !isWordCharacter(known.charAt(at - 1)) && known.charAt(at - 1) != '-') at--;
-      return known.regionMatches(true, at - before.length(), before, 0, before.length());
-    });
+  /** Whether the author wrote {@code words} in front of {@code piece}, with nothing but blanks, quotes and commas in between. */
+  boolean isBehind(List<String> words, String piece) {
+    for (int at = known == null ? -1 : inKnown(piece, 0); at >= 0; at = inKnown(piece, at + 1)) {
+      int left = words.size();
+      for (int end = at; left > 0; left--) {
+        String word = words.get(left - 1);
+        while (end > 0 && !known.regionMatches(true, end - word.length(), word, 0, word.length()) && " \t\r\n'\",[".indexOf(known.charAt(end - 1)) >= 0) end--;
+        if (!known.regionMatches(true, end - word.length(), word, 0, word.length())) break;
+        end -= word.length();
+      }
+      if (left == 0) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Whether this is the name of a program in {@code text} by chance. Who chose the program brought its arguments too, and
+   * {@code next} is the first one.
+   */
+  boolean isByChance(String text, String next) {
+    return isWordOf(text) && inKnown(next, 0) < 0;
+  }
+
+  /** Whether this is one or more whole lines of {@code text}. */
+  boolean isLinesOf(String text) {
+    return (from == 0 || text.charAt(from - 1) == '\n') && (to == text.length() || text.charAt(to) == '\n');
+  }
+
+  /** What is left of this part in the stretch from {@code from} to {@code to}, which begins at zero then. */
+  Part within(int from, int to) {
+    return new Part(author, Math.max(this.from, from) - from, Math.max(from, Math.min(this.to, to)) - from, known, place);
   }
 
   /** Where {@code piece} of an operation stands in the author's text from {@code from} on, or -1. */

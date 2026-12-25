@@ -49,9 +49,10 @@ final class Operand {
    */
   void find(Input source, boolean shared, Found found) {
     String other = source.text();
-    if (other.length() < 2) return;
+    if (other.length() < 2 && !other.equals(text)) return;
     if (other.length() >= text.length()) {
-      if (text.length() > 1 && standsIn(other, text)) {
+      // A single letter is in every text.
+      if (text.length() > 1 ? standsIn(other, text) : other.equals(text)) {
         found.at(source, 0, text.length());
         return;
       }

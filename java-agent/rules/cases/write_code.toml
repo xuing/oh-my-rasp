@@ -111,6 +111,14 @@ args = { text = "public class x { public x(){ \"id\".execute() } }" }
 request = { client = "stranger", uri = "/securityRealm/user/admin/descriptorByName/checkScript", params = { value = "public class x { public x(){ \"id\".execute() } }" } }
 
 [[case]]
+name = "lines-below-a-line-of-the-program"
+kind = "attack"
+# DolphinScheduler: the program writes the first lines of the script, and the request the others
+op = "script.run"
+args = { path = "{tmp}/exec/7.sh", content = "#!/bin/sh\ntouch {tmp}/ran\nid", argv = ["sh", "{tmp}/exec/7.sh"] }
+request = { uri = "/tasks", json = { rawScript = "touch {tmp}/ran\nid" } }
+
+[[case]]
 name = "value-that-goes-on-in-a-script"
 kind = "attack"
 op = "rhino.evaluate"

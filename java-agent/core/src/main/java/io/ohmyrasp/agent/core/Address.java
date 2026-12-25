@@ -72,21 +72,26 @@ public final class Address {
     if (known.regionMatches(true, 0, "jdbc:", 0, 5)) return false;
     return part.isAnywhere(url, end -> {
       int from = end + hostStart(url) - part.to();
-      int to = from + host(url).length();
-      String port = port(known, to);
-      if (!port.isEmpty()) to += 1 + port.length();
+      int to = behindPort(known, from + host(url).length());
       // A name and a password may stand between the protocol and the host.
       while (from > 0 && UseFile.inPath(known.charAt(from - 1)) && known.charAt(from - 1) != '/') from--;
       return known.startsWith("://", from - 3) || to + 1 < known.length() && known.charAt(to) == '/';
     });
   }
 
-  /** The port that follows a host which ends at {@code end}, or nothing. */
+  /** The port that follows a host which ends at {@code end}, without zeros in front, or nothing. */
   private static String port(String text, int end) {
-    if (end >= text.length() || text.charAt(end) != ':') return "";
+    int to = behindPort(text, end);
+    int from = Math.min(end + 1, to);
+    while (from + 1 < to && text.charAt(from) == '0') from++;
+    return text.substring(from, to);
+  }
+
+  private static int behindPort(String text, int end) {
+    if (end >= text.length() || text.charAt(end) != ':') return end;
     int to = end + 1;
     while (to < text.length() && Character.isDigit(text.charAt(to))) to++;
-    return text.substring(end + 1, to);
+    return to;
   }
 
   /** The port that the URL leads to, or -1 when it does not say. */
@@ -97,7 +102,10 @@ public final class Address {
   }
 
   public static String host(String url) {
-    int from = hostStart(url);
+    return hostAt(url, hostStart(url));
+  }
+
+  private static String hostAt(String url, int from) {
     if (from < url.length() && url.charAt(from) == '[') {
       int end = url.indexOf(']', from);
       return end < 0 ? url.substring(from) : url.substring(from, end + 1);
@@ -176,12 +184,19 @@ public final class Address {
     return plain.toString();
   }
 
-  /** {@code text} with the host of the URL in it written the plain way. Java leaves out one that is empty. */
-  public static String withPlainHost(String text) {
-    String host = host(text);
+  /**
+   * {@code text} with its host written the plain way. When it is no URL, it may still be a host with a port and a path behind it,
+   * and an address in numbers is one for certain. Java leaves out a host that is empty.
+   */
+  static String withPlainHost(String text) {
+    boolean isUrl = text.indexOf("://") >= 0;
+    int from = isUrl ? hostStart(text) : text.startsWith("//") ? 2 : 0;
+    String host = !isUrl && isNumeric(text) ? text : hostAt(text, from);
     if (host.isEmpty()) return text.startsWith("file:///") ? "file:" + text.substring(7) : text;
-    int from = hostStart(text);
+    if (!isUrl && !isNumeric(host)) return text;
     String plain = plain(host);
+    // Every number is an address, and small ones lead nowhere.
+    if (!isUrl && plain.startsWith("0.") && !plain.equals("0.0.0.0")) return text;
     return text.substring(0, from) + (plain.indexOf(':') < 0 ? plain : '[' + plain + ']') + text.substring(from + host.length());
   }
 

@@ -33,14 +33,6 @@ args = { path = "{tmp}/glue/7.sh", content = "touch {tmp}/ran\nid", argv = ["sh"
 request = { uri = "/run", json = { jobId = 1, glueType = "GLUE_SHELL", glueSource = "touch {tmp}/ran\nid" } }
 
 [[case]]
-name = "stored-script-below-a-line-of-the-program"
-kind = "attack"
-# DolphinScheduler: the program writes the first lines of the file
-op = "script.run"
-args = { path = "{tmp}/exec/7.sh", content = "#!/bin/sh\ntouch {tmp}/ran\nid", argv = ["sh", "{tmp}/exec/7.sh"] }
-request = { uri = "/tasks", json = { rawScript = "touch {tmp}/ran\nid" } }
-
-[[case]]
 name = "script-that-another-server-answers-with"
 kind = "attack"
 # OFBiz, CVE-2024-45507: the request says where a part of the page is, and code in that part runs

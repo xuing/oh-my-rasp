@@ -9,6 +9,7 @@ import io.ohmyrasp.agent.observe.Checkpoint;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 
@@ -53,6 +54,33 @@ class ScriptsTest extends ProgramTest {
       allowed(() -> runs("ognl", "%{'" + "caf\\u00e9" + "'}", () -> {}));
     });
     assertEquals(List.of("write_code block"), events());
+  }
+
+  /** What is a call to one engine is text for the reader of another, and a quote ends where the engine says it does. */
+  @Test
+  void everyEngineReadsItsOwnLanguage() {
+    Map<String, String> calls = Map.of(
+        "template", "${demo.go(1)}", "el", "${demo.go(1)}", "velocity", "#set($a = '\\') $demo.go(1) #set($b = '')", "pebble", "{{ demo.go(1) }}",
+        "jinjava", "{% set a = demo.go(1) %}", "handlebars", "{{demo.go(1)}}", "rythm", "@demo.go(1)", "spel", "'\\' + demo.go(1) + ''");
+    calls.forEach((engine, text) -> {
+      sends(text, () -> refused(() -> runs(engine, text, () -> {})));
+      assertEquals("write_code block", events().get(events().size() - 1), engine);
+    });
+    String mail = "Write to kim@example.com (sales), or @ us";
+    sends(mail, () -> {
+      for (String engine : List.of("template", "velocity", "pebble", "jinjava", "handlebars")) allowed(() -> runs(engine, mail, () -> {}));
+    });
+    String script = "# don't\nname = ''; demo.go(1); ''";
+    for (String engine : List.of("python", "ruby")) sends("'; demo.go(1); '", () -> refused(() -> runs(engine, script, () -> {})));
+    assertEquals(calls.size() + 2, events().size());
+  }
+
+  private void sends(String text, Executable work) {
+    var request = FakeRequest.form("/page").with("text", text);
+    serve(request, () -> {
+      request.getParameter("text");
+      work.execute();
+    });
   }
 
   @Test

@@ -35,7 +35,7 @@ public record Database(String url) implements Operation {
   }
 
   private static Choice decides(String url, Part part) {
-    String lower = url.toLowerCase(Locale.ROOT);
+    String lower = Index.fold(url);
     // A driver may take the database itself from another place.
     int remote = lower.indexOf(":resource:");
     if (remote >= 0 && Address.isRemote(url.substring(remote + 10)) && part.touches(remote + 10, url.length()) && !part.isWordOf(url)) return Choice.LOAD_CODE;

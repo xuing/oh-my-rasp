@@ -68,8 +68,8 @@ class AddressTest {
   @Test
   void anAddressInNumbersIsNoName() {
     // Many people know the name of a server that only the company reaches. Nobody outside knows its number.
-    connect("http://intranet.example/status", "10.1.2.3").sends("form host", "intranet.example").isRecorded(Choice.CONNECT_PRIVATE);
-    for (String host : List.of("10.1.2.3", "[fd00::7]")) connect("http://" + host + "/status").sends("form host", host).isBlocked(Choice.CONNECT_PRIVATE);
+    connect("http://intranet.example/status", "10.1.2.3").sends("form host", "intranet.example").byStranger().isRecorded(Choice.CONNECT_PRIVATE);
+    for (String host : List.of("10.1.2.3", "[fd00::7]")) connect("http://" + host + "/status").sends("form host", host).byStranger().isBlocked(Choice.CONNECT_PRIVATE);
   }
 
   /** One number may stand for the whole address, in ten digits or in sixteen. A name that looks like it would be there by chance. */
@@ -77,7 +77,7 @@ class AddressTest {
   void anAddressInOneNumberIsAnAddress() {
     String[][] addresses = {{"169552957", "10.27.44.61"}, {"0x0a1b2c3d", "10.27.44.61"}, {"0X0A1B2C3D", "10.27.44.61"}, {"0x0a4e5f67", "10.78.95.103"}, {"0X0A4E5F67", "10.78.95.103"},
         {"0x0a000089", "10.0.0.137"}};
-    for (String[] address : addresses) connect("http://" + address[0] + "/status", address[1]).sends("query host", address[0]).isBlocked(Choice.CONNECT_PRIVATE);
+    for (String[] address : addresses) connect("http://" + address[0] + "/status", address[1]).sends("query host", address[0]).byStranger().isBlocked(Choice.CONNECT_PRIVATE);
     connect("http://deadbeef/status", "10.27.44.61").sends("query host", "deadbeef").isAllowed();
   }
 
@@ -134,5 +134,28 @@ class AddressTest {
   @Test
   void aFileIsFoundAsJavaWritesIt() {
     assertTrue(new Written("file:///srv/report.txt").all().knows("file:/srv/report.txt"));
+  }
+
+  /** Java opens a socket to 127.0.0.1 when a program asks it for the host 2130706433, and that is all that can be seen there. */
+  @Test
+  void aNumberThatIsAHostIsReadAlsoWhenItIsAlone() {
+    for (String sent : new String[] {"2130706433", "127.1", "0x7f.1", "127.1:9200", "2130706433:9200", "//127.1:9200/_cat"}) {
+      connect("tcp://127.0.0.1:9200", "127.0.0.1").sends("query host", sent).byStranger().isBlocked(Choice.CONNECT_INSIDE);
+    }
+    for (String sent : new String[] {"::1", "[::1]", "[::1]:9200"}) connect("tcp://[0:0:0:0:0:0:0:1]:9200", "0:0:0:0:0:0:0:1").sends("query host", sent).byStranger().isBlocked(Choice.CONNECT_INSIDE);
+    for (String sent : new String[] {"10.0.5", "167772165", "10.0.5:9200"}) connect("tcp://10.0.0.5:9200", "10.0.0.5").sends("query host", sent).byStranger().isBlocked(Choice.CONNECT_PRIVATE);
+  }
+
+  /** A port is a number, and a client that keeps it as one opens port 9200. */
+  @Test
+  void aZeroBeforeThePortChangesNothing() {
+    connect("tcp://localhost:9200", "127.0.0.1").sends("query url", "http://localhost:09200/_cat").isBlocked(Choice.CONNECT_INSIDE);
+    connect("tcp://127.0.0.1:9200", "127.0.0.1").sends("query url", "http://127.0.0.1:09200/_cat").isBlocked(Choice.CONNECT_INSIDE);
+    connect("tcp://10.0.0.5:9200", "10.0.0.5").sends("query url", "http://10.0.0.5:09200/_cat").isBlocked(Choice.CONNECT_PRIVATE);
+  }
+
+  @Test
+  void theSchemeOfAFileIsReadInAnyCase() {
+    connect("FILE:///etc/passwd").sends("query url", "FILE:///etc/passwd").isBlocked(Choice.READ_PRIVATE);
   }
 }

@@ -155,7 +155,7 @@ public final class Judge {
       // script then does is judged by itself.
       case QUERY_GRAMMAR, WRITE_CODE, RUN_SCRIPT, DEPLOY -> {
         boolean isQuestion = choice == Choice.QUERY_GRAMMAR || operation instanceof Load
-            || operation instanceof Evaluate code && code.language() == Language.SCRIPT;
+            || operation instanceof Evaluate code && code.language().isScript();
         // One part of a product may finish what the other began. A script may be whole and still stand below lines of the program.
         if (choice != Choice.RUN_SCRIPT && !operation.isAll(text, part)) yield isPeer && isHere ? Action.RECORD : Action.BLOCK;
         // Whoever speaks the protocol of a database does nothing else.

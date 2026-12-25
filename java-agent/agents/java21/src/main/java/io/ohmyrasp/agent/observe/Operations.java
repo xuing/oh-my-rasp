@@ -51,12 +51,6 @@ import java.util.concurrent.Future;
  * judged and reported, and throws when the operation must not happen.
  */
 public final class Operations {
-  /** Engines that are there to run code. Any other engine only computes values. */
-  private static final Set<String> SCRIPTS = Set.of("script", "groovy", "javascript", "python", "ruby", "beanshell", "jshell", "jiffle");
-
-  /** Engines that are given text with expressions in it. Any other is given only the expression. */
-  private static final Set<String> TEMPLATES = Set.of("template", "el");
-
   /** Engines that undo escapes such as the one for a quote before they read anything, as a Java compiler does. */
   private static final Set<String> UNESCAPE_FIRST = Set.of("ognl", "groovy", "beanshell", "jshell");
 
@@ -287,12 +281,9 @@ public final class Operations {
     if (!request.active() && !Arrivals.any()) return;
     String host = Lookups.nameOf(target);
     String found = target.getAddress() == null ? null : target.getAddress().getHostAddress();
-    String url = "tcp://" + inUrl(host) + ':' + target.getPort();
+    // An address in numbers has many spellings, and a library may have looked up another one than the request holds.
+    String url = "tcp://" + inUrl(found != null && Address.isNumeric(host) ? Address.plain(found) : host) + ':' + target.getPort();
     judge(new Connect(url, found, false), null, request);
-    // A library may have looked up another way of writing the address than the one in the request.
-    if (found != null && !found.equals(host) && Address.isNumeric(host)) {
-      judge(new Connect("tcp://" + inUrl(found) + ':' + target.getPort(), found, false), null, request);
-    }
     String sender = Redirects.senderTo(host, found, target.getPort(), socket, request);
     if (sender != null && !sender.equals(url)) redirect(sender, found == null ? host : found, request);
     quietly(() -> Redirects.opened(socket, url));
@@ -559,13 +550,26 @@ public final class Operations {
     // Nobody can tell what is in a reader that does not go back.
     if ("".equals(text) && (source instanceof Reader || source instanceof InputStream)) return;
     if (text instanceof String written && UNESCAPE_FIRST.contains(engine)) text = Evaluate.unescaped(written);
-    boolean script = SCRIPTS.contains(engine);
-    Contents given = Contents.given(script ? Content.Kind.SCRIPT : Content.Kind.EXPRESSION, text);
+    Language language = languageOf(engine);
+    Contents given = Contents.given(language.isScript() ? Content.Kind.SCRIPT : Content.Kind.EXPRESSION, text);
     if (given == null) return;
-    Language language = script ? Language.SCRIPT : TEMPLATES.contains(engine) ? Language.TEMPLATE
-        : engine.equals("jxpath") ? Language.XPATH : Language.EXPRESSION;
     Sent request = text instanceof String expression ? judge(new Evaluate(expression, language)) : sent();
     given.begin(request);
+  }
+
+  /** What an engine reads: a program, a text with expressions in it, or only an expression. */
+  private static Language languageOf(String engine) {
+    return switch (engine) {
+      case "script", "groovy", "javascript", "beanshell", "jshell", "jiffle" -> Language.SCRIPT;
+      case "python", "ruby" -> Language.SCRIPT_HASH;
+      case "template", "el" -> Language.TEMPLATE;
+      case "velocity" -> Language.TEMPLATE_DOUBLED;
+      case "pebble", "jinjava", "handlebars" -> Language.TEMPLATE_BRACES;
+      case "rythm" -> Language.TEMPLATE_AT;
+      case "spel" -> Language.EXPRESSION_DOUBLED;
+      case "jxpath" -> Language.XPATH;
+      default -> Language.EXPRESSION;
+    };
   }
 
   /**

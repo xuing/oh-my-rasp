@@ -8,7 +8,9 @@ import static io.ohmyrasp.agent.core.Seen.resolve;
 import static io.ohmyrasp.agent.core.Seen.serve;
 import static io.ohmyrasp.agent.core.Seen.sql;
 import static io.ohmyrasp.agent.core.Seen.start;
+import static io.ohmyrasp.agent.core.Seen.startWith;
 import static io.ohmyrasp.agent.core.Seen.write;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -28,22 +30,39 @@ class TablesTest {
 
   @Test
   void whatFollowsALauncherIsTheProgram() {
-    for (String line : examples("launcher")) {
-      String[] argv = (line + " id").split(" ");
-      start(argv).sends("form command", "id").writes(line.split(" ")).isBlocked(Choice.RUN_SCRIPT);
-    }
+    for (String line : examples("launcher")) runs(line + " id");
   }
 
   @Test
   void theRequestMayNotWriteTheScriptOfAShell() {
-    for (String shell : examples("shell")) start(shell, "-c", "id").sends("form command", "id").writes(shell, "-c").isBlocked(Choice.RUN_SCRIPT);
+    for (String line : examples("shell")) runs(line + " -c id");
   }
 
   @Test
   void theRequestMayNotWriteTheProgramOfAnInterpreter() {
-    for (String line : examples("interpreter")) {
+    for (String line : examples("interpreter")) runs(line + " run(1)");
+  }
+
+  /** The last word of the command is code, and the request sent it. */
+  private static void runs(String command) {
+    String[] argv = command.split(" ");
+    String code = argv[argv.length - 1];
+    start(argv).sends("form code", code).writes(command.substring(0, command.length() - code.length() - 1).split(" ")).isBlocked(Choice.RUN_SCRIPT);
+  }
+
+  @Test
+  void theFileOfAScriptIsFoundBehindTheOptions() {
+    for (String line : examples("file of a script")) {
+      List<String> argv = List.of(line.split(" "));
+      assertEquals(argv.get(argv.size() - 1), Start.scriptOf(argv), line);
+    }
+  }
+
+  @Test
+  void theNameOfAScriptSaysWhatItIsWrittenIn() {
+    for (String line : examples("language")) {
       String[] words = line.split(" ");
-      start(words[0], words[1], "run(1)").sends("form code", "run(1)").writes(words).isBlocked(Choice.RUN_SCRIPT);
+      assertEquals(Language.valueOf(words[1]), Places.scriptLanguage("/srv/jobs/a" + words[0]), line);
     }
   }
 
@@ -57,8 +76,17 @@ class TablesTest {
 
   @Test
   void theCaptureKnowsTheVariablesThatRunCode() {
-    for (String variable : examples("variable")) assertTrue(Start.runsCode(variable), variable);
+    for (String variable : examples("variable", "command variable")) assertTrue(Start.runsCode(variable), variable);
     assertFalse(Start.runsCode("HOME"));
+  }
+
+  /** The client may fill in a word of a command, and no word of a list of options. */
+  @Test
+  void aVariableHoldsACommandOrOptions() {
+    for (String variable : examples("command variable")) startWith(variable + "=run a.txt", "git").sends("query name", "a.txt").writes("git", "run ").isAllowed();
+    for (String variable : examples("variable")) {
+      if (!variable.endsWith("PATH")) startWith(variable + "=run a.txt", "git").sends("query name", "a.txt").writes("git", "run ").isBlocked(Choice.COMMAND_GRAMMAR);
+    }
   }
 
   @Test

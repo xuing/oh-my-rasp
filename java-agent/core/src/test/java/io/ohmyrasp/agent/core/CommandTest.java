@@ -1,0 +1,144 @@
+package io.ohmyrasp.agent.core;
+
+import static io.ohmyrasp.agent.core.Seen.start;
+
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+/** Which words of a command run something. The client sends the end of it, and the program wrote the rest. */
+class CommandTest {
+  private static final String PING = "ping -c 1 8.8.8.8; id";
+
+  /** The command of these words, separated by blanks, and one more that ends with what was sent. */
+  private static Seen command(String words, String last, String sent) {
+    var argv = new ArrayList<>(List.of(words.split(" ")));
+    var own = new ArrayList<>(argv);
+    if (last.length() > sent.length()) own.add(last.substring(0, last.length() - sent.length()));
+    argv.add(last);
+    return start(argv.toArray(String[]::new)).sends("query name", sent).writes(own.toArray(String[]::new));
+  }
+
+  /** Some options of a shell need a value, and their letters may stand together. */
+  @Test
+  void aShellMayHaveManyOptions() {
+    for (String options : List.of("-c", "-lc", "-cx", "+x -c", "-c -x", "-o pipefail -c", "-eo pipefail -c", "-co pipefail", "-oc pipefail", "-O extglob -c", "--rcfile /srv/rc -c")) {
+      command("bash " + options, PING, "8.8.8.8; id").isBlocked(Choice.COMMAND_GRAMMAR);
+    }
+  }
+
+  @Test
+  void aProgramMayStartTheShell() {
+    for (String before : List.of("timeout 10 sh -c", "busybox sh -c", "su app -c", "su -c", "ssh db.example.com", "xargs sh -c", "flock /tmp/lock sh -c", "chroot /srv sh -c", "docker exec db sh -c", "env A=1 sh -c")) {
+      command(before, PING, "8.8.8.8; id").isBlocked(Choice.COMMAND_GRAMMAR);
+    }
+  }
+
+  /** PowerShell takes the beginning of an option for the option, and a command without any. */
+  @Test
+  void powerShellNeedsNoOption() {
+    for (String before : List.of("powershell", "powershell -Comm", "pwsh -NoProfile -ex Bypass -Command")) command(before, PING, "8.8.8.8; id").isBlocked(Choice.COMMAND_GRAMMAR);
+    command("powershell -File", "/srv/run.ps1", "run.ps1").isAllowed();
+  }
+
+  /** The program puts the name into a small program for one of these. */
+  @Test
+  void everyInterpreterReadsItsProgram() {
+    for (String before : List.of("perl -ne", "ruby -ne", "python3 -Ic", "python3.12 -W ignore -c", "Rscript -e", "awk", "awk -F :", "node --eval")) command(before, "show('kim'); run('id')", "kim'); run('id')").isBlocked(Choice.COMMAND_GRAMMAR);
+  }
+
+  /** In a script the name of the program is not always the first word. */
+  @Test
+  void aProgramIsStartedBehindTheseWordsToo() {
+    for (String before : List.of("LANG=C ", "sudo ", "sudo -u app ", "nohup ", "exec ", "time ", "env A=1 ", "command ", "ls | xargs ", "if true; then ", "! ", "{ ")) command("sh -c", before + "id", "id").isBlocked(Choice.START_PROGRAM);
+  }
+
+  @Test
+  void anOptionCountsForTheProgramItStandsBehind() {
+    for (String before : List.of("cd /srv && ", "LANG=C ", "sudo ")) command("sh -c", before + "tar cf a.tar --checkpoint-action=exec=id", "--checkpoint-action=exec=id").isBlocked(Choice.COMMAND_GRAMMAR);
+  }
+
+  /** GNU programs take the beginning of an option for the option, as long as it is no other's. */
+  @Test
+  void anOptionMayBeCutShort() {
+    command("tar cf a.tar", "--checkpoint-act=exec=id", "--checkpoint-act=exec=id").isBlocked(Choice.COMMAND_GRAMMAR);
+    command("tar xf a.tar", "--to-comm=id", "--to-comm=id").isBlocked(Choice.COMMAND_GRAMMAR);
+    command("wget", "--output-doc=/tmp/x", "--output-doc=/tmp/x").isBlocked(Choice.COMMAND_GRAMMAR);
+    command("curl", "-so/tmp/x", "-so/tmp/x").isBlocked(Choice.COMMAND_GRAMMAR);
+    command("su app", "--comm=id", "--comm=id").isBlocked(Choice.COMMAND_GRAMMAR);
+  }
+
+  /** The program wrote the option, and the client what it runs. */
+  @Test
+  void theCommandBehindAnOptionIsACommand() {
+    start("rsync", "-e", "sh -c id", "a", "b:c").sends("query name", "sh -c id").writes("rsync", "-e", "a", "b:c").isBlocked(Choice.RUN_SCRIPT);
+    start("zip", "a.zip", "a", "-T", "-TT", "sh -c id").sends("query name", "sh -c id").writes("zip", "a.zip", "a", "-T", "-TT").isBlocked(Choice.RUN_SCRIPT);
+  }
+
+  /** The code may follow in the same word as the option that announces it. */
+  @Test
+  void anOptionAndItsCodeMayBeOneWord() {
+    for (String option : List.of("--command=", "-c", "-lc")) {
+      command("su app", option + PING, "8.8.8.8; id").isBlocked(Choice.COMMAND_GRAMMAR);
+      command("su app", option + "ping kim.example", "kim.example").isAllowed();
+      command("su app", option + "whoami --version", "whoami --version").isBlocked(Choice.RUN_SCRIPT);
+    }
+    for (String quote : List.of("\"", "'")) {
+      String before = "su app --command=" + quote + "ping ";
+      start("sh", "-c", before + "8.8.8.8; id" + quote + " > a.txt").sends("query name", "8.8.8.8; id").writes("sh", "-c", before, quote + " > a.txt").isBlocked(Choice.COMMAND_GRAMMAR);
+      start("sh", "-c", before + "kim.example" + quote + " > a.txt").sends("query name", "kim.example").writes("sh", "-c", before, quote + " > a.txt").isAllowed();
+    }
+    start("cmd", "/cdir", "kim.txt&whoami").sends("query name", "kim.txt&whoami").writes("cmd", "/cdir").isBlocked(Choice.COMMAND_GRAMMAR);
+  }
+
+  /** The program meant a word for a value. Whoever turns it into a program did not hand in a script, whatever he may do otherwise. */
+  @Test
+  void whoeverWritesTheOptionAsWellHandsInNoScript() {
+    command("python3", "-cimport os", "-cimport os").byUser().isBlocked(Choice.COMMAND_GRAMMAR);
+    command("su app", "--command=id", "--command=id").byUser().isBlocked(Choice.COMMAND_GRAMMAR);
+    command("rsync -e ssh a", "--rsh=id", "--rsh=id").byUser().isBlocked(Choice.COMMAND_GRAMMAR);
+    // Here he typed all of it, and the program knows these words too.
+    for (String typed : List.of("bash -c id", "su app --command=id", "awk run(1)", "[\"bash\", \"-c\", \"id\"]")) {
+      start(typed.replaceAll("[\\[\\],\"]", "").split(" ")).sends("form command", typed).writes("bash", "-c", "su", "app", "awk").byUser().isRecorded(Choice.RUN_SCRIPT);
+    }
+  }
+
+  /** What stands behind the file of a script is for the script. */
+  @Test
+  void theOptionsOfAScriptAreItsOwn() {
+    command("python3 /srv/run.py", "-cx", "-cx").isAllowed();
+    command("bash /srv/run.sh -c", "a; b", "a; b").isAllowed();
+    command("bash -c /srv/run.sh", "a; b", "a; b").isAllowed();
+  }
+
+  /** Some programs make one script of all the words that follow. */
+  @Test
+  void aWordOfAScriptIsAValue() {
+    for (String before : List.of("cmd /c dir", "ssh db.example.com ls", "powershell -Command dir", "eval ls")) {
+      command(before, "kim.txt", "kim.txt").isAllowed();
+      command(before, "kim.txt|sort", "kim.txt|sort").isBlocked(Choice.COMMAND_GRAMMAR);
+    }
+  }
+
+  /** The names of some programs are words like any other. */
+  @Test
+  void aWordNamesAProgramOnlyWhereOneMayStand() {
+    command("grep script -c", "kim (new)", "kim (new)").isAllowed();
+    command("script -c", "kim (new)", "kim (new)").isBlocked(Choice.RUN_SCRIPT);
+  }
+
+  @Test
+  void aVariableInFrontOfAProgramIsSetForIt() {
+    for (String sent : List.of("LD_PRELOAD=/tmp/a.so", "PATH=/tmp/x:$PATH", "GIT_SSH_COMMAND='sh -c id'")) start("sh", "-c", sent + " git pull").sends("query name", sent).writes("sh", "-c", " git pull").isBlocked(Choice.COMMAND_GRAMMAR);
+    start("env", "LD_PRELOAD=/tmp/a.so", "ls").sends("query name", "/tmp/a.so").writes("env", "LD_PRELOAD=", "ls").isBlocked(Choice.COMMAND_GRAMMAR);
+    start("sh", "-c", "PATH=\"/tmp/x\" ls").sends("query name", "/tmp/x").writes("sh", "-c", "PATH=\"", "\" ls").isBlocked(Choice.COMMAND_GRAMMAR);
+    start("sh", "-c", "LANG=de ls").sends("query name", "LANG=de").writes("sh", "-c", " ls").isAllowed();
+  }
+
+  /** The shell takes quotes and backslashes away, and makes several words of a list in braces. */
+  @Test
+  void anOptionIsOneHoweverTheShellIsToldOfIt() {
+    for (String sent : List.of("-o/tmp/x", "\\-o/tmp/x", "\"-o\"/tmp/x", "'-o'/tmp/x", "{-o,/tmp/x}")) command("sh -c", "curl " + sent, sent).isBlocked(Choice.COMMAND_GRAMMAR);
+    command("sh -c", "curl {a,b}.txt", "{a,b}.txt").isAllowed();
+  }
+}

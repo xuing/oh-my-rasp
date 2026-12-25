@@ -8,6 +8,7 @@ import io.ohmyrasp.agent.core.Request.Input;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -51,6 +52,8 @@ public final class Index {
   private final BitSet own = new BitSet();
   /** Those that it sent as such if we read a message right. We do not know the language of a message. */
   private final BitSet guessed = new BitSet();
+  /** What was sent as a single letter. Some programs have no longer name. */
+  private final Map<Character, Input> letters = new HashMap<>();
   private int[] marks = new int[32];
   private int count;
   /** The numbers of the values, each plus one and where its mark puts it, or in the next place that is free. */
@@ -107,6 +110,7 @@ public final class Index {
   boolean add(int number, int from, int to, boolean isOwn) {
     Input source = texts.get(number);
     int length = to - from;
+    if (length == 1 && isOwn && Part.isWordCharacter(source.text().charAt(from))) letters.putIfAbsent(source.text().charAt(from), new Input(source.place(), source.text().substring(from, to)));
     if (length < 2) return false;
     long hash = Hash.of(source.text(), from, to);
     long place = (long) number << 44 | (long) from << 22 | length;
@@ -240,6 +244,7 @@ public final class Index {
    * Finds what was sent in {@code text}, or {@code text} in something that was sent.
    */
   void find(String text, Look look, Found found) {
+    if (text.length() == 1 && letters.get(fold(text.charAt(0))) instanceof Input letter) found.at(letter, 0, 1);
     if (text.length() < 2 || count == 0) return;
     boolean shared = look != Look.PIECES;
     String folded = fold(text);

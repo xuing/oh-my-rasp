@@ -2,7 +2,6 @@ package io.ohmyrasp.agent.core;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 /** What the place of a file says about it. */
 final class Places {
@@ -12,10 +11,6 @@ final class Places {
 
   /** Files that a Java server unpacks and runs. */
   private static final List<String> APPLICATIONS = List.of(".war", ".ear");
-
-  /** Scripts for programs that applications start: shells, interpreters, and tools that draw charts. */
-  private static final List<String> SCRIPTS = List.of(
-      ".sh", ".bash", ".ksh", ".bat", ".cmd", ".ps1", ".py", ".pl", ".rb", ".php", ".js", ".lua", ".r", ".gnuplot", ".gp", ".plt", ".plot");
 
   /** Code for a machine or for a Java program. */
   private static final List<String> CODE = List.of(".jar", ".class", ".so", ".dll", ".dylib", ".exe", ".jmod");
@@ -73,59 +68,75 @@ final class Places {
     return isIn(SYSTEM_SCRIPTS, path);
   }
 
-  /** The suffix, as the path has it, that makes a Java server run the file, or null. */
+  /** The suffix that makes a Java server run the file, as the path has it up to its end, or null. */
   static String runnableSuffix(String path) {
-    String suffix = suffix(SERVER_SCRIPTS, path);
-    return suffix != null ? suffix : suffix(APPLICATIONS, path);
+    String suffix = suffix(path);
+    boolean isRunnable = SERVER_SCRIPTS.contains(suffix) || APPLICATIONS.contains(suffix);
+    return isRunnable ? path.substring(Index.fold(path).lastIndexOf(suffix)) : null;
   }
 
-  static boolean isScript(String path) {
-    return suffix(SCRIPTS, path) != null;
+  static boolean isApplication(String path) {
+    return APPLICATIONS.contains(suffix(path));
+  }
+
+  /** What a script is written in that a program runs which applications start, such as a shell or a tool that draws charts. Null for another file. */
+  static Language scriptLanguage(String path) {
+    return switch (suffix(path)) {
+      case ".sh", ".bash", ".ksh" -> Language.SHELL;
+      case ".bat", ".cmd" -> Language.WINDOWS_SHELL;
+      case ".ps1" -> Language.POWERSHELL;
+      case ".py", ".pl", ".rb", ".r", ".gnuplot", ".gp", ".plt", ".plot" -> Language.SCRIPT_HASH;
+      case ".php", ".js", ".lua" -> Language.SCRIPT;
+      default -> null;
+    };
   }
 
   /** Whether the file is made to be run, by whatever program. */
   static boolean isCode(String path) {
-    return isScript(path) || suffix(CODE, path) != null || runnableSuffix(path) != null;
+    return scriptLanguage(path) != null || CODE.contains(suffix(path)) || runnableSuffix(path) != null;
   }
 
-  static boolean isApplication(String path) {
-    return suffix(APPLICATIONS, path) != null;
-  }
-
-  private static String suffix(List<String> suffixes, String path) {
+  /** How the name of the file ends, as the operating system reads it. */
+  private static String suffix(String path) {
     String clean = clean(path);
     // On Windows a colon after the name opens a stream of the same file, as in a.jsp::$DATA.
     int stream = clean.indexOf(':', Math.max(2, clean.lastIndexOf('/')));
     if (stream > 0) clean = clean.substring(0, stream);
-    for (String suffix : suffixes) {
-      if (!clean.endsWith(suffix)) continue;
-      int at = path.toLowerCase(Locale.ROOT).lastIndexOf(suffix);
-      return at < 0 ? suffix : path.substring(at, at + suffix.length());
-    }
-    return null;
+    return clean.substring(Math.max(0, clean.lastIndexOf('.')));
   }
 
   static boolean isAbsolute(String path) {
-    return path.startsWith("/") || path.startsWith("\\") || path.startsWith("file:") || path.length() > 2 && path.charAt(1) == ':';
+    return path.startsWith("/") || path.startsWith("\\") || path.regionMatches(true, 0, "file:", 0, 5) || path.length() > 2 && path.charAt(1) == ':';
   }
 
-  /** Whether the text holds a path that goes from the root of a disk through a directory. */
+  /** Whether the text may hold a path that goes from the root of a disk through a directory. */
   static boolean holdsPath(String text) {
     for (int at = 0; at + 2 < text.length(); at++) {
-      if (!isSeparator(text.charAt(at)) || at > 0 && !beginsPath(text, at)) continue;
-      int name = at + 1;
-      while (name < text.length() && text.charAt(name) > ' ' && "\"'<>|".indexOf(text.charAt(name)) < 0 && !isSeparator(text.charAt(name))) name++;
-      if (name > at + 1 && name < text.length() && isSeparator(text.charAt(name))) return true;
-      at = name - 1;
+      if (!isSeparator(text.charAt(at))) continue;
+      int name = at;
+      while (name < text.length() && isSeparator(text.charAt(name))) name++;
+      int end = name;
+      // A name may have a blank in it, and none in front.
+      while (end < text.length() && text.charAt(end) >= (end > name ? ' ' : '!') && "\"'<>|:".indexOf(text.charAt(end)) < 0 && !isSeparator(text.charAt(end))) end++;
+      if (end > name && end < text.length() && isSeparator(text.charAt(end)) && beginsPath(text, at, name)) return true;
+      at = end - 1;
     }
     return false;
   }
 
-  private static boolean beginsPath(String text, int at) {
+  /** Whether a path begins with the slashes from {@code at} to {@code name}, and it is no relative one that goes on there. */
+  private static boolean beginsPath(String text, int at, int name) {
+    if (at == 0) return true;
     char before = text.charAt(at - 1);
-    // On Windows the letter of a disk stands before it.
-    if (before == ':') return at > 1 && Character.isLetter(text.charAt(at - 2)) && (at == 2 || !Part.isWordCharacter(text.charAt(at - 3)));
-    return !Part.isWordCharacter(before) && !isSeparator(before) && ".-~)}".indexOf(before) < 0;
+    // Two of them stand before the name of a machine, unless it is about a file.
+    if (before == ':') return at > 1 && Character.isLetter(text.charAt(at - 2)) && !isWeb(text, at) && (name - at != 2 || text.regionMatches(true, at - 5, "file:", 0, 5));
+    return !Part.isWordCharacter(before) && ".-~)}".indexOf(before) < 0;
+  }
+
+  /** Whether the address of a page or of a service begins in front of {@code at}, however many slashes follow. */
+  private static boolean isWeb(String text, int at) {
+    for (String scheme : new String[] {"http:", "https:", "ws:", "wss:"}) if (text.regionMatches(true, at - scheme.length(), scheme, 0, scheme.length())) return true;
+    return false;
   }
 
   static boolean isSeparator(char c) {
@@ -209,24 +220,38 @@ final class Places {
   private static String resolve(String path) {
     String clean = clean(path);
     if (clean.startsWith("file:")) clean = clean.substring(5);
-    if (clean.startsWith("//")) clean = clean.substring(1);
     if (clean.length() > 1 && clean.charAt(1) == ':') clean = clean.substring(2);
     else if (clean.length() > 2 && clean.charAt(0) == '/' && clean.charAt(2) == ':') clean = clean.substring(3);
-    boolean root = clean.startsWith("/");
+    String straight = straight(clean);
+    int above = 0;
+    while (straight.startsWith("../", above)) above += 3;
+    return above > 0 ? straight.substring(above - 1) : straight.startsWith("/") ? straight : "./" + straight;
+  }
+
+  /** The path without its detours: {@code /a//b/./c/../d} is {@code /a/b/d}. Steps up at its beginning stay. */
+  static String straight(String path) {
     var names = new ArrayList<String>();
-    for (String name : clean.split("/")) {
-      if (name.isEmpty() || name.equals(".")) continue;
-      if (!name.equals("..")) names.add(name);
-      else if (names.isEmpty()) root = true;
-      else names.remove(names.size() - 1);
+    String[] all = Index.fold(path).split("/");
+    for (int i = 0; i < all.length; i++) {
+      if (all[i].equals(".") || all[i].isEmpty() && i > 0) continue;
+      String last = names.isEmpty() ? ".." : names.get(names.size() - 1);
+      if (!all[i].equals("..") || last.equals("..")) names.add(all[i]);
+      // Nothing is above the root.
+      else if (!last.isEmpty()) names.remove(names.size() - 1);
     }
-    return (root ? "/" : "./") + String.join("/", names);
+    return String.join("/", names);
+  }
+
+  /** The path with a single slash wherever there are several, as {@code java.io.File} makes it. */
+  static String withSingleSlashes(String path) {
+    String single = Index.fold(path);
+    while (single.contains("//")) single = single.replace("//", "/");
+    return single;
   }
 
   /** The path as the operating system reads it: one kind of separator, one case, and without what it ignores. */
   private static String clean(String path) {
-    String clean = path.replace('\\', '/').toLowerCase(Locale.ROOT);
-    while (clean.contains("//")) clean = clean.replace("//", "/");
+    String clean = withSingleSlashes(path);
     int end = clean.length();
     while (end > 0 && (clean.charAt(end - 1) == '.' || clean.charAt(end - 1) == ' ' || clean.charAt(end - 1) == '/')) end--;
     return clean.substring(0, end);

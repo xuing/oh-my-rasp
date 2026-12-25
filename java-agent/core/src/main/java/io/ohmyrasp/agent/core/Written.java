@@ -133,7 +133,7 @@ public final class Written {
 
   private void lookInto(String place, int number, String text, int from, int to, int depth, int decoded, boolean isOwn) {
     int kinds = Kinds.in(text, from, to);
-    if (!Kinds.isPlain(kinds) || Kinds.mayBeBase64(kinds) || isToken(text, from)) waiting.add(new Piece(place, number, text, from, to, kinds, depth, decoded, isOwn));
+    if (!Kinds.isPlain(kinds) || Kinds.mayBeBase64(kinds) || Kinds.mayBeHost(kinds) || isToken(text, from)) waiting.add(new Piece(place, number, text, from, to, kinds, depth, decoded, isOwn));
   }
 
   // Taking it apart.
@@ -148,8 +148,10 @@ public final class Written {
     Piece piece = isTrimmed ? sent : new Piece(sent.place, sent.number, sent.text, from, to, sent.kinds, sent.depth, sent.decoded, sent.isOwn);
 
     if (piece.decoded < DECODED) decode(piece);
+    if (Kinds.mayBeHost(piece.kinds)) addPlainHost(piece);
     if (Kinds.isPlain(piece.kinds)) return;
     if (to - from <= CHANGED) change(piece);
+    if (piece.has(Kinds.DETOUR) && (to - from <= CHANGED || !piece.has(Kinds.SPACE) && !piece.isDocument())) addStraight(piece);
     if (piece.has(Kinds.CLIMB)) addClimbs(piece);
     if (piece.depth == DEEPEST) return;
     if (piece.depth == 0 && piece.place.equals("path")) addSteps(piece);
@@ -194,13 +196,30 @@ public final class Written {
     String text = piece.value();
     if (piece.has(Kinds.QUOTE)) addForm(piece, text.replace("'", "").replace("\"", ""), piece.isOwn);
     if (piece.has(Kinds.RETURN)) addForm(piece, text.replace("\r\n", "\n"), piece.isOwn);
-    String plain = withPlainHost(text);
-    if (!plain.equals(text)) addForm(piece, plain, piece.isOwn);
+    addPlainHost(piece);
     if (piece.has(Kinds.LIST)) {
       addPieces(piece, ",;|");
       addPieces(piece, ";");
     }
     if (piece.has(Kinds.SPACE)) addPieces(piece, " \t\r\n");
+  }
+
+  /** Some libraries turn one way of writing a host into another. */
+  private void addPlainHost(Piece piece) {
+    String text = piece.value();
+    String plain = Address.withPlainHost(text);
+    if (!plain.equals(text)) addForm(piece, plain, piece.isOwn);
+  }
+
+  /** Java leaves out a slash behind another one, and a program that asks where a path leads the steps that lead nowhere. */
+  private void addStraight(Piece piece) {
+    String text = piece.value();
+    addForm(piece, Places.withSingleSlashes(text), false);
+    String straight = Places.straight(text);
+    int number = addForm(piece, straight, false);
+    int from = 0;
+    while (straight.startsWith("../", from)) from += 3;
+    if (number >= 0 && from > 0) index.add(number, from, straight.length(), false);
   }
 
   private void addPieces(Piece piece, String separators) {
@@ -223,6 +242,7 @@ public final class Written {
       int to = from;
       while (to < piece.to && UseFile.inPath(piece.text.charAt(to))) to++;
       index.add(piece.number, from, to, false);
+      index.add(piece.number, from, piece.to, false);
     }
   }
 
@@ -243,12 +263,6 @@ public final class Written {
   /** Whether bytes that mean something else look like this by chance, as they do when two or three signs are side by side. A word is none. */
   private static boolean isByChance(String text, int from, int to) {
     return to - from < 4 && !Kinds.isPlain(Kinds.in(text, from, to));
-  }
-
-  /** The text with its host written the plain way, because some libraries turn one way of writing it into another. */
-  private static String withPlainHost(String text) {
-    if (text.indexOf("://") >= 0) return Address.withPlainHost(text);
-    return text.length() <= 253 && Address.isNumeric(text) ? Address.plain(text) : text;
   }
 
   // The values in a text that is itself written in some language.
@@ -358,16 +372,21 @@ public final class Written {
     static final int EQUALS = 1 << 7;
     /** Two dots, which may be a step up. */
     static final int CLIMB = 1 << 8;
+    /** A slash behind another one or behind a dot, which leads nowhere. */
+    static final int DETOUR = 1 << 11;
     /** Characters that a word, a number or a name does not have. */
     private static final int OTHER = 1 << 9;
     /** Characters that text in Base64 does not have. */
     private static final int NOT_BASE64 = 1 << 10;
+    /** Characters that an address in numbers does not have. */
+    private static final int NOT_HOST = 1 << 12;
     private static final int[] OF = new int[128];
 
     static {
       for (int c = 0; c < OF.length; c++) {
         boolean word = c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z';
-        OF[c] = (word || "_.@+:-".indexOf(c) >= 0 ? 0 : OTHER) | (word || "+/=-_ \t\r\n".indexOf(c) >= 0 ? 0 : NOT_BASE64);
+        OF[c] = (word || "_.@+:-".indexOf(c) >= 0 ? 0 : OTHER) | (word || "+/=-_ \t\r\n".indexOf(c) >= 0 ? 0 : NOT_BASE64)
+            | ("0123456789abcdefABCDEFxX.:".indexOf(c) >= 0 ? 0 : NOT_HOST);
       }
       mark(PERCENT, "%");
       mark(BACKSLASH, "\\");
@@ -389,10 +408,11 @@ public final class Written {
       int kinds = 0;
       for (int i = from; i < to; i++) {
         char c = text.charAt(i);
-        kinds |= c < 128 ? OF[c] : Character.isLetterOrDigit(c) ? NOT_BASE64 : NOT_BASE64 | OTHER;
+        kinds |= c < 128 ? OF[c] : NOT_BASE64 | NOT_HOST | (Character.isLetterOrDigit(c) ? 0 : OTHER);
         // Two dashes begin a comment, or an option.
         if (c == '-' && i > from && text.charAt(i - 1) == '-') kinds |= OTHER;
         if (c == '.' && i > from && text.charAt(i - 1) == '.') kinds |= CLIMB;
+        if (Places.isSeparator(c) && i > from && (text.charAt(i - 1) == '.' || Places.isSeparator(text.charAt(i - 1)))) kinds |= DETOUR;
       }
       return kinds;
     }
@@ -404,6 +424,10 @@ public final class Written {
 
     static boolean mayBeBase64(int kinds) {
       return (kinds & NOT_BASE64) == 0;
+    }
+
+    static boolean mayBeHost(int kinds) {
+      return (kinds & NOT_HOST) == 0;
     }
   }
 }

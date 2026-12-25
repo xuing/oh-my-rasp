@@ -942,6 +942,9 @@ class JudgeTest {
       // Whose server sends the program on there says that as well.
       redirect("http://partner.example/status", "10.1.2.3").sends("json host", "partner.example").isBlocked(Choice.CONNECT_PRIVATE);
       redirect("http://partner.example/status", "127.0.0.1").sends("json host", "partner.example").isBlocked(Choice.CONNECT_INSIDE);
+      // What a server of our own says next is not the client's.
+      redirect("tcp://localhost:4043", "127.0.0.1").sends("path", "localhost:4043").isRecorded(Choice.CONNECT_INSIDE);
+      redirect("tcp://10.1.2.4:80", "10.1.2.3").sends("json host", "10.1.2.4").isRecorded(Choice.CONNECT_PRIVATE);
     }
 
     @Test

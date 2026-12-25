@@ -38,10 +38,11 @@ public record Connect(String url, String address, boolean redirected) implements
 
   /**
    * Whether the author of the part decides what is asked there, and not only where the program goes. The machines of hosters
-   * answer only one kind of question. Whoever names a server that sends the program on decides everything.
+   * answer only one kind of question. Whoever names a server of his own that sends the program on decides everything.
    */
   boolean isAsked(Part part) {
-    return redirected || Address.choosesProtocol(url, part) || Address.isHosters(Address.destination(url, address)) || Address.isMoreThanHost(url, part);
+    String host = Address.host(url);
+    return redirected && !Address.isInside(host) && !Address.isPrivate(host) || Address.choosesProtocol(url, part) || Address.isHosters(Address.destination(url, address)) || Address.isMoreThanHost(url, part);
   }
 
   /**

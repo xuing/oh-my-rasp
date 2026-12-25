@@ -145,18 +145,23 @@ class ConnectionsTest extends ProgramTest {
 
   // ---- Where a request sends the program ----
 
+  /** Either way it is one connection, and we tell of it once. */
   @Test
   void aHostIsKnownByTheNameThatTheRequestGaveIt() throws Exception {
     var address = InetAddress.getByAddress(new byte[] {10, 0, 0, 5});
-    serve(FakeRequest.get("/ping?host=167772165"), () -> {
-      OhMyRaspHooks.beforeDnsLookup("167772165");
-      OhMyRaspHooks.afterDnsLookup(new InetAddress[] {address}, "167772165");
-      allowed(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(address, 80)));
-    });
-    assertEquals(List.of("connect_private log"), events());
+    for (String host : List.of("wiki.corp.example", "167772165", "012.0.5")) {
+      int before = events().size();
+      serve(FakeRequest.get("/ping?host=" + host), () -> {
+        OhMyRaspHooks.beforeDnsLookup(host);
+        OhMyRaspHooks.afterDnsLookup(new InetAddress[] {address}, host);
+        allowed(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(address, 80)));
+      });
+      assertEquals(List.of("connect_private log"), events().subList(before, events().size()), host);
+    }
     // The program's own, for the same request.
+    int before = events().size();
     serve(FakeRequest.get("/ping?host=17"), () -> allowed(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(address, 80))));
-    assertEquals(List.of("connect_private log"), events());
+    assertEquals(before, events().size());
   }
 
   @Test

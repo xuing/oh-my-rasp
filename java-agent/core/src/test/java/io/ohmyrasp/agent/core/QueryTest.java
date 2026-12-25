@@ -5,6 +5,8 @@ import static io.ohmyrasp.agent.core.Seen.sql;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
+import java.util.Base64;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.Test;
 
@@ -107,5 +109,18 @@ class QueryTest {
   void aNewThreadJudgesLikeAnyOther() {
     Verdict verdict = CompletableFuture.supplyAsync(() -> sql("SELECT * FROM t WHERE id = 1 or 1=1").sends("query id", "1 or 1=1").judged(), task -> new Thread(task).start()).join();
     assertEquals(Action.BLOCK, verdict.action());
+  }
+
+  /** Databases take this sign for a blank. A text that was packed as Base64 is only read when it has few such signs. */
+  @Test
+  void aBlankIsOneWhateverItLooksLike() {
+    for (String text : List.of("1\u000bor\u000b1=1", "1\u000cor\u000c1=1")) {
+      sql("select * from shop where id = " + text).sends("query id", Base64.getEncoder().encodeToString(text.getBytes())).writes("select * from shop where id = ").isBlocked(Choice.QUERY_GRAMMAR);
+    }
+  }
+
+  @Test
+  void aListMayBeSentWithItsParentheses() {
+    sql("select * from shop where id in (3,5,8)").sends("query ids", "(3,5,8)").writes("select * from shop where id in ").isAllowed();
   }
 }

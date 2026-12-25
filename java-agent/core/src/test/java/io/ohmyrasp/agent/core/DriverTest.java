@@ -31,6 +31,15 @@ class DriverTest {
     database(type).sends("form url", type).isBlocked(Choice.LOAD_CODE);
   }
 
+  /** Some letters are two when they are written small. What stands behind them is still found where it is. */
+  @Test
+  void aLetterThatGrowsHidesNoOption() {
+    for (String name : new String[] {"\u0130", "\u0130\u0130\u0130"}) {
+      String url = "jdbc:h2:mem:" + name + ";INIT=RUNSCRIPT FROM 'a.sql'";
+      database(url).sends("form url", url).isBlocked(Choice.LOAD_CODE);
+    }
+  }
+
   /** The driver asks the server for the names of its alphabets and makes objects of the answer. */
   @Test
   void aDriverThatRebuildsWhatAServerSendsIsAnAttackWhoeverAsksForIt() {

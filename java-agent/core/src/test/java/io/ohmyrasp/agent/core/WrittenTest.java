@@ -326,4 +326,14 @@ class WrittenTest {
       IndexTest.assertQuick(text.substring(0, 12), () -> body(text));
     }
   }
+
+  @Test
+  void aNumberInADocumentMayHaveAnyNumberOfZeros() {
+    start("id").sends("body", "<c>&#x0000000000069;&#x0000000000064;</c>").isBlocked(Choice.START_PROGRAM);
+  }
+
+  @Test
+  void aZeroIsReadLikeAnyOtherLetter() {
+    assertTrue(new Written("a&#0;b").all().knows("a\0b"), "&#0;");
+  }
 }

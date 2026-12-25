@@ -17,117 +17,23 @@ record Tokens(String text, Language language, List<Token> list) {
   record Token(Kind kind, int from, int to, boolean closed) {}
 
   /** What this thread cut last. Whoever looks at many parts of one text asks for it again and again. */
-  private static final ThreadLocal<SoftReference<Tokens>> LAST = new ThreadLocal<>();
+  static final ThreadLocal<SoftReference<List<Tokens>>> LAST = new ThreadLocal<>();
 
   static Tokens of(String text, Language language) {
-    SoftReference<Tokens> last = LAST.get();
-    Tokens known = last == null ? null : last.get();
-    if (known != null && known.text == text && known.language == language) return known;
-    known = cut(text, language);
+    return readings(text, language).get(0);
+  }
+
+  /** The text in every way in which an engine for the language may read it. Without code in a text they are all the same. */
+  static List<Tokens> readings(String text, Language language) {
+    SoftReference<List<Tokens>> last = LAST.get();
+    List<Tokens> known = last == null ? null : last.get();
+    if (known != null && known.get(0).text == text && known.get(0).language == language) return known;
+    known = new ArrayList<>(2);
+    for (String expands : language.expands) {
+      if (known.isEmpty() || text.indexOf("${") >= 0 || text.indexOf("#{") >= 0) known.add(new Tokens(text, language, new Lexer(text, language, expands).cut()));
+    }
     LAST.set(new SoftReference<>(known));
     return known;
-  }
-
-  private static Tokens cut(String text, Language language) {
-    var list = new ArrayList<Token>();
-    if (language == Language.TEMPLATE) {
-      template(text, list);
-      return new Tokens(text, language, list);
-    }
-    int at = 0;
-    while (at < text.length()) {
-      char c = text.charAt(at);
-      if (Character.isWhitespace(c) && !(c == '\n' && language.isShell())) {
-        at++;
-        continue;
-      }
-      Token next = next(text, at, language);
-      list.add(next);
-      at = next.to;
-    }
-    return new Tokens(text, language, list);
-  }
-
-  /** Cuts a template. Its engine runs what follows a dollar or a hash sign; everything else is text for the reader. */
-  private static void template(String text, List<Token> list) {
-    int said = 0;
-    for (int at = 0; at < text.length(); ) {
-      int code = at + 1;
-      boolean sign = "$#".indexOf(text.charAt(at)) >= 0;
-      while (sign && code < text.length() && "!@".indexOf(text.charAt(code)) >= 0) code++;
-      boolean braces = sign && code < text.length() && text.charAt(code) == '{';
-      if (braces) code++;
-      if (!sign || code >= text.length() || !braces && !Character.isLetter(text.charAt(code))) {
-        at++;
-        continue;
-      }
-      if (at > said) list.add(new Token(Kind.TEXT, said, at, true));
-      at = said = code(text, code, braces, list);
-    }
-    if (said < text.length()) list.add(new Token(Kind.TEXT, said, text.length(), true));
-  }
-
-  /** Adds the tokens of the code that starts at {@code at} and returns where it ends: at its brace, or after a chain of names and calls. */
-  private static int code(String text, int at, boolean braces, List<Token> list) {
-    int depth = 0;
-    for (boolean name = !braces; at < text.length(); ) {
-      char c = text.charAt(at);
-      if (depth == 0 && braces && c == '}') return at + 1;
-      if (Character.isWhitespace(c)) {
-        int next = at;
-        while (next < text.length() && Character.isWhitespace(text.charAt(next))) next++;
-        if (depth == 0 && !braces && (next == text.length() || text.charAt(next) != '(')) return at;
-        at = next;
-        continue;
-      }
-      if (depth == 0 && !braces && !name && ".([".indexOf(c) < 0) return at;
-      Token token = next(text, at, Language.EXPRESSION);
-      if ("([{".indexOf(c) >= 0) depth++;
-      else if (")]}".indexOf(c) >= 0) depth--;
-      name = c == '.';
-      list.add(token);
-      at = token.to;
-    }
-    return at;
-  }
-
-  private static Token next(String text, int from, Language language) {
-    char c = text.charAt(from);
-    for (String opening : language.lineComments) {
-      if (text.startsWith(opening, from)) {
-        int end = text.indexOf('\n', from);
-        return new Token(Kind.COMMENT, from, end < 0 ? text.length() : end, true);
-      }
-    }
-    if (language.blockComments && text.startsWith("/*", from)) {
-      int end = text.indexOf("*/", from + 2);
-      return new Token(Kind.COMMENT, from, end < 0 ? text.length() : end + 2, end >= 0);
-    }
-    if (language.quotes.indexOf(c) >= 0) return literal(text, from, language);
-    if (language.inWord(c) || language.backslash && language.isShell() && c == '\\') {
-      int to = from;
-      while (to < text.length() && (language.inWord(text.charAt(to)) || language.isShell() && language.backslash && text.charAt(to) == '\\')) {
-        to += text.charAt(to) == '\\' && language.backslash ? 2 : 1;
-      }
-      return new Token(Character.isDigit(c) ? Kind.NUMBER : Kind.WORD, from, Math.min(to, text.length()), true);
-    }
-    return new Token(Kind.SYMBOL, from, from + 1, true);
-  }
-
-  private static Token literal(String text, int from, Language language) {
-    char quote = text.charAt(from);
-    // In a POSIX shell a backslash is an ordinary character between single quotes.
-    boolean backslash = language.backslash && !(language == Language.SHELL && quote == '\'');
-    for (int at = from + 1; at < text.length(); at++) {
-      char c = text.charAt(at);
-      if (c == '\\' && backslash) {
-        at++;
-      } else if (c == quote) {
-        if (language.doubled && at + 1 < text.length() && text.charAt(at + 1) == quote) at++;
-        else return new Token(Kind.LITERAL, from, at + 1, true);
-      }
-    }
-    return new Token(Kind.LITERAL, from, text.length(), false);
   }
 
   /** The number of the first token that goes on behind {@code place}. */
@@ -158,7 +64,8 @@ record Tokens(String text, Language language, List<Token> list) {
   /** Whether the stretch only adds to what a comment says. MySQL runs a comment that starts with an exclamation mark. */
   private boolean isInsideComment(Token comment, int from, int to) {
     boolean block = text.startsWith("/*", comment.from);
-    return from >= comment.from + 2 && !text.startsWith("/*!", comment.from) && to <= comment.to - (block && comment.closed ? 2 : 0);
+    int begin = comment.from + (text.charAt(comment.from) == '#' ? 1 : 2);
+    return from >= begin && !text.startsWith("/*!", comment.from) && to <= comment.to - (block && comment.closed ? 2 : 0);
   }
 
   /** Whether the part only fills in values: it stays inside one token, or lists whole values. */
@@ -184,8 +91,8 @@ record Tokens(String text, Language language, List<Token> list) {
         case SYMBOL -> {
           char c = text.charAt(token.from);
           if (c == '(') {
-            // A word before a parenthesis makes a call.
-            if (before == null || before.kind == Kind.WORD) return false;
+            // A word before a parenthesis makes a call. When the program wrote it, this is the list that it asks for.
+            if (before != null && before.kind == Kind.WORD) return false;
             depth++;
           } else if (c == ')') {
             if (--depth < 0) return false;
@@ -236,11 +143,6 @@ record Tokens(String text, Language language, List<Token> list) {
 
   String text(Token token) {
     return text.substring(token.from, token.to);
-  }
-
-  /** The text of the first token. */
-  String first() {
-    return text(list.get(0));
   }
 
   /** Whether {@code words} stand next to each other from token number {@code at} on. */

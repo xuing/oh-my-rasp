@@ -96,6 +96,23 @@ class FileTest {
     assertFalse(UseFile.isScript("/tmp/chart.png"));
   }
 
+  /** People who write scripts type them, and the program puts lines of its own around that. A stranger may not add any. */
+  @Test
+  void whoeverWasLetInMayTypeLinesOfAScript() {
+    for (String typed : new String[] {"tar czf a.tgz $HOME", "cd /srv\nls | wc"}) {
+      Seen job = write("/srv/jobs/a.sh", "#!/bin/sh\n" + typed + "\nexit 0\n").sends("form script", typed).writes("#!/bin/sh", "exit 0");
+      job.isBlocked(Choice.WRITE_CODE);
+      job.byUser().isRecorded(Choice.WRITE_CODE);
+    }
+    write("/srv/jobs/a.sh", "echo hi\nls | wc\n").sends("form text", "hi\nls | wc").writes("echo ").byUser().isBlocked(Choice.WRITE_CODE);
+  }
+
+  /** Many forms send one to say where to go on. */
+  @Test
+  void aSlashAloneNamesNoFile() {
+    read("/").sends("query next", "/").byStranger().isAllowed();
+  }
+
   /** Gnuplot runs a command wherever a value may stand. OpenTSDB, CVE-2020-35476. No program draws a chart like that. */
   @Test
   void aChartThatStartsAProgramIsAnAttackWhoeverWroteIt() {
@@ -142,5 +159,57 @@ class FileTest {
     forward("/app/rest/users;.jsp").sends("query suffix", ";.jsp").writes("/app/rest/users").isBlocked(Choice.MISLEAD_CHECK);
     // Whoever says the directory only has not said which page it is.
     forward("/WEB-INF/home.jsp").sends("query part", "/WEB-INF/").writes("home.jsp").isAllowed();
+  }
+
+  /** java.io.File and java.nio.file.Path make one slash out of two before anybody opens the file, and most programs take out "/./" and "/x/..". */
+  @Test
+  void anotherSlashHidesNobody() {
+    for (String sent : new String[] {"/etc//passwd", "/etc/./passwd", "/etc/x/../passwd", "../../etc//passwd", "file:///etc//passwd"}) {
+      read("/etc/passwd").sends("query file", sent).isBlocked(Choice.READ_PRIVATE);
+    }
+  }
+
+  @Test
+  void anotherSlashHidesNobodyWhoWasLetIn() {
+    for (String sent : new String[] {"/etc//shadow", "/etc/./shadow"}) read("/etc/shadow").sends("query file", sent).byUser().isBlocked(Choice.READ_PRIVATE);
+  }
+
+  @Test
+  void anotherSlashOpensNoHiddenDirectory() {
+    for (String sent : new String[] {"WEB-INF//web.xml", "WEB-INF/./web.xml"}) read("/srv/shop/WEB-INF/web.xml").sends("query file", sent).writes("/srv/shop/").isBlocked(Choice.READ_PRIVATE);
+  }
+
+  /** The lower case of the letter that a Turkish keyboard has beside the i is two characters long, and the judgement ends in an exception. The agent then lets the file be written. */
+  @Test
+  void aLetterThatGrowsLetsNoPageThrough() {
+    write("/srv/webapps/shop/upload/\u0130.jsp").sends("filename", "\u0130.jsp").isBlocked(Choice.WRITE_RUNNABLE);
+  }
+
+  /** The program gives the upload a new name and keeps the suffix. Windows drops the dot at the end. */
+  @Test
+  void aDotBehindTheSuffixLetsNoPageThrough() {
+    for (String suffix : new String[] {"jsp.", "JSP.", "jspx."}) {
+      write("/srv/webapps/shop/upload/7." + suffix).sends("form type", suffix).writes("/srv/webapps/shop/upload/", "7.").isBlocked(Choice.WRITE_RUNNABLE);
+    }
+  }
+
+  /** Whole paths of files that are nobody's secret. A stranger may not name them, and in these forms he may. */
+  @Test
+  void aWholePathIsOneHoweverItBegins() {
+    String path = "/srv/shop/report.txt";
+    for (String sent : new String[] {"/" + path, "file:" + path, "file://" + path, "path:" + path}) read(path).sends("query file", sent).byStranger().isBlocked(Choice.READ_ELSEWHERE);
+  }
+
+  @Test
+  void aDirectoryMayHaveABlankInItsName() {
+    for (String path : new String[] {"C:\\Program Files\\Shop\\users.txt", "/my shop/report.txt"}) read(path).sends("query file", path).byStranger().isBlocked(Choice.READ_ELSEWHERE);
+  }
+
+  /** The program works out where the path leads. A sign in the name of a directory that he goes into and out of again hides the way up. */
+  @Test
+  void aSignInANameHidesNoStepUp() {
+    for (String sent : new String[] {"../a&b/../conf/app.xml", "../a b/../conf/app.xml", "../a,b/../conf/app.xml"}) {
+      read("/srv/shop/conf/app.xml").sends("query file", sent).writes("/srv/shop/").isBlocked(Choice.READ_ELSEWHERE);
+    }
   }
 }
