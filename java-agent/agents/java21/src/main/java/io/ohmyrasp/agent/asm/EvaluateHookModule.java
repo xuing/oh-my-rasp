@@ -20,8 +20,6 @@ final class EvaluateHookModule extends HookTable {
         jexl       org/apache/commons/jexl2/internal/*                          FIRST            compile parse evaluate execute <init>
         jexl       org/apache/commons/jexl3/JexlEngine                          FIRST            createExpression createScript
         jexl       org/apache/commons/jexl3/internal/*                          FIRST            createExpression createScript createTemplate compile parse evaluate execute <init>
-        el         javax/el/ExpressionFactory                                   FIRST            createValueExpression createMethodExpression
-        el         jakarta/el/ExpressionFactory                                 FIRST            createValueExpression createMethodExpression
         el         javax/el/ELProcessor                                         FIRST            eval getValue setValue
         el         jakarta/el/ELProcessor                                       FIRST            eval getValue setValue
         el         */ExpressionFactoryImpl                                      FIRST            createValueExpression createMethodExpression
@@ -37,6 +35,7 @@ final class EvaluateHookModule extends HookTable {
         jxpath     org/apache/commons/jxpath/ri/JXPath*                         FIRST            compile getValue setValue iterate selectNodes selectSingleNode removePath createPath createPathAndSetValue <init>
         expression com/googlecode/aviator/AviatorEvaluator*                     FIRST            execute compile eval
         expression com/ql/util/express/ExpressRunner                            FIRST            execute compile eval
+        expression com/alibaba/qlexpress4/Express4Runner                        FIRST            execute executeTemplate executeWithAliasObjects addFunctionsDefinedInScript
         jiffle     it/geosolutions/jaiext/jiffle/Jiffle*                        FIRST            setScript script <init>
         script     *ScriptEngine                                                FIRST            eval compile
         script     *ScriptEngineImpl                                            FIRST            eval compile
