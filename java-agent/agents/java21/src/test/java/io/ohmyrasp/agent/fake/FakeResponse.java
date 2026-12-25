@@ -45,7 +45,7 @@ public final class FakeResponse {
 
   public void sendRedirect(String location) {
     if (hasLeft) throw new IllegalStateException("a part of the answer has left");
-    OhMyRaspHooks.beforeResponseReset();
+    OhMyRaspHooks.afterResponseReset();
     redirectedTo = location;
   }
 

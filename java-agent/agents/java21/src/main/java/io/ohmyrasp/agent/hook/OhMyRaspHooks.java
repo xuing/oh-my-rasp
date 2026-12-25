@@ -70,7 +70,7 @@ public final class OhMyRaspHooks {
   public static void observeResponseChar(int value) { if (!inactive()) ResponseHooks.letter((char) value); }
   public static void observeResponseString(String text, int from, int count) { if (!inactive()) ResponseHooks.text(text, from, count); }
   public static void observeResponseByteBuffer(ByteBuffer buffer) { if (!inactive()) ResponseHooks.buffer(buffer); }
-  public static void beforeResponseReset() { if (!inactive()) ResponseHooks.startAgain(); }
+  public static void afterResponseReset() { if (!inactive()) ResponseHooks.startAgain(); }
   public static void beforeResponseFlush() { if (!inactive()) ResponseHooks.inspect(); }
 
   // ---- What comes in on connections that others opened ----

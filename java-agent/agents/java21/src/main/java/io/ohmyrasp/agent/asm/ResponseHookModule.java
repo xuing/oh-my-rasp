@@ -6,7 +6,7 @@ import java.util.List;
 final class ResponseHookModule extends HookTable {
   ResponseHookModule() {
     before("org/apache/catalina/connector/OutputBuffer.doFlush(Z)V", "beforeResponseFlush()V");
-    before("org/apache/catalina/connector/OutputBuffer.reset(Z)V", "beforeResponseReset()V");
+    after("org/apache/catalina/connector/OutputBuffer.reset(Z)V", "afterResponseReset()V");
     before("org/apache/catalina/connector/OutputBuffer.write(I)V", "observeResponseChar(I)V", 0);
     before("org/apache/catalina/connector/OutputBuffer.writeByte(I)V", "observeResponseByte(I)V", 0);
     before("*/HttpOutput.write(I)V", "observeResponseByte(I)V", 0);
@@ -17,7 +17,8 @@ final class ResponseHookModule extends HookTable {
       before(buffer + ".write([CII)V", "observeResponseChars([CII)V", 0, 1, 2);
       before(buffer + ".write(Ljava/lang/String;II)V", "observeResponseString(Ljava/lang/String;II)V", 0, 1, 2);
       before(buffer + ".write(Ljava/nio/ByteBuffer;)V", "observeResponseByteBuffer(Ljava/nio/ByteBuffer;)V", 0);
-      before(buffer + ".resetBuffer()V", "beforeResponseReset()V");
+      // When a part of the answer has left, some of these throw and keep the rest.
+      after(buffer + ".resetBuffer()V", "afterResponseReset()V");
     }
   }
 }
