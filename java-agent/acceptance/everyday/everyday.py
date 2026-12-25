@@ -10,17 +10,20 @@ private addresses. Nothing of what they do may be refused, and what they ask for
   python3 java-agent/acceptance/everyday/everyday.py --agent ohmyrasp-agent-all.jar metabase    # this one
   python3 java-agent/acceptance/everyday/everyday.py metabase                                   # without the agent
 
-Each file in products/ is one product: how it starts, and a function `use` that does the work.
+Each file in products/ is one product: how it starts, and a function `use` that does the work. A step that fails without
+the agent is a mistake in that file. With `--watch` the agent refuses nothing and only says what it would refuse, so that
+one refusal does not hide the next.
 """
 from __future__ import annotations
 
 import argparse
-import contextlib
+import base64
 import http.client
 import http.cookiejar
 import importlib.util
 import json
 import re
+import ssl
 import subprocess
 import sys
 import time
@@ -28,6 +31,7 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Container
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -36,6 +40,16 @@ RESULTS = HERE.parents[1] / "logs" / "everyday"
 # The addresses of the first network are kept for documentation (RFC 5737). They are public ones to the agent.
 OUTSIDE = ("ohmyrasp-everyday-outside", "203.0.113")
 INSIDE = ("ohmyrasp-everyday-inside", "10.213.0")
+SUCCESS = range(200, 300)
+MAIL = """printf '220 mail\\r\\n'
+while read -r word more; do
+  case "$word" in
+    [Dd][Aa]*) printf '354 go on\\r\\n'; while read -r line; do echo "$line" > /proc/1/fd/1; [ "${line%?}" = . ] && break; done; printf '250 ok\\r\\n' ;;
+    [Qq]*) printf '221 bye\\r\\n'; exit ;;
+    *) printf '250 ok\\r\\n' ;;
+  esac
+done
+"""
 
 
 def docker(*command: str, check: bool = True) -> str:
@@ -65,28 +79,34 @@ class Answer:
 
 @dataclass
 class User:
-    """Somebody with a browser: it keeps cookies and says who it is, and follows no redirect unless told to."""
+    """Somebody with a browser, or a program: it keeps cookies and says who it is, and follows no redirect unless told to."""
 
     base: str
     headers: dict[str, str] = field(default_factory=dict)
+    is_program: bool = False
 
     def __post_init__(self) -> None:
-        self.cookies = http.cookiejar.CookieJar(http.cookiejar.DefaultCookiePolicy(rfc2965=False, strict_ns_domain=0))
+        self.cookies = http.cookiejar.CookieJar(http.cookiejar.DefaultCookiePolicy(rfc2965=False, strict_ns_domain=0, secure_protocols=("http", "https")))
         no_redirect = type("Stay", (urllib.request.HTTPRedirectHandler,), {"redirect_request": lambda *_: None})
-        self.open = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(self.cookies), no_redirect).open
+        # A product that comes with HTTPS signs its own certificate.
+        trusting = urllib.request.HTTPSHandler(context=ssl._create_unverified_context())
+        self.open = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(self.cookies), no_redirect, trusting).open
 
     def ask(self, method: str, path: str, *, data: object = None, form: dict | None = None, files: dict | None = None,
-            headers: dict | None = None, expect: int | tuple[int, ...] = 200, says: str = "") -> Answer:
-        """Sends one request. `data` goes as JSON, or as it is when it is bytes."""
-        sent = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
-                "Accept": "*/*", "Accept-Language": "en-US,en;q=0.9", "Origin": self.base, "Referer": self.base + "/",
-                "Sec-Fetch-Site": "same-origin", **self.headers, **(headers or {})}
+            headers: dict | None = None, expect: int | Container[int] = SUCCESS, says: str = "") -> Answer:
+        """Sends one request. `data` goes as JSON, or as it is when it is bytes. `files` may hold plain fields, too, where their order counts."""
+        kind = {"User-Agent": "curl/8.17.0", "Accept": "*/*"} if self.is_program else {
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36", "Accept": "*/*",
+            "Accept-Language": "en-US,en;q=0.9", "Origin": self.base, "Referer": self.base + "/", "Sec-Fetch-Site": "same-origin"}
+        sent = {**kind, **self.headers, **(headers or {})}
         body = None
         if files is not None:
             limit = "----WebKitFormBoundaryRf5Yw2t7cKzBv1Qe"
-            parts = [f'--{limit}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode() for name, value in (form or {}).items()]
-            for name, (file, kind, content) in files.items():
-                parts.append(f'--{limit}\r\nContent-Disposition: form-data; name="{name}"; filename="{file}"\r\nContent-Type: {kind}\r\n\r\n'.encode() + content + b"\r\n")
+            parts = []
+            for name, value in {**(form or {}), **files}.items():
+                file, kind, content = value if isinstance(value, tuple) else ("", "", str(value).encode())
+                more = f'; filename="{file}"\r\nContent-Type: {kind}' if kind else ""
+                parts.append(f'--{limit}\r\nContent-Disposition: form-data; name="{name}"{more}\r\n\r\n'.encode() + content + b"\r\n")
             body, sent["Content-Type"] = b"".join(parts) + f"--{limit}--\r\n".encode(), f"multipart/form-data; boundary={limit}"
         elif form is not None:
             body = urllib.parse.urlencode(form, doseq=True).encode()
@@ -102,10 +122,14 @@ class User:
                 answer = Answer(reply.status, dict(reply.headers), reply.read())
         except urllib.error.HTTPError as reply:
             answer = Answer(reply.code, dict(reply.headers), reply.read())
-        wanted = (expect,) if isinstance(expect, int) else expect
-        if answer.status not in wanted or says not in answer.text:
-            raise Refused(f"{method} {path} answered {answer.status}, not {' or '.join(map(str, wanted))}{' with ' + says if says else ''}: {answer.text[:600]}")
+        if answer.status not in ((expect,) if isinstance(expect, int) else expect) or says not in answer.text:
+            raise Refused(f"{method} {path} answered {answer.status}, not {expect}{' with ' + says if says else ''}: {answer.text[:600]}")
         return answer
+
+    def cookie(self, name: str, value: str) -> None:
+        """Sets a cookie as a script of the page does."""
+        host = urllib.parse.urlsplit(self.base).hostname
+        self.cookies.set_cookie(http.cookiejar.Cookie(0, name, value, None, False, host, True, False, "/", True, False, None, False, None, None, {}))
 
     def get(self, path: str, **more) -> Answer:
         return self.ask("GET", path, **more)
@@ -120,39 +144,62 @@ class User:
 class Product:
     """One product and the machines around it. Everything it starts is gone when it ends."""
 
-    def __init__(self, name: str, agent: Path | None, recorder: bool) -> None:
-        self.name, self.agent = name, agent
+    def __init__(self, name: str, agent: Path | None, blocks: bool) -> None:
+        self.name, self.agent, self.blocks = name, agent, blocks
         self.out = RESULTS / name
         self.containers: list[str] = []
         self.steps: list[tuple[float, str]] = [(0.0, "starts")]
-        self.base = ""
-        self.recorder = recorder
+        self.base = self.container = ""
 
     def machine(self, name: str, image: str, *args: str, env: dict[str, str] | None = None, options: tuple[str, ...] = ()) -> str:
-        """Starts something else that the product needs, inside, and returns its private address."""
+        """Starts something else that the product needs, inside, and returns its private address. Its name is `name`.`product`.example."""
         container = f"ohmyrasp-everyday-{self.name}-{name}"
         docker("rm", "-f", container, check=False)
         self.containers.append(container)
-        docker("run", "-d", "--name", container, "--network", INSIDE[0], *(f"--env={key}={value}" for key, value in (env or {}).items()), *options, image, *args)
+        docker("run", "-d", "--name", container, "--network", INSIDE[0], "--network-alias", f"{name}.{self.name}.example",
+               *(f"--env={key}={value}" for key, value in (env or {}).items()), *options, image, *args)
         return docker("inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", container)
 
+    def site(self, name: str, answers: str | dict[str, str] = '{"status":"ok"}') -> str:
+        """A machine inside with a web server that gives everybody the same answer, or one for each path that `answers` names."""
+        pages = answers if isinstance(answers, dict) else {"/": answers}
+        places = "".join(f"location {path} {{ default_type {'text/html' if says.startswith('<') else 'application/json'}; return 200 '{says}'; }} " for path, says in pages.items())
+        return self.machine(name, "nginx:1.31.11-alpine-slim", "sh", "-c", 'printf %s "$1" > /etc/nginx/conf.d/default.conf && exec nginx -g "daemon off;"', "sh", f"server {{ listen 80; {places}}}")
+
+    def mail(self, name: str) -> str:
+        """A machine inside with a mail server on port 25 that takes each letter and says it on its console."""
+        return self.machine(name, "nginx:1.31.11-alpine-slim", "sh", "-c", 'printf %s "$1" > /mail.sh && exec nc -lk -p 25 -e sh /mail.sh', "sh", MAIL)
+
+    def hears(self, name: str, says: str, seconds: int = 60) -> None:
+        """Waits until the machine `name` says `says` on its console, as a web server does for each request it gets."""
+        end = time.time() + seconds
+        while says not in (heard := subprocess.run(["docker", "logs", f"ohmyrasp-everyday-{self.name}-{name}"], capture_output=True, check=False).stdout.decode(errors="replace")):
+            if time.time() > end:
+                raise Refused(f"{name} did not hear {says}: {heard[-300:]}")
+            time.sleep(1)
+
     def within(self, name: str, *command: str, stdin: bytes = b"", seconds: int = 120) -> str:
-        """Runs a command in the machine `name`, again and again until it succeeds."""
+        """Runs a command in the machine `name`, or in the one of the product when that is empty, again and again until it succeeds."""
+        container = f"ohmyrasp-everyday-{self.name}-{name}" if name else self.container
         end = time.time() + seconds
         while True:
-            done = subprocess.run(["docker", "exec", "-i", f"ohmyrasp-everyday-{self.name}-{name}", *command], input=stdin, capture_output=True, check=False)
+            done = subprocess.run(["docker", "exec", "-i", container, *command], input=stdin, capture_output=True, check=False)
             if done.returncode == 0:
                 return done.stdout.decode(errors="replace")
             if time.time() > end:
                 raise Refused(f"{command[0]} in {name}: {done.stderr.decode(errors='replace')[:300]}")
             time.sleep(1)
 
+    def fetch(self, path: str) -> bytes:
+        """The content of a file on the product's own machine."""
+        return subprocess.run(["docker", "exec", self.container, "cat", path], capture_output=True, check=True).stdout
+
     def pause(self, seconds: float) -> None:
         """Lets the product finish what it does behind its user's back."""
         time.sleep(seconds)
 
     def start(self, image: str, port: int, *args: str, env: dict[str, str] | None = None, options: tuple[str, ...] = (), java: str = "JAVA_TOOL_OPTIONS",
-              ready: str = "/", status: int | tuple[int, ...] = 200, seconds: int = 420) -> None:
+              ready: str = "/", status: int | tuple[int, ...] = 200, seconds: int = 420, scheme: str = "http") -> None:
         """Starts the product with the agent and waits until it answers at `ready`."""
         self.container = f"ohmyrasp-everyday-{self.name}"
         docker("rm", "-f", self.container, check=False)
@@ -166,14 +213,14 @@ class Product:
         settings = dict(env or {})
         mounts: list[str] = []
         if self.agent:
-            words = "-javaagent:/ohmyrasp/agent.jar -Dohmyrasp.log=/ohmyrasp/log/events.jsonl -Dohmyrasp.block=true"
+            words = f"-javaagent:/ohmyrasp/agent.jar -Dohmyrasp.log=/ohmyrasp/log/events.jsonl -Dohmyrasp.block=true{'' if self.blocks else ' -Dohmyrasp.mode=monitor'}"
             settings[java] = f"{settings[java]} {words}" if java in settings else words
             mounts = ["-v", f"{self.agent}:/ohmyrasp/agent.jar:ro", "-v", f"{self.out}:/ohmyrasp/log"]
         docker("create", "--name", self.container, "--network", OUTSIDE[0], *mounts, *(f"--env={key}={value}" for key, value in settings.items()), *options, image, *args)
         docker("network", "connect", INSIDE[0], self.container)
         docker("start", self.container)
         address = docker("inspect", "-f", "{{(index .NetworkSettings.Networks \"" + OUTSIDE[0] + "\").IPAddress}}", self.container)
-        self.base = f"http://{address}:{port}"
+        self.base = f"{scheme}://{address}:{port}"
         self.wait(ready, status, seconds)
 
     def wait(self, path: str, status: int | tuple[int, ...] = 200, seconds: int = 420) -> None:
@@ -190,8 +237,15 @@ class Product:
             time.sleep(1)
         raise Refused(f"it did not start within {seconds} s: {last[:300]}")
 
-    def user(self, **headers: str) -> User:
-        return User(self.base, {name.replace("_", "-"): value for name, value in headers.items()})
+    def user(self, basic: str = "", is_program: bool = False, **headers: str) -> User:
+        """Somebody new. `basic` is a name and a password, as in ann:secret, that he sends each time."""
+        if basic:
+            headers["Authorization"] = "Basic " + base64.b64encode(basic.encode()).decode()
+        return User(self.base, {name.replace("_", "-"): value for name, value in headers.items()}, is_program=is_program)
+
+    def program(self, basic: str = "", **headers: str) -> User:
+        """A user that is no person with a browser."""
+        return self.user(basic, is_program=True, **headers)
 
     def does(self, what: str) -> None:
         """Says what its user does next. What the agent reports from now on belongs to it."""
@@ -204,10 +258,14 @@ class Product:
     def step_at(self, moment: float) -> str:
         return [what for started, what in self.steps if started <= moment][-1]
 
+    def log(self) -> str:
+        """What the product said on its console, which is kept beside the events."""
+        text = subprocess.run(["docker", "logs", self.container], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", check=False).stdout
+        (self.out / "container.log").write_text(text)
+        return text
+
     def close(self) -> None:
         for container in reversed(self.containers):
-            if container == self.container:
-                (self.out / "container.log").write_text(subprocess.run(["docker", "logs", container], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", check=False).stdout)
             docker("rm", "-f", "-v", container, check=False)
 
 
@@ -226,18 +284,18 @@ def networks() -> None:
             docker("network", "create", "--subnet", f"{addresses}.0/24", name)
 
 
-def run(name: str, agent: Path | None, keep: bool) -> bool:
+def run(name: str, agent: Path | None, blocks: bool, keep: bool) -> bool:
     spec = importlib.util.spec_from_file_location(name, HERE / "products" / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    product = Product(name, agent, False)
-    product.container = ""
+    product = Product(name, agent, blocks)
     problems: list[str] = []
     began = time.time()
     try:
         module.use(product)
     except Exception as no:  # noqa: BLE001 (whatever goes wrong is what this run is for)
         problems.append(f"while it {product.steps[-1][1]}: {no}" if isinstance(no, Refused) else traceback.format_exc())
+    said = product.log() if product.container else ""
     if agent:
         time.sleep(2)  # The agent writes its log on a thread of its own.
         events = product.events()
@@ -247,11 +305,15 @@ def run(name: str, agent: Path | None, keep: bool) -> bool:
             if event.get("diagnostic") == "hook_failure":
                 problems.append(f"the agent failed: {json.dumps(event)[:400]}")
             elif event.get("kind") == "detection":
-                said = f"{event.get('action')} {event.get('algorithm')} while it {product.step_at(moment(event))}: {event.get('message', '')} {json.dumps(event.get('details', {}))[:700]}"
-                if event.get("action") == "block":
-                    problems.append(said)
+                found = f"{event.get('action')} {event.get('algorithm')} while it {product.step_at(moment(event))}: {event.get('message', '')} {json.dumps(event.get('details', {}))[:700]}"
+                if event.get("action") == "log":
+                    print(f"  recorded: {found}")
                 else:
-                    print(f"  recorded: {said}")
+                    problems.append(found)
+        # What was refused shows up in there, too. But when nothing was, no line may speak of a class of the agent.
+        ours = [line for line in said.splitlines() if re.search(r"io[./]ohmyrasp", line) and not line.startswith("[OHMYRASP]")]
+        if ours and not any(event.get("kind") == "detection" and event.get("action") == "block" for event in events):
+            problems.append(f"the agent shows up in the log of the product: {ours[0][:400]}")
     for problem in problems:
         print(f"  PROBLEM {problem}")
     print(f"{'FAILED' if problems else 'OK'} {name} in {time.time() - began:.0f} s, {len(product.steps) - 1} kinds of work", flush=True)
@@ -263,12 +325,13 @@ def run(name: str, agent: Path | None, keep: bool) -> bool:
 def main() -> int:
     options = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     options.add_argument("--agent", type=Path)
+    options.add_argument("--watch", action="store_true", help="refuse nothing, and say what would be refused")
     options.add_argument("--keep", action="store_true", help="leave the containers for a look")
     options.add_argument("product", nargs="*")
     options = options.parse_args()
     names = options.product or sorted(file.stem for file in (HERE / "products").glob("*.py"))
     networks()
-    good = [run(name, options.agent and options.agent.resolve(), options.keep) for name in names]
+    good = [run(name, options.agent and options.agent.resolve(), not options.watch, options.keep) for name in names]
     return 0 if all(good) else 1
 
 

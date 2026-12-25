@@ -106,8 +106,12 @@ final class Inputs extends Sent {
     if (isForged(context.method(), context.headers())) return Caller.STRANGER;
     boolean serves = ServedRequest.is(context);
     Caller caller = Login.caller(serves ? ServedRequest.object() : null);
-    if (serves) context.setCaller(caller);
-    else if (caller == Caller.NOT_KNOWN) caller = context.caller();
+    if (serves) {
+      context.setCaller(caller);
+      Arrivals.known(ServedRequest.object(), caller);
+    } else if (caller == Caller.NOT_KNOWN) {
+      caller = context.caller();
+    }
     return orBySecret(caller);
   }
 

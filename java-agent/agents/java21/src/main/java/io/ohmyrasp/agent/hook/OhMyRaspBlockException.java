@@ -2,7 +2,11 @@ package io.ohmyrasp.agent.hook;
 
 import io.ohmyrasp.agent.model.Detection;
 
-public final class OhMyRaspBlockException extends RuntimeException {
+/**
+ * What a program gets in place of the operation. The JDK says that connecting, opening files, starting programs and defining
+ * classes may throw this kind, so programs are ready for it. A thread that connects for everybody would end with another one.
+ */
+public final class OhMyRaspBlockException extends SecurityException {
   private final Detection detection;
 
   private final boolean redirected;

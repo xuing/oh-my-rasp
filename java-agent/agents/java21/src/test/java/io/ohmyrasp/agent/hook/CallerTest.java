@@ -1,7 +1,9 @@
 package io.ohmyrasp.agent.hook;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.fail;
 
+import com.usthe.sureness.util.SurenessContextHolder;
 import io.ohmyrasp.agent.core.Request;
 import io.ohmyrasp.agent.core.Request.Caller;
 import io.ohmyrasp.agent.core.Request.From;
@@ -12,6 +14,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.Enumeration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import org.apache.shiro.util.ThreadContext;
@@ -19,6 +22,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.keycloak.utils.KeycloakSessionUtil;
+import org.sonar.server.user.ThreadLocalUserSession;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 /** Who the client is, by the program's own login, and where he is. What he may do hangs on both. */
@@ -32,7 +39,8 @@ class CallerTest extends ProgramTest {
 
   @BeforeAll
   static void theProgramLoadedThem() {
-    for (Class<?> login : List.of(SecurityContextHolder.class, ThreadContext.class)) {
+    for (Class<?> login : List.of(SecurityContextHolder.class, ThreadContext.class, SurenessContextHolder.class, KeycloakSessionUtil.class,
+        ThreadLocalUserSession.class)) {
       Login.defined(login.getClassLoader(), login.getName().replace('.', '/'));
     }
   }
@@ -41,6 +49,8 @@ class CallerTest extends ProgramTest {
   void nobody() {
     SecurityContextHolder.login = null;
     ThreadContext.subject = null;
+    SurenessContextHolder.subject = null;
+    KeycloakSessionUtil.user = null;
   }
 
   private Caller caller(FakeRequest request) {
@@ -66,11 +76,82 @@ class CallerTest extends ProgramTest {
   }
 
   @Test
-  void theServerOrTheSessionMayKnowHim() {
+  void theServerMayKnowHim() {
     assertEquals(Caller.NOT_KNOWN, caller(page()));
     assertEquals(Caller.LET_IN, caller(page().user("alice")));
-    assertEquals(Caller.LET_IN, caller(page().session(new Session("userLogin"))));
+  }
+
+  /** These products put him there after they compared his password, and nobody else. */
+  @ParameterizedTest
+  @ValueSource(strings = {"userLogin", "jive.admin.authToken"})
+  void theSessionMayKnowHim(String name) {
+    assertEquals(Caller.LET_IN, caller(page().session(new Session(name))));
     assertEquals(Caller.NOT_KNOWN, caller(page().session(new Session("theme"))));
+    assertEquals(Caller.NOT_KNOWN, caller(page().with(name, "alice").attribute(name, "alice")));
+  }
+
+  /** These products put him there after they compared his cookie or his token with their database. A client can only send that, or a parameter. */
+  @ParameterizedTest
+  @ValueSource(strings = {"XXL_JOB_LOGIN_IDENTITY", "xxl_sso_user", "session.user"})
+  void theRequestMayKnowHim(String name) {
+    assertEquals(Caller.LET_IN, caller(page().attribute(name, "alice")));
+    assertEquals(Caller.NOT_KNOWN, caller(page().attribute("theme", "alice")));
+    assertEquals(Caller.NOT_KNOWN, caller(page().header("Cookie", name + "=7b7d").with(name, "alice")));
+  }
+
+  /** What Solr keeps in each request that it answers. */
+  public record SolrCall(Object getReq) {}
+
+  /** Solr puts his name around the request for its own use, after it compared his password. */
+  @Test
+  void solrKnowsHim() {
+    String name = "org.apache.solr.servlet.HttpSolrCall";
+    assertEquals(Caller.LET_IN, caller(page().attribute(name, new SolrCall(new FakeRequest.Wrapper(page(), "alice")))));
+    assertEquals(Caller.NOT_KNOWN, caller(page().attribute(name, new SolrCall(page())).with("getReq", "alice")));
+  }
+
+  /** As in Struts, which evaluates the name of an attribute that it does not have. */
+  public record Evaluating(FakeRequest getRequest) {
+    public Enumeration<String> getAttributeNames() {
+      return getRequest.getAttributeNames();
+    }
+
+    public Object getAttribute(String name) {
+      Object value = getRequest.getAttribute(name);
+      return value != null ? value : fail("evaluated " + name);
+    }
+  }
+
+  @Test
+  void nobodyIsAskedForAnAttributeThatIsNotThere() {
+    var request = page().attribute("theme", "dark");
+    serve(request, () -> serve(new Evaluating(request), () -> assertEquals(Caller.NOT_KNOWN, client().caller())));
+  }
+
+  @Test
+  void surenessKnowsWhoAskedForThisPage() {
+    SurenessContextHolder.subject = new SurenessContextHolder.Subject("/page===get");
+    assertEquals(Caller.LET_IN, caller(page()));
+    // Somebody spoke WebSocket in this thread before, and nobody has to log in for the page that it serves now.
+    SurenessContextHolder.subject = new SurenessContextHolder.Subject("/socket===get");
+    assertEquals(Caller.NOT_KNOWN, caller(page()));
+    SurenessContextHolder.subject = null;
+    assertEquals(Caller.NOT_KNOWN, caller(page()));
+  }
+
+  @Test
+  void keycloakKnowsWhoseTokenItChecked() {
+    KeycloakSessionUtil.user = "alice";
+    assertEquals(Caller.LET_IN, caller(page()));
+    KeycloakSessionUtil.user = null;
+    assertEquals(Caller.NOT_KNOWN, caller(page()));
+  }
+
+  @Test
+  void sonarQubeKnowsHimAndNotesADashForAnybodyElse() {
+    assertEquals(Caller.LET_IN, caller(page().attribute("LOGIN", "alice")));
+    assertEquals(Caller.NOT_KNOWN, caller(page().attribute("LOGIN", "-")));
+    assertEquals(Caller.NOT_KNOWN, caller(page().with("LOGIN", "alice")));
   }
 
   @Test

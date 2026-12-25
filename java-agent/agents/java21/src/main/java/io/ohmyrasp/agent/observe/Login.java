@@ -3,25 +3,41 @@ package io.ohmyrasp.agent.observe;
 import io.ohmyrasp.agent.core.Request.Caller;
 import java.lang.ref.WeakReference;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /** Reads from the program's own login whether it let the client in. Asked only when an operation is about to be refused. */
 public final class Login {
   private static final Keeper SPRING_SECURITY = new Keeper("org.springframework.security.core.context.SecurityContextHolder");
   private static final Keeper SHIRO = new Keeper("org.apache.shiro.util.ThreadContext");
-  /** Products with a login of their own keep the user in the session, under a name of their own. */
-  private static final String[] USERS = {"userLogin" /* OFBiz */};
+  private static final Keeper SURENESS = new Keeper("com.usthe.sureness.util.SurenessContextHolder");
+  private static final Keeper KEYCLOAK = new Keeper("org.keycloak.utils.KeycloakSessionUtil");
+  private static final Keeper SONARQUBE = new Keeper("org.sonar.server.user.ThreadLocalUserSession");
+  private static final List<Keeper> KEEPERS = List.of(SPRING_SECURITY, SHIRO, SURENESS, KEYCLOAK, SONARQUBE);
+
+  // Products with a login of their own keep whom they let in under a name of their own. One belongs here when the product sets
+  // it only after it has checked who the client is, and never for a guest.
+  private static final List<String> IN_SESSION = List.of("userLogin" /* OFBiz */, "jive.admin.authToken" /* Openfire */);
+  /** These look the client up again for each request. The calls lead from what they keep there to him. */
+  private static final Map<String, String[]> IN_REQUEST = Map.of(
+      "XXL_JOB_LOGIN_IDENTITY" /* XXL-JOB 2 */, new String[0],
+      "xxl_sso_user" /* XXL-SSO, as in XXL-JOB 3 */, new String[0],
+      "session.user" /* DolphinScheduler */, new String[0],
+      "org.apache.solr.servlet.HttpSolrCall" /* Solr */, new String[] {"getReq", "getUserPrincipal"});
 
   private Login() {}
 
   /** A class that many programs bring along. It knows whom the current thread works for. */
   private static final class Keeper {
     final String name;
+    /** The same as class files write it. */
+    final String path;
     /** The loaders that hold it, one for each application. */
     final List<WeakReference<ClassLoader>> loaders = new CopyOnWriteArrayList<>();
 
     Keeper(String name) {
       this.name = name;
+      path = name.replace('.', '/');
     }
 
     /** The class that the application at work uses, or null while there is none. */
@@ -52,11 +68,11 @@ public final class Login {
    * @param className the name as class files write it
    */
   public static void defined(ClassLoader loader, String className) {
-    Keeper keeper = className.equals("org/springframework/security/core/context/SecurityContextHolder") ? SPRING_SECURITY
-        : className.equals("org/apache/shiro/util/ThreadContext") ? SHIRO : null;
-    if (keeper == null || loader == null) return;
-    keeper.loaders.removeIf(each -> each.get() == null || each.get() == loader);
-    keeper.loaders.add(new WeakReference<>(loader));
+    for (Keeper keeper : KEEPERS) {
+      if (loader == null || !className.equals(keeper.path)) continue;
+      keeper.loaders.removeIf(each -> each.get() == null || each.get() == loader);
+      keeper.loaders.add(new WeakReference<>(loader));
+    }
   }
 
   /** @param request the servlet request as the program sees it, or null */
@@ -64,7 +80,8 @@ public final class Login {
     if (request != null && Ask.of(request, "getUserPrincipal") != null) return Caller.LET_IN;
     Caller known = springSecurity();
     if (known == Caller.NOT_KNOWN) known = shiro();
-    if (known == Caller.NOT_KNOWN) known = session(request);
+    if (known == Caller.NOT_KNOWN && isInKeycloak()) known = Caller.LET_IN;
+    if (known == Caller.NOT_KNOWN && request != null && (isInSureness(request) || isInSonarQube(request) || isInRequest(request) || isInSession(request))) known = Caller.LET_IN;
     return known;
   }
 
@@ -82,10 +99,38 @@ public final class Login {
     return Boolean.TRUE.equals(Ask.of(subject, "isRemembered")) ? Caller.NOT_KNOWN : Caller.STRANGER;
   }
 
-  private static Caller session(Object request) {
-    Object session = request == null ? null : Ask.with(request, "getSession", false);
-    if (session == null) return Caller.NOT_KNOWN;
-    for (String user : USERS) if (Ask.with(session, "getAttribute", user) != null) return Caller.LET_IN;
-    return Caller.NOT_KNOWN;
+  /** It forgets nobody when a thread goes on to speak WebSocket. So whom it knows must have asked for the page that is served now. */
+  private static boolean isInSureness(Object request) {
+    Object subject = Ask.of(SURENESS.type(), "getBindSubject");
+    if (subject == null) return false;
+    String page = Ask.text(request, "getContextPath") + '/' + Ask.text(request, "getServletPath") + Ask.text(request, "getPathInfo");
+    return (page.replace("//", "/") + "===" + Ask.text(request, "getMethod")).equalsIgnoreCase(Ask.text(subject, "getTargetResource"));
+  }
+
+  /** It names a user only after it has checked his token or his cookie, and forgets him when the request ends. */
+  private static boolean isInKeycloak() {
+    return Ask.of(KEYCLOAK.type(), "getKeycloakSession", "getContext", "getUserSession") != null;
+  }
+
+  /** It notes in each request who sent it, once it has checked him, or a dash. Many programs may use this name for something else. */
+  private static boolean isInSonarQube(Object request) {
+    Object name = SONARQUBE.type() == null ? null : Ask.with(request, "getAttribute", "LOGIN");
+    return name != null && !name.equals("-");
+  }
+
+  /** Struts takes a name that it does not know for an expression, so we only ask for one that is there. */
+  private static boolean isInRequest(Object request) {
+    for (String name : Ask.names(request, "getAttributeNames")) {
+      String[] calls = IN_REQUEST.get(name);
+      if (calls != null && Ask.of(Ask.with(request, "getAttribute", name), calls) != null) return true;
+    }
+    return false;
+  }
+
+  private static boolean isInSession(Object request) {
+    Object session = Ask.with(request, "getSession", false);
+    if (session == null) return false;
+    for (String name : IN_SESSION) if (Ask.with(session, "getAttribute", name) != null) return true;
+    return false;
   }
 }

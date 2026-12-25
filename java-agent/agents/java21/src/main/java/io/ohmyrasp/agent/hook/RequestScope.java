@@ -44,6 +44,8 @@ final class RequestScope {
   private int lastSize;
   private OhMyRaspBlockException refusal;
   private boolean answered;
+  /** Whether another thread that works for this request waits to hear who sent it. */
+  volatile boolean isAwaited;
 
   private RequestScope(Object request, Object response, RequestContext context) {
     this.request = request;
@@ -61,11 +63,13 @@ final class RequestScope {
   static RequestScope begin(Object request, Object response) {
     var scope = new RequestScope(request, response, contextOf(request));
     CURRENT.set(scope);
+    ServedRequest.SCOPES.put(Thread.currentThread(), scope);
     return scope;
   }
 
   void end() {
     CURRENT.remove();
+    ServedRequest.SCOPES.remove(Thread.currentThread());
     if (Boolean.TRUE.equals(Ask.of(request, "isAsyncStarted"))) LATER.put(request, context);
   }
 
@@ -159,7 +163,7 @@ final class RequestScope {
 
   /** One of the program's methods is done with the request. Whoever got it last is the first of them. */
   void answered() {
-    if (!answered) Operations.answered();
+    if (!answered) Operations.answered(isAwaited);
     answered = true;
   }
 

@@ -27,6 +27,9 @@ final class Arrival extends Sent {
   private static final long PAUSE = 1_000_000_000L;
 
   private static final SoftReference<?> NOTHING = new SoftReference<>(null);
+  /** How long to wait for the thread that serves this, and for one that does nothing meanwhile. It may wait for us. */
+  private static final long PATIENCE = 1_000_000_000L;
+  private static final long LITTLE_PATIENCE = 50_000_000L;
   /** No method has a longer name. */
   private static final int LONGEST_NAME = 16;
 
@@ -44,7 +47,9 @@ final class Arrival extends Sent {
   private int joined;
   /** Where the request ends, or null when it does not say, or when the server has to know better. */
   private RequestEnd end;
-  /** What the program's login said of the client when the program had answered, or null while it had not. */
+  /** What the program's login said of the client while the program was at work on this, or null when nobody asked it. */
+  private volatile Caller known;
+  /** The same when the program had answered, or null while it had not. */
   private volatile Caller answered;
   /** What the program found when it decrypted something in here. */
   private final Queue<String> opened = new ConcurrentLinkedQueue<>();
@@ -109,6 +114,10 @@ final class Arrival extends Sent {
   /** Whether this may be the request for {@code page}. Over HTTP/2 a client sends many at the same time. */
   synchronized boolean asksFor(String page) {
     return opening == null || !(http() instanceof Http request) || request.path.equals(page);
+  }
+
+  void known(Caller client) {
+    known = client;
   }
 
   void answered(Caller client) {
@@ -304,7 +313,28 @@ final class Arrival extends Sent {
     if (isForged()) return Caller.STRANGER;
     if (answered == null && !connection.speaksHttp && from() != From.FAR) return Caller.PEER;
     // Where this thread serves a request, the login speaks of the one who sent that.
-    return orBySecret(answered != null ? answered : ServedRequest.object() == null ? Login.caller(null) : Caller.NOT_KNOWN);
+    Caller here = answered != null || ServedRequest.object() != null ? Caller.NOT_KNOWN : Login.caller(null);
+    if (here != Caller.NOT_KNOWN) return orBySecret(here);
+    awaitLogin();
+    return orBySecret(answered != null ? answered : known != null ? known : here);
+  }
+
+  /** Only the thread that serves this can ask the login, and one that helps it may be faster. */
+  private void awaitLogin() {
+    if (connection.client == null) return;
+    long started = System.nanoTime();
+    long worked = started;
+    for (long now = started; answered == null && known != Caller.LET_IN && now - started < PATIENCE && now - worked < LITTLE_PATIENCE; now = System.nanoTime()) {
+      Thread serving = ServedRequest.awaited(connection.client.getPort(), this::asksFor);
+      if (serving == null || serving == Thread.currentThread()) return;
+      if (serving.getState() == Thread.State.RUNNABLE) worked = now;
+      try {
+        Thread.sleep(1);
+      } catch (InterruptedException stop) {
+        Thread.currentThread().interrupt();
+        return;
+      }
+    }
   }
 
   @Override

@@ -698,10 +698,14 @@ public final class Operations {
     }
   }
 
-  /** The innermost of the program's methods has answered the request. Its login may forget the client from here on. */
-  public static void answered() {
+  /**
+   * The innermost of the program's methods has answered the request. Its login may forget the client from here on.
+   *
+   * @param isAwaited whether another thread waits to hear who the client is
+   */
+  public static void answered(boolean isAwaited) {
     if (!off()) quietly(() -> OwnRights.run((PrivilegedAction<Void>) () -> {
-      Arrivals.answered(ServedRequest.object());
+      Arrivals.answered(ServedRequest.object(), isAwaited);
       return null;
     }));
   }

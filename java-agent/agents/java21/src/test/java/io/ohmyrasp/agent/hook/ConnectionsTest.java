@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.hook;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import io.ohmyrasp.agent.fake.Directory;
 import io.ohmyrasp.agent.fake.FakeRequest;
@@ -16,11 +17,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** What comes in on a connection that somebody else opened counts as sent, whatever the server is. */
@@ -92,6 +96,74 @@ class ConnectionsTest extends ProgramTest {
     assertEquals("/find", address());
   }
 
+  /** The login knows him only in the thread that serves him, and an HTTP client connects in one of its own. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aThreadThatHelpsKnowsWhatTheLoginSaid(boolean isLetIn) {
+    String page = "/tell?chat=http://10.0.0." + (isLetIn ? 21 : 22) + "/hook";
+    arrives("netty", "GET " + page + " HTTP/1.1\r\nHost: shop\r\n\r\n");
+    URI chat = URI.create(page.substring(page.indexOf('=') + 1));
+    Executable tells = () -> OhMyRaspHooks.beforeUrlOpen(chat.toURL());
+    Executable connects = () -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(chat.getHost(), 80));
+    serve(FakeRequest.get(page).from("192.0.2.1", 4711).user(isLetIn ? "alice" : null), () -> {
+      if (isLetIn) allowed(tells);
+      else refused(tells);
+      CompletableFuture.runAsync(() -> {
+        if (isLetIn) allowed(connects);
+        else refused(connects);
+      }).join();
+    });
+    assertEquals(List.of("connect_private " + (isLetIn ? "log" : "block")), events().stream().distinct().toList());
+  }
+
+  /** As XXL-JOB starts a job: a pool goes there while the thread that serves him still writes the answer. */
+  @ParameterizedTest
+  @CsvSource({"GET, true, http://10.0.0.31/run", "POST, true, http://10.0.0.32/run", "GET, false, http://10.0.0.33/run", "POST, false, http://10.0.0.34/run"})
+  void aThreadThatIsFasterThanTheAnswerWaitsForTheLogin(String method, boolean isLetIn, String machine) {
+    String page = "/start?on=" + machine;
+    arrives("netty", method + " " + page + " HTTP/1.1\r\nHost: shop\r\n\r\n");
+    var asks = new AtomicBoolean();
+    var pool = new AtomicReference<CompletableFuture<Void>>();
+    var request = (method.equals("GET") ? FakeRequest.get(page) : FakeRequest.form(page)).from("192.0.2.1", 4711);
+    serve(request, () -> {
+      pool.set(CompletableFuture.runAsync(() -> {
+        asks.set(true);
+        Executable starts = () -> OhMyRaspHooks.beforeUrlOpen(URI.create(machine).toURL());
+        if (isLetIn) allowed(starts);
+        else refused(starts);
+      }));
+      for (long end = System.nanoTime() + 30_000_000L; !asks.get() || System.nanoTime() < end; ) Thread.onSpinWait();
+      // Its login looks him up as late as this.
+      if (isLetIn) request.user("alice");
+    });
+    pool.get().join();
+    assertEquals(List.of("connect_private " + (isLetIn ? "log" : "block")), events());
+  }
+
+  /** Apache's HTTP client connects for everybody in one thread. After a refusal it goes on with the next, if it is one that {@code connect} may throw. */
+  @Test
+  void aThreadThatConnectsForEverybodyIsReadyForARefusal() {
+    arrives("array", asksFor("http://10.0.0.37:8080/"));
+    CompletableFuture.runAsync(() -> assertThrows(SecurityException.class, () -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress("10.0.0.37", 8080)))).join();
+    assertEquals(List.of("connect_private block"), events());
+  }
+
+  /** As Solr copies an index: it answers at once, and a thread of its own goes there. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aThreadThatGoesOnAfterTheAnswerKnowsWhatTheLoginSaid(boolean isLetIn) {
+    String machine = "http://10.0.0." + (isLetIn ? 35 : 36) + "/index";
+    String page = "/copy?from=" + machine.replace(":", "%3A").replace("/", "%2F");
+    arrives("netty", "GET " + page + " HTTP/1.1\r\nHost: shop\r\n\r\n");
+    serve(FakeRequest.get(page).from("192.0.2.1", 4711).user(isLetIn ? "alice" : null), () -> {});
+    CompletableFuture.runAsync(() -> {
+      Executable goes = () -> OhMyRaspHooks.beforeUrlOpen(URI.create(machine).toURL());
+      if (isLetIn) allowed(goes);
+      else refused(goes);
+    }).join();
+    assertEquals(List.of("connect_private " + (isLetIn ? "log" : "block")), events());
+  }
+
   /** As in STOMP, where a client says which host it speaks to. */
   @Test
   void everyMachineCallsItselfLocalhost() {
@@ -113,6 +185,22 @@ class ConnectionsTest extends ProgramTest {
       CompletableFuture.runAsync(() -> allowed(() -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://localhost:8081/health").toURL()))).join();
     }
     assertEquals(List.of("connect_inside log"), events());
+  }
+
+  /** As in XXL-JOB, where the page for the login takes parameters, too. */
+  @Test
+  void aStrangerCannotStopWhatSomebodySetUp() {
+    Executable starts = () -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://10.0.0.41/run").toURL());
+    String sets = "/jobs?machine=http://10.0.0.41/";
+    arrives("netty", "POST " + sets + " HTTP/1.1\r\nHost: shop\r\n\r\n");
+    serve(FakeRequest.form(sets).from("192.0.2.1", 4711).user("alice"), () -> {});
+    CompletableFuture.runAsync(() -> allowed(starts)).join();
+    for (String machine : List.of("http://10.0.0.41/run", "http://10.0.0.42/run")) arrives("netty", asksFor(machine));
+    CompletableFuture.runAsync(() -> {
+      allowed(starts);
+      refused(() -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://10.0.0.42/run").toURL()));
+    }).join();
+    assertEquals(List.of("connect_private log", "connect_private block"), events());
   }
 
   private String address() {

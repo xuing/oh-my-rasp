@@ -3,7 +3,7 @@
 
 def use(product):
     database = product.machine("database", "postgres:18-alpine", env={"POSTGRES_PASSWORD": "company"})
-    product.start("metabase/metabase:latest", 3000, ready="/api/health")
+    product.start("metabase/metabase:v0.66.3.3", 3000, ready="/api/health")
     admin = product.user()
 
     product.does("is set up")
@@ -22,12 +22,13 @@ def use(product):
         "details": {"host": database, "port": 5432, "dbname": "postgres", "user": "postgres", "password": "company", "ssl": False}}).json()["id"]
 
     product.does("answers a question that somebody wrote in SQL")
-    admin.post("/api/dataset", expect=202, says="completed", data={
+    # Finding 1: the product puts a comment in front of the query.
+    admin.post("/api/dataset", says="completed", data={
         "database": company, "type": "native", "native": {"query": "select datname, pg_database_size(datname) as size from pg_database where datname like '%post%' order by 2 desc"}})
 
     product.does("keeps the question on a dashboard")
     card = admin.post("/api/card", data={
         "name": "Databases", "display": "table", "visualization_settings": {},
         "dataset_query": {"database": company, "type": "native", "native": {"query": "select count(*) from pg_stat_activity"}}}).json()["id"]
-    admin.post(f"/api/card/{card}/query", expect=202, says="completed", data={})
+    admin.post(f"/api/card/{card}/query", says="completed", data={})
     admin.post("/api/dashboard", data={"name": "Daily"})

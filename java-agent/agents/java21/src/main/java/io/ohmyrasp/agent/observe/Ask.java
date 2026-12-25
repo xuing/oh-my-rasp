@@ -6,6 +6,9 @@ import io.ohmyrasp.agent.util.ThreadMark;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -59,6 +62,17 @@ public final class Ask {
       NotOurs.passOnFromAsked(broken);
       return "";
     }
+  }
+
+  /** The names that {@code receiver} lists one by one. */
+  static List<String> names(Object receiver, String call) {
+    var names = new ArrayList<String>();
+    try {
+      if (of(receiver, call) instanceof Enumeration<?> listed) while (listed.hasMoreElements()) names.add(text(listed.nextElement()));
+    } catch (RuntimeException | Error broken) {
+      NotOurs.passOnFromAsked(broken);
+    }
+    return names;
   }
 
   /** Whether {@code type}, or something that it extends or implements, has one of these names. */
