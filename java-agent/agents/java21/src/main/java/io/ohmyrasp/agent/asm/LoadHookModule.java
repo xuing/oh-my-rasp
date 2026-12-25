@@ -15,6 +15,8 @@ final class LoadHookModule extends HookTable {
 
     given(CLASS_LOADER, "java/net/URLClassLoader URL[] <init>");
     given(CLASS_LOADER, "java/net/URLClassLoader URL addURL");
+    // OSGi fetches a bundle by itself. Felix and Equinox have the same name for what does it.
+    given(CLASS_LOADER, "*/BundleContextImpl FIRST installBundle");
     before("java/lang/Runtime.load0(Ljava/lang/Class;Ljava/lang/String;)V", "beforeLibrary(Ljava/lang/String;)V", 1);
     given("beforeConfiguration(Ljava/lang/Object;)V", "*/springframework/beans/factory/xml/XmlBeanDefinitionReader Resource loadBeanDefinitions");
   }

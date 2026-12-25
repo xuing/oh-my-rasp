@@ -805,3 +805,66 @@ until = 8
 name = "forest-1.8.1"
 jars = ["com.dtflys.forest:forest-core:1.8.1", "com.alibaba:fastjson:1.2.83"]
 uses = ["Fetches$Forest"]
+
+# --- The rest ------------------------------------------------------------------------------------
+
+[[library]]
+name = "felix-7.0.5"
+jars = ["org.apache.felix:org.apache.felix.framework:7.0.5"]
+uses = ["Rest$Osgi"]
+
+[[library]]
+name = "felix-4.6.1"
+jars = ["org.apache.felix:org.apache.felix.framework:4.6.1"]
+uses = ["Rest$Osgi"]
+until = 8
+
+[[library]]
+name = "equinox-3.18.600"
+jars = ["org.eclipse.platform:org.eclipse.osgi:3.18.600"]
+uses = ["Rest$Osgi"]
+since = 17
+
+[[library]]
+name = "equinox-3.12.100"
+jars = ["org.eclipse.platform:org.eclipse.osgi:3.12.100"]
+uses = ["Rest$Osgi"]
+
+[[library]]
+name = "script-engines"
+jars = []
+uses = ["Rest$ScriptEngines"]
+
+# Java 21 has no MLet any more.
+[[library]]
+name = "mlet"
+jars = []
+uses = ["RestUntil17$MLet"]
+until = 17
+
+[[library]]
+name = "h2-1.4.200"
+jars = ["com.h2database:h2:1.4.200"]
+uses = ["Rest$H2"]
+
+[[library]]
+name = "h2-2.3.232"
+jars = ["com.h2database:h2:2.3.232"]
+uses = ["Rest$H2"]
+since = 11
+
+[[library]]
+name = "derby-10.14.2"
+jars = ["org.apache.derby:derby:10.14.2.0"]
+uses = ["Rest$Derby"]
+
+[[library]]
+name = "derby-10.16.1"
+jars = ["org.apache.derby:derby:10.16.1.1", "org.apache.derby:derbytools:10.16.1.1"]
+uses = ["Rest$Derby"]
+since = 17
+
+[[library]]
+name = "javax-mail-1.6.2"
+jars = ["com.sun.mail:javax.mail:1.6.2"]
+uses = ["Rest$JavaMail"]
