@@ -6,6 +6,7 @@ import io.ohmyrasp.agent.core.Request;
 import io.ohmyrasp.agent.core.Request.Caller;
 import io.ohmyrasp.agent.core.Request.From;
 import io.ohmyrasp.agent.fake.FakeRequest;
+import io.ohmyrasp.agent.observe.Login;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -13,6 +14,7 @@ import java.net.URI;
 import java.util.List;
 import org.apache.shiro.util.ThreadContext;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.core.context.SecurityContextHolder;
 
@@ -22,6 +24,13 @@ class CallerTest extends ProgramTest {
   public record Session(String name) {
     public Object getAttribute(String asked) {
       return asked.equals(name) ? "somebody" : null;
+    }
+  }
+
+  @BeforeAll
+  static void theProgramLoadedThem() {
+    for (Class<?> login : List.of(SecurityContextHolder.class, ThreadContext.class)) {
+      Login.defined(login.getClassLoader(), login.getName().replace('.', '/'));
     }
   }
 

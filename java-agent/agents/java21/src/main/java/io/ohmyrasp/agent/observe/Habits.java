@@ -18,15 +18,17 @@ final class Habits {
 
   static void add(Operation operation) {
     Map<Object, Boolean> known = of(operation);
+    Object shape = operation.shape();
     synchronized (known) {
-      known.put(operation.shape(), true);
+      known.put(shape, true);
     }
   }
 
   static boolean has(Operation operation) {
     Map<Object, Boolean> known = of(operation);
+    Object shape = operation.shape();
     synchronized (known) {
-      return known.get(operation.shape()) != null;
+      return known.get(shape) != null;
     }
   }
 

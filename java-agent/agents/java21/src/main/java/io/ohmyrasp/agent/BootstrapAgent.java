@@ -9,6 +9,7 @@ import io.ohmyrasp.agent.hook.Warmup;
 import io.ohmyrasp.agent.hookmiss.HookMisses;
 import io.ohmyrasp.agent.log.JsonEventLogger;
 import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.observe.Login;
 import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
 import io.ohmyrasp.agent.runtime.DetectionMode;
@@ -289,6 +290,7 @@ public final class BootstrapAgent {
       }
     }
     for (Class<?> loaded : classes) {
+      Login.defined(loaded.getClassLoader(), loaded.getName().replace('.', '/'));
       if (hookRegistry.mayConcern(loaded) && instrumentation.isModifiableClass(loaded)) retransform(instrumentation, loaded, retransformed);
     }
   }

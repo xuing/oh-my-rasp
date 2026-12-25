@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.core;
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.EOFException;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -23,7 +24,8 @@ final class Recording {
   private Recording() {}
 
   static boolean isRecording(Path file) {
-    return Files.isRegularFile(file) && (file.toString().endsWith(".jsonl") || file.toString().endsWith(".jsonl.gz"));
+    // The scenarios keep the agent's events beside what the program did.
+    return Files.isRegularFile(file) && !file.endsWith("events.jsonl") && (file.toString().endsWith(".jsonl") || file.toString().endsWith(".jsonl.gz"));
   }
 
   /** Calls {@code each} for every operation with the verdict it got when it was recorded. */
@@ -34,9 +36,25 @@ final class Recording {
         var json = (Map<?, ?>) new Json(line).value();
         each.accept(observation(json), (String) json.get("verdict"));
       }
-    } catch (EOFException | ZipException killed) {
-      return;
     }
+  }
+
+  /**
+   * A stream that ends where a compressed file breaks off. The last lines before that are the ones that count: a process
+   * is often killed just after the operation that was blocked. A reader that got the failure instead would lose them with
+   * everything else it had not handed on yet.
+   */
+  private static InputStream untilItBreaksOff(InputStream packed) {
+    return new FilterInputStream(packed) {
+      @Override
+      public int read(byte[] bytes, int from, int length) throws IOException {
+        try {
+          return super.read(bytes, from, length);
+        } catch (EOFException | ZipException killed) {
+          return -1;
+        }
+      }
+    };
   }
 
   private static InputStream open(Path file) throws IOException {
@@ -44,7 +62,7 @@ final class Recording {
     in.mark(2);
     boolean packed = in.read() == 0x1f && in.read() == 0x8b;
     in.reset();
-    return packed ? new GZIPInputStream(in, 1 << 16) : in;
+    return packed ? untilItBreaksOff(new GZIPInputStream(in, 1 << 16)) : in;
   }
 
   private static Observation.Known observation(Map<?, ?> json) {
@@ -170,9 +188,10 @@ final class Recording {
         return list;
       }
       int from = at;
-      while (at < text.length() && Character.isLetter(text.charAt(at))) at++;
+      while (at < text.length() && (Character.isLetterOrDigit(text.charAt(at)) || text.charAt(at) == '-')) at++;
       String word = text.substring(from, at);
-      return word.equals("null") ? null : Boolean.valueOf(word);
+      if (word.equals("null")) return null;
+      return word.equals("true") || word.equals("false") ? (Object) Boolean.valueOf(word) : Integer.valueOf(word);
     }
 
     private String string() {

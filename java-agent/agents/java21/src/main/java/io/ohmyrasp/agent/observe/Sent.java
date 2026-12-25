@@ -16,7 +16,8 @@ abstract class Sent implements Request {
   private static final int LONG = 1024;
   private static final SoftReference<Index> NOTHING = new SoftReference<>(null);
 
-  private SoftReference<Index> index = NOTHING;
+  private volatile SoftReference<Index> index = NOTHING;
+  private volatile int changes;
 
   /** Takes the message apart, as far as it has come in. */
   abstract List<Input> read();
@@ -27,14 +28,21 @@ abstract class Sent implements Request {
   }
 
   @Override
-  public final synchronized Index index() {
+  public final Index index() {
     Index known = index.get();
-    if (known == null) index = new SoftReference<>(known = new Index(read()));
+    if (known != null) return known;
+    // The program may have to answer questions for this. No lock of ours may be held meanwhile, because it has its own.
+    int before = changes;
+    known = new Index(read());
+    synchronized (this) {
+      if (before == changes) index = new SoftReference<>(known);
+    }
     return known;
   }
 
   /** More came in. */
   final synchronized void changed() {
+    changes++;
     index = NOTHING;
   }
 
