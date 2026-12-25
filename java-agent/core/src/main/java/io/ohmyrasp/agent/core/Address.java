@@ -85,6 +85,13 @@ public final class Address {
     return text.substring(end + 1, to);
   }
 
+  /** The port that the URL leads to, or -1 when it does not say. */
+  static int port(String url) {
+    String port = port(url, hostStart(url) + host(url).length());
+    if (!port.isEmpty()) return port.length() > 5 ? -1 : Integer.parseInt(port);
+    return url.regionMatches(true, 0, "http:", 0, 5) ? 80 : url.regionMatches(true, 0, "https:", 0, 6) ? 443 : -1;
+  }
+
   static String host(String url) {
     int from = hostStart(url);
     if (from < url.length() && url.charAt(from) == '[') {

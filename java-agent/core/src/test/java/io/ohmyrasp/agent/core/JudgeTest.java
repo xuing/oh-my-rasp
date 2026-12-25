@@ -11,6 +11,7 @@ import static io.ohmyrasp.agent.core.Seen.include;
 import static io.ohmyrasp.agent.core.Seen.list;
 import static io.ohmyrasp.agent.core.Seen.load;
 import static io.ohmyrasp.agent.core.Seen.loadLibrary;
+import static io.ohmyrasp.agent.core.Seen.loadSent;
 import static io.ohmyrasp.agent.core.Seen.query;
 import static io.ohmyrasp.agent.core.Seen.read;
 import static io.ohmyrasp.agent.core.Seen.redirect;
@@ -669,6 +670,17 @@ class JudgeTest {
     }
 
     @Test
+    void aClientNearbyMayAskTheProgramToCallItself() {
+      String page = "http://127.0.0.1:8012/demo/a.docx";
+      connect(page).sends("query url", page).fromNearby().at(8012).isRecorded(Choice.CONNECT_INSIDE);
+      connect("http://localhost/a.docx").sends("query url", "http://localhost/a.docx").byStranger().fromNearby().at(80).isRecorded(Choice.CONNECT_INSIDE);
+      connect(page).sends("query url", page).fromNearby().at(8080).isBlocked(Choice.CONNECT_INSIDE);
+      connect(page).sends("query url", page).at(8012).isBlocked(Choice.CONNECT_INSIDE);
+      connect("gopher://127.0.0.1:8012/_a").sends("query url", "gopher://127.0.0.1:8012/_a").fromNearby().at(8012).isBlocked(Choice.CONNECT_INSIDE);
+      connect("http://169.254.169.254/latest").sends("query url", "http://169.254.169.254/latest").fromNearby().at(80).isBlocked(Choice.CONNECT_INSIDE);
+    }
+
+    @Test
     void theRequestMayNameAPageElsewhere() {
       connect("https://example.org/logo.png").sends("query image", "https://example.org/logo.png").isAllowed();
       for (String host : new String[] {"[2001:db8::1]", "8.8.8.8", "1.example.org", "0xcafe.example", "127.0.0.1.example.org", "a.b.c.d.e"}) {
@@ -700,6 +712,15 @@ class JudgeTest {
       start("sh", "-c", "touch /tmp/x").sends("body", "touch /tmp/x").before().isBlocked(Choice.RUN_SCRIPT);
       start("/tmp/x/run").sends("form tool", "/tmp/x/run").byStranger().before().isBlocked(Choice.START_PROGRAM);
       read("/etc/passwd").sends("body", "@/etc/passwd").before().isBlocked(Choice.READ_PRIVATE);
+    }
+
+    @Test
+    void isCodeWhenItIsAnArchiveOfClasses() {
+      loadSent("/opt/app/plugins/a.jar").byStranger().isBlocked(Choice.RUN_SCRIPT);
+      loadSent("/opt/app/plugins/a.jar").byUser().isRecorded(Choice.RUN_SCRIPT);
+      // Some servers run the programs that people send them, and some of those have no login at all.
+      loadSent("/tmp/flink-web-upload/job.jar").isRecorded(Choice.RUN_SCRIPT);
+      loadSent("/tmp/blobStore/blob_p-1").byPeer().isAllowed();
     }
 
     @Test

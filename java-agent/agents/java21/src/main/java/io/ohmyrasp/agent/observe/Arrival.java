@@ -85,6 +85,15 @@ final class Arrival extends Sent {
     context.clear();
   }
 
+  synchronized boolean holds(byte[] piece) {
+    for (int from = 0; from <= size - piece.length; from++) {
+      int at = 0;
+      while (at < piece.length && bytes[from + at] == piece[at]) at++;
+      if (at == piece.length) return true;
+    }
+    return false;
+  }
+
   private static boolean isRequest(ByteBuffer piece) {
     return startsRequest(piece) && !startsNewerHttp(piece);
   }
@@ -132,6 +141,11 @@ final class Arrival extends Sent {
     return isDistant(address(), http() instanceof Http request ? request.headers : Map.of()) ? From.FAR : From.NEAR;
   }
 
+  @Override
+  public int port() {
+    return connection.port;
+  }
+
   private String address() {
     InetSocketAddress client = connection.client;
     return client == null || client.getAddress() == null ? "" : client.getAddress().getHostAddress();
@@ -143,7 +157,7 @@ final class Arrival extends Sent {
     if (known != null) return known;
     if (http() instanceof Http request) {
       known = new RequestContext(request.method, request.path, request.query, ServletQueryParameters.parse(request.query), request.headers).withRemoteAddr(address());
-      known.observeBody(request.body);
+      if (request.body != null) known.observeBody(request.body);
     } else {
       known = new RequestContext("", "tcp", "", Map.of(), Map.of()).withRemoteAddr(address());
     }
@@ -151,7 +165,11 @@ final class Arrival extends Sent {
     return known;
   }
 
-  /** A request of HTTP/1. Nothing is checked, because that is what the server does. */
+  /**
+   * A request of HTTP/1. Nothing is checked, because that is what the server does.
+   *
+   * @param body null when there is none
+   */
   private record Http(String method, String path, String query, Map<String, String> headers, RequestBodySnapshot body) {
 
     /** Reads what {@code size} bytes say, or null when they speak something else. */
@@ -183,7 +201,7 @@ final class Arrival extends Sent {
       byte[] sent = from >= size ? new byte[0] : Arrays.copyOfRange(bytes, from, size);
       if (headers.getOrDefault("transfer-encoding", "").toLowerCase(Locale.ROOT).contains("chunked")) sent = joined(sent);
       if (headers.getOrDefault("content-encoding", "").toLowerCase(Locale.ROOT).contains("gzip")) sent = unpacked(sent);
-      return new Http(first[0], path, query, headers, RequestBodySnapshot.of(sent, headers.get("content-type")));
+      return new Http(first[0], path, query, headers, sent.length == 0 ? null : RequestBodySnapshot.of(sent, headers.get("content-type")));
     }
 
     /** The pieces of a body that came one by one, each after a line with its length. */

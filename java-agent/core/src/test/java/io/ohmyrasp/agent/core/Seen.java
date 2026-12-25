@@ -19,6 +19,7 @@ final class Seen {
   private Request.From from = Request.From.FAR;
   private Request.Caller caller = Request.Caller.NOT_KNOWN;
   private boolean isAnswered;
+  private int port;
 
   private Seen(Operation operation) {
     this.operation = operation;
@@ -102,6 +103,11 @@ final class Seen {
     return new Seen(new Load(from, true));
   }
 
+  /** The program loads classes from an archive that somebody sent. It is in {@code file} now. */
+  static Seen loadSent(String file) {
+    return new Seen(new Load(file, false, true)).sends("body", file);
+  }
+
   static Seen include(String location, String base) {
     return new Seen(new Include(location, base, false));
   }
@@ -151,6 +157,12 @@ final class Seen {
   /** The client is on the same machine as this server, and nobody can hide behind it. */
   Seen fromHere() {
     from = Request.From.HERE;
+    return this;
+  }
+
+  /** The program got the request at {@code port} of this machine. */
+  Seen at(int port) {
+    this.port = port;
     return this;
   }
 
@@ -232,7 +244,7 @@ final class Seen {
 
   Verdict judged() {
     Content interpreted = content == null || content.text() == null || content.outside() ? content : new Content(content.kind(), content.text(), isSent(content.text()));
-    return Judge.judge(new Observation.Known(operation, stack, silent, serving ? new Request.Known(inputs, caller, from, isAnswered) : null, interpreted, literals));
+    return Judge.judge(new Observation.Known(operation, stack, silent, serving ? new Request.Known(inputs, caller, from, isAnswered, port) : null, interpreted, literals));
   }
 
   private boolean isSent(String text) {

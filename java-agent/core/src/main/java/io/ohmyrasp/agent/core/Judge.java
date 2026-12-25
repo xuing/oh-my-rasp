@@ -101,7 +101,8 @@ public final class Judge {
       // are told the names of their mail server and their database, and many of those run on the same machine too. The
       // program says there what it says to every server, unless it was told that as well.
       case CONNECT_INSIDE -> isHere && !Address.choosesProtocol(text, part) ? Action.ALLOW
-          : isSetting || caller != Request.Caller.STRANGER && seen.operation() instanceof Connect connect && !connect.isAsked(part) ? Action.RECORD : Action.BLOCK;
+          : isSetting || seen.operation() instanceof Connect connect
+              && (caller != Request.Caller.STRANGER && !connect.isAsked(part) || connect.isBackTo(request, part)) ? Action.RECORD : Action.BLOCK;
       // A client in the same network could go there itself. One from outside may know a name in it, such as the place where
       // the whole company logs in, but it does not know the numbers.
       case CONNECT_PRIVATE -> letIn ? Action.RECORD : request == null || request.from() != Request.From.FAR ? Action.ALLOW
@@ -109,9 +110,11 @@ public final class Judge {
       // A program that asks itself for a page has no login to get past.
       case MISLEAD_CHECK -> isHere ? Action.ALLOW : Action.BLOCK;
       // Many products have a console for statements and a login of their own that we cannot read. Some servers are asked in
-      // a programming language, as others are in SQL. What a script then does is judged by itself.
+      // a programming language, as others are in SQL, and some are there to run the programs that people send them. What a
+      // script then does is judged by itself.
       case QUERY_GRAMMAR, WRITE_CODE, RUN_SCRIPT, DEPLOY -> {
-        boolean isQuestion = choice == Choice.QUERY_GRAMMAR || seen.operation() instanceof Evaluate code && code.language() == Language.SCRIPT;
+        boolean isQuestion = choice == Choice.QUERY_GRAMMAR || seen.operation() instanceof Load
+            || seen.operation() instanceof Evaluate code && code.language() == Language.SCRIPT;
         if (!part.covers(0, text.length())) yield Action.BLOCK;
         // Whoever speaks the protocol of a database does nothing else.
         if (isQuestion && caller == Request.Caller.PEER) yield Action.ALLOW;

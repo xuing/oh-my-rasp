@@ -76,10 +76,14 @@ final class Settings {
   static String newScript(String name) {
     if (name == null) return null;
     File file = new File(name);
-    // Some disks only keep the second.
-    if (file.length() > LARGEST || file.lastModified() < STARTED - 1000) return null;
+    if (file.length() > LARGEST || !isNew(file)) return null;
     String text = contentOf(file).trim();
     return text.isEmpty() || text.indexOf('\0') >= 0 ? null : text;
+  }
+
+  /** Whether somebody wrote the file after this program started. Some disks only keep the second. */
+  static boolean isNew(File file) {
+    return file.lastModified() >= STARTED - 1000;
   }
 
   private static String contentOf(File file) {

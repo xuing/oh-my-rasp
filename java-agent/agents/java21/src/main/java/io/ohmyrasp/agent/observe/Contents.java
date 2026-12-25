@@ -156,6 +156,19 @@ public final class Contents {
     return -1;
   }
 
+  /**
+   * Whether a host is looked up only because an object stream holds a map of URLs. Nobody keeps such a map, but it needs
+   * nothing except the platform, so attackers send one to learn whether their stream is read.
+   */
+  static boolean hashesUrl() {
+    boolean[] hashes = {false};
+    Platform.get().callers((type, name, method) -> {
+      hashes[0] = name.equals("java.net.URL") && method.equals("hashCode");
+      return !hashes[0] && (name.startsWith("java.net.") || name.startsWith("io.ohmyrasp.agent."));
+    });
+    return hashes[0] && on(CallStack.walk(), null) instanceof Content content && content.kind() == Content.Kind.OBJECTS;
+  }
+
   private static boolean rebuildsObjects(Frame frame) {
     return frame.type().equals("java.io.ObjectInputStream") && frame.method().startsWith("read") || frame.type().equals("java.beans.XMLDecoder");
   }

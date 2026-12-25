@@ -1,7 +1,6 @@
 package io.ohmyrasp.agent.observe;
 
 import io.ohmyrasp.agent.platform.Platform;
-import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -20,6 +19,9 @@ public final class Ask {
       return new ConcurrentHashMap<>();
     }
   };
+
+  /** Set while this thread waits for an answer. */
+  private static final ThreadLocal<Boolean> ASKING = new ThreadLocal<>();
 
   private Ask() {}
 
@@ -75,12 +77,14 @@ public final class Ask {
         known.put(key, method == null ? NONE : method);
       }
       if (!(method instanceof Method callable)) return null;
-      // What the program does to answer us is not what we are here to judge, and it would ask us again.
-      boolean entered = AgentOwnIo.enter();
+      // To answer us, the program may load a session that an attacker wrote. That is judged like everything else it does,
+      // only without another question.
+      if (ASKING.get() != null) return null;
+      ASKING.set(true);
       try {
         return callable.invoke(receiver, arguments);
       } finally {
-        AgentOwnIo.exit(entered);
+        ASKING.remove();
       }
     } catch (InvocationTargetException refused) {
       return null;

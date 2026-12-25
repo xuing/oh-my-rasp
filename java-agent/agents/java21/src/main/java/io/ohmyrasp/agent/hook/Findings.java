@@ -16,6 +16,7 @@ import io.ohmyrasp.agent.core.Verdict;
 import io.ohmyrasp.agent.http.BodyEvidence;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.observe.Operations;
 import io.ohmyrasp.agent.rules.RuleIds;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -53,7 +54,7 @@ public final class Findings {
       if (usual != null) HookEmission.recordRuleTiming(ORDINALS[usual.ordinal()], false, started);
       if (operation instanceof Query query) match("sql_regex", query.text(), request, started);
       if (operation instanceof Evaluate evaluate) match("eval_regex", evaluate.text(), request, started);
-      if (SemanticHooks.isActive()) ask(operation, request);
+      if (SemanticHooks.isActive()) ask(operation, request.active() ? request : Operations.request());
       return;
     }
     Map<String, String> details = new LinkedHashMap<>();
@@ -79,7 +80,7 @@ public final class Findings {
   /** The name of the field alone, of a place such as {@code parameter id}. */
   private static String name(String place) {
     int space = place.indexOf(' ');
-    return space < 0 ? place : place.substring(space + 1);
+    return space < 0 || place.startsWith("answer ") ? place : place.substring(space + 1);
   }
 
   private static String operand(Operation operation) {

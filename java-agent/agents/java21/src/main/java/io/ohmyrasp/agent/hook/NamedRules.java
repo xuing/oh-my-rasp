@@ -3,20 +3,17 @@ package io.ohmyrasp.agent.hook;
 import io.ohmyrasp.agent.http.ServletSubmitRole;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.observe.Signatures.Forged;
+import io.ohmyrasp.agent.observe.Signatures;
 import io.ohmyrasp.agent.rules.product.spark.SparkSubmitRole;
 import java.nio.charset.StandardCharsets;
-import java.security.GeneralSecurityException;
-import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
 
 /**
  * Rules about one product, one published secret or one kind of client. The program does with these requests exactly what
@@ -30,10 +27,6 @@ final class NamedRules {
       Pattern.compile("(?i)(?:^|/)(?:auth|admin|user|users|role|roles|permission|permissions|ops|manage|management|console)(?:/|$)");
   /** The one thing that its servers ask each other for. */
   private static final String NACOS_REMOVAL = "/nacos/v1/cs/ops/data/removal";
-
-  /** Secrets that everybody can read in the source of a product, which signs its tokens with them (HugeGraph, CVE-2024-43441). */
-  private static final Map<String, String> PUBLISHED_SECRETS = Map.of("hugegraph-default-token-secret", "FXQXbJtbCLxODc6tGci732pkH1cyf8Qg");
-  private static final Pattern SIGNED_WITH_SECRET = Pattern.compile("\"alg\"\\s*:\\s*\"HS(256|384|512)\"");
 
   /** Passwords that products are delivered with. */
   private static final Map<String, String> DELIVERED_PASSWORDS = Map.of(
@@ -61,10 +54,6 @@ final class NamedRules {
       report("request_internal_identity", 90, "Request presents an internal service identity on a sensitive control path", request, "userAgent", agent);
     }
     String authorization = request.headerValue("authorization").trim();
-    String secret = publishedSecretOf(authorization);
-    if (secret != null) {
-      report("request_default_jwt_secret", 95, "Bearer JWT is signed with a known default HMAC secret", request, "keyId", secret);
-    }
     if (authorization.regionMatches(true, 0, "Basic ", 0, 6)) reportDeliveredPassword(request, "basic", decoded(authorization.substring(6).trim()));
     if (isAskedFor("request_scanner")) {
       for (String scanner : SCANNERS) {
@@ -124,24 +113,16 @@ final class NamedRules {
     return HookEmission.policy().selectsAlgorithm(rule);
   }
 
-  /** The name of the published secret with which the token in {@code authorization} is signed, or null. */
-  private static String publishedSecretOf(String authorization) {
-    if (!authorization.regionMatches(true, 0, "Bearer ", 0, 7) || authorization.length() > 8192) return null;
-    String[] parts = authorization.substring(7).trim().split("\\.", -1);
-    if (parts.length != 3) return null;
-    try {
-      Matcher signed = SIGNED_WITH_SECRET.matcher(new String(Base64.getUrlDecoder().decode(parts[0]), StandardCharsets.UTF_8));
-      if (!signed.find()) return null;
-      byte[] signature = Base64.getUrlDecoder().decode(parts[2]);
-      for (Map.Entry<String, String> secret : PUBLISHED_SECRETS.entrySet()) {
-        Mac mac = Mac.getInstance("HmacSHA" + signed.group(1));
-        mac.init(new SecretKeySpec(secret.getValue().getBytes(StandardCharsets.UTF_8), mac.getAlgorithm()));
-        if (MessageDigest.isEqual(signature, mac.doFinal((parts[0] + '.' + parts[1]).getBytes(StandardCharsets.US_ASCII)))) return secret.getKey();
-      }
-    } catch (IllegalArgumentException | GeneralSecurityException noSuchToken) {
-      return null;
-    }
-    return null;
+  /** The platform made a signature for the program, which may be checking a token. */
+  static void signed(Object signer, byte[] signature) {
+    if (HookEmission.detectionDisabled() || !(Signatures.forged(signer, signature) instanceof Forged token)) return;
+    RequestContext request = addressOf(token.request());
+    long started = System.nanoTime();
+    var finding = Detection.log("request", "request_default_jwt_secret", 95, "Somebody else signed the token of this request with a published secret", request,
+        Map.of("keyId", token.secret().product(), "uri", request.uri(), "method", request.method()));
+    // Where several servers share the secret, it may have been one of them.
+    if (token.secret().isShared()) HookEmission.emitAdvisoryLog(finding);
+    else HookEmission.emit(finding, started);
   }
 
   /** Spark runs what it is sent. Only the deployment can say who may send it something. */

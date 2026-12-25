@@ -35,6 +35,13 @@ final class Live implements Observation {
     this.given = given;
   }
 
+  /** @param sender who is known to have asked for it */
+  Live(Operation operation, Sent sender) {
+    this(operation, RequestContext.empty(), null);
+    request = sender;
+    asked = true;
+  }
+
   @Override
   public Operation operation() {
     return operation;

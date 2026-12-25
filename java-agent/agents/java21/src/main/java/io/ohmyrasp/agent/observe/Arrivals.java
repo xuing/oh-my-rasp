@@ -4,7 +4,9 @@ import io.ohmyrasp.agent.core.Action;
 import io.ohmyrasp.agent.core.Judge;
 import io.ohmyrasp.agent.core.Operation;
 import io.ohmyrasp.agent.core.Verdict;
+import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import io.ohmyrasp.agent.hook.ServedRequest;
+import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.util.WeakOwners;
 import java.io.IOException;
 import java.lang.ref.SoftReference;
@@ -80,6 +82,8 @@ public final class Arrivals {
     final InetSocketAddress client;
     /** Whether that was somebody on this machine. */
     final boolean isHere;
+    /** The port of this machine to which it leads, or 0 when it does not say. */
+    final int port;
     /** What it began with. */
     volatile boolean speaksHttp;
     private WeakReference<Arrival> last = new WeakReference<>(null);
@@ -89,14 +93,19 @@ public final class Arrivals {
     /** This program is the client too. When it passes on what others told it, we heard that from them. */
     private boolean own;
 
-    Connection(InetSocketAddress client, boolean isHere) {
+    Connection(SocketAddress client, SocketAddress own) {
+      this(client instanceof InetSocketAddress known ? known : null, isHere(client, own), own instanceof InetSocketAddress here ? here.getPort() : 0);
+    }
+
+    private Connection(InetSocketAddress client, boolean isHere, int port) {
       this.client = client;
       this.isHere = isHere;
+      this.port = port;
     }
 
     /** The same connection as others see it who read it in another form. */
     Connection within() {
-      return new Connection(client, isHere);
+      return new Connection(client, isHere, port);
     }
 
     void receive(ByteBuffer piece) {
@@ -123,7 +132,7 @@ public final class Arrivals {
   }
 
   /** Stands for all connections that this program opened itself, where we see only that something came back. */
-  private static final Connection OPENED_BY_THE_PROGRAM = new Connection(null, false);
+  private static final Connection OPENED_BY_THE_PROGRAM = new Connection(null, null);
 
   private static void keep(Room room) {
     Room before = LATELY.getAndSet((int) (COUNT.getAndIncrement() % KEPT), room);
@@ -146,7 +155,7 @@ public final class Arrivals {
     } catch (IOException gone) {
       // It is closed already, and nothing will be read from it.
     }
-    CONNECTIONS.put(connection, new Connection(client instanceof InetSocketAddress known ? known : null, isHere(client, own)));
+    CONNECTIONS.put(connection, new Connection(client, own));
   }
 
   /** Whether both ends are on this machine. Who connects to an address of his own machine comes from that address. */
@@ -180,9 +189,8 @@ public final class Arrivals {
     Connection connection = CONNECTIONS.get(channel);
     if (connection == null) {
       boolean accepted = Ask.of(channel, "parent") != null;
-      var client = accepted ? Ask.of(channel, "remoteAddress") : null;
       connection = CONNECTIONS.putIfAbsent(channel, !accepted ? OPENED_BY_THE_PROGRAM
-          : new Connection(client instanceof InetSocketAddress known ? known : null, isHere((SocketAddress) client, (SocketAddress) Ask.of(channel, "localAddress"))));
+          : new Connection((SocketAddress) Ask.of(channel, "remoteAddress"), (SocketAddress) Ask.of(channel, "localAddress")));
     }
     if (connection != OPENED_BY_THE_PROGRAM) connection.receive(between(buffer, buffer.limit() - count, buffer.limit()));
   }
@@ -209,7 +217,7 @@ public final class Arrivals {
     if (known != null || !(from instanceof SSLEngine engine) || engine.getUseClientMode()) return known;
     // The bytes that it decrypts were read by this thread just now.
     Arrival encrypted = here();
-    return CONNECTIONS.putIfAbsent(engine, encrypted == null ? new Connection(null, false) : encrypted.connection.within());
+    return CONNECTIONS.putIfAbsent(engine, encrypted == null ? new Connection(null, null) : encrypted.connection.within());
   }
 
   /** A stretch of {@code buffer}. The casts are for Java 8, where these methods return something else. */
@@ -251,9 +259,21 @@ public final class Arrivals {
     return last == null ? null : last.get();
   }
 
-  /** The request that this thread served is answered. */
-  static void forget() {
-    HERE.remove();
+  /** This thread goes on with the work for {@code message}, or with something else when that is null. */
+  static void goOn(Arrival message) {
+    if (message == null) HERE.remove();
+    else HERE.set(message.here);
+  }
+
+  /** What somebody sent lately with {@code piece} in it, or null. */
+  static Sent holding(byte[] piece) {
+    long count = COUNT.get();
+    for (long at = count - 1; at >= Math.max(count - KEPT, 0); at--) {
+      if (!(kept(at) instanceof Arrival message) || !message.holds(piece)) continue;
+      RequestContext serving = OhMyRaspHooks.currentRequest();
+      return serving.active() && message == served(ServedRequest.object()) ? Inputs.of(serving) : message;
+    }
+    return null;
   }
 
   /** The message that asked for {@code operation}, other than the one with what this thread serves, or null when none did. */

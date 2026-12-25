@@ -94,7 +94,7 @@ final class RequestHooks {
   /** The request that is served here, with all that the program has read of it by now. */
   static RequestContext current() {
     RequestScope scope = RequestScope.current();
-    if (scope == null) return WebFluxRequestScope.currentOr(RequestContext.empty());
+    if (scope == null) return RequestContext.empty();
     takeOverBody(scope);
     return scope.context;
   }

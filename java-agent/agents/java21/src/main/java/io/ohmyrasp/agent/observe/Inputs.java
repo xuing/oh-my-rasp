@@ -62,6 +62,11 @@ final class Inputs extends Sent {
   }
 
   @Override
+  public int port() {
+    return Ask.of(ServedRequest.object(), "getLocalPort") instanceof Integer port ? port : 0;
+  }
+
+  @Override
   public From from() {
     if (OwnConnections.brought(ServedRequest.object())) return From.HERE;
     return isDistant(context.remoteAddr(), context.headers()) ? From.FAR : From.NEAR;
