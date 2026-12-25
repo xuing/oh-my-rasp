@@ -1,8 +1,5 @@
 package io.ohmyrasp.lowering;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -10,7 +7,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Stream;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.ConstantDynamic;
@@ -54,44 +50,13 @@ import org.objectweb.asm.tree.MethodNode;
  * dynamic constant), {@code super::method}, and a method implemented in a class outside the directory that is not
  * accessible from the owner's package.
  */
-public final class LambdaLowering {
+final class LambdaLowering {
   private static final String METAFACTORY = "java/lang/invoke/LambdaMetafactory";
 
   private LambdaLowering() {}
 
-  /** {@code LambdaLowering IN-DIRECTORY OUT-DIRECTORY}: every file of IN, class files lowered, into OUT. */
-  public static void main(String[] args) throws IOException {
-    if (args.length != 2) {
-      throw new IllegalArgumentException("usage: LambdaLowering IN-DIRECTORY OUT-DIRECTORY");
-    }
-    Path in = Path.of(args[0]);
-    Path out = Path.of(args[1]);
-    Map<String, byte[]> classes = new LinkedHashMap<>();
-    List<Path> others = new ArrayList<>();
-    try (Stream<Path> files = Files.walk(in)) {
-      for (Path file : (Iterable<Path>) files.filter(Files::isRegularFile).sorted()::iterator) {
-        String name = in.relativize(file).toString().replace('\\', '/');
-        if (name.endsWith(".class")) {
-          classes.put(name.substring(0, name.length() - ".class".length()), Files.readAllBytes(file));
-        } else {
-          others.add(file);
-        }
-      }
-    }
-    for (Map.Entry<String, byte[]> lowered : lower(classes).entrySet()) {
-      Path target = out.resolve(lowered.getKey() + ".class");
-      Files.createDirectories(target.getParent());
-      Files.write(target, lowered.getValue());
-    }
-    for (Path file : others) {
-      Path target = out.resolve(in.relativize(file).toString());
-      Files.createDirectories(target.getParent());
-      Files.copy(file, target);
-    }
-  }
-
   /** The classes by internal name, lowered, with the classes written for their lambdas added. */
-  public static Map<String, byte[]> lower(Map<String, byte[]> classes) {
+  static Map<String, byte[]> lower(Map<String, byte[]> classes) {
     Map<String, ClassNode> nodes = new LinkedHashMap<>();
     for (Map.Entry<String, byte[]> entry : classes.entrySet()) {
       ClassNode node = new ClassNode();

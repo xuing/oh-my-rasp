@@ -142,6 +142,8 @@ CASES = [
 
     *LOOKUPS,
     Case("list of an outside registry", "look up/list", {"name": "rmi://{attacker}/"}, "load_code"),
+    # The agent asks the program's own settings something that they refuse to say. The program must not hear of it.
+    Case("directory with settings of its own", "look up/own directory"),
     Case("load an uploaded library", "load a library", {"name": "data/report.txt"}, "load_code", "UnsatisfiedLinkError"),
     Case("call a library", "call a library", {"function": "cos"}, java=(21, 99), windows=False),
     Case("call an uploaded library", "call a library", {"function": "cos", "name": "data/report.txt"}, "load_code", "Cannot open library",

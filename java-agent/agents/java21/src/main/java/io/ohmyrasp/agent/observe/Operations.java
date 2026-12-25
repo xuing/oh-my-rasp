@@ -469,7 +469,7 @@ public final class Operations {
 
   /** The places of a directory, of which the program takes the first that answers. */
   private static String[] placesOf(Map<?, ?> environment) {
-    return environment.get("java.naming.provider.url") instanceof String places ? places.trim().split("\\s+") : new String[0];
+    return Ask.with(environment, "get", "java.naming.provider.url") instanceof String places ? places.trim().split("\\s+") : new String[0];
   }
 
   private static boolean isLdap(String place) {

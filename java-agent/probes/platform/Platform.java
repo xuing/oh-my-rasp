@@ -40,9 +40,11 @@ import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import javax.naming.Context;
 import javax.naming.InitialContext;
 import javax.naming.directory.InitialDirContext;
 import javax.naming.directory.SearchControls;
+import javax.naming.spi.InitialContextFactory;
 import javax.naming.spi.NamingManager;
 import javax.script.ScriptContext;
 import javax.script.ScriptEngine;
@@ -358,6 +360,18 @@ public final class Platform {
             String name = request.getParameter("name");
             return NamingManager.getURLContext(name.substring(0, name.indexOf(':')), new Hashtable<>()).listBindings(name).hasMore();
         });
+        all.put("look up/own directory", request -> {
+            // The settings of the program do not say where the directory is. Its own code knows that, and does not ask.
+            Hashtable<String, Object> settings = new Hashtable<String, Object>() {
+                private static final long serialVersionUID = 1;
+                @Override public synchronized Object get(Object name) {
+                    if (name.equals(Context.PROVIDER_URL)) throw new IllegalStateException("where the directory is");
+                    return super.get(name);
+                }
+            };
+            settings.put(Context.INITIAL_CONTEXT_FACTORY, Own.class.getName());
+            return NamingManager.getInitialContext(settings);
+        });
 
         all.put("load a library", request -> {
             System.load(new File(request.getParameter("name")).getAbsolutePath());
@@ -441,6 +455,13 @@ public final class Platform {
             return "read";
         });
         all.put("parse/XPath", request -> XPathFactory.newInstance().newXPath().evaluate("/order/price", new InputSource(request.getInputStream())));
+    }
+
+    /** Opens the directory of the program, which is empty. */
+    public static final class Own implements InitialContextFactory {
+        @Override public Context getInitialContext(Hashtable<?, ?> settings) {
+            return null;
+        }
     }
 
     private static String phoneOf(String name) {
