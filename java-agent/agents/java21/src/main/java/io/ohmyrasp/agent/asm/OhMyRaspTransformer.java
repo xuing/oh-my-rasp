@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.asm;
 
+import io.ohmyrasp.agent.observe.Contents;
 import io.ohmyrasp.agent.sql.JdbcSqlMethod;
 import java.lang.instrument.ClassFileTransformer;
 import java.security.ProtectionDomain;
@@ -31,6 +32,7 @@ public final class OhMyRaspTransformer implements ClassFileTransformer {
     HookMissProbe probe = null;
     byte[] transformed;
     try {
+      if (classBeingRedefined == null) Contents.defined(loader, classfileBuffer);
       boolean loadedJdbc = JdbcSqlMethod.isJdbcImplementation(classBeingRedefined);
       boolean skip = shouldSkip(className);
       if (skip && !loadedJdbc && loader == null && !className.startsWith("javax/servlet/")) return null;

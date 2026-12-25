@@ -63,7 +63,7 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
     }
     // Run every path once before it matters: classes that load inside a hook would be hooked themselves.
     recorder.line(new Observation.Known(new Load("x", false), Collections.singletonList(new Frame("a", "b", Frame.Kind.PROGRAM)), Collections.emptySet(),
-        new Request.Known(Collections.singletonList(new Request.Input("a", "b")), Request.Caller.NOT_KNOWN, true),
+        new Request.Known(Collections.singletonList(new Request.Input("a", "b")), Request.Caller.NOT_KNOWN, Request.From.FAR),
         new Content(Content.Kind.SCRIPT, "d", false), Collections.singletonList("e")), new Verdict(Action.ALLOW, null, null, "", 0, 0, null));
     Checkpoint.witness = recorder;
   }
@@ -116,7 +116,9 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
     if (request != null) {
       json.append("{\"caller\":");
       text(json, request.caller().name());
-      json.append(",\"distant\":").append(request.isDistant()).append(",\"inputs\":[");
+      json.append(",\"from\":");
+      text(json, request.from().name());
+      json.append(",\"inputs\":[");
       for (Request.Input input : request.inputs()) {
         if (json.charAt(json.length() - 1) != '[') json.append(',');
         texts(json, Arrays.asList(input.place(), input.text()));
@@ -130,7 +132,9 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
     if (content != null) {
       json.append("{\"kind\":");
       text(json, content.kind().name());
-      json.append(",\"outside\":").append(content.outside()).append(",\"text\":");
+      json.append(",\"outside\":").append(content.outside()).append(",\"by\":");
+      text(json, content.by() == null ? null : content.by().name());
+      json.append(",\"text\":");
       text(json, content.text());
       json.append('}');
     } else {

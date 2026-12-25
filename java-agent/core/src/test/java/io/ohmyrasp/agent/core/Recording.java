@@ -110,11 +110,19 @@ final class Recording {
     if (json == null) return null;
     var inputs = new ArrayList<Request.Input>();
     for (Object input : (List<?>) json.get("inputs")) inputs.add(new Request.Input(texts(input).get(0), texts(input).get(1)));
-    return new Request.Known(inputs, Request.Caller.valueOf((String) json.get("caller")), (Boolean) json.get("distant"));
+    var caller = (String) json.get("caller");
+    if (json.get("distant") instanceof Boolean distant) { // recorded before anybody asked for more
+      return caller.equals("ITSELF") ? new Request.Known(inputs, Request.Caller.NOT_KNOWN, Request.From.HERE)
+          : new Request.Known(inputs, Request.Caller.valueOf(caller), distant ? Request.From.FAR : Request.From.NEAR);
+    }
+    return new Request.Known(inputs, Request.Caller.valueOf(caller), Request.From.valueOf((String) json.get("from")));
   }
 
   private static Content content(Map<?, ?> json) {
-    return json == null ? null : new Content(Content.Kind.valueOf((String) json.get("kind")), (String) json.get("text"), (Boolean) json.get("outside"));
+    if (json == null) return null;
+    var by = (String) json.get("by");
+    return new Content(Content.Kind.valueOf((String) json.get("kind")), (String) json.get("text"), (Boolean) json.get("outside"),
+        by == null ? null : Request.Caller.valueOf(by));
   }
 
   private static List<String> texts(Object list) {

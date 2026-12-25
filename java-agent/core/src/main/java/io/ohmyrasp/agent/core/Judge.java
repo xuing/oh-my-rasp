@@ -80,8 +80,11 @@ public final class Judge {
   /** What is an attack when a stranger does it, and the ordinary use of a product when others do. */
   private static Action asUsual(Choice choice, Part part, String text, Observation seen) {
     Request request = seen.request();
-    Request.Caller caller = request == null ? Request.Caller.LET_IN : request.caller();
+    // Who handed in the script that is at work, or else who is being served. Without either, nobody from outside is there.
+    Request.Caller caller = seen.content() instanceof Content content && content.by() != null ? content.by()
+        : request == null ? Request.Caller.LET_IN : request.caller();
     boolean letIn = caller == Request.Caller.LET_IN;
+    boolean isHere = request != null && request.from() == Request.From.HERE;
     // Running code is what a script engine is for. A product that runs its own scripts, or offers an engine to the
     // people it let in, does what it was built to do. A stranger's request has no business there.
     if (seen.content() instanceof Content content && content.kind() == Content.Kind.SCRIPT) {
@@ -89,17 +92,22 @@ public final class Judge {
       if (letIn && content.outside()) return Action.RECORD;
     }
     return switch (choice) {
+      // Members of a cluster tell each other where they are. When all run on one machine, that is where they are.
+      case CONNECT_INSIDE -> isHere && !Address.choosesProtocol(text, part) ? Action.ALLOW : Action.BLOCK;
       // A client in the same network could go there itself. One from outside may know a name in it, such as the place where
       // the whole company logs in, but it does not know the numbers.
-      case CONNECT_PRIVATE -> letIn ? Action.RECORD : !request.isDistant() ? Action.ALLOW
+      case CONNECT_PRIVATE -> letIn ? Action.RECORD : request == null || request.from() != Request.From.FAR ? Action.ALLOW
           : seen.operation() instanceof Connect connect && connect.isByName() ? Action.RECORD : Action.BLOCK;
       // A program that asks itself for a page has no login to get past.
-      case MISLEAD_CHECK -> caller == Request.Caller.ITSELF ? Action.ALLOW : Action.BLOCK;
+      case MISLEAD_CHECK -> isHere ? Action.ALLOW : Action.BLOCK;
       // Many products have a console for statements and a login of their own that we cannot read. Some servers are asked in
       // a programming language, as others are in SQL. What a script then does is judged by itself.
       case QUERY_GRAMMAR, WRITE_CODE, RUN_SCRIPT, DEPLOY -> {
         boolean isQuestion = choice == Choice.QUERY_GRAMMAR || seen.operation() instanceof Evaluate code && code.language() == Language.SCRIPT;
-        yield part.covers(0, text.length()) && (letIn || isQuestion && caller != Request.Caller.STRANGER) ? Action.RECORD : Action.BLOCK;
+        if (!part.covers(0, text.length())) yield Action.BLOCK;
+        // Whoever speaks the protocol of a database does nothing else.
+        if (isQuestion && caller == Request.Caller.PEER) yield Action.ALLOW;
+        yield letIn || isQuestion && caller != Request.Caller.STRANGER ? Action.RECORD : Action.BLOCK;
       }
       // A product for web sites lets people edit its pages, and knows how their names end.
       case WRITE_RUNNABLE -> letIn && part.author() == Author.OUTSIDE && isInCode(seen) ? Action.RECORD : Action.BLOCK;

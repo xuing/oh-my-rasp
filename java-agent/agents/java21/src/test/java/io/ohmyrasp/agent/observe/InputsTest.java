@@ -77,13 +77,13 @@ class InputsTest {
       OwnConnections.opened(client, server.getInetAddress());
       client.connect(new InetSocketAddress("127.0.0.1", server.getLocalPort()));
       enter(new Servlet("/page", "").from("127.0.0.1", client.getLocalPort()));
-      assertEquals(Request.Caller.ITSELF, Inputs.of(OhMyRaspHooks.currentRequest()).caller());
+      assertEquals(Request.From.HERE, Inputs.of(OhMyRaspHooks.currentRequest()).from());
       leave();
       enter(new Servlet("/page", "").from("127.0.0.1", client.getLocalPort() ^ 1));
-      assertEquals(Request.Caller.NOT_KNOWN, Inputs.of(OhMyRaspHooks.currentRequest()).caller());
+      assertEquals(Request.From.NEAR, Inputs.of(OhMyRaspHooks.currentRequest()).from());
       leave();
       enter(new Servlet("/page", "").from("192.0.2.7", client.getLocalPort()));
-      assertEquals(Request.Caller.NOT_KNOWN, Inputs.of(OhMyRaspHooks.currentRequest()).caller());
+      assertEquals(Request.From.FAR, Inputs.of(OhMyRaspHooks.currentRequest()).from());
     }
   }
 

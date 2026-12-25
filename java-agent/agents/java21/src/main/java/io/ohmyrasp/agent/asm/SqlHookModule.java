@@ -19,11 +19,31 @@ final class SqlHookModule implements HookModule {
     if (matchesClass(context.className())) {
       return true;
     }
-    if (JdbcSqlMethod.connects(context.methodName(), context.descriptor())) return JdbcSqlMethod.isDriver(context.interfaces());
-    return context.jdbcImplementation()
+    return opensConnection(context) || context.jdbcImplementation()
         && (context.access() & Opcodes.ACC_STATIC) == 0
         && (JdbcSqlMethod.preparesSql(context.methodName(), context.descriptor())
             || JdbcSqlMethod.executesSql(context.methodName(), context.descriptor()));
+  }
+
+  private static boolean opensConnection(MethodMatchContext context) {
+    return JdbcSqlMethod.opensConnection(context.interfaces(), context.methodName(), context.descriptor());
+  }
+
+  @Override
+  public MethodVisitor visitMethod(MethodMatchContext context, MethodVisitor methodVisitor) {
+    if (opensConnection(context)) return opening(methodVisitor, context.access(), context.methodName(), context.descriptor());
+    return HookModule.super.visitMethod(context, methodVisitor);
+  }
+
+  /** The first argument is the address of the database. */
+  private static MethodVisitor opening(MethodVisitor methodVisitor, int access, String methodName, String descriptor) {
+    return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
+      @Override
+      protected void onMethodEnter() {
+        loadArg(0);
+        invokeHook("beforeJdbcConnect", "(Ljava/lang/String;)V");
+      }
+    };
   }
 
   private static boolean isJdbcStatementClass(String className) {
@@ -55,15 +75,8 @@ final class SqlHookModule implements HookModule {
         }
       };
     }
-    if (className.equals("java/sql/DriverManager") && methodName.equals("getConnection") && descriptor.startsWith("(Ljava/lang/String;")
-        || JdbcSqlMethod.connects(methodName, descriptor)) {
-      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-        @Override
-        protected void onMethodEnter() {
-          loadArg(0);
-          invokeHook("beforeJdbcConnect", "(Ljava/lang/String;)V");
-        }
-      };
+    if (className.equals("java/sql/DriverManager") && methodName.equals("getConnection") && descriptor.startsWith("(Ljava/lang/String;")) {
+      return opening(methodVisitor, access, methodName, descriptor);
     }
     if ((JdbcSqlMethod.preparesSql(methodName, descriptor)
             || methodName.equals("execute")

@@ -42,7 +42,7 @@ import java.util.Set;
  */
 public final class Operations {
   /** Engines that are there to run code. Any other engine only computes values. */
-  private static final Set<String> SCRIPTS = Set.of("groovy", "javascript", "python", "jython", "ruby", "jruby", "beanshell", "bsh", "scala", "jshell");
+  private static final Set<String> SCRIPTS = Set.of("script", "groovy", "javascript", "python", "ruby", "beanshell", "jshell", "jiffle");
 
   /** Engines that are given text with expressions in it. Any other is given only the expression. */
   private static final Set<String> TEMPLATES = Set.of("template", "el");
@@ -53,24 +53,26 @@ public final class Operations {
     return Findings.areOff();
   }
 
-  private static void judge(Operation operation) {
-    judge(operation, null);
+  private static Sent judge(Operation operation) {
+    return judge(operation, null);
   }
 
-  private static void judge(Operation operation, Content content) {
-    judge(operation, content, OhMyRaspHooks.currentRequest());
+  private static Sent judge(Operation operation, Content content) {
+    return judge(operation, content, OhMyRaspHooks.currentRequest());
   }
 
-  private static void judge(Operation operation, Content content, RequestContext request) {
-    OwnRights.run(new PrivilegedAction<Void>() {
+  /** @return the request that the operation was compared with, or null */
+  private static Sent judge(Operation operation, Content content, RequestContext request) {
+    return OwnRights.run(new PrivilegedAction<Sent>() {
       @Override
-      public Void run() {
+      public Sent run() {
         long started = System.nanoTime();
         try {
           Live seen = new Live(operation, request, content);
           Verdict verdict = Checkpoint.judge(seen);
           RequestContext asking = seen.request() instanceof Arrival arrival ? arrival.context() : request;
           Findings.report(operation, verdict, verdict.author() == Author.CONTENT ? seen.content() : null, asking, started);
+          return seen.request();
         } catch (Throwable failure) {
           Findings.failed(operation.getClass().getSimpleName(), failure);
         }
@@ -107,7 +109,7 @@ public final class Operations {
   }
 
   public static void database(String url) {
-    if (!off() && url != null) judge(new Database(url));
+    if (!off() && url != null && url.regionMatches(true, 0, "jdbc:", 0, 5)) judge(new Database(url));
   }
 
   public static void read(Object path) {
@@ -238,7 +240,7 @@ public final class Operations {
 
   /** A library replaces the variable called {@code name}, which stood in a text, by what the name says to look up. */
   public static void substitute(String name) {
-    if (!off() && name != null && name.indexOf(':') > 0) Contents.begin(Content.Kind.EXPRESSION, name);
+    if (!off() && name != null && name.indexOf(':') > 0) Contents.begin(Content.Kind.EXPRESSION, name, sent());
   }
 
   public static void load(Object from) {
@@ -271,10 +273,15 @@ public final class Operations {
 
   public static void evaluate(String engine, Object text) {
     if (off() || text == null) return;
+    if (engine.equals("xpath")) {
+      judge(new Query(text.toString(), Language.XPATH));
+      return;
+    }
+    if (text instanceof String expression && Contents.isHandedOn(expression)) return;
     boolean script = SCRIPTS.contains(engine);
     Language language = script ? Language.SCRIPT : TEMPLATES.contains(engine) ? Language.TEMPLATE : Language.EXPRESSION;
-    if (text instanceof String expression) judge(new Evaluate(expression, language));
-    Contents.begin(script ? Content.Kind.SCRIPT : Content.Kind.EXPRESSION, text);
+    Sent request = text instanceof String expression ? judge(new Evaluate(expression, language)) : sent();
+    Contents.begin(script ? Content.Kind.SCRIPT : Content.Kind.EXPRESSION, text, request);
   }
 
   /** The program writes {@code text} to {@code file}, which matters when the file is code for this server or for another program. */
@@ -299,7 +306,7 @@ public final class Operations {
 
   /** Objects are read from a stream that the request brought. */
   public static void rebuildWhatItSent() {
-    if (!off()) Contents.begin(Content.Kind.OBJECTS, null);
+    if (!off()) Contents.begin(Content.Kind.OBJECTS, null, null);
   }
 
   /** Data named a type, and a library looks for the class file of that name. */

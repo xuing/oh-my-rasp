@@ -7,8 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.ohmyrasp.agent.core.Load;
 import io.ohmyrasp.agent.core.Request.Input;
+import io.ohmyrasp.agent.core.Request;
 import io.ohmyrasp.agent.core.Start;
 import java.io.ByteArrayOutputStream;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -120,6 +123,27 @@ class ArrivalsTest {
     new Client().sends("GET /lookup?name=ldap://old.example/a HTTP/1.1\r\n\r\n");
     for (int i = 0; i < 1100; i++) new Client().sends("GET /news/" + i + " HTTP/1.1\r\n\r\n");
     assertNull(Arrivals.behind(load("ldap://old.example/a")));
+  }
+
+  @Test
+  void aProgramOnThisMachineIsKnownUnlessItMayStandInFrontOfOthers() throws Exception {
+    try (var server = new ServerSocket(0); var client = new Socket("127.0.0.1", server.getLocalPort()); Socket accepted = server.accept()) {
+      Arrivals.accepted(accepted);
+      Arrivals.received(accepted, new byte[] {1, 2, 3, 'a', 'b', 'c'}, 0, 6);
+      assertEquals(Request.From.HERE, Arrivals.here().from());
+      assertEquals(Request.Caller.PEER, Arrivals.here().caller());
+
+      Arrivals.accepted(accepted);
+      byte[] request = "GET /news HTTP/1.1\r\n\r\n".getBytes(StandardCharsets.UTF_8);
+      Arrivals.received(accepted, request, 0, request.length);
+      assertEquals(Request.From.NEAR, Arrivals.here().from());
+      assertEquals(Request.Caller.NOT_KNOWN, Arrivals.here().caller());
+
+      Arrivals.accepted(accepted);
+      byte[] preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".getBytes(StandardCharsets.UTF_8);
+      Arrivals.received(accepted, preface, 0, preface.length);
+      assertEquals(Request.Caller.NOT_KNOWN, Arrivals.here().caller());
+    }
   }
 
   @Test

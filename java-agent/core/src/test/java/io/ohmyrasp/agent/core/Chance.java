@@ -43,7 +43,7 @@ final class Chance {
               operations.increment();
               for (String text : ordinary(seen.operation())) {
                 requests.increment();
-                var request = new Request.Known(List.of(new Request.Input("parameter q", text)), Request.Caller.STRANGER, true);
+                var request = new Request.Known(List.of(new Request.Input("parameter q", text)), Request.Caller.STRANGER, Request.From.FAR);
                 Verdict verdict = Judge.judge(new Observation.Known(seen.operation(), seen.stack(), seen.silent(), request, null, seen.literals()));
                 if (verdict.action() != Action.BLOCK || verdict.author() != Author.OUTSIDE) continue;
                 note(kinds, seen.operation(), verdict, text);

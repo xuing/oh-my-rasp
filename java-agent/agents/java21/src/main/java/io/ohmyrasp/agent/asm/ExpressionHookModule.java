@@ -1,28 +1,67 @@
 package io.ohmyrasp.agent.asm;
 
+import java.util.List;
 import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 
+/**
+ * Tells the agent what each interpreter is given to interpret. All we need from one is its text, and a method that stays
+ * on the stack while the text is at work. Each line below says where an interpreter has them.
+ */
 final class ExpressionHookModule implements HookModule {
-  @Override
-  public boolean matchesClass(String className) {
-    return className.equals("org/springframework/expression/spel/standard/SpelExpression")
-        || className.equals("ognl/Ognl")
-        || className.equals("org/apache/commons/ognl/Ognl")
-        || isStrutsOgnlUtil(className)
-        || className.equals("org/apache/velocity/app/VelocityEngine")
-        || className.equals("org/apache/velocity/app/Velocity")
-        || className.equals("org/apache/velocity/runtime/RuntimeInstance")
-        || className.equals("org/mvel2/MVEL")
-        || className.equals("groovy/lang/GroovyShell")
-        || className.equals("org/mozilla/javascript/Context")
-        || isJiffleImplementation(className)
-        || isJexlImplementation(className)
-        || isElImplementation(className)
-        || isXPathImplementation(className)
-        || isGenericExpressionImplementation(className)
-        || isScriptEngineImplementation(className)
-        || isSubstitutor(className);
+  /** Where the text is: the object itself, an argument called a source of code, or the first or the last string among the arguments. */
+  private enum Place { THIS, SOURCE, FIRST, LAST }
+
+  private record Interpreter(String engine, String type, List<String> methods, Place text) {}
+
+  /** The engine, its class, the place of the text, and the methods. A star stands for any letters at one end. */
+  private static final List<Interpreter> INTERPRETERS = """
+      spel       org/springframework/expression/spel/standard/SpelExpression  THIS      getValue setValue
+      ognl       ognl/Ognl                                                    FIRST     getValue setValue parseExpression
+      ognl       org/apache/commons/ognl/Ognl                                 FIRST     getValue setValue parseExpression
+      ognl       com/opensymphony/xwork2/ognl/OgnlUtil                        FIRST     getValue setValue
+      ognl       org/apache/struts2/ognl/OgnlUtil                             FIRST     getValue setValue
+      mvel       org/mvel2/MVEL                                               FIRST     eval* compile*
+      jexl       org/apache/commons/jexl/ExpressionFactory                    FIRST     createExpression
+      jexl       org/apache/commons/jexl/ScriptFactory                        FIRST     createScript
+      jexl       org/apache/commons/jexl2/JexlEngine                          FIRST     createExpression createScript parse
+      jexl       org/apache/commons/jexl2/UnifiedJEXL                         FIRST     createTemplate parse
+      jexl       org/apache/commons/jexl2/internal/*                          FIRST     compile parse evaluate execute <init>
+      jexl       org/apache/commons/jexl3/JexlEngine                          FIRST     createExpression createScript
+      jexl       org/apache/commons/jexl3/internal/*                          FIRST     createExpression createScript createTemplate compile parse evaluate execute <init>
+      el         javax/el/ExpressionFactory                                   FIRST     createValueExpression createMethodExpression
+      el         jakarta/el/ExpressionFactory                                 FIRST     createValueExpression createMethodExpression
+      el         javax/el/ELProcessor                                         FIRST     eval getValue setValue
+      el         jakarta/el/ELProcessor                                       FIRST     eval getValue setValue
+      el         */ExpressionFactoryImpl                                      FIRST     createValueExpression createMethodExpression
+      el         */lang/ExpressionBuilder                                     FIRST     createNode build <init>
+      freemarker freemarker/core/Environment                                  THIS      process
+      template   org/apache/velocity/app/VelocityEngine                       LAST      evaluate
+      template   org/apache/velocity/app/Velocity                             LAST      evaluate
+      template   org/apache/velocity/runtime/RuntimeInstance                  LAST      evaluate
+      xpath      com/sun/org/apache/xpath/internal/jaxp/XPath*                FIRST     evaluate compile
+      xpath      org/apache/xpath/jaxp/XPath*                                 FIRST     evaluate compile
+      xpath      org/jaxen/BaseXPath                                          FIRST     evaluate selectNodes selectSingleNode <init>
+      jxpath     org/apache/commons/jxpath/JXPathContext                      FIRST     compile getValue setValue iterate selectNodes selectSingleNode removePath createPath createPathAndSetValue
+      jxpath     org/apache/commons/jxpath/ri/JXPath*                         FIRST     compile getValue setValue iterate selectNodes selectSingleNode removePath createPath createPathAndSetValue <init>
+      expression com/googlecode/aviator/AviatorEvaluator*                     FIRST     execute compile eval
+      expression com/ql/util/express/ExpressRunner                            FIRST     execute compile eval
+      jiffle     it/geosolutions/jaiext/jiffle/Jiffle*                        FIRST     setScript script <init>
+      script     */*ScriptEngine                                              FIRST     eval compile
+      script     */*ScriptEngineImpl                                          FIRST     eval compile
+      groovy     groovy/lang/GroovyShell                                      FIRST     evaluate parse
+      groovy     groovy/lang/GroovyClassLoader                                SOURCE    parseClass
+      javascript org/mozilla/javascript/Context                               FIRST     evaluateString compileString compileFunction
+      beanshell  bsh/Interpreter                                              FIRST     eval
+      python     org/python/util/PythonInterpreter                            FIRST     exec eval compile
+      ruby       org/jruby/embed/ScriptingContainer                           FIRST     runScriptlet parse
+      jshell     jdk/jshell/JShell                                            FIRST     eval
+      """.lines().map(ExpressionHookModule::interpreter).toList();
+
+  private static Interpreter interpreter(String line) {
+    List<String> words = List.of(line.trim().split(" +"));
+    return new Interpreter(words.get(0), words.get(1), words.subList(3, words.size()), Place.valueOf(words.get(2)));
   }
 
   /** Log4j, Commons Text and Commons Lang each have one, and products carry copies under names of their own. */
@@ -30,27 +69,23 @@ final class ExpressionHookModule implements HookModule {
     return className.endsWith("/StrSubstitutor") || className.endsWith("/StringSubstitutor");
   }
 
-  /** Struts 2.3 to 6.x name it com.opensymphony.xwork2.ognl.OgnlUtil; Struts 7 moved it to org.apache.struts2.ognl. */
-  private static boolean isStrutsOgnlUtil(String className) {
-    return className.equals("com/opensymphony/xwork2/ognl/OgnlUtil")
-        || className.equals("org/apache/struts2/ognl/OgnlUtil")
-        || className.equals("freemarker/core/Environment");
+  @Override
+  public boolean matchesClass(String className) {
+    for (Interpreter each : INTERPRETERS) if (matches(each.type, className)) return true;
+    return isSubstitutor(className);
+  }
+
+  private static boolean matches(String pattern, String name) {
+    if (pattern.startsWith("*/")) return name.endsWith(pattern.substring(pattern.startsWith("*/*") ? 3 : 1));
+    return pattern.endsWith("*") ? name.startsWith(pattern.substring(0, pattern.length() - 1)) : name.equals(pattern);
   }
 
   @Override
-  public MethodVisitor visitMethod(
-      String className,
-      MethodVisitor methodVisitor,
-      int access,
-      String methodName,
-      String descriptor) {
-    if ((access & org.objectweb.asm.Opcodes.ACC_ABSTRACT) != 0) {
-      return methodVisitor;
-    }
-    if (isSubstitutor(className) && methodName.equals("resolveVariable")) {
-      int name = firstStringArgument(descriptor);
-      if (name < 0) return methodVisitor;
-      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
+  public MethodVisitor visitMethod(String className, MethodVisitor methodVisitor, int access, String methodName, String descriptor) {
+    if ((access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) != 0) return methodVisitor;
+    if (isSubstitutor(className)) {
+      int name = methodName.equals("resolveVariable") ? argument(descriptor, Place.FIRST) : -1;
+      return name < 0 ? methodVisitor : new EntryAdvice(methodVisitor, access, methodName, descriptor) {
         @Override
         protected void onMethodEnter() {
           loadArg(name);
@@ -58,334 +93,39 @@ final class ExpressionHookModule implements HookModule {
         }
       };
     }
-    if (className.equals("freemarker/core/Environment") && methodName.equals("process")) {
-      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-        @Override
-        protected void onMethodEnter() {
-          push("freemarker");
-          loadThis();
-          invokeHook("beforeExpressionEvaluation", "(Ljava/lang/String;Ljava/lang/Object;)V");
-        }
-      };
-    }
-    if (className.equals("org/springframework/expression/spel/standard/SpelExpression")
-        && (methodName.equals("getValue") || methodName.equals("setValue"))) {
-      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-        @Override
-        protected void onMethodEnter() {
-          push("spel");
-          loadThis();
-          invokeHook("beforeExpressionEvaluation", "(Ljava/lang/String;Ljava/lang/Object;)V");
-        }
-      };
-    }
-    if ((className.equals("ognl/Ognl") || className.equals("org/apache/commons/ognl/Ognl"))
-        && (methodName.equals("getValue")
-            || methodName.equals("setValue")
-            || methodName.equals("parseExpression"))
-        && descriptor.startsWith("(Ljava/lang/String;")) {
-      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-        @Override
-        protected void onMethodEnter() {
-          push("ognl");
-          loadArg(0);
-          invokeHook("beforeExpressionEvaluation", "(Ljava/lang/String;Ljava/lang/Object;)V");
-        }
-      };
-    }
-    if (isStrutsOgnlUtil(className)
-        && (methodName.equals("getValue") || methodName.equals("setValue"))
-        && descriptor.startsWith("(Ljava/lang/String;")) {
-      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-        @Override
-        protected void onMethodEnter() {
-          push("ognl");
-          loadArg(0);
-          invokeHook("beforeExpressionEvaluation", "(Ljava/lang/String;Ljava/lang/Object;)V");
-        }
-      };
-    }
-    if ((className.equals("org/apache/velocity/app/VelocityEngine")
-            || className.equals("org/apache/velocity/app/Velocity")
-            || className.equals("org/apache/velocity/runtime/RuntimeInstance"))
-        && methodName.equals("evaluate")) {
-      int templateArg = lastStringArgument(descriptor);
-      if (templateArg >= 0) {
-        return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-          @Override
-          protected void onMethodEnter() {
-            push("template");
-            loadArg(templateArg);
-            invokeHook("beforeExpressionEvaluation", "(Ljava/lang/String;Ljava/lang/Object;)V");
-          }
-        };
-      }
-    }
-    if (isJexlImplementation(className) && isJexlExpressionMethod(methodName)) {
-      int expressionArg = firstStringArgument(descriptor);
-      if (expressionArg >= 0) {
-        return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-          @Override
-          protected void onMethodEnter() {
-            push("jexl");
-            loadArg(expressionArg);
-            invokeHook("beforeExpressionEvaluation", "(Ljava/lang/String;Ljava/lang/Object;)V");
-          }
-        };
-      }
-    }
-    if (isElImplementation(className) && isElExpressionMethod(methodName)) {
-      int expressionArg = firstStringArgument(descriptor);
-      if (expressionArg >= 0) {
-        return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-          @Override
-          protected void onMethodEnter() {
-            push("el");
-            loadArg(expressionArg);
-            invokeHook("beforeExpressionEvaluation", "(Ljava/lang/String;Ljava/lang/Object;)V");
-          }
-        };
-      }
-    }
-    if (isXPathImplementation(className)
-        && isXPathEvaluationMethod(methodName)) {
-      int expressionArg = firstStringArgument(descriptor);
-      if (expressionArg >= 0) {
-        return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-          @Override
-          protected void onMethodEnter() {
-            push("xpath");
-            loadArg(expressionArg);
-            invokeHook("beforeExpressionEvaluation", "(Ljava/lang/String;Ljava/lang/Object;)V");
-          }
-        };
-      }
-    }
-    if (isScriptEngineImplementation(className) && methodName.equals("eval")) {
-      int scriptArg = firstStringArgument(descriptor);
-      if (scriptArg >= 0) {
-        return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-          @Override
-          protected void onMethodEnter() {
-            push(engineForScriptClass(className));
-            loadArg(scriptArg);
-            invokeHook("beforeExpressionEvaluation", "(Ljava/lang/String;Ljava/lang/Object;)V");
-          }
-        };
-      }
-    }
-    if (className.equals("org/mozilla/javascript/Context")
-        && isRhinoSourceMethod(methodName)) {
-      int scriptArg = firstStringArgument(descriptor);
-      if (scriptArg >= 0) {
-        return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-          @Override
-          protected void onMethodEnter() {
-            push("javascript");
-            loadArg(scriptArg);
-            invokeHook("beforeExpressionEvaluation", "(Ljava/lang/String;Ljava/lang/Object;)V");
-          }
-        };
-      }
-    }
-    if (className.equals("groovy/lang/GroovyShell")
-        && (methodName.equals("evaluate") || methodName.equals("parse"))) {
-      int scriptArg = firstStringArgument(descriptor);
-      if (scriptArg >= 0) {
-        return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-          @Override
-          protected void onMethodEnter() {
-            push("groovy");
-            loadArg(scriptArg);
-            invokeHook("beforeExpressionEvaluation", "(Ljava/lang/String;Ljava/lang/Object;)V");
-          }
-        };
-      }
-    }
-    if (isJiffleImplementation(className) && isJiffleScriptMethod(methodName)) {
-      int scriptArg = firstStringArgument(descriptor);
-      if (scriptArg >= 0) {
-        return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-          @Override
-          protected void onMethodEnter() {
-            push("jiffle");
-            loadArg(scriptArg);
-            invokeHook("beforeExpressionEvaluation", "(Ljava/lang/String;Ljava/lang/Object;)V");
-          }
-        };
-      }
-    }
-    if (className.equals("org/mvel2/MVEL")
-        && (methodName.toLowerCase(java.util.Locale.ROOT).contains("eval")
-            || methodName.startsWith("compile"))) {
-      int scriptArg = firstStringArgument(descriptor);
-      if (scriptArg >= 0) {
-        return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-          @Override
-          protected void onMethodEnter() {
-            push("mvel");
-            loadArg(scriptArg);
-            invokeHook("beforeExpressionEvaluation", "(Ljava/lang/String;Ljava/lang/Object;)V");
-          }
-        };
-      }
-    }
-    if (isGenericExpressionImplementation(className) && isGenericExpressionMethod(methodName)) {
-      int expressionArg = firstStringArgument(descriptor);
-      if (expressionArg >= 0) {
-        return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-          @Override
-          protected void onMethodEnter() {
-            push("expression");
-            loadArg(expressionArg);
-            invokeHook("beforeExpressionEvaluation", "(Ljava/lang/String;Ljava/lang/Object;)V");
-          }
-        };
-      }
+    for (Interpreter each : INTERPRETERS) {
+      if (!matches(each.type, className) || !isOneOf(each.methods, methodName)) continue;
+      int text = each.text == Place.THIS ? 0 : argument(descriptor, each.text);
+      if (text >= 0) return telling(each, text, methodVisitor, access, methodName, descriptor);
     }
     return methodVisitor;
   }
 
-  private static boolean isGenericExpressionImplementation(String className) {
-    return className.equals("com/googlecode/aviator/AviatorEvaluator")
-        || className.equals("com/googlecode/aviator/AviatorEvaluatorInstance")
-        || className.equals("bsh/Interpreter")
-        || className.equals("com/ql/util/express/ExpressRunner");
-  }
-
-  private static boolean isGenericExpressionMethod(String methodName) {
-    return methodName.equals("execute") || methodName.equals("compile") || methodName.equals("eval");
-  }
-
-  private static boolean isRhinoSourceMethod(String methodName) {
-    return methodName.equals("evaluateString")
-        || methodName.equals("compileString")
-        || methodName.equals("compileFunction");
-  }
-
-  private static boolean isJiffleImplementation(String className) {
-    return className.equals("it/geosolutions/jaiext/jiffle/Jiffle")
-        || className.equals("it/geosolutions/jaiext/jiffle/JiffleBuilder");
-  }
-
-  private static boolean isJiffleScriptMethod(String methodName) {
-    return methodName.equals("<init>") || methodName.equals("setScript") || methodName.equals("script");
-  }
-
-  private static boolean isJexlImplementation(String className) {
-    return className.equals("org/apache/commons/jexl/ExpressionFactory")
-        || className.equals("org/apache/commons/jexl/ScriptFactory")
-        || className.equals("org/apache/commons/jexl2/JexlEngine")
-        || className.equals("org/apache/commons/jexl2/UnifiedJEXL")
-        || className.startsWith("org/apache/commons/jexl2/internal/")
-        || className.equals("org/apache/commons/jexl3/JexlEngine")
-        || className.startsWith("org/apache/commons/jexl3/internal/");
-  }
-
-  private static boolean isJexlExpressionMethod(String methodName) {
-    return methodName.equals("createExpression")
-        || methodName.equals("createScript")
-        || methodName.equals("createTemplate")
-        || methodName.equals("compile")
-        || methodName.equals("parse")
-        || methodName.equals("evaluate")
-        || methodName.equals("execute")
-        || methodName.equals("<init>");
-  }
-
-  private static boolean isElImplementation(String className) {
-    return className.equals("javax/el/ExpressionFactory")
-        || className.equals("jakarta/el/ExpressionFactory")
-        || className.equals("javax/el/ELProcessor")
-        || className.equals("jakarta/el/ELProcessor")
-        || (className.endsWith("/ExpressionFactoryImpl") && className.contains("/el/"))
-        || (className.endsWith("/ExpressionBuilder") && className.contains("/el/"));
-  }
-
-  private static boolean isElExpressionMethod(String methodName) {
-    return methodName.equals("createValueExpression")
-        || methodName.equals("createMethodExpression")
-        || methodName.equals("eval")
-        || methodName.equals("getValue")
-        || methodName.equals("setValue")
-        || methodName.equals("createNode")
-        || methodName.equals("build")
-        || methodName.equals("<init>");
-  }
-
-  private static boolean isScriptEngineImplementation(String className) {
-    return className.equals("jdk/nashorn/api/scripting/NashornScriptEngine")
-        || className.equals("org/codehaus/groovy/jsr223/GroovyScriptEngineImpl")
-        || className.endsWith("ScriptEngineImpl");
-  }
-
-  private static boolean isXPathImplementation(String className) {
-    return className.equals("com/sun/org/apache/xpath/internal/jaxp/XPathImpl")
-        || className.equals("com/sun/org/apache/xpath/internal/jaxp/XPathExpressionImpl")
-        || className.equals("org/apache/xpath/jaxp/XPathImpl")
-        || className.equals("org/apache/xpath/jaxp/XPathExpressionImpl")
-        || className.equals("org/jaxen/BaseXPath")
-        || className.equals("org/apache/commons/jxpath/JXPathContext")
-        || className.equals("org/apache/commons/jxpath/ri/JXPathContextReferenceImpl")
-        || className.equals("org/apache/commons/jxpath/ri/JXPathCompiledExpression");
-  }
-
-  private static boolean isXPathEvaluationMethod(String methodName) {
-    return methodName.equals("evaluate")
-        || methodName.equals("compile")
-        || methodName.equals("<init>")
-        || methodName.equals("getValue")
-        || methodName.equals("setValue")
-        || methodName.equals("iterate")
-        || methodName.equals("selectNodes")
-        || methodName.equals("selectSingleNode")
-        || methodName.equals("removePath")
-        || methodName.equals("createPath")
-        || methodName.equals("createPathAndSetValue");
-  }
-
-  private static String engineForScriptClass(String className) {
-    String normalized = className.toLowerCase(java.util.Locale.ROOT);
-    if (normalized.contains("groovy")) {
-      return "groovy";
-    }
-    if (normalized.contains("javascript") || normalized.contains("nashorn") || normalized.contains("rhino")) {
-      return "javascript";
-    }
-    return "script";
-  }
-
-  private static int firstStringArgument(String descriptor) {
-    Type[] arguments;
-    try {
-      arguments = Type.getArgumentTypes(descriptor);
-    } catch (RuntimeException e) {
-      return -1;
-    }
-    for (int index = 0; index < arguments.length; index++) {
-      Type argument = arguments[index];
-      if (argument.getSort() == Type.OBJECT
-          && argument.getInternalName().equals("java/lang/String")) {
-        return index;
+  private static MethodVisitor telling(Interpreter each, int text, MethodVisitor methodVisitor, int access, String methodName, String descriptor) {
+    return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
+      @Override
+      protected void onMethodEnter() {
+        push(each.engine);
+        if (each.text == Place.THIS) loadThis();
+        else loadArg(text);
+        invokeHook("beforeExpressionEvaluation", "(Ljava/lang/String;Ljava/lang/Object;)V");
       }
-    }
-    return -1;
+    };
   }
 
-  private static int lastStringArgument(String descriptor) {
-    Type[] arguments;
-    try {
-      arguments = Type.getArgumentTypes(descriptor);
-    } catch (RuntimeException e) {
-      return -1;
+  private static boolean isOneOf(List<String> patterns, String name) {
+    for (String pattern : patterns) if (matches(pattern, name)) return true;
+    return false;
+  }
+
+  private static int argument(String descriptor, Place place) {
+    Type[] arguments = Type.getArgumentTypes(descriptor);
+    int found = -1;
+    for (int i = 0; i < arguments.length; i++) {
+      if (!arguments[i].getDescriptor().endsWith(place == Place.SOURCE ? "CodeSource;" : "Ljava/lang/String;")) continue;
+      if (place != Place.LAST) return i;
+      found = i;
     }
-    for (int index = arguments.length - 1; index >= 0; index--) {
-      Type argument = arguments[index];
-      if (argument.getSort() == Type.OBJECT
-          && argument.getInternalName().equals("java/lang/String")) {
-        return index;
-      }
-    }
-    return -1;
+    return found;
   }
 }

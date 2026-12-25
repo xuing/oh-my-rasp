@@ -32,14 +32,18 @@ public final class JdbcSqlMethod {
     return false;
   }
 
-  public static boolean isDriver(String[] interfaces) {
-    for (String name : interfaces) if (name.equals("java/sql/Driver")) return true;
-    return false;
+  /**
+   * Whether the method opens a connection to the database that its first argument names. Pools call a driver without
+   * asking the platform, and some programs make the connection themselves.
+   */
+  public static boolean opensConnection(String[] interfaces, String name, String descriptor) {
+    if (name.equals("connect")) return implementsType(interfaces, "java/sql/Driver") && descriptor.equals("(Ljava/lang/String;Ljava/util/Properties;)Ljava/sql/Connection;");
+    return name.equals("<init>") && descriptor.startsWith("(Ljava/lang/String;") && implementsType(interfaces, "java/sql/Connection");
   }
 
-  /** Whether the method of a driver opens a connection. Programs and pools call it without asking the platform. */
-  public static boolean connects(String name, String descriptor) {
-    return name.equals("connect") && descriptor.equals("(Ljava/lang/String;Ljava/util/Properties;)Ljava/sql/Connection;");
+  private static boolean implementsType(String[] interfaces, String type) {
+    for (String name : interfaces) if (name.equals(type)) return true;
+    return false;
   }
 
   public static boolean driverPackage(String name) {

@@ -16,7 +16,7 @@ final class Seen {
   private final List<String> literals = new ArrayList<>();
   private Content content;
   private boolean serving;
-  private boolean distant = true;
+  private Request.From from = Request.From.FAR;
   private Request.Caller caller = Request.Caller.NOT_KNOWN;
 
   private Seen(Operation operation) {
@@ -143,7 +143,19 @@ final class Seen {
 
   /** The client is in the same private network as this server. */
   Seen fromNearby() {
-    distant = false;
+    from = Request.From.NEAR;
+    return this;
+  }
+
+  /** The client is on the same machine as this server, and nobody can hide behind it. */
+  Seen fromHere() {
+    from = Request.From.HERE;
+    return this;
+  }
+
+  /** The client is a program that speaks this server's own protocol. */
+  Seen byPeer() {
+    caller = Request.Caller.PEER;
     return this;
   }
 
@@ -159,12 +171,6 @@ final class Seen {
     return this;
   }
 
-  /** The program sent the request to itself. */
-  Seen byItself() {
-    caller = Request.Caller.ITSELF;
-    return this;
-  }
-
   /** The code on the stack contains these strings. */
   Seen writes(String... strings) {
     literals.addAll(List.of(strings));
@@ -173,6 +179,12 @@ final class Seen {
 
   Seen interprets(Content.Kind kind, String text) {
     content = new Content(kind, text, false);
+    return this;
+  }
+
+  /** A script is at work that {@code caller} handed in earlier. */
+  Seen interpretsWhatWasSentBy(Request.Caller caller, String text) {
+    content = new Content(Content.Kind.SCRIPT, text, true, caller);
     return this;
   }
 
@@ -212,8 +224,8 @@ final class Seen {
   }
 
   Verdict judged() {
-    Content interpreted = content == null || content.text() == null ? content : new Content(content.kind(), content.text(), isSent(content.text()));
-    return Judge.judge(new Observation.Known(operation, stack, silent, serving ? new Request.Known(inputs, caller, distant) : null, interpreted, literals));
+    Content interpreted = content == null || content.text() == null || content.outside() ? content : new Content(content.kind(), content.text(), isSent(content.text()));
+    return Judge.judge(new Observation.Known(operation, stack, silent, serving ? new Request.Known(inputs, caller, from) : null, interpreted, literals));
   }
 
   private boolean isSent(String text) {

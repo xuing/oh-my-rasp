@@ -309,7 +309,7 @@ class JudgeTest {
       forward("/shop/cart;jsessionid=0A1B2C.node0").sends("path", "/shop/cart;jsessionid=0A1B2C.node0").isAllowed();
       forward("/pages/WEB-INF/web.xml").sends("query page", "WEB-INF/web.xml").isBlocked(Choice.MISLEAD_CHECK);
       forward("/WEB-INF/views/user/list.jsp").sends("path", "/user/list").isAllowed();
-      serve("/admin/../installLinks.jspf").sends("path", "/admin/../installLinks.jspf").byItself().isAllowed();
+      serve("/admin/../installLinks.jspf").sends("path", "/admin/../installLinks.jspf").fromHere().isAllowed();
     }
   }
 
@@ -350,6 +350,7 @@ class JudgeTest {
       console.isRecorded(Choice.QUERY_GRAMMAR);
       console.byStranger().isBlocked(Choice.QUERY_GRAMMAR);
       console.byUser().isRecorded(Choice.QUERY_GRAMMAR);
+      console.byPeer().isAllowed();
       sql("SELECT * FROM users WHERE id = 1 OR 1=1").sends("query id", "1 OR 1=1").byUser().isBlocked(Choice.QUERY_GRAMMAR);
     }
 
@@ -396,6 +397,14 @@ class JudgeTest {
       String script = "['to','uch'].join('').execute()";
       start("touch").through("jdk java.lang.Runtime.exec", "!file org.codehaus.groovy.reflection.CachedMethod.invoke", "made Script1.run")
           .interprets(Content.Kind.SCRIPT, script).sends("body gremlin", script).isBlocked(Choice.START_PROGRAM);
+    }
+
+    @Test
+    void aScriptFromOutsideStaysOneWhenItRunsLater() {
+      String[] calls = {"jdk java.lang.Runtime.exec", "!file org.codehaus.groovy.reflection.CachedMethod.invoke", "made Script1.run", "jdk java.lang.Thread.run"};
+      start("touch").through(calls).interpretsWhatWasSentBy(Request.Caller.NOT_KNOWN, "['to','uch'].join('').execute()").isBlocked(Choice.START_PROGRAM);
+      start("touch").through(calls).interpretsWhatWasSentBy(Request.Caller.LET_IN, "['to','uch'].join('').execute()").isRecorded(Choice.START_PROGRAM);
+      start("touch").through(calls).interprets(Content.Kind.SCRIPT, "['to','uch'].join('').execute()").isAllowed();
     }
 
     @Test
@@ -601,6 +610,15 @@ class JudgeTest {
       connect("http://10.1.2.3:8080/job/build").sends("form webhook", "http://10.1.2.3:8080/job/build").fromNearby().isAllowed();
       connect("http://10.1.2.3:8080/job/build").sends("form webhook", "http://10.1.2.3:8080/job/build").byUser().isRecorded(Choice.CONNECT_PRIVATE);
       connect("http://127.0.0.1:8080/admin").sends("query url", "http://127.0.0.1:8080/admin").fromNearby().isBlocked(Choice.CONNECT_INSIDE);
+    }
+
+    @Test
+    void membersOfAClusterTellEachOtherWhereTheyAre() {
+      connect("tcp://127.0.0.1:3888").sends("message", "server.1=127.0.0.1:2888:3888;2181").sends("message", "127.0.0.1:3888").byPeer().fromHere().isAllowed();
+      connect("tcp://10.1.2.3:3888").sends("message", "10.1.2.3:3888").byPeer().fromNearby().isAllowed();
+      // This machine, for somebody on another one, is a place that he cannot reach.
+      connect("tcp://127.0.0.1:3888").sends("message", "127.0.0.1:3888").byPeer().fromNearby().isBlocked(Choice.CONNECT_INSIDE);
+      connect("ldap://127.0.0.1:1389/a").sends("message", "ldap://127.0.0.1:1389/a").byPeer().fromHere().isBlocked(Choice.CONNECT_INSIDE);
     }
 
     @Test

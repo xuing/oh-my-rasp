@@ -55,8 +55,8 @@ public final class Arrivals {
     private long taken;
     private boolean left;
 
-    Room(InetSocketAddress client) {
-      message = new Arrival(client, this);
+    Room(Connection connection) {
+      message = new Arrival(connection, this);
     }
 
     /** Whether there are {@code more} bytes left for it. */
@@ -80,15 +80,26 @@ public final class Arrivals {
     }
   }
 
-  private static final class Connection {
+  static final class Connection {
+    /** Who opened it, or null when it does not say. */
     final InetSocketAddress client;
+    /** Whether that was somebody on this machine. */
+    final boolean isHere;
+    /** What it began with. */
+    volatile boolean speaksHttp;
     private WeakReference<Arrival> last = new WeakReference<>(null);
     private boolean begun;
     /** What comes in is encrypted. It comes a second time when it was decrypted. */
     private boolean secret;
 
-    Connection(InetSocketAddress client) {
+    Connection(InetSocketAddress client, boolean isHere) {
       this.client = client;
+      this.isHere = isHere;
+    }
+
+    /** The same connection as others see it who read it in another form. */
+    Connection within() {
+      return new Connection(client, isHere);
     }
 
     void receive(ByteBuffer piece) {
@@ -96,10 +107,11 @@ public final class Arrivals {
         begun = true;
         int at = piece.position();
         secret = piece.remaining() > 2 && piece.get(at) == 0x16 && piece.get(at + 1) == 3;
+        speaksHttp = Arrival.startsRequest(piece);
       }
       Arrival message = last.get();
       if (message == null || !secret && !message.goesOn(piece)) {
-        var room = new Room(client);
+        var room = new Room(this);
         last = new WeakReference<>(message = room.message);
         if (!secret) keep(room);
       }
@@ -115,23 +127,33 @@ public final class Arrivals {
 
   /** Somebody connected to this program. */
   static void accepted(Object connection) {
-    if (connection != null) CONNECTIONS.put(connection, new Connection(clientOf(connection)));
+    if (connection == null) return;
+    SocketAddress client = null;
+    SocketAddress own = null;
+    try {
+      if (connection instanceof Socket socket) {
+        client = socket.getRemoteSocketAddress();
+        own = socket.getLocalSocketAddress();
+      } else if (connection instanceof SocketChannel channel) {
+        client = channel.getRemoteAddress();
+        own = channel.getLocalAddress();
+      }
+    } catch (IOException gone) {
+      // It is closed already, and nothing will be read from it.
+    }
+    CONNECTIONS.put(connection, new Connection(client instanceof InetSocketAddress known ? known : null, isHere(client, own)));
   }
 
-  private static InetSocketAddress clientOf(Object connection) {
-    try {
-      SocketAddress client = connection instanceof Socket socket ? socket.getRemoteSocketAddress()
-          : connection instanceof SocketChannel channel ? channel.getRemoteAddress() : null;
-      return client instanceof InetSocketAddress known ? known : null;
-    } catch (IOException gone) {
-      return null;
-    }
+  /** Whether both ends are on this machine. Who connects to an address of his own machine comes from that address. */
+  private static boolean isHere(SocketAddress client, SocketAddress own) {
+    if (!(client instanceof InetSocketAddress there)) return client != null; // a file, which only this machine has
+    return there.getAddress().isLoopbackAddress() || own instanceof InetSocketAddress here && there.getAddress().equals(here.getAddress());
   }
 
   /** The program reads from {@code socket} through {@code stream}. An encrypted connection has two of them. */
   static void openedStream(Object stream, Object socket) {
     Connection connection = stream == null ? null : CONNECTIONS.get(socket);
-    if (connection != null) CONNECTIONS.putIfAbsent(stream, new Connection(connection.client));
+    if (connection != null) CONNECTIONS.putIfAbsent(stream, connection.within());
   }
 
   static void received(Object from, byte[] buffer, int offset, int count) {
@@ -169,7 +191,7 @@ public final class Arrivals {
     if (known != null || !(from instanceof SSLEngine engine) || engine.getUseClientMode()) return known;
     // The bytes that it decrypts were read by this thread just now.
     Arrival encrypted = HERE.get();
-    return CONNECTIONS.putIfAbsent(engine, new Connection(encrypted == null ? null : encrypted.client));
+    return CONNECTIONS.putIfAbsent(engine, encrypted == null ? new Connection(null, false) : encrypted.connection.within());
   }
 
   /** What was put into {@code buffer} from {@code position} on. The casts are for Java 8, where these methods return something else. */
