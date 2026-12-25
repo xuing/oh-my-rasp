@@ -21,7 +21,7 @@ public record Part(Author author, int from, int to, String known, String place) 
    */
   static List<Part> split(String text, int index, Observation seen, Iterable<String> literals) {
     Operation operation = seen.operation();
-    boolean stretches = operation.isRare();
+    boolean stretches = operation.isRare() && text.length() >= COMMON;
     var known = new Part[text.length()];
     var pairs = new Pairs(text);
     if (seen.request() instanceof Request request) {
@@ -112,9 +112,15 @@ public record Part(Author author, int from, int to, String known, String place) 
 
     /** Whether a stretch of the other text may be in this one that is long enough to count. */
     boolean mayShare(String text) {
-      int run = 1;
-      for (int i = 1; i < text.length() && run < COMMON; i++) run = holds(text, i) ? run + 1 : 1;
-      return run >= COMMON;
+      // It looks at the end of a stretch first. When a pair is not here, no stretch across it is, and most of the text is skipped.
+      int pairs = COMMON - 1;
+      for (int last = pairs; last < text.length(); ) {
+        int at = last;
+        while (at > last - pairs && holds(text, at)) at--;
+        if (at == last - pairs) return true;
+        last = at + pairs;
+      }
+      return false;
     }
 
     private boolean holds(String text, int at) {

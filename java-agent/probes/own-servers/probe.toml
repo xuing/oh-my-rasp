@@ -1,0 +1,4 @@
+[[fixture]]
+flag = "--netty"
+path = "build/netty-probe"
+gradle = ":stageNettyProbe"

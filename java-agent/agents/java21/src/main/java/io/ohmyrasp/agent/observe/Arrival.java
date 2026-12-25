@@ -47,6 +47,11 @@ final class Arrival extends Sent {
     return isRequest || size < MOST_UNKNOWN && System.nanoTime() - touched < PAUSE;
   }
 
+  /** How long ago the last piece came, in nanoseconds. */
+  synchronized long age(long now) {
+    return now - touched;
+  }
+
   synchronized void add(ByteBuffer piece) {
     touched = System.nanoTime();
     if (size == 0) isRequest = isRequest(piece);

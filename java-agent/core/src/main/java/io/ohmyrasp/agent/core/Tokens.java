@@ -180,6 +180,37 @@ record Tokens(String text, Language language, List<Token> list) {
     return is(word, "asc") || is(word, "desc") || is(word, "nulls") || is(word, "first") || is(word, "last");
   }
 
+  /**
+   * The text without its values. A list of values counts as one, and so does a list of rows. What changes the shape
+   * changes the grammar, and what does not only fills in values.
+   */
+  String shape() {
+    var words = new ArrayList<String>(list.size());
+    for (Token token : list) {
+      words.add(switch (token.kind) {
+        case NUMBER -> "?";
+        case LITERAL -> token.closed ? "?" : "'";
+        case COMMENT -> text.startsWith("/*!", token.from) ? text(token) : "/**/";
+        default -> text(token);
+      });
+      dropRepeated(words, ROW);
+      dropRepeated(words, VALUE);
+    }
+    return String.join(" ", words);
+  }
+
+  private static final List<String> VALUE = List.of("?");
+  private static final List<String> ROW = List.of("(", "?", ")");
+
+  /** Takes the last item away, with its comma, when the one before is the same. */
+  private static void dropRepeated(List<String> words, List<String> item) {
+    int last = words.size() - item.size();
+    int before = last - 1 - item.size();
+    if (before >= 0 && words.get(last - 1).equals(",") && words.subList(last, words.size()).equals(item) && words.subList(before, last - 1).equals(item)) {
+      words.subList(last - 1, words.size()).clear();
+    }
+  }
+
   String text(Token token) {
     return text.substring(token.from, token.to);
   }

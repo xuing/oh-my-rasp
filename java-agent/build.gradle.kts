@@ -117,10 +117,21 @@ tasks.register<Sync>("stageEntrancesProbe") {
 // The HTTP clients that applications fetch a URL with. They run beside the Tomcat 9 of stageEntrancesProbe.
 tasks.register<Sync>("stageConnectionsProbe") {
     val clients = listOf("commons-httpclient:commons-httpclient:3.1", "org.apache.httpcomponents:httpclient:4.5.14",
-        "org.apache.httpcomponents.client5:httpclient5:5.5", "com.squareup.okhttp3:okhttp:4.12.0")
+        "org.apache.httpcomponents.client5:httpclient5:5.5", "com.squareup.okhttp3:okhttp:4.12.0",
+        "io.netty:netty-transport-native-epoll:4.1.138.Final:linux-x86_64")
         .map { rootProject.dependencies.create(it) }
     from(rootProject.configurations.detachedConfiguration(*clients.toTypedArray()))
     into(layout.buildDirectory.dir("connections-probe"))
+}
+
+// Netty, with the native code that goes past the platform, for the servers without servlets.
+val nettyVersions = listOf("4.1.138.Final", "4.2.20.Final")
+tasks.register<Sync>("stageNettyProbe") {
+    for (version in nettyVersions) {
+        val library = rootProject.dependencies.create("io.netty:netty-transport-native-epoll:$version:linux-x86_64")
+        into("netty-$version") { from(rootProject.configurations.detachedConfiguration(library)) }
+    }
+    into(layout.buildDirectory.dir("netty-probe"))
 }
 
 // A real transport codec for the isolated release check; it is outside the agent classpaths.

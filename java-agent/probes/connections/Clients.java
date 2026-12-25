@@ -1,3 +1,11 @@
+import io.netty.bootstrap.Bootstrap;
+import io.netty.buffer.ByteBuf;
+import io.netty.buffer.Unpooled;
+import io.netty.channel.Channel;
+import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelInboundHandlerAdapter;
+import io.netty.channel.epoll.EpollEventLoopGroup;
+import io.netty.channel.epoll.EpollSocketChannel;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -11,6 +19,8 @@ import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -71,9 +81,36 @@ final class Clients {
                 return talk(Channels.newInputStream(channel), Channels.newOutputStream(channel), target);
             }
         });
+        ALL.put("Netty with epoll", Clients::pastThePlatform);
     }
 
     private Clients() {}
+
+    private static String pastThePlatform(String url) throws Exception {
+        URL target = new URL(url);
+        EpollEventLoopGroup group = new EpollEventLoopGroup(1);
+        CompletableFuture<String> said = new CompletableFuture<>();
+        try {
+            Channel channel = new Bootstrap().group(group).channel(EpollSocketChannel.class).handler(new ChannelInboundHandlerAdapter() {
+                private final StringBuilder answer = new StringBuilder();
+
+                @Override
+                public void channelRead(ChannelHandlerContext context, Object message) {
+                    answer.append(((ByteBuf) message).toString(StandardCharsets.UTF_8));
+                    ((ByteBuf) message).release();
+                }
+
+                @Override
+                public void channelInactive(ChannelHandlerContext context) {
+                    said.complete(answer.substring(answer.indexOf("\r\n\r\n") + 4));
+                }
+            }).connect(target.getHost(), target.getPort()).sync().channel();
+            channel.writeAndFlush(Unpooled.copiedBuffer("GET " + target.getPath() + " HTTP/1.0\r\n\r\n", StandardCharsets.US_ASCII));
+            return said.get(20, TimeUnit.SECONDS);
+        } finally {
+            group.shutdownGracefully();
+        }
+    }
 
     private static String talk(InputStream in, OutputStream out, URL target) throws IOException {
         out.write(("GET " + target.getPath() + " HTTP/1.0\r\n\r\n").getBytes(StandardCharsets.US_ASCII));

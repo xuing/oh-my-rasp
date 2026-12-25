@@ -71,6 +71,7 @@ public final class Operations {
           Live seen = new Live(operation, request, content);
           Verdict verdict = Checkpoint.judge(seen);
           RequestContext asking = seen.request() instanceof Arrival arrival ? arrival.context() : request;
+          if (verdict.choice() == null && request.active()) Habits.whileServing(operation);
           Findings.report(operation, verdict, verdict.author() == Author.CONTENT ? seen.content() : null, asking, started);
           return seen.request();
         } catch (Throwable failure) {
@@ -214,6 +215,10 @@ public final class Operations {
 
   public static void received(Object from, ByteBuffer buffer, int count) {
     if (!off()) quietly(() -> Arrivals.received(from, buffer, count));
+  }
+
+  public static void receivedByNetty(Object channel, ByteBuffer buffer, int count) {
+    if (!off()) quietly(() -> Arrivals.receivedByNetty(channel, buffer, count));
   }
 
   public static Object receiving(Object from, ByteBuffer[] buffers, int offset, int length) {

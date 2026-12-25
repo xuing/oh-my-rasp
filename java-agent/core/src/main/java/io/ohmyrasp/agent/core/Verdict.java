@@ -1,7 +1,7 @@
 package io.ohmyrasp.agent.core;
 
 /**
- * The strongest thing found in an operation, with its reason.
+ * The strongest thing found in an operation, with its reason. It may be nothing out of the ordinary, and allowed.
  *
  * @param choice what was decided, or null when nothing was found
  * @param text the text the decision is in

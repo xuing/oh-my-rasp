@@ -43,6 +43,12 @@ public record Query(String text, Language language) implements Operation {
     return false;
   }
 
+  /** A program asks the same questions about other values all day. */
+  @Override
+  public Object shape() {
+    return Tokens.of(text, language).shape();
+  }
+
   /** The database is told to run code from another machine, or code that starts a program. */
   @Override
   public boolean isKnownAttack() {

@@ -1,4 +1,4 @@
-"""Fetch a page of this machine with nine HTTP and socket clients: the configured address works, one from a request is stopped.
+"""Fetch a page of this machine with ten HTTP and socket clients: the configured address works, one from a request is stopped.
 
 A servlet fetches a page with the client that the request names. Without an address in the request it goes to its own
 configured one, which is on this machine. With one it goes where the request says, and the agent must stop it, however
@@ -38,8 +38,12 @@ CLIENTS = {
     "Socket": (PERCENT, WIDE),
     "SocketChannel": (PERCENT, WIDE),
     "AsynchronousSocketChannel": (PERCENT, WIDE),
+    "Netty with epoll": (PERCENT, WIDE),
 }
 SINCE_JAVA_11 = "HttpClient"
+# It connects in a thread of its own, where only the address tells for whom. The program may go to its configured address
+# without being asked, so an attack on that one looks the same. The attack goes to another port.
+IN_ITS_OWN_THREAD = "Netty with epoll"
 
 
 def was_fetched(answer: Answer) -> bool:
@@ -67,10 +71,11 @@ def check(client: str, alone: WebServer, guarded: WebServer) -> tuple[str, list[
     refused = CLIENTS[client]
     for way in (None, *WAYS):
         requests = []
-        for server in (alone, guarded):
+        for server, other in ((alone, guarded), (guarded, alone)):
             # A piece of the address in another parameter says nothing about where to go.
-            url = "" if way is None else "&url=" + quote(f"http://{way}:{server.port()}/inside", safe="")
-            requests.append(f"/fetch?client={client}&page=127{url}")
+            port = (other if client == IN_ITS_OWN_THREAD else server).port()
+            url = "" if way is None else "&url=" + quote(f"http://{way}:{port}/inside", safe="")
+            requests.append(f"/fetch?client={quote(client)}&page=127{url}")
         before, after = alone.ask("GET", requests[0]), guarded.ask("GET", requests[1])
         if was_fetched(before) == (way in refused):
             problem = "is listed as refused by the client and works" if way in refused else "does not work without the agent"

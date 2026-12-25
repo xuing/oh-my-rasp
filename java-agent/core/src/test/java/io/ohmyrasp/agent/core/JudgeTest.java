@@ -25,6 +25,7 @@ import static io.ohmyrasp.agent.core.Seen.template;
 import static io.ohmyrasp.agent.core.Seen.write;
 import static io.ohmyrasp.agent.core.Seen.writeUnserved;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.List;
@@ -352,6 +353,21 @@ class JudgeTest {
       console.byUser().isRecorded(Choice.QUERY_GRAMMAR);
       console.byPeer().isAllowed();
       sql("SELECT * FROM users WHERE id = 1 OR 1=1").sends("query id", "1 OR 1=1").byUser().isBlocked(Choice.QUERY_GRAMMAR);
+    }
+
+    @Test
+    void aStatementKeepsItsShapeWhenOnlyValuesChange() {
+      assertEquals(shape("SELECT * FROM t WHERE id = 7 AND name = 'a'"), shape("SELECT * FROM t WHERE id = 12 AND name = 'O''Neil'"));
+      assertEquals(shape("SELECT * FROM t WHERE id IN (?, ?)"), shape("SELECT * FROM t WHERE id IN (?, ?, ?, ?)"));
+      assertEquals(shape("INSERT INTO t VALUES (1, 'a')"), shape("INSERT INTO t VALUES (1, 'a'), (2, 'b'), (3, 'c')"));
+      for (String other : List.of("SELECT * FROM t WHERE id = 7 OR 1=1", "SELECT * FROM t WHERE id = 7 -- ", "SELECT * FROM t WHERE id = '7",
+          "SELECT * FROM t WHERE id = 7 /*!50000 OR 1 */", "SELECT * FROM t WHERE id = SLEEP(7)")) {
+        assertNotEquals(shape("SELECT * FROM t WHERE id = 7"), shape(other), other);
+      }
+    }
+
+    private static Object shape(String text) {
+      return new Query(text, Language.SQL).shape();
     }
 
     @Test

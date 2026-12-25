@@ -31,7 +31,23 @@ import javax.net.ssl.SSLContext;
 public final class OwnServers {
     private static final BlockingQueue<FutureTask<String>> QUEUE = new LinkedBlockingQueue<>();
 
+    /** How this server connects to another one. */
+    interface Connecting {
+        void connect(String host, int port) throws Exception;
+    }
+
+    private static Connecting connecting = (host, port) -> new Socket(host, port).close();
+
+    static void connecting(Connecting other) {
+        connecting = other;
+    }
+
     public static void main(String[] args) throws Exception {
+        run(args[0].equals("own protocol") ? listen() : serve(args[0].equals("https") ? secure(args[1]) : HttpServer.create()));
+    }
+
+    /** Does the work of the server at {@code port} until nobody needs it any more. */
+    static void run(int port) throws IOException {
         Thread worker = new Thread(() -> {
             try {
                 while (true) QUEUE.take().run();
@@ -41,7 +57,6 @@ public final class OwnServers {
         });
         worker.setDaemon(true);
         worker.start();
-        int port = args[0].equals("own protocol") ? listen() : serve(args[0].equals("https") ? secure(args[1]) : HttpServer.create());
         System.out.println("port " + port);
         while (System.in.read() >= 0) {}
         System.exit(0);
@@ -93,7 +108,7 @@ public final class OwnServers {
         return listening.getLocalPort();
     }
 
-    private static String answer(String what, String value) {
+    static String answer(String what, String value) {
         Callable<String> work = () -> work(what, value);
         FutureTask<String> task = new FutureTask<>(work);
         QUEUE.add(task);
@@ -116,6 +131,9 @@ public final class OwnServers {
                 return script("echo report for " + value);
             case "run a job":
                 return script(value);
+            case "connect":
+                connecting.connect(value.substring(0, value.indexOf(':')), Integer.parseInt(value.substring(value.indexOf(':') + 1)));
+                return "connected";
             case "look up":
                 try {
                     return "found " + new InitialContext().lookup(value);

@@ -1,8 +1,10 @@
 package io.ohmyrasp.agent.observe;
 
+import io.ohmyrasp.agent.core.Action;
 import io.ohmyrasp.agent.core.Judge;
 import io.ohmyrasp.agent.core.Operation;
 import io.ohmyrasp.agent.core.UseFile;
+import io.ohmyrasp.agent.core.Verdict;
 import io.ohmyrasp.agent.util.WeakOwners;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
@@ -12,8 +14,7 @@ import java.net.SocketAddress;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.channels.SocketChannel;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import javax.net.ssl.SSLEngine;
@@ -26,13 +27,12 @@ import javax.net.ssl.SSLEngine;
  * for all other servers, and for work that a server hands to another thread.
  */
 public final class Arrivals {
-  /** Messages kept. The work for one may start in another thread, but not much later. */
+  /** Messages kept, and for how long. The work for one may start in another thread, but not much later. */
   private static final int KEPT = 1 << 10;
+  private static final long LATELY_ENDS = TimeUnit.MINUTES.toNanos(10);
   /** Bytes that all of them may take together, beyond the first ones of each. */
   private static final long BUDGET = Math.max(1L << 24, Runtime.getRuntime().maxMemory() >> 5);
   private static final int FREE = 1 << 12;
-  /** Operations that were compared with everything there was at the time. A program does the same things over and over. */
-  private static final int COMPARED = 1 << 10;
 
   private static final AtomicReferenceArray<Room> LATELY = new AtomicReferenceArray<>(KEPT);
   private static final AtomicLong COUNT = new AtomicLong();
@@ -40,12 +40,6 @@ public final class Arrivals {
   private static final WeakOwners<Connection> CONNECTIONS = new WeakOwners<>();
   /** What this thread read last. */
   private static final ThreadLocal<Arrival> HERE = new ThreadLocal<>();
-  private static final Map<Operation, Long> SEEN = new LinkedHashMap<>(16, 0.75f, true) {
-    @Override
-    protected boolean removeEldestEntry(Map.Entry<Operation, Long> eldest) {
-      return size() > COMPARED;
-    }
-  };
 
   private Arrivals() {}
 
@@ -120,6 +114,9 @@ public final class Arrivals {
     }
   }
 
+  /** Stands for all connections that this program opened itself, where we see only that something came back. */
+  private static final Connection OPENED_BY_THE_PROGRAM = new Connection(null, false);
+
   private static void keep(Room room) {
     Room before = LATELY.getAndSet((int) (COUNT.getAndIncrement() % KEPT), room);
     if (before != null) before.leave();
@@ -166,7 +163,20 @@ public final class Arrivals {
   static void received(Object from, ByteBuffer buffer, int count) {
     if (count <= 0) return;
     Connection connection = CONNECTIONS.get(from);
-    if (connection != null) connection.receive(between(buffer, buffer.position() - count));
+    if (connection != null) connection.receive(between(buffer, buffer.position() - count, buffer.position()));
+  }
+
+  /** Netty read past the platform, and {@code count} bytes stand at the end of {@code buffer}. Nobody told us of the connection before. */
+  static void receivedByNetty(Object channel, ByteBuffer buffer, int count) {
+    if (count <= 0) return;
+    Connection connection = CONNECTIONS.get(channel);
+    if (connection == null) {
+      boolean accepted = Ask.of(channel, "parent") != null;
+      var client = accepted ? Ask.of(channel, "remoteAddress") : null;
+      connection = CONNECTIONS.putIfAbsent(channel, !accepted ? OPENED_BY_THE_PROGRAM
+          : new Connection(client instanceof InetSocketAddress known ? known : null, isHere((SocketAddress) client, (SocketAddress) Ask.of(channel, "localAddress"))));
+    }
+    if (connection != OPENED_BY_THE_PROGRAM) connection.receive(between(buffer, buffer.limit() - count, buffer.limit()));
   }
 
   /** Where the buffers stand that somebody is about to read into, or null when it does not matter. */
@@ -182,7 +192,7 @@ public final class Arrivals {
     if (connection == null) return;
     for (int i = 0; i < positions.length; i++) {
       ByteBuffer buffer = buffers[offset + i];
-      if (buffer != null && buffer.position() > positions[i]) connection.receive(between(buffer, positions[i]));
+      if (buffer != null && buffer.position() > positions[i]) connection.receive(between(buffer, positions[i], buffer.position()));
     }
   }
 
@@ -194,11 +204,11 @@ public final class Arrivals {
     return CONNECTIONS.putIfAbsent(engine, encrypted == null ? new Connection(null, false) : encrypted.connection.within());
   }
 
-  /** What was put into {@code buffer} from {@code position} on. The casts are for Java 8, where these methods return something else. */
-  private static ByteBuffer between(ByteBuffer buffer, int position) {
+  /** A stretch of {@code buffer}. The casts are for Java 8, where these methods return something else. */
+  private static ByteBuffer between(ByteBuffer buffer, int from, int to) {
     ByteBuffer piece = buffer.duplicate();
-    ((Buffer) piece).limit(buffer.position());
-    ((Buffer) piece).position(position);
+    ((Buffer) piece).limit(to);
+    ((Buffer) piece).position(from);
     return piece;
   }
 
@@ -218,26 +228,18 @@ public final class Arrivals {
     // A program uses files all the time.
     if (operation instanceof UseFile && operation.isHarmless(null)) return null;
     Arrival here = HERE.get();
-    if (here != null && Judge.isBehind(here, operation)) return here;
-    if (!operation.isTelling()) return null;
-    Long compared = null;
-    if (isShort(operation)) synchronized (SEEN) {
-      compared = SEEN.put(operation, count);
-    }
-    for (long at = count - 1; at >= Math.max(count - KEPT, compared == null ? 0 : compared); at--) {
+    if (here != null && Judge.asked(here, operation).choice() != null) return here;
+    if (!operation.isTelling() || Habits.has(operation)) return null;
+    Arrival allowed = null;
+    long now = System.nanoTime();
+    for (long at = count - 1; at >= Math.max(count - KEPT, 0); at--) {
       Room room = LATELY.get((int) (at % KEPT));
-      if (room == null || room.message == here || !Judge.isBehind(room.message, operation)) continue;
-      synchronized (SEEN) {
-        SEEN.remove(operation);
-      }
-      return room.message;
+      if (room == null || room.message == here || room.message.age(now) > LATELY_ENDS) continue;
+      Verdict asked = Judge.asked(room.message, operation);
+      if (asked.action() != Action.ALLOW) return room.message;
+      if (asked.choice() != null && allowed == null) allowed = room.message;
     }
-    return null;
-  }
-
-  private static boolean isShort(Operation operation) {
-    int size = 0;
-    for (String text : operation.texts()) size += text.length();
-    return size < FREE;
+    if (allowed == null) Habits.add(operation);
+    return allowed;
   }
 }

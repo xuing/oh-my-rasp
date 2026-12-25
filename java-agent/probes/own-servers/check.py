@@ -1,7 +1,7 @@
 """Send ordinary messages and attacks to servers that have no servlets, and compare the answers with and without the packaged agent.
 
-The servers are those of the platform, over HTTP and HTTPS, and one with a protocol of its own. All of them do the work
-in another thread. An ordinary message gets the same answer with the agent as without it, and an attack that works
+The servers are those of the platform, over HTTP and HTTPS, and one with a protocol of its own, which Netty speaks too
+when its libraries are given. All of them do the work in another thread. An ordinary message gets the same answer with the agent as without it, and an attack that works
 without the agent is stopped by the rule named here.
 """
 import argparse
@@ -32,7 +32,10 @@ CASES = {
     "put in a command": ("run", "$(id)", "command_grammar"),
     "send a script": ("run a job", "echo today; id", "run_script"),
     "load an object": ("look up", "ldap://127.0.0.1:1/shop", "load_code"),
+    "go to a port of this machine": ("connect", "localhost:{port}", "connect_inside"),
 }
+# A program on this machine can go there itself, so this counts only for a request over HTTP. A server in front may have sent that.
+ONLY_HTTP = {"go to a port of this machine"}
 
 
 def in_query(port: int, scheme: str, what: str, value: str) -> str:
@@ -63,12 +66,15 @@ def in_own_protocol(port: int, scheme: str, what: str, value: str) -> str:
 
 
 SERVERS = {"http": (in_query, in_document), "https": (in_query, in_document), "own protocol": (in_own_protocol,)}
+NETTY = {"netty": (in_own_protocol,), "netty past the platform, with epoll": (in_own_protocol,)}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("agent", type=Path)
-    agent = parser.parse_args().agent.resolve(strict=True)
+    parser.add_argument("--netty", type=Path, help="a directory with one directory of JARs for each version of Netty")
+    args = parser.parse_args()
+    agent = args.agent.resolve(strict=True)
     failures = 0
     with tempfile.TemporaryDirectory(prefix="own-servers-") as tmp:
         work = Path(tmp)
@@ -76,21 +82,26 @@ def main():
         keys = work / "keys.p12"
         subprocess.run(["keytool", "-genkeypair", "-keyalg", "RSA", "-alias", "server", "-dname", "CN=localhost", "-storetype", "PKCS12",
                         "-storepass", "changeit", "-keypass", "changeit", "-keystore", keys], check=True, capture_output=True)
-        for name, ways in SERVERS.items():
-            command = ["-cp", str(work), "OwnServers", name, str(keys)]
+        servers = [(name, ways, ["-cp", str(work), "OwnServers", name, str(keys)]) for name, ways in SERVERS.items()]
+        for version in sorted(args.netty.iterdir()) if args.netty else []:
+            path = f"{work / version.name}:{work}:{version.resolve()}/*"
+            (work / version.name).mkdir()
+            subprocess.run(["javac", "-nowarn", "-d", work / version.name, "-cp", path, Path(__file__).with_name("NettyServer.java")], check=True, capture_output=True)
+            servers += [(f"{version.name} {name}", ways, ["-cp", path, "NettyServer", name]) for name, ways in NETTY.items()]
+        for name, ways, command in servers:
             with WebServer(work / f"{name}-alone", command) as alone, WebServer(work / f"{name}-guarded", command, agent) as guarded:
                 for server in (alone, guarded):
                     (server.log.parent / "files").mkdir()
                     (server.log.parent / "files/report.txt").write_text("weekly report\n")
                 for case, (what, value, *rule) in CASES.items():
                     for way in ways:
-                        before = way(alone.port(), name, what, value)
-                        after = way(guarded.port(), name, what, value)
+                        before = way(alone.port(), name, what, value.replace("{port}", str(alone.port())))
+                        after = way(guarded.port(), name, what, value.replace("{port}", str(guarded.port())))
                         findings = guarded.findings()
                         blocked = {finding["algorithm"] for finding in findings if finding["action"] == "block"}
                         if not before.startswith("done"):
                             problem = "does not work without the agent"
-                        elif rule:
+                        elif rule and not (case in ONLY_HTTP and way is in_own_protocol):
                             problem = None if blocked == set(rule) and after.startswith("failed") else f"is not stopped by {rule[0]}"
                         else:
                             problem = None if before == after and not findings else "gets another answer with the agent, or a finding"
