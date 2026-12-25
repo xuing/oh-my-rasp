@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.log;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -49,24 +50,23 @@ final class RuleTimerAndLifecycleTest {
     System.setProperty("ohmyrasp.block", "true");
 
     // Benign process launch records execution with blocked=0.
-    OhMyRaspHooks.beforeProcessBuilderStart(new ProcessBuilder("echo", "hello"));
+    assertDoesNotThrow(() -> OhMyRaspHooks.beforeStart(new String[] {"echo", "hello"}));
     List<String> benignLines = RuleTimer.drainAndFormatLines(30000L, "\"2026-01-01T00:00:00Z\"");
     assertEquals(1, benignLines.size());
-    assertTrue(benignLines.get(0).contains("\"algorithm\":\"command_common\",\"executions\":1,\"blocked\":0"),
+    assertTrue(benignLines.get(0).contains("\"algorithm\":\"start_program\",\"executions\":1,\"blocked\":0"),
         benignLines.get(0));
 
     // Blocked attack records execution with blocked=1.
-    java.net.URL metadata = java.net.URI.create("http://169.254.169.254/latest/meta-data/").toURL();
-    assertThrows(OhMyRaspBlockException.class, () -> OhMyRaspHooks.beforeUrlOpen(metadata));
+    assertThrows(OhMyRaspBlockException.class, () -> OhMyRaspHooks.beforeDnsLookup("a1.dnslog.cn"));
     List<String> blockedLines = RuleTimer.drainAndFormatLines(30000L, "\"2026-01-01T00:00:00Z\"");
     assertEquals(1, blockedLines.size());
     assertTrue(
-        blockedLines.get(0).contains("\"algorithm\":\"ssrf_aws\",\"executions\":1,\"blocked\":1"),
+        blockedLines.get(0).contains("\"algorithm\":\"known_attack\",\"executions\":1,\"blocked\":1"),
         blockedLines.get(0));
 
     // Mode OFF records zero evaluations.
     applyControl("{\"mode\":\"off\"}");
-    OhMyRaspHooks.beforeUrlOpen(metadata);
+    OhMyRaspHooks.beforeDnsLookup("a1.dnslog.cn");
     assertFalse(RuleTimer.shared().hasPending(), "mode=off must not record rule timing");
 
     // Warmup runs on Warmup.Worker and never pollutes RuleTimer.
@@ -91,7 +91,7 @@ final class RuleTimerAndLifecycleTest {
             new PrintStream(stdoutBuf, true, StandardCharsets.UTF_8),
             new PrintStream(stderrBuf, true, StandardCharsets.UTF_8));
 
-    timer.recordSample("sql_userinput", false, 2500L);
+    timer.recordSample("query_grammar", false, 2500L);
     long deadline = System.nanoTime() + 5_000_000_000L;
     while ((!Files.exists(log) || Files.size(log) == 0L) && System.nanoTime() < deadline) {
       Thread.sleep(25);
@@ -99,16 +99,16 @@ final class RuleTimerAndLifecycleTest {
     assertTrue(Files.exists(log), "periodic flush should write rule_timing line to file spool");
     String firstFlush = Files.readString(log, StandardCharsets.UTF_8);
     assertTrue(firstFlush.contains("\"kind\":\"telemetry\",\"telemetry\":\"rule_timing\""), firstFlush);
-    assertTrue(firstFlush.contains("\"algorithm\":\"sql_userinput\""), firstFlush);
+    assertTrue(firstFlush.contains("\"algorithm\":\"query_grammar\""), firstFlush);
 
     // Record another rule and verify clean shutdown drains it.
-    timer.recordSample("archive_traversal", true, 900L);
+    timer.recordSample("write_elsewhere", true, 900L);
     logger.shutdown(5000L);
 
     List<String> allLines = Files.readAllLines(log, StandardCharsets.UTF_8);
     assertTrue(allLines.size() >= 2, "expected periodic + shutdown flush lines: " + allLines);
     assertTrue(
-        allLines.stream().anyMatch(line -> line.contains("\"algorithm\":\"archive_traversal\"") && line.contains("\"blocked\":1")),
+        allLines.stream().anyMatch(line -> line.contains("\"algorithm\":\"write_elsewhere\"") && line.contains("\"blocked\":1")),
         allLines.toString());
     assertEquals("", stdoutBuf.toString(StandardCharsets.UTF_8), "rule_timing must stay off stdout");
     assertEquals("", stderrBuf.toString(StandardCharsets.UTF_8), "rule_timing must stay off stderr");
@@ -119,7 +119,7 @@ final class RuleTimerAndLifecycleTest {
     JsonEventLogger cancelledLogger =
         JsonEventLogger.newForTestingWithRuleTimer(
             cancelledLog.toString(), false, cancelTimer, 60_000L, quiet(), quiet());
-    cancelTimer.recordSample("ssrf_aws", true, 500L);
+    cancelTimer.recordSample("known_attack", true, 500L);
     cancelledLogger.cancel();
     assertFalse(Files.exists(cancelledLog), "cancelled logger must not write rule_timing lines");
   }

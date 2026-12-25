@@ -9,7 +9,7 @@ package io.ohmyrasp.agent.hook;
  * detection, no event, no block, no request or scope state; a helper that stands in for an application call makes
  * that call. A scope exit is the exception: it takes the token its entry returned (null when the entry opened
  * nothing, as it does while the hooks are off) and undoes exactly that, whatever the flag says by then.
- * {@code HookActivationTest} checks this against an inventory of the calls in transformed bytecode.
+ * {@code FacadeTest} and {@code ShapesTest} check this against an inventory of the calls in transformed bytecode.
  *
  * <p>The flag is off until {@code BootstrapAgent} commits the start (the last step, after which nothing of the start
  * can fail) and is turned off as the first step of undoing a start that failed. It is one static volatile field of a
