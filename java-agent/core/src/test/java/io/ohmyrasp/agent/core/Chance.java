@@ -36,14 +36,14 @@ final class Chance {
     var requests = new LongAdder();
     for (String directory : directories) {
       try (Stream<Path> files = Files.walk(Path.of(directory))) {
-        files.filter(Files::isRegularFile).filter(file -> file.toString().endsWith(".jsonl")).toList().parallelStream().forEach(file -> {
+        files.filter(Recording::isRecording).toList().parallelStream().forEach(file -> {
           try {
             Recording.read(file, (seen, _) -> {
               if (!known.add(seen.operation().toString().replaceAll("[0-9]+", "0"))) return;
               operations.increment();
               for (String text : ordinary(seen.operation())) {
                 requests.increment();
-                var request = new Request.Known(List.of(new Request.Input("parameter q", text)), Request.Caller.STRANGER, true);
+                var request = new Request.Known(List.of(new Request.Input("parameter q", text)), Request.Caller.STRANGER, Request.From.FAR);
                 Verdict verdict = Judge.judge(new Observation.Known(seen.operation(), seen.stack(), seen.silent(), request, null, seen.literals()));
                 if (verdict.action() != Action.BLOCK || verdict.author() != Author.OUTSIDE) continue;
                 note(kinds, seen.operation(), verdict, text);

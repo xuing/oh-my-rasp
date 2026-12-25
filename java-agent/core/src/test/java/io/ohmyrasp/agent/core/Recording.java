@@ -22,6 +22,10 @@ import java.util.zip.ZipException;
 final class Recording {
   private Recording() {}
 
+  static boolean isRecording(Path file) {
+    return Files.isRegularFile(file) && (file.toString().endsWith(".jsonl") || file.toString().endsWith(".jsonl.gz"));
+  }
+
   /** Calls {@code each} for every operation with the verdict it got when it was recorded. */
   static void read(Path file, BiConsumer<Observation.Known, String> each) throws IOException {
     try (var lines = new BufferedReader(new InputStreamReader(open(file), StandardCharsets.UTF_8), 1 << 16)) {
@@ -78,8 +82,10 @@ final class Recording {
     String detail = (String) json.get("detail");
     return switch ((String) json.get("operation")) {
       case "Start" -> {
-        int arguments = Integer.parseInt(detail);
-        yield new Start(texts.subList(0, arguments), texts.subList(arguments, texts.size()));
+        boolean script = detail.endsWith(" SCRIPT");
+        int arguments = Integer.parseInt(detail.split(" ")[0]);
+        int settings = script ? texts.size() - 1 : texts.size();
+        yield new Start(texts.subList(0, arguments), texts.subList(arguments, settings), script ? texts.getLast() : null);
       }
       case "UseFile" -> new UseFile(text, UseFile.Use.valueOf(detail.split(" ")[0]), !detail.endsWith(" UNSERVED"));
       case "Connect" -> {
@@ -108,11 +114,19 @@ final class Recording {
     if (json == null) return null;
     var inputs = new ArrayList<Request.Input>();
     for (Object input : (List<?>) json.get("inputs")) inputs.add(new Request.Input(texts(input).get(0), texts(input).get(1)));
-    return new Request.Known(inputs, Request.Caller.valueOf((String) json.get("caller")), (Boolean) json.get("distant"));
+    var caller = (String) json.get("caller");
+    if (json.get("distant") instanceof Boolean distant) { // recorded before anybody asked for more
+      return caller.equals("ITSELF") ? new Request.Known(inputs, Request.Caller.NOT_KNOWN, Request.From.HERE)
+          : new Request.Known(inputs, Request.Caller.valueOf(caller), distant ? Request.From.FAR : Request.From.NEAR);
+    }
+    return new Request.Known(inputs, Request.Caller.valueOf(caller), Request.From.valueOf((String) json.get("from")));
   }
 
   private static Content content(Map<?, ?> json) {
-    return json == null ? null : new Content(Content.Kind.valueOf((String) json.get("kind")), (String) json.get("text"), (Boolean) json.get("outside"));
+    if (json == null) return null;
+    var by = (String) json.get("by");
+    return new Content(Content.Kind.valueOf((String) json.get("kind")), (String) json.get("text"), (Boolean) json.get("outside"),
+        by == null ? null : Request.Caller.valueOf(by));
   }
 
   private static List<String> texts(Object list) {

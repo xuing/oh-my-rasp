@@ -1,0 +1,158 @@
+package io.ohmyrasp.agent.observe;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.ohmyrasp.agent.core.Load;
+import io.ohmyrasp.agent.core.Request.Input;
+import io.ohmyrasp.agent.core.Request;
+import io.ohmyrasp.agent.core.Start;
+import java.io.ByteArrayOutputStream;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.stream.Collectors;
+import java.util.zip.GZIPOutputStream;
+import org.junit.jupiter.api.Test;
+
+class ArrivalsTest {
+
+  /** One connection from outside; each call of {@code sends} is one read of the server. */
+  private static final class Client {
+    private final Object connection = new Object();
+
+    Client() {
+      Arrivals.accepted(connection);
+    }
+
+    Client sends(byte[] bytes) {
+      ByteBuffer buffer = ByteBuffer.allocate(bytes.length + 8).put(bytes);
+      Arrivals.received(connection, buffer, bytes.length);
+      return this;
+    }
+
+    Client sends(String text) {
+      return sends(text.getBytes(StandardCharsets.UTF_8));
+    }
+  }
+
+  private static Set<String> textsAt(String place) {
+    return Arrivals.here().inputs().stream().filter(input -> input.place().equals(place)).map(Input::text).collect(Collectors.toSet());
+  }
+
+  private static Load load(String from) {
+    return new Load(from, false);
+  }
+
+  @Test
+  void aRequestIsTakenApartAsAServletContainerDoes() {
+    new Client().sends("POST /a%20b?x=1&y=two HTTP/1.1\r\nHost: shop\r\nContent-Type: application/json\r\nContent-Length: 29\r\n\r\n")
+        .sends("{\"job\":{\"file\":\"/srv/a.txt\"}}");
+    assertTrue(textsAt("path").contains("/a b"));
+    assertTrue(textsAt("parameter y").contains("two"));
+    assertTrue(textsAt("header Host").contains("shop"));
+    assertTrue(Arrivals.here().inputs().stream().anyMatch(input -> input.text().equals("/srv/a.txt")));
+    assertEquals("/a%20b", Arrivals.here().context().uri());
+  }
+
+  @Test
+  void aBodyInPiecesOrPackedIsReadAsAWhole() throws Exception {
+    new Client().sends("POST / HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded\r\nTransfer-Encoding: chunked\r\n\r\n")
+        .sends("8\r\nfile=/sr\r\n").sends("7\r\nv/a.txt\r\n0\r\n\r\n");
+    assertTrue(textsAt("parameter file").contains("/srv/a.txt"));
+
+    var packed = new ByteArrayOutputStream();
+    try (var out = new GZIPOutputStream(packed)) {
+      out.write("file=/srv/b.txt".getBytes(StandardCharsets.UTF_8));
+    }
+    new Client().sends("POST / HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Encoding: gzip\r\n\r\n").sends(packed.toByteArray());
+    assertTrue(textsAt("parameter file").contains("/srv/b.txt"));
+  }
+
+  @Test
+  void theNextRequestOnTheSameConnectionIsAnotherMessage() {
+    Client client = new Client().sends("GET /first HTTP/1.1\r\nHost: shop\r\n\r\n");
+    client.sends("GET /second HTTP/1.1\r\nHost: shop\r\n\r\n");
+    assertTrue(textsAt("path").contains("/second"));
+    assertTrue(!textsAt("path").contains("/first"));
+  }
+
+  @Test
+  void textsAreFoundInAProtocolThatNobodyKnows() {
+    byte[] message = {0, 0, 0, 40, 1, 7, 'c', 'o', 'm', 'm', 'a', 'n', 'd', 0, 9, 'u', 'n', 'a', 'm', 'e', ' ', '-', 'a', 'v', 0, 2, 'i', 'd', (byte) 0xFF, 3, 'a', 'b', 'c'};
+    List<String> found = Strings.in(message, message.length);
+    assertTrue(found.containsAll(List.of("command", "uname -av", "id", "abc")), found::toString);
+  }
+
+  @Test
+  void workInAnotherThreadIsFoundByWhatItDoes() {
+    new Client().sends("GET /lookup?name=ldap://one.example/a HTTP/1.1\r\n\r\n");
+    new Client().sends("GET /news HTTP/1.1\r\n\r\n");
+    Arrival behind = CompletableFuture.supplyAsync(() -> Arrivals.behind(load("ldap://one.example/a"))).join();
+    assertNotNull(behind);
+    assertEquals("/lookup", behind.context().uri());
+    assertNull(Arrivals.behind(load("ldap://of.the.program.itself/a")));
+    assertNull(Arrivals.behind(new Start(List.of("uptime"), List.of())));
+  }
+
+  @Test
+  void aMessageThatComesLaterIsComparedToo() {
+    Load load = load("ldap://later.example/a");
+    assertNull(Arrivals.behind(load));
+    assertNull(Arrivals.behind(load));
+    CompletableFuture.runAsync(() -> new Client().sends("GET /lookup?name=ldap://later.example/a HTTP/1.1\r\n\r\n")).join();
+    assertNotNull(Arrivals.behind(load));
+    // It is found again, and not only the first time.
+    assertNotNull(Arrivals.behind(load));
+  }
+
+  @Test
+  void whatIsEncryptedIsNotKeptAndOldMessagesMakeRoom() {
+    var hello = new byte[64];
+    hello[0] = 0x16;
+    hello[1] = 3;
+    new Client().sends(hello);
+    assertTrue(Arrivals.here().inputs().isEmpty());
+
+    new Client().sends("GET /lookup?name=ldap://old.example/a HTTP/1.1\r\n\r\n");
+    for (int i = 0; i < 1100; i++) new Client().sends("GET /news/" + i + " HTTP/1.1\r\n\r\n");
+    assertNull(Arrivals.behind(load("ldap://old.example/a")));
+  }
+
+  @Test
+  void aProgramOnThisMachineIsKnownUnlessItMayStandInFrontOfOthers() throws Exception {
+    try (var server = new ServerSocket(0); var client = new Socket("127.0.0.1", server.getLocalPort()); Socket accepted = server.accept()) {
+      Arrivals.accepted(accepted);
+      Arrivals.received(accepted, new byte[] {1, 2, 3, 'a', 'b', 'c'}, 0, 6);
+      assertEquals(Request.From.HERE, Arrivals.here().from());
+      assertEquals(Request.Caller.PEER, Arrivals.here().caller());
+
+      Arrivals.accepted(accepted);
+      byte[] request = "GET /news HTTP/1.1\r\n\r\n".getBytes(StandardCharsets.UTF_8);
+      Arrivals.received(accepted, request, 0, request.length);
+      assertEquals(Request.From.NEAR, Arrivals.here().from());
+      assertEquals(Request.Caller.NOT_KNOWN, Arrivals.here().caller());
+
+      Arrivals.accepted(accepted);
+      byte[] preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".getBytes(StandardCharsets.UTF_8);
+      Arrivals.received(accepted, preface, 0, preface.length);
+      assertEquals(Request.Caller.NOT_KNOWN, Arrivals.here().caller());
+    }
+  }
+
+  @Test
+  void aProgramThatOnlyConnectsToOthersReceivesNothingFromOutside() {
+    var connection = new Object();
+    Arrival before = Arrivals.here();
+    ByteBuffer answer = ByteBuffer.allocate(64).put("GET /lookup?name=ldap://mine.example/a HTTP/1.1\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+    Arrivals.received(connection, answer, answer.position());
+    assertEquals(before, Arrivals.here());
+    assertNull(Arrivals.behind(load("ldap://mine.example/a")));
+  }
+}

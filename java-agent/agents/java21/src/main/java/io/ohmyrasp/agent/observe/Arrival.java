@@ -27,8 +27,7 @@ final class Arrival extends Sent {
   /** What follows after such a pause is another message, unless the first one is a request that says how long it is. */
   private static final long PAUSE = 1_000_000_000L;
 
-  /** Who sent it, or null when the connection does not say. */
-  final InetSocketAddress client;
+  final Arrivals.Connection connection;
   private final Arrivals.Room room;
   private byte[] bytes = {};
   private int size;
@@ -37,20 +36,20 @@ final class Arrival extends Sent {
   private SoftReference<List<Input>> inputs = new SoftReference<>(null);
   private SoftReference<Http> http = new SoftReference<>(null);
 
-  Arrival(InetSocketAddress client, Arrivals.Room room) {
-    this.client = client;
+  Arrival(Arrivals.Connection connection, Arrivals.Room room) {
+    this.connection = connection;
     this.room = room;
   }
 
   /** Whether {@code piece}, which came in over the same connection, belongs to this message. */
   synchronized boolean goesOn(ByteBuffer piece) {
-    if (startsRequest(piece)) return false;
+    if (isRequest(piece)) return false;
     return isRequest || size < MOST_UNKNOWN && System.nanoTime() - touched < PAUSE;
   }
 
   synchronized void add(ByteBuffer piece) {
     touched = System.nanoTime();
-    if (size == 0) isRequest = startsRequest(piece);
+    if (size == 0) isRequest = isRequest(piece);
     int more = Math.min(piece.remaining(), (isRequest ? MOST : MOST_UNKNOWN) - size);
     if (more <= 0) return;
     if (size + more > bytes.length) {
@@ -64,8 +63,18 @@ final class Arrival extends Sent {
     http.clear();
   }
 
+  private static boolean isRequest(ByteBuffer piece) {
+    return startsRequest(piece) && !startsNewerHttp(piece);
+  }
+
+  /** Whether the bytes are {@code PRI * HTTP/2.0}, with which a client says that it will speak in frames from now on. */
+  private static boolean startsNewerHttp(ByteBuffer piece) {
+    int at = piece.position();
+    return piece.remaining() > 4 && piece.get(at) == 'P' && piece.get(at + 1) == 'R' && piece.get(at + 2) == 'I' && piece.get(at + 4) == '*';
+  }
+
   /** Whether the bytes begin like {@code GET /}. Many protocols of text begin a message with a word like that. */
-  private static boolean startsRequest(ByteBuffer piece) {
+  static boolean startsRequest(ByteBuffer piece) {
     int at = piece.position();
     int from = at;
     while (at < piece.limit() && piece.get(at) >= 'A' && piece.get(at) <= 'Z') at++;
@@ -92,16 +101,18 @@ final class Arrival extends Sent {
 
   @Override
   public Caller caller() {
-    if (OwnConnections.has(client)) return Caller.ITSELF;
-    return Login.caller(null);
+    return connection.speaksHttp || from() == From.FAR ? Login.caller(null) : Caller.PEER;
   }
 
   @Override
-  public synchronized boolean isDistant() {
-    return isDistant(address(), http() instanceof Http request ? request.headers : List.of());
+  public synchronized From from() {
+    // A server in front of this one, on the same machine, speaks HTTP and does not always say for whom.
+    if (connection.isHere && !connection.speaksHttp || OwnConnections.has(connection.client)) return From.HERE;
+    return isDistant(address(), http() instanceof Http request ? request.headers : List.of()) ? From.FAR : From.NEAR;
   }
 
   private String address() {
+    InetSocketAddress client = connection.client;
     return client == null || client.getAddress() == null ? "" : client.getAddress().getHostAddress();
   }
 

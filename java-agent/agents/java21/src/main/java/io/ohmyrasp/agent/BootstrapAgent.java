@@ -289,6 +289,12 @@ public final class BootstrapAgent {
       return;
     }
     Class<?>[] classes = instrumentation.getAllLoadedClasses();
+    // The loaders come first. The classes of some can only be rewritten when their loader finds the agent.
+    for (Class<?> loaded : classes) {
+      if (ClassLoader.class.isAssignableFrom(loaded) && loaded.getClassLoader() != null && instrumentation.isModifiableClass(loaded)) {
+        retransform(instrumentation, loaded, retransformed);
+      }
+    }
     var multipartOwners = io.ohmyrasp.agent.http.MultipartFilename.loadedOwners(classes);
     for (Class<?> loaded : classes) {
       if (!instrumentation.isModifiableClass(loaded)) {
@@ -298,15 +304,19 @@ public final class BootstrapAgent {
       if (hookRegistry.isRetransformTarget(name) || multipartOwners.contains(loaded) || JdbcSqlMethod.isJdbcImplementation(loaded)
           || io.ohmyrasp.agent.http.RequestBodyVisitor.loadedTarget(loaded)
           || io.ohmyrasp.agent.http.ServletParameterVisitor.loadedTarget(loaded)) {
-        // Recorded first: a retransformation that fails half-way may still have rewritten the class.
-        retransformed.add(loaded);
-        try {
-          instrumentation.retransformClasses(loaded);
-        } catch (Throwable throwable) {
-          if (Boolean.getBoolean("ohmyrasp.debug")) {
-            System.err.println("[OHMYRASP] unable to retransform " + name + ": " + throwable);
-          }
-        }
+        retransform(instrumentation, loaded, retransformed);
+      }
+    }
+  }
+
+  private static void retransform(Instrumentation instrumentation, Class<?> loaded, List<Class<?>> retransformed) {
+    // Recorded first: a retransformation that fails half-way may still have rewritten the class.
+    retransformed.add(loaded);
+    try {
+      instrumentation.retransformClasses(loaded);
+    } catch (Throwable throwable) {
+      if (Boolean.getBoolean("ohmyrasp.debug")) {
+        System.err.println("[OHMYRASP] unable to retransform " + loaded.getName() + ": " + throwable);
       }
     }
   }

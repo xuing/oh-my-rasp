@@ -3,13 +3,23 @@ package io.ohmyrasp.agent.hook;
 /**
  * Whether a class loader can resolve the agent's own hook classes.
  *
- * <p>Transformers call this before returning rewritten bytecode. It is never called from injected code. The probe does
- * not cache loaders: application-defined equality and hashing must not run during transformation.
+ * <p>Transformers call {@link #reaches} before returning rewritten bytecode. The probe does not cache loaders:
+ * application-defined equality and hashing must not run during transformation. The rest is called by every
+ * {@code loadClass} of the program, also while the hooks are off, because rewritten code has to link.
  */
 public final class AgentReach {
   private static final ThreadLocal<Boolean> PROBING = new ThreadLocal<Boolean>();
 
   private AgentReach() {}
+
+  public static boolean isAgents(String className) {
+    return className != null && className.startsWith("io.ohmyrasp.agent.");
+  }
+
+  /** Finds a class of the agent for a loader that would not. */
+  public static Class<?> load(String className) throws ClassNotFoundException {
+    return Class.forName(className, false, AgentReach.class.getClassLoader());
+  }
 
   /**
    * Whether {@code loader} resolves both {@link HookActivation} and the hooks facade the injected code

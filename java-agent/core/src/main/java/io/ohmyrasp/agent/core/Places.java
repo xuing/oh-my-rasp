@@ -16,6 +16,9 @@ final class Places {
   private static final List<String> SCRIPTS = List.of(
       ".sh", ".bash", ".ksh", ".bat", ".cmd", ".ps1", ".py", ".pl", ".rb", ".php", ".js", ".lua", ".r", ".gnuplot", ".gp", ".plt", ".plot");
 
+  /** Code for a machine or for a Java program. */
+  private static final List<String> CODE = List.of(".jar", ".class", ".so", ".dll", ".dylib", ".exe", ".jmod");
+
   /**
    * Files that the operating system runs, or that let somebody in. A directory ends with a slash. Two stars stand for any
    * place; everything else counts from the root of the disk.
@@ -70,6 +73,11 @@ final class Places {
 
   static boolean isScript(String path) {
     return suffix(SCRIPTS, path) != null;
+  }
+
+  /** Whether the file is made to be run, by whatever program. */
+  static boolean isCode(String path) {
+    return isScript(path) || suffix(CODE, path) != null || runnableSuffix(path) != null;
   }
 
   static boolean isApplication(String path) {

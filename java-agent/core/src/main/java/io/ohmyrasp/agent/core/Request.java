@@ -18,8 +18,7 @@ public interface Request {
 
   Caller caller();
 
-  /** Whether the client is outside the private network that this server is in. */
-  boolean isDistant();
+  From from();
 
   /** @param place where the text was, such as {@code parameter id} or {@code header referer} */
   record Input(String place, String text) {
@@ -47,10 +46,22 @@ public interface Request {
     STRANGER,
     /** We cannot read this program's login, or it has none. */
     NOT_KNOWN,
-    /** There is none. The program sent the request to itself. */
-    ITSELF
+    /**
+     * The client is no person with a browser. It is a program in the same network that speaks this server's own protocol,
+     * such as a client of a database or another member of a cluster. The two were made for each other.
+     */
+    PEER
+  }
+
+  enum From {
+    /** This machine, for certain. The client can reach everything here without our help. */
+    HERE,
+    /** The same private network. A server in front of this one looks like that too when it does not say for whom it asks. */
+    NEAR,
+    /** Anywhere else. */
+    FAR
   }
 
   /** A request whose facts are all known. */
-  record Known(List<Input> inputs, Caller caller, boolean isDistant) implements Request {}
+  record Known(List<Input> inputs, Caller caller, From from) implements Request {}
 }

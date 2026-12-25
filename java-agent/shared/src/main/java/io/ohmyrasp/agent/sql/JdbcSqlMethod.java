@@ -32,6 +32,20 @@ public final class JdbcSqlMethod {
     return false;
   }
 
+  /**
+   * Whether the method opens a connection to the database that its first argument names. Pools call a driver without
+   * asking the platform, and some programs make the connection themselves.
+   */
+  public static boolean opensConnection(String[] interfaces, String name, String descriptor) {
+    if (name.equals("connect")) return implementsType(interfaces, "java/sql/Driver") && descriptor.equals("(Ljava/lang/String;Ljava/util/Properties;)Ljava/sql/Connection;");
+    return name.equals("<init>") && descriptor.startsWith("(Ljava/lang/String;") && implementsType(interfaces, "java/sql/Connection");
+  }
+
+  private static boolean implementsType(String[] interfaces, String type) {
+    for (String name : interfaces) if (name.equals(type)) return true;
+    return false;
+  }
+
   public static boolean driverPackage(String name) {
     return name.startsWith("org/h2/jdbc/") || name.startsWith("com/mysql/cj/jdbc/")
         || name.startsWith("com/mysql/jdbc/") || name.startsWith("org/postgresql/jdbc/")

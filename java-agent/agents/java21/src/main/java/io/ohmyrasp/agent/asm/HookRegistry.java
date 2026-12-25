@@ -9,6 +9,7 @@ public final class HookRegistry {
   private static final HookRegistry DEFAULT =
       new HookRegistry(
           List.of(
+              new AgentReachHookModule(),
               new ProcessHookModule(),
               new NativeLibraryHookModule(),
               new Base64HookModule(),

@@ -97,13 +97,12 @@ final class Inputs extends Sent {
 
   @Override
   public Caller caller() {
-    Object request = ServedRequest.object();
-    Caller caller = Login.caller(request);
-    return caller != Caller.LET_IN && OwnConnections.brought(request) ? Caller.ITSELF : caller;
+    return Login.caller(ServedRequest.object());
   }
 
   @Override
-  public boolean isDistant() {
-    return isDistant(arrival.remoteAddr(), arrival.headers().entrySet());
+  public From from() {
+    if (OwnConnections.brought(ServedRequest.object())) return From.HERE;
+    return isDistant(arrival.remoteAddr(), arrival.headers().entrySet()) ? From.FAR : From.NEAR;
   }
 }

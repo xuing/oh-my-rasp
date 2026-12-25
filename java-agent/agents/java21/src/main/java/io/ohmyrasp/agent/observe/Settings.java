@@ -64,7 +64,23 @@ final class Settings {
   /** What the file says, or nothing when somebody may have changed it since the program started. */
   private static String textOf(String name) {
     File file = new File(name);
-    if (file.length() > LARGEST || file.lastModified() > STARTED) return "";
+    return file.length() > LARGEST || file.lastModified() > STARTED ? "" : contentOf(file);
+  }
+
+  /**
+   * What the script says that somebody wrote while the program ran. Null for one that was there before, because nobody
+   * from outside can have a part in it.
+   */
+  static String newScript(String name) {
+    if (name == null) return null;
+    File file = new File(name);
+    // Some disks only keep the second.
+    if (file.length() > LARGEST || file.lastModified() < STARTED - 1000) return null;
+    String text = contentOf(file).trim();
+    return text.isEmpty() || text.indexOf('\0') >= 0 ? null : text;
+  }
+
+  private static String contentOf(File file) {
     boolean entered = AgentOwnIo.enter();
     try {
       return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);

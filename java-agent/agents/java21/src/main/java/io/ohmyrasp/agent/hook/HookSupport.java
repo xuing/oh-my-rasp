@@ -151,6 +151,10 @@ public final class HookSupport {
     if (expressionString.isPresent()) {
       return expressionString.orElseThrow();
     }
+    Optional<String> script = invokeString(expression, "getScriptText");
+    if (script.isPresent()) {
+      return script.orElseThrow();
+    }
     Optional<String> ast = invokeString(expression, "toStringAST");
     if (ast.isPresent()) {
       return ast.orElseThrow();

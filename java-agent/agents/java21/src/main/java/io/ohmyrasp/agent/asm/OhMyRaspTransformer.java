@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.asm;
 
+import io.ohmyrasp.agent.observe.Contents;
 import io.ohmyrasp.agent.sql.JdbcSqlMethod;
 import java.lang.instrument.ClassFileTransformer;
 import java.security.ProtectionDomain;
@@ -26,14 +27,12 @@ public final class OhMyRaspTransformer implements ClassFileTransformer {
       Class<?> classBeingRedefined,
       ProtectionDomain protectionDomain,
       byte[] classfileBuffer) {
-    if (className == null || classfileBuffer == null || className.startsWith("io/ohmyrasp/agent/")
-        || io.ohmyrasp.agent.http.RequestBodyVisitor.isOsgiLoader(loader)) {
-      return null;
-    }
+    if (className == null || classfileBuffer == null || className.startsWith("io/ohmyrasp/agent/")) return null;
     // The hook-miss report reads the finished class afterwards and is not part of the transform: see HookMissProbe.
     HookMissProbe probe = null;
     byte[] transformed;
     try {
+      if (classBeingRedefined == null) Contents.defined(loader, classfileBuffer);
       boolean loadedJdbc = JdbcSqlMethod.isJdbcImplementation(classBeingRedefined);
       boolean skip = shouldSkip(className);
       if (skip && !loadedJdbc && loader == null && !className.startsWith("javax/servlet/")) return null;

@@ -19,7 +19,17 @@ final class KnownAttack {
   private static final Pattern CHART = Pattern.compile(
       "(?i)\\b(?:[xy]2?range|key)\\b[^\\r\\n]{0,300}\\b(?:system|shell)[ \\t]*\\(|\\bkey\\b[^\\r\\n]{0,300};[ \\t]*system[ \\t]+[a-z_(]|;[ \\t]*system[ \\t]*[\"']");
 
+  /**
+   * A script that only puts a command together again: {@code $@|sh}, or {@code {echo,aWQ=}|{base64,-d}|{bash,-i}}. Java
+   * tears a command apart at its spaces, and who wrote the program can pass the words one by one.
+   */
+  private static final Pattern GLUE = Pattern.compile("\\$[@*]\\s*\\|\\s*\\w*sh\\b|\\{(?:echo|base64),[^}]*}\\s*\\|\\s*\\{");
+
   private KnownAttack() {}
+
+  static boolean isGlue(String script) {
+    return GLUE.matcher(script).find();
+  }
 
   static boolean isChartThatStartsAProgram(String script) {
     return CHART.matcher(script).find();

@@ -22,7 +22,8 @@ public final class Judge {
     Choice whole = seen.operation().whole();
     if (whole != null && whole.when(Author.CONTENT) == Action.BLOCK && nobodyNames(seen)) {
       String text = String.join(" ", seen.operation().texts());
-      verdict = stronger(verdict, whole, new Part(Author.CONTENT, 0, text.length(), null, null), text, seen);
+      Author author = seen.content() instanceof Content content ? content.author() : Author.CONTENT;
+      verdict = stronger(verdict, whole, new Part(author, 0, text.length(), null, null), text, seen);
       if (verdict.action() == Action.BLOCK) return verdict;
     }
     if (seen.operation().isKnownAttack()) {
@@ -50,7 +51,7 @@ public final class Judge {
   /** Whether the program's own code holds what makes the file run: its suffix, or the whole path. */
   private static boolean isInCode(Observation seen) {
     List<String> texts = seen.operation().texts();
-    int telling = texts.size() > 1 ? 1 : 0;
+    int telling = seen.operation() instanceof UseFile file && file.isPage() ? 1 : 0;
     for (String literal : seen.literals()) if (literal.endsWith(texts.get(telling)) && seen.operation().mayComeFrom(telling, literal)) return true;
     return false;
   }
@@ -79,8 +80,11 @@ public final class Judge {
   /** What is an attack when a stranger does it, and the ordinary use of a product when others do. */
   private static Action asUsual(Choice choice, Part part, String text, Observation seen) {
     Request request = seen.request();
-    Request.Caller caller = request == null ? Request.Caller.LET_IN : request.caller();
+    // Who handed in the script that is at work, or else who is being served. Without either, nobody from outside is there.
+    Request.Caller caller = seen.content() instanceof Content content && content.by() != null ? content.by()
+        : request == null ? Request.Caller.LET_IN : request.caller();
     boolean letIn = caller == Request.Caller.LET_IN;
+    boolean isHere = request != null && request.from() == Request.From.HERE;
     // Running code is what a script engine is for. A product that runs its own scripts, or offers an engine to the
     // people it let in, does what it was built to do. A stranger's request has no business there.
     if (seen.content() instanceof Content content && content.kind() == Content.Kind.SCRIPT) {
@@ -88,17 +92,29 @@ public final class Judge {
       if (letIn && content.outside()) return Action.RECORD;
     }
     return switch (choice) {
+      // Members of a cluster tell each other where they are. When all run on one machine, that is where they are.
+      case CONNECT_INSIDE -> isHere && !Address.choosesProtocol(text, part) ? Action.ALLOW : Action.BLOCK;
       // A client in the same network could go there itself. One from outside may know a name in it, such as the place where
       // the whole company logs in, but it does not know the numbers.
-      case CONNECT_PRIVATE -> letIn ? Action.RECORD : !request.isDistant() ? Action.ALLOW
+      case CONNECT_PRIVATE -> letIn ? Action.RECORD : request == null || request.from() != Request.From.FAR ? Action.ALLOW
           : seen.operation() instanceof Connect connect && connect.isByName() ? Action.RECORD : Action.BLOCK;
       // A program that asks itself for a page has no login to get past.
-      case MISLEAD_CHECK -> caller == Request.Caller.ITSELF ? Action.ALLOW : Action.BLOCK;
-      case RUN_SCRIPT, WRITE_CODE, DEPLOY -> letIn && part.covers(0, text.length()) ? Action.RECORD : Action.BLOCK;
-      // Many products have a console for statements and a login of their own that we cannot read.
-      case QUERY_GRAMMAR -> caller != Request.Caller.STRANGER && part.covers(0, text.length()) ? Action.RECORD : Action.BLOCK;
+      case MISLEAD_CHECK -> isHere ? Action.ALLOW : Action.BLOCK;
+      // Many products have a console for statements and a login of their own that we cannot read. Some servers are asked in
+      // a programming language, as others are in SQL. What a script then does is judged by itself.
+      case QUERY_GRAMMAR, WRITE_CODE, RUN_SCRIPT, DEPLOY -> {
+        boolean isQuestion = choice == Choice.QUERY_GRAMMAR || seen.operation() instanceof Evaluate code && code.language() == Language.SCRIPT;
+        if (!part.covers(0, text.length())) yield Action.BLOCK;
+        // Whoever speaks the protocol of a database does nothing else.
+        if (isQuestion && caller == Request.Caller.PEER) yield Action.ALLOW;
+        yield letIn || isQuestion && caller != Request.Caller.STRANGER ? Action.RECORD : Action.BLOCK;
+      }
+      // A product for web sites lets people edit its pages, and knows how their names end.
+      case WRITE_RUNNABLE -> letIn && part.author() == Author.OUTSIDE && isInCode(seen) ? Action.RECORD : Action.BLOCK;
       // A configuration file may name a class that writes a file, and a program cleans up through all kinds of helpers.
-      case WRITE_ELSEWHERE -> part.author() == Author.CONTENT && seen.content() == null && !Places.isPrivate(text) ? Action.ALLOW : Action.BLOCK;
+      // Somebody who was let in may look after the files of a machine, but not after those of its operating system.
+      case WRITE_ELSEWHERE -> Places.isPrivate(text) || Places.climbs(text) ? Action.BLOCK
+          : part.author() == Author.CONTENT && seen.content() == null ? Action.ALLOW : letIn && part.author() == Author.OUTSIDE ? Action.RECORD : Action.BLOCK;
       default -> Action.BLOCK;
     };
   }

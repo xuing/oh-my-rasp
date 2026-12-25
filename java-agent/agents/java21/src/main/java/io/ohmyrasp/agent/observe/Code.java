@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.observe;
 
+import io.ohmyrasp.agent.core.Content;
 import io.ohmyrasp.agent.core.Frame;
 import io.ohmyrasp.agent.platform.Platform;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
@@ -38,6 +39,8 @@ final class Code {
 
   private final Class<?> type;
   final Frame.Kind kind;
+  /** The text from outside that this class was compiled from, if it is a script, or null. */
+  final Content compiled;
   private final Map<String, Boolean> spells = new ConcurrentHashMap<>(4);
   private volatile SoftReference<Constants> constants;
   private volatile Boolean script;
@@ -45,6 +48,7 @@ final class Code {
   private Code(Class<?> type, Frame.Kind kind) {
     this.type = type;
     this.kind = kind;
+    this.compiled = type == null ? null : Contents.compiled(type);
   }
 
   static Code of(Class<?> type) {

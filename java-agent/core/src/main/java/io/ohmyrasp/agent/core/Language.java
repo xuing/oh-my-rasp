@@ -12,8 +12,10 @@ public enum Language {
   /** A filter for a directory. Only parentheses, the star and the backslash mean anything inside a value. */
   LDAP("", false, false, new String[0], false, " !#$%&'+,-./:;<>?@[]^`{|}~\""),
   XPATH("'\"", false, false, new String[0], false, "-"),
-  /** Expression languages, templates' expressions and scripts. */
+  /** Expression languages and the expressions of templates. They compute values. */
   EXPRESSION("'\"`", false, true, new String[] {"//"}, true, "$"),
+  /** Programming languages. Running code is what their engines are for. */
+  SCRIPT("'\"`", false, true, new String[] {"//"}, true, "$"),
   /** Text for a reader with expressions in it, each behind a dollar or a hash sign. */
   TEMPLATE("", false, false, new String[0], false, ""),
   /** A POSIX shell. */
