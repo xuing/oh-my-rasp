@@ -17,8 +17,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import tomllib
 from urllib.parse import unquote_plus
+import urllib.request
 import zlib
 
 HERE = Path(__file__).resolve().parent
@@ -105,6 +107,15 @@ def shown(seen: dict) -> str:
             + f"  at {next((frame for frame in seen['stack'] if not frame.startswith('jdk ')), '')}")
 
 
+def answered(lines):
+    """The lines that a program writes. When it waits for a visitor at a port, it gets one."""
+    for line in lines:
+        if line.startswith("visit "):
+            with urllib.request.urlopen(f"http://127.0.0.1:{line.split()[1]}/visit", timeout=20) as page:
+                page.read()
+        yield line
+
+
 def run_program(uses: list[Use], classes: Path, recording: Path, stage: Path, work: Path) -> list[tuple[str, list, list, bool, str]]:
     """For each use what it says, what was seen, whether it worked, and what the program wrote to its error stream."""
     places = work / "uses"
@@ -115,9 +126,15 @@ def run_program(uses: list[Use], classes: Path, recording: Path, stage: Path, wo
                f"-Dohmyrasp.log={work / 'events.jsonl'}", f"-Dohmyrasp.record={log}", "-cp", classes, "Observed", places]
     for each in uses:
         command += [each.name, each.type, stage / each.library]
-    run = subprocess.run(command, cwd=work, capture_output=True, text=True, timeout=SECONDS)
     said, current = defaultdict(list), None
-    for line in run.stdout.splitlines():
+    with open(work / "errors", "w+") as errors, subprocess.Popen(command, cwd=work, stdout=subprocess.PIPE, stderr=errors, text=True) as run:
+        end = threading.Timer(SECONDS, run.kill)
+        end.start()
+        lines = [line.rstrip("\n") for line in answered(run.stdout)]
+        end.cancel()
+        errors.seek(0)
+        wrong = errors.read()
+    for line in lines:
         if line.startswith("use "):
             current = line[4:]
         elif current and re.fullmatch(r"seen( (-|=\S*)){5}", line):
@@ -126,7 +143,7 @@ def run_program(uses: list[Use], classes: Path, recording: Path, stage: Path, wo
             said[current].append(None)
     found = recorded(log)
     return [(each.name, [step for step in said[each.name] if step], found[each.name],
-             each.name in said and None not in said[each.name], run.stderr) for each in uses]
+             each.name in said and None not in said[each.name], wrong) for each in uses]
 
 
 def main():
