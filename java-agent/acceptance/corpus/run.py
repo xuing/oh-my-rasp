@@ -17,6 +17,8 @@ reuse their checkout across arms.
 
 Every arm also writes classes.tsv: each test class of the JUnit reports with its seconds, tests and failures.
 With --chosen an arm runs only the test classes that classes/<app>.txt names (see CHOSEN below).
+With --recheck, test classes that failed in an agent arm run once more in the baseline arm, so that a test
+which fails without the agent too is not held against it; live.py reads both.
 
 An arm writes logs/corpus/<app>/<arm>/: summary.json, tests.json (testcase id -> status), events.jsonl
 (what the agents wrote) and test.console.log. summary.json holds
@@ -712,12 +714,22 @@ def run_arm(app: dict, arm: str, src: Path, agent: Path | None, archive=None) ->
         return measure(workspace, fixture_receipt(workspace, relative, archive.store if archive else None))
 
 
-def chosen_classes(app: dict) -> list[str] | None:
-    """The test classes of classes/<app>.txt, or None when the app has no such file and its complete suite runs."""
+def chosen_classes(app: dict, part: str = "1/1") -> list[str] | None:
+    """The test classes of classes/<app>.txt, or None when the app has no such file and its complete suite runs.
+
+    `part` I/K takes every K-th class from the I-th on, for an app whose chosen classes are too long for one job.
+    """
     path = CHOSEN / f"{app['name']}.txt"
     if not path.is_file():
         return None
-    return [line.strip() for line in path.read_text().splitlines() if line.strip() and not line.startswith("#")]
+    index, parts = (int(number) for number in part.split("/"))
+    return [line.strip() for line in path.read_text().splitlines() if line.strip() and not line.startswith("#")][index - 1::parts]
+
+
+def failed_classes(name: str, arm: str) -> list[str]:
+    """The test classes that classes.tsv of an arm marks as failed."""
+    rows = [line.split("\t") for line in (RESULTS / name / arm / "classes.tsv").read_text().splitlines()]
+    return [row[0] for row in rows if int(row[3])]
 
 
 @contextlib.contextmanager
@@ -1141,6 +1153,9 @@ def main() -> None:
     parser.add_argument("--agent", type=Path, help="the universal agent JAR (also checks its identity with --report)")
     parser.add_argument("--recorder", type=Path, help="the recording JAR for the record arm (default: beside the agent JAR)")
     parser.add_argument("--chosen", action="store_true", help="run only the test classes of classes/<app>.txt")
+    parser.add_argument("--part", default="1/1", metavar="I/K", help="with --chosen: every K-th class of the list from the I-th on")
+    parser.add_argument("--recheck", action="store_true",
+                        help="after an agent arm in which test classes failed, run just those in the baseline arm")
     preparation = parser.add_mutually_exclusive_group()
     preparation.add_argument("--skip-prepare", action="store_true", help="use the existing prepared checkout")
     preparation.add_argument("--fresh-prepare", action="store_true",
@@ -1235,7 +1250,7 @@ def main() -> None:
             platform_ids.built_listener()
         for name in options.app:
             with lock_app(name, RESULTS, CACHE), measurement_slot(CACHE, host_budget().get("corpusMaxApps")), contextlib.ExitStack() as temporary:
-                app = {**apps[name], "only": chosen_classes(apps[name]) if options.chosen else None}
+                app = {**apps[name], "only": chosen_classes(apps[name], options.part) if options.chosen else None}
                 cached = checkout(app)
                 src = cached
                 if options.fresh_prepare or (app["fresh_prepare"] and not options.skip_prepare):
@@ -1258,6 +1273,11 @@ def main() -> None:
                     print(f"{name} {arm}: exit {summary['exit_code']}, {summary['tests']['total']} testcases, "
                           f"{summary['tests']['failed']} failed, agent starts {summary['agent']['starts']}, "
                           f"{sum(g['count'] for g in summary['detections'])} detections, {summary['seconds']} s")
+                    failed = failed_classes(name, arm) if options.recheck and arm in AGENT_ARMS else []
+                    if failed:
+                        summary = run_arm({**app, "only": failed}, "baseline", src, None, archive=archive)
+                        print(f"{name} baseline of the {len(failed)} classes that failed: {summary['tests']['total']} testcases, "
+                              f"{summary['tests']['failed']} failed, {summary['seconds']} s")
                 if options.purge:
                     for path in (cached, CACHE / "home" / name):
                         shutil.rmtree(path, ignore_errors=True)
