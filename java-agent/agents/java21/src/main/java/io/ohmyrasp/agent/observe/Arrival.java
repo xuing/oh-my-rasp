@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.observe;
 
+import io.ohmyrasp.agent.core.Index;
 import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.http.RequestBodySnapshot;
 import io.ohmyrasp.agent.http.ServletQueryParameters;
@@ -14,7 +15,6 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.zip.GZIPInputStream;
@@ -34,6 +34,7 @@ final class Arrival extends Sent {
   private int size;
   private long touched = System.nanoTime();
   private boolean isRequest;
+  private boolean isJoined;
   /** What the program's login said of the client when the program had answered, or null while it had not. */
   private volatile Caller answered;
   private SoftReference<Http> http = new SoftReference<>(null);
@@ -83,6 +84,8 @@ final class Arrival extends Sent {
     changed();
     http.clear();
     context.clear();
+    if (isJoined) Arrivals.grew(this);
+    isJoined = false;
   }
 
   synchronized boolean holds(byte[] piece) {
@@ -113,11 +116,21 @@ final class Arrival extends Sent {
   }
 
   @Override
-  synchronized List<Input> read() {
+  synchronized Index read() {
     var written = new Written();
+    writeInto(written);
+    return written.all();
+  }
+
+  private void writeInto(Written written) {
     if (http() instanceof Http request) written.addRequest(context(), request.path, request.query);
     else for (String text : Strings.in(bytes, size)) written.add("message", text);
-    return written.all();
+  }
+
+  /** Adds what it says to {@code others}, and will tell {@link Arrivals} when it says more. */
+  synchronized void join(Written others) {
+    isJoined = true;
+    writeInto(others);
   }
 
   private Http http() {

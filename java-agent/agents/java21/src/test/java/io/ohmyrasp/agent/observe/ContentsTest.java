@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import example.Engine;
 import groovy.lang.Script;
 import io.ohmyrasp.agent.core.Content;
+import io.ohmyrasp.agent.core.Index;
 import io.ohmyrasp.agent.core.Request;
 import java.util.List;
 import java.util.function.Supplier;
@@ -27,8 +28,8 @@ public class ContentsTest {
   private static Sent request(Request.Caller caller, String body) {
     return new Sent() {
       @Override
-      List<Input> read() {
-        return List.of(new Input("body", body));
+      Index read() {
+        return new Index(List.of(new Input("body", body)));
       }
 
       @Override

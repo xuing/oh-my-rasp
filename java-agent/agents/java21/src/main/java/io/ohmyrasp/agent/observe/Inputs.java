@@ -1,8 +1,8 @@
 package io.ohmyrasp.agent.observe;
 
+import io.ohmyrasp.agent.core.Index;
 import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.model.RequestContext;
-import java.util.List;
 import java.util.Locale;
 
 /** The request this thread serves, each fact worked out when somebody asks for it. */
@@ -36,7 +36,7 @@ final class Inputs extends Sent {
 
   /** Everything a client can write in a request, each text in every form in which the program may take it up. The most telling place comes first. */
   @Override
-  List<Input> read() {
+  Index read() {
     var written = new Written();
     written.addRequest(context, asked("request_uri", context.uri()), asked("query_string", context.query()));
     Answers.addTo(written, context);

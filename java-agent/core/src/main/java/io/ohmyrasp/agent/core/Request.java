@@ -7,13 +7,11 @@ import java.util.Set;
 /** What the client sent with the request being served, and what is known about the client. */
 public interface Request {
 
-  /** Every text in it, each in every form the program may have decoded it to. The most telling place comes first. */
-  List<Input> inputs();
-
-  /** The same, ready to be searched. Every operation asks for it, so it should be made only once. */
-  default Index index() {
-    return new Index(inputs());
-  }
+  /**
+   * Every text in it, each in every form the program may have decoded it to. The most telling place comes first. Every
+   * operation asks for it, so it should be made only once.
+   */
+  Index index();
 
   Caller caller();
 
@@ -30,7 +28,7 @@ public interface Request {
   }
 
   /** @param place where the text was, such as {@code parameter id} or {@code header referer} */
-  record Input(String place, String text) implements Comparable<Input> {
+  record Input(String place, String text) {
     private static final Set<String> RETURN_ADDRESSES = Set.of("host", ":authority", "origin", "referer", "forwarded", "x-forwarded-for",
         "x-forwarded-host", "x-forwarded-server", "x-real-ip", "x-original-host", "x-original-url");
 
@@ -44,13 +42,6 @@ public interface Request {
 
     static boolean isReturnAddress(String place) {
       return place != null && place.startsWith("header ") && RETURN_ADDRESSES.contains(place.substring(7).toLowerCase(Locale.ROOT));
-    }
-
-    /** A client can send many texts with the same hash. A set of them stays quick only when they have an order. */
-    @Override
-    public int compareTo(Input other) {
-      int order = text.compareTo(other.text);
-      return order != 0 ? order : place.compareTo(other.place);
     }
   }
 
@@ -79,13 +70,9 @@ public interface Request {
   }
 
   /** A request whose facts are all known. */
-  record Known(List<Input> inputs, Caller caller, From from, boolean isAnswered, int port, Index index) implements Request {
+  record Known(Index index, Caller caller, From from, boolean isAnswered, int port) implements Request {
     public Known(List<Input> inputs, Caller caller, From from) {
-      this(inputs, caller, from, false, 0);
-    }
-
-    public Known(List<Input> inputs, Caller caller, From from, boolean isAnswered, int port) {
-      this(inputs, caller, from, isAnswered, port, new Index(inputs));
+      this(new Index(inputs), caller, from, false, 0);
     }
   }
 }

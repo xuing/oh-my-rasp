@@ -72,7 +72,7 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
     if (index == 1 && isPage()) {
       // The page that the request asked for may end the same way. It counts only when it names the file, for which a
       // program may have put something before the name.
-      if (("path".equals(part.place()) || part.isReturnAddress()) && !isNamedIn(part.known())) return null;
+      if (("path".equals(part.place()) || part.isReturnAddress()) && !isNamedIn(part)) return null;
       return Places.isApplication(path) ? Choice.DEPLOY : Choice.WRITE_RUNNABLE;
     }
     if (index > 0) return decidedInCode(part);
@@ -86,14 +86,14 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
       return changes() ? Choice.WRITE_ELSEWHERE : kept == Kept.FOR_ITSELF ? Choice.READ_PRIVATE : Choice.READ_ELSEWHERE;
     }
     String piece = path.substring(part.from(), part.to());
-    if (!Places.climbs(piece) && (part.known() == null || !Places.climbs(around(part.known(), piece)))) return null;
+    if (!Places.climbs(piece) && (part.known() == null || !Places.climbs(around(part, piece)))) return null;
     return changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_ELSEWHERE;
   }
 
-  private boolean isNamedIn(String request) {
+  private boolean isNamedIn(Part request) {
     String name = Places.name(path);
-    String last = Places.name(request);
-    return request.contains(name) || !last.isEmpty() && name.endsWith(last);
+    String last = Places.name(request.known());
+    return request.inKnown(name, 0) >= 0 || !last.isEmpty() && name.regionMatches(true, name.length() - last.length(), last, 0, last.length());
   }
 
   /** Whether something that can be run is put where the path says from the root of the disk on. No program lets its clients choose that. */
@@ -174,8 +174,9 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
   }
 
   /** The whole path that {@code piece} is a piece of, in the text it was found in. */
-  private static String around(String known, String piece) {
-    int from = known.indexOf(piece);
+  private static String around(Part part, String piece) {
+    String known = part.known();
+    int from = part.inKnown(piece, 0);
     if (from < 0) return "";
     int to = from + piece.length();
     while (from > 0 && inPath(known.charAt(from - 1))) from--;

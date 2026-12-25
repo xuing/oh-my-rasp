@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.observe;
 import io.ohmyrasp.agent.core.Action;
 import io.ohmyrasp.agent.core.Judge;
 import io.ohmyrasp.agent.core.Operation;
+import io.ohmyrasp.agent.core.Request;
 import io.ohmyrasp.agent.core.Verdict;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import io.ohmyrasp.agent.hook.ServedRequest;
@@ -17,6 +18,8 @@ import java.net.SocketAddress;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.channels.SocketChannel;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReferenceArray;
@@ -41,6 +44,10 @@ public final class Arrivals {
   private static final AtomicLong COUNT = new AtomicLong();
   private static final AtomicLong TAKEN = new AtomicLong();
   private static final WeakOwners<Connection> CONNECTIONS = new WeakOwners<>();
+  /** All of them in one index, which is only made when somebody asks. */
+  private static SoftReference<Together> together = new SoftReference<>(null);
+  /** Those of them that got longer since they were put there. */
+  private static final Queue<Arrival> GROWN = new ConcurrentLinkedQueue<>();
   /** What this thread read last. A server has many threads, and most of them wait, so memory comes first. */
   private static final ThreadLocal<SoftReference<Arrival>> HERE = new ThreadLocal<>();
 
@@ -276,10 +283,39 @@ public final class Arrivals {
     return null;
   }
 
+  /** What many messages say together. */
+  private static final class Together {
+    final Written written = new Written();
+    final long first;
+    long next;
+
+    Together(long first) {
+      this.first = first;
+      next = first;
+    }
+  }
+
+  static void grew(Arrival message) {
+    GROWN.add(message);
+  }
+
+  /**
+   * Whether one of the messages says something that matters for {@code operation}. A program does thousands of things of
+   * which nobody outside knows, and this is much less work than to ask each message.
+   */
+  private static synchronized boolean isNamed(Operation operation, long count) {
+    Together all = together.get();
+    if (all == null || count - all.first > 2 * KEPT) together = new SoftReference<>(all = new Together(Math.max(count - KEPT, 0)));
+    for (; all.next < count; all.next++) if (kept(all.next) instanceof Arrival message) message.join(all.written);
+    for (Arrival message = GROWN.poll(); message != null; message = GROWN.poll()) message.join(all.written);
+    var sent = new Request.Known(all.written.all(), Request.Caller.STRANGER, Request.From.FAR, false, 0);
+    return Judge.asked(sent, operation).choice() != null;
+  }
+
   /** The message that asked for {@code operation}, other than the one with what this thread serves, or null when none did. */
   static Arrival behind(Operation operation) {
     long count = COUNT.get();
-    if (count == 0) return null;
+    if (count == 0 || !isNamed(operation, count)) return null;
     Arrival served = served(ServedRequest.object());
     Arrival allowed = null;
     long now = System.nanoTime();

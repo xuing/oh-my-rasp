@@ -47,7 +47,7 @@ class ArrivalsTest {
   }
 
   private static Set<String> textsAt(String place) {
-    return Arrivals.here().inputs().stream().filter(input -> input.place().equals(place)).map(Input::text).collect(Collectors.toSet());
+    return Arrivals.here().index().inputs().stream().filter(input -> input.place().equals(place)).map(Input::text).collect(Collectors.toSet());
   }
 
   private static Load load(String from) {
@@ -69,7 +69,7 @@ class ArrivalsTest {
     assertTrue(textsAt("path").contains("/a b"));
     assertTrue(textsAt("parameter y").contains("two"));
     assertTrue(textsAt("header host").contains("shop"));
-    assertTrue(Arrivals.here().inputs().stream().anyMatch(input -> input.text().equals("/srv/a.txt")));
+    assertTrue(Arrivals.here().index().inputs().stream().anyMatch(input -> input.text().equals("/srv/a.txt")));
     assertEquals("/a%20b", Arrivals.here().context().uri());
   }
 
@@ -145,7 +145,7 @@ class ArrivalsTest {
     hello[0] = 0x16;
     hello[1] = 3;
     new Client().sends(hello);
-    assertTrue(Arrivals.here().inputs().isEmpty());
+    assertTrue(Arrivals.here().index().inputs().isEmpty());
 
     new Client().sends("GET /lookup?name=ldap://old.example/a HTTP/1.1\r\n\r\n");
     for (int i = 0; i < 1100; i++) new Client().sends("GET /news/" + i + " HTTP/1.1\r\n\r\n");

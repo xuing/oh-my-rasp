@@ -52,7 +52,7 @@ public final class Address {
     int to = from + host.length();
     if (host.isEmpty() || !part.covers(from, to) || part.isWordOf(url) && !isInside(host) && !isNumeric(host)) return false;
     if (part.known() == null) return true;
-    int at = part.known().indexOf(url.substring(part.from(), part.to()));
+    int at = part.inKnown(url.substring(part.from(), part.to()), 0);
     String port = at < 0 ? "" : port(part.known(), at + to - part.from());
     return port.isEmpty() || port.equals(port(url, to));
   }
@@ -65,7 +65,7 @@ public final class Address {
     String known = part.known();
     if (known == null) return true;
     if (known.regionMatches(true, 0, "jdbc:", 0, 5)) return false;
-    int from = known.indexOf(url.substring(part.from(), part.to())) + hostStart(url) - part.from();
+    int from = part.inKnown(url.substring(part.from(), part.to()), 0) + hostStart(url) - part.from();
     int to = from + host(url).length();
     String port = port(known, to);
     if (!port.isEmpty()) to += 1 + port.length();

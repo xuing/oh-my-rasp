@@ -131,6 +131,18 @@ final class Places {
     return c == '/' || c == '\\';
   }
 
+  /** Whether the text may hold a path that goes above the place it starts from. */
+  static boolean holdsClimb(String text) {
+    for (int at = text.indexOf(".."); at >= 0; at = text.indexOf("..", at + 1)) {
+      if (endsName(text, at - 1) && endsName(text, at + 2)) return true;
+    }
+    return false;
+  }
+
+  private static boolean endsName(String text, int at) {
+    return at < 0 || at >= text.length() || text.charAt(at) != '.' && !Part.isWordCharacter(text.charAt(at));
+  }
+
   /** Whether a path goes above the place it starts from. */
   static boolean climbs(String path) {
     if (path.indexOf("..") < 0) return false;

@@ -20,12 +20,7 @@ abstract class Sent implements Request {
   private volatile int changes;
 
   /** Takes the message apart, as far as it has come in. */
-  abstract List<Input> read();
-
-  @Override
-  public final List<Input> inputs() {
-    return index().inputs();
-  }
+  abstract Index read();
 
   @Override
   public final Index index() {
@@ -33,7 +28,7 @@ abstract class Sent implements Request {
     if (known != null) return known;
     // The program may have to answer questions for this. No lock of ours may be held meanwhile, because it has its own.
     int before = changes;
-    known = new Index(read());
+    known = read();
     synchronized (this) {
       if (before == changes) index = new SoftReference<>(known);
     }
@@ -48,15 +43,12 @@ abstract class Sent implements Request {
 
   /** Whether the client sent {@code text}, alone or inside something longer. */
   final boolean brought(String text) {
-    if (index().holds(text)) return true;
-    if (text.length() >= LONG) for (Input input : inputs()) if (input.text().length() >= LONG && text.contains(input.text())) return true;
-    return false;
+    return index().holds(text, false) || text.length() >= LONG && index().isIn(text, LONG);
   }
 
   /** Whether the client named the server {@code host}, other than as the one it is talking to. */
   final boolean named(String host) {
-    for (Input input : inputs()) if (!input.isReturnAddress() && input.text().contains("://" + host)) return true;
-    return false;
+    return index().holds("://" + host, true);
   }
 
   /** Whether somebody at {@code address}, or somebody for whom that one asks, is outside this private network. */

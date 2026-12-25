@@ -91,7 +91,7 @@ public record Start(List<String> argv, List<String> settings, String script) imp
    * alone in the request while the command goes on.
    */
   private static boolean isByChance(Part part, String text, String next) {
-    return part.isWordOf(text) && !part.known().contains(next);
+    return part.isWordOf(text) && part.inKnown(next, 0) < 0;
   }
 
   /** Whether the part writes whole lines of the script. Programs put a few of their own above what they are sent. */
