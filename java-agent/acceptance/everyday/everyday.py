@@ -17,7 +17,6 @@ one refusal does not hide the next.
 from __future__ import annotations
 
 import argparse
-import contextlib
 import http.client
 import http.cookiejar
 import importlib.util
@@ -30,6 +29,7 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Container
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -38,6 +38,7 @@ RESULTS = HERE.parents[1] / "logs" / "everyday"
 # The addresses of the first network are kept for documentation (RFC 5737). They are public ones to the agent.
 OUTSIDE = ("ohmyrasp-everyday-outside", "203.0.113")
 INSIDE = ("ohmyrasp-everyday-inside", "10.213.0")
+SUCCESS = range(200, 300)
 
 
 def docker(*command: str, check: bool = True) -> str:
@@ -78,17 +79,19 @@ class User:
         self.open = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(self.cookies), no_redirect).open
 
     def ask(self, method: str, path: str, *, data: object = None, form: dict | None = None, files: dict | None = None,
-            headers: dict | None = None, expect: int | tuple[int, ...] = 200, says: str = "") -> Answer:
-        """Sends one request. `data` goes as JSON, or as it is when it is bytes."""
+            headers: dict | None = None, expect: int | Container[int] = SUCCESS, says: str = "") -> Answer:
+        """Sends one request. `data` goes as JSON, or as it is when it is bytes. `files` may hold plain fields, too, where their order counts."""
         sent = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
                 "Accept": "*/*", "Accept-Language": "en-US,en;q=0.9", "Origin": self.base, "Referer": self.base + "/",
                 "Sec-Fetch-Site": "same-origin", **self.headers, **(headers or {})}
         body = None
         if files is not None:
             limit = "----WebKitFormBoundaryRf5Yw2t7cKzBv1Qe"
-            parts = [f'--{limit}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode() for name, value in (form or {}).items()]
-            for name, (file, kind, content) in files.items():
-                parts.append(f'--{limit}\r\nContent-Disposition: form-data; name="{name}"; filename="{file}"\r\nContent-Type: {kind}\r\n\r\n'.encode() + content + b"\r\n")
+            parts = []
+            for name, value in {**(form or {}), **files}.items():
+                file, kind, content = value if isinstance(value, tuple) else ("", "", str(value).encode())
+                more = f'; filename="{file}"\r\nContent-Type: {kind}' if kind else ""
+                parts.append(f'--{limit}\r\nContent-Disposition: form-data; name="{name}"{more}\r\n\r\n'.encode() + content + b"\r\n")
             body, sent["Content-Type"] = b"".join(parts) + f"--{limit}--\r\n".encode(), f"multipart/form-data; boundary={limit}"
         elif form is not None:
             body = urllib.parse.urlencode(form, doseq=True).encode()
@@ -104,10 +107,14 @@ class User:
                 answer = Answer(reply.status, dict(reply.headers), reply.read())
         except urllib.error.HTTPError as reply:
             answer = Answer(reply.code, dict(reply.headers), reply.read())
-        wanted = (expect,) if isinstance(expect, int) else expect
-        if answer.status not in wanted or says not in answer.text:
-            raise Refused(f"{method} {path} answered {answer.status}, not {' or '.join(map(str, wanted))}{' with ' + says if says else ''}: {answer.text[:600]}")
+        if answer.status not in ((expect,) if isinstance(expect, int) else expect) or says not in answer.text:
+            raise Refused(f"{method} {path} answered {answer.status}, not {expect}{' with ' + says if says else ''}: {answer.text[:600]}")
         return answer
+
+    def cookie(self, name: str, value: str) -> None:
+        """Sets a cookie as a script of the page does."""
+        host = urllib.parse.urlsplit(self.base).hostname
+        self.cookies.set_cookie(http.cookiejar.Cookie(0, name, value, None, False, host, True, False, "/", True, False, None, False, None, None, {}))
 
     def get(self, path: str, **more) -> Answer:
         return self.ask("GET", path, **more)
