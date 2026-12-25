@@ -1,19 +1,16 @@
 {
-  "archive": {
-    "label": "解压归档",
-    "when": "解压代码读取条目并选择写入目标时",
-    "fields": "把条目名称、解压目录及实际写入位置对应起来。",
-    "limit": "只看压缩包名称不能判定条目写入位置。",
+  "attack": {
+    "label": "只有攻击者才会做的事",
+    "when": "程序执行某个操作，而内容本身就是已知攻击的写法时",
+    "fields": "核对是哪一种写法，以及它出现在哪个操作里。数据库地址要看驱动最终读到的选项。",
+    "limit": "没有出现已知写法，不说明这个操作安全。",
     "methods": [
-      "afterZipEntryRead",
-      "afterZipLookup",
-      "beforeMember",
-      "closeArchiveReader"
+      "beforeDatabase"
     ],
     "older_methods": [
-      "clearArchiveEntry",
-      "afterArchiveEntry",
-      "afterArchiveEntryName"
+      "beforeH2JdbcConnection",
+      "beforeJdbcConnect",
+      "beforeJdbcConnection"
     ]
   },
   "base64": {
@@ -101,20 +98,6 @@
       "beforeXmlRpcSerializableValue"
     ]
   },
-  "directory": {
-    "label": "目录访问",
-    "when": "应用列举目录或开始遍历目录树时",
-    "fields": "核对目录位置、请求来源和遍历上下文。",
-    "limit": "访问目录并不意味着其中每个文件都被读取。",
-    "methods": [
-      "afterList"
-    ],
-    "older_methods": [
-      "beforeDirectoryList",
-      "beginDirectoryVisit",
-      "captureDirectoryWalk"
-    ]
-  },
   "eval": {
     "label": "动态求值",
     "when": "应用提交动态求值内容时",
@@ -161,20 +144,6 @@
       "inspectMultipartFilename"
     ]
   },
-  "jdbc": {
-    "label": "数据库连接",
-    "when": "驱动解析连接地址及选项时",
-    "fields": "核对驱动类型、最终生效的连接配置和选项来源。",
-    "limit": "尝试连接和已执行初始化逻辑需要分别验证。",
-    "methods": [
-      "beforeDatabase"
-    ],
-    "older_methods": [
-      "beforeH2JdbcConnection",
-      "beforeJdbcConnect",
-      "beforeJdbcConnection"
-    ]
-  },
   "jndi": {
     "label": "命名查询与外部代码来源",
     "when": "应用按名称查找对象、加载原生库或读取配置时",
@@ -200,15 +169,16 @@
     ]
   },
   "readfile": {
-    "label": "读取文件",
-    "when": "打开文件或输入流以读取内容时",
+    "label": "读取文件与列目录",
+    "when": "打开文件或输入流以读取内容，或者列举目录时",
     "fields": "比较实际文件位置、访问来源和请求选择的资源。",
     "limit": "打开文件与成功返回内容是两个步骤。",
     "methods": [
       "beforeRead",
       "beforeRandomAccess",
       "beforeChannel",
-      "beforeWindowsChannel"
+      "beforeWindowsChannel",
+      "afterList"
     ],
     "older_methods": [
       "beforeArgumentFileExpansion",
@@ -219,7 +189,10 @@
       "beforeNioFileRead",
       "beforePathRead",
       "beforeStreamFileRead",
-      "beginNioRead"
+      "beginNioRead",
+      "beforeDirectoryList",
+      "beginDirectoryVisit",
+      "captureDirectoryWalk"
     ]
   },
   "request": {
@@ -237,7 +210,6 @@
       "beforeSparkSubmitDispatch",
       "afterYarnSubmitPrepared",
       "enterBodyRead",
-      "abortBodyRead",
       "exitBodyRead",
       "exitBodyChars",
       "exitBodyLine",
@@ -260,7 +232,8 @@
       "beforeServletIncludeAttributes",
       "beforeSparkRestSubmit",
       "beforeYarnApplicationSubmit",
-      "enterHttpRequest"
+      "enterHttpRequest",
+      "abortBodyRead"
     ]
   },
   "response": {
@@ -323,14 +296,18 @@
     ]
   },
   "writefile": {
-    "label": "写入、移动和删除文件",
-    "when": "打开可写文件、写入内容、移动或删除文件时",
+    "label": "写入、解压、移动和删除文件",
+    "when": "打开可写文件、写入内容、从归档里取出条目、移动或删除文件时",
     "fields": "核对路径中由外部决定的部分、目标目录和文件用途。",
     "limit": "写入检查不等于文件随后已被解释或执行。",
     "methods": [
       "beforeWrite",
       "beforeDelete",
-      "beforeContent"
+      "beforeContent",
+      "afterZipEntryRead",
+      "afterZipLookup",
+      "beforeMember",
+      "closeArchiveReader"
     ],
     "older_methods": [
       "beforeEncodedScriptWrite",
@@ -358,7 +335,10 @@
       "beforeWebshellEval",
       "beforeWebshellFileWrite",
       "beforeWebshellLdPreload",
-      "beforeWindowsStreamWrite"
+      "beforeWindowsStreamWrite",
+      "clearArchiveEntry",
+      "afterArchiveEntry",
+      "afterArchiveEntryName"
     ]
   },
   "xss": {

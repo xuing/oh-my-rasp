@@ -72,6 +72,8 @@ final class CorpusTest {
             return;
           }
           if (!verdict.startsWith("ALLOW")) miss(name + " | " + Kind.of(line, verdict), String.valueOf(seen.operation()));
+          Verdict afar = judged.action() == Action.BLOCK ? judged : Judge.judge(fromAfar(seen));
+          if (afar.action() == Action.BLOCK && afar != judged) miss(name + " | from afar: " + Kind.done(line) + " | " + afar.choice(), String.valueOf(seen.operation()));
           // What a request can be blamed for by chance says something about the judgement and little about the
           // application or whom it served then, so such a miss names only what is done.
           Chance.Blame blamed = Chance.blames(seen);
@@ -81,6 +83,16 @@ final class CorpusTest {
         throw new UncheckedIOException(failure);
       }
       if (attack && count[1] == 0) miss(name, null);
+  }
+
+  /**
+   * The same for a client somewhere else. Nearly every client of these recordings runs on the machine of the program,
+   * and the judgement lets such a client do more, so without this the corpus would say little about everybody else.
+   */
+  private static Observation.Known fromAfar(Observation.Known seen) {
+    if (!(seen.request() instanceof Request.Known sent)) return seen;
+    var request = new Request.Known(sent.index(), sent.caller(), Request.From.FAR, sent.isAnswered(), sent.isCut(), sent.port(), sent.cause());
+    return new Observation.Known(seen.operation(), seen.stack(), seen.silent(), request, seen.content(), seen.literals(), seen.runningLiterals());
   }
 
   private static void miss(String miss, String example) {
@@ -98,7 +110,10 @@ final class CorpusTest {
     assertEquals(List.of(), changed.stream().sorted().limit(30).toList(), changed.size() + " operations are judged differently." + REMAKE);
   }
 
-  /** Nothing of ordinary work is blocked or recorded, by itself or for a word that a request happens to share with it. */
+  /**
+   * Nothing of ordinary work is blocked or recorded, by itself or for a word that a request happens to share with it, and
+   * nothing would be blocked if the client were somewhere else.
+   */
   @Test
   void ordinaryWorkIsAllowed() {
     assertEquals(List.of(), unlisted("ordinary"), "Ordinary work that is not allowed. Change the judgement, or list each in known-misses.toml with its reason.");
