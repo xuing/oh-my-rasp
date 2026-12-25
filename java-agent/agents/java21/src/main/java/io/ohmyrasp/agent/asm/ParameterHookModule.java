@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.asm;
 import java.util.List;
 import java.util.Set;
 import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Type;
 
 /**
  * The program asks a request for its parameters, and we see what it gets. We never ask ourselves, because asking makes the
@@ -32,8 +33,7 @@ final class ParameterHookModule implements HookModule {
     if (method.signature().equals("getSubmittedFileName()Ljava/lang/String;") && isPart(method.type())) {
       return new EntryAdvice(method, visitor) {
         @Override
-        protected void onMethodExit(int opcode) {
-          if (opcode == ATHROW) return;
+        protected void onReturn() {
           dup();
           invokeHook("afterUploadName(Ljava/lang/String;)V");
         }
@@ -41,12 +41,20 @@ final class ParameterHookModule implements HookModule {
     }
     if (!one && !all || !method.hasCode() || method.isStatic()) return visitor;
     return new EntryAdvice(method, visitor) {
+      private int name;
+
       @Override
-      protected void onMethodExit(int opcode) {
-        if (opcode == ATHROW) return;
+      protected void onMethodEnter() {
+        if (!one) return;
+        loadArg(0);
+        name = keep(Type.getType(String.class));
+      }
+
+      @Override
+      protected void onReturn() {
         dup();
         loadThis();
-        if (one) loadArg(0);
+        if (one) loadLocal(name);
         else visitInsn(ACONST_NULL);
         invokeHook("afterParameterAccess(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/String;)V");
       }

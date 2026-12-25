@@ -82,7 +82,7 @@ public final class OhMyRaspHooks {
   public static Object beforeReceive(Object from, ByteBuffer[] buffers, int offset, int length) { return inactive() ? null : Operations.receiving(from, buffers, offset, length); }
   public static CompletionHandler<?, ?> beforeReceive(Object from, ByteBuffer one, ByteBuffer[] several, CompletionHandler<?, ?> own) { return inactive() ? own : Operations.receiving(from, one, several, own); }
   public static Future<?> afterReceive(Future<?> own, Object from, ByteBuffer buffer) { return inactive() ? own : Operations.receiving(from, buffer, own); }
-  public static void afterReceive(Object from, ByteBuffer[] buffers, int offset, Object token) { if (token != null && !inactive()) Operations.received(from, buffers, offset, token); }
+  public static void afterReceive(Object from, Object token) { if (token != null && !inactive()) Operations.received(from, token); }
 
   // ---- Programs, and code from elsewhere ----
 

@@ -87,15 +87,15 @@ public record Evaluate(String text, Language language) implements Operation {
     char sign = text.charAt(token.from());
     boolean isPage = language == Language.PAGE;
     int first = tokens.at(part.from());
-    // People look for window.print(); and the page may call that itself. Whoever ends a text of the page looks for nothing.
+    // Whoever ends a text of the page does not only look for something.
     boolean isSearch = isPage && tokens.list().get(first).from() == part.from();
     // In a query a name stands before the value, and a page that is asked for with sort=name may say the same in its script.
     if (isSearch && !part.place().startsWith("parameter ") && first + 2 < tokens.list().size() && tokens.is(first + 1, '=')
         && part.inKnown('=' + text.substring(part.from(), tokens.list().get(first + 1).to()), 0) < 0) first += 2;
-    // A script calls more than words, as in (f)(1), [f][0](1) and f?.(1), and f`1` is a call, too.
+    // A script calls more than words, as in (f)(1), [f][0](1) and f?.(1), and f`1` is a call, too. People look for window.print();
+    // and the page may call that itself.
     boolean isCall = (sign == '(' || isPage && sign == '`') && part.covers(before.from(), token.from() + 1)
-        && (before.kind() == Kind.WORD || isPage && ")].".indexOf(text.charAt(before.from())) >= 0);
-    if (isSearch && isCall && sign == '(' && text.charAt(after.from()) == ')') return false;
+        && (before.kind() == Kind.WORD || isPage && ")].".indexOf(text.charAt(before.from())) >= 0) && !(isSearch && sign == '(' && text.charAt(after.from()) == ')');
     // A path compares with one equals sign, and an at sign stands before an attribute.
     if (language == Language.XPATH) return isCall && !(tokens.isOneOf(i - 1, FUNCTIONS) && isPlain(tokens, i - 1));
     if (token.kind() == Kind.WORD) return tokens.is(token, "new") && !isSearch && part.covers(token.from(), after.to());

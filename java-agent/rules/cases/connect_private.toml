@@ -15,6 +15,15 @@ args = { url = "http://192.168.7.20/status.json" }
 request = { client = "stranger", uri = "/monitor", params = { host = "192.168.7.20" } }
 
 [[case]]
+name = "only-the-host-is-from-somebody-whose-login-is-not-known"
+kind = "attack"
+expect = "log"
+why = "Products that watch machines or read databases are told where those are, and many have a login that the agent cannot read. The program says there what it says to every machine."
+op = "net.open"
+args = { url = "http://192.168.7.20/status.json" }
+request = { uri = "/monitor", params = { host = "192.168.7.20" } }
+
+[[case]]
 name = "somebody-who-logged-in-from-far-away"
 kind = "attack"
 expect = "log"

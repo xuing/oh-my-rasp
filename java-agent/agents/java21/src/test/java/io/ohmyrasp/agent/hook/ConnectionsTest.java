@@ -60,7 +60,7 @@ class ConnectionsTest extends ProgramTest {
         Object token = OhMyRaspHooks.beforeReceive(connection, buffers, 0, 2);
         buffers[0].put(buffer.array(), 0, 5);
         buffers[1].put(buffer.array(), 5, count - 5);
-        OhMyRaspHooks.afterReceive(connection, buffers, 0, token);
+        OhMyRaspHooks.afterReceive(connection, token);
       }
       case "stream" -> {
         var stream = new Object();
@@ -151,10 +151,12 @@ class ConnectionsTest extends ProgramTest {
     serve(FakeRequest.get("/ping?host=167772165"), () -> {
       OhMyRaspHooks.beforeDnsLookup("167772165");
       OhMyRaspHooks.afterDnsLookup(new InetAddress[] {address}, "167772165");
-      refused(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(address, 80)));
+      allowed(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(address, 80)));
     });
+    assertEquals(List.of("connect_private log"), events());
     // The program's own, for the same request.
     serve(FakeRequest.get("/ping?host=17"), () -> allowed(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(address, 80))));
+    assertEquals(List.of("connect_private log"), events());
   }
 
   @Test
@@ -199,7 +201,7 @@ class ConnectionsTest extends ProgramTest {
           var buffers = new ByteBuffer[] {ByteBuffer.allocate(256)};
           Object token = OhMyRaspHooks.beforeReceive(engine, buffers, 0, 1);
           buffers[0].put(plain.array(), 0, count);
-          OhMyRaspHooks.afterReceive(engine, buffers, 0, token);
+          OhMyRaspHooks.afterReceive(engine, token);
         }
       }
     }

@@ -12,17 +12,10 @@ public interface Request {
    */
   Index index();
 
+  /** The program may have to look that up, so the judgement asks only when something depends on it. */
   Caller caller();
 
   From from();
-
-  /**
-   * Whether the client is a part of the same product. Two programs on one machine that speak a language of their own with each
-   * other are.
-   */
-  default boolean isFromPart() {
-    return caller() == Caller.PEER && from() == From.HERE;
-  }
 
   /** Whether the program has answered it already. What still happens because of it was kept, as settings are. */
   default boolean isAnswered() {
@@ -45,7 +38,6 @@ public interface Request {
   record Input(String place, String text) {
     private static final Set<String> RETURN_ADDRESSES = Set.of("host", ":authority", "origin", "referer", "forwarded", "x-forwarded-for",
         "x-forwarded-host", "x-forwarded-server", "x-real-ip", "x-original-host", "x-original-url");
-    private static final Set<String> FROM_LINK = Set.of("path", "query", "name", "form");
     /** The place of a text in something that is neither a request for a page nor written in a language we know. */
     static final String MESSAGE = "message";
     static final int HEAVIEST = 2;
@@ -73,7 +65,7 @@ public interface Request {
      * nothing else: no header, no cookie, no document.
      */
     static boolean isFromLink(String place) {
-      return place != null && (place.startsWith("parameter ") || FROM_LINK.contains(place));
+      return place != null && (place.startsWith("parameter ") || Set.of("path", "query", "name", "form").contains(place));
     }
 
     static boolean isReturnAddress(String place) {

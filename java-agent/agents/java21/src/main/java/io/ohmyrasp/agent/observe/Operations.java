@@ -398,8 +398,7 @@ public final class Operations {
   public static Object receiving(Object from, ByteBuffer[] buffers, int offset, int length) {
     if (off()) return null;
     try {
-      int[] positions = Arrivals.positions(from, buffers, offset, length);
-      return positions != null ? positions : Redirects.positions(from, buffers, offset, length);
+      return Arrivals.hears(from) || Redirects.reads(from) ? Filling.of(buffers, offset, length) : null;
     } catch (RuntimeException | Error failure) {
       Findings.failed("note", failure);
       return null;
@@ -411,8 +410,8 @@ public final class Operations {
   public static CompletionHandler<?, ?> receiving(Object from, ByteBuffer one, ByteBuffer[] several, CompletionHandler<?, ?> own) {
     if (own == null) return null;
     ByteBuffer[] buffers = several == null ? new ByteBuffer[] {one} : several;
-    int[] positions = (int[]) receiving(from, buffers, 0, buffers.length);
-    return positions == null ? own : new AsynchronousRead.Handler<>(from, buffers, positions, (CompletionHandler<Number, Object>) own);
+    Object token = receiving(from, buffers, 0, buffers.length);
+    return token == null ? own : new AsynchronousRead.Handler<>(from, token, (CompletionHandler<Number, Object>) own);
   }
 
   /** The same without a handler. @return what the program asks for the number of bytes */
@@ -422,10 +421,11 @@ public final class Operations {
     return isKnown ? new AsynchronousRead.Answer(from, buffer, (Future<Integer>) own) : own;
   }
 
-  public static void received(Object from, ByteBuffer[] buffers, int offset, Object positions) {
+  /** @param token what {@link #receiving(Object, ByteBuffer[], int, int)} gave out before */
+  public static void received(Object from, Object token) {
     if (off()) return;
-    quietly(() -> Arrivals.received(from, buffers, offset, (int[]) positions));
-    quietly(() -> Redirects.read(from, buffers, offset, (int[]) positions));
+    quietly(() -> Arrivals.received(from, (Filling) token));
+    quietly(() -> Redirects.read(from, (Filling) token));
   }
 
   private static void quietly(Runnable note) {

@@ -129,15 +129,14 @@ record Tokens(String text, Language language, List<Token> list) {
     char quote = text.charAt(from);
     // In a POSIX shell a backslash is an ordinary character between single quotes.
     boolean backslash = language.backslash && !(language == Language.SHELL && quote == '\'');
-    for (int at = from + 1; at < text.length(); at++) {
+    boolean endsWithLine = language == Language.PAGE && quote != '`';
+    for (int at = from + 1; at < text.length() && !(endsWithLine && "\n\r".indexOf(text.charAt(at)) >= 0); at++) {
       char c = text.charAt(at);
       if (c == '\\' && backslash) {
         at++;
       } else if (c == quote) {
         if (language.doubled && at + 1 < text.length() && text.charAt(at + 1) == quote) at++;
         else return new Token(Kind.LITERAL, from, at + 1, true);
-      } else if (language == Language.PAGE && (c == '\n' || c == '\r') && quote != '`') {
-        break;
       }
     }
     // In a page a text ends with its line. A quote without another one stands in a pattern.

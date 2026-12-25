@@ -29,9 +29,8 @@ public record Show(String text, int from, int to) implements Operation {
 
   @Override
   public Choice decidedBy(int index, Part part) {
-    if (!Input.isFromLink(part.place())) return null;
-    boolean runs = to == 0 ? isPutIn(part) && new Evaluate(text, Language.PAGE).decidedBy(0, part) != null
-        : part.covers(from, to) && (to < text.length() ? !isAnother(part) : isPutIn(part));
+    boolean runs = Input.isFromLink(part.place()) && (to == 0 ? isPutIn(part) && new Evaluate(text, Language.PAGE).decidedBy(0, part) != null
+        : part.covers(from, to) && (to < text.length() ? !isAnother(part) : isPutIn(part)));
     return runs ? Choice.PAGE_GRAMMAR : null;
   }
 

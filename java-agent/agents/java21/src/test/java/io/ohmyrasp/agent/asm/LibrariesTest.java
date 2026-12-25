@@ -15,6 +15,9 @@ import io.ohmyrasp.agent.hook.ProgramTest;
 import java.io.Reader;
 import java.io.StringReader;
 import java.lang.reflect.InvocationTargetException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -68,6 +71,31 @@ class LibrariesTest extends ProgramTest {
     var gadget = refused(() -> call(json, "parse", text, "{\"@type\":\"com.sun.rowset.JdbcRowSetImpl\"}"));
     assertEquals("create_type", gadget.detection().algorithm());
     assertEquals(List.of("load_code block", "create_type block"), events());
+  }
+
+  /** A method may use the variables of its arguments for something else. What we are told when it ends is what it was given. */
+  @Test
+  void whatADecipheringMethodWasGivenIsKnownWhenItEnds() throws Throwable {
+    var cipher = make(ClassFiles.library("example.crypto."), "example.crypto.engines.SM2Engine");
+    var types = new Class<?>[] {byte[].class, int.class, int.class};
+    var request = FakeRequest.post("/files", "text/plain", Base64.getEncoder().encodeToString(".snnu./rri.he^sr`".getBytes(StandardCharsets.UTF_8)));
+    serve(request, () -> {
+      byte[] sealed = Base64.getDecoder().decode(request.readBody(4096));
+      String path = new String((byte[]) call(cipher, "processBlock", types, sealed, 0, sealed.length), StandardCharsets.UTF_8);
+      assertEquals("/root/.ssh/id_rsa", path);
+      assertEquals("read_private", refused(() -> OhMyRaspHooks.beforeRead(path)).detection().algorithm());
+    });
+  }
+
+  @Test
+  void whatAnEngineFilledIsKnownWhenTheLastBufferIsFull() throws Throwable {
+    var engine = make(ClassFiles.library("example.io.netty."), "example.io.netty.handler.ssl.ReferenceCountedOpenSslEngine");
+    var types = new Class<?>[] {ByteBuffer[].class, int.class, int.class, ByteBuffer[].class, int.class, int.class};
+    byte[] message = "GET /files?name=/etc/shadow HTTP/1.1\r\nHost: shop\r\n\r\n".getBytes(StandardCharsets.UTF_8);
+    OhMyRaspHooks.afterAccept(engine);
+    var into = new ByteBuffer[] {ByteBuffer.allocate(20), ByteBuffer.allocate(message.length - 20)};
+    call(engine, "unwrap", types, new ByteBuffer[] {ByteBuffer.wrap(message)}, 0, 1, into, 0, 2);
+    assertEquals("read_private", refused(() -> OhMyRaspHooks.beforeRead("/etc/shadow")).detection().algorithm());
   }
 
   /** Groovy asks it for a text in the middle of its own library. No code of the program is near by then. */

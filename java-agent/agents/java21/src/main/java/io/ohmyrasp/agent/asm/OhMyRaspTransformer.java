@@ -14,6 +14,13 @@ import org.objectweb.asm.Opcodes;
 
 /** Adds the calls of the modules to the classes that have something to tell, and leaves every other class as it is. */
 public final class OhMyRaspTransformer implements ClassFileTransformer {
+  /**
+   * What our calls need on the stack at most, above what the method has there. ASM could work the stack out, but only from
+   * the frames, and the JVM hands out the classes of the platform without them, because it never verifies those. A method
+   * with too small a stack breaks the JVM itself, as soon as it collects garbage while the method runs.
+   */
+  private static final int ROOM = 8;
+
   private final HookRegistry registry;
   /** Loads the classes of the platform that the bootstrap loader does not. */
   private final ClassLoader platform = ClassLoader.getSystemClassLoader().getParent();
@@ -61,7 +68,7 @@ public final class OhMyRaspTransformer implements ClassFileTransformer {
     if ("java/lang/reflect/Proxy".equals(type.parent())) return null;
     List<HookModule> modules = registry.concernedBy(type);
     if (modules.isEmpty()) return null;
-    var writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
+    var writer = new ClassWriter(reader, 0);
     var classes = new ClassVisitor(api(), writer) {
       boolean changed;
 
@@ -71,8 +78,14 @@ public final class OhMyRaspTransformer implements ClassFileTransformer {
         MethodVisitor visitor = untouched;
         var method = new Target(type, access, name, descriptor);
         for (HookModule module : modules) visitor = module.add(method, visitor);
-        changed |= visitor != untouched;
-        return visitor;
+        if (visitor == untouched) return untouched;
+        changed = true;
+        return new MethodVisitor(api(), visitor) {
+          @Override
+          public void visitMaxs(int stack, int locals) {
+            super.visitMaxs(stack + ROOM, locals);
+          }
+        };
       }
     };
     reader.accept(classes, ClassReader.EXPAND_FRAMES);

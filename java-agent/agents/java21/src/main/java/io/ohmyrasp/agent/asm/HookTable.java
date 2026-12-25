@@ -17,6 +17,11 @@ import org.objectweb.asm.Type;
 abstract class HookTable implements HookModule {
   /** Something that a hook is told. */
   interface Operand {
+    /** Whether it is what the method returns, which nobody knows before the end. */
+    default boolean isResult() {
+      return false;
+    }
+
     /** Whether the method has it. The line does not count for a method that has not. */
     default boolean isIn(Target method) {
       return true;
@@ -39,10 +44,25 @@ abstract class HookTable implements HookModule {
   };
 
   /** What the method returns. It has to be told first. */
-  static final Operand RESULT = (method, code) -> code.dup();
+  static final Operand RESULT = new Operand() {
+    @Override
+    public boolean isResult() {
+      return true;
+    }
+
+    @Override
+    public void push(Target method, EntryAdvice code) {
+      code.dup();
+    }
+  };
 
   /** The same for a line that does not say what the method returns. It is about those that return an object. */
   static final Operand OBJECT = new Operand() {
+    @Override
+    public boolean isResult() {
+      return true;
+    }
+
     @Override
     public boolean isIn(Target method) {
       return Type.getReturnType(method.descriptor()).getSort() >= Type.ARRAY;
@@ -203,19 +223,35 @@ abstract class HookTable implements HookModule {
   }
 
   private static MethodVisitor call(Line line, Target method, MethodVisitor visitor) {
+    List<Operand> told = line.told;
+    if (!line.atEnd) {
+      return new EntryAdvice(method, visitor) {
+        @Override
+        protected void onMethodEnter() {
+          for (Operand each : told) each.push(method, this);
+          invokeHook(line.hook);
+        }
+      };
+    }
+    Type[] types = Type.getArgumentTypes(line.hook.substring(line.hook.indexOf('(')));
     return new EntryAdvice(method, visitor) {
+      private final int[] kept = new int[types.length];
+
       @Override
       protected void onMethodEnter() {
-        if (!line.atEnd) call();
+        for (int i = 0; i < types.length; i++) {
+          if (told.get(i).isResult()) continue;
+          told.get(i).push(method, this);
+          kept[i] = keep(types[i]);
+        }
       }
 
       @Override
-      protected void onMethodExit(int opcode) {
-        if (line.atEnd && opcode != ATHROW) call();
-      }
-
-      private void call() {
-        for (Operand each : line.told) each.push(method, this);
+      protected void onReturn() {
+        for (int i = 0; i < types.length; i++) {
+          if (told.get(i).isResult()) told.get(i).push(method, this);
+          else loadLocal(kept[i]);
+        }
         invokeHook(line.hook);
       }
     };

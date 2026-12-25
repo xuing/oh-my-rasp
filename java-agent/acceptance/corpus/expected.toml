@@ -33,7 +33,7 @@ why = "It gives an upload of 10 GB 90 seconds. The disk of a runner on GitHub ne
 [[expected]]
 app = "geoserver"
 rule = "read_elsewhere"
-details = 'directory, |externalEntities\.sld'
+details = 'readfile, |externalEntities\.sld'
 tests = [
     "org.geoserver.wfs.ExternalEntitiesTest",
     "org.geoserver.wms.wms_1_1_1.GetMapIntegrationTest",
@@ -99,7 +99,7 @@ why = "It asks for /%2e%2e/secret.txt and /%252e%252e/secret.txt, to see that no
 [[expected]]
 app = "spring-security"
 rule = "connect_inside"
-details = 'localhost'
+details = 'localhost|logout_token'
 tests = [
     "org.springframework.security.config.annotation.web.configurers.oauth2.client.OidcLogoutConfigurerTests",
     "org.springframework.security.config.annotation.web.configurers.oauth2.server.resource.OAuth2ResourceServerConfigurerTests",

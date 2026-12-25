@@ -74,8 +74,7 @@ public final class Markup {
   private void begin(State next) {
     state = next;
     held.setLength(0);
-    done = 0;
-    quote = 0;
+    done = quote = 0;
   }
 
   /** Decides what {@code <} or {@code </} begins. */
