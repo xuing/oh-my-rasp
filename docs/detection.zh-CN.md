@@ -507,13 +507,18 @@ Servlet hook 同时覆盖 `javax.servlet` 与 `jakarta.servlet`，因此同一�
 - **不支持 Java 6 与 7：** Agent 面向 Java 8 及以上；在 Java 6 或 7 上会打印跳过行并在无保护下启动（[选择要挂载的 JAR](agent.zh-CN.md#选择要挂载的-jar)）。验收矩阵中的 `java6-legacy` 与 `java7-legacy` 仅记录历史利用基线，不代表 Agent 阻断。
 - **Confluence 初始化边界：** Confluence 需要交互式许可证向导，无法无人值守启动容器，`acceptance/vulhub/confluence/setup-boundaries.sh` 仅探测预期初始化边界。
 - **在 Servlet 之外处理的请求：** Agent 从 `HttpServlet.service` 或 WebFlux 的处理入口起才认得一个请求。在此之前运行的代码没有请求，例如 Filter 或 Struts 2 的 action；不用 Servlet 提供 HTTP 服务的应用也没有请求。依赖请求输入的规则在那里不会命中，[仅请求内](#请求之外)的命中只记录；依据参数或调用栈的规则照常判定。
-- **Agent 拦不下的 Vulhub 攻击：** [Vulhub 账本](development/vulhub-coverage.md#not-blocked-yet)中有六个攻击会成功：
+- **Agent 拦不下的 Vulhub 攻击：** [Vulhub 账本](development/vulhub-coverage.md#not-blocked-yet)中有七个攻击会成功：
   - **Tomcat CVE-2020-1938（Ghostcat）：** `request_forged_include_attribute` 读取请求列出的属性。经 AJP 传来的属性不在 Tomcat 列出的名单里，只有按名称去取时才会返回。
   - **ActiveMQ CVE-2022-41678 的 Log4j2 载荷：** Log4j2 用 `RandomAccessFile` 写出 JSP，而 `writeFile_script` 检查输出流和 `Files` 的方法。同一 CVE 的 Java Flight Recorder 载荷经过 `Files`，会被阻断。
   - **Flink CVE-2020-17518：** Flink 用 `File.renameTo` 和 `../` 把上传文件移出原目录。移动只有在把图片、文本或归档文件变成服务端脚本时才算命中（`rename_webshell`）。
   - **Metabase CVE-2023-38646：** H2 从连接属性拿到 `INIT` 脚本，而 `jdbc_h2_init` 读取的是 JDBC URL。H2 随后编译触发器中的 JavaScript，而脚本引擎在 `eval` 处检查。Metabase 也不用 Servlet 提供 HTTP 服务，因此脚本启动的进程只会被记录。
   - **HugeGraph CVE-2024-43441：** REST 服务器不经过 Servlet 应答，因此 Agent 读不到用公开默认密钥签名的令牌。
+  - **WebLogic CVE-2018-2894：** Web Service Test Page 由 Jersey 提供服务，Jersey 的 Servlet 不调用 `HttpServlet.service`，因此 Agent 不认得这个请求。Agent 也不检查 Jersey 读到的文件名，而 JSP 写入的目录不会被 `writeFile_script` 当作 Web 根目录。
   - **XXL-JOB 的 shell 任务：** 执行器用自己的 Netty 服务器应答，任务不在 Agent 认得的请求里。用 shell 运行一个脚本文件本身不算命中。
+- **被 Agent 误拦的正常操作：** 在 block 模式下，下面每一种都可能让不挂 Agent 时正常的应用出错。有十个 Vulhub 脚本[因此失败](development/vulhub-coverage.md#harmless-findings)。
+  - **放在 `/root/`、`/etc/` 或 `/proc/` 下的 JAR：** JVM 读取 JAR 时会打开它的 `file:` URL，而在请求期间，`ssrf_protocol` 会阻断指向这些目录的所有 `file:` URL。在 Java 8 上，处理请求时无法从这样的 JAR 加载任何类；在 Java 11、17 和 21 上，`URLClassLoader`（例如 Web 应用的类加载器）同样如此；在所有版本上，读取 JAR 内的资源也会被阻断。请把应用的 JAR 放到别的目录，例如 `/opt`。
+  - **URL 中有未编码空格或其他 `java.net.URI` 不接受的字符的 JAR：** `ssrf_obfuscate` 会把这个本地 URL 当作格式错误的出站 URL。请求期间阻断，其他时候只记录。Liferay、Karaf 等 OSGi 容器会用这样的 URL 打开 bundle。请把 JAR 放在名称不含空格的目录中；如果 URL 由容器自己生成，请在控制文件中关闭这条规则，但 Agent 也就不再报告出站 URL 中经过混淆的主机地址。
+  - **Liferay 中嵌套很深的 include：** 只有当容器的 dispatcher 出现在 Agent 读取的 48 个调用栈帧内时，`request_forged_include_attribute` 才放行 include。Liferay 自身的 include 嵌套更深，因此页面的一部分会被阻断。请在那里关闭这条规则：在[控制文件](agent.zh-CN.md#操作模式)中写入 `"algorithms": {"request_forged_include_attribute": false}`。
 - **请求体覆盖缺口：** 详见[请求体](#请求体)。未覆盖情形包括：应用从未读取的请求体、起始位置超过 8192 字节的字段、multipart/二进制/未知类型/带 `Content-Encoding` 请求体、跨线程读取（如 `ReadListener` 或 `AsyncContext.start`）、非 Servlet 请求体（含 [Spring WebFlux 请求归因](#spring-webflux-请求归因)）、未读至 EOF 且后续无其他 hook 的分块体，以及第 16 个状态之后到读完之间的中间状态；Agent 在 `HttpServlet.service` 处进入请求，因此不记录 Filter 在 `chain.doFilter` 前直接读取的请求体，也看不到重写 `service` 且不调用父类方法的 Servlet。
 - **请求体有意保留的限制：**
   - 请求体上的阻断不会直接终结请求，捕获异常且不再读流的应用代码可继续执行，由后续 sink hook 独立决策。

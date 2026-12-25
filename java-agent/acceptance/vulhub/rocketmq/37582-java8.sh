@@ -147,7 +147,7 @@ wait_for_marker_content() {
 }
 
 wait_for_block_without_marker() {
-  OHMYRASP_BLOCK_WAIT=60 ohmyrasp_expect_block "$protected_log" "RocketMQ CVE-2023-37582" writeFile_script
+  OHMYRASP_BLOCK_WAIT=60 ohmyrasp_expect_block "$protected_log" "RocketMQ CVE-2023-37582" writeFile_config_path
   if docker exec "$protected_name" grep -Fqs "$marker_content" "$marker_real_path"; then
     docker logs "$protected_name" >&2 || true
     cat "$protected_log" >&2 || true
