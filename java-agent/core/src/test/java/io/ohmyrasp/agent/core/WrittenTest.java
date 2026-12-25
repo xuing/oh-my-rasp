@@ -6,14 +6,12 @@ import static io.ohmyrasp.agent.core.Seen.sql;
 import static io.ohmyrasp.agent.core.Seen.start;
 import static io.ohmyrasp.agent.core.Seen.template;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.ohmyrasp.agent.core.Request.Input;
 import java.io.ByteArrayOutputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
 import java.util.Set;
@@ -281,7 +279,7 @@ class WrittenTest {
     for (String text : List.of("'" + "\\'".repeat(size / 2), "\n".repeat(size) + "=", "[" + "\"<![CDATA[=\",".repeat(size / 20) + "x".repeat(size / 2), "'\"".repeat(size / 2),
         "\"" + "\\\"".repeat(size / 2),
         "%25".repeat(size / 3), "<".repeat(size), "a=\n".repeat(size / 3), "\"\"".repeat(size / 2), "../".repeat(size / 3), "&#39;".repeat(size / 5))) {
-      assertTimeout(Duration.ofSeconds(3), () -> body(text), () -> text.substring(0, 12));
+      IndexTest.assertQuick(text.substring(0, 12), () -> body(text));
     }
   }
 }

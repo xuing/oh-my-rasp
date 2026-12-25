@@ -24,11 +24,16 @@ public final class Broken {
   public static BitSet reached;
   /** How many places were asked. */
   public static long asked;
-  /** A broken loop does not end by itself, and may eat all memory: how many places may be asked, until when, and what may be allocated. */
+  /**
+   * A broken loop does not end by itself, and may eat all memory: how many places may be asked, until when, how long this
+   * thread may work, and what it may allocate. On a busy machine it waits a lot, and that does not count.
+   */
   private static long limit = Long.MAX_VALUE;
   private static long until;
+  private static long work;
   private static long most;
-  private static final com.sun.management.ThreadMXBean MEMORY = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+  private static final long TIME = 10_000_000_000L;
+  private static final com.sun.management.ThreadMXBean THREAD = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
 
   /** A text that stands in for one that is gone. Nothing in a program or a request holds it. */
   private static final String GONE = "\uffff\uffff";
@@ -44,8 +49,9 @@ public final class Broken {
   static void begin(long usual) {
     asked = 0;
     limit = 20 * usual + 100_000;
-    until = System.nanoTime() + 10_000_000_000L;
-    most = MEMORY.getCurrentThreadAllocatedBytes() + (1L << 29);
+    until = System.nanoTime() + TIME;
+    work = THREAD.getCurrentThreadCpuTime() + TIME;
+    most = THREAD.getCurrentThreadAllocatedBytes() + (1L << 29);
   }
 
   /** The same without any limit, for a judgement that is not broken. */
@@ -56,7 +62,9 @@ public final class Broken {
 
   private static void ask() {
     if (++asked > limit) throw new TooLong();
-    if ((asked & 63) == 0 && limit < Long.MAX_VALUE && (System.nanoTime() > until || MEMORY.getCurrentThreadAllocatedBytes() > most)) throw new TooLong();
+    if ((asked & 63) != 0 || limit == Long.MAX_VALUE) return;
+    // To ask how long the thread worked takes longer than to look at the clock.
+    if (System.nanoTime() > until && THREAD.getCurrentThreadCpuTime() > work || THREAD.getCurrentThreadAllocatedBytes() > most) throw new TooLong();
   }
 
   private static boolean at(int place) {

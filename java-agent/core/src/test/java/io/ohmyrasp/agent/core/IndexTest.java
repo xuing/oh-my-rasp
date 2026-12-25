@@ -2,12 +2,12 @@ package io.ohmyrasp.agent.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.ohmyrasp.agent.core.Operation.Look;
 import io.ohmyrasp.agent.core.Request.Input;
-import java.time.Duration;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadMXBean;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -152,10 +152,19 @@ class IndexTest {
 
   @Test
   void valuesThatBeginAlikeCostNoMoreThanOthers() {
-    assertTimeout(Duration.ofSeconds(3), () -> {
+    assertQuick("values that begin alike", () -> {
       for (int i = 0; i < 30_000; i++) index.add("a", "x".repeat(64) + i);
       assertEquals(List.of("a: " + "x".repeat(64) + "29999"), found("(" + "x".repeat(64) + "29999)", Look.PIECES));
       found(("x".repeat(500) + ' ').repeat(400), Look.STRETCHES);
     });
+  }
+
+  /** Fails when this thread works on it for more than three seconds. While the machine is busy with something else, it only waits. */
+  static void assertQuick(String what, Runnable work) {
+    ThreadMXBean thread = ManagementFactory.getThreadMXBean();
+    long before = thread.getCurrentThreadCpuTime();
+    work.run();
+    long millis = (thread.getCurrentThreadCpuTime() - before) / 1_000_000;
+    assertTrue(millis < 3000, () -> what + " took " + millis + " ms");
   }
 }
