@@ -50,8 +50,15 @@ public final class Contents {
     // What this method worked on before is over, although it is on the stack again.
     Contents outer = BEGUN.get();
     if (outer != null) outer = until(outer, stack, caller + 1);
-    if (outer != null && (source == outer.source || source instanceof String && source.equals(outer.source))) return null;
+    if (outer != null && (source == outer.source || source instanceof String text && outer.source instanceof String given && isSame(text, given))) return null;
     return new Contents(kind, source, caller == stack.size() ? null : stack.get(caller), outer);
+  }
+
+  /** Whether an interpreter that was {@code given} a text handed it on as {@code text}. BeanShell ends the last statement for its caller. */
+  private static boolean isSame(String text, String given) {
+    String asked = given.trim();
+    String handed = text.trim();
+    return handed.startsWith(asked) && (handed.length() == asked.length() || handed.length() == asked.length() + 1 && handed.endsWith(";"));
   }
 
   void begin(Sent request) {

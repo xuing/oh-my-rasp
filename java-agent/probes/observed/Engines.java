@@ -329,9 +329,9 @@ public final class Engines {
       bsh.Interpreter interpreter = new bsh.Interpreter();
       interpreter.set("shelf", shelf());
       same(SAYS, interpreter.eval("shelf.getNote()"));
-      // It ends a statement by itself.
-      evaluatesItself("shelf.getNote();");
-      reads("SCRIPT", "shelf.getNote();");
+      evaluatesItself("shelf.getNote()");
+      reads("SCRIPT", "shelf.getNote()");
+      never("Evaluate", "shelf.getNote();");
     }
   }
 

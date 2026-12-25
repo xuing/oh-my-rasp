@@ -60,6 +60,7 @@ final class EvaluateHookModule extends HookTable {
         javascript org/mozilla/javascript/Context                               FIRST            evaluateString compileString compileFunction
         python     org/python/util/PythonInterpreter                            FIRST            exec eval compile
         ruby       org/jruby/embed/ScriptingContainer                           FIRST            runScriptlet parse
+        beanshell  bsh/Interpreter                                              FIRST            eval
         jshell     jdk/jshell/JShell                                            FIRST            eval
         script     org/graalvm/polyglot/Context                                 Source           eval parse
         template   com/jfinal/template/Engine                                   LAST             getTemplateByString

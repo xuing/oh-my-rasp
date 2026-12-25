@@ -49,6 +49,17 @@ final class Readers {
     }
   }
 
+  static final class BeanShell extends Engine {
+    @Override
+    protected void run() throws Exception {
+      bsh.Interpreter interpreter = new bsh.Interpreter();
+      interpreter.set("shelf", shelf());
+      same(SAYS, interpreter.eval(new StringReader("shelf.getNote();")));
+      evaluatesItself("shelf.getNote();");
+      reads("SCRIPT", "shelf.getNote();");
+    }
+  }
+
   static final class Jython extends Engine {
     @Override
     protected void run() throws Exception {
