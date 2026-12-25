@@ -129,6 +129,7 @@ public final class OhMyRaspHooks {
 
   public static void rethrowIfOhMyRaspBlock(Object thrown) { if (!inactive()) HookEmission.rethrowIfBlocked((Throwable) thrown); }
 
+  public static void beforeQuery(String language, Object text) { if (!inactive()) Operations.query(language, text); }
   public static void beforeSql(Object receiver, String query) { if (!inactive()) Operations.sql(receiver, query); }
   public static void beforeDatabase(String url, Properties properties) { if (!inactive()) Operations.database(url, properties); }
   public static void beforeEntity(URL target, String name, Object source) { if (!inactive()) Operations.entity(target, name, source); }

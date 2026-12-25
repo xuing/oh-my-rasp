@@ -535,6 +535,86 @@ artifact = "h2"
 versions = ["1.4.197", "1.4.200", "2.1.214", "2.3.232"]
 why = "1.4.x is the long-lived line (Hibernate and Spring Boot 1/2 defaults), 2.1 changed the JDBC classes, 2.3 is a late line."
 
+# --- Queries in other languages than SQL --------------------------------------------------------
+
+[[library]]
+group = "com.unboundid"
+artifact = "unboundid-ldapsdk"
+versions = ["3.2.1", "7.0.7"]
+why = "Every search parses its filter with Filter.create; the oldest still common and the newest."
+
+[[library]]
+group = "org.apache.directory.api"
+artifact = "api-ldap-model"
+versions = ["1.0.3", "2.1.9"]
+why = "1.0 parses the bytes of a filter and 2.x its text, so the request that takes the filter is hooked as well."
+
+[[library]]
+group = "org.ldaptive"
+artifact = "ldaptive"
+versions = ["2.3.2"]
+why = "2.x speaks LDAP by itself; 1.x asks the JDK."
+
+[[library]]
+group = "net.sf.saxon"
+artifact = "Saxon-HE"
+versions = ["9.9.1-8", "12.9"]
+why = "9.9 is the last line of the 9s, 12 the newest that runs on Java 8."
+
+[[library]]
+group = "org.hibernate"
+artifact = "hibernate-core"
+versions = ["4.3.11.Final", "5.0.12.Final", "5.2.18.Final", "5.6.15.Final"]
+why = "Before 5.2 a session was no entity manager and AbstractSessionImpl takes the query; from 5.2 on it is AbstractSharedSessionContract."
+
+[[library]]
+group = "org.hibernate.orm"
+artifact = "hibernate-core"
+versions = ["6.6.59.Final", "7.4.18.Final"]
+why = "6 brought createSelectionQuery and createMutationQuery and the Jakarta names; 7 is the newest line."
+
+[[library]]
+group = "org.eclipse.persistence"
+artifact = "org.eclipse.persistence.jpa"
+versions = ["2.7.16"]
+why = "Known by the methods of an entity manager. It passes the values of a query apart, so JDBC does not show what was put into it."
+
+[[library]]
+group = "org.apache.openjpa"
+artifact = "openjpa-persistence"
+versions = ["3.2.2"]
+why = "Known by the methods of an entity manager."
+
+[[library]]
+group = "com.datastax.cassandra"
+artifact = "cassandra-driver-core"
+versions = ["3.11.5"]
+why = "The last 3.x."
+
+[[library]]
+group = "com.datastax.oss"
+artifact = "java-driver-core"
+versions = ["4.17.0"]
+why = "4.x makes a statement of every text."
+
+[[library]]
+group = "org.neo4j.driver"
+artifact = "neo4j-java-driver"
+versions = ["1.7.5", "4.4.20", "5.28.16"]
+why = "1.x calls a query Statement and has it in the package v1."
+
+[[library]]
+group = "org.mongodb"
+artifact = "mongodb-driver-core"
+versions = ["5.17.0"]
+why = "Filters.where is given JavaScript."
+
+[[library]]
+group = "co.elastic.clients"
+artifact = "elasticsearch-java"
+versions = ["7.17.29", "8.19.27", "9.6.0"]
+why = "The class that takes the source of a script has another name in each major version."
+
 # --- JDBC drivers, which the query hooks know by the methods they have -----------------------------
 
 [[library]]

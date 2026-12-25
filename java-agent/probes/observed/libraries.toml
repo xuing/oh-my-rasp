@@ -80,3 +80,163 @@ uses = ["Archives$Junrar"]
 name = "junrar-4.0.0"
 jars = ["com.github.junrar:junrar:4.0.0", "org.slf4j:slf4j-nop:1.7.36"]
 uses = ["Archives$Junrar"]
+
+# --- Queries in other languages than SQL ---------------------------------------------------------
+
+[[library]]
+name = "jndi"
+jars = ["com.unboundid:unboundid-ldapsdk:6.0.11"]
+uses = ["Queries$DirectoryOfTheJdk"]
+
+[[library]]
+name = "unboundid-7.0.7"
+jars = ["com.unboundid:unboundid-ldapsdk:7.0.7"]
+uses = ["Queries$UnboundId"]
+
+[[library]]
+name = "unboundid-3.2.1"
+jars = ["com.unboundid:unboundid-ldapsdk:3.2.1"]
+uses = ["Queries$UnboundId"]
+
+[[library]]
+name = "spring-ldap-2.4.4"
+jars = ["org.springframework.ldap:spring-ldap-core:2.4.4", "com.unboundid:unboundid-ldapsdk:6.0.11", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Queries$SpringLdap"]
+
+[[library]]
+name = "apache-directory-2.1.9"
+jars = ["org.apache.directory.api:api-all:2.1.9", "com.unboundid:unboundid-ldapsdk:6.0.11", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Queries$ApacheDirectory"]
+
+[[library]]
+name = "apache-directory-1.0.3"
+jars = ["org.apache.directory.api:api-all:1.0.3", "com.unboundid:unboundid-ldapsdk:6.0.11", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Queries$ApacheDirectory"]
+
+[[library]]
+name = "ldaptive-2.3.2"
+jars = ["org.ldaptive:ldaptive:2.3.2", "com.unboundid:unboundid-ldapsdk:6.0.11", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["QueriesSince11$Ldaptive"]
+since = 11
+
+[[library]]
+name = "xpath"
+jars = []
+uses = ["Queries$XPathOfTheJdk"]
+
+[[library]]
+name = "xalan-2.7.3"
+jars = ["xalan:xalan:2.7.3"]
+uses = ["Queries$XPathOfTheJdk", "Queries$XalanXPath"]
+
+[[library]]
+name = "jaxen-1.2.0"
+jars = ["jaxen:jaxen:1.2.0"]
+uses = ["Queries$Jaxen"]
+
+[[library]]
+name = "saxon-12.9"
+jars = ["net.sf.saxon:Saxon-HE:12.9"]
+uses = ["Queries$Saxon"]
+
+[[library]]
+name = "saxon-9.9.1"
+jars = ["net.sf.saxon:Saxon-HE:9.9.1-8"]
+uses = ["Queries$Saxon"]
+
+[[library]]
+name = "hibernate-5.6.15"
+jars = ["org.hibernate:hibernate-core:5.6.15.Final", "com.h2database:h2:1.4.200"]
+uses = ["Queries$Hibernate"]
+
+[[library]]
+name = "hibernate-5.2.18"
+jars = ["org.hibernate:hibernate-core:5.2.18.Final", "com.h2database:h2:1.4.200"]
+uses = ["Queries$Hibernate"]
+until = 8
+
+[[library]]
+name = "hibernate-6.6.59"
+jars = ["org.hibernate.orm:hibernate-core:6.6.59.Final", "com.h2database:h2:2.3.232"]
+uses = ["Queries$Hibernate"]
+since = 11
+
+[[library]]
+name = "hibernate-7.4.18"
+jars = ["org.hibernate.orm:hibernate-core:7.4.18.Final", "com.h2database:h2:2.3.232"]
+uses = ["Queries$Hibernate"]
+since = 17
+
+[[library]]
+name = "hibernate-5.0.12"
+jars = ["org.hibernate:hibernate-core:5.0.12.Final", "com.h2database:h2:1.4.200"]
+uses = ["Queries$HibernateBefore52"]
+until = 8
+
+[[library]]
+name = "hibernate-4.3.11"
+jars = ["org.hibernate:hibernate-core:4.3.11.Final", "com.h2database:h2:1.4.200"]
+uses = ["Queries$HibernateBefore52"]
+
+[[library]]
+name = "eclipselink-2.7.16"
+jars = ["org.eclipse.persistence:org.eclipse.persistence.jpa:2.7.16", "com.h2database:h2:1.4.200"]
+uses = ["Queries$EclipseLink"]
+
+[[library]]
+name = "openjpa-3.2.2"
+jars = ["org.apache.openjpa:openjpa:3.2.2", "com.h2database:h2:1.4.200", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Queries$OpenJpa"]
+
+[[library]]
+name = "cassandra-4.17.0"
+jars = ["com.datastax.oss:java-driver-core:4.17.0"]
+uses = ["Queries$Cassandra4"]
+
+[[library]]
+name = "cassandra-3.11.5"
+jars = ["com.datastax.cassandra:cassandra-driver-core:3.11.5"]
+uses = ["Queries$Cassandra3"]
+
+[[library]]
+name = "neo4j-4.4.20"
+jars = ["org.neo4j.driver:neo4j-java-driver:4.4.20"]
+uses = ["Queries$Neo4j"]
+
+[[library]]
+name = "neo4j-5.28.16"
+jars = ["org.neo4j.driver:neo4j-java-driver:5.28.16"]
+uses = ["Queries$Neo4j"]
+since = 17
+
+[[library]]
+name = "neo4j-1.7.5"
+jars = ["org.neo4j.driver:neo4j-java-driver:1.7.5"]
+uses = ["Queries$Neo4jBefore4"]
+
+[[library]]
+name = "mongodb-5.17.0"
+jars = ["org.mongodb:mongodb-driver-sync:5.17.0"]
+uses = ["Queries$MongoWhere"]
+
+[[library]]
+name = "mongodb-3.12.14"
+jars = ["org.mongodb:mongo-java-driver:3.12.14"]
+uses = ["Queries$MongoWhere"]
+
+[[library]]
+name = "elasticsearch-java-7.17.29"
+jars = ["co.elastic.clients:elasticsearch-java:7.17.29"]
+uses = ["Queries$ElasticsearchScript"]
+
+[[library]]
+name = "elasticsearch-java-8.19.27"
+jars = ["co.elastic.clients:elasticsearch-java:8.19.27"]
+uses = ["QueriesSince11$ElasticsearchScript"]
+since = 11
+
+[[library]]
+name = "elasticsearch-java-9.6.0"
+jars = ["co.elastic.clients:elasticsearch-java:9.6.0"]
+uses = ["QueriesSince17$ElasticsearchScript"]
+since = 17

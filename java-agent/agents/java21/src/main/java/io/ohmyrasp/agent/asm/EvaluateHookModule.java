@@ -30,9 +30,6 @@ final class EvaluateHookModule extends HookTable {
         template   org/apache/velocity/app/VelocityEngine                       LAST             evaluate
         template   org/apache/velocity/app/Velocity                             LAST             evaluate
         template   org/apache/velocity/runtime/RuntimeInstance                  LAST             evaluate
-        xpath      com/sun/org/apache/xpath/internal/jaxp/XPath*                FIRST            evaluate compile
-        xpath      org/apache/xpath/jaxp/XPath*                                 FIRST            evaluate compile
-        xpath      org/jaxen/BaseXPath                                          FIRST            <init>
         jxpath     org/apache/commons/jxpath/JXPathContext                      FIRST            compile selectNodes selectSingleNode
         jxpath     org/apache/commons/jxpath/ri/JXPath*                         FIRST            getValue setValue iterate removePath createPath createPathAndSetValue <init>
         expression com/googlecode/aviator/AviatorEvaluator*                     FIRST            execute compile innerCompile
@@ -48,6 +45,10 @@ final class EvaluateHookModule extends HookTable {
         python     org/python/util/PythonInterpreter                            FIRST            exec eval compile
         ruby       org/jruby/embed/ScriptingContainer                           FIRST            runScriptlet parse
         jshell     jdk/jshell/JShell                                            FIRST            eval
+        expression com/mongodb/client/model/Filters                             FIRST            where
+        expression co/elastic/clients/elasticsearch/_types/InlineScript$Builder FIRST            source
+        expression co/elastic/clients/elasticsearch/_types/Script$Builder       FIRST            source
+        expression co/elastic/clients/elasticsearch/_types/ScriptSource$Builder FIRST            scriptString
         """);
 
     // Log4j, Commons Text and Commons Lang replace variables in a text. A name may say what to look up.

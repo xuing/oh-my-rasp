@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,7 +25,6 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "common"))
 from agent_jvm import java_major  # noqa: E402
 
-FRAME = ("Observed", "Use")
 SECONDS = 300
 
 
@@ -47,12 +47,27 @@ def uses_on(java: int) -> list[Use]:
     return [Use(each["name"], type) for each in libraries if each.get("since", 8) <= java <= each.get("until", 99) for type in each["uses"]]
 
 
+def programs(uses: list[Use]) -> list[list[Use]]:
+    """The recorder writes an operation once when the same class does it again, so a program uses a class once."""
+    found = []
+    for use in uses:
+        for program in found:
+            if use.type not in (each.type for each in program):
+                program.append(use)
+                break
+        else:
+            found.append([use])
+    return found
+
+
 def compile_uses(family: str, uses: list[Use], stage: Path, classes: Path):
     """The first version of a library that is listed is the one that its uses are compiled with."""
+    classes.mkdir()
     jars = [str(stage / library / "*") for library in dict.fromkeys(each.library for each in uses)]
-    sources = [HERE / f"{name}.java" for name in (*FRAME, family)]
-    run = subprocess.run(["javac", "-nowarn", "-proc:none", "-encoding", "UTF-8", "-cp", os.pathsep.join(jars), "-d", classes, *sources],
-                         capture_output=True, text=True)
+    sources = [HERE / f"{name}.java" for name in ("Observed", family)]
+    run = subprocess.run(["javac", "-nowarn", "-proc:none", "-encoding", "UTF-8", "-cp", os.pathsep.join(jars), "-sourcepath", HERE,
+                          "-d", classes, *sources], capture_output=True, text=True)
+    shutil.copytree(HERE / "META-INF", classes / "META-INF")
     if run.returncode:
         raise SystemExit(f"{family} does not compile:\n{run.stdout}{run.stderr}")
 
@@ -85,13 +100,10 @@ def shown(seen: dict) -> str:
             + f"  at {next((frame for frame in seen['stack'] if not frame.startswith('jdk ')), '')}")
 
 
-def run_family(family: str, uses: list[Use], recording: Path, stage: Path, work: Path) -> list[tuple[str, list, list, bool, str]]:
+def run_program(uses: list[Use], classes: Path, recording: Path, stage: Path, work: Path) -> list[tuple[str, list, list, bool, str]]:
     """For each use what it says, what was seen, whether it worked, and what the program wrote to its error stream."""
-    work.mkdir()
-    classes, places = work / "classes", work / "uses"
-    classes.mkdir()
-    places.mkdir()
-    compile_uses(family, uses, stage, classes)
+    places = work / "uses"
+    places.mkdir(parents=True)
     log = work / "operations.jsonl.gz"
     # The checks of the class loader find what the agent adds to a class in the wrong way.
     command = ["java", "-Xverify:all", f"-javaagent:{recording}", "-Dohmyrasp.standalone=true", "-Dohmyrasp.control=none", "-Dohmyrasp.mode=monitor",
@@ -127,9 +139,13 @@ def main():
     failed = steps = 0
     with tempfile.TemporaryDirectory(prefix="observed-") as tmp, ThreadPoolExecutor(4) as pool:
         work = Path(tmp).resolve()
-        runs = {family: pool.submit(run_family, family, uses, args.recording.resolve(strict=True), args.libraries.resolve(strict=True), work / family)
-                for family, uses in families.items()}
-        for family, running in runs.items():
+        recording, stage = args.recording.resolve(strict=True), args.libraries.resolve(strict=True)
+        classes = {family: work / family for family in families}
+        for compiled in [pool.submit(compile_uses, family, uses, stage, classes[family]) for family, uses in families.items()]:
+            compiled.result()
+        runs = [(family, pool.submit(run_program, program, classes[family], recording, stage, work / f"{family}-{i}"))
+                for family, uses in families.items() for i, program in enumerate(programs(uses))]
+        for family, running in runs:
             for name, said, found, worked, errors in running.result():
                 missing = [step for step in said if not any(is_it(seen, *step) for seen in found)]
                 steps += len(said)

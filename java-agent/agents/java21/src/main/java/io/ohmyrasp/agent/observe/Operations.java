@@ -146,6 +146,11 @@ public final class Operations {
     judge(new Query(text, driver.contains("mysql") || driver.contains("mariadb") ? Language.SQL_BACKSLASH : Language.SQL));
   }
 
+  /** @param language the name of a {@link Language} */
+  public static void query(String language, Object text) {
+    if (!off() && text != null) judge(new Query(Ask.text(text), Language.valueOf(language)));
+  }
+
   /** The program opens a database. The driver takes options from the address and from {@code properties}. */
   public static void database(String url, Properties properties) {
     if (off() || url == null || !url.regionMatches(true, 0, "jdbc:", 0, 5)) return;
@@ -402,10 +407,6 @@ public final class Operations {
     if (off() || source == null) return;
     // FreeMarker reads its templates long before it runs them. We ask for the text of one when it does something.
     Object text = engine.equals("freemarker") ? source : Contents.textOf(source);
-    if (engine.equals("xpath")) {
-      judge(new Query(text.toString(), Language.XPATH));
-      return;
-    }
     if (text instanceof String expression && Contents.isHandedOn(expression)) return;
     boolean script = SCRIPTS.contains(engine);
     Language language = script ? Language.SCRIPT : TEMPLATES.contains(engine) ? Language.TEMPLATE : Language.EXPRESSION;

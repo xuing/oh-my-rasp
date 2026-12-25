@@ -97,7 +97,7 @@ class FacadeTest extends ProgramTest {
       OhMyRaspHooks.beforeEvaluate("ognl", "1+1");
       return null;
     }));
-    calls.put("Query //user[@id=1]", () -> OhMyRaspHooks.beforeEvaluate("xpath", "//user[@id=1]"));
+    calls.put("Query //user[@id=1]", () -> OhMyRaspHooks.beforeQuery("XPATH", "//user[@id=1]"));
     calls.put("Evaluate class A {}", () -> OhMyRaspHooks.beforeCompile("class A {}"));
     calls.put("Create com.sun.rowset.JdbcRowSetImpl", () -> OhMyRaspHooks.beforeCreate("com.sun.rowset.JdbcRowSetImpl"));
     calls.put("Create java.lang.String", () -> OhMyRaspHooks.beforeOpenWireThrowable(String.class));
@@ -197,7 +197,8 @@ class FacadeTest extends ProgramTest {
     String name = method.getName();
     if (name.startsWith("exitBody") && at == 1) return Arrays.asList((Object) null);
     if (name.equals("rethrowIfOhMyRaspBlock")) return List.of(new IllegalStateException());
-    if (name.equals("beforeEvaluate") && at == 0) return List.of("ognl", "script", "template", "xpath");
+    if (name.equals("beforeEvaluate") && at == 0) return List.of("ognl", "script", "template");
+    if (name.equals("beforeQuery") && at == 0) return List.of("LDAP", "XPATH");
     if (type == String[].class) return List.of(new String[0], new String[] {""});
     if (type == int.class) return List.of(-1, 0, 7, Integer.MAX_VALUE, Integer.MIN_VALUE);
     if (type == boolean.class) return List.of(true, false);
