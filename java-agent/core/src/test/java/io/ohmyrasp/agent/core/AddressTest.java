@@ -66,6 +66,22 @@ class AddressTest {
 
   /** The program asks the server that it was told, and hands the whole address on to it. */
   @Test
+  void anAddressInNumbersIsNoName() {
+    // Many people know the name of a server that only the company reaches. Nobody outside knows its number.
+    connect("http://intranet.example/status", "10.1.2.3").sends("form host", "intranet.example").isRecorded(Choice.CONNECT_PRIVATE);
+    for (String host : List.of("10.1.2.3", "[fd00::7]")) connect("http://" + host + "/status").sends("form host", host).isBlocked(Choice.CONNECT_PRIVATE);
+  }
+
+  /** One number may stand for the whole address, in ten digits or in sixteen. A name that looks like it would be there by chance. */
+  @Test
+  void anAddressInOneNumberIsAnAddress() {
+    String[][] addresses = {{"169552957", "10.27.44.61"}, {"0x0a1b2c3d", "10.27.44.61"}, {"0X0A1B2C3D", "10.27.44.61"}, {"0x0a4e5f67", "10.78.95.103"}, {"0X0A4E5F67", "10.78.95.103"},
+        {"0x0a000089", "10.0.0.137"}};
+    for (String[] address : addresses) connect("http://" + address[0] + "/status", address[1]).sends("query host", address[0]).isBlocked(Choice.CONNECT_PRIVATE);
+    connect("http://deadbeef/status", "10.27.44.61").sends("query host", "deadbeef").isAllowed();
+  }
+
+  @Test
   void theSamePlaceMayStandInAUrlTwice() {
     connect("http://localhost:9200/?from=http://localhost:9200/_cat").sends("query url", "http://localhost:9200/_cat").writes("/?from=").isBlocked(Choice.CONNECT_INSIDE);
   }
@@ -91,7 +107,7 @@ class AddressTest {
   /** Programs open whatever they are told. Only then does it turn out that it leads nowhere. */
   @Test
   void whatLeadsNowhereDoesNoHarm() {
-    for (String url : List.of("", "http:", "http://", "http:///news", "http://[", "http://[]", "http://[::host]/", "http://0x/", "http://:80/", "://", "c:/data/report.txt", "news")) {
+    for (String url : List.of("", "http:", "http://", "http:///news", "http://[", "http://[]", "http://[::host]/", "http://127.0.0.256/", "http://0x/", "http://:80/", "://", "c:/data/report.txt", "news")) {
       opens(url).isAllowed();
     }
   }

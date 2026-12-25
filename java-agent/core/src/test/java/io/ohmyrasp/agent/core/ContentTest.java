@@ -1,8 +1,11 @@
 package io.ohmyrasp.agent.core;
 
+import static io.ohmyrasp.agent.core.Seen.connect;
+import static io.ohmyrasp.agent.core.Seen.forward;
 import static io.ohmyrasp.agent.core.Seen.sql;
 import static io.ohmyrasp.agent.core.Seen.start;
 import static io.ohmyrasp.agent.core.Seen.startScript;
+import static io.ohmyrasp.agent.core.Seen.write;
 
 import io.ohmyrasp.agent.core.Content.Kind;
 import org.junit.jupiter.api.Test;
@@ -21,6 +24,20 @@ class ContentTest {
   @Test
   void aDocumentMayNotSayWhereAProgramIs() {
     start("/opt/Tools/bin/report").interprets(Kind.DOCUMENT, "/opt/Tools/").isBlocked(Choice.START_PROGRAM);
+  }
+
+  /** A feed comes from the server next door, and a page shows another one that no client may ask for. That is what documents are for. */
+  @Test
+  void aDocumentMaySayWhatItReadsAndShows() {
+    connect("http://feeds.intranet.example/news.xml", "10.0.0.5").interprets(Kind.DOCUMENT, "<feed from=\"http://feeds.intranet.example/news.xml\"/>").serving().isAllowed();
+    forward("/WEB-INF/parts/menu.jsp").interprets(Kind.EXPRESSION, "include('/WEB-INF/parts/menu.jsp')").serving().isAllowed();
+  }
+
+  /** A server runs an application as soon as it is there. When nobody can tell who put it there, somebody should look. */
+  @Test
+  void anExpressionMayNotInstallAnApplication() {
+    write("/srv/webapps/shop.war").interprets(Kind.EXPRESSION, "save('shop.war')").serving().isBlocked(Choice.DEPLOY);
+    write("/srv/webapps/shop.war").serving().isRecorded(Choice.DEPLOY);
   }
 
   /** Scripts begin alike, whoever wrote them. */

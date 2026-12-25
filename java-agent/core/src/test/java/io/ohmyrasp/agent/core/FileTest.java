@@ -96,6 +96,13 @@ class FileTest {
     assertFalse(UseFile.isScript("/tmp/chart.png"));
   }
 
+  /** Gnuplot runs a command wherever a value may stand. OpenTSDB, CVE-2020-35476. No program draws a chart like that. */
+  @Test
+  void aChartThatStartsAProgramIsAnAttackWhoeverWroteIt() {
+    for (String line : new String[] {"set yrange [0:system('id')]", "set y2range [0:shell('id')]", "set key top;system id", "set grid; system 'id'"}) write("/tmp/chart.gp", "set title 'Sales'\n" + line).isBlocked(Choice.KNOWN_ATTACK);
+    write("/tmp/chart.gp", "set title 'Our system (new)'\nset yrange [0:100]\nset key top").isAllowed();
+  }
+
   /** A page that is asked for may have to be made first. Then the request names it, and somebody who uploads one does so too. */
   @Test
   void whoeverAsksForAPageHasChosenOnlyThatOne() {
