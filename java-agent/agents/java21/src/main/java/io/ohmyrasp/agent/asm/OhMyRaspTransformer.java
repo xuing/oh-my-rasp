@@ -26,7 +26,7 @@ public final class OhMyRaspTransformer implements ClassFileTransformer {
     this.registry = registry;
   }
 
-  static int api() {
+  public static int api() {
     return Opcodes.ASM9;
   }
 

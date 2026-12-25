@@ -91,7 +91,7 @@ final class Recording {
     }
     silent.addAll(texts(json.get("silent")));
     return new Observation.Known(operation(json), stack, silent, request((Map<?, ?>) json.get("request")),
-        content((Map<?, ?>) json.get("content")), texts(json.get("literals")));
+        content((Map<?, ?>) json.get("content")), texts(json.get("literals")), texts(json.get(json.containsKey("running") ? "running" : "literals")));
   }
 
   private static Operation operation(Map<?, ?> json) {
@@ -105,7 +105,7 @@ final class Recording {
         int settings = script ? texts.size() - 1 : texts.size();
         yield new Start(texts.subList(0, arguments), texts.subList(arguments, settings), script ? texts.getLast() : null);
       }
-      case "UseFile" -> new UseFile(text, UseFile.Use.valueOf(detail.split(" ")[0]), !detail.endsWith(" UNSERVED"));
+      case "UseFile" -> new UseFile(text, UseFile.Use.valueOf(detail.split(" ")[0]), kept(detail));
       case "Connect" -> {
         boolean redirected = detail != null && detail.startsWith("REDIRECTED ");
         String address = redirected ? detail.substring(11) : detail;
@@ -126,6 +126,13 @@ final class Recording {
       case "Assign" -> new Assign(text);
       case String other -> throw new IllegalArgumentException(other);
     };
+  }
+
+  private static UseFile.Kept kept(String detail) {
+    int space = detail.indexOf(' ');
+    // Older recordings only say whether the server runs what is written there.
+    if (space < 0) return detail.equals("WRITE") ? UseFile.Kept.TO_RUN : UseFile.Kept.NOT_KNOWN;
+    return detail.endsWith(" UNSERVED") ? UseFile.Kept.NOT_KNOWN : UseFile.Kept.valueOf(detail.substring(space + 1));
   }
 
   private static Request request(Map<?, ?> json) {

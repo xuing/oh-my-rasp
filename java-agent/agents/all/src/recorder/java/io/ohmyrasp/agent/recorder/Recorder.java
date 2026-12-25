@@ -64,7 +64,7 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
     // Run every path once before it matters: classes that load inside a hook would be hooked themselves.
     recorder.line(new Observation.Known(new Load("x", false), Collections.singletonList(new Frame("a", "b", Frame.Kind.PROGRAM)), Collections.emptySet(),
         new Request.Known(Collections.singletonList(new Request.Input("a", "b")), Request.Caller.NOT_KNOWN, Request.From.FAR),
-        new Content(Content.Kind.SCRIPT, "d", false), Collections.singletonList("e")), new Verdict(Action.ALLOW, null, null, "", 0, 0, null));
+        new Content(Content.Kind.SCRIPT, "d", false), Collections.singletonList("e"), Collections.singletonList("e")), new Verdict(Action.ALLOW, null, null, "", 0, 0, null));
     Checkpoint.witness = recorder;
   }
 
@@ -155,7 +155,14 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
         break;
       }
     }
-    json.append("],\"verdict\":");
+    json.append(']');
+    if (operation.isWord(0) || operation.isWord(operation.texts().size() - 1)) {
+      json.append(",\"running\":");
+      List<String> running = new ArrayList<>();
+      for (String literal : seen.runningLiterals()) if (operation.texts().contains(literal)) running.add(literal);
+      texts(json, running);
+    }
+    json.append(",\"verdict\":");
     text(json, verdict.action() + (verdict.choice() == null ? "" : " " + verdict.choice() + " " + verdict.author() + " " + verdict.part()));
     return json.append("}\n").toString();
   }
@@ -201,11 +208,16 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
     public Iterable<String> literals() {
       return seen.literals();
     }
+
+    @Override
+    public Iterable<String> runningLiterals() {
+      return seen.runningLiterals();
+    }
   }
 
   /** What an operation has besides its texts. */
   private static String detail(Operation operation) {
-    if (operation instanceof UseFile) return ((UseFile) operation).use().name() + (((UseFile) operation).served() ? "" : " UNSERVED");
+    if (operation instanceof UseFile) return ((UseFile) operation).use().name() + " " + ((UseFile) operation).kept().name();
     if (operation instanceof Query) return ((Query) operation).language().name();
     if (operation instanceof Evaluate) return ((Evaluate) operation).language().name();
     if (operation instanceof Connect) return (((Connect) operation).redirected() ? "REDIRECTED " : "") + ((Connect) operation).address();

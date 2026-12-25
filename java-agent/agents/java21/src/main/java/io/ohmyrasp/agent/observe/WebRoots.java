@@ -3,7 +3,6 @@ package io.ohmyrasp.agent.observe;
 import io.ohmyrasp.agent.runtime.OwnRights;
 import java.io.File;
 import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.security.PrivilegedAction;
 import java.util.List;
@@ -31,18 +30,18 @@ final class WebRoots {
 
   private static boolean isServed(String file, Object request) {
     if (Ask.with(Ask.of(request, "getServletContext"), "getRealPath", "/") instanceof String root) {
-      Path directory = path(root);
+      Path directory = Keeping.path(root);
       add(directory);
       // A server keeps its applications side by side and starts what appears next to them. A directory for temporary
       // files holds one that was unpacked there, among things that have nothing to do with it.
       Path parent = directory == null ? null : directory.getParent();
-      if (parent != null && !parent.startsWith(path(System.getProperty("java.io.tmpdir")))) add(parent);
+      if (parent != null && !parent.startsWith(Keeping.path(System.getProperty("java.io.tmpdir")))) add(parent);
     }
     for (String home : new String[] {"catalina.base", "jetty.base"}) {
       String base = System.getProperty(home);
-      if (base != null && !SEEN.isEmpty()) add(path(base + File.separator + "webapps"));
+      if (base != null && !SEEN.isEmpty()) add(Keeping.path(base + File.separator + "webapps"));
     }
-    Path target = path(file);
+    Path target = Keeping.path(file);
     if (SEEN.isEmpty() || target == null) return true;
     // Whatever a server calls its application, what lies in it is recognised by the directory that every application has.
     for (Path at = target.getParent(); at != null && at.getNameCount() > 0; at = at.getParent()) if (Files.isDirectory(at.resolve("WEB-INF"))) return true;
@@ -52,13 +51,4 @@ final class WebRoots {
 
   private static void add(Path root) {
     if (root != null && root.getNameCount() > 0 && !SEEN.contains(root)) SEEN.add(root);
-  }
-
-  private static Path path(String text) {
-    try {
-      return text == null ? null : Path.of(text).toAbsolutePath().normalize();
-    } catch (InvalidPathException unusable) {
-      return null;
-    }
-  }
-}
+  }}

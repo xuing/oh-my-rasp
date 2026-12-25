@@ -12,10 +12,14 @@ public final class Judge {
 
   public static Verdict judge(Observation seen) {
     if (seen.operation().isHarmless(seen.request())) return Verdict.NOTHING;
+    // Somebody is being served whom the program did not let in, and what is about to happen matters. Then a person should look
+    // at it also when nobody that we know wrote it. A name out of a database looks like that, and so does what a client sent
+    // in a form that we cannot read.
+    boolean asksWho = seen.request() instanceof Request request && request.caller() != Request.Caller.LET_IN && seen.operation().isGrave();
     // The strings in the program's code are expensive to collect. They can only take decisions away from the others,
     // so they are not needed when nobody else decided anything.
-    Verdict verdict = look(seen, List.of());
-    if (verdict.action() != Action.ALLOW) verdict = look(seen, seen.literals());
+    Verdict verdict = look(seen, false, asksWho);
+    if (verdict.action() != Action.ALLOW) verdict = look(seen, true, asksWho);
     if (verdict.action() == Action.BLOCK) return verdict;
 
     // Nobody's text was found. The operation itself may still have been chosen by data.
@@ -30,13 +34,6 @@ public final class Judge {
       String text = String.join(" ", seen.operation().texts());
       return new Verdict(Action.BLOCK, Choice.KNOWN_ATTACK, Author.UNKNOWN, text, 0, text.length(), null);
     }
-    // The program writes a page that the server runs, for somebody it did not let in, and its code says nothing about
-    // pages. The name may have been sent in a form that we cannot read, so somebody should look at it.
-    if (whole == Choice.WRITE_RUNNABLE && verdict.action() == Action.ALLOW
-        && seen.request() instanceof Request request && request.caller() != Request.Caller.LET_IN && !isInCode(seen)) {
-      String path = seen.operation().texts().get(0);
-      return new Verdict(Action.RECORD, whole, Author.UNKNOWN, path, 0, path.length(), null);
-    }
     return verdict;
   }
 
@@ -45,7 +42,7 @@ public final class Judge {
    * thread, what was sent is all that tells whose work it is.
    */
   public static Verdict asked(Request request, Operation operation) {
-    return look(new Observation.Known(operation, List.of(), Set.of(), request, null, List.of()), List.of());
+    return look(new Observation.Known(operation, List.of(), Set.of(), request, null, List.of(), List.of()), false, false);
   }
 
   /** Whether the program's own code holds what makes the file run: its suffix, or the whole path. */
@@ -56,15 +53,19 @@ public final class Judge {
     return false;
   }
 
-  private static Verdict look(Observation seen, Iterable<String> literals) {
+  /**
+   * @param readsCode whether to look at the strings in the program's code
+   * @param asksWho whether to report what nobody can explain
+   */
+  private static Verdict look(Observation seen, boolean readsCode, boolean asksWho) {
     Verdict strongest = Verdict.NOTHING;
     Operation operation = seen.operation();
     List<String> texts = operation.texts();
     for (int i = 0; i < texts.size(); i++) {
       String text = texts.get(i);
-      for (Part part : Part.split(text, i, seen, literals)) {
-        // The program may decide everything, and where nobody is known, nobody can be blamed.
-        if (part.author() == Author.PROGRAM || part.author() == Author.UNKNOWN) continue;
+      for (Part part : Part.split(text, i, seen, readsCode)) {
+        // The program may decide everything.
+        if (part.author() == Author.PROGRAM || part.author() == Author.UNKNOWN && !asksWho) continue;
         Choice choice = operation.decidedBy(i, part);
         if (choice != null) strongest = stronger(strongest, choice, part, text, seen);
       }
@@ -73,13 +74,17 @@ public final class Judge {
   }
 
   private static Verdict stronger(Verdict before, Choice choice, Part part, String text, Observation seen) {
-    if (choice.when(part.author()) != Action.BLOCK) return before;
-    Action action = asUsual(choice, part, text, seen);
-    // What somebody else decided is kept, also when he may. Of two parts that weigh the same, the longer one says more: in
-    // files/../../etc/passwd the first slash is in the request too.
+    Action action = choice.when(part.author());
+    // A program does not write itself a way out of its directory.
+    if (part.author() == Author.UNKNOWN && Places.climbs(text.substring(part.from(), part.to()))) action = Action.RECORD;
+    if (action == Action.ALLOW) return before;
+    if (action == Action.BLOCK) action = asUsual(choice, part, text, seen);
+    // What somebody else decided is kept, also when he may. It says more when we know who it was, and of two parts that weigh
+    // the same, the longer one says more: in files/../../etc/passwd the first slash is in the request too.
     int weighs = action.compareTo(before.action());
-    if (before.choice() != null && (weighs < 0 || weighs == 0 && part.to() - part.from() <= before.to() - before.from())) return before;
-    return new Verdict(action, choice, part.author(), text, part.from(), part.to(), part.place());
+    if (weighs == 0) weighs = Boolean.compare(before.author() == Author.UNKNOWN, part.author() == Author.UNKNOWN);
+    if (weighs == 0) weighs = part.to() - part.from() - (before.to() - before.from());
+    return before.choice() != null && weighs <= 0 ? before : new Verdict(action, choice, part.author(), text, part.from(), part.to(), part.place());
   }
 
   /** What is an attack when a stranger does it, and the ordinary use of a product when others do. */
@@ -126,12 +131,19 @@ public final class Judge {
       }
       // A product for web sites lets people edit its pages, and knows how their names end.
       case WRITE_RUNNABLE -> letIn && part.author() == Author.OUTSIDE && isInCode(seen) ? Action.RECORD : Action.BLOCK;
-      // A configuration file may name a class that writes a file, and a program cleans up through all kinds of helpers.
-      // Somebody who was let in may look after the files of a machine and says from the root on where they are, but not after
-      // those of its operating system. Nobody has to climb out of the directory that the program chose.
-      case WRITE_ELSEWHERE -> Places.isPrivate(text) || Places.climbs(text) ? Action.BLOCK
-          : part.author() == Author.CONTENT && seen.content() == null ? Action.ALLOW : letIn && part.author() == Author.OUTSIDE && part.from() == 0 ? Action.RECORD : Action.BLOCK;
-      case START_PROGRAM, LOAD_CODE, READ_PRIVATE -> isSetting ? Action.RECORD : Action.BLOCK;
+      case READ_ELSEWHERE, WRITE_ELSEWHERE -> {
+        // Nobody has to climb out of the directory that the program chose, or needs what belongs to the operating system.
+        if (!(seen.operation() instanceof UseFile file) || Places.isPrivate(text) || Places.climbs(text)) yield Action.BLOCK;
+        // A configuration file may name a class that writes a file, and a program cleans up through all kinds of helpers.
+        if (part.author() == Author.CONTENT) yield seen.content() == null ? Action.ALLOW : Action.BLOCK;
+        if (part.from() > 0) yield Action.BLOCK;
+        // Who was let in may look after the files of the machine and says from the root on where they are.
+        if (file.isCodeInPlace()) yield letIn ? Action.RECORD : Action.BLOCK;
+        // So do members of a cluster. Of the others we may only have missed that the program let them in.
+        yield letIn || isHere || caller == Request.Caller.PEER ? Action.ALLOW : caller == Request.Caller.STRANGER ? Action.BLOCK : Action.RECORD;
+      }
+      case READ_PRIVATE -> isSetting || letIn && seen.operation() instanceof UseFile file && file.kept() == UseFile.Kept.FOR_ITSELF ? Action.RECORD : Action.BLOCK;
+      case START_PROGRAM, LOAD_CODE -> isSetting ? Action.RECORD : Action.BLOCK;
       default -> Action.BLOCK;
     };
   }

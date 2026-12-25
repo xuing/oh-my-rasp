@@ -24,11 +24,11 @@ import static io.ohmyrasp.agent.core.Seen.startScript;
 import static io.ohmyrasp.agent.core.Seen.startWith;
 import static io.ohmyrasp.agent.core.Seen.template;
 import static io.ohmyrasp.agent.core.Seen.write;
-import static io.ohmyrasp.agent.core.Seen.writeUnserved;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+import io.ohmyrasp.agent.core.UseFile.Kept;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -163,19 +163,28 @@ class JudgeTest {
     @Test
     void theRequestMayNotSetAVariableThatRunsCode() {
       startWith("LD_PRELOAD=/tmp/upload/x.so", "/bin/true").sends("form env", "LD_PRELOAD=/tmp/upload/x.so").isBlocked(Choice.COMMAND_GRAMMAR);
-      startWith("PATH=/opt/tools/bin:/usr/bin", "/bin/true").sends("query id", "7").isAllowed();
+      startWith("PATH=/opt/tools/bin:/usr/bin", "/bin/true").sends("query id", "7").writes("PATH=", "/opt/tools/bin:/usr/bin", "/bin/true").isAllowed();
     }
 
     @Test
     void aWordTheProgramWroteItselfDoesNotBelongToARequestThatRepeatsIt() {
       start("sh", "-c", "df -h").sends("query lang", "sh").writes("sh", "-c", "df -h").isAllowed();
-      start("curl", "http://10.0.0.1/health").sends("header user-agent", "curl/8.5.0").isAllowed();
+      start("curl", "http://10.0.0.1/health").sends("header user-agent", "curl/8.5.0").writes("curl").isAllowed();
+      start("hostname").sends("query show", "hostname").writes("hostname").isAllowed();
+    }
+
+    @Test
+    void aWordSomewhereInTheCodeDoesNotNameTheProgram() {
+      // TeamCity's own way to start a program for a developer. Every second class holds the word id.
+      start("id").sends("query exePath", "id").holds("id").isBlocked(Choice.START_PROGRAM);
+      start("sh", "-c", "hostname").sends("form command", "hostname").writes("sh", "-c").holds("hostname").isBlocked(Choice.RUN_SCRIPT);
+      start("convert", "in.png", "out.gif").sends("query action", "convert").holds("convert").isAllowed();
     }
 
     @Test
     void aProgramFromTheConfigurationIsNobodysBusiness() {
       start("/opt/tools/scan").isAllowed();
-      start("/opt/tools/scan").sends("query id", "7").isAllowed();
+      start("/opt/tools/scan").sends("query id", "7").writes("/opt/tools/scan").isAllowed();
     }
 
     @Test
@@ -215,7 +224,7 @@ class JudgeTest {
       job.isBlocked(Choice.RUN_SCRIPT);
       job.byUser().isRecorded(Choice.RUN_SCRIPT);
       // The program wrote the script and filled in a name.
-      startScript("cd /tmp\ntar czf backup.tgz data", bash).sends("form directory", "data").isAllowed();
+      startScript("cd /tmp\ntar czf backup.tgz data", bash).sends("form directory", "data").writes("bash").isAllowed();
       // Handing in a script to keep is no attack. Adding to the program's own is one.
       write("/data/files/backup.sh", "cd /tmp\ntar czf b.tgz data").sends("form file", "cd /tmp\ntar czf b.tgz data").isAllowed();
       write("/data/plot/1.gnuplot", "set title \"sales\"\nset yrange [0:1]").sends("query title", "sales").isAllowed();
@@ -515,7 +524,6 @@ class JudgeTest {
     void theRequestMayNameAFileInTheDirectory() {
       read("/data/files/2024/report..final.pdf").sends("path", "2024/report..final.pdf").writes("/data/files/").isAllowed();
       read("/data/files/a/../b.pdf").sends("query name", "a/../b.pdf").writes("/data/files/").isAllowed();
-      read("/data/upload/2024/a.pdf").sends("query path", "/data/upload/2024/a.pdf").isAllowed();
       write("/data/upload/holiday.png").sends("filename", "holiday.png").isAllowed();
     }
 
@@ -525,7 +533,7 @@ class JudgeTest {
       write("/home/app/.ssh/authorized_keys").sends("query path", "/home/app/.ssh/authorized_keys").isBlocked(Choice.WRITE_RUNNABLE);
       write("/srv/webapps/shop/work/page_1.jsp").sends("query id", "1").writes("/work/page_", ".jsp").isAllowed();
       // A repository keeps it where no server looks.
-      writeUnserved("/data/repository/releases/shop/1.0/shop-1.0.war").sends("path", "/releases/shop/1.0/shop-1.0.war").isAllowed();
+      write("/data/repository/releases/shop/1.0/shop-1.0.war", Kept.NOT_KNOWN).sends("path", "/releases/shop/1.0/shop-1.0.war").isAllowed();
     }
 
     @Test
@@ -538,10 +546,31 @@ class JudgeTest {
       write("/srv/shop/upload/../bin/start.sh").sends("form name", "../bin/start.sh").byUser().isBlocked(Choice.WRITE_ELSEWHERE);
       write("/usr/lib/jvm/jre/lib/charsets.jar").sends("form path", "/usr/lib/jvm/jre/lib/charsets.jar").isBlocked(Choice.WRITE_ELSEWHERE);
       write("/etc/cron.d/job").sends("form path", "/etc/cron.d/job").byUser().isBlocked(Choice.WRITE_RUNNABLE);
-      // Programs pass whole paths back and forth, and a name alone does not say where the file goes.
-      write("/data/tmp/4711.xlsx").sends("form file", "/data/tmp/4711.xlsx").isAllowed();
+      // A name alone does not say where the file goes.
       write("/data/files/deploy.sh").sends("filename", "deploy.sh").isAllowed();
       write("/releases/shop/1.0/shop-1.0.jar").sends("path", "/releases/shop/1.0/shop-1.0.jar").isAllowed();
+    }
+
+    @Test
+    void whoSaysTheWholePathChoosesAmongAllFilesOfTheMachine() {
+      Seen report = read("/opt/shop/reports/2024.txt").sends("query file", "/opt/shop/reports/2024.txt");
+      report.isRecorded(Choice.READ_ELSEWHERE);
+      report.byStranger().isBlocked(Choice.READ_ELSEWHERE);
+      report.byUser().isAllowed();
+      write("/opt/shop/reports/2024.txt").sends("form file", "/opt/shop/reports/2024.txt").byStranger().isBlocked(Choice.WRITE_ELSEWHERE);
+      // Many programs hand out whole paths and get them back. Where they keep files for their clients, that chooses nothing else.
+      read("/data/upload/2024/a.pdf", Kept.FOR_CLIENTS).sends("query path", "/data/upload/2024/a.pdf").byStranger().isAllowed();
+      write("/data/tmp/4711.xlsx", Kept.FOR_CLIENTS).sends("form file", "/data/tmp/4711.xlsx").byStranger().isAllowed();
+      // The address of a page may read like a path of this disk.
+      read("/releases/shop/1.0/shop.pom").sends("path", "/releases/shop/1.0/shop.pom").byStranger().isAllowed();
+    }
+
+    @Test
+    void whatTheProgramReadsForItselfIsNobodyElses() {
+      Seen settings = read("/opt/shop/conf/app.properties", Kept.FOR_ITSELF).sends("query file", "/opt/shop/conf/app.properties");
+      settings.isBlocked(Choice.READ_PRIVATE);
+      settings.byUser().isRecorded(Choice.READ_PRIVATE);
+      read("/opt/shop/conf/app.properties", Kept.FOR_ITSELF).sends("query file", "app").isAllowed();
     }
 
     @Test
@@ -747,14 +776,14 @@ class JudgeTest {
 
     @Test
     void doNotChooseAProgram() {
-      start("/opt/java/bin/java", "-jar", "tool.jar").sends("query lang", "java").isAllowed();
-      start("/opt/java/bin/java", "-jar", "tool.jar").sends("query place", "opt").isAllowed();
-      start("convert", "in.png", "out.gif").sends("query action", "convert").isAllowed();
-      start("sh", "-c", "convert in.png out.gif").sends("query action", "convert").isAllowed();
-      start("/opt/tools/pdf-converter", "in.doc").sends("query tool", "pdf-converter").isAllowed();
-      startWith("LD_LIBRARY_PATH=/opt/db/libs", "/opt/db/bin/mysqld").sends("query kind", "db").isAllowed();
+      start("/opt/java/bin/java", "-jar", "tool.jar").writes("/opt/java/bin/java", "-jar").sends("query lang", "java").isAllowed();
+      start("/opt/java/bin/java", "-jar", "tool.jar").writes("/opt/java/bin/java", "-jar").sends("query place", "opt").isAllowed();
+      start("convert", "in.png", "out.gif").writes("convert").sends("query action", "convert").isAllowed();
+      start("sh", "-c", "convert in.png out.gif").writes("sh", "-c", "convert ").sends("query action", "convert").isAllowed();
+      start("/opt/tools/pdf-converter", "in.doc").writes("/opt/tools/pdf-converter").sends("query tool", "pdf-converter").isAllowed();
+      startWith("LD_LIBRARY_PATH=/opt/db/libs", "/opt/db/bin/mysqld").writes("LD_LIBRARY_PATH=/opt/db/libs", "/opt/db/bin/mysqld").sends("query kind", "db").isAllowed();
       loadLibrary("/tmp/jansi-2.4/libjansi.so").sends("query place", "tmp").isAllowed();
-      start("/home/ci/tools/git", "status").sends("body", "<home>/home/ci/tools-old/svn</home>").isAllowed();
+      start("/home/ci/tools/git", "status").writes("/home/ci/tools/git").sends("body", "<home>/home/ci/tools-old/svn</home>").isAllowed();
       start("/home/ci/tools/git", "status").sends("body", "<home>/home/ci/tools</home>").isBlocked(Choice.START_PROGRAM);
       // A request that brings the arguments too did choose it.
       start("id", "-a").sends("query cmd", "id -a").isBlocked(Choice.START_PROGRAM);
@@ -766,7 +795,7 @@ class JudgeTest {
     void doNotChooseAPlaceToConnectTo() {
       connect("http://10.0.0.5:9200/_search").sends("query page", "10").isAllowed();
       connect("http://localhost:9200/_search").sends("query redirect_uri", "http://localhost:3000/back").isAllowed();
-      load("ldap://ldap:389/ou=people").sends("query source", "ldap").isAllowed();
+      load("ldap://ldap:389/ou=people").writes("ldap://ldap:389").sends("query source", "ldap").isAllowed();
       // Every client names the server it talks to, and a proxy puts there how it reaches this server.
       connect("http://127.0.0.1:9200/_search").sends("header host", "127.0.0.1:8080").isAllowed();
       connect("http://127.0.0.1:8080/status").sends("header host", "127.0.0.1:8080").isAllowed();
@@ -782,9 +811,9 @@ class JudgeTest {
     @Test
     void doNotChooseAFile() {
       read("/proc/meminfo").sends("path", "/proc").isAllowed();
-      read("/home/app/.m2/apache-maven/boot").sends("query path", "/home/app/.m2/apache-maven/boot").isAllowed();
+      read("/home/app/.m2/apache-maven/boot").sends("query path", "/home/app/.m2/apache-maven/boot").byUser().isAllowed();
       write("/data/projects/shop/META-INF/MANIFEST.MF").sends("form directory", "/data/projects/shop").isAllowed();
-      write("/opt/app/data/sys/db.opt").sends("query path", "/opt/app/data/sys/db.opt").isAllowed();
+      write("/opt/app/data/sys/db.opt").sends("query path", "/opt/app/data/sys/db.opt").byUser().isAllowed();
       write("/srv/webapps/shop/pages/home.jsp").sends("path", "/shop/publish.jsp").isRecorded(Choice.WRITE_RUNNABLE);
       write("/srv/webapps/shop/evil.jsp").sends("path", "/shop/evil.jsp/").isBlocked(Choice.WRITE_RUNNABLE);
       read("/srv/app/files/x/../../../../../etc/passwd").sends("query name", "x/../../../../../etc/passwd").isBlocked(Choice.READ_PRIVATE);
@@ -852,6 +881,40 @@ class JudgeTest {
       sql("RUNSCRIPT FROM 'classpath:schema.sql'").isAllowed();
       sql("INSERT INTO posts VALUES ('CREATE ALIAS x FOR \"http://a/b\"', 'http://a/')").isAllowed();
       sql("CREATE ALIAS IF NOT EXISTS FTL_INIT FOR \"org.h2.fulltext.FullTextLucene.init\"").isAllowed();
+    }
+  }
+
+  @Nested
+  @DisplayName("What nobody can explain")
+  class Unexplained {
+
+    @Test
+    void aPersonShouldLookAtWhatMattersWhenNobodyKnowsWhoWroteIt() {
+      Seen command = start("/opt/tools/bin/render", "7.svg").sends("body", "dGVzdA==");
+      command.isRecorded(Choice.START_PROGRAM);
+      command.byUser().isAllowed();
+      start("/opt/tools/bin/render", "7.svg").isAllowed();
+      start("/opt/tools/bin/render", "7.svg").serving().writes("/opt/tools/bin/render").isAllowed();
+      start("sh", "-c", "render 7.svg").serving().writes("sh", "-c", "render ").isAllowed();
+      read("/etc/shadow").serving().isRecorded(Choice.READ_PRIVATE);
+      load("ldap://10.0.0.5:1389/x").serving().isRecorded(Choice.LOAD_CODE);
+      read("/srv/files/../../etc/shop/keys").serving().writes("/srv/files/").isRecorded(Choice.READ_PRIVATE);
+      read("../../conf/app.yml").serving().isRecorded(Choice.READ_ELSEWHERE);
+    }
+
+    @Test
+    void whatNobodyWroteIsNoReasonToOverlookWhatSomebodyDid() {
+      start("/bin/sh", "-c", "render 7.svg; id").sends("query name", "7.svg; id").isBlocked(Choice.COMMAND_GRAMMAR);
+      read("/etc/shadow").sends("query file", "/etc/shadow").isBlocked(Choice.READ_PRIVATE);
+    }
+
+    @Test
+    void programsDoManyThingsThatTheirCodeDoesNotSay() {
+      sql("select name from users where id = 7 or parent = 7").serving().isAllowed();
+      read("/proc/4711/stat").serving().isAllowed();
+      read("/root/.accessibility.properties").serving().isAllowed();
+      read("/srv/shop/themes/7/style.css").serving().isAllowed();
+      loadLibrary("/tmp/snappy-1.1.10-8b1cf2-libsnappyjava.so").serving().isAllowed();
     }
   }
 

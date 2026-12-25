@@ -18,8 +18,10 @@ public record Part(Author author, int from, int to, String known, String place) 
    * longest known text that covers it, because a long match is a better explanation than a short one. When the program and
    * someone else explain a character equally well, the program wrote it: a request that says {@code sh} did not write the
    * {@code sh} in the program's own code.
+   *
+   * @param readsCode whether to look at the strings in the program's code
    */
-  static List<Part> split(String text, int index, Observation seen, Iterable<String> literals) {
+  static List<Part> split(String text, int index, Observation seen, boolean readsCode) {
     Operation operation = seen.operation();
     boolean shared = operation.isRare();
     var known = new Part[text.length()];
@@ -32,6 +34,7 @@ public record Part(Author author, int from, int to, String known, String place) 
       // Content that cannot be shown cannot be searched either. What nobody else wrote came out of it.
       else rest = author;
     }
+    Iterable<String> literals = !readsCode ? List.of() : operation.isWord(index) ? seen.runningLiterals() : seen.literals();
     for (String literal : literals) {
       if (operation.mayComeFrom(index, literal)) {
         Index.find(text, pairs, new Input(null, literal), false, (input, from, to) -> mark(known, Author.PROGRAM, input, from, to));

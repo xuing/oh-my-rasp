@@ -1,5 +1,9 @@
 package io.ohmyrasp.agent.observe;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import example.Tools;
 import io.ohmyrasp.agent.fake.FakeRequest;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import io.ohmyrasp.agent.hook.ProgramTest;
@@ -55,6 +59,57 @@ class SurroundingsTest extends ProgramTest {
         allowed(() -> OhMyRaspHooks.beforeRead(archive.getPath("/etc/passwd")));
         refused(() -> OhMyRaspHooks.beforeRead(Path.of("/etc/passwd")));
       });
+    }
+  }
+
+  // ---- Its files ----
+
+  @Test
+  void aClientMayNameFilesWhereTheProgramPutsThemForItsClients() {
+    var request = FakeRequest.get("/show?file=/srv/reports/2024/12/a.pdf");
+    serve(request, () -> allowed(() -> OhMyRaspHooks.beforeRead("/srv/reports/2024/12/a.pdf")));
+    assertEquals(List.of("read_elsewhere log"), events());
+    serve(FakeRequest.get("/upload"), () -> allowed(() -> OhMyRaspHooks.beforeWrite("/srv/reports/2025/01/b.pdf")));
+    serve(request, () -> allowed(() -> OhMyRaspHooks.beforeRead("/srv/reports/2024/12/a.pdf")));
+    assertEquals(1, events().size());
+  }
+
+  @Test
+  void whereAClientHasAFilePutIsNoPlaceForClients() {
+    serve(FakeRequest.get("/save?to=/srv/shop/keys/new.txt"), () -> allowed(() -> OhMyRaspHooks.beforeWrite("/srv/shop/keys/new.txt")));
+    serve(FakeRequest.get("/show?file=/srv/shop/keys/old.txt"), () -> allowed(() -> OhMyRaspHooks.beforeRead("/srv/shop/keys/old.txt")));
+    assertEquals(List.of("write_elsewhere log", "read_elsewhere log"), events());
+  }
+
+  @Test
+  void whatTheProgramReadForItselfIsNotForClients() {
+    allowed(() -> OhMyRaspHooks.beforeRead("/srv/shop/conf/app.properties"));
+    serve(FakeRequest.get("/show?file=/srv/shop/conf/app.properties"), () -> refused(() -> OhMyRaspHooks.beforeRead("/srv/shop/conf/app.properties")));
+    assertEquals(List.of("read_private block"), events());
+  }
+
+  // ---- Its commands ----
+
+  @Test
+  void oneWordNamesAProgramWhereTheRunningCodeSaysIt() {
+    serve(FakeRequest.get("/run?exePath=hostname"), () -> {
+      refused(() -> Tools.run("hostname", OhMyRaspHooks::beforeStart));
+      allowed(() -> Tools.hostname(OhMyRaspHooks::beforeStart));
+    });
+    assertEquals(List.of("start_program block"), events());
+  }
+
+  @Test
+  void whatNobodyCanExplainIsToldOnceForEachPlace() {
+    for (String render : List.of("render-7", "render-8")) serve(FakeRequest.get("/run"), () -> allowed(() -> Tools.run(render, OhMyRaspHooks::beforeStart)));
+    assertEquals(List.of("start_program log"), events());
+    assertTrue(log().contains("\"decision_basis\":\"unexplained\""), log());
+    System.setProperty("demo.tool", "/opt/demo/plot");
+    try {
+      serve(FakeRequest.get("/run"), () -> allowed(() -> OhMyRaspHooks.beforeStart(new String[] {"plot", "7.csv"})));
+      assertEquals(1, events().size());
+    } finally {
+      System.clearProperty("demo.tool");
     }
   }
 

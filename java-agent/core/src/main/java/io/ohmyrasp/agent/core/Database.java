@@ -53,6 +53,12 @@ public record Database(String url) implements Operation {
     return code ? Choice.LOAD_CODE : null;
   }
 
+  /** Programs keep the addresses of their databases in all kinds of places. */
+  @Override
+  public boolean isGrave() {
+    return false;
+  }
+
   @Override
   public boolean isKept() {
     return true;

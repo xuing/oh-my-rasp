@@ -7,6 +7,8 @@ import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -29,7 +31,7 @@ final class Settings {
   private static final long STARTED = System.currentTimeMillis();
 
   /** Configuration files that the program opened by itself, not for a request. */
-  private static final Set<String> READ = ConcurrentHashMap.newKeySet();
+  private static final Set<Path> READ = ConcurrentHashMap.newKeySet();
   private static volatile Settings last;
 
   private final WeakReference<Object> application;
@@ -38,15 +40,34 @@ final class Settings {
 
   private Settings(Object application) {
     this.application = new WeakReference<>(application);
-    for (String value : System.getenv().values()) addPlaces(value, places);
-    for (String name : Platform.propertyNames()) addPlaces(System.getProperty(name), places);
-    for (String file : READ) addPlaces(textOf(file), places);
-    addSpring(application);
+    for (String value : values(application)) addPlaces(value, places);
+    // A program may start another of its own kind.
+    places.add(System.getProperty("java.home") + "/bin/java");
+  }
+
+  /** Everything that the program was told. A file is one text. */
+  private static List<String> values(Object application) {
+    var values = new ArrayList<>(System.getenv().values());
+    for (String name : Platform.propertyNames()) if (System.getProperty(name) instanceof String value) values.add(value);
+    for (Path file : READ) values.add(textOf(file));
+    addSpring(application, values);
+    return values;
+  }
+
+  /** Whether {@code word} stands anywhere in what the program was told. */
+  static boolean mention(String word, Object request) {
+    if (word.length() < 2) return false;
+    for (String value : values(Ask.of(request, "getServletContext"))) if (value.contains(word)) return true;
+    return false;
   }
 
   /** The program opens {@code file}, and no request asked for it. */
   static void opened(String file) {
-    if (READ.size() < MOST_FILES && isConfiguration(file)) READ.add(file);
+    if (READ.size() < MOST_FILES && isConfiguration(file) && Keeping.path(file) instanceof Path path) READ.add(path);
+  }
+
+  static boolean hasRead(Path file) {
+    return READ.contains(file);
   }
 
   /** @param request the servlet request that is being served, or null */
@@ -64,8 +85,8 @@ final class Settings {
   }
 
   /** What the file says, or nothing when somebody may have changed it since the program started. */
-  private static String textOf(String name) {
-    File file = new File(name);
+  private static String textOf(Path path) {
+    File file = path.toFile();
     return file.length() > LARGEST || file.lastModified() > STARTED ? "" : contentOf(file);
   }
 
@@ -98,12 +119,12 @@ final class Settings {
   }
 
   /** Spring keeps what it read from every kind of source in one object, with the references between them resolved. */
-  private void addSpring(Object application) {
+  private static void addSpring(Object application, List<String> values) {
     Object environment = Ask.of(Ask.with(application, "getAttribute", "org.springframework.web.context.WebApplicationContext.ROOT"), "getEnvironment");
     if (!(Ask.of(environment, "getPropertySources") instanceof Iterable<?> sources)) return;
     for (Object source : sources) {
       if (!(Ask.of(source, "getPropertyNames") instanceof String[] names)) continue;
-      for (String name : names) if (Ask.with(environment, "getProperty", name) instanceof String value) addPlaces(value, places);
+      for (String name : names) if (Ask.with(environment, "getProperty", name) instanceof String value) values.add(value);
     }
   }
 

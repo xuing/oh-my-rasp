@@ -14,6 +14,7 @@ final class Seen {
   private final Set<String> silent = new HashSet<>();
   private final List<Request.Input> inputs = new ArrayList<>();
   private final List<String> literals = new ArrayList<>();
+  private final List<String> running = new ArrayList<>();
   private Content content;
   private boolean serving;
   private Request.From from = Request.From.FAR;
@@ -38,23 +39,27 @@ final class Seen {
   }
 
   static Seen read(String path) {
-    return new Seen(new UseFile(path, UseFile.Use.READ, true));
+    return read(path, UseFile.Kept.NOT_KNOWN);
+  }
+
+  static Seen read(String path, UseFile.Kept kept) {
+    return new Seen(new UseFile(path, UseFile.Use.READ, kept));
   }
 
   static Seen write(String path) {
-    return new Seen(new UseFile(path, UseFile.Use.WRITE, true));
+    return write(path, UseFile.Kept.TO_RUN);
+  }
+
+  static Seen write(String path, UseFile.Kept kept) {
+    return new Seen(new UseFile(path, UseFile.Use.WRITE, kept));
   }
 
   static Seen write(String path, String content) {
-    return new Seen(new UseFile(path, UseFile.Use.WRITE, true, content));
-  }
-
-  static Seen writeUnserved(String path) {
-    return new Seen(new UseFile(path, UseFile.Use.WRITE, false));
+    return new Seen(new UseFile(path, UseFile.Use.WRITE, UseFile.Kept.TO_RUN, content));
   }
 
   static Seen list(String path) {
-    return new Seen(new UseFile(path, UseFile.Use.LIST, true));
+    return new Seen(new UseFile(path, UseFile.Use.LIST, UseFile.Kept.NOT_KNOWN));
   }
 
   static Seen connect(String url) {
@@ -190,8 +195,15 @@ final class Seen {
     return this;
   }
 
-  /** The code on the stack contains these strings. */
+  /** The methods on the stack contain these strings. */
   Seen writes(String... strings) {
+    running.addAll(List.of(strings));
+    literals.addAll(List.of(strings));
+    return this;
+  }
+
+  /** Other methods of the classes on the stack contain these strings. */
+  Seen holds(String... strings) {
     literals.addAll(List.of(strings));
     return this;
   }
@@ -244,7 +256,7 @@ final class Seen {
 
   Verdict judged() {
     Content interpreted = content == null || content.text() == null || content.outside() ? content : new Content(content.kind(), content.text(), isSent(content.text()));
-    return Judge.judge(new Observation.Known(operation, stack, silent, serving ? new Request.Known(inputs, caller, from, isAnswered, port) : null, interpreted, literals));
+    return Judge.judge(new Observation.Known(operation, stack, silent, serving ? new Request.Known(inputs, caller, from, isAnswered, port) : null, interpreted, literals, running));
   }
 
   private boolean isSent(String text) {
