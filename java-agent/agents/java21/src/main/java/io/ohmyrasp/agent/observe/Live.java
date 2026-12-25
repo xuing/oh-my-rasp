@@ -1,9 +1,12 @@
 package io.ohmyrasp.agent.observe;
 
+import io.ohmyrasp.agent.core.Action;
 import io.ohmyrasp.agent.core.Content;
 import io.ohmyrasp.agent.core.Frame;
+import io.ohmyrasp.agent.core.Judge;
 import io.ohmyrasp.agent.core.Observation;
 import io.ohmyrasp.agent.core.Operation;
+import io.ohmyrasp.agent.core.UseFile;
 import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.model.RequestContext;
 import java.util.ArrayList;
@@ -18,6 +21,8 @@ final class Live implements Observation {
   private CallStack stack;
   private Sent request;
   private boolean asked;
+  /** The program did not do it before, and nobody who sent something lately named it. */
+  private boolean isNew;
   private List<String> literals;
 
   /**
@@ -50,11 +55,31 @@ final class Live implements Observation {
     return callStack().codeOf(caller).spells(called.type(), called.method());
   }
 
+  /**
+   * Who asked for the operation. A servlet container says whose request this thread serves. Where it does not, or where that
+   * request says nothing about the operation, somebody may have asked for it lately and left the work to others.
+   */
   @Override
   public Sent request() {
-    if (!asked) request = context.active() ? Inputs.of(context) : Arrivals.behind(operation);
+    if (asked) return request;
     asked = true;
+    boolean serves = context.active();
+    Sent here = serves ? Inputs.of(context) : Arrivals.here();
+    request = serves ? here : null;
+    boolean late = serves ? operation.isKept() : operation.isTelling();
+    // A program uses files all the time.
+    if (serves ? !late : operation instanceof UseFile && operation.isHarmless(null)) return request;
+    if (here != null && Judge.asked(here, operation).choice() != null) return request = here;
+    if (!late || Habits.has(operation)) return request;
+    Arrival earlier = Arrivals.behind(operation);
+    isNew = earlier == null;
+    if (earlier != null && (!serves || Judge.asked(earlier, operation).action() != Action.ALLOW)) request = earlier;
     return request;
+  }
+
+  /** Nobody decided anything here. What the program does by itself, nobody can ask for later. */
+  void isTheProgramsOwn() {
+    if (isNew) Habits.add(operation);
   }
 
   @Override

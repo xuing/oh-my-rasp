@@ -11,6 +11,7 @@ import javax.servlet.ServletRequest;
 import javax.servlet.ServletResponse;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletRequestWrapper;
 import javax.servlet.http.HttpServletResponse;
 
 /** One small web application for every server. Each of its entrances reads the file that the request names. */
@@ -26,6 +27,12 @@ public final class App {
         response.getWriter().print(line);
     }
 
+    /** A request of somebody whom the login of this application let in. */
+    private static final class LetIn extends HttpServletRequestWrapper {
+        LetIn(ServletRequest request) { super((HttpServletRequest) request); }
+        @Override public java.security.Principal getUserPrincipal() { return () -> "admin"; }
+    }
+
     /** Says how to decode the parameters, which has no effect once anybody has read one. Then answers itself or passes the request on. */
     public static final class Gate implements Filter {
         @Override public void init(FilterConfig config) {}
@@ -34,7 +41,7 @@ public final class App {
                 throws IOException, ServletException {
             request.setCharacterEncoding("GBK");
             if (((HttpServletRequest) request).getRequestURI().startsWith("/filter")) answer(request, response);
-            else chain.doFilter(request, response);
+            else chain.doFilter(request.getParameter("user") == null ? request : new LetIn(request), response);
         }
     }
 
@@ -59,6 +66,16 @@ public final class App {
         @Override protected void service(HttpServletRequest request, HttpServletResponse response)
                 throws IOException, ServletException {
             request.getRequestDispatcher(request.getParameter("to")).forward(request, response);
+        }
+    }
+
+    /** Keeps the name of a file, and reads the file when somebody else asks for something. Settings work like that. */
+    public static final class Settings extends HttpServlet {
+        private volatile String file;
+        @Override protected void service(HttpServletRequest request, HttpServletResponse response) throws IOException {
+            String named = request.getParameter("keep");
+            if (named != null) file = named;
+            else response.getWriter().print(Files.readAllBytes(Paths.get(file)).length > 0 ? "read" : "empty");
         }
     }
 

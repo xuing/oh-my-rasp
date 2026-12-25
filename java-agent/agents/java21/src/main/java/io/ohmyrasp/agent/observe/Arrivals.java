@@ -3,8 +3,8 @@ package io.ohmyrasp.agent.observe;
 import io.ohmyrasp.agent.core.Action;
 import io.ohmyrasp.agent.core.Judge;
 import io.ohmyrasp.agent.core.Operation;
-import io.ohmyrasp.agent.core.UseFile;
 import io.ohmyrasp.agent.core.Verdict;
+import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.util.WeakOwners;
 import java.io.IOException;
 import java.lang.ref.SoftReference;
@@ -224,6 +224,27 @@ public final class Arrivals {
     return COUNT.get() > 0;
   }
 
+  /** The message that came in as number {@code at}, or the one that took its place, or null. */
+  private static Arrival kept(long at) {
+    Room room = LATELY.get((int) (at % KEPT));
+    return room == null ? null : room.message;
+  }
+
+  /** The message with what this thread serves: {@code request} if a servlet container says so, and else what it read last. */
+  private static Arrival served(Object request) {
+    Arrival here = here();
+    if (!(Ask.of(request, "getRemotePort") instanceof Integer port) || here != null && here.isFrom(port)) return here;
+    long count = COUNT.get();
+    for (long at = count - 1; at >= Math.max(count - KEPT, 0); at--) if (kept(at) instanceof Arrival message && message.isFrom(port)) return message;
+    return null;
+  }
+
+  /** The program has answered {@code request}, and its login still knows the client. */
+  static void answered(Object request) {
+    // Nobody sets anything up by looking at a page.
+    if (any() && !Ask.text(request, "getMethod").equals("GET") && served(request) instanceof Arrival message) message.answered(Login.caller(request));
+  }
+
   /** What this thread read last, or null. */
   static Arrival here() {
     SoftReference<Arrival> last = HERE.get();
@@ -235,25 +256,20 @@ public final class Arrivals {
     HERE.remove();
   }
 
-  /** The message that asked for {@code operation}, or null when none of them has anything to do with it. */
+  /** The message that asked for {@code operation}, other than the one with what this thread serves, or null when none did. */
   static Arrival behind(Operation operation) {
     long count = COUNT.get();
     if (count == 0) return null;
-    // A program uses files all the time.
-    if (operation instanceof UseFile && operation.isHarmless(null)) return null;
-    Arrival here = here();
-    if (here != null && Judge.asked(here, operation).choice() != null) return here;
-    if (!operation.isTelling() || Habits.has(operation)) return null;
+    Arrival served = served(ServedRequest.object());
     Arrival allowed = null;
     long now = System.nanoTime();
     for (long at = count - 1; at >= Math.max(count - KEPT, 0); at--) {
-      Room room = LATELY.get((int) (at % KEPT));
-      if (room == null || room.message == here || room.message.age(now) > LATELY_ENDS) continue;
-      Verdict asked = Judge.asked(room.message, operation);
-      if (asked.action() != Action.ALLOW) return room.message;
-      if (asked.choice() != null && allowed == null) allowed = room.message;
+      Arrival message = kept(at);
+      if (message == null || message == served || message.age(now) > LATELY_ENDS) continue;
+      Verdict asked = Judge.asked(message, operation);
+      if (asked.action() != Action.ALLOW) return message;
+      if (asked.choice() != null && allowed == null) allowed = message;
     }
-    if (allowed == null) Habits.add(operation);
     return allowed;
   }
 }

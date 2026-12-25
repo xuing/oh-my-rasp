@@ -14,7 +14,8 @@ public final class UndertowServer {
                 .addFilterUrlMapping("gate", "/*", DispatcherType.REQUEST)
                 .addServlets(Servlets.servlet("page", App.Page.class).addMapping("/page/*").addMapping("/"),
                         Servlets.servlet("raw", App.Raw.class).addMapping("/raw"),
-                        Servlets.servlet("forward", App.Forward.class).addMapping("/forward"));
+                        Servlets.servlet("forward", App.Forward.class).addMapping("/forward"),
+                        Servlets.servlet("settings", App.Settings.class).addMapping("/settings"));
         DeploymentManager manager = Servlets.defaultContainer().addDeployment(application);
         manager.deploy();
         Undertow server = Undertow.builder().addHttpListener(0, "127.0.0.1").setHandler(manager.start()).build();

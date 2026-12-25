@@ -119,7 +119,7 @@ final class Recording {
       return caller.equals("ITSELF") ? new Request.Known(inputs, Request.Caller.NOT_KNOWN, Request.From.HERE)
           : new Request.Known(inputs, Request.Caller.valueOf(caller), distant ? Request.From.FAR : Request.From.NEAR);
     }
-    return new Request.Known(inputs, Request.Caller.valueOf(caller), Request.From.valueOf((String) json.get("from")));
+    return new Request.Known(inputs, Request.Caller.valueOf(caller), Request.From.valueOf((String) json.get("from")), json.get("answered") != null);
   }
 
   private static Content content(Map<?, ?> json) {

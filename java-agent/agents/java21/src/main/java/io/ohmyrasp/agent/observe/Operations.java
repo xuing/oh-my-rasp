@@ -90,7 +90,7 @@ public final class Operations {
           Live seen = new Live(operation, request, content);
           Verdict verdict = Checkpoint.judge(seen);
           RequestContext asking = seen.request() instanceof Arrival arrival ? arrival.context() : request;
-          if (verdict.choice() == null && request.active()) Habits.whileServing(operation);
+          if (verdict.choice() == null) seen.isTheProgramsOwn();
           Findings.report(operation, verdict, verdict.author() == Author.CONTENT ? seen.content() : null, asking, started);
           return seen.request();
         } catch (Throwable failure) {
@@ -482,6 +482,14 @@ public final class Operations {
       var assign = new Assign(name);
       if (request.isNew(assign)) judge(assign, null, request);
     }
+  }
+
+  /** The innermost of the program's methods has answered the request. Its login may forget the client from here on. */
+  public static void answered() {
+    if (!off()) quietly(() -> OwnRights.run((PrivilegedAction<Void>) () -> {
+      Arrivals.answered(ServedRequest.object());
+      return null;
+    }));
   }
 
   /** The request is answered. This thread will serve others. */

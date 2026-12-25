@@ -18,6 +18,7 @@ final class Seen {
   private boolean serving;
   private Request.From from = Request.From.FAR;
   private Request.Caller caller = Request.Caller.NOT_KNOWN;
+  private boolean isAnswered;
 
   private Seen(Operation operation) {
     this.operation = operation;
@@ -165,6 +166,12 @@ final class Seen {
     return this;
   }
 
+  /** The program answered the request some time ago, and does this for somebody else or by itself. */
+  Seen before() {
+    isAnswered = true;
+    return this;
+  }
+
   /** The program has a login, and the client did not pass it. */
   Seen byStranger() {
     caller = Request.Caller.STRANGER;
@@ -225,7 +232,7 @@ final class Seen {
 
   Verdict judged() {
     Content interpreted = content == null || content.text() == null || content.outside() ? content : new Content(content.kind(), content.text(), isSent(content.text()));
-    return Judge.judge(new Observation.Known(operation, stack, silent, serving ? new Request.Known(inputs, caller, from) : null, interpreted, literals));
+    return Judge.judge(new Observation.Known(operation, stack, silent, serving ? new Request.Known(inputs, caller, from, isAnswered) : null, interpreted, literals));
   }
 
   private boolean isSent(String text) {

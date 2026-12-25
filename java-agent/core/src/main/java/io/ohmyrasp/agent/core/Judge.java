@@ -94,9 +94,14 @@ public final class Judge {
       if (part.author() == Author.CONTENT) return request == null ? Action.ALLOW : Action.RECORD;
       if (letIn && content.outside()) return Action.RECORD;
     }
+    // What people whom the program let in have sent before is how they set it up.
+    boolean isSetting = letIn && part.author() == Author.OUTSIDE && request != null && request.isAnswered();
     return switch (choice) {
-      // Members of a cluster tell each other where they are. When all run on one machine, that is where they are.
-      case CONNECT_INSIDE -> isHere && !Address.choosesProtocol(text, part) ? Action.ALLOW : Action.BLOCK;
+      // Members of a cluster tell each other where they are. When all run on one machine, that is where they are. Products
+      // are told the names of their mail server and their database, and many of those run on the same machine too. The
+      // program says there what it says to every server, unless it was told that as well.
+      case CONNECT_INSIDE -> isHere && !Address.choosesProtocol(text, part) ? Action.ALLOW
+          : isSetting || caller != Request.Caller.STRANGER && seen.operation() instanceof Connect connect && !connect.isAsked(part) ? Action.RECORD : Action.BLOCK;
       // A client in the same network could go there itself. One from outside may know a name in it, such as the place where
       // the whole company logs in, but it does not know the numbers.
       case CONNECT_PRIVATE -> letIn ? Action.RECORD : request == null || request.from() != Request.From.FAR ? Action.ALLOW
@@ -118,6 +123,7 @@ public final class Judge {
       // Somebody who was let in may look after the files of a machine, but not after those of its operating system.
       case WRITE_ELSEWHERE -> Places.isPrivate(text) || Places.climbs(text) ? Action.BLOCK
           : part.author() == Author.CONTENT && seen.content() == null ? Action.ALLOW : letIn && part.author() == Author.OUTSIDE ? Action.RECORD : Action.BLOCK;
+      case START_PROGRAM, LOAD_CODE, READ_PRIVATE -> isSetting ? Action.RECORD : Action.BLOCK;
       default -> Action.BLOCK;
     };
   }

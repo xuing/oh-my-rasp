@@ -19,6 +19,11 @@ public interface Request {
 
   From from();
 
+  /** Whether the program has answered it already. What still happens because of it was kept, as settings are. */
+  default boolean isAnswered() {
+    return false;
+  }
+
   /** @param place where the text was, such as {@code parameter id} or {@code header referer} */
   record Input(String place, String text) implements Comparable<Input> {
     private static final Set<String> RETURN_ADDRESSES = Set.of("host", ":authority", "origin", "referer", "forwarded", "x-forwarded-for",
@@ -69,9 +74,13 @@ public interface Request {
   }
 
   /** A request whose facts are all known. */
-  record Known(List<Input> inputs, Caller caller, From from, Index index) implements Request {
+  record Known(List<Input> inputs, Caller caller, From from, boolean isAnswered, Index index) implements Request {
     public Known(List<Input> inputs, Caller caller, From from) {
-      this(inputs, caller, from, new Index(inputs));
+      this(inputs, caller, from, false);
+    }
+
+    public Known(List<Input> inputs, Caller caller, From from, boolean isAnswered) {
+      this(inputs, caller, from, isAnswered, new Index(inputs));
     }
   }
 }

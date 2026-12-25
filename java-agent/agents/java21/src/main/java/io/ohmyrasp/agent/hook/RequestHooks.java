@@ -15,19 +15,21 @@ import java.util.Set;
 final class RequestHooks {
   /** Stands for a request that never reached the program, because it was answered with the page for refused ones. */
   static final Object REFUSED = new Object();
+  /** Stands for a request that the program handed on to another of its methods. */
+  private static final Object HANDED_ON = new Object();
 
   private RequestHooks() {}
 
   /**
    * The server hands a request to the program, or the program hands it on to its next filter or another page.
    *
-   * @return what {@link #exit} needs, or null when this is not where the request came in
+   * @return what {@link #exit} needs
    */
   static Object enter(Object request, Object response) {
     RequestScope outer = RequestScope.current();
     if (outer != null) {
       outer.handOn(request);
-      return null;
+      return HANDED_ON;
     }
     if (request == null || HookEmission.detectionDisabled()) return null;
     long started = System.nanoTime();
@@ -48,7 +50,9 @@ final class RequestHooks {
   }
 
   static void exit(Object entered) {
+    if (entered == HANDED_ON && RequestScope.current() instanceof RequestScope current) current.answered();
     if (!(entered instanceof RequestScope scope)) return;
+    scope.answered();
     try {
       ResponseHooks.inspect();
     } finally {

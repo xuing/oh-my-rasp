@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.observe;
 
+import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.http.RequestBodySnapshot;
 import io.ohmyrasp.agent.http.ServletQueryParameters;
 import io.ohmyrasp.agent.model.RequestContext;
@@ -33,6 +34,8 @@ final class Arrival extends Sent {
   private int size;
   private long touched = System.nanoTime();
   private boolean isRequest;
+  /** What the program's login said of the client when the program had answered, or null while it had not. */
+  private volatile Caller answered;
   private SoftReference<Http> http = new SoftReference<>(null);
   private SoftReference<RequestContext> context = new SoftReference<>(null);
 
@@ -45,6 +48,19 @@ final class Arrival extends Sent {
   synchronized boolean goesOn(ByteBuffer piece) {
     if (isRequest(piece)) return false;
     return isRequest || size < MOST_UNKNOWN && System.nanoTime() - touched < PAUSE;
+  }
+
+  boolean isFrom(int port) {
+    return connection.client != null && connection.client.getPort() == port;
+  }
+
+  void answered(Caller client) {
+    answered = client;
+  }
+
+  @Override
+  public boolean isAnswered() {
+    return answered != null;
   }
 
   /** How long ago the last piece came, in nanoseconds. */
@@ -103,7 +119,10 @@ final class Arrival extends Sent {
 
   @Override
   public Caller caller() {
-    return connection.speaksHttp || from() == From.FAR ? Login.caller(null) : Caller.PEER;
+    if (answered != null) return answered;
+    if (!connection.speaksHttp && from() != From.FAR) return Caller.PEER;
+    // Where this thread serves a request, the login speaks of the one who sent that.
+    return ServedRequest.object() == null ? Login.caller(null) : Caller.NOT_KNOWN;
   }
 
   @Override

@@ -118,6 +118,7 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
       text(json, request.caller().name());
       json.append(",\"from\":");
       text(json, request.from().name());
+      if (request.isAnswered()) json.append(",\"answered\":true");
       json.append(",\"inputs\":[");
       for (Request.Input input : request.inputs()) {
         if (json.charAt(json.length() - 1) != '[') json.append(',');

@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.hook;
 import io.ohmyrasp.agent.http.ServletQueryParameters;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.observe.Ask;
+import io.ohmyrasp.agent.observe.Operations;
 import io.ohmyrasp.agent.semantic.SemanticRequestTrace;
 import io.ohmyrasp.agent.util.WeakOwners;
 import java.util.ArrayList;
@@ -42,6 +43,7 @@ final class RequestScope {
   private Object lastMap;
   private int lastSize;
   private OhMyRaspBlockException refusal;
+  private boolean answered;
 
   private RequestScope(Object request, Object response, RequestContext context) {
     this.request = request;
@@ -147,6 +149,12 @@ final class RequestScope {
     if (value instanceof String[] texts) Collections.addAll(values, texts);
     values.removeAll(added.getOrDefault(name, List.of()));
     if (!values.isEmpty()) got.put(name, values);
+  }
+
+  /** One of the program's methods is done with the request. Whoever got it last is the first of them. */
+  void answered() {
+    if (!answered) Operations.answered();
+    answered = true;
   }
 
   /** From now on the program gets nothing from this request but {@code refusal}. */

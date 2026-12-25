@@ -126,6 +126,11 @@ public record UseFile(String path, Use use, boolean served, String content) impl
   }
 
   @Override
+  public boolean isKept() {
+    return isRare();
+  }
+
+  @Override
   public boolean isTelling() {
     return isRare() || isPage() || isCodeInPlace() || changes() && (Places.isPrivate(path) || Places.isSystemScript(path));
   }

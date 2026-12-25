@@ -27,6 +27,8 @@ public final class TomcatServer {
         context.addServletMappingDecoded("/raw", "raw");
         Tomcat.addServlet(context, "forward", new App.Forward());
         context.addServletMappingDecoded("/forward", "forward");
+        Tomcat.addServlet(context, "settings", new App.Settings());
+        context.addServletMappingDecoded("/settings", "settings");
         server.start();
         App.serve(server.getConnector().getLocalPort());
     }

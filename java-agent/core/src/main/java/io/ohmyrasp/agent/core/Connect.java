@@ -36,9 +36,22 @@ public record Connect(String url, String address, boolean redirected) implements
     return Address.isPrivate(destination) ? Choice.CONNECT_PRIVATE : null;
   }
 
+  /**
+   * Whether the author of the part decides what is asked there, and not only where the program goes. The machines of hosters
+   * answer only one kind of question.
+   */
+  boolean isAsked(Part part) {
+    return Address.choosesProtocol(url, part) || Address.isHosters(Address.destination(url, address)) || Address.isMoreThanHost(url, part);
+  }
+
   /** Whether the URL gives the place a name, so that the owner of the name says where it leads. */
   boolean isByName() {
     return !redirected && !Address.isNumeric(Address.host(url));
+  }
+
+  @Override
+  public boolean isKept() {
+    return true;
   }
 
   @Override

@@ -25,6 +25,11 @@ public record Load(String from, boolean library) implements Operation {
   }
 
   @Override
+  public boolean isKept() {
+    return true;
+  }
+
+  @Override
   public boolean isKnownAttack() {
     return !library && KnownAttack.namesCallback(from);
   }
