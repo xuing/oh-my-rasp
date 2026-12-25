@@ -305,7 +305,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 **What is not stopped.**
 
-- A path that stays within the program's own objects passes, whatever it means to the product: `bootstrapStatusProvider.applicationConfig.setupComplete` in Confluence (CVE-2023-22515), `multipartRequestHandler...` in Struts 1 (CVE-2006-1547, CVE-2026-86218). No operation of the platform shows that it was wrong.
+- A path that stays within the program's own objects passes, whatever it means to the product, as `multipartRequestHandler...` in Struts 1 (CVE-2006-1547, CVE-2026-86218). No operation of the platform shows that it was wrong. The one that opens the installation of Confluence again is refused by its name (CVE-2023-22515).
 
 **Shown for attacks**, rules `change_settings`: [`change_settings::form-field-that-leads-to-the-class-loader`](../rules/cases/change_settings.toml), [`change_settings::the-same-in-brackets-and-in-a-form`](../rules/cases/change_settings.toml), [`change_settings::database-name-that-goes-on-with-an-option`](../rules/cases/change_settings.toml), [`spring/java11.sh`](../acceptance/vulhub/spring/java11.sh), [`JudgeTest.Databases.theRequestMayNotNameAnOption`](../core/src/test/java/io/ohmyrasp/agent/core/JudgeTest.java).
 
@@ -572,10 +572,10 @@ These are about Java and stand in the [catalogue of CISA](https://www.cisa.gov/k
 | Answer | Vulnerabilities | What it means |
 |---|---:|---|
 | [Shown with the product itself](#answer-scenario) | 43 | A script attacks the vulnerable product without the agent, which succeeds, and with it, which fails. |
-| [The same operation is stopped in a test](#answer-card) | 145 | The product itself was not attacked here. The test makes the operation that the description names, with a request of the same form. |
+| [The same operation is stopped in a test](#answer-card) | 146 | The product itself was not attacked here. The test makes the operation that the description names, with a request of the same form. |
 | [Stopped in one way and not in another](#answer-partly) | 20 | The reason says which way is left. |
 | [Only recorded](#answer-recorded) | 6 | The agent sees the operation and writes an event. It does not stop it, because ordinary use looks the same. |
-| [Not stopped](#answer-none) | 92 | The harm is done without an operation that somebody from outside decided, as far as the agent can tell. |
+| [Not stopped](#answer-none) | 91 | The harm is done without an operation that somebody from outside decided, as far as the agent can tell. |
 | [Not known](#answer-unknown) | 18 | What is public does not say enough about the operation. |
 
 <a id="answer-scenario"></a>
@@ -692,6 +692,7 @@ These are about Java and stand in the [catalogue of CISA](https://www.cisa.gov/k
 | CVE-2023-35081 | Ivanti Endpoint Manager Mobile (EPMM) | [A file is written, uploaded or deleted](#write) | [`write_elsewhere::somebody-who-logged-in-climbs-out-too`](../rules/cases/write_elsewhere.toml) | An administrator names the file, and it climbs out of its directory. |
 | CVE-2023-27350 | PaperCut MF/NG | [Text runs as code in the JVM](#code) | [`JudgeTest.Code.aScriptFromOutsideStaysOneWhenItRunsLater`](../core/src/test/java/io/ohmyrasp/agent/core/JudgeTest.java) | A page of the installation lets anybody in, and that passes. The script that he then stores is recorded, and the program that it starts is refused. |
 | CVE-2023-26359 | Adobe ColdFusion | [Objects are built from data](#objects) | [`coldfusion/29300-java11.sh`](../acceptance/vulhub/coldfusion/29300-java11.sh) | As far as known it is the same reader of XML messages as in CVE-2023-29300. |
+| CVE-2023-22515 | Atlassian Confluence Data Center and Server | [Data reaches a setting](#settings) | [`known_attack::parameter-that-opens-the-installation-again`](../rules/cases/known_attack.toml) | The name of a parameter leads through objects of the product to the setting that the installation is not finished. Any form may have such a path, so the agent knows this one by its name. |
 | CVE-2023-20887 | VMware Aria Operations for Networks | [A program is started](#program) | [`command_grammar::json-goes-on-with-a-command`](../rules/cases/command_grammar.toml) | A field of a remote call, sent over HTTP, goes on with a command. That the web server in front lets the call pass is not stopped. |
 | CVE-2023-0669 | Fortra GoAnywhere MFT | [Objects are built from data](#objects) | [`create_type::object-stream-with-compiled-templates`](../rules/cases/create_type.toml) | The stream is encrypted with a key that is the same everywhere. The agent looks at it when it is rebuilt. |
 | CVE-2022-47966 | Zoho ManageEngine | [Text runs as code in the JVM](#code) | [`JudgeTest.Named.aStyleSheetThatStartsAProgramIsStopped`](../core/src/test/java/io/ohmyrasp/agent/core/JudgeTest.java) | The signature of a login message holds a style sheet that calls a method of Java. A style sheet that starts no program passes: the agent does not look into style sheets. |
@@ -876,7 +877,6 @@ These are about Java and stand in the [catalogue of CISA](https://www.cisa.gov/k
 | CVE-2023-29298 | Adobe ColdFusion | [The login and the program read one path in two ways](#misread) | The path begins with two slashes. Ordinary paths do that, too, so the agent lets it pass. |
 | CVE-2023-27351 | PaperCut NG/MF | [Nobody checks who asks, or what he may do](#who) | A filter for the login decides wrongly. No operation tells. |
 | CVE-2023-22518 | Atlassian Confluence Data Center and Server | [Nobody checks who asks, or what he may do](#who) | A page that restores a backup does not ask for a login. Restoring is what it is for. |
-| CVE-2023-22515 | Atlassian Confluence Data Center and Server | [Data reaches a setting](#settings) | The name of a parameter leads through objects of the product to the setting that the installation is not finished. The agent refuses only paths through a class loader. |
 | CVE-2023-2533 | PaperCut NG/MF | [Another site uses somebody's browser](#forged) | The browser of an administrator sends the request, so it is his. |
 | CVE-2022-43939 | Hitachi Vantara Pentaho Business Analytics (BA) Server | [The login and the program read one path in two ways](#misread) | The path ends in the name of a file that is open to everybody. It holds nothing that an ordinary path does not hold. |
 | CVE-2022-36804 | Atlassian Bitbucket Server and Data Center | [A program is started](#program) | The product starts programs by a library that calls the operating system without Java, and the agent does not watch it. The zero character with which the client adds options is no part of any grammar that the agent knows, either. |

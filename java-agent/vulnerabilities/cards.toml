@@ -352,7 +352,7 @@ elsewhere = "Every Java object has a class. So this way out exists in every fram
 alike = """
 Fields that are called `className`, `order.class` or `connector.class`. The address of a database that an administrator types in."""
 limits = [
-  "A path that stays within the program's own objects passes, whatever it means to the product: `bootstrapStatusProvider.applicationConfig.setupComplete` in Confluence (CVE-2023-22515), `multipartRequestHandler...` in Struts 1 (CVE-2006-1547, CVE-2026-86218). No operation of the platform shows that it was wrong.",
+  "A path that stays within the program's own objects passes, whatever it means to the product, as `multipartRequestHandler...` in Struts 1 (CVE-2006-1547, CVE-2026-86218). No operation of the platform shows that it was wrong. The one that opens the installation of Confluence again is refused by its name (CVE-2023-22515).",
 ]
 attacks = [
   "change_settings::form-field-that-leads-to-the-class-loader", "change_settings::the-same-in-brackets-and-in-a-form", "change_settings::database-name-that-goes-on-with-an-option", "spring/java11.sh",
