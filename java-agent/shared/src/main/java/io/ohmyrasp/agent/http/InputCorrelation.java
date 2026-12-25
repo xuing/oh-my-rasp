@@ -25,8 +25,7 @@ public final class InputCorrelation {
   private static final int MAX_PARAMETERS = 64;
   private static final int MAX_VALUES_PER_PARAM = 32;
   /** Whoever hides something behind a long beginning must not get past us, so a text is decoded as far as we keep it. */
-  private static final int MAX_DECODE_LEN = RequestBody.MAX_UNITS;
-  private static final int MAX_BODY_DECODE_LEN = RequestBody.MAX_UNITS;
+  private static final int MAX_DECODE_LEN = 1 << 20;
   private static final int MAX_VARIANTS = 8;
 
   private InputCorrelation() {}
@@ -67,9 +66,9 @@ public final class InputCorrelation {
         return true;
       }
       String boundedBody =
-          rawBody.length() <= MAX_BODY_DECODE_LEN
+          rawBody.length() <= MAX_DECODE_LEN
               ? rawBody
-              : rawBody.substring(0, MAX_BODY_DECODE_LEN);
+              : rawBody.substring(0, MAX_DECODE_LEN);
       if (boundedBody.indexOf('%') >= 0) {
         String decoded = PercentEncodedText.decode(boundedBody, true);
         if (!decoded.equals(boundedBody)

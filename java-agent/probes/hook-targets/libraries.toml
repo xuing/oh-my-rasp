@@ -656,6 +656,18 @@ why = "The first one, the one that most still use, and the newest, whose sockets
 
 [[library]]
 group = "org.bouncycastle"
+artifact = "bcprov-jdk15on"
+versions = ["1.57", "1.70"]
+why = "SM2Engine, which many programs in China call by itself: an early one, and the last under this name."
+
+[[library]]
+group = "org.bouncycastle"
+artifact = "bcprov-jdk18on"
+versions = ["1.87"]
+why = "The newest."
+
+[[library]]
+group = "org.bouncycastle"
 artifact = "bctls-jdk15on"
 versions = ["1.60"]
 why = "An early one with an engine, under the name for old versions of Java."

@@ -21,35 +21,30 @@ import java.util.concurrent.atomic.AtomicLong;
  * cleared.
  * Bytes (from the servlet input stream) or characters (from a container reader that does not read through the
  * stream) are kept up to {@link #MAX_UNITS}; past it nothing more is recorded and {@link #truncated} is set.
- * Of a multipart body only the headers and the beginning of each part are kept ({@link PartsFilter}). Of a body that is
- * not text the beginning is kept, because a command or a path stands in it as it is. A compressed body is not recorded.
+ * Of a large file in a multipart body only the beginning is kept ({@link PartsFilter}), and so it is with a body that is
+ * not text, because a command or a path stands in it as it is. A packed body is unpacked when somebody looks at it.
  *
  * <p>The body is complete when the bytes recorded reach the request's Content-Length, when a read returns end
  * of stream, or when the cap is reached; recording stops then, so a wrapper that re-serves a body it already
  * read whole is not recorded twice. Each record makes a new state ({@link #version}), and so does the end of the
- * body (the decoding of a complete body can differ from that of its prefix). The rules that read the body are
- * decided at most once per state. At most {@link #MAX_STATES} states before the body is
- * complete get a snapshot of their own; after that the last one stands until the body completes, whose final
- * state always gets one. That bounds the work a request's body causes on its thread (see docs/agent.md).
+ * body (the decoding of a complete body can differ from that of its prefix). A program may work on a long body while it
+ * reads it. Then {@link #next} hands out only what is new, so that the work grows with the body and not with its square.
  */
 public final class RequestBody {
   /** The cap: bytes on the stream path, characters on the reader path. A client can hide what it sent only behind more than this. */
-  public static final int MAX_UNITS = 1 << 20;
+  public static final int MAX_UNITS = 4000000;
   /** How much is kept of a body that is not text. */
   static final int MAX_BINARY = 1 << 16;
-  /** The states before the body completes that get a snapshot (and a decision) of their own. */
-  public static final int MAX_STATES = 16;
-  /** The rule evaluations the body states of one request may cause: past it, none of them is decided again ({@link #evaluate}). */
-  public static final int MAX_EVALUATIONS = 2 * MAX_STATES + 2;
   private static final int FIRST_CAPACITY = 1024;
   /** A buffer this size or smaller is kept, zeroed, for the thread's next request; a larger one is dropped. */
   static final int KEPT_CAPACITY = FIRST_CAPACITY;
-  /** The memory that all requests together may take for buffers beyond their first. Without it a client could exhaust the program's. */
+  /** The memory that each request may take whatever the others do, so that a few large ones do not hide the others. */
+  private static final int FREE = 1 << 14;
+  /** The memory that all requests together may take beyond that. Without it a client could exhaust the program's. */
   private static final long BUDGET = Math.max(1L << 24, Runtime.getRuntime().maxMemory() >> 5);
   private static final AtomicLong TAKEN = new AtomicLong();
 
   static final int UNKNOWN = 0;
-  static final int NONE = 1;
   static final int JSON = 2;
   public static final int FORM = 3;
   static final int TEXT = 4;
@@ -72,17 +67,25 @@ public final class RequestBody {
   private Object source;
   // The source of the read that holds the claim, which becomes the source when the read returns data.
   private Object candidate;
-  // Rule evaluations caused by this request's body states (see MAX_EVALUATIONS).
-  private int evaluations;
   // Where the NIO buffer of the current read stood when the read started; -1 when the read is not into one.
   int bufferStart = -1;
   // The block the engine threw on this request's body: every later read of the request throws it again.
   RuntimeException denial;
   // The last record was a line from readLine, whose terminator is recorded when another record follows.
   private boolean lineOpen;
-  // Snapshots built for states before the body completed (see MAX_STATES).
-  private int builds;
+  // How much of the body was handed out, and in which state it was then.
+  private int given;
+  private int givenVersion;
+  // Where the value begins that was the last one then, and up to where everything was finished.
+  private int begin;
+  private int finished;
+  // Whether something was handed out without what is before it.
+  private boolean inPieces;
+  private LastValue last;
   private int kind;
+  // Whether the client says that it packed the body. The server may have unpacked it before the program reads it.
+  private boolean packed;
+  private String contentType;
   private String encoding;
   private long contentLength;
   private int bytesPerChar;
@@ -127,14 +130,20 @@ public final class RequestBody {
     candidate = null;
     depth = 0;
     claimDepth = 0;
-    evaluations = 0;
     bufferStart = -1;
     denial = null;
     lineOpen = false;
-    builds = 0;
+    given = 0;
+    givenVersion = 0;
+    begin = 0;
+    finished = 0;
+    inPieces = false;
+    last = null;
     active = false;
     done = false;
     kind = UNKNOWN;
+    packed = false;
+    contentType = null;
     encoding = null;
     contentLength = -1;
     bytesPerChar = -1;
@@ -379,18 +388,6 @@ public final class RequestBody {
     return toEnd ? ended() || due : due;
   }
 
-  /** Whether the request's body may cause one more rule evaluation; counts it when it may. At most {@link #MAX_EVALUATIONS} per request. */
-  public boolean evaluate() {
-    if (evaluations >= MAX_EVALUATIONS) return false;
-    evaluations++;
-    return true;
-  }
-
-  /** The rule evaluations the request's body states caused so far. */
-  public int evaluations() {
-    return evaluations;
-  }
-
   // ---- state for the hooks and the engine ---------------------------------------------------------------------
 
   public int version() {
@@ -406,23 +403,52 @@ public final class RequestBody {
     return done;
   }
 
-  /**
-   * The text and values recorded so far, or null before the first body byte. Built once per state, and for at
-   * most {@link #MAX_STATES} states before the body completes: past that, the last one built stands until the
-   * body is complete. A snapshot is decided when its version has not been decided yet.
-   */
+  /** All that was recorded so far, or null before the first body byte. Built once per state. */
   public RequestBodySnapshot snapshot() {
     if (version == 0) return null;
-    RequestBodySnapshot current = snapshot;
-    if (current != null && (current.version() == version || (!done && builds >= MAX_STATES))) return current;
-    if (!done) builds++;
-    String text = charMode ? new String(chars, 0, charCount)
-        : kind == BINARY ? new String(bytes, 0, byteCount, StandardCharsets.ISO_8859_1)
-        : kind == MULTIPART ? new String(bytes, 0, byteCount, BodyText.charset(encoding))
-        : BodyText.decode(bytes, byteCount, encoding, done && !truncated);
-    current = new RequestBodySnapshot(text, kind, version, truncated);
-    snapshot = current;
-    return current;
+    if (snapshot == null || snapshot.version() != version) snapshot = from(0);
+    return snapshot;
+  }
+
+  /**
+   * What is new since the last call, or null when nothing is. The first call hands out all that is there. What comes later
+   * begins with the value that was the last one then. When the body ends after several pieces, all of it is handed out once
+   * more, because a program may take all of it for one value.
+   */
+  public RequestBodySnapshot next() {
+    if (version == givenVersion) return null;
+    int size = charMode ? charCount : byteCount;
+    if (size == given && !(done && inPieces)) return null;
+    int from = 0;
+    if (!done) {
+      if (last == null) last = new LastValue(kind);
+      if (parts == null && goesOn(size)) last.read(bytes, charMode ? chars : null, size);
+      int now = parts == null ? last.finished() : parts.begin();
+      // A value is handed out from its beginning each time. So wait until it is finished or there is much more of it.
+      if (now == finished && size - given < (given - begin) / 4) return null;
+      from = begin;
+      begin = parts == null ? last.begin() : parts.begin();
+      finished = now;
+    }
+    inPieces |= from > 0;
+    given = size;
+    givenVersion = version;
+    return from == 0 ? snapshot() : from(from);
+  }
+
+  /** Whether the end of the body tells something without its beginning. */
+  private boolean goesOn(int size) {
+    return kind != BINARY && kind != MULTIPART && (charMode || !packed && BodyText.isPlain(bytes, size, encoding));
+  }
+
+  private RequestBodySnapshot from(int start) {
+    if (charMode) return new RequestBodySnapshot(new String(chars, start, charCount - start), kind, version, truncated, start > 0);
+    if (packed) return RequestBodySnapshot.of(Packed.open(bytes, byteCount, MAX_UNITS), contentType, version, truncated);
+    int size = byteCount - start;
+    String text = kind == BINARY ? new String(bytes, start, size, StandardCharsets.ISO_8859_1)
+        : kind == MULTIPART ? new String(bytes, start, size, BodyText.charset(encoding))
+        : BodyText.decode(bytes, start, size, BodyText.charset(bytes, byteCount, encoding), done && !truncated);
+    return new RequestBodySnapshot(text, kind, version, truncated, start > 0);
   }
 
   // ---- internals ----------------------------------------------------------------------------------------------
@@ -433,12 +459,7 @@ public final class RequestBody {
     if (kind == UNKNOWN) {
       readMetadata();
       charMode = characters;
-      if (kind == NONE) {
-        done = true;
-        recompute();
-        return false;
-      }
-      if (kind == MULTIPART && !characters) parts = new PartsFilter();
+      if (kind == MULTIPART && !characters && !packed) parts = new PartsFilter();
     }
     return charMode == characters;
   }
@@ -500,14 +521,13 @@ public final class RequestBody {
   }
 
   private boolean takeOfBudget(long size) {
-    if (size <= KEPT_CAPACITY) return true;
-    long more = size - taken;
+    long more = size - FREE - taken;
     if (more <= 0) return true;
     if (TAKEN.addAndGet(more) > BUDGET) {
       TAKEN.addAndGet(-more);
       return false;
     }
-    taken = size;
+    taken += more;
     return true;
   }
 
@@ -532,14 +552,16 @@ public final class RequestBody {
     if (request == null) return;
     try {
       Method[] methods = METHODS.get(ServletContracts.of(request));
-      String contentType = (String) call(methods[0], request);
+      contentType = (String) call(methods[0], request);
       encoding = (String) call(methods[1], request);
       Object length = call(methods[2], request);
       if (length == null) length = call(methods[3], request);
       if (length instanceof Number) contentLength = ((Number) length).longValue();
       String coding = (String) call(methods[4], request, "Content-Encoding");
-      kind = coding != null && !coding.trim().isEmpty() && !"identity".equalsIgnoreCase(coding.trim())
-          ? NONE : kindOf(contentType);
+      packed = coding != null && !coding.trim().isEmpty() && !"identity".equalsIgnoreCase(coding.trim());
+      // It says how long the packed body is, and the program may get more than that.
+      if (packed) contentLength = -1;
+      kind = kindOf(contentType);
       if (encoding == null) encoding = charsetParameter(contentType);
       bytesPerChar = BodyText.bytesPerCharKind(encoding);
     } catch (Throwable unreadable) {

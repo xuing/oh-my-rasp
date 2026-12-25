@@ -26,7 +26,7 @@ A JVM that is given the agent more than once runs it once. The first copy the JV
 
 ## What the package contains
 
-The agent has **20** hook modules and **39** rules, which [DETECTION-COVERAGE.md](../../java-agent/docs/DETECTION-COVERAGE.md) lists. **123** Vulhub acceptance scripts run the exploit on a supported JVM.
+The agent has **21** hook modules and **39** rules, which [DETECTION-COVERAGE.md](../../java-agent/docs/DETECTION-COVERAGE.md) lists. **123** Vulhub acceptance scripts run the exploit on a supported JVM.
 
 The [rule cases](../../java-agent/docs/RULE-CASES.md) run ordinary operations that look like an attack next to the attacks, on every tested Java version. The tests fail when the agent stops one.
 

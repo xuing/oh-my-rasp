@@ -72,3 +72,15 @@ why = "Tests log in as admin with the password admin."
 app = "cxf"
 tests = ["org.apache.cxf.transport.servlet.ServletControllerTest"]
 why = "It counts how often the program asks a mock request for its address, and the agent asks for it as well."
+
+[[expected]]
+app = "activemq"
+rule = "create_type"
+details = 'java\.lang\.ProcessBuilder'
+tests = [
+    "org.apache.activemq.transport.stomp.StompTest",
+    "org.apache.activemq.transport.stomp.auto.StompAutoNioSslTest",
+    "org.apache.activemq.transport.stomp.auto.StompAutoNioTest",
+    "org.apache.activemq.transport.stomp.auto.StompAutoTest",
+]
+why = "They send an object in XML that would start a program, to see that the broker refuses it."

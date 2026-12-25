@@ -31,6 +31,13 @@ record CallStack(List<Frame> frames, List<Code> code) {
     return new CallStack(frames, code);
   }
 
+  /** Whether this thread is loading a class. */
+  static boolean isLoading() {
+    boolean[] found = {false};
+    Platform.get().callers((type, name, method) -> !(found[0] = method.equals("loadClass") && (type == null || ClassLoader.class.isAssignableFrom(type))));
+    return found[0];
+  }
+
   /** Whether a type whose name has both of these parts is at work. */
   static boolean has(String part, String other) {
     boolean[] found = {false};

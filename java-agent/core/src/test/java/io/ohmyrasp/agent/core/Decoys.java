@@ -38,6 +38,6 @@ final class Decoys {
     for (Input input : request.index().sent()) written.add(input.place(), input.text());
     if (!first) written.add(decoy.place(), decoy.text());
     return new Observation.Known(seen.operation(), seen.stack(), seen.silent(),
-        new Request.Known(written.all(), request.caller(), request.from(), request.isAnswered(), request.port()), seen.content(), seen.literals(), seen.runningLiterals());
+        new Request.Known(written.all(), request.caller(), request.from(), request.isAnswered(), request.isCut(), request.port()), seen.content(), seen.literals(), seen.runningLiterals());
   }
 }

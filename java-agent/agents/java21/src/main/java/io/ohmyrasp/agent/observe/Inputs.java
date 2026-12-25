@@ -3,30 +3,38 @@ package io.ohmyrasp.agent.observe;
 import io.ohmyrasp.agent.core.Index;
 import io.ohmyrasp.agent.core.Written;
 import io.ohmyrasp.agent.hook.ServedRequest;
+import io.ohmyrasp.agent.http.RequestBodySnapshot;
 import io.ohmyrasp.agent.model.RequestContext;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
-/** The request this thread serves, each fact worked out when somebody asks for it. */
+/**
+ * The request this thread serves, each fact worked out when somebody asks for it. A program reads it bit by bit, and may work
+ * on the first ones before it reads the next. So what is new is added to what is there.
+ */
 final class Inputs extends Sent {
-  /** The last request this thread asked for. It changes only when more of the body or of an answer was read. */
+  /** The last request this thread asked for. */
   private static final ThreadLocal<Inputs> LAST = new ThreadLocal<>();
 
   private final RequestContext context;
-  /** What the program had read of the request by the time we made this. */
-  private final Object state;
-  private final int answers;
+  /** What the program found when it decrypted something in the request. */
+  private final List<String> opened = new ArrayList<>();
+  // What was taken apart by now.
+  private Map<String, List<String>> parameters;
+  private RequestBodySnapshot body;
+  private int answers;
+  private int openedBefore;
 
   private Inputs(RequestContext context) {
     this.context = context;
-    this.state = context.state();
-    this.answers = Answers.size();
   }
 
   static Inputs of(RequestContext context) {
     Inputs last = LAST.get();
-    if (last == null || last.context != context || last.state != context.state() || last.answers != Answers.size()) {
-      LAST.set(last = new Inputs(context));
-    }
+    if (last == null || last.context != context) LAST.set(last = new Inputs(context));
     return last;
   }
 
@@ -37,11 +45,41 @@ final class Inputs extends Sent {
 
   /** Everything a client can write in a request, each text in every form in which the program may take it up. The most telling place comes first. */
   @Override
-  Index read() {
+  Written read() {
     var written = new Written();
-    add(written, context, asked("request_uri", context.uri()), asked("query_string", context.query()));
-    Answers.addTo(written, context);
+    parameters = context.parameters();
+    body = null;
+    answers = 0;
+    openedBefore = 0;
+    addParameters(written, parameters);
+    addHead(written, context, asked("request_uri", context.uri()), asked("query_string", context.query()));
+    return written;
+  }
+
+  @Override
+  public Index index() {
+    Written written = written();
+    Map<String, List<String>> before = parameters;
+    parameters = context.parameters();
+    for (Map.Entry<String, List<String>> each : parameters.entrySet()) if (before.get(each.getKey()) != each.getValue()) written.addParameter(each.getKey(), each.getValue());
+    List<RequestBodySnapshot> pieces = context.bodyPieces();
+    for (int i = body == null ? 0 : pieces.indexOf(body) + 1; i < pieces.size(); i++) addBody(written, body = pieces.get(i));
+    if (answers != Answers.size()) Answers.addTo(written, context);
+    answers = Answers.size();
+    while (openedBefore < opened.size()) written.add("decrypted", opened.get(openedBefore++));
     return written.all();
+  }
+
+  @Override
+  void opened(String text) {
+    opened.add(text);
+  }
+
+  @Override
+  boolean holds(byte[] bytes) {
+    String text = new String(bytes, StandardCharsets.ISO_8859_1);
+    for (RequestBodySnapshot piece : context.bodyPieces()) if (!piece.isText() && piece.text().contains(text)) return true;
+    return false;
   }
 
   /** What the client asked for, when another thread takes the request up again under an address that the program chose. */
@@ -60,6 +98,12 @@ final class Inputs extends Sent {
   @Override
   public Caller caller() {
     return orBySecret(Login.caller(ServedRequest.object()));
+  }
+
+  @Override
+  public boolean isCut() {
+    List<RequestBodySnapshot> pieces = context.bodyPieces();
+    return !pieces.isEmpty() && pieces.get(pieces.size() - 1).isCut();
   }
 
   @Override

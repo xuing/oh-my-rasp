@@ -287,6 +287,9 @@ before the hooked code existed). `never`: not reported.
 | `org.conscrypt:conscrypt-openjdk-uber` | 1.0.0 | 3 |
 | `org.conscrypt:conscrypt-openjdk-uber` | 2.5.2 | 3 |
 | `org.conscrypt:conscrypt-openjdk-uber` | 2.10.0 | 1 |
+| `org.bouncycastle:bcprov-jdk15on` | 1.57 | 1 |
+| `org.bouncycastle:bcprov-jdk15on` | 1.70 | 1 |
+| `org.bouncycastle:bcprov-jdk18on` | 1.87 | 1 |
 | `org.bouncycastle:bctls-jdk15on` | 1.60 | 3 |
 | `org.bouncycastle:bctls-jdk18on` | 1.87 | 3 |
 | `io.netty:netty-transport-native-epoll` | 4.0.56.Final | 1 |

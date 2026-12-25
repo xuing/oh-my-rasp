@@ -7,13 +7,17 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.zip.GZIPOutputStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -181,6 +185,49 @@ class RequestBodyTest {
     }
   }
 
+  /** Only of a file nobody expects to see all. */
+  @Test
+  void aLongFieldIsKept() {
+    char[] data = new char[3 * PartsFilter.CONTENT_KEPT];
+    Arrays.fill(data, ' ');
+    Map<String, List<String>> values = multipart(form("name=\"filename\"\r\n\r\n" + new String(data) + "x' or 1=1", "name=\"b\"\r\n\r\nend"), 8192);
+    assertTrue(values.get("filename").get(0).endsWith("x' or 1=1"));
+    assertEquals(Collections.singletonList("end"), values.get("b"));
+  }
+
+  /** A program may put away one file before it reads the next. */
+  @Test
+  void aPartIsHandedOutWhenTheNextOneBegins() {
+    byte[] bytes = form("name=\"a\"; filename=\"a.png\"\r\n\r\n" + String.join("", Collections.nCopies(3000, "abc\n")), "name=\"b\"\r\n\r\none",
+        "name=\"c\"\r\n\r\ntwo", "name=\"d\"\r\n\r\nthree").getBytes(StandardCharsets.UTF_8);
+    RequestBody body = request("multipart/form-data; boundary=XyZ", null, -1);
+    Map<String, List<String>> known = new HashMap<String, List<String>>();
+    for (int at = 0; at < bytes.length; at += 10) {
+      read(bytes, at, Math.min(10, bytes.length - at));
+      RequestBodySnapshot piece = body.next();
+      if (piece != null) known.putAll(piece.values().parameters());
+      if (at > bytes.length - 50) assertEquals(Collections.singletonList("one"), known.get("b"));
+    }
+    assertEquals(Collections.singletonList("two"), known.get("c"));
+  }
+
+  /** A reader of XML or JSON goes by the bytes, so a client may choose an encoding that few expect. */
+  @Test
+  void theBytesShowHowTheyAreEncoded() {
+    String xml = "<?xml version=\"1.0\"?><!DOCTYPE a [<!ENTITY b SYSTEM \"file:///etc/passwd\">]><a>&b;</a>";
+    for (String charset : new String[] {"UTF-8", "UTF-16", "UTF-16LE", "UTF-16BE", "UTF-32", "UTF-32LE", "IBM037"}) {
+      byte[] bytes = xml.getBytes(Charset.forName(charset));
+      for (String said : new String[] {null, "UTF-8"}) {
+        RequestBody body = request("application/xml", said, bytes.length);
+        read(bytes, 0, 40);
+        body.next();
+        read(bytes, 40, bytes.length - 40);
+        assertEquals(xml, body.next().text(), charset);
+        leaveRequest();
+      }
+    }
+  }
+
   @Test
   void aLineOfDashesInAFileIsContent() {
     String sql = "-- a comment\n--\n--- another\nselect 1;\n--x\nname without end";
@@ -245,10 +292,24 @@ class RequestBodyTest {
   }
 
   @Test
-  void aCompressedBodyIsNotRecorded() {
-    RequestBody gzip = request(new FakeRequest("application/json", null, 4, "gzip"));
-    assertFalse(read(new byte[] {0x1f, (byte) 0x8b, 8, 0}, 0, 4));
-    assertNull(gzip.snapshot());
+  void aPackedBodyIsUnpackedAsFarAsItIsThere() throws Exception {
+    String text = "{\"q\":\"packed\"}";
+    ByteArrayOutputStream packed = new ByteArrayOutputStream();
+    GZIPOutputStream out = new GZIPOutputStream(packed);
+    out.write(text.getBytes(StandardCharsets.UTF_8));
+    out.close();
+    byte[] bytes = packed.toByteArray();
+    RequestBody body = request(new FakeRequest("application/json", null, bytes.length, "gzip"));
+    read(bytes, 0, bytes.length - 6);
+    assertEquals(text, body.next().text(), "only the checksum is missing");
+    read(bytes, bytes.length - 6, 6);
+    read(bytes, 0, -1);
+    assertEquals(text, body.next().text());
+    // The server unpacked it, and what the client said of its length is about something else.
+    body = request(new FakeRequest("application/json", null, 3, "gzip"));
+    read(text.getBytes(StandardCharsets.UTF_8), 0, 6);
+    read(text.getBytes(StandardCharsets.UTF_8), 6, text.length() - 6);
+    assertEquals(Collections.singletonList("packed"), body.next().values().parameters().get("q"));
   }
 
   @Test
@@ -566,20 +627,74 @@ class RequestBodyTest {
     assertEquals("a\nb", body.snapshot().text());
   }
 
-  @Test
-  void theStatesBeforeCompletionThatGetASnapshotAreBounded() {
-    byte[] text = new byte[200];
-    Arrays.fill(text, (byte) 'a');
-    RequestBody body = request("text/plain", null, text.length);
-    java.util.Set<RequestBodySnapshot> built = java.util.Collections.newSetFromMap(
-        new java.util.IdentityHashMap<RequestBodySnapshot, Boolean>());
-    for (int i = 0; i < text.length - 1; i++) {
-      read(text, i, 1); // one byte per read, and a hook that decides after each
-      built.add(body.snapshot());
+  /**
+   * Reads {@code text} bit by bit. Each of {@code values}, which stand in it in this order, has to be handed out as soon as
+   * the program has it, together with what is around it.
+   */
+  private void handsOut(String type, Charset charset, String text, String... values) {
+    byte[] bytes = text.getBytes(charset);
+    for (int size : new int[] {1, 7, 100, 8192}) {
+      RequestBody body = request(type, charset.name(), -1);
+      long handedOut = 0;
+      int next = 0;
+      for (int at = 0; at < bytes.length; at += size) {
+        read(bytes, at, Math.min(size, bytes.length - at));
+        String so = new String(bytes, 0, Math.min(at + size, bytes.length), charset);
+        RequestBodySnapshot piece = body.next();
+        if (piece != null) handedOut += piece.text().length();
+        for (; next < values.length && so.contains(values[next]); next++) {
+          assertNotNull(piece, values[next]);
+          assertTrue(piece.text().contains(values[next]), size + " at a time, " + values[next] + " is not in " + piece.text());
+        }
+      }
+      assertEquals(values.length, next);
+      assertTrue(handedOut < 12L * text.length() + 1000, handedOut + " characters handed out of " + text.length() + ", " + size + " at a time");
+      read(bytes, 0, -1);
+      RequestBodySnapshot whole = body.next();
+      if (whole != null) assertEquals(text.replace("\ufeff", ""), whole.text());
+      leaveRequest();
     }
-    assertEquals(RequestBody.MAX_STATES, built.size());
-    assertTrue(read(text, text.length - 1, 1));
-    assertEquals(text.length, body.snapshot().text().length(), "the complete body always gets its snapshot");
+  }
+
+  @Test
+  void aValueIsHandedOutWholeAsSoonAsTheProgramHasIt() {
+    String much = String.join("", Collections.nCopies(3000, "word "));
+    Charset utf8 = StandardCharsets.UTF_8;
+    handsOut("application/json", utf8, "[{\"id\":1,\"a\":\"" + much + "\"},{\"b\":\"x' or \\\"\\u00e9\"},{\"c\":\"" + much + "\u4e2d\",\"d\":\"e\"}]",
+        "\"" + much + "\"", "\"x' or \\\"\\u00e9\"", "\"" + much + "\u4e2d\"", "\"e\"");
+    handsOut("application/x-ndjson+json", utf8, "{\"a\":\"b\"}\nbroken \" line\n{\"c\":\"" + much + "\"}\n{\"d\":\"e\"}\n", "\"b\"", "\"" + much + "\"", "\"e\"");
+    handsOut("application/xml", utf8, "\ufeff<a b=\"c\">" + much + "</a>\n<d><![CDATA[1 < 2 and <" + much + "]]></d><e>don't</e>",
+        "\"c\">", ">" + much + "<", "<![CDATA[1 < 2 and <" + much + "]]>", "<e>don't<");
+    handsOut("text/csv", utf8, "id,name\n1,x' or 1=1\n2," + much + "\n3,\"y\"\n", "id,name\n", "1,x' or 1=1\n", "2," + much + "\n", "3,\"y\"\n");
+    handsOut("application/x-www-form-urlencoded", utf8, "a=1&b=x%27+or+1&c=" + much.trim() + "&d=2&", "a=1&", "b=x%27+or+1&", "c=" + much.trim() + "&", "d=2&");
+  }
+
+  @Test
+  void aBodyIsHandedOutPieceByPieceAndThenAsAWhole() {
+    StringBuilder text = new StringBuilder();
+    while (text.length() < 40000) text.append("line ").append(text.length()).append(" \u00e9\n");
+    byte[] bytes = text.toString().getBytes(StandardCharsets.UTF_8);
+    RequestBody body = request("text/plain", "UTF-8", bytes.length);
+    int handedOut = 0;
+    for (int at = 0; at < bytes.length; at += 10000) {
+      read(bytes, at, Math.min(10000, bytes.length - at));
+      if (body.done()) break;
+      RequestBodySnapshot piece = body.next();
+      assertEquals(at > 0, piece.goesOn());
+      int from = text.indexOf(piece.text());
+      assertTrue(from >= 0 && from <= handedOut, "nothing is left out");
+      handedOut = from + piece.text().length();
+      assertNull(body.next(), "nothing is new");
+    }
+    assertEquals(text.toString(), body.next().text());
+    assertNull(body.next());
+    // Most programs read all of it before they do anything.
+    body = request("text/plain", "UTF-8", -1);
+    read(bytes, 0, 10000);
+    read(bytes, 10000, bytes.length - 10000);
+    assertEquals(text.toString(), body.next().text());
+    read(bytes, 0, -1);
+    assertNull(body.next(), "that it ends here says nothing new");
   }
 
   @Test

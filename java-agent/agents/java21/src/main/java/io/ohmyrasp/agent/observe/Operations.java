@@ -96,6 +96,7 @@ public final class Operations {
       public Sent run() {
         long started = System.nanoTime();
         try {
+          if (seen.isLoaders()) return null;
           Verdict verdict = Checkpoint.judge(seen);
           RequestContext asking = seen.request() instanceof Arrival arrival ? arrival.context() : request;
           boolean isUnexplained = verdict.author() == Author.UNKNOWN && verdict.action() == Action.RECORD;
@@ -316,6 +317,13 @@ public final class Operations {
 
   public static void answerRead(Object stream, byte[] buffer, int from, int count) {
     if (!off()) quietly(() -> Answers.read(stream, buffer, from, count));
+  }
+
+  /** A cipher made {@code after} of {@code count} bytes of {@code before}. */
+  public static void turned(byte[] before, int from, int count, byte[] after) {
+    if (off()) return;
+    Sent request = sent();
+    quietly(() -> Sealed.turned(request, before, from, count, after));
   }
 
   /** Somebody connected to this program. */
@@ -539,7 +547,7 @@ public final class Operations {
   /** A compiler reads a text of Java. */
   public static void compile(CharSequence source) {
     String text = off() || source == null ? "" : Ask.text(source);
-    if (!text.isEmpty()) judge(new Evaluate(text, Language.EXPRESSION));
+    if (!text.isEmpty()) judge(new Evaluate(text, Language.JAVA));
   }
 
   /** Data named a type, and a library looks for the class file of that name. */

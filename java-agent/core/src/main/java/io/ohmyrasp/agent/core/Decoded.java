@@ -1,14 +1,24 @@
 package io.ohmyrasp.agent.core;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.Inflater;
+import java.util.zip.InflaterInputStream;
 
 /** Undoes, once, the ways in which people write a text so that it passes unchanged through something else. */
 final class Decoded {
   private static final List<String> ENTITIES = List.of("lt", "gt", "amp", "quot", "apos", "sol", "bsol", "semi");
+  private static final int MOST_UNPACKED = 1 << 20;
+  /** Nobody packs less, but many numbers and names of sessions are as long as that. */
+  private static final int LEAST_PACKED = 64;
 
   private Decoded() {}
 
@@ -108,10 +118,7 @@ final class Decoded {
     }
   }
 
-  /**
-   * What {@code text} says when it is text in Base64, or null. The padding may be missing, as it is in addresses. A few
-   * characters that no text has are no reason to look away: somebody may have put them there for that.
-   */
+  /** What {@code text} says when it is text in Base64, or null. The padding may be missing, as it is in addresses. */
   static String base64(String text) {
     int letters = 0;
     int padding = 0;
@@ -131,7 +138,42 @@ final class Decoded {
     } catch (IllegalArgumentException somethingElse) {
       return null;
     }
-    // Most of it is an image or a key. Bytes that no text has say so before we make one of it.
+    String plainly = text(bytes);
+    return plainly != null ? plainly : text(unpacked(bytes));
+  }
+
+  /**
+   * What {@code bytes} hold when they are packed, as far as it can be read. A server that lets people in for others is sent
+   * what it has to know in an address, packed and without the head that says so.
+   */
+  private static byte[] unpacked(byte[] bytes) {
+    boolean isGzip = bytes.length > 2 && bytes[0] == 0x1F && bytes[1] == (byte) 0x8B;
+    boolean isZlib = bytes.length > 2 && bytes[0] == 0x78 && (0x7800 | bytes[1] & 0xFF) % 31 == 0;
+    // The first bits say in which way it was packed, and two of the four ways are for text.
+    boolean isBare = bytes.length >= LEAST_PACKED && (bytes[0] >> 1 & 3) % 3 != 0;
+    var whole = new ByteArrayOutputStream();
+    if (!isGzip && !isZlib && !isBare) return whole.toByteArray();
+    // No text gets as much shorter as nothing but zeros does.
+    int most = Math.min(64 * Math.min(bytes.length, MOST_UNPACKED), MOST_UNPACKED);
+    var packed = new ByteArrayInputStream(bytes);
+    var inflater = new Inflater(!isZlib);
+    try (InputStream in = isGzip ? new GZIPInputStream(packed) : new InflaterInputStream(packed, inflater)) {
+      byte[] some = new byte[4096];
+      for (int count; whole.size() < most && (count = in.read(some)) > 0; ) whole.write(some, 0, count);
+    } catch (IOException somethingElse) {
+      // It only looks like that, or the end is missing.
+    } finally {
+      inflater.end();
+    }
+    return whole.toByteArray();
+  }
+
+  /**
+   * The text that {@code bytes} are, or null when they are something else. A few characters that no text has are no reason to
+   * look away: somebody may have put them there for that.
+   */
+  static String text(byte[] bytes) {
+    // Most of what is no text is an image or a key. Bytes that no text has say so before we make one of it.
     int strange = 0;
     for (byte b : bytes) if (b >= 0 ? isControl((char) b) : b >= (byte) 0xF5 || b == (byte) 0xC0 || b == (byte) 0xC1) strange++;
     if (bytes.length < 2 || 8 * strange > bytes.length) return null;

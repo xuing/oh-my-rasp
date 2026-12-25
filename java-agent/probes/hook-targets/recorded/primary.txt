@@ -5,8 +5,8 @@
 #   library version class method descriptor -> agent owner.method [xN] @ unit[,unit]
 # xN is how many calls to that agent method the unit adds to the method (absent for one). A class under
 # META-INF/versions/N/ of a multi-release JAR carries that prefix.
-# units (20): AgentReachHookModule ArchiveHookModule ArrivalHookModule ConnectHookModule CreateHookModule EntranceHookModule EvaluateHookModule FileHookModule ForwardHookModule IncludeHookModule KnownBugHookModule LoadHookModule ManageHookModule NamedRuleHookModule ParameterHookModule ProcessHookModule QueryHookModule RequestBodyHookModule ResponseHookModule WebFluxHookModule
-# libraries: 437, classes: 355122 (multi-release entries: 171), unreadable by the agent's ASM: 0
+# units (21): AgentReachHookModule ArchiveHookModule ArrivalHookModule CipherHookModule ConnectHookModule CreateHookModule EntranceHookModule EvaluateHookModule FileHookModule ForwardHookModule IncludeHookModule KnownBugHookModule LoadHookModule ManageHookModule NamedRuleHookModule ParameterHookModule ProcessHookModule QueryHookModule RequestBodyHookModule ResponseHookModule WebFluxHookModule
+# libraries: 440, classes: 368337 (multi-release entries: 1188), unreadable by the agent's ASM: 0
 bsh:bsh 1.3.0 bsh/Interpreter eval (Ljava/io/Reader;)Ljava/lang/Object; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeEvaluate @ EvaluateHookModule
 bsh:bsh 1.3.0 bsh/Interpreter eval (Ljava/io/Reader;Lbsh/NameSpace;Ljava/lang/String;)Ljava/lang/Object; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeEvaluate @ EvaluateHookModule
 bsh:bsh 1.3.0 bsh/Interpreter eval (Ljava/lang/String;)Ljava/lang/Object; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeEvaluate @ EvaluateHookModule
@@ -3980,6 +3980,9 @@ org.apache.xmlgraphics:batik-bridge 1.20 org/apache/batik/bridge/UserAgentAdapte
 org.apache.xmlgraphics:batik-bridge 1.7 org/apache/batik/bridge/UserAgentAdapter checkLoadExternalResource (Lorg/apache/batik/util/ParsedURL;Lorg/apache/batik/util/ParsedURL;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeReference @ IncludeHookModule
 org.apache.xmlgraphics:fop 1.1 org/apache/fop/apps/FOURIResolver resolve (Ljava/lang/String;Ljava/lang/String;)Ljavax/xml/transform/Source; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeReference @ IncludeHookModule
 org.apache.xmlgraphics:fop-core 2.12 org/apache/fop/apps/io/InternalResourceResolver getResource (Ljava/lang/String;)Lorg/apache/xmlgraphics/io/Resource; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeReference @ IncludeHookModule
+org.bouncycastle:bcprov-jdk15on 1.57 org/bouncycastle/crypto/engines/SM2Engine processBlock ([BII)[B -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterCipher x2 @ CipherHookModule
+org.bouncycastle:bcprov-jdk15on 1.70 org/bouncycastle/crypto/engines/SM2Engine processBlock ([BII)[B -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterCipher x2 @ CipherHookModule
+org.bouncycastle:bcprov-jdk18on 1.87 org/bouncycastle/crypto/engines/SM2Engine processBlock ([BII)[B -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterCipher x2 @ CipherHookModule
 org.bouncycastle:bctls-jdk15on 1.60 org/bouncycastle/jsse/provider/ProvSSLEngine unwrap (Ljava/nio/ByteBuffer;[Ljava/nio/ByteBuffer;II)Ljavax/net/ssl/SSLEngineResult; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterReceive x2 @ ArrivalHookModule
 org.bouncycastle:bctls-jdk15on 1.60 org/bouncycastle/jsse/provider/ProvSSLEngine unwrap (Ljava/nio/ByteBuffer;[Ljava/nio/ByteBuffer;II)Ljavax/net/ssl/SSLEngineResult; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeReceive @ ArrivalHookModule
 org.bouncycastle:bctls-jdk15on 1.60 org/bouncycastle/jsse/provider/ProvSSLSocketDirect getInputStream ()Ljava/io/InputStream; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterStreamOpen @ ArrivalHookModule

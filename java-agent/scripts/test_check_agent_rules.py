@@ -221,6 +221,16 @@ final class Preloaded {
         self.tree.write(TABLE, table('QueryHookModule() { before("a/B.c", name(), 0); }'))
         self.assertIn("cannot read", self.messages(rules.check_table_hooks(self.root)))
 
+    def test_only_a_few_classes_ask_the_program(self):
+        observe = "agents/java21/src/main/java/io/ohmyrasp/agent/observe/"
+        source = "package io.ohmyrasp.agent.observe;\n/** loader.loadClass(name) in a comment. */\nfinal class %s {\n  Object a(ClassLoader loader) { return %s; }\n}\n"
+        self.tree.write(observe + "Ask.java", source % ("Ask", "method.invoke(loader)"))
+        self.tree.write(observe + "Answers.java", source % ("Answers", '"loader.loadClass(name)"'))
+        self.assertEqual([], rules.check_questions(self.root))
+        for question in ("loader.loadClass(name)", "loader . getResource(name)", "Class.forName(name, false, loader)", "method.invoke(loader)"):
+            self.tree.write(observe + "Answers.java", source % ("Answers", question))
+            self.assertEqual(["Answers.java:4"], [f"{each.path.name}:{each.line}" for each in rules.check_questions(self.root)], question)
+
     def test_core_names_products_only_where_that_belongs(self):
         self.tree.write(CORE + "Judge.java", """package io.ohmyrasp.agent.core;
 /** Tomcat does "org.apache.catalina" in a comment. */

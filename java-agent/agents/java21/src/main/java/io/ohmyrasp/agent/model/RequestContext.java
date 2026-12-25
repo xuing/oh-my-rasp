@@ -43,19 +43,24 @@ public final class RequestContext {
     final Map<String, List<String>> parameters;
     /** Whether some of the parameters came in the body. */
     final boolean isForm;
-    final RequestBodySnapshot body;
+    /** One piece after the other, as the program read them. */
+    final List<RequestBodySnapshot> body;
     private volatile Map<String, List<String>> all;
 
-    Read(Map<String, List<String>> parameters, boolean isForm, RequestBodySnapshot body) {
+    Read(Map<String, List<String>> parameters, boolean isForm, List<RequestBodySnapshot> body) {
       this.parameters = parameters;
       this.isForm = isForm;
       this.body = body;
     }
 
-    /** The parameters, and the names and values in the body. */
+    RequestBodySnapshot last() {
+      return body.isEmpty() ? null : body.get(body.size() - 1);
+    }
+
+    /** The parameters, and the names and values in the last piece of the body, which most often is all of it. */
     Map<String, List<String>> all() {
-      if (body == null) return parameters;
-      if (all == null) all = union(parameters, body.values().parameters());
+      if (body.isEmpty()) return parameters;
+      if (all == null) all = union(parameters, last().values().parameters());
       return all;
     }
   }
@@ -70,7 +75,7 @@ public final class RequestContext {
     String text = orEmpty(body);
     if (text.length() > RequestBody.MAX_UNITS) text = text.substring(0, RequestBody.MAX_UNITS);
     read = new Read(union(Map.of(), parameters == null ? Map.of() : parameters), false,
-        text.isEmpty() ? null : RequestBodySnapshot.of(text, this.headers.get("content-type")));
+        text.isEmpty() ? List.of() : List.of(RequestBodySnapshot.of(text, this.headers.get("content-type"))));
   }
 
   private RequestContext(String method, String uri, String query, Map<String, String> headers, String remoteAddr,
@@ -155,20 +160,15 @@ public final class RequestContext {
     return read.all();
   }
 
-  /** The body as far as the program has read it, or "". */
+  /** The body as the program read it last, or "". That is all of it, unless the program works on it while it reads it. */
   public String body() {
-    RequestBodySnapshot body = read.body;
+    RequestBodySnapshot body = read.last();
     return body == null ? "" : body.text();
   }
 
-  /** The body as far as the program has read it, or null. */
-  public RequestBodySnapshot bodySnapshot() {
+  /** The body as far as the program has read it, piece by piece. */
+  public List<RequestBodySnapshot> bodyPieces() {
     return read.body;
-  }
-
-  /** Something that is another object after the program has read more. */
-  public Object state() {
-    return read;
   }
 
   /** The program got these parameters. @return whether there is something new in them */
@@ -180,10 +180,13 @@ public final class RequestContext {
     return true;
   }
 
-  /** The program has read the body as far as this. */
-  public void observeBody(RequestBodySnapshot body) {
+  /** The program has read {@code piece} of the body, or all of it from the beginning. */
+  public void observeBody(RequestBodySnapshot piece) {
     Read before = read;
-    if (body != null && body != before.body) read = new Read(before.parameters, before.isForm, body);
+    var pieces = new ArrayList<RequestBodySnapshot>();
+    if (piece.goesOn()) pieces.addAll(before.body);
+    pieces.add(piece);
+    read = new Read(before.parameters, before.isForm, Collections.unmodifiableList(pieces));
   }
 
   /** Whether {@code something} comes up for the first time in this request. Without a request everything is new. */
@@ -196,13 +199,13 @@ public final class RequestContext {
 
   /** Whether an event must not show the parameters as they are, because some of them came in the body. */
   public boolean bodyDerived() {
-    return copiedWithBody || read.isForm || read.body != null;
+    return copiedWithBody || read.isForm || !read.body.isEmpty();
   }
 
   /** A copy that shows other parts instead, and no body. */
   public RequestContext rewritten(String query, Map<String, List<String>> parameters, Map<String, String> headers) {
     return new RequestContext(method, uri, orEmpty(query), lowerCased(headers), remoteAddr, dispatcherType, bodyDerived(),
-        remembered, new Read(union(Map.of(), parameters), false, null));
+        remembered, new Read(union(Map.of(), parameters), false, List.of()));
   }
 
   public RequestContext withoutBody() {

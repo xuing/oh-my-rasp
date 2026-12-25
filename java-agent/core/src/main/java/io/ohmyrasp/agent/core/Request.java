@@ -30,6 +30,11 @@ public interface Request {
     return false;
   }
 
+  /** Whether the client sent more text than was kept of it. */
+  default boolean isCut() {
+    return false;
+  }
+
   /** The port of this machine at which the program got it, or 0 when that is not known. */
   default int port() {
     return 0;
@@ -91,9 +96,9 @@ public interface Request {
   }
 
   /** A request whose facts are all known. */
-  record Known(Index index, Caller caller, From from, boolean isAnswered, int port) implements Request {
+  record Known(Index index, Caller caller, From from, boolean isAnswered, boolean isCut, int port) implements Request {
     public Known(List<Input> inputs, Caller caller, From from) {
-      this(new Index(inputs), caller, from, false, 0);
+      this(new Index(inputs), caller, from, false, false, 0);
     }
   }
 }

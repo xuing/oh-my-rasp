@@ -8,35 +8,51 @@ import java.util.regex.Pattern;
 public record Database(String url) implements Operation {
   /** Options that make a driver rebuild objects a server sends, send it local files, or load native code. */
   private static final List<String> SWITCHES = List.of(
-      "autodeserialize", "allowloadlocalinfile", "allowurlinlocalinfile", "enable_load_extension", "startmaster", "startslave");
+      "autodeserialize", "allowloadlocalinfile", "allowurlinlocalinfile", "allowlocalinfile", "enable_load_extension", "startmaster", "startslave");
 
   /** Options whose value is a script, a command or a file that names code. */
   private static final List<String> SCRIPTS = List.of("init", "model", "browser", "openbrowsercommand", "krbjaasfile", "initfile", "derby.database.classpath");
 
+  /** The URL, and what a driver makes of it that takes {@code %61} for a letter and leaves out a backslash. */
   @Override
   public List<String> texts() {
-    return List.of(url);
+    String read = read();
+    return read.equals(url) ? List.of(url) : List.of(url, read);
+  }
+
+  private String read() {
+    return Decoded.percent(url).replace("\\", "");
   }
 
   @Override
   public Choice whole() {
-    return decidedBy(0, new Part(Author.CONTENT, 0, url.length(), null, null));
+    return decides(read(), new Part(Author.CONTENT, 0, read().length(), null, null));
   }
 
   @Override
   public Choice decidedBy(int index, Part part) {
+    return decides(texts().get(index), part);
+  }
+
+  private static Choice decides(String url, Part part) {
     String lower = url.toLowerCase(Locale.ROOT);
     // A driver may take the database itself from another place.
     int remote = lower.indexOf(":resource:");
     if (remote >= 0 && Address.isRemote(url.substring(remote + 10)) && part.touches(remote + 10, url.length()) && !part.isWordOf(url)) return Choice.LOAD_CODE;
     for (int equals = url.indexOf('='); equals >= 0; equals = url.indexOf('=', equals + 1)) {
-      int from = equals;
+      int end = equals;
+      while (end > 0 && url.charAt(end - 1) <= ' ') end--;
+      int from = end;
       while (from > 0 && isName(url.charAt(from - 1))) from--;
       int to = equals + 1;
       while (to < url.length() && "&;,)".indexOf(url.charAt(to)) < 0) to++;
-      // Who writes an option gives it its name. Where the program did, the whole value counts, but not a word such as "true".
-      if (!part.covers(from, equals + 1) && (!part.covers(equals + 1, to) || part.isWordOf(url))) continue;
-      Choice choice = optionDecides(lower.substring(from, equals), url.substring(equals + 1, to));
+      String name = lower.substring(from, end);
+      // Who writes an option gives it its name. The program may only put the names and the values together that it was sent,
+      // and nobody says the name of a switch by chance. Where the program chose the name, the whole value counts, but not a
+      // word such as "true".
+      boolean isNamed = part.covers(from, equals + 1) || SWITCHES.contains(name) && part.covers(from, end);
+      if (!isNamed && (!part.covers(equals + 1, to) || part.isWordOf(url))) continue;
+      Choice choice = optionDecides(name, url.substring(equals + 1, to).trim());
       if (choice != null) return choice;
     }
     return null;
@@ -67,7 +83,7 @@ public record Database(String url) implements Operation {
   /** A driver is told to rebuild objects and to run the query whose answer it rebuilds, or to run a script from elsewhere. */
   @Override
   public boolean isKnownAttack() {
-    String lower = url.toLowerCase(Locale.ROOT);
+    String lower = read().toLowerCase(Locale.ROOT);
     if (lower.contains("autodeserialize=true") && (lower.contains("statusdiffinterceptor") || lower.contains("detectcustomcollations=true"))) return true;
     int script = lower.indexOf("runscript");
     return script >= 0 && Pattern.compile("['\"]?(?:https?|ftp)://").matcher(lower.substring(script)).find() || KnownAttack.isCallback(Address.host(url));

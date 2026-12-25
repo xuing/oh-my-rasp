@@ -5,12 +5,17 @@ import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.ohmyrasp.agent.core.Request.Input;
+import java.io.ByteArrayOutputStream;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.zip.Deflater;
+import java.util.zip.DeflaterOutputStream;
+import java.util.zip.GZIPOutputStream;
 import org.junit.jupiter.api.Test;
 
 class WrittenTest {
@@ -50,6 +55,41 @@ class WrittenTest {
       assertTrue(parameter(Base64.getEncoder().encodeToString(bytes)).contains(text), text);
       assertTrue(parameter(Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)).contains(text), text);
     }
+  }
+
+  @Test
+  void textThatWasPackedBeforeIsThereToo() throws Exception {
+    var gzip = new ByteArrayOutputStream();
+    try (var out = new GZIPOutputStream(gzip)) {
+      out.write("x' or 1=1 --".getBytes(StandardCharsets.UTF_8));
+    }
+    var zlib = new ByteArrayOutputStream();
+    try (var out = new DeflaterOutputStream(zlib)) {
+      out.write("x' or 1=1 --".getBytes(StandardCharsets.UTF_8));
+    }
+    for (var packed : List.of(gzip, zlib)) assertTrue(parameter(Base64.getEncoder().encodeToString(packed.toByteArray())).contains("x' or 1=1 --"));
+
+    // That is how a client brings along who it is, as somebody else says.
+    var bare = new ByteArrayOutputStream();
+    try (var out = new DeflaterOutputStream(bare, new Deflater(Deflater.DEFAULT_COMPRESSION, true))) {
+      out.write("<!DOCTYPE a [<!ENTITY b SYSTEM \"file:///etc/passwd\">]><samlp:AuthnRequest ID=\"7\"><saml:Issuer>&b;</saml:Issuer></samlp:AuthnRequest>".getBytes(StandardCharsets.UTF_8));
+    }
+    var written = new Written();
+    written.add("query", "SAMLRequest=" + URLEncoder.encode(Base64.getEncoder().encodeToString(bare.toByteArray()), StandardCharsets.UTF_8));
+    written.addParameter("SAMLRequest", List.of(Base64.getEncoder().encodeToString(bare.toByteArray())));
+    assertTrue(texts(written).contains("file:///etc/passwd"));
+  }
+
+  @Test
+  void aTokenIsTakenApartWhereverItIs() {
+    var encoder = Base64.getUrlEncoder().withoutPadding();
+    String token = encoder.encodeToString("{\"alg\":\"HS256\",\"kid\":\"../../dev/null\"}".getBytes(StandardCharsets.UTF_8)) + '.'
+        + encoder.encodeToString("{\"sub\":\"x' or 1=1 --\"}".getBytes(StandardCharsets.UTF_8)) + ".c2lnbmF0dXJl";
+    assertTrue(parameter(token).containsAll(Set.of("../../dev/null", "x' or 1=1 --")));
+    assertTrue(body("{\"id_token\":\"" + token + "\"}").contains("x' or 1=1 --"));
+    var written = new Written();
+    written.addHeader("Cookie", "a=b; session=" + token);
+    assertTrue(texts(written).contains("../../dev/null"));
   }
 
   @Test

@@ -35,6 +35,7 @@ ArrivalHookModule org/conscrypt/ConscryptFileDescriptorSocket$SSLInputStream rep
 ArrivalHookModule org/neo4j/driver/internal/shaded/io/netty/channel/DefaultChannelPipeline report fireChannelRead(Ljava/lang/Object;)Lorg/neo4j/driver/internal/shaded/io/netty/channel/ChannelPipeline;=beforeNettyRead
 ArrivalHookModule org/neo4j/driver/internal/shaded/io/netty/handler/ssl/ReferenceCountedOpenSslEngine report unwrap([Ljava/nio/ByteBuffer;II[Ljava/nio/ByteBuffer;II)Ljavax/net/ssl/SSLEngineResult;=afterReceive,beforeReceive
 ArrivalHookModule org/wildfly/openssl/OpenSSLEngine report unwrap(Ljava/nio/ByteBuffer;[Ljava/nio/ByteBuffer;II)Ljavax/net/ssl/SSLEngineResult;=afterReceive,beforeReceive
+CipherHookModule org/bouncycastle/crypto/engines/SM2Engine report processBlock([BII)[B=afterCipher
 ConnectHookModule io/netty/channel/epoll/AbstractEpollChannel report doConnect(Ljava/net/SocketAddress;Ljava/net/SocketAddress;)Z=beforeConnect
 ConnectHookModule io/netty/channel/kqueue/AbstractKQueueChannel report doConnect(Ljava/net/SocketAddress;Ljava/net/SocketAddress;)Z=beforeConnect
 ConnectHookModule io/netty/channel/uring/AbstractIoUringChannel$AbstractUringUnsafe report connect(Ljava/net/SocketAddress;Ljava/net/SocketAddress;Lio/netty/channel/ChannelPromise;)V=beforeConnect
@@ -211,4 +212,4 @@ ResponseHookModule org/spark_project/jetty/server/HttpOutput report write(Ljava/
 ResponseHookModule org/sparkproject/jetty/ee10/servlet/HttpOutput report write(Ljava/nio/ByteBuffer;)V=observeResponseByteBuffer write([BII)V=observeResponseBytes
 ResponseHookModule org/sparkproject/jetty/server/HttpOutput report write(Ljava/nio/ByteBuffer;)V=observeResponseByteBuffer write([BII)V=observeResponseBytes
 WebFluxHookModule org/springframework/web/server/adapter/HttpWebHandlerAdapter report handle(Lorg/springframework/http/server/reactive/ServerHttpRequest;Lorg/springframework/http/server/reactive/ServerHttpResponse;)Lreactor/core/publisher/Mono;=afterHandle
-#! end rows=208 sha256=039ac3aab164f998c1fd15f4591098079896bb943eac5fb7d1a809a707be3b60
+#! end rows=209 sha256=81d8ccb548fb63a6f81808b0fda37a4f9c9d606376a1aa8b11a544ed2f63457a

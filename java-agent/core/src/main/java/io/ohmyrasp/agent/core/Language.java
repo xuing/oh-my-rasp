@@ -16,6 +16,8 @@ public enum Language {
   EXPRESSION("'\"`", false, true, new String[] {"//"}, true, "$"),
   /** Programming languages. Running code is what their engines are for. */
   SCRIPT("'\"`", false, true, new String[] {"//"}, true, "$"),
+  /** What a compiler makes a class of. It may have as many lines as the program itself. */
+  JAVA("'\"", false, true, new String[] {"//"}, true, "$"),
   /** Text for a reader with expressions in it, each behind a dollar or a hash sign. */
   TEMPLATE("", false, false, new String[0], false, ""),
   /** A POSIX shell. */

@@ -8,7 +8,7 @@
 
 | Metric | Count |
 |--------|------:|
-| Hook modules (places where the agent watches) | 20 |
+| Hook modules (places where the agent watches) | 21 |
 | Rules | 39 |
 | Rules that the rule cases show at work | 25 |
 | End-to-end vulnerability acceptance scenarios | 139 |
@@ -23,6 +23,7 @@ The modules that `HookRegistry` installs. Each adds calls to the methods that ca
 | `AgentReachHookModule` | Lets every class loader of the program find the agent. Those of OSGi and of some application servers know only what their module asks for, so code that we change could not call us there. A loader is asked for a class through `loadClass`, whatever it does then. |
 | `EntranceHookModule` | Where a server hands a request to the program. Whatever it calls is found by the shape of the method, so no list of products is needed. The first of these calls on a thread is where the request comes in, and the others change nothing. |
 | `ParameterHookModule` | The program asks a request for its parameters, and we see what it gets. We never ask ourselves, because asking makes the server read the body, with whatever settings it has by then. |
+| `CipherHookModule` | What a program decrypts, which a client may have encrypted for it, and what it signs, which shows whether its secret is a published one. |
 | `RequestBodyHookModule` | The program reads the body of a request: the stream that a server or a filter gives it, or the reader of Tomcat. |
 | `WebFluxHookModule` | Spring without servlets. It returns the work for a request and does it later, in other threads. |
 | `ArrivalHookModule` | Where bytes come in from others. Every server reads from one of these, whichever protocol it speaks. |
@@ -39,7 +40,7 @@ The modules that `HookRegistry` installs. Each adds calls to the methods that ca
 | `ForwardHookModule` | A program hands a request on to another page of its own, or includes one, by asking for it by its path. Every server answers the same standard method, and only there is the path still as the program wrote it. |
 | `ResponseHookModule` | What a server writes into an answer. Only policies that look at answers need it, and a hook returns at once without one. |
 | `KnownBugHookModule` | Bugs of the platform and of libraries that do their harm without any operation we could judge. Each is stopped where it is. |
-| `NamedRuleHookModule` | Methods of single products whose holes nothing general can see, and the platform's signatures. Each has a rule of its own. |
+| `NamedRuleHookModule` | Methods of single products whose holes nothing general can see. Each has a rule of its own. |
 
 ## Rule scope
 
