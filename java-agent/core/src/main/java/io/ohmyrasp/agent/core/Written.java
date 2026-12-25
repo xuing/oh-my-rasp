@@ -219,15 +219,11 @@ public final class Written {
   private void addClimbs(Piece piece) {
     for (int at = piece.text.indexOf("..", piece.from); at >= 0 && at < piece.to; at = piece.text.indexOf("..", at + 1)) {
       int from = at + 3;
-      if (from >= piece.to || !isSlash(piece.text.charAt(from - 1)) || piece.text.startsWith("..", from)) continue;
+      if (from >= piece.to || !Places.isSeparator(piece.text.charAt(from - 1)) || piece.text.startsWith("..", from)) continue;
       int to = from;
       while (to < piece.to && UseFile.inPath(piece.text.charAt(to))) to++;
       index.add(piece.number, from, to, false);
     }
-  }
-
-  private static boolean isSlash(char c) {
-    return c == '/' || c == '\\';
   }
 
   private void addSteps(Piece piece) {

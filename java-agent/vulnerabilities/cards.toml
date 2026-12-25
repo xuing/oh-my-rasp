@@ -29,7 +29,7 @@ objects calls the method that starts programs. A shell reads `;`, `|` and `$(...
 options that run another program, as `git --upload-pack` does."""
 facts = """
 The finished list of arguments right before the program starts, the variables that are set for it, and the text of a script that was
-written a moment ago. What the client sent. Which methods are running, and which names of methods they hold."""
+written a moment ago. Where an argument ends for the operating system, which is at a zero. What the client sent. Which methods are running, and which names of methods they hold."""
 principle = """
 The application itself says which command runs and how it is put together. Everybody else may fill in values. The agent reads the
 command as the shell or the interpreter reads it. It refuses the command when a part from outside names the program to start, ends the
@@ -37,21 +37,20 @@ command and begins another, adds an option that runs code, or sets a variable th
 calls a method holds the name of that method. When none of the running code holds the name of the method that starts programs, data
 chose it, be it an expression, a template or a stream of objects. That is refused, too."""
 elsewhere = """
-Whichever library a program uses, the platform starts programs in one method, and the agent stands there. Who wrote which part of a
-command can be told without knowing the product."""
+Whichever library a program uses, the platform starts programs in one method, and the agent stands there. A few libraries call the operating
+system themselves, and the agent has a line for each of them that it knows. Who wrote which part of a command can be told without knowing the
+product."""
 alike = """
 A page that checks a connection and runs `ping -c 1` with the address from a form. A tool that a request picks from the program's own
 list. A text about commands that becomes an argument. A server for jobs that runs the script an administrator has stored."""
 limits = [
   "People whom the program let in may run whole scripts where the product offers that. The agent records it and does not stop it.",
   "A program that is uploaded like any other file and that the product later starts by itself, in its own words, was not chosen by anybody else (Zoho ServiceDesk Plus, CVE-2021-44077).",
-]
-open = [
-  "A library that starts programs with native code of its own passes by the method that the agent watches. Bitbucket runs git through such a library, NuProcess (CVE-2022-36804). Bitbucket was not tried, only the judgement. It lets the argument that a request spoils there pass, `--prefix=x\\0--exec=touch /tmp/x\\0--remote=/`, because it does not know that a zero byte ends an argument.",
-  "In a binary message the byte behind a text says what comes next, and often it is a letter. The agent takes that letter for a part of the text, and a text of fewer than eight characters counts only when it was sent whole. So a call in the format Hessian that ends in `S\\x00\\x06whoamiz` can start `whoami`, which is only recorded, and `sh -c whoami` passes without an event. `sh -c 'uname -a'` is stopped (Ivanti Sentry, CVE-2023-38035).",
+  "A library with native code of its own that the agent has no line for starts programs unseen. It knows NuProcess, with which Bitbucket runs Git, jnr-posix, with which JRuby starts programs, and pty4j, which opens terminals.",
 ]
 attacks = [
   "command_grammar::address-goes-on-with-a-command", "command_grammar::value-is-an-option-that-starts-a-program", "start_program::parameter-names-the-program",
+  "start_program::call-in-bytes-names-the-program", "SurroundingsTest.belowJavaATextEndsAtAZero",
   "run_script::parameter-is-the-script", "rocketmq/java8.sh", "jimureport/java17.sh", "JudgeTest.Named.anExpressionLanguageThatStartsAProgramIsStopped",
 ]
 ordinary = [
@@ -77,7 +76,7 @@ one of these. What it overlooks here is judged a second time when the code does 
 class or writes a file has chosen that operation, and the cards about these operations hold for it."""
 elsewhere = """
 The languages differ in little that matters here: calls, objects and assignments look alike in almost all of them. The agent has a line
-for each engine that it knows. It does not see how an unknown engine reads its text. What the text then does ends in the same methods of
+for each engine that it knows, and knows of each whether it undoes `\\u0027` before it looks for the end of a text. It does not see how an unknown engine reads its text. What the text then does ends in the same methods of
 the platform as always, and no running code holds their names."""
 alike = """
 A table that is sorted by `user.address.city`. A filter such as `age > 18`. A comment that a template shows. A console for scripts in
@@ -86,16 +85,13 @@ limits = [
   "Some servers are asked in a programming language, and many products have a login that the agent cannot read. A whole script from such a client is recorded and not stopped. ServiceNow was attacked in this way (CVE-2024-4879, CVE-2024-5217).",
   "A small language that only one product speaks is not read. In CrushFTP the text `<INCLUDE>users/MainUsers/groups.XML</INCLUDE>` puts one of the product's own files into the answer (CVE-2024-4040).",
 ]
-open = [
-  "Expressions may write a quote as `\\u0027`, and the agent does not take it for one. The request `POST /pages/doenterpagevariables.action` with the field `queryString=aaa\\u0027+@java.lang.System@getProperty(\\u0027user.name\\u0027)+\\u0027` puts a call into the OGNL expression, and nothing is stopped or recorded. With plain quotes it is stopped. A program that is started in this way is stopped, too (Confluence, CVE-2021-26084 and CVE-2023-22527).",
-  "In JXPath two slashes begin a search, and the agent takes them for the beginning of a comment. The request `?valueReference=//city[java.lang.System.getProperty('user.name') != 'x']` passes, and with one slash it is stopped. A program that is started in this way is stopped, too. GeoServer hands the names of properties to this library (CVE-2024-36401).",
-]
 attacks = [
-  "write_code::expression-in-a-header", "write_code::path-of-a-change-in-json", "write_code::text-that-becomes-part-of-a-template", "write_code::source-of-a-class",
+  "write_code::expression-in-a-header", "write_code::quote-that-is-written-as-a-number", "write_code::condition-in-a-path-that-calls-a-method", "write_code::path-of-a-change-in-json", "write_code::text-that-becomes-part-of-a-template", "write_code::source-of-a-class",
   "struts2/s2045-java8.sh", "spring/gateway-java8.sh", "nexus/10199-java8.sh", "JudgeTest.Named.codeMadeWhileTheProgramRanIsStopped",
 ]
 ordinary = [
   "write_code::benign-name-of-a-property", "write_code::benign-value-in-quotes", "write_code::benign-text-in-a-template", "write_code::benign-class-that-the-program-compiles",
+  "write_code::benign-letter-that-is-written-as-a-number", "write_code::benign-condition-in-a-path",
   "write_code::script-console-for-somebody-who-logged-in", "JudgeTest.Code.theRequestMayNameAPropertyOrCompareOne", "corpus/ordinary/halo Evaluate",
 ]
 
@@ -186,11 +182,8 @@ alike = """
 administrator types whole queries, which the agent records."""
 limits = [
   "A filter for MongoDB that is built from a JSON document of the client, with `$ne` in it, is not a text. The agent does not look at it.",
-  "A whole query from a client whose login the agent cannot read is recorded and not stopped, because many products have a console for queries.",
+  "A whole query from a client whose login the agent cannot read is recorded and not stopped, because many products have a console for queries. What the query does to the machine is judged once more: the class that `SYSCS_EXPORT_QUERY` of Derby writes for PaperCut is refused (CVE-2026-82078). A database on another machine does such things where no agent is.",
   "A value may name something that the client should not see, such as another column or another table. The question keeps its form then.",
-]
-open = [
-  "A statement of Derby writes a class to where the program will load it: `CALL SYSCS_UTIL.SYSCS_EXPORT_QUERY('SELECT A FROM T','/opt/papercut/server/classes/X.class',NULL,NULL,'ISO-8859-1')`. Sent whole by a client whose login the agent cannot read, it is only recorded, as `query_grammar`. `CALL SQLJ.INSTALL_JAR(...)` is stopped, because the list of statements that bring code holds it (PaperCut, CVE-2026-82078).",
 ]
 attacks = [
   "query_grammar::name-that-closes-its-quote", "query_grammar::filter-that-closes-a-literal", "query_grammar::name-in-an-xml-query", "skywalking/java8.sh", "geoserver/25157-java17.sh",
@@ -313,8 +306,8 @@ A client may name a file in the directory that the program chose. He may not lea
 which this server runs it, such as `.jsp`, at a place where the server looks for such files. And he may not choose a place from which the
 operating system runs scripts or lets people in. What stands in an archive is the word of whoever packed it, so the same holds for it."""
 elsewhere = """
-Files are written in a few methods of the platform. Which files a Java server runs is said by the standards for such servers. Products that
-run other files as well are the gap in this (see below)."""
+Files are written in a few methods of the platform. Which files a Java server runs is said by the standards for such servers. Some products
+run files with other endings as well. The agent knows those of ColdFusion, TeamCity, Quercus, Groovy and WebLogic, and no others."""
 alike = """
 A picture or a report that is uploaded. A file called `page.jsp.txt`. An archive with directories in it. An editor who changes a page of his
 web site, and an administrator who installs an application: these two are recorded and not stopped."""
@@ -322,15 +315,14 @@ limits = [
   "A page that only the browser runs is an ordinary upload: HTML, or a picture with a script in it (Atlassian Jira, CVE-2019-8394; Versa Director, CVE-2024-39717).",
   "A program for the operating system is an ordinary upload as well, even when the product later starts what lies there (Zoho ServiceDesk Plus, CVE-2021-44077).",
 ]
-open = [
-  "Some products run files with other endings than the standards say. The upload `filename=x.cfm` that is written to `.../wwwroot/uploads/x.cfm` passes, and so do `x.cfc` (ColdFusion, CVE-2018-15961), `x.jspws` (TeamCity, CVE-2026-63077) and `x.php`. With `x.jsp` it is stopped.",
-]
 attacks = [
-  "write_runnable::upload-with-the-name-of-a-page", "write_elsewhere::archive-entry-that-climbs-out", "write_elsewhere::delete-outside-the-directory", "deploy::upload-with-the-name-of-an-application",
+  "write_runnable::upload-with-the-name-of-a-page", "write_runnable::upload-with-the-name-of-a-page-in-another-language",
+  "write_elsewhere::archive-entry-that-climbs-out", "write_elsewhere::query-that-saves-its-result-as-a-class", "write_elsewhere::delete-outside-the-directory", "deploy::upload-with-the-name-of-an-application",
   "tomcat/12615-java8.sh", "ofbiz/45195-java8.sh", "flink/java8.sh", "kkfileview/java8.sh", "JudgeTest.Files.theRequestMayNotWriteAFileThatTheServerRuns",
 ]
 ordinary = [
-  "write_runnable::benign-upload-that-only-looks-like-a-page", "write_elsewhere::benign-archive-entry", "write_elsewhere::benign-delete-of-ones-own-file", "deploy::benign-archive-of-files",
+  "write_runnable::benign-upload-that-only-looks-like-a-page", "write_elsewhere::benign-archive-entry", "write_elsewhere::benign-delete-of-ones-own-file",
+  "write_elsewhere::benign-query-that-saves-its-result-as-a-table", "deploy::benign-archive-of-files",
   "write_runnable::page-editor-for-somebody-who-logged-in", "deploy::manager-for-somebody-who-logged-in", "corpus/ordinary/nacos UseFile",
 ]
 
@@ -373,10 +365,12 @@ resolves `..`, and opens another page. `/public/..;/admin/` looks open to the on
 facts = "The path as it arrived, before the server has changed it. And the path by which the program hands a request on to another of its pages."
 principle = """
 No ordinary client writes a path in this way: the standard for web addresses tells him to resolve `..` himself before he asks. So the agent
-refuses a path with a step that is encoded or that a semicolon follows, a path with a control character, and one that ends in a parameter
-which makes it look like an open file, as in `/admin;.js`. It need not know which filter would have been fooled. And a request may not name a
+refuses a path with a step that is encoded or that a semicolon follows, a path with a control character or with a plain letter that is encoded,
+a name that begins with two dots, and a parameter that has no name and makes the path look like an open file, as in `/admin;.js`. It need not know which filter would have been fooled. And a request may not name a
 hidden page, such as one in `WEB-INF`, for the program to go on to."""
-elsewhere = "All this is said about the path alone."
+elsewhere = """
+All this is said about the path alone. Only one line names a product: two slashes are one for most servers and mislead ColdFusion, so they are
+refused in front of its administration."""
 alike = """
 A session in the path, as in `/shop;jsessionid=1A2B`. Encoded blanks, and letters of other languages. A second slash that a proxy has added. A
 program that asks itself for a page."""
@@ -384,17 +378,13 @@ limits = [
   "The two may disagree about something else than the path: a header, the method, or where one request ends and the next begins. The agent does not see that.",
   "The end of a path that is open by mistake looks ordinary, as in `/pentaho/api/ldap/config/ldapTreeNodeChildren/require.js` (Pentaho, CVE-2022-43939).",
 ]
-open = [
-  "`POST /iam/governance/applicationmanagement/api/v1/applications/groovyscriptstatus;.wadl` passes, and with `;.js` it is stopped. The list of open endings does not hold `.wadl` (Oracle Identity Manager, CVE-2025-61757).",
-  "`GET //CFIDE/adminapi/accessmanager.cfc?method=foo` and `GET /hax/..CFIDE/wizards/common/utils.cfc?method=wizardHash` pass. A second slash is ordinary, and a name that begins with two dots is not (ColdFusion, CVE-2023-29298 and CVE-2023-38205).",
-  "`POST /j_security_%63heck` passes. No ordinary client encodes a plain letter, so it could be refused like an encoded dot (Cisco Catalyst SD-WAN Manager, CVE-2026-76504).",
-]
 attacks = [
-  "mislead_check::steps-behind-a-semicolon", "mislead_check::encoded-step-before-a-hidden-directory", "mislead_check::parameter-names-the-page-to-go-on-to", "shiro/java8.sh", "jetty/28164-java8.sh",
+  "mislead_check::steps-behind-a-semicolon", "mislead_check::page-that-ends-like-the-description-of-a-service", "mislead_check::two-dots-that-a-name-follows",
+  "mislead_check::encoded-letter", "known_attack::administration-behind-two-slashes", "mislead_check::encoded-step-before-a-hidden-directory", "mislead_check::parameter-names-the-page-to-go-on-to", "shiro/java8.sh", "jetty/28164-java8.sh",
   "openfire/java17.sh", "JudgeTest.Paths.theClientMayNotShowTheLoginAnotherPage",
 ]
 ordinary = [
-  "mislead_check::benign-session-in-the-address", "mislead_check::benign-file-that-is-encoded-twice", "mislead_check::benign-page-to-go-on-to", "JudgeTest.Paths.ordinaryPathsMayBeAsked",
+  "mislead_check::benign-session-in-the-address", "mislead_check::benign-letters-of-other-languages", "mislead_check::benign-names-with-dots", "mislead_check::benign-file-that-is-encoded-twice", "mislead_check::benign-page-to-go-on-to", "JudgeTest.Paths.ordinaryPathsMayBeAsked",
   "corpus/ordinary/nacos Serve", "corpus/ordinary/geoserver Serve",
 ]
 

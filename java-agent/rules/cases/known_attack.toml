@@ -73,10 +73,21 @@ uri = "/asdf"
 attributes = { "javax.servlet.include.request_uri" = "/", "javax.servlet.include.path_info" = "WEB-INF/web.xml", "javax.servlet.include.servlet_path" = "/" }
 
 [[case]]
+name = "administration-behind-two-slashes"
+kind = "attack"
+# ColdFusion, CVE-2023-29298. In other programs two slashes are one.
+request = { uri = "//CFIDE/adminapi/accessmanager.cfc", query = "method=foo" }
+
+[[case]]
 name = "benign-check-whether-a-port-answers"
 kind = "benign"
 op = "process.exec"
 args = { argv = ["bash", "-c", "(echo > /dev/tcp/127.0.0.1/{port}) && echo -i"] }
+
+[[case]]
+name = "benign-two-slashes"
+kind = "benign"
+request = { uri = "//reports/weekly" }
 
 [[case]]
 name = "benign-name-that-only-ends-like-that-of-an-attacker"

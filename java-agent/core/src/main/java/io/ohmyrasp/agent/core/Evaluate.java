@@ -6,6 +6,15 @@ import java.util.List;
 
 /** Evaluates text as an expression, a template or a program. */
 public record Evaluate(String text, Language language) implements Operation {
+  /** What a path through a document can work out without a call to anybody. */
+  private static final List<String> FUNCTIONS = List.of("last", "position", "count", "id", "local-name", "namespace-uri", "name", "string", "concat",
+      "starts-with", "contains", "substring", "substring-before", "substring-after", "string-length", "normalize-space", "translate", "boolean", "not",
+      "true", "false", "lang", "number", "sum", "floor", "ceiling", "round", "text", "node", "comment", "processing-instruction");
+
+  /** What an engine reads that undoes {@code \}{@code u0027} before anything else, so that this ends a text in quotes. */
+  public static String unescaped(String text) {
+    return Decoded.unicode(text);
+  }
 
   @Override
   public List<String> texts() {
@@ -24,7 +33,7 @@ public record Evaluate(String text, Language language) implements Operation {
 
   @Override
   public Look look(int index) {
-    return language == Language.EXPRESSION ? Look.STRETCHES : Look.VALUES;
+    return language == Language.EXPRESSION || language == Language.XPATH ? Look.STRETCHES : Look.VALUES;
   }
 
   /** Whether the part is lines of a program. A product puts imports before what somebody typed, or a call behind it. */
@@ -62,10 +71,13 @@ public record Evaluate(String text, Language language) implements Operation {
     Token token = tokens.list().get(i);
     Token before = i == 0 ? token : tokens.list().get(i - 1);
     Token after = i + 1 == tokens.list().size() ? token : tokens.list().get(i + 1);
+    boolean isCall = token.kind() == Kind.SYMBOL && text.charAt(token.from()) == '(' && before.kind() == Kind.WORD && part.covers(before.from(), token.to());
+    // A path compares with one equals sign, and an at sign stands before an attribute.
+    if (language == Language.XPATH) return isCall && !(tokens.isOneOf(i - 1, FUNCTIONS) && isPlain(tokens, i - 1));
     if (token.kind() == Kind.WORD) return tokens.is(token, "new") && part.covers(token.from(), after.to());
     if (token.kind() != Kind.SYMBOL) return false;
     return switch (text.charAt(token.from())) {
-      case '(' -> before.kind() == Kind.WORD && part.covers(before.from(), token.to());
+      case '(' -> isCall;
       case '@', '#', ';' -> part.covers(token.from(), after.to());
       // A page that is asked for with size=20 did not write the size=20 of a script.
       case '=' -> !isComparison(token.from()) && part.covers(before.from(), token.to()) && (part.covers(0, text.length()) || !isPlain(tokens, i - 1));

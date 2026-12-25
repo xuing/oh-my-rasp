@@ -13,16 +13,17 @@
 [[expected]]
 app = "jetty"
 rule = "mislead_check"
-details = '(?i)\.\.|%2e|%u002e|%0a|%01'
+details = '(?i)\.\.|%2e|%u002e|%0a|%01|%6f'
 tests = [
     "org.eclipse.jetty.ee10.servlet.DefaultServletTest",
     "org.eclipse.jetty.ee10.servlet.ResourceServletTest",
     "org.eclipse.jetty.ee10.servlet.DispatcherTest",
+    "org.eclipse.jetty.ee10.servlet.EncodedURITest",
     "org.eclipse.jetty.ee10.servlet.RequestTest",
     "org.eclipse.jetty.ee10.servlet.ResponseHeadersTest",
     "org.eclipse.jetty.ee10.webapp.WebAppContextTest",
 ]
-why = "They ask for addresses such as /context/dir%3B/../index.html and /foo/%u002e%u002e/test.xml, to see that Jetty itself is not misled."
+why = "They ask for addresses such as /context/dir%3B/../index.html, /foo/%u002e%u002e/test.xml and /c%6Fntext/, to see that Jetty itself is not misled."
 
 [[expected]]
 app = "jetty"

@@ -16,6 +16,7 @@ import io.ohmyrasp.agent.core.Serve;
 import io.ohmyrasp.agent.core.Start;
 import io.ohmyrasp.agent.core.UseFile;
 import io.ohmyrasp.agent.core.Verdict;
+import io.ohmyrasp.agent.core.Written;
 import io.ohmyrasp.agent.observe.Checkpoint;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import io.ohmyrasp.agent.runtime.OwnRights;
@@ -72,8 +73,10 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
     });
     if (recorder == null) return;
     // Run every path once before it matters: classes that load inside a hook would be hooked themselves.
+    Written written = new Written();
+    written.add("a", "body");
     Observation.Known once = new Observation.Known(new Load("x", false), Collections.singletonList(new Frame("a", "b", Frame.Kind.PROGRAM)), Collections.emptySet(),
-        new Request.Known(Collections.singletonList(new Request.Input("a", "b")), Request.Caller.NOT_KNOWN, Request.From.FAR),
+        new Request.Known(written.all(), Request.Caller.NOT_KNOWN, Request.From.FAR, false, false, 0),
         new Content(Content.Kind.SCRIPT, "d", false), Collections.singletonList("e"), Collections.singletonList("e"));
     for (boolean again : new boolean[] {false, true}) recorder.line(once, new Verdict(Action.ALLOW, null, null, "", 0, 0, null), "f", again);
     instrumentation.addTransformer(new TestNames());

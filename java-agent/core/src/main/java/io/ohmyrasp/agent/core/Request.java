@@ -1,6 +1,5 @@
 package io.ohmyrasp.agent.core;
 
-import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -98,9 +97,5 @@ public interface Request {
   }
 
   /** A request whose facts are all known. */
-  record Known(Index index, Caller caller, From from, boolean isAnswered, boolean isCut, int port) implements Request {
-    public Known(List<Input> inputs, Caller caller, From from) {
-      this(new Index(inputs), caller, from, false, false, 0);
-    }
-  }
+  record Known(Index index, Caller caller, From from, boolean isAnswered, boolean isCut, int port) implements Request {}
 }

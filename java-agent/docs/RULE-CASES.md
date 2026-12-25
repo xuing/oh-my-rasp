@@ -18,9 +18,9 @@ probe runs every case on every Java version that the agent is tested on. How to 
 | [create_type](../rules/cases/create_type.toml) | 7 | 7 | 0 | 7 |
 | [deploy](../rules/cases/deploy.toml) | 3 | 2 | 1 | 2 |
 | [eval_regex](../rules/cases/eval_regex.toml) | 1 | 1 | 0 | 1 |
-| [known_attack](../rules/cases/known_attack.toml) | 11 | 11 | 0 | 5 |
+| [known_attack](../rules/cases/known_attack.toml) | 12 | 12 | 0 | 6 |
 | [load_code](../rules/cases/load_code.toml) | 11 | 11 | 0 | 7 |
-| [mislead_check](../rules/cases/mislead_check.toml) | 7 | 7 | 0 | 6 |
+| [mislead_check](../rules/cases/mislead_check.toml) | 10 | 10 | 0 | 8 |
 | [query_grammar](../rules/cases/query_grammar.toml) | 9 | 7 | 2 | 6 |
 | [read_elsewhere](../rules/cases/read_elsewhere.toml) | 6 | 6 | 0 | 6 |
 | [read_private](../rules/cases/read_private.toml) | 10 | 10 | 0 | 5 |
@@ -30,10 +30,10 @@ probe runs every case on every Java version that the agent is tested on. How to 
 | [request_scanner](../rules/cases/request_scanner.toml) | 1 | 1 | 0 | 1 |
 | [run_script](../rules/cases/run_script.toml) | 8 | 6 | 2 | 4 |
 | [sql_regex](../rules/cases/sql_regex.toml) | 1 | 1 | 0 | 1 |
-| [start_program](../rules/cases/start_program.toml) | 10 | 8 | 2 | 5 |
-| [write_code](../rules/cases/write_code.toml) | 16 | 14 | 2 | 10 |
-| [write_elsewhere](../rules/cases/write_elsewhere.toml) | 8 | 7 | 1 | 4 |
-| [write_runnable](../rules/cases/write_runnable.toml) | 16 | 14 | 2 | 6 |
+| [start_program](../rules/cases/start_program.toml) | 11 | 9 | 2 | 6 |
+| [write_code](../rules/cases/write_code.toml) | 18 | 16 | 2 | 12 |
+| [write_elsewhere](../rules/cases/write_elsewhere.toml) | 9 | 8 | 1 | 5 |
+| [write_runnable](../rules/cases/write_runnable.toml) | 17 | 15 | 2 | 6 |
 | [xss_userinput](../rules/cases/xss_userinput.toml) | 1 | 1 | 0 | 1 |
 
 ## Attacks that are not stopped

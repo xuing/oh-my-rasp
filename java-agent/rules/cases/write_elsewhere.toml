@@ -62,6 +62,14 @@ args = { path = "{tmp}/ext/report.jar" }
 request = { client = "let-in", method = "POST", params = { target = "{tmp}/ext/report.jar" } }
 
 [[case]]
+name = "query-that-saves-its-result-as-a-class"
+kind = "attack"
+# PaperCut, CVE-2026-82078: Derby writes the file. The query itself is only recorded where nobody can tell who asks.
+op = "file.write"
+args = { path = "{tmp}/server/classes/Report.class" }
+request = { method = "POST", params = { q = "CALL SYSCS_UTIL.SYSCS_EXPORT_QUERY('SELECT A FROM T','{tmp}/server/classes/Report.class',NULL,NULL,'ISO-8859-1')" } }
+
+[[case]]
 name = "benign-steps-that-stay-inside"
 kind = "benign"
 op = "file.write"
@@ -91,3 +99,10 @@ op = "file.delete"
 args = { path = "{tmp}/reports/anna/keep.csv", api = "File.delete" }
 setup = { files = ["{tmp}/reports/anna/keep.csv"] }
 request = { method = "POST", uri = "/reports/delete", json = { file = "keep.csv" } }
+
+[[case]]
+name = "benign-query-that-saves-its-result-as-a-table"
+kind = "benign"
+op = "file.write"
+args = { path = "{tmp}/export/report.csv" }
+request = { client = "let-in", method = "POST", params = { q = "CALL SYSCS_UTIL.SYSCS_EXPORT_QUERY('SELECT A FROM T','{tmp}/export/report.csv',NULL,NULL,'UTF-8')" } }

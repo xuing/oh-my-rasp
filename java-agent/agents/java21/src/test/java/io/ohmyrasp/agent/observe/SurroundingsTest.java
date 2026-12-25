@@ -101,6 +101,17 @@ class SurroundingsTest extends ProgramTest {
     assertEquals(List.of("start_program block"), events());
   }
 
+  /** The platform refuses a zero in a command. A library that starts programs without it does not. */
+  @Test
+  void belowJavaATextEndsAtAZero() {
+    serve(FakeRequest.get("/archive?prefix=a%00--exec=touch&user=anna%00GIT_EXTERNAL_DIFF=touch"), () -> {
+      refused(() -> OhMyRaspHooks.beforeStart(List.of("git", "archive", "--prefix=a\0--exec=touch"), new String[0]));
+      refused(() -> OhMyRaspHooks.beforeStart("/usr/bin/git", new String[] {"git", "archive", "--prefix=a\0--exec=touch"}, null));
+      refused(() -> OhMyRaspHooks.beforeStart(List.of("git", "archive"), new String[] {"GIT_AUTHOR_NAME=anna\0GIT_EXTERNAL_DIFF=touch"}));
+      allowed(() -> OhMyRaspHooks.beforeStart(List.of("git", "archive", "--prefix=a"), new String[] {"GIT_AUTHOR_NAME=anna"}));
+    });
+  }
+
   @Test
   void whatNobodyCanExplainIsToldOnceForEachPlace() {
     for (String render : List.of("render-7", "render-8")) serve(FakeRequest.get("/run"), () -> allowed(() -> Tools.run(render, OhMyRaspHooks::beforeStart)));

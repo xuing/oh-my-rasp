@@ -67,14 +67,6 @@ public final class Index {
   private boolean climbs;
   private boolean namesFiles;
 
-  public Index() {}
-
-  /** @param inputs the most telling one first */
-  public Index(List<Input> inputs) {
-    for (Input input : inputs) add(input.place(), input.text());
-    ready();
-  }
-
   // What was sent.
 
   /**
@@ -163,7 +155,7 @@ public final class Index {
   /** What was added can be found from now on. While somebody searches, nothing may be added. */
   public Index ready() {
     if (characters / 16 > stretches.length) {
-      stretches = new long[powerOfTwo(characters / 16)];
+      stretches = new long[Integer.highestOneBit((int) Math.min(characters / 16, 1 << 20)) << 1];
       read = 0;
     }
     for (; read < texts.size(); read++) {
@@ -429,9 +421,5 @@ public final class Index {
       if (known != null && known.length > 0) known[i - STRETCH + 1] = true;
     }
     return count;
-  }
-
-  private static int powerOfTwo(long size) {
-    return Integer.highestOneBit((int) Math.min(size, 1 << 20)) << 1;
   }
 }

@@ -8,7 +8,7 @@ final class WebPath {
   /** Endings of files that a login usually leaves open to everybody. */
   private static final List<String> OPEN = List.of(
       ".css", ".js", ".map", ".json", ".xml", ".txt", ".pdf", ".htm", ".html", ".jsp", ".swf", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".svg",
-      ".webp", ".woff", ".woff2", ".ttf", ".eot");
+      ".webp", ".woff", ".woff2", ".ttf", ".eot", ".wadl");
 
   private WebPath() {}
 
@@ -19,6 +19,11 @@ final class WebPath {
    */
   static boolean isAmbiguous(String path) {
     if (endsInParameter(path)) return true;
+    // Nobody writes a letter that way, unless somebody who looks for a word is not to find it.
+    for (int at = path.indexOf('%'); at >= 0; at = path.indexOf('%', at + 1)) {
+      int letter = path.regionMatches(true, at, "%u", 0, 2) ? Decoded.hex(path, at + 2, 4) : Decoded.hex(path, at + 1, 2);
+      if (letter < 128 && Character.isLetterOrDigit(letter)) return true;
+    }
     String text = path;
     for (int round = 0; round < 4; round++) {
       if (hasSegmentOfDots(text)) return true;
@@ -36,16 +41,18 @@ final class WebPath {
     if (parameter < 0) return false;
     String end = path.substring(parameter).toLowerCase(Locale.ROOT);
     for (String suffix : OPEN) if (end.endsWith(suffix)) return true;
-    return false;
+    // A parameter has a name.
+    return end.startsWith(";.");
   }
 
+  /** Whether there is a step up or down, or one that some take for the name behind two dots and others do not. */
   private static boolean hasSegmentOfDots(String path) {
     int from = 0;
     for (int at = 0; at <= path.length(); at++) {
       if (at < path.length() && path.charAt(at) != '/' && path.charAt(at) != '\\') continue;
       int end = path.indexOf(';', from);
       if (end < 0 || end > at) end = at;
-      if (end - from == 1 && path.charAt(from) == '.' || end - from == 2 && path.startsWith("..", from)) return true;
+      if (end - from == 1 && path.charAt(from) == '.' || path.startsWith("..", from) && (end - from == 2 || path.charAt(from + 2) != '.')) return true;
       from = at + 1;
     }
     return false;

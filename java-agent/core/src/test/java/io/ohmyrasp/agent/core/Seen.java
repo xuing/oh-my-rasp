@@ -28,7 +28,7 @@ final class Seen {
   }
 
   static Seen start(String... argv) {
-    return new Seen(new Start(List.of(argv), List.of()));
+    return new Seen(new Start(List.of(argv), List.of(), null));
   }
 
   static Seen sql(String text) {
@@ -64,11 +64,11 @@ final class Seen {
   }
 
   static Seen connect(String url) {
-    return new Seen(new Connect(url, null));
+    return new Seen(new Connect(url, null, false));
   }
 
   static Seen connect(String url, String address) {
-    return new Seen(new Connect(url, address));
+    return new Seen(new Connect(url, address, false));
   }
 
   /** A server at {@code from} told the program to go on to {@code to}. */
@@ -86,6 +86,11 @@ final class Seen {
 
   static Seen evaluate(String text) {
     return new Seen(new Evaluate(text, Language.EXPRESSION));
+  }
+
+  /** A place in a document or among objects that JXPath looks up. */
+  static Seen path(String text) {
+    return new Seen(new Evaluate(text, Language.XPATH));
   }
 
   static Seen script(String text) {
@@ -107,7 +112,7 @@ final class Seen {
   }
 
   static Seen startWith(String setting, String... argv) {
-    return new Seen(new Start(List.of(argv), List.of(setting)));
+    return new Seen(new Start(List.of(argv), List.of(setting), null));
   }
 
   static Seen loadLibrary(String from) {

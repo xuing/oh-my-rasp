@@ -55,6 +55,22 @@ public final class RequestBodySnapshot {
   /** Whether the body is one text, and not a list of parts or bytes that mean something else. */
   public boolean isText() { return kind != RequestBody.MULTIPART && kind != RequestBody.BINARY; }
 
+  /**
+   * The body as bytes when something else than text stands between its texts, whatever the request calls it, and nothing
+   * otherwise. We leave files that somebody uploads to others.
+   */
+  public byte[] bytes() {
+    boolean isText = true;
+    boolean isWide = false;
+    for (int i = 0; i < text.length(); i++) {
+      isText &= text.charAt(i) >= '\t';
+      isWide |= text.charAt(i) > 0xFF;
+    }
+    if (isText || kind == RequestBody.MULTIPART) return new byte[0];
+    // What is no UTF-8 was read with a letter for each byte: see BodyText.
+    return text.getBytes(isWide ? StandardCharsets.UTF_8 : StandardCharsets.ISO_8859_1);
+  }
+
   /** How many records into the request this state was taken; a later state has a larger number. */
   public int version() { return version; }
 

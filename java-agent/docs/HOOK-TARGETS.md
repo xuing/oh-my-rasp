@@ -205,8 +205,17 @@ before the hooked code existed). `never`: not reported.
 | `org.python:jython-slim` | 2.7.2 | 15 |
 | `org.python:jython-slim` | 2.7.5 | 15 |
 | `org.jruby:jruby-core` | 1.7.27 | 7 |
-| `org.jruby:jruby-core` | 9.4.16.1 | 11 |
-| `org.jruby:jruby-core` | 10.1.3.1 | 11 |
+| `org.jruby:jruby-core` | 9.4.16.1 | 13 |
+| `org.jruby:jruby-core` | 10.1.3.1 | 13 |
+| `com.github.jnr:jnr-posix` | 2.5.2 | 1 |
+| `com.github.jnr:jnr-posix` | 3.0.61 | 2 |
+| `com.github.jnr:jnr-posix` | 3.2.9 | 2 |
+| `com.zaxxer:nuprocess` | 0.9.7 | 3 |
+| `com.zaxxer:nuprocess` | 1.2.6 | 3 |
+| `com.zaxxer:nuprocess` | 2.0.6 | 6 |
+| `com.zaxxer:nuprocess` | 4.0.0 | 6 |
+| `org.jetbrains.pty4j:pty4j` | 0.12.10 | 1 |
+| `org.jetbrains.pty4j:pty4j` | 0.14.0 | 1 |
 | `org.openjdk.nashorn:nashorn-core` | 15.0 | 6 |
 | `org.openjdk.nashorn:nashorn-core` | 15.7 | 6 |
 | `org.mozilla:rhino-engine` | 1.7.14 | 4 |
@@ -423,7 +432,6 @@ Hook modules that rewrite no method of any listed library, from
 |---|---|
 | `FileHookModule` | Only java.io, java.nio.file and what is behind them. |
 | `ManageHookModule` | Only the management interface of the JDK. |
-| `ProcessHookModule` | Only java.lang.ProcessImpl. |
 
 ## Version gaps
 
@@ -450,6 +458,7 @@ signature); each is a place to check that the hook still covers what it did.
 | `com.itextpdf:styled-xml-parser` | 9.8.0 | 7.1.10 | `com/itextpdf/styledxmlparser/resolver/resource/ResourceResolver.retrieveBytesFromBase64Src` |
 | `com.oracle.database.jdbc:ojdbc8` | 12.2.0.1 | 23.26.4.0.0 | `oracle/jdbc/driver/T2CConnection.prepareCall` |
 | `com.oracle.database.jdbc:ojdbc8` | 23.26.4.0.0 | 12.2.0.1 | `oracle/jdbc/driver/AbstractShardingConnection.prepareCall`<br>`oracle/jdbc/driver/AbstractShardingConnection.prepareStatement`<br>`oracle/jdbc/driver/AbstractTrueCacheConnection.prepareCall`<br>`oracle/jdbc/driver/AbstractTrueCacheConnection.prepareStatement`<br>and 29 more |
+| `com.zaxxer:nuprocess` | 2.0.6 4.0.0 | 0.9.7 1.2.6 | `com/zaxxer/nuprocess/linux/LinProcessFactory.runProcess`<br>`com/zaxxer/nuprocess/osx/OsxProcessFactory.runProcess`<br>`com/zaxxer/nuprocess/windows/WinProcessFactory.runProcess` |
 | `io.pebbletemplates:pebble` | 3.1.6 | 4.2.2 | `com/mitchellbosecke/pebble/PebbleEngine.getLiteralTemplate`<br>`com/mitchellbosecke/pebble/loader/StringLoader.getReader`<br>`com/mitchellbosecke/pebble/template/PebbleTemplateImpl.evaluate` |
 | `io.pebbletemplates:pebble` | 4.2.2 | 3.1.6 | `io/pebbletemplates/pebble/PebbleEngine.getLiteralTemplate`<br>`io/pebbletemplates/pebble/loader/StringLoader.getReader`<br>`io/pebbletemplates/pebble/template/PebbleTemplateImpl.evaluate` |
 | `jakarta.activation:jakarta.activation-api` | 1.2.2 | 2.0.1 2.1.3 | `javax/activation/URLDataSource.<init>` |
@@ -505,7 +514,7 @@ signature); each is a place to check that the hook still covers what it did.
 | `org.hibernate:hibernate-core` | 5.2.18.Final 5.6.15.Final | 4.3.11.Final 5.0.12.Final | `org/hibernate/engine/spi/SessionDelegatorBaseImpl.createQuery`<br>`org/hibernate/internal/AbstractSharedSessionContract.createQuery` |
 | `org.hibernate:hibernate-core` | 5.6.15.Final | 4.3.11.Final 5.0.12.Final 5.2.18.Final | `org/hibernate/engine/spi/SessionLazyDelegator.createQuery` |
 | `org.hsqldb:hsqldb` | 2.7.4 | 2.3.4 | `org/hsqldb/jdbc/JDBCStatement.executeLargeUpdate` |
-| `org.jruby:jruby-core` | 9.4.16.1 10.1.3.1 | 1.7.27 | `org/jruby/embed/osgi/OSGiIsolatedScriptingContainer$BundleGetResources.loadClass`<br>`org/jruby/util/ClassesLoader.loadClass`<br>`org/jruby/util/OneShotClassLoader.loadClass`<br>`org/jruby/util/SelfFirstJRubyClassLoader.loadClass` |
+| `org.jruby:jruby-core` | 9.4.16.1 10.1.3.1 | 1.7.27 | `jnr/posix/BaseNativePOSIX.posix_spawnp`<br>`org/jruby/embed/osgi/OSGiIsolatedScriptingContainer$BundleGetResources.loadClass`<br>`org/jruby/util/ClassesLoader.loadClass`<br>`org/jruby/util/OneShotClassLoader.loadClass`<br>and 1 more |
 | `org.mariadb.jdbc:mariadb-java-client` | 2.7.11 | 3.5.11 | `org/mariadb/jdbc/Driver.connect`<br>`org/mariadb/jdbc/MariaDbConnection.prepareCall`<br>`org/mariadb/jdbc/MariaDbConnection.prepareStatement`<br>`org/mariadb/jdbc/MariaDbDatabaseMetaData.executeQuery`<br>and 5 more |
 | `org.mariadb.jdbc:mariadb-java-client` | 3.5.11 | 2.7.11 | `org/mariadb/jdbc/BasePreparedStatement.addBatch`<br>`org/mariadb/jdbc/BasePreparedStatement.execute`<br>`org/mariadb/jdbc/BasePreparedStatement.executeLargeUpdate`<br>`org/mariadb/jdbc/BasePreparedStatement.executeQuery`<br>and 10 more |
 | `org.mvel:mvel2` | 2.4.15.Final 2.6.0.Final | 2.1.3.Final | `org/mvel2/jsr223/MvelScriptEngine.compile`<br>`org/mvel2/jsr223/MvelScriptEngine.eval` |

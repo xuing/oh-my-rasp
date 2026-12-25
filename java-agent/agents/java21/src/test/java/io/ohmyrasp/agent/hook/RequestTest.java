@@ -180,6 +180,26 @@ class RequestTest extends ProgramTest {
     assertTrue(System.nanoTime() - started < 20_000_000_000L, "looking at each piece must not mean to look at all of it again");
   }
 
+  /** Most languages between programs write a text as its length and its letters, and what follows may look like a letter. */
+  @Test
+  void aTextInBytesEndsWhereItsLengthSays() {
+    String call = "c\1\0m\0\5startS\0\6uptimez";
+    for (String type : new String[] {"x-application/hessian", "text/plain", ""}) {
+      var request = FakeRequest.post("/remote", type, call.getBytes(StandardCharsets.ISO_8859_1));
+      serve(request, () -> {
+        request.readBody(4096);
+        refused(() -> start("uptime"));
+      });
+    }
+    // Others mark the last letter.
+    byte[] marked = "\1\1comman\u00e4\3uptim\u00e5".getBytes(StandardCharsets.ISO_8859_1);
+    var request = FakeRequest.post("/remote", "application/x-kryo", marked);
+    serve(request, () -> {
+      request.readBody(4096);
+      refused(() -> start("uptime"));
+    });
+  }
+
   /** Where a browser encrypts what somebody types, everybody has the key. */
   @Test
   void whatAClientEncryptedIsTheClientsToo() throws Exception {

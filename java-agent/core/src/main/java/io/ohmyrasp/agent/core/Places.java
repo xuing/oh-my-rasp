@@ -7,7 +7,8 @@ import java.util.Locale;
 /** What the place of a file says about it. */
 final class Places {
   /** Files that a Java server compiles and runs when somebody asks for them. */
-  private static final List<String> SERVER_SCRIPTS = List.of(".jsp", ".jspx", ".jspf", ".jspa", ".jsw", ".jsv", ".jtml");
+  private static final List<String> SERVER_SCRIPTS = List.of(
+      ".jsp", ".jspx", ".jspf", ".jspa", ".jspws", ".jsw", ".jsv", ".jws", ".jtml", ".jhtml", ".cfm", ".cfml", ".cfc", ".php", ".gsp", ".groovy");
 
   /** Files that a Java server unpacks and runs. */
   private static final List<String> APPLICATIONS = List.of(".war", ".ear");
@@ -127,7 +128,7 @@ final class Places {
     return !Part.isWordCharacter(before) && !isSeparator(before) && ".-~)}".indexOf(before) < 0;
   }
 
-  private static boolean isSeparator(char c) {
+  static boolean isSeparator(char c) {
     return c == '/' || c == '\\';
   }
 

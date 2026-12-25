@@ -26,13 +26,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **What the program does by itself.** Reading `/etc/passwd`, asking the cloud's metadata address, a query with `1=1`, an LDAP lookup, compiling a class or writing a JSP is no finding when no text from outside decided it. Servers and libraries do all of this. The same operation is blocked when a request decides it.
 - **A page written with nothing in the request that shows who chose its name** is recorded and no longer blocked.
 - **What fails by itself:** a shell command with an unclosed quote, and calls in an `XMLDecoder` document that the JDK refuses.
-- **Two known attacks.** Confluence CVE-2023-22515 (`setupComplete=false`) changes a setting and carries out no operation that the agent watches. TeamCity CVE-2023-42793 gets through with the bare command `id`; with `/usr/bin/id` it is blocked. If you rely on the agent against one of them, close the hole in the application first.
 
 ### Now blocked
 
 - An XML entity or DTD that a request takes from another server. It was only recorded before.
 - Known attacks, whoever wrote them, also outside a request when `outside_request` is `log`: a database address that runs a script from another machine or rebuilds objects that a server sends, for example.
 - An attack behind the first part of a large request body. The agent keeps more of the body than before.
+- **Programs that a library starts without Java.** NuProcess, with which Bitbucket runs Git, jnr-posix, with which JRuby starts programs, and pty4j, which opens terminals, call the operating system themselves. The agent now looks at what they start, too.
+- **Paths that no ordinary client writes.** An encoded letter (`/%61dmin`), a name that begins with two dots (`/..admin`) and a parameter without a name (`/admin;.js`) lead a login to another page than the program opens. A monitoring tool or a script of your own that asks for such an address is refused as well.
 
 Run the agent in monitor mode before you switch to block mode, and look at what it would have blocked. [Letting something through](docs/detection.md#letting-something-through) says how to allow it.
 

@@ -489,6 +489,24 @@ versions = ["1.7.27", "9.4.16.1", "10.1.3.1"]
 why = "The last of 1.7 and 9.4, and the newest."
 
 [[library]]
+group = "com.github.jnr"
+artifact = "jnr-posix"
+versions = ["2.5.2", "3.0.61", "3.2.9"]
+why = "How JRuby starts programs: with JRuby 1.7, with 9.x, and the newest. The attributes of a new process came as another argument in between."
+
+[[library]]
+group = "com.zaxxer"
+artifact = "nuprocess"
+versions = ["0.9.7", "1.2.6", "2.0.6", "4.0.0"]
+why = "How Bitbucket starts Git. The method that waits for the end came with 2.0, the newest needs Java 25."
+
+[[library]]
+group = "org.jetbrains.pty4j"
+artifact = "pty4j"
+versions = ["0.12.10", "0.14.0"]
+why = "How Zeppelin and others start a shell in a terminal: the first in Maven Central, and the newest."
+
+[[library]]
 group = "org.openjdk.nashorn"
 artifact = "nashorn-core"
 versions = ["15.0", "15.7"]

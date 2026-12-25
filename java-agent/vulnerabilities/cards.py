@@ -22,7 +22,8 @@ import labels  # noqa: E402
 import rule_cases  # noqa: E402
 
 DOCUMENT = JAVA_AGENT / 'docs/VULNERABILITIES.md'
-JAVA_TESTS = ['core/src/test/java/io/ohmyrasp/agent/core/JudgeTest.java', 'agents/java21/src/test/java/io/ohmyrasp/agent/hook/RequestTest.java']
+JAVA_TESTS = ['core/src/test/java/io/ohmyrasp/agent/core/JudgeTest.java', 'agents/java21/src/test/java/io/ohmyrasp/agent/hook/RequestTest.java',
+              'agents/java21/src/test/java/io/ohmyrasp/agent/observe/SurroundingsTest.java']
 STOPPED, RECORDED, PASSES = 'stopped', 'only recorded', 'passes'
 # What exploited.tsv can say about a vulnerability, and what a test that it names has to show.
 ANSWERS = {

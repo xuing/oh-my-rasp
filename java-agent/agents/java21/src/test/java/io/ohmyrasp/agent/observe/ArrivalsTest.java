@@ -129,7 +129,7 @@ class ArrivalsTest {
     assertNotNull(behind);
     assertEquals("/lookup", behind.context().uri());
     assertNull(behind(load("ldap://of.the.program.itself/a")));
-    assertNull(behind(new Start(List.of("uptime"), List.of())));
+    assertNull(behind(new Start(List.of("uptime"), List.of(), null)));
   }
 
   @Test

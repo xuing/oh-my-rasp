@@ -16,6 +16,14 @@ args = { argv = ["id"], api = "Runtime.exec" }
 request = { json = { command = "id" } }
 
 [[case]]
+name = "call-in-bytes-names-the-program"
+kind = "attack"
+# Ivanti Sentry, CVE-2023-38035: Hessian writes a text as its length and its letters, and here a letter follows
+op = "process.exec"
+args = { argv = ["uptime"] }
+request = { method = "POST", uri = "/mics/services/MICSLogService", headers = { Content-Type = "x-application/hessian" }, body = "c\u0001\u0000m\u0000\u0006uploadS\u0000\u0006uptimez" }
+
+[[case]]
 name = "parameter-is-one-command-of-a-script"
 kind = "attack"
 op = "process.exec"
@@ -116,6 +124,14 @@ op = "process.exec"
 args = { argv = ["/bin/echo", "weekly report"] }
 request = { params = { title = "weekly report" } }
 properties = { "app.print" = "/bin/echo" }
+
+[[case]]
+name = "benign-argument-from-a-call-in-bytes"
+kind = "benign"
+op = "process.exec"
+args = { argv = ["ls", "-l", "/reports"] }
+properties = { "app.list" = "ls -l" }
+request = { method = "POST", uri = "/remote", headers = { Content-Type = "x-application/hessian" }, body = "c\u0001\u0000m\u0000\u0004listS\u0000\b/reportsz" }
 
 [[case]]
 name = "benign-choice-among-the-programs-own-tools"

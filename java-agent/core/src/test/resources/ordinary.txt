@@ -48,7 +48,7 @@ notdnslog.cn
 
 == serve
 /admin/reports/%25E6%259D%25B1
-/admin/reports/%31%32-%F0%9F%93%8A.csv
+/admin/reports/12-%F0%9F%93%8A.csv
 /docs/web-inf-guide.html
 
 == evaluate

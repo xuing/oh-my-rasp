@@ -24,7 +24,7 @@ final class Chance {
   /** What blocks the operation when a request holds one of its own words, or null. */
   static Blame blames(Observation.Known seen) {
     for (String text : ordinary(seen.operation())) {
-      var request = new Request.Known(List.of(new Request.Input("parameter q", text)), Request.Caller.STRANGER, Request.From.FAR);
+      var request = new Request.Known(new Written(text).all(), Request.Caller.STRANGER, Request.From.FAR, false, false, 0);
       Verdict verdict = Judge.judge(new Observation.Known(seen.operation(), seen.stack(), seen.silent(), request, null, seen.literals(), seen.runningLiterals()));
       if (verdict.action() != Action.BLOCK || verdict.author() != Author.OUTSIDE) continue;
       return new Blame(verdict, text);

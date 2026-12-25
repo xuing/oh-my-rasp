@@ -42,6 +42,29 @@ class ScriptsTest extends ProgramTest {
     serve(request, () -> allowed(() -> runs("ognl", "user.name", () -> {})));
   }
 
+  /** OGNL undoes this before it looks for the end of a text in quotes. */
+  @Test
+  void aQuoteMayBeWrittenAsANumber() {
+    String sent = "label\\u0027+@demo.Tools@go(1)+\\u0027";
+    var request = FakeRequest.form("/page").with("label", sent);
+    serve(request, () -> {
+      request.getParameter("label");
+      refused(() -> runs("ognl", "%{'" + sent + "'}", () -> {}));
+      allowed(() -> runs("ognl", "%{'" + "caf\\u00e9" + "'}", () -> {}));
+    });
+    assertEquals(List.of("write_code block"), events());
+  }
+
+  @Test
+  void aPathThroughADocumentCallsNothingButItsOwnFunctions() {
+    var request = FakeRequest.get("/items?where=//exec(tools,%27uptime%27)&by=//item[@id=17]/name");
+    serve(request, () -> {
+      refused(() -> runs("jxpath", "//exec(tools,'uptime')", () -> {}));
+      allowed(() -> runs("jxpath", "//item[@id=17]/name", () -> {}));
+    });
+    assertEquals(List.of("write_code block"), events());
+  }
+
   @Test
   void anExpressionOfTheProgramStartsNoProgram() {
     serve(FakeRequest.get("/page"), () -> {

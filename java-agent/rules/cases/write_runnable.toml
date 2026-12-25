@@ -15,6 +15,14 @@ args = { path = "{tmp}/webapps/ROOT/uploads/20261225-93.jspx", content = "x", ap
 request = { method = "POST", uri = "/upload", params = { name = "holiday.jspx" } }
 
 [[case]]
+name = "upload-with-the-name-of-a-page-in-another-language"
+kind = "attack"
+# ColdFusion, CVE-2018-15961
+op = "file.write"
+args = { path = "{tmp}/wwwroot/uploads/report.cfm" }
+request = { method = "POST", uri = "/upload", params = { name = "report.cfm" } }
+
+[[case]]
 name = "put-with-a-slash-behind-the-page"
 kind = "attack"
 # Tomcat, CVE-2017-12615

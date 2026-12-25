@@ -31,7 +31,17 @@ final class KnownAttack {
    */
   private static final String SETUP = "bootstrapStatusProvider.";
 
+  /**
+   * What ColdFusion keeps for its administrators, asked for so that its own list does not match, CVE-2023-29298. Two slashes
+   * are ordinary everywhere else.
+   */
+  private static final Pattern BESIDE_THE_LIST = Pattern.compile("(?i)//cfide/(?!scripts/)");
+
   private KnownAttack() {}
+
+  static boolean misleadsColdFusion(String path) {
+    return BESIDE_THE_LIST.matcher(path).find();
+  }
 
   static boolean opensSetup(String property) {
     return property.startsWith(SETUP);

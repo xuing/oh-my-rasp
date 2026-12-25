@@ -35,11 +35,11 @@ rules accepts either.
     `acceptance/vulhub/ofbiz/51467-java8.sh`,
     `acceptance/vulhub/solr/dataimport-java8.sh`,
     `acceptance/vulhub/solr/velocity-java8.sh`,
-    `acceptance/vulhub/spring/security-oauth-java8.sh` and
+    `acceptance/vulhub/spring/security-oauth-java8.sh`,
+    `acceptance/vulhub/teamcity/42793-java17.sh` and
     `acceptance/vulhub/weblogic/14883-java8.sh`.
   - Required, but the script fails now
-    ([why](vulhub-coverage.md#not-blocked-yet)):
-    `acceptance/vulhub/teamcity/42793-java17.sh` and
+    ([why](vulhub-coverage.md#open-for-another-reason)):
     `acceptance/vulhub/nexus/7238-java8.sh`.
 
 - **`run_script`.** A script or a command from the request is run whole.
@@ -60,7 +60,7 @@ rules accepts either.
     `acceptance/vulhub/nacos/java8.sh` and
     `acceptance/vulhub/weblogic/21839-java8.sh`.
   - Required, but the script fails now
-    ([why](vulhub-coverage.md#not-blocked-yet)):
+    ([why](vulhub-coverage.md#open-for-another-reason)):
     `acceptance/vulhub/h2database/23221-java8.sh` and
     `acceptance/vulhub/java/rmi-codebase-java8.sh`.
 
@@ -85,7 +85,7 @@ rules accepts either.
     `acceptance/vulhub/xstream/21351-java8.sh` and
     `acceptance/vulhub/xstream/29505-java8.sh`.
   - Required, but the script fails now
-    ([why](vulhub-coverage.md#not-blocked-yet)):
+    ([why](vulhub-coverage.md#open-for-another-reason)):
     `acceptance/vulhub/ofbiz/49070-java8.sh`.
 
 - **`write_runnable`.** A file is written that this server will run.
@@ -105,7 +105,7 @@ rules accepts either.
   driver.
   - `acceptance/vulhub/spring/java11.sh`.
   - Required, but the script fails now
-    ([why](vulhub-coverage.md#not-blocked-yet)):
+    ([why](vulhub-coverage.md#open-for-another-reason)):
     `acceptance/vulhub/linkis/44645-java8.sh`.
 
 - **`read_private`.** A file of the operating system or one that keeps secrets

@@ -11,10 +11,6 @@ import java.util.List;
  */
 public record Connect(String url, String address, boolean redirected) implements Operation {
 
-  public Connect(String url, String address) {
-    this(url, address, false);
-  }
-
   @Override
   public List<String> texts() {
     return List.of(url);

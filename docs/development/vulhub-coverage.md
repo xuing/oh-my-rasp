@@ -990,17 +990,7 @@ its script ran again after it. The unticked ones are under
 
 ### Not blocked yet
 
-The agent does not stop this attack. Its script requires a block and fails.
-
-- [ ] **JetBrains TeamCity CVE-2023-42793, Java 17.**
-  `acceptance/vulhub/teamcity/42793-java17.sh` starts
-  `vulhub/teamcity:2023.05.3`. The baseline creates the `/RPC2` token, sets
-  `rest.debug.processes.enable=true`, and executes `id` through
-  `/app/rest/debug/processes?exePath=id`. The script requires `start_program`.
-  With the agent, `id` still runs. The word also stands in the code that is
-  running, and a text that both the program and the request hold counts as the
-  program's. The commands `whoami` and `/usr/bin/id` are blocked by
-  `start_program`.
+Nothing at the moment.
 
 ### Open for another reason
 
@@ -1498,7 +1488,7 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 - [x] Apache Linkis - CVE-2022-44645 MySQL JDBC `autoDeserialize` datasource test (`jdbc_linkis_cve_2022_44645_mysql_datasource_connect`; real Java8 acceptance: `acceptance/vulhub/linkis/44645-java8.sh` requires `change_settings`, see [open for another reason](#open-for-another-reason))
 - [x] Apache Linkis - CVE-2023-27987/CVE-2023-29215/CVE-2023-46801 JDBC blacklist bypass family (`jdbc_linkis_cve_2023_46801_mysql_datasource_connect`; covered by the same real Java8 acceptance as CVE-2022-44645: `acceptance/vulhub/linkis/44645-java8.sh` requires `change_settings`, see [open for another reason](#open-for-another-reason))
 - [x] kkFileView - 4.3 ZipSlip preview archive traversal (`archive_kkfileview_zipslip_preview`; real Java8 acceptance: `acceptance/vulhub/kkfileview/java8.sh` blocks `write_elsewhere`)
-- [x] JetBrains TeamCity - CVE-2023-42793 debug process launch chain (`request_teamcity_cve_2023_42793_debug_process_launch`; real Java17 acceptance: `acceptance/vulhub/teamcity/42793-java17.sh` requires `start_program`, see [not blocked yet](#not-blocked-yet))
+- [x] JetBrains TeamCity - CVE-2023-42793 debug process launch chain (`request_teamcity_cve_2023_42793_debug_process_launch`; real Java17 acceptance: `acceptance/vulhub/teamcity/42793-java17.sh` blocks `start_program`)
 - [x] JetBrains TeamCity - CVE-2024-27198 JSP internal forward auth bypass (`request_teamcity_cve_2024_27198_internal_forward`; real Java17 acceptance: `acceptance/vulhub/teamcity/27198-java17.sh` blocks `mislead_check`)
 
 ### MeterSphere / OFBiz / OpenTSDB / RocketMQ

@@ -22,7 +22,6 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 final class Arrival extends Sent {
   /** Bytes kept of a request, and of a message whose end we do not know. */
   static final int MOST = 1 << 20;
-  private static final int MOST_UNKNOWN = 1 << 16;
   private static final int MOST_OPENED = 64;
   /** What follows after such a pause is another message, unless the first one is a request that says how long it is. */
   private static final long PAUSE = 1_000_000_000L;
@@ -248,7 +247,6 @@ final class Arrival extends Sent {
       addParameters(written, context().parameters());
       addHead(written, context(), request.path, request.query);
       for (RequestBodySnapshot body : context().bodyPieces()) addBody(written, body);
-      if (request.isBinary()) for (String text : Strings.in(request.body, Math.min(request.body.length, MOST_UNKNOWN))) written.addMessage(text);
     } else {
       for (String text : Strings.in(bytes, size)) written.addMessage(text);
     }

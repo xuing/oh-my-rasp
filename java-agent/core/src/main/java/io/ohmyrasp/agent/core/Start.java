@@ -12,10 +12,6 @@ import java.util.List;
  * @param script what the file says that the program is going to run, or null when nobody wrote it just now
  */
 public record Start(List<String> argv, List<String> settings, String script) implements Operation {
-  public Start(List<String> argv, List<String> settings) {
-    this(argv, settings, null);
-  }
-
   /** Variables that make a program load a library, run a file or take more options. */
   private static final List<String> VARIABLES = List.of(
       "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_INSERT_LIBRARIES", "BASH_ENV", "ENV", "PROMPT_COMMAND", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS",
@@ -52,6 +48,8 @@ public record Start(List<String> argv, List<String> settings, String script) imp
     if (index >= argv.size()) return writesEntry(settings.get(index - argv.size()), part) ? Choice.COMMAND_GRAMMAR : null;
     CommandLine line = CommandLine.of(argv);
     String argument = argv.get(index);
+    // Below Java an argument ends at a zero, and the next one begins there. Java refuses that, but not every library asks it.
+    if (argument.substring(part.from(), part.to()).indexOf('\0') >= 0) return Choice.COMMAND_GRAMMAR;
     if (index == line.program()) {
       boolean alone = index + 1 == argv.size();
       return Places.choosesFile(argument, part) && (alone || !isByChance(part, argument, argv.get(index + 1))) ? Choice.START_PROGRAM : null;

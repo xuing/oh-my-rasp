@@ -64,6 +64,22 @@ args = { text = "exec(java.lang.Runtime.getRuntime(),'id')" }
 request = { uri = "/geoserver/wfs", params = { request = "GetPropertyValue", valueReference = "exec(java.lang.Runtime.getRuntime(),'id')" } }
 
 [[case]]
+name = "quote-that-is-written-as-a-number"
+kind = "attack"
+# Confluence, CVE-2021-26084 and CVE-2023-22527: OGNL undoes this before it looks for the end of a text
+op = "ognl.evaluate"
+args = { text = "'aaa\\u0027+@java.lang.System@getProperty(\\u0027user.name\\u0027)+\\u0027'" }
+request = { method = "POST", uri = "/pages/doenterpagevariables.action", params = { queryString = "aaa\\u0027+@java.lang.System@getProperty(\\u0027user.name\\u0027)+\\u0027" } }
+
+[[case]]
+name = "condition-in-a-path-that-calls-a-method"
+kind = "attack"
+# GeoServer, CVE-2024-36401, with a path that begins at any depth
+op = "jxpath.evaluate"
+args = { text = "//city[. = 'a' or java.lang.System.getProperty('user.name') != 'x']" }
+request = { params = { id = "a' or java.lang.System.getProperty('user.name') != 'x" } }
+
+[[case]]
 name = "template-in-a-parameter"
 kind = "attack"
 # Solr, CVE-2019-17558
@@ -139,6 +155,20 @@ kind = "benign"
 op = "ognl.evaluate"
 args = { text = "address.city" }
 request = { uri = "/geoserver/wfs", params = { valueReference = "address.city" } }
+
+[[case]]
+name = "benign-letter-that-is-written-as-a-number"
+kind = "benign"
+op = "ognl.evaluate"
+args = { text = "'caf\\u00e9'" }
+request = { params = { name = "caf\\u00e9" } }
+
+[[case]]
+name = "benign-condition-in-a-path"
+kind = "benign"
+op = "jxpath.evaluate"
+args = { text = "count(//city[@name = 'Nomi' and not(contains(@kind, 'ward'))])" }
+request = { params = { where = "count(//city[@name = 'Nomi' and not(contains(@kind, 'ward'))])" } }
 
 [[case]]
 name = "benign-value-in-quotes"

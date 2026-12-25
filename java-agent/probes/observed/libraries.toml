@@ -415,7 +415,7 @@ uses = ["Engines$Jython", "Readers$Jython"]
 [[library]]
 name = "jruby-9.4.16"
 jars = ["org.jruby:jruby-complete:9.4.16.1"]
-uses = ["Engines$JRuby", "Readers$JRuby"]
+uses = ["Engines$JRuby", "Readers$JRuby", "Programs$JRuby"]
 
 [[library]]
 name = "groovy-2.4.21"
@@ -918,3 +918,26 @@ since = 17
 name = "javax-mail-1.6.2"
 jars = ["com.sun.mail:javax.mail:1.6.2"]
 uses = ["Rest$JavaMail"]
+
+# --- Programs that are started without the platform ------------------------------------------------
+
+[[library]]
+name = "nuprocess-2.0.6"
+jars = ["com.zaxxer:nuprocess:2.0.6", "net.java.dev.jna:jna:5.18.1"]
+uses = ["Programs$NuProcess", "Programs$NuProcessThatWaits"]
+
+[[library]]
+name = "nuprocess-1.0.4"
+jars = ["com.zaxxer:nuprocess:1.0.4", "net.java.dev.jna:jna:4.5.2"]
+uses = ["Programs$NuProcess"]
+
+[[library]]
+name = "pty4j-0.13.13"
+jars = ["org.jetbrains.pty4j:pty4j:0.13.13"]
+uses = ["ProgramsSince11$Pty"]
+since = 11
+
+[[library]]
+name = "jnr-posix-3.2.9"
+jars = ["com.github.jnr:jnr-posix:3.2.9"]
+uses = ["Programs$Posix"]

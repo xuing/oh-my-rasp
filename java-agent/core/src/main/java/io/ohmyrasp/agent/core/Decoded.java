@@ -69,13 +69,16 @@ final class Decoded {
     return digit < 16 ? digit : -1;
   }
 
-  /** {@code \}{@code u0027} and the like. */
+  /** {@code \}{@code u0027} and the like. Java allows any number of letters u there. */
   static String unicode(String text) {
+    if (text.indexOf('\\') < 0) return text;
     var decoded = new StringBuilder(text.length());
     for (int at = 0; at < text.length(); at++) {
-      int point = text.regionMatches(true, at, "\\u", 0, 2) ? hex(text, at + 2, 4) : -1;
+      int digits = at + 1;
+      while (text.charAt(at) == '\\' && digits < text.length() && (text.charAt(digits) | 32) == 'u') digits++;
+      int point = digits > at + 1 ? hex(text, digits, 4) : -1;
       decoded.append(point > 0 ? (char) point : text.charAt(at));
-      if (point > 0) at += 5;
+      if (point > 0) at = digits + 3;
     }
     return decoded.toString();
   }

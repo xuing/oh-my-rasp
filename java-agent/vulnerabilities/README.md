@@ -76,7 +76,7 @@ Each card names the tests that show it stopping attacks (`attacks`) and leaving 
 |---|---|
 | `mislead_check::steps-behind-a-semicolon` | A [rule case](../docs/RULE-CASES.md): `rules/cases/mislead_check.toml`, the case with this name |
 | `JudgeTest.Files.theRequestMayNotLeaveTheDirectory` | A test of the judgement in `core/src/test` |
-| `RequestTest.` and a method | A test of the hooks in `agents/java21/src/test` |
+| `RequestTest.` or `SurroundingsTest.` and a method | A test of the hooks in `agents/java21/src/test` |
 | `tomcat/12615-java8.sh` | A script below `acceptance/vulhub` that attacks the real product |
 | `probes/` and a name | A small real product below `probes`, used in the ordinary way and attacked |
 | `corpus/ordinary/` and a name, then an operation | What the agent saw while a product ran its own tests, see `corpus/summary.txt` |

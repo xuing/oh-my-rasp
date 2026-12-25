@@ -4,4 +4,3 @@
 
 FileHookModule = "Only java.io, java.nio.file and what is behind them."
 ManageHookModule = "Only the management interface of the JDK."
-ProcessHookModule = "Only java.lang.ProcessImpl."

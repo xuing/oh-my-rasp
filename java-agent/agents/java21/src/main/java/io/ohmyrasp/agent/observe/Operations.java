@@ -39,6 +39,7 @@ import java.nio.channels.CompletionHandler;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.PrivilegedAction;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -55,6 +56,9 @@ public final class Operations {
 
   /** Engines that are given text with expressions in it. Any other is given only the expression. */
   private static final Set<String> TEMPLATES = Set.of("template", "el");
+
+  /** Engines that undo escapes such as the one for a quote before they read anything, as a Java compiler does. */
+  private static final Set<String> UNESCAPE_FIRST = Set.of("ognl", "groovy", "beanshell", "jshell");
 
   /** The rights to a file as Windows numbers them. */
   private static final int FILE_READ_DATA = 0x1;
@@ -140,12 +144,35 @@ public final class Operations {
     judge(new Start(command, List.of(), Settings.newScript(Start.scriptOf(command))));
   }
 
+  /**
+   * A library starts a program without the platform, which refuses a zero in what it is told. Below Java another argument or
+   * another variable begins behind one.
+   *
+   * @param program the file to run, or nothing where the first word names it
+   * @param environment what the program finds there, each a name, an equals sign and a value
+   */
+  public static void start(String program, List<?> words, Object[] environment) {
+    if (off() || words == null || words.isEmpty()) return;
+    var command = new String[words.size()];
+    for (int i = 0; i < command.length; i++) command[i] = Ask.text(words.get(i));
+    if (program != null && !program.isEmpty()) command[0] = program;
+    start(command);
+    var variables = new HashMap<String, String>();
+    for (Object each : environment == null ? new Object[0] : environment) {
+      for (String variable : Ask.text(each).split("\0")) {
+        int equals = variable.indexOf('=');
+        if (equals > 0) variables.put(variable.substring(0, equals), variable.substring(equals + 1));
+      }
+    }
+    environment(variables);
+  }
+
   public static void environment(Map<?, ?> variables) {
     if (off() || variables == null) return;
     for (Map.Entry<?, ?> variable : variables.entrySet()) {
       String name = String.valueOf(variable.getKey());
       String value = String.valueOf(variable.getValue());
-      if (Start.runsCode(name) && !value.equals(System.getenv(name))) judge(new Start(List.of(), List.of(name + '=' + value)));
+      if (Start.runsCode(name) && !value.equals(System.getenv(name))) judge(new Start(List.of(), List.of(name + '=' + value), null));
     }
   }
 
@@ -236,7 +263,7 @@ public final class Operations {
     String text = url.toString();
     // A class loader opens an archive like this for every class. Nothing connects to anywhere.
     if (text.startsWith("jar:file:") || text.startsWith("jar:nested:") || text.startsWith("jrt:")) return;
-    judge(new Connect(text, address), null, request);
+    judge(new Connect(text, address, false), null, request);
   }
 
   /** The program opens a connection. What it is going to say on it is not known. */
@@ -249,10 +276,10 @@ public final class Operations {
     String host = Lookups.nameOf(target);
     String found = target.getAddress() == null ? null : target.getAddress().getHostAddress();
     String url = "tcp://" + inUrl(host) + ':' + target.getPort();
-    judge(new Connect(url, found), null, request);
+    judge(new Connect(url, found, false), null, request);
     // A library may have looked up another way of writing the address than the one in the request.
     if (found != null && !found.equals(host) && Address.isNumeric(host)) {
-      judge(new Connect("tcp://" + inUrl(found) + ':' + target.getPort(), found), null, request);
+      judge(new Connect("tcp://" + inUrl(found) + ':' + target.getPort(), found, false), null, request);
     }
     String sender = Redirects.senderTo(host, found, target.getPort(), socket, request);
     if (sender != null && !sender.equals(url)) redirect(sender, found == null ? host : found, request);
@@ -519,10 +546,12 @@ public final class Operations {
     Object text = engine.equals("freemarker") ? source : Contents.textOf(source);
     // Nobody can tell what is in a reader that does not go back.
     if ("".equals(text) && (source instanceof Reader || source instanceof InputStream)) return;
+    if (text instanceof String written && UNESCAPE_FIRST.contains(engine)) text = Evaluate.unescaped(written);
     boolean script = SCRIPTS.contains(engine);
     Contents given = Contents.given(script ? Content.Kind.SCRIPT : Content.Kind.EXPRESSION, text);
     if (given == null) return;
-    Language language = script ? Language.SCRIPT : TEMPLATES.contains(engine) ? Language.TEMPLATE : Language.EXPRESSION;
+    Language language = script ? Language.SCRIPT : TEMPLATES.contains(engine) ? Language.TEMPLATE
+        : engine.equals("jxpath") ? Language.XPATH : Language.EXPRESSION;
     Sent request = text instanceof String expression ? judge(new Evaluate(expression, language)) : sent();
     given.begin(request);
   }
@@ -567,7 +596,7 @@ public final class Operations {
   /** A compiler reads a text of Java. */
   public static void compile(CharSequence source) {
     String text = off() || source == null ? "" : Ask.text(source);
-    if (!text.isEmpty()) judge(new Evaluate(text, Language.JAVA));
+    if (!text.isEmpty()) judge(new Evaluate(Evaluate.unescaped(text), Language.JAVA));
   }
 
   /** Data named a type, and a library looks for the class file of that name. */

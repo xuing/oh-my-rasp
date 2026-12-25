@@ -17,6 +17,8 @@ import java.util.Map;
 abstract class Sent implements Request {
   /** What a program was sent is kept up to a limit. A text of this length that turns up again was sent. */
   private static final int LONG = 1024;
+  /** As much is kept of a message in a language that we do not know. */
+  static final int MOST_UNKNOWN = 1 << 16;
   private static final SoftReference<Written> NOTHING = new SoftReference<>(null);
 
   private volatile SoftReference<Written> written = NOTHING;
@@ -41,6 +43,8 @@ abstract class Sent implements Request {
   static void addBody(Written written, RequestBodySnapshot body) {
     addParameters(written, body.values().parameters());
     if (body.isText()) written.add("body", body.text());
+    byte[] bytes = body.bytes();
+    for (String text : Strings.in(bytes, Math.min(bytes.length, MOST_UNKNOWN))) written.addMessage(text);
   }
 
   /** Takes the message apart, as far as it has come in. */

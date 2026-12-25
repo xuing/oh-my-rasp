@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.observe;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /** Finds the texts in bytes that mean something else, as the Unix tool of this name does. */
@@ -17,6 +18,12 @@ final class Strings {
       to = from;
       for (int letter; (letter = letterAt(bytes, to, size)) > 0; ) to += letter;
       if (to - from >= SHORTEST) add(found, bytes, from, to);
+      // Some set the highest bit of the last letter instead.
+      if (to - from >= SHORTEST - 1 && to < size && (bytes[to] & 127) > ' ') {
+        byte[] marked = Arrays.copyOfRange(bytes, from, to + 1);
+        marked[to - from] &= 127;
+        add(found, marked, 0, marked.length);
+      }
       // Most protocols write a text as its length and its letters. The length may look like letters, and so may what follows.
       for (int start = Math.max(1, from); start <= from + 2 && start < to; start++) {
         int length = bytes[start - 1] & 255;

@@ -71,7 +71,7 @@ class TablesTest {
   void theClientMayNotPutCodeAnywhereOnTheDisk() {
     for (String suffix : examples("script", "code")) {
       String path = "/opt/broker/bin/start" + suffix;
-      write(path).sends("message", "configStorePath=" + path).isBlocked(Choice.WRITE_ELSEWHERE);
+      write(path, UseFile.Kept.NOT_KNOWN).sends("message", "configStorePath=" + path).isBlocked(Choice.WRITE_ELSEWHERE);
     }
   }
 

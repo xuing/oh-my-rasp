@@ -90,6 +90,15 @@ final class Rest {
         same("1", firstOf(database, "values 1"));
       }
       seen("Database", null, "jdbc:derby:memory:source;create=true", null, null);
+
+      // A statement that makes the database write a file.
+      File report = new File(here, "report.txt");
+      String export = "call syscs_util.syscs_export_query('values ''tea''', '" + report.getPath() + "', null, null, null)";
+      try (Connection database = DriverManager.getConnection("jdbc:derby:memory:driver")) {
+        database.prepareCall(export).execute();
+      }
+      same("\"tea\"", text(report).trim());
+      seen("UseFile", "WRITE", report.getPath(), null, null);
     }
   }
 

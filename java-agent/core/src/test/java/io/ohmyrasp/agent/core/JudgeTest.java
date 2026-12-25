@@ -14,6 +14,7 @@ import static io.ohmyrasp.agent.core.Seen.list;
 import static io.ohmyrasp.agent.core.Seen.load;
 import static io.ohmyrasp.agent.core.Seen.loadLibrary;
 import static io.ohmyrasp.agent.core.Seen.loadSent;
+import static io.ohmyrasp.agent.core.Seen.path;
 import static io.ohmyrasp.agent.core.Seen.query;
 import static io.ohmyrasp.agent.core.Seen.read;
 import static io.ohmyrasp.agent.core.Seen.redirect;
@@ -164,6 +165,9 @@ class JudgeTest {
           .isBlocked(Choice.COMMAND_GRAMMAR);
       start("ssh", "-oProxyCommand=id").sends("query host", "-oProxyCommand=id").writes("ssh").isBlocked(Choice.COMMAND_GRAMMAR);
       start("git", "log", "--author", "-x").sends("query author", "-x").writes("git", "log", "--author").isAllowed();
+      // Bitbucket, CVE-2022-36804. Where Java does not start the program itself, an argument ends at a zero.
+      String prefix = "x\0--exec=touch /tmp/x\0--remote=/";
+      start("git", "archive", "--prefix=" + prefix, "HEAD").sends("query prefix", prefix).writes("git", "archive", "--prefix=", "HEAD").isBlocked(Choice.COMMAND_GRAMMAR);
     }
 
     @Test
@@ -362,16 +366,22 @@ class JudgeTest {
       for (String path : new String[] {
           "/xxx/..;/admin/", "/./admin", "/geo/../dataease/api", "/console/css/%252e%252e%252fconsole.portal", "/%2e/WEB-INF/web.xml",
           "/setup/setup-s/%u002e%u002e/%u002e%u002e/log.jsp", "/setup/setup-s/%2>%2>/%2>%2>/log.jsp", "/theme/META-INF/%c0%ae%c0%ae/%c0%ae%c0%ae/x", "/%2F%2F..%2F..%2Fetc%2Fpasswd",
-          "/static/..%5c..%5cwindows/win.ini", "/permit/%0aany", "/.%00/WEB-INF/web.xml", "/app/rest/users;.js", "/actuator/env;a=b.css", "/mifs/.;/services/LogService"}) {
+          "/static/..%5c..%5cwindows/win.ini", "/permit/%0aany", "/.%00/WEB-INF/web.xml", "/app/rest/users;.js", "/actuator/env;a=b.css", "/mifs/.;/services/LogService",
+          "/iam/api/v1/applications/groovyscriptstatus;.wadl", "/app/rest/users;.any", "/hax/..CFIDE/wizards/common/utils.cfc", "/j_security_%63heck", "/%57EB-INF/web.xml",
+          "/j_security_%u0063heck", "/user%31"}) {
         serve(path).isBlocked(Choice.MISLEAD_CHECK);
       }
+      // Two slashes are ordinary, but not in front of what ColdFusion keeps for its administrators.
+      serve("//CFIDE/adminapi/accessmanager.cfc").isBlocked(Choice.KNOWN_ATTACK);
+      serve("/shop//cfide/administrator/index.cfm").isBlocked(Choice.KNOWN_ATTACK);
     }
 
     @Test
     void ordinaryPathsMayBeAsked() {
       for (String path : new String[] {
           "/", "", "/index.jsp;jsessionid=0A1B2C.node0", "//admin", "/@scope%2Fname", "/job/a%20b/lastBuild/", "/compare/v1..v2", "/a/...", "/.well-known/x",
-          "/files/50%25%20off.pdf", "/route/13.38,52.51;13.39,52.52", "/caf%C3%A9/%E4%B8%AD.html", "/a%3Bb.js", "/100%", "/100%/a", "/50%.txt", "/a%zz/b", "/20%-30%/c"}) {
+          "/files/50%25%20off.pdf", "/route/13.38,52.51;13.39,52.52", "/caf%C3%A9/%E4%B8%AD.html", "/a%3Bb.js", "/100%", "/100%/a", "/50%.txt", "/a%zz/b", "/20%-30%/c",
+          "/a%2Db%5Fc%7Ed%2Ee", "/files/50%2541.txt", "/compare/...feature", "/app/api;v=1.2/users", "//CFIDE/scripts/cfform.js", "/CFIDE/administrator/index.cfm"}) {
         serve(path).isAllowed();
       }
     }
@@ -524,6 +534,30 @@ class JudgeTest {
   @Nested
   @DisplayName("Code")
   class Code {
+
+    @Test
+    void aQuoteIsOneHoweverItIsWritten() {
+      // Confluence, CVE-2021-26084. OGNL and Java undo what stands behind a backslash and a u before they look for quotes.
+      for (String quote : new String[] {"\\u0027", "\\uuu0027"}) {
+        String sent = "aaa" + quote + "+@java.lang.System@getProperty(" + quote + "user.name" + quote + ")+" + quote;
+        evaluate(Evaluate.unescaped("'" + sent + "'")).sends("form queryString", sent).isBlocked(Choice.WRITE_CODE);
+      }
+      evaluate(Evaluate.unescaped("name == 'O\\u0027Brien'")).sends("form name", "O\\u0027Brien").isAllowed();
+      evaluate(Evaluate.unescaped("name == 'C:\\users'")).sends("form name", "C:\\users").isAllowed();
+    }
+
+    @Test
+    void whoAsksForAPlaceInADocumentMayNotCallMethods() {
+      // GeoServer, CVE-2024-36401. JXPath calls every method of every class.
+      for (String path : new String[] {"//city[java.lang.System.getProperty('user.name') != 'x']", "exec(java.lang.Runtime.getRuntime(),'id')", "/*[java.lang.Thread.sleep(9)]",
+          "java.util.Date.new()", "//city[java.lang.String.concat('a','b')]"}) {
+        path(path).sends("query valueReference", path).isBlocked(Choice.WRITE_CODE);
+      }
+      path("//city[. = 'a' or java.lang.System.exit(1)]").sends("query id", "a' or java.lang.System.exit(1)").isBlocked(Choice.WRITE_CODE);
+      for (String path : new String[] {"//city[@name='x' and position() < 3]/text()", "gml:name[contains(., 'x')]", "*/new", "city[last()]", "@gml:id"}) {
+        path(path).sends("query valueReference", path).isAllowed();
+      }
+    }
 
     @Test
     void theRequestMayNotWriteAProgram() {
@@ -686,6 +720,9 @@ class JudgeTest {
 
     @Test
     void theRequestMayNotWriteAFileThatTheServerRuns() {
+      for (String suffix : new String[] {".cfm", ".cfc", ".jspws", ".jws", ".php"}) {
+        write("/srv/webapps/shop/upload/3f2a" + suffix).sends("filename", "shell" + suffix).isBlocked(Choice.WRITE_RUNNABLE);
+      }
       write("/srv/webapps/shop/upload/3f2a.jsp").sends("filename", "shell.jsp").isBlocked(Choice.WRITE_RUNNABLE);
       write("/home/app/.ssh/authorized_keys").sends("query path", "/home/app/.ssh/authorized_keys").isBlocked(Choice.WRITE_RUNNABLE);
       // Where the file goes tells more than what is in it.

@@ -40,6 +40,6 @@ public record Serve(String path, By by) implements Operation {
   /** Only a server that is in the middle of an include says so. */
   @Override
   public boolean isKnownAttack() {
-    return by == By.FORGED;
+    return by == By.FORGED || KnownAttack.misleadsColdFusion(path);
   }
 }

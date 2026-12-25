@@ -53,18 +53,19 @@ image=ohmyrasp/probes:$(cat "$root/probes/Dockerfile" <(printf '%s' "$gradle_ima
 docker build -q --build-arg "GRADLE_IMAGE=$gradle_image" -t "$image" "$root/probes" >/dev/null
 
 uid=$(id -u)
-runtime_dir=${XDG_RUNTIME_DIR:-/run/user/$uid}
-if [[ -d "$runtime_dir" && -O "$runtime_dir" && -w "$runtime_dir" ]]; then
-  cache_base="$runtime_dir/ohmyrasp-agent-check"
-else
-  cache_base="${XDG_CACHE_HOME:-$HOME/.cache}/ohmyrasp-agent-check"
-fi
+# About a gigabyte for each checkout, so not in the runtime directory, which is memory.
+cache_base="${RASP_AGENT_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/ohmyrasp-agent-check}"
 checkout=$(printf '%s' "$root" | sha256sum | cut -c1-16)
-state="${RASP_AGENT_CACHE:-$cache_base}/$checkout"
+state="$cache_base/$checkout"
 umask 077
 mkdir -p "$state"
 state=$(cd "$state" && pwd -P)
 echo "Agent build cache: $state"
+printf '%s\n' "$root" >"$state/checkout"
+# A worktree that was removed leaves its cache behind.
+for other in "$cache_base"/*/checkout; do
+  if [[ -f "$other" && ! -d "$(<"$other")" ]]; then rm -rf "$(dirname "$other")"; fi
+done
 cache_relative=""
 if [[ "$state" == "$root/"* ]]; then
   cache_relative=${state#"$root"/}
