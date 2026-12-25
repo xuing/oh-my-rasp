@@ -2,7 +2,7 @@ What the corpus holds, written by `Corpus` (docs/development/regression.md). Rea
 the compressed files beside it are its data. Below a file stands every kind of operation in which somebody other
 than the program decided something, with what the judgement says to it and how many kept operations are of it.
 
-ordinary, 16 files: 12652 of 739138 recorded operations kept, they notice 664 of 2093 breakages of the judgement
+ordinary, 17 files: 14605 of 1286390 recorded operations kept, they notice 695 of 2093 breakages of the judgement
 attacks, 118 files: 16418 of 232965 recorded operations kept, they notice 867 of 2093 breakages of the judgement
 
 attacks/activemq-46604-java11: 123 of 342 operations, 87 kinds, notices 109 breakages
@@ -913,6 +913,30 @@ ordinary/flink: 615 of 31100 operations, 362 kinds, notices 197 breakages
   2 x Connect tcp for PEER HERE | ALLOW CONNECT_PRIVATE OUTSIDE |
       [tcp://N.17.0.4:N]
       decided by: N.17.0.4
+
+ordinary/geoserver: 1953 of 547252 operations, 1119 kinds, notices 370 breakages
+  Assign ALLOW 5, Connect ALLOW 328, Connect BLOCK 9, Database ALLOW 5, Evaluate ALLOW 5, Include ALLOW 5, Include BLOCK 2, Load ALLOW 6, Query ALLOW 48, Resolve ALLOW 19, Serve ALLOW 16, Start ALLOW 11, UseFile ALLOW 1494
+  2 x Connect file for LET_IN NEAR | BLOCK CONNECT_INSIDE OUTSIDE | it.geosolutions.imageio.stream.input.spi.URLImageInputStreamSpi
+      [file:/work/src/src/restconfig/target/defaultN/watertemp/NCOM_wattemp_N_NTN_12.tiff.ovr]
+      decided by: file:/work/src/src/restconfig/target/defaultN/watertemp/NCOM_wattemp_N_NTN_12.ti...
+  2 x Connect file for LET_IN NEAR | BLOCK CONNECT_INSIDE OUTSIDE | org.geotools.coverage.util.CoverageUtilities
+      [file:/work/src/src/restconfig/target/defaultN/watertemp/indexer.properties]
+      decided by: file:/work/src/src/restconfig/target/defaultN/watertemp/
+  1 x Connect file for NOT_KNOWN NEAR | BLOCK CONNECT_INSIDE OUTSIDE | org.vfny.geoserver.util.Requests
+      [file:/work/src/src/main/target/test-classes/org/geoserver/data/test/externalEntities.sld]
+      decided by: file:/work/src/src/main/target/test-classes/org/geoserver/data/test/externalEnti...
+  1 x Connect http for NOT_KNOWN NEAR | BLOCK CONNECT_INSIDE OUTSIDE | org.apache.batik.util.ParsedURLData
+      [http://localhost:N/styles/burg02.svg]
+      decided by: http://localhost:N/styles/burg02.svg
+  1 x Connect tcp for NOT_KNOWN NEAR | BLOCK CONNECT_INSIDE OUTSIDE | org.apache.batik.util.ParsedURLData
+      [tcp://localhost:N]
+      decided by: p://localhost:N
+  2 x Connect tcp for NOT_KNOWN NEAR | BLOCK CONNECT_INSIDE OUTSIDE | org.apache.http.conn.socket.PlainConnectionSocketFactory
+      [tcp://localhost:N]
+      decided by: p://localhost:N
+  2 x Include  for NOT_KNOWN NEAR in DOCUMENT | BLOCK READ_ELSEWHERE OUTSIDE | org.geotools.xsd.Parser
+      [file:/this/file/does/not/exist?.XSD]
+      decided by: /this/file/does/not/exist?.XSD
 
 ordinary/hadoop-common: 937 of 39437 operations, 542 kinds, notices 207 breakages
   Assign ALLOW 1, Connect ALLOW 231, Evaluate ALLOW 2, Load ALLOW 5, Resolve ALLOW 35, Serve ALLOW 2, Start ALLOW 42, UseFile ALLOW 619
