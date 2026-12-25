@@ -271,13 +271,6 @@ tasks.register<Jar>("recordingAgentJar") {
     }
 }
 
-// Keep the standalone corpus runner incremental and compile it against the packaged JAR, as CI runs it.
-tasks.register<JavaCompile>("compileFpReport") {
-    source(rootProject.file("scripts/FpReport.java"))
-    classpath = files(agentAllJar.flatMap { it.archiveFile })
-    destinationDirectory.set(layout.buildDirectory.dir("classes/fpReport"))
-}
-
 val shirudoProperties = "META-INF/ohmyrasp-shirudo.properties"
 
 val verifyAgentAllJars = tasks.register("verifyAgentAllJars") {

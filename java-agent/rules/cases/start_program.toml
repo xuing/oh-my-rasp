@@ -1,0 +1,152 @@
+# Somebody other than the program chooses which program starts.
+
+[[case]]
+name = "parameter-names-the-program"
+kind = "attack"
+# TeamCity, CVE-2023-42793
+op = "process.exec"
+args = { argv = ["/bin/echo", "started"] }
+request = { method = "POST", uri = "/app/rest/debug/processes", query = "exePath=/bin/echo&params=started" }
+
+[[case]]
+name = "json-names-the-program"
+kind = "attack"
+op = "process.exec"
+args = { argv = ["id"], api = "Runtime.exec" }
+request = { json = { command = "id" } }
+
+[[case]]
+name = "parameter-is-one-command-of-a-script"
+kind = "attack"
+op = "process.exec"
+args = { argv = ["sh", "-c", "cd {tmp} && id"] }
+request = { params = { tool = "id" } }
+
+[[case]]
+name = "somebody-who-logged-in-names-the-program"
+kind = "attack"
+op = "process.exec"
+args = { argv = ["/bin/echo", "started"] }
+request = { client = "let-in", params = { exePath = "/bin/echo" } }
+
+[[case]]
+name = "document-in-the-body-builds-a-process"
+kind = "attack"
+# WebLogic, CVE-2017-10271
+op = "beans.decode"
+args = { document = "{body}", witness = "{tmp}/ran" }
+rule_events = 1
+
+[case.request]
+uri = "/wls-wsat/CoordinatorPortType"
+headers = { "Content-Type" = "text/xml" }
+body = '''
+<java><object class="java.lang.ProcessBuilder">
+  <array class="java.lang.String" length="2">
+    <void index="0"><string>touch</string></void><void index="1"><string>{tmp}/ran</string></void>
+  </array>
+  <void method="start"/>
+</object></java>'''
+
+[[case]]
+name = "document-from-elsewhere-calls-exec"
+kind = "attack"
+# Nobody asks for anything. The document itself may not start a program either.
+op = "beans.decode"
+rule_events = 1
+
+[case.args]
+witness = "{tmp}/ran"
+document = '''
+<java><method class="java.lang.Runtime" name="getRuntime">
+  <method name="exec" id="process">
+    <array class="java.lang.String" length="2">
+      <void index="0"><string>touch</string></void><void index="1"><string>{tmp}/ran</string></void>
+    </array>
+  </method>
+</method></java>'''
+
+[[case]]
+name = "document-from-elsewhere-when-that-is-only-recorded"
+kind = "attack"
+expect = "log"
+why = "The customer asked to record what happens outside a request and not to stop it."
+op = "beans.decode"
+control = { outside_request = "log" }
+
+[case.args]
+witness = "{tmp}/ran"
+document = '''
+<java><object class="java.lang.ProcessBuilder">
+  <array class="java.lang.String" length="2">
+    <void index="0"><string>touch</string></void><void index="1"><string>{tmp}/ran</string></void>
+  </array>
+  <void method="start"/>
+</object></java>'''
+
+[[case]]
+name = "text-that-becomes-part-of-a-template"
+kind = "attack"
+op = "freemarker.render"
+args = { text = "<h1>Hello ${person.name}</h1> <#assign x=\"freemarker.template.utility.Execute\"?new()>${x(\"id\")}" }
+request = { json = { signature = "<#assign x=\"freemarker.template.utility.Execute\"?new()>${x(\"id\")}" } }
+
+[[case]]
+name = "script-of-a-client-that-no-login-let-in"
+kind = "attack"
+also = ["write_code"]
+op = "groovy.evaluate"
+args = { text = "['/bin/echo', 'started'].execute().text" }
+request = { method = "POST", uri = "/script", params = { script = "['/bin/echo', 'started'].execute().text" } }
+
+[[case]]
+name = "script-console-for-somebody-who-logged-in"
+kind = "attack"
+expect = "log"
+also = ["write_code"]
+why = "A product with a script console runs the programs that its administrators ask for."
+op = "groovy.evaluate"
+args = { text = "['/bin/echo', 'started'].execute().text" }
+request = { client = "let-in", method = "POST", uri = "/script", params = { script = "['/bin/echo', 'started'].execute().text" } }
+
+[[case]]
+name = "benign-argument-from-the-request"
+kind = "benign"
+op = "process.exec"
+args = { argv = ["/bin/echo", "weekly report"] }
+request = { params = { title = "weekly report" } }
+properties = { "app.print" = "/bin/echo" }
+
+[[case]]
+name = "benign-choice-among-the-programs-own-tools"
+kind = "benign"
+op = "process.exec"
+args = { argv = ["/bin/echo", "-n", "done"] }
+request = { params = { tool = "echo" } }
+
+[[case]]
+name = "benign-command-of-the-program-that-reads-like-an-attack"
+kind = "benign"
+op = "process.exec"
+args = { argv = ["sh", "-c", "cat /etc/passwd"] }
+request = { uri = "/app/report", params = { id = "7" } }
+
+[[case]]
+name = "benign-job-without-a-request"
+kind = "benign"
+op = "process.exec"
+args = { argv = ["sh", "-c", "echo nightly; id"], api = "Runtime.exec" }
+
+[[case]]
+name = "benign-document-that-builds-plain-objects"
+kind = "benign"
+op = "beans.decode"
+args = { document = "{body}", returns = "[a, B]" }
+
+[case.request]
+headers = { "Content-Type" = "text/xml" }
+body = '''
+<java><object class="java.util.ArrayList">
+  <void method="add"><string>a</string></void><void method="add"><string>b</string></void>
+  <void method="set"><int>1</int><string>B</string></void>
+</object></java>'''

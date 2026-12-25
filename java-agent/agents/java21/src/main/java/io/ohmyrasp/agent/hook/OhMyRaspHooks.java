@@ -11,7 +11,6 @@ import io.ohmyrasp.agent.observe.Signatures;
 import io.ohmyrasp.agent.observe.Unpacking;
 import io.ohmyrasp.agent.policy.AgentPolicy;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
-import java.io.ObjectInputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
@@ -20,10 +19,12 @@ import java.net.URL;
 import java.net.URLConnection;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
+import java.nio.channels.CompletionHandler;
 import java.nio.CharBuffer;
 import java.security.Key;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.Future;
 import java.util.function.UnaryOperator;
 import static io.ohmyrasp.agent.hook.HookActivation.inactive;
 
@@ -45,6 +46,7 @@ public final class OhMyRaspHooks {
   public static void exitRequest(Object entered) { if (entered != null) RequestHooks.exit(entered); }
   public static void beforeForward(String page) { if (!inactive()) RequestHooks.forwarded(page); }
   public static void afterParameterAccess(Object result, Object request, String name) { if (!inactive()) RequestHooks.parametersRead(result, request, name); }
+  public static void afterUploadName(String name) { if (!inactive()) RequestHooks.uploadNamed(name); }
 
   public static Object enterBodyRead(Object source) { return inactive() ? null : RequestBodyCapture.enter(source); }
   public static Object enterBodyRead(Object source, Buffer buffer) { return inactive() ? null : RequestBodyCapture.enter(source, buffer); }
@@ -71,8 +73,10 @@ public final class OhMyRaspHooks {
   public static void afterStreamOpen(Object stream, Object socket) { if (!inactive()) Operations.openedStream(stream, socket); }
   public static void afterReceive(int count, Object from, byte[] buffer, int offset) { if (!inactive()) Operations.received(from, buffer, offset, count); }
   public static void afterReceive(int count, Object from, ByteBuffer buffer) { if (!inactive()) Operations.received(from, buffer, count); }
-  public static void afterNativeReceive(int count, Object channel, ByteBuffer buffer) { if (!inactive()) Operations.receivedByNetty(channel, buffer, count); }
+  public static void beforeNettyRead(Object pipeline, Object message) { if (!inactive()) Operations.receivedByNetty(pipeline, message); }
   public static Object beforeReceive(Object from, ByteBuffer[] buffers, int offset, int length) { return inactive() ? null : Operations.receiving(from, buffers, offset, length); }
+  public static CompletionHandler<?, ?> beforeReceive(Object from, ByteBuffer one, ByteBuffer[] several, CompletionHandler<?, ?> own) { return inactive() ? own : Operations.receiving(from, one, several, own); }
+  public static Future<?> afterReceive(Future<?> own, Object from, ByteBuffer buffer) { return inactive() ? own : Operations.receiving(from, buffer, own); }
   public static void afterReceive(Object from, ByteBuffer[] buffers, int offset, Object token) { if (token != null && !inactive()) Operations.received(from, buffers, offset, token); }
 
   // ---- Programs, and code from elsewhere ----
@@ -84,6 +88,7 @@ public final class OhMyRaspHooks {
   public static void beforeClassLoader(Object places) { if (!inactive()) Operations.loader(places); }
   public static void beforeLibrary(String path) { if (!inactive()) Operations.library(path); }
   public static void beforeConfiguration(Object resource) { if (!inactive()) Operations.configuration(resource); }
+  public static void afterSettings(Object environment) { if (!inactive()) Operations.settings(environment); }
 
   // ---- Files and archives ----
 
@@ -98,9 +103,9 @@ public final class OhMyRaspHooks {
   public static void beforeContent(String path, byte[] bytes, int from, int count) { if (!inactive()) Operations.fill(path, bytes, from, count); }
   public static void beforeContent(String path, ByteBuffer buffer) { if (!inactive()) Operations.fill(path, buffer); }
 
-  public static void clearArchiveEntry() { if (!inactive()) Unpacking.entry(null, null); }
   public static void afterZipEntryRead(Object entry, Object archive) { if (!inactive()) Unpacking.entry(entry, archive); }
   public static void afterZipLookup(Object stream, String name, Object archive) { if (!inactive()) Unpacking.found(stream, name, archive); }
+  public static void beforeMember(Object member, Object archive) { if (!inactive()) Unpacking.member(member, archive); }
   public static void closeArchiveReader(Object archive) { if (!inactive()) Unpacking.closed(archive); }
 
   // ---- Connections to others ----
@@ -120,23 +125,22 @@ public final class OhMyRaspHooks {
   // ---- Texts that are run, objects that are made from data, queries and documents ----
 
   public static void beforeEvaluate(String engine, Object source) { if (!inactive()) Operations.evaluate(engine, source); }
+  public static void afterReadingText(Object made, Object text) { if (!inactive()) Operations.read(made, text); }
+  public static void beforeWorkingOn(Object made) { if (!inactive()) Operations.workOn(made); }
   public static void beforeSubstitute(String name) { if (!inactive()) Operations.substitute(name); }
   public static void beforeCompile(CharSequence source) { if (!inactive()) Operations.compile(source); }
 
   public static void beforeCreate(String type) { if (!inactive()) Operations.create(type); }
   public static void beforeClassFile(String resource) { if (!inactive()) Operations.find(resource); }
-  public static void afterObjectStreamOpen(ObjectInputStream stream, Object input) { if (!inactive()) Operations.objects(stream, input); }
-  public static void beforeObjectRead(ObjectInputStream stream) { if (!inactive()) Operations.readObject(stream); }
   public static void beforeOpenWireThrowable(Class<?> type) { if (!inactive()) Operations.createInsteadOf(Throwable.class, type); }
 
-  public static void rethrowIfOhMyRaspBlock(Object thrown) {
-    if (inactive()) return;
-    for (Throwable cause = (Throwable) thrown; cause != null; cause = cause.getCause()) if (cause instanceof OhMyRaspBlockException refused) throw refused;
-  }
+  public static void rethrowIfOhMyRaspBlock(Object thrown) { if (!inactive()) HookEmission.rethrowIfBlocked((Throwable) thrown); }
 
+  public static void beforeQuery(String language, Object text) { if (!inactive()) Operations.query(language, text); }
   public static void beforeSql(Object receiver, String query) { if (!inactive()) Operations.sql(receiver, query); }
   public static void beforeDatabase(String url, Properties properties) { if (!inactive()) Operations.database(url, properties); }
-  public static void beforeEntity(URL target, String name, Object source) { if (!inactive()) Operations.entity(target, name, source); }
+  public static void beforeEntity(URL target, String name, String base) { if (!inactive()) Operations.entity(target, name, base); }
+  public static void beforeReference(Object target, Object document) { if (!inactive()) Operations.reference(target, document); }
   public static void beforeAttachment(Object url) { if (!inactive()) Operations.attachment(url); }
   public static void beforeManage(Object[] arguments) { if (!inactive()) Operations.manage(arguments); }
 

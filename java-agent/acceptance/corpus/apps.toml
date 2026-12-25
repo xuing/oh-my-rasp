@@ -169,7 +169,7 @@ image = "eclipse-temurin:21.0.9_10-jdk"
 java = 21
 prepare = "./gradlew --no-daemon --no-build-cache :hibernate-core:testClasses"
 test = "./gradlew --no-daemon --continue --no-build-cache :hibernate-core:test --tests 'org.hibernate.orm.test.query.hql.*' --tests 'org.hibernate.orm.test.sql.*' --tests 'org.hibernate.orm.test.jpa.query.*'"
-reports = ["hibernate-core/target/test-results/test/TEST-*.xml"]
+reports = ["hibernate-core/target/test-results/test/TEST-*.xml", "hibernate-testing/target/test-results/test/TEST-*.xml"]
 timeout_minutes = 45
 min_tests = 300
 
@@ -824,7 +824,7 @@ repo = "https://github.com/apache/shardingsphere.git"
 ref = "8d35894433416ef249ebb6ea21f8a8749648e9b6"
 image = "maven:3.9.11-eclipse-temurin-8"
 java = 8
-prepare = "for d in test/infra/framework test/infra/fixture database infra kernel parser; do (cd $d && mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -Dcheckstyle.skip=true -Drat.skip=true -Dspotless.check.skip=true -Dmaven.javadoc.skip=true install) || exit 1; done"
+prepare = "mvn -B -ntp -T 1C -Dmaven.build.cache.enabled=false -DskipTests -Dcheckstyle.skip=true -Drat.skip=true -Dspotless.check.skip=true -Dmaven.javadoc.skip=true -pl $(find infra parser -name pom.xml -not -path '*/target/*' -printf '%h,' | sed 's/,$//') -am install"
 test = [
     "cd parser && mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -Dcheckstyle.skip=true -Drat.skip=true -Dspotless.check.skip=true test",
     "cd infra && mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -Dcheckstyle.skip=true -Drat.skip=true -Dspotless.check.skip=true test",

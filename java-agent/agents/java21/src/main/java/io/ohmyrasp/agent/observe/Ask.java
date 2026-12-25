@@ -1,7 +1,6 @@
 package io.ohmyrasp.agent.observe;
 
 import io.ohmyrasp.agent.platform.Platform;
-import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.Map;
@@ -20,23 +19,13 @@ public final class Ask {
     }
   };
 
-  /** Set while this thread waits for an answer. */
+  /**
+   * Set while this thread waits for an answer. To give one, the program may load classes, or a session that an attacker wrote.
+   * What it does for that is judged like everything else, only without another question.
+   */
   private static final ThreadLocal<Boolean> ASKING = new ThreadLocal<>();
 
   private Ask() {}
-
-  /** The class called {@code name} as {@code loader}, or the loader of the current work, knows it, or null. */
-  static Class<?> type(String name, ClassLoader loader) {
-    for (ClassLoader each : new ClassLoader[] {loader, Thread.currentThread().getContextClassLoader()}) {
-      if (each == null) continue;
-      try {
-        return Class.forName(name, false, each);
-      } catch (ClassNotFoundException | LinkageError unknown) {
-        // The other one may know it.
-      }
-    }
-    return null;
-  }
 
   /** What a chain of calls without arguments leads to. It starts at an object, or at the static methods of a class. */
   public static Object of(Object start, String... calls) {
@@ -58,6 +47,16 @@ public final class Ask {
     return answer == null ? "" : answer.toString();
   }
 
+  /** What {@code object} says as text, or "" when it cannot. The program would not have asked it, and must not fail because we did. */
+  static String text(Object object) {
+    try {
+      String text = object.toString();
+      return text == null ? "" : text;
+    } catch (RuntimeException | Error broken) {
+      return "";
+    }
+  }
+
   /** Whether {@code type}, or something that it extends or implements, has one of these names. */
   static boolean isA(Class<?> type, String... names) {
     if (type == null) return false;
@@ -67,29 +66,22 @@ public final class Ask {
   }
 
   private static Object invoke(Object receiver, String name, Object... arguments) {
+    if (ASKING.get() != null) return null;
     Class<?> type = receiver instanceof Class<?> named ? named : receiver.getClass();
-    Map<String, Object> known = METHODS.get(type);
     String key = arguments.length == 0 ? name : name + ' ' + arguments[0].getClass().getName();
+    ASKING.set(true);
     try {
+      Map<String, Object> known = METHODS.get(type);
       Object method = known.get(key);
       if (method == null) {
         method = find(type, name, arguments);
         known.put(key, method == null ? NONE : method);
       }
-      if (!(method instanceof Method callable)) return null;
-      // To answer us, the program may load a session that an attacker wrote. That is judged like everything else it does,
-      // only without another question.
-      if (ASKING.get() != null) return null;
-      ASKING.set(true);
-      try {
-        return callable.invoke(receiver, arguments);
-      } finally {
-        ASKING.remove();
-      }
-    } catch (InvocationTargetException refused) {
-      return null;
+      return method instanceof Method callable ? callable.invoke(receiver, arguments) : null;
     } catch (ReflectiveOperationException | RuntimeException | LinkageError unusable) {
       return null;
+    } finally {
+      ASKING.remove();
     }
   }
 

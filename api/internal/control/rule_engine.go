@@ -90,10 +90,11 @@ func ValidateRule(rule Rule, at string) []FieldError {
 	if strings.TrimSpace(rule.Name) == "" {
 		add("name", FieldRequired, "is required")
 	}
+	conditions, err := declarative.CompileRule(rule.Expression, rule.Type, rule.Action, rule.Algorithm, rule.When)
 	switch {
 	case strings.TrimSpace(rule.Hook) == "":
 		add("hook", FieldRequired, "is required")
-	case !isSupportedPolicyHook(rule.Hook):
+	case !isSupportedPolicyHook(rule.Hook) && !namesAlgorithm(rule, conditions, func(id string) bool { return wasHookOf(rule.Hook, id) }):
 		add("hook", FieldInvalid, "is not a supported hook")
 	case isSupportedPolicyAlgorithm(rule.Hook, rule.Algorithm):
 	case AlgorithmHook(CanonicalAlgorithm(rule.Algorithm)) == "":
@@ -123,7 +124,7 @@ func ValidateRule(rule Rule, at string) []FieldError {
 	}
 	if len(rule.When) > declarative.MaxPredicates {
 		add("when", FieldTooLong, fmt.Sprintf("must hold at most %d predicates", declarative.MaxPredicates))
-	} else if conditions, err := declarative.CompileRule(rule.Expression, rule.Type, rule.Action, rule.Algorithm, rule.When); err != nil {
+	} else if err != nil {
 		var problem declarative.Problem
 		if errors.As(err, &problem) {
 			add(problem.Member, ruleProblemCodes[problem.Kind], problem.Reason)
@@ -158,7 +159,7 @@ func contradiction(rule Rule, conditions []declarative.Condition) string {
 				if algorithmsEqual(c.Value, algorithm) != wants {
 					return fmt.Sprintf("asks for %s, so the rule could never match: its algorithm is %s", conditionText(c), algorithm)
 				}
-			} else if owner := AlgorithmHook(c.Value); wants && owner != "" && owner != hook {
+			} else if owner := AlgorithmHook(c.Value); wants && owner != "" && owner != hook && !wasHookOf(hook, c.Value) {
 				return fmt.Sprintf("asks for %s, so the rule could never match: that algorithm belongs to the hook %s", conditionText(c), owner)
 			}
 		}
@@ -250,7 +251,9 @@ func TestRule(rule Rule, event SecurityEvent) RuleTestResult {
 		result.Checks = append(result.Checks, RuleCheck{Path: "/" + member, Expected: expected, Actual: cutText(actual, maxCheckedText), Matched: matched})
 	}
 	if rule.Hook != "" {
-		check("hook", rule.Hook, event.Hook, event.Hook == "" || strings.EqualFold(rule.Hook, event.Hook))
+		// As in the agent, the hook only counts for a rule that does not name the algorithm: beside an old ID it is an old hook.
+		named := namesAlgorithm(rule, conditions, func(id string) bool { return algorithmsEqual(id, event.Algorithm) })
+		check("hook", rule.Hook, event.Hook, event.Hook == "" || strings.EqualFold(rule.Hook, event.Hook) || named)
 	}
 	if rule.Algorithm != "" {
 		check("algorithm", rule.Algorithm, event.Algorithm, event.Algorithm == "" || algorithmsEqual(rule.Algorithm, event.Algorithm))
@@ -450,7 +453,22 @@ func isSupportedPolicyHook(hook string) bool {
 }
 
 func isSupportedPolicyAlgorithm(hook string, algorithm string) bool {
-	return asciiLowerTrim(algorithm) == "" || AlgorithmHook(algorithm) == asciiLowerTrim(hook)
+	return asciiLowerTrim(algorithm) == "" || AlgorithmHook(algorithm) == asciiLowerTrim(hook) || wasHookOf(hook, algorithm)
+}
+
+// wasHookOf reports whether policies were stored with the hook beside an old ID of the algorithm.
+func wasHookOf(hook string, algorithm string) bool {
+	return slices.Contains(formerHooks[CanonicalAlgorithm(algorithm)], asciiLowerTrim(hook))
+}
+
+// namesAlgorithm reports whether an ID that the rule asks for, in its algorithm or in a condition, is one that is wanted.
+func namesAlgorithm(rule Rule, conditions []declarative.Condition, wanted func(id string) bool) bool {
+	if asciiLowerTrim(rule.Algorithm) != "" && wanted(rule.Algorithm) {
+		return true
+	}
+	return slices.ContainsFunc(conditions, func(c declarative.Condition) bool {
+		return c.Operator == "==" && strings.TrimPrefix(c.Field, "event.") == "algorithm" && wanted(c.Value)
+	})
 }
 
 // DefaultPolicyRules are the rules a policy starts with, all with the action:

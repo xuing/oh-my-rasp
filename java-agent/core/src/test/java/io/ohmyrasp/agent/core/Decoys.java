@@ -1,0 +1,43 @@
+package io.ohmyrasp.agent.core;
+
+import io.ohmyrasp.agent.core.Request.Input;
+import java.util.List;
+
+/**
+ * What an attacker may add to a request so that something else seems to explain what the program is about to do. Whoever
+ * tries out an attack at home knows every text that the program makes of it, so each decoy is made from such a text.
+ */
+final class Decoys {
+  private Decoys() {}
+
+  /** The decoy that makes the operation of {@code seen} look better than {@code verdict}, or null when none does. */
+  static Input thatHides(Observation.Known seen, Verdict verdict) {
+    for (String text : seen.operation().texts()) {
+      if (text.length() < 3) continue;
+      for (Input decoy : of(text)) {
+        for (boolean first : new boolean[] {true, false}) {
+          if (Judge.judge(with(seen, decoy, first)).action().compareTo(verdict.action()) < 0) return decoy;
+        }
+      }
+    }
+    return null;
+  }
+
+  private static List<Input> of(String text) {
+    String quoted = text.replace("\\", "\\\\").replace("\"", "\\\"");
+    return List.of(new Input("parameter decoy", text), new Input("parameter decoy", "x" + text + "x"),
+        new Input("parameter decoy", text.substring(1)), new Input("parameter decoy", text.substring(0, text.length() - 1)),
+        new Input("query", "decoy=" + text), new Input("path", "/" + text), new Input("header referer", text),
+        new Input("body", "{\"decoy\":\"" + quoted + "\"}"), new Input("body", "<decoy>" + text + "</decoy>"), new Input(Input.MESSAGE, "0" + text + "x"));
+  }
+
+  private static Observation with(Observation.Known seen, Input decoy, boolean first) {
+    var request = (Request.Known) seen.request();
+    var written = new Written();
+    if (first) written.add(decoy.place(), decoy.text());
+    for (Input input : request.index().sent()) written.add(input.place(), input.text());
+    if (!first) written.add(decoy.place(), decoy.text());
+    return new Observation.Known(seen.operation(), seen.stack(), seen.silent(),
+        new Request.Known(written.all(), request.caller(), request.from(), request.isAnswered(), request.port()), seen.content(), seen.literals(), seen.runningLiterals());
+  }
+}

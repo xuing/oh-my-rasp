@@ -1,0 +1,155 @@
+package io.ohmyrasp.agent.hook;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import io.ohmyrasp.agent.core.Request;
+import io.ohmyrasp.agent.core.Request.Caller;
+import io.ohmyrasp.agent.core.Request.From;
+import io.ohmyrasp.agent.fake.FakeRequest;
+import io.ohmyrasp.agent.observe.Login;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.URI;
+import java.util.List;
+import org.apache.shiro.util.ThreadContext;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.springframework.security.core.context.SecurityContextHolder;
+
+/** Who the client is, by the program's own login, and where he is. What he may do hangs on both. */
+class CallerTest extends ProgramTest {
+  /** A session that knows one name. */
+  public record Session(String name) {
+    public Object getAttribute(String asked) {
+      return asked.equals(name) ? "somebody" : null;
+    }
+  }
+
+  @BeforeAll
+  static void theProgramLoadedThem() {
+    for (Class<?> login : List.of(SecurityContextHolder.class, ThreadContext.class)) {
+      Login.defined(login.getClassLoader(), login.getName().replace('.', '/'));
+    }
+  }
+
+  @AfterEach
+  void nobody() {
+    SecurityContextHolder.login = null;
+    ThreadContext.subject = null;
+  }
+
+  private Caller caller(FakeRequest request) {
+    var found = new Caller[1];
+    serve(request, () -> found[0] = client().caller());
+    return found[0];
+  }
+
+  private From from(FakeRequest request) {
+    var found = new From[1];
+    serve(request, () -> found[0] = client().from());
+    return found[0];
+  }
+
+  /** Whom the agent sees behind something that the program does now. */
+  private Request client() {
+    OhMyRaspHooks.beforeRead("/srv/a.txt");
+    return operations.get(operations.size() - 1).request();
+  }
+
+  private static FakeRequest page() {
+    return FakeRequest.get("/page");
+  }
+
+  @Test
+  void theServerOrTheSessionMayKnowHim() {
+    assertEquals(Caller.NOT_KNOWN, caller(page()));
+    assertEquals(Caller.LET_IN, caller(page().user("alice")));
+    assertEquals(Caller.LET_IN, caller(page().session(new Session("userLogin"))));
+    assertEquals(Caller.NOT_KNOWN, caller(page().session(new Session("theme"))));
+  }
+
+  @Test
+  void aFilterOfTheProgramMayKnowHim() {
+    var request = page();
+    serve(request, () -> {
+      serve(new FakeRequest.Wrapper(request, "alice"), () -> assertEquals(Caller.LET_IN, client().caller()));
+    });
+  }
+
+  @Test
+  void springSecurityKnowsHim() {
+    SecurityContextHolder.login = new SecurityContextHolder.UsernamePasswordAuthenticationToken(true);
+    assertEquals(Caller.LET_IN, caller(page()));
+    SecurityContextHolder.login = new SecurityContextHolder.UsernamePasswordAuthenticationToken(false);
+    assertEquals(Caller.STRANGER, caller(page()));
+    SecurityContextHolder.login = new SecurityContextHolder.AnonymousAuthenticationToken(true);
+    assertEquals(Caller.STRANGER, caller(page()));
+  }
+
+  @Test
+  void shiroKnowsHim() {
+    ThreadContext.subject = new ThreadContext.Subject(true, false);
+    assertEquals(Caller.LET_IN, caller(page()));
+    ThreadContext.subject = new ThreadContext.Subject(false, false);
+    assertEquals(Caller.STRANGER, caller(page()));
+    // Anybody can have made the cookie, as CVE-2016-4437 showed.
+    ThreadContext.subject = new ThreadContext.Subject(false, true);
+    assertEquals(Caller.NOT_KNOWN, caller(page()));
+  }
+
+  @Test
+  void aServerInFrontSaysForWhomItAsks() {
+    assertEquals(From.FAR, from(page().from("192.0.2.1", 1)));
+    assertEquals(From.NEAR, from(page().from("10.1.2.3", 1)));
+    assertEquals(From.NEAR, from(page().from("127.0.0.1", 1)));
+    assertEquals(From.NEAR, from(page().from("10.1.2.3", 1).header("X-Forwarded-For", "10.9.9.9")));
+    for (List<String> header : List.of(List.of("X-Forwarded-For", "10.9.9.9, 192.0.2.1"), List.of("X-Real-IP", "192.0.2.1:4711"),
+        List.of("Forwarded", "proto=https;for=\"[2001:db8::1]:4711\";by=10.0.0.1"))) {
+      assertEquals(From.FAR, from(page().from("10.1.2.3", 1).header(header.get(0), header.get(1))), header.toString());
+    }
+  }
+
+  @Test
+  void aProgramThatAsksItselfIsItsOwnClient() throws Exception {
+    try (var server = new ServerSocket(0); var client = new Socket()) {
+      OhMyRaspHooks.beforeConnect(client, new InetSocketAddress(server.getInetAddress(), server.getLocalPort()));
+      client.connect(new InetSocketAddress("127.0.0.1", server.getLocalPort()));
+      assertEquals(From.HERE, from(page().from("127.0.0.1", client.getLocalPort())));
+      assertEquals(From.NEAR, from(page().from("127.0.0.1", client.getLocalPort() ^ 1)));
+      assertEquals(From.FAR, from(page().from("192.0.2.7", client.getLocalPort())));
+      // It writes the addresses of its own pages as it likes.
+      serve(FakeRequest.get("/a/..;/b").from("127.0.0.1", client.getLocalPort()), () -> {});
+      assertEquals(List.of(), events());
+      // Clients keep a connection open and come back to it when many others have come and gone.
+      for (int i = 0; i < 300; i++) {
+        try (var other = new Socket()) {
+          OhMyRaspHooks.beforeConnect(other, server.getLocalSocketAddress());
+          other.connect(new InetSocketAddress("127.0.0.1", server.getLocalPort()));
+          server.accept().close();
+        }
+      }
+      assertEquals(From.HERE, from(page().from("127.0.0.1", client.getLocalPort())));
+    }
+  }
+
+  private void fetches(FakeRequest request, String place) {
+    serve(request.with("place", place), () -> OhMyRaspHooks.beforeUrlOpen(URI.create(request.getParameter("place")).toURL()));
+  }
+
+  @Test
+  void onlyWhoIsLetInOrNearMaySendTheProgramIntoTheNetwork() {
+    var inside = "http://10.0.0.5/status";
+    refused(() -> fetches(page(), inside));
+    assertEquals(List.of("connect_private block"), events());
+    fetches(page().user("alice"), inside);
+    assertEquals(List.of("connect_private block", "connect_private log"), events());
+    fetches(page().from("10.1.2.3", 1), inside);
+    fetches(page(), "http://192.0.2.80/status");
+    assertEquals(2, events().size());
+    // Nobody may ask for what the machine tells only itself.
+    refused(() -> fetches(page().user("alice"), "http://169.254.169.254/latest/meta-data/"));
+    assertEquals("connect_inside block", events().get(2));
+  }
+}

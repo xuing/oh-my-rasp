@@ -1,0 +1,75 @@
+# The request asks for a page in a way that a login may take for another one.
+
+[[case]]
+name = "steps-behind-a-semicolon"
+kind = "attack"
+# Shiro, CVE-2020-11989
+request = { uri = "/xxx/..;/admin/" }
+
+[[case]]
+name = "encoded-steps"
+kind = "attack"
+request = { uri = "/static/%2e%2e/admin/users" }
+
+[[case]]
+name = "encoded-step-before-a-hidden-directory"
+kind = "attack"
+# Jetty, CVE-2021-28164
+request = { uri = "/%2e/WEB-INF/web.xml" }
+
+[[case]]
+name = "page-that-ends-like-an-image"
+kind = "attack"
+request = { client = "let-in", uri = "/admin/users;.png" }
+
+[[case]]
+name = "parameter-names-the-page-to-go-on-to"
+kind = "attack"
+# TeamCity, CVE-2024-27198
+op = "request.forward"
+args = { path = "/app/rest/users;.jsp" }
+request = { uri = "/hax", params = { jsp = "/app/rest/users;.jsp" } }
+
+[[case]]
+name = "hidden-file-that-is-encoded-twice"
+kind = "attack"
+# Jetty, CVE-2021-28169: a servlet that joins files decodes the names in the query
+op = "request.forward"
+args = { path = "/%57EB-INF/web.xml" }
+request = { uri = "/static", query = "/%2557EB-INF/web.xml" }
+
+[[case]]
+name = "benign-page-for-administrators"
+kind = "benign"
+request = { uri = "/admin" }
+
+[[case]]
+name = "benign-session-in-the-address"
+kind = "benign"
+request = { uri = "/orders/7;jsessionid=8F1D5C0B7E" }
+
+[[case]]
+name = "benign-address-in-the-address"
+kind = "benign"
+request = { uri = "/jenkins/administrativeMonitor/ReverseProxy/testForReverseProxySetup/http%3A%2F%2Flocalhost%3A34779%2Fjenkins%2Fmanage%2F/" }
+
+[[case]]
+name = "benign-page-to-go-on-to"
+kind = "benign"
+op = "request.forward"
+args = { path = "/reports/weekly" }
+request = { uri = "/login", params = { next = "/reports/weekly" } }
+
+[[case]]
+name = "benign-hidden-page-of-the-program"
+kind = "benign"
+op = "request.forward"
+args = { path = "/WEB-INF/pages/home.jsp" }
+request = { uri = "/show", params = { page = "home" } }
+
+[[case]]
+name = "benign-file-that-is-encoded-twice"
+kind = "benign"
+op = "request.forward"
+args = { path = "/css/%62ase.css" }
+request = { uri = "/static", query = "/css/%2562ase.css" }

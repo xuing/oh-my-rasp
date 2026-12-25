@@ -81,7 +81,7 @@ def main():
                                        or (e["action"] == "block") != (mode == "block")
                                        or e["details"].get("decision_basis") != "rejected_token_dispatch"
                                        or "eyJ" in json.dumps(e) for e in events):
-                raise SystemExit(f"incorrect JWT dispatch evidence in {mode} mode")
+                raise SystemExit(f"incorrect JWT dispatch evidence in {mode} mode: {events}")
 
 
 if __name__ == "__main__":

@@ -1,27 +1,25 @@
 # OhMyRASP Java Agent
 
-OhMyRASP is a Java-native Runtime Application Self-Protection agent. It uses ASM class transformation in a `-javaagent` to intercept risky runtime behavior, evaluates detections in-process with JVM request and stack context, blocks active attacks synchronously, and writes local NDJSON events asynchronously (or directly to `stderr` in standalone locked mode).
+OhMyRASP is a Java-native Runtime Application Self-Protection agent. It uses ASM class transformation in a `-javaagent` to intercept risky runtime behavior, judges each operation in-process by who wrote what it does, blocks active attacks synchronously, and writes local NDJSON events asynchronously (or directly to `stderr` in standalone locked mode).
 
-There is one agent, written in Java 21 (`agents/java21`) and Java 8 (`shared`). `agents/all` lowers it to Java 8 bytecode and packs it, with ASM relocated to `io.ohmyrasp.agent.shaded.asm`, into the JARs that ship:
+There is one agent, written in Java 21 (`core`, `agents/java21`) and Java 8 (`shared`). `agents/all` lowers it to Java 8 bytecode and packs it, with ASM relocated to `io.ohmyrasp.agent.shaded.asm`, into the JARs that ship:
 
 - `ohmyrasp-agent-all.jar`: the agent, for Java 8 and every later version; start here
 - `ohmyrasp.jar`: the same agent with its settings baked in, for the Shirudo package
 
 A JVM older than Java 8, a second OhMyRASP JAR in the same JVM, and an agent that fails while starting each print one JSON line to `stderr` and let the application start; [`../docs/agent.md`](../docs/agent.md#which-jar-to-attach) lists the lines.
 
-See [`../docs/agent.md`](../docs/agent.md) for full architecture, runtime modes, and configuration keys, [`../docs/detection.md`](../docs/detection.md) for the detection pipeline, [`../daemon/README.md`](../daemon/README.md) for the companion host daemon, and [`../deploy/shirudo/README.md`](../deploy/shirudo/README.md) for daemonless Shirudo Java upatch packaging.
+See [`../docs/agent.md`](../docs/agent.md) for full architecture, runtime modes, and configuration keys, [`../docs/detection.md`](../docs/detection.md) for how it decides, [`../daemon/README.md`](../daemon/README.md) for the companion host daemon, and [`../deploy/shirudo/README.md`](../deploy/shirudo/README.md) for daemonless Shirudo Java upatch packaging.
 
 ## What it detects
 
 Coverage is generated from source into [`docs/DETECTION-COVERAGE.md`](docs/DETECTION-COVERAGE.md), which holds the current counts and tables:
 
 - hook families (`HookRegistry` modules in `agents/java21`)
-- detector capabilities (public `detect*` entry points, listed by the detector class that owns them), including the Fastjson 1.2.83 class-resource boundary, standalone JDBC `Statement` SQLi, and the CVE-2026-114938 `Base64$Decoder.decode0` AVX-512 tail-underflow guard
-- algorithm signatures verified end-to-end by acceptance tests
+- the rules, each with the cases, probes and acceptance scripts that show it
 - vulnerability acceptance scenarios, grouped by JDK
-- false-positive results over the curated benign corpus, in [`docs/FALSE-POSITIVE-REPORT.md`](docs/FALSE-POSITIVE-REPORT.md)
 
-Regenerate or check ledgers after changing hooks, detectors, or acceptance scripts:
+Regenerate or check ledgers after changing hooks, rules, or acceptance scripts:
 
 ```bash
 python3 scripts/gen-detection-coverage.py          # writes docs/DETECTION-COVERAGE.md
@@ -57,40 +55,40 @@ echo '{"mode":"block"}' > /tmp/ohmyrasp-control.json
 
 For the Shirudo locked daemonless JAR (`ohmyrasp.jar`), `META-INF/ohmyrasp-shirudo.properties` bakes in `standalone=true`, `lock_config=true`, `mode=block`, `outside_request=block`, `control=none`, `log=stderr`, and `latency_sample=0`.
 
-## Acceptance and false-positive suites
+## Tests
 
-- **Unit tests:** `agents/java21/src/test` covers the hook registry, SQL callsite rewriting, Fastjson/Base64 hooks, policy evaluation, each detector family (`detect/<Detector>Test`), the request chain, `AgentRuntime`, and Shirudo standalone defaults. `shared/src/test` covers the launcher, the shared rules and the visitors, and `agents/all/src/test` covers the lowering of lambdas.
+- **Unit tests:** `agents/java21/src/test` covers the hooks, what the agent finds out about an operation, events, policy evaluation, `AgentRuntime`, and Shirudo standalone defaults. `core/src/test` covers the judgement, `shared/src/test` the launcher, the shared rules and the recorder of request bodies, and `agents/all/src/test` covers the lowering of lambdas.
 - **Probes:** `scripts/check-agent.sh --line java8 <probe>` runs the packaged JAR on JDK 8; `java11`, `java17`, `java21` and `java25` name the other JDKs, and `--help` lists the probes.
-- **Acceptance suite:** `acceptance/runtime/java25.sh` (Tomcat 11/10/9 on JDK 25), `acceptance/runtime/java{8,11,17,21,25}.sh`, and the `acceptance/vulhub/*/*.sh` scenarios boot real applications and assert detection and blocking.
-- **False-positive report:** `scripts/run-fp-report.sh` runs `scripts/FpReport.java` against the detector classes and writes `docs/FALSE-POSITIVE-REPORT.md`.
+- **Acceptance suite:** `acceptance/runtime/tomcat.sh` (the playground on Tomcat 8.5 to 11 and Java 8 to 25) and the `acceptance/vulhub/*/*.sh` scenarios boot real applications and assert detection and blocking.
+- **Ordinary use:** the benign cases in [`docs/RULE-CASES.md`](docs/RULE-CASES.md) and the operations in `core/src/test/resources/ordinary.txt` come close to an attack and must pass. The `benign-app-replay` probe sends ordinary traffic to a servlet application in block mode.
 
 ## Module layout
 
 ```text
 java-agent/
-├── agents/java21/                    the agent's hooks and detectors, written in Java 21
+├── core/                             the judgement: who wrote what decided an operation, and whether they may
+├── agents/java21/                    the hooks, and what describes an operation to core, written in Java 21
 │   ├── src/main/java/io/ohmyrasp/agent/
 │   │   ├── OhMyRaspAgent.java        premain/agentmain -> bootstrap loader
 │   │   ├── BootstrapAgent.java       runtime/transformer/guard wiring
-│   │   ├── asm/                      HookRegistry + HookModule classes
-│   │   ├── detect/                   one detector class per rule family; DetectorEngine runs the request chain
-│   │   ├── hook/                     OhMyRaspHooks, DeserializationGuard, OhMyRaspBlockException
+│   │   ├── asm/                      HookRegistry + tables of the methods that are watched
+│   │   ├── observe/                  what an operation is and who took part in it
+│   │   ├── hook/                     OhMyRaspHooks, Findings, NamedRules, KnownBugs, DeserializationGuard
 │   │   ├── model/                    Detection, RequestContext
-│   │   ├── file/                     Windows data-stream names
 │   │   ├── runtime/                  AgentRuntime, DetectionMode, ShirudoDefaults
 │   │   ├── log/JsonEventLogger.java  async NDJSON spool + redaction + telemetry
 │   │   └── policy/                   local AgentPolicy evaluation
 │   └── src/test/                     unit tests
 ├── agents/all/                       lowers the classes to Java 8 bytecode and packs the JARs
-├── shared/                           Java 8 source: the launcher, the platform package, shared rules and visitors
+├── shared/                           Java 8 source: the launcher, the platform package, policy, redaction, request bodies
 ├── contracts/                        example files the agent and the daemon are both tested against
 ├── probes/                           packaged-agent probes, one directory each; run.py runs them
 ├── rules/                            rule scope descriptions (general.json, product.json)
-├── playgrounds/                     comparative servlet test apps (Jakarta & Javax)
-├── acceptance/                       runtime/ JDK suites, vulhub/<component>/ scenarios, lib/
+├── playgrounds/                     a servlet with a hole at every address, for Tomcat 8.5 to 11
+├── acceptance/                       runtime/ the playground on every Tomcat, vulhub/<component>/ scenarios, lib/
 ├── verification/                     TLA+ model of serialization-filter composition
-├── scripts/                          coverage/FP generators and ledger checks
-└── docs/                             generated DETECTION-COVERAGE.md + FALSE-POSITIVE-REPORT.md
+├── scripts/                          generators and ledger checks
+└── docs/                             generated DETECTION-COVERAGE.md, RULE-CASES.md and HOOK-TARGETS.md
 ```
 
-[AGENTS.md](AGENTS.md) holds the Java agent domain rules and probe commands. [docs/detection.md](../docs/detection.md#detector-layout) maps each kind of evidence to its class in `detect/`.
+[AGENTS.md](AGENTS.md) holds the Java agent domain rules and probe commands. [docs/detection.md](../docs/detection.md) explains how the agent decides.

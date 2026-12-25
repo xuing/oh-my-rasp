@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.hook;
 import io.ohmyrasp.agent.http.ServletSubmitRole;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.observe.Habits;
 import io.ohmyrasp.agent.observe.Signatures.Forged;
 import io.ohmyrasp.agent.observe.Signatures;
 import io.ohmyrasp.agent.rules.product.spark.SparkSubmitRole;
@@ -88,6 +89,8 @@ final class NamedRules {
   private static void reportDeliveredPassword(RequestContext request, String mechanism, String login) {
     String known = DELIVERED_PASSWORDS.get(login.toLowerCase(Locale.ROOT));
     if (known == null || !LOGIN.matcher(request.uri()).find()) return;
+    // The login of HTTP itself is in every request, and to say so once for each client is enough.
+    if (!Habits.isNews(known + ' ' + request.remoteAddr())) return;
     report("request_default_credential", 88, "Request uses a known default administrative credential on a control path", addressOf(request),
         "credentialId", known, "mechanism", mechanism, "username", login.substring(0, login.indexOf(':')));
   }

@@ -48,7 +48,7 @@ public record Start(List<String> argv, List<String> settings, String script) imp
 
   @Override
   public Choice decidedBy(int index, Part part) {
-    if (index == argv.size() + settings.size()) return part.covers(0, script.length()) ? Choice.RUN_SCRIPT : null;
+    if (index == argv.size() + settings.size()) return writesLines(part) ? Choice.RUN_SCRIPT : null;
     if (index >= argv.size()) return writesEntry(settings.get(index - argv.size()), part) ? Choice.COMMAND_GRAMMAR : null;
     CommandLine line = CommandLine.of(argv);
     String argument = argv.get(index);
@@ -57,12 +57,32 @@ public record Start(List<String> argv, List<String> settings, String script) imp
       return Places.choosesFile(argument, part) && (alone || !isByChance(part, argument, argv.get(index + 1))) ? Choice.START_PROGRAM : null;
     }
     if (line.isScript(index)) {
-      if (part.covers(0, argument.length())) return Choice.RUN_SCRIPT;
+      // Whoever wrote the option as well did not hand in a script. He made one of what the program took for something else.
+      if (part.covers(0, argument.length())) return part.isBehind(argv.get(index - 1), argument) ? Choice.COMMAND_GRAMMAR : Choice.RUN_SCRIPT;
       if (line.language().isShell()) return inShell(argument, line.language(), part, index == line.script());
       return Tokens.of(argument, line.language()).fillsInValues(part) ? null : Choice.START_PROGRAM;
     }
     // An argument that the program meant as a value becomes an option when it starts with a dash.
     return part.from() == 0 && index > line.program() && line.runsCode(argument) ? Choice.COMMAND_GRAMMAR : null;
+  }
+
+  @Override
+  public boolean isCode(int index) {
+    return index < argv.size() ? CommandLine.of(argv).isScript(index) : index == argv.size() + settings.size();
+  }
+
+  @Override
+  public Look look(int index) {
+    return index == argv.size() + settings.size() ? Look.VALUES : Look.STRETCHES;
+  }
+
+  /** Whether the argument is a word that is the whole command, for this machine or for a shell. */
+  @Override
+  public boolean isWord(int index) {
+    if (index >= argv.size() || argv.size() > 1 && !CommandLine.of(argv).isScript(index)) return false;
+    String argument = argv.get(index);
+    for (int i = 0; i < argument.length(); i++) if (!Part.isWordCharacter(argument.charAt(i))) return false;
+    return true;
   }
 
   @Override
@@ -82,7 +102,12 @@ public record Start(List<String> argv, List<String> settings, String script) imp
    * alone in the request while the command goes on.
    */
   private static boolean isByChance(Part part, String text, String next) {
-    return part.isWordOf(text) && !part.known().contains(next);
+    return part.isWordOf(text) && part.inKnown(next, 0) < 0;
+  }
+
+  /** Whether the part writes whole lines of the script. Programs put a few of their own above what they are sent. */
+  private boolean writesLines(Part part) {
+    return (part.from() == 0 || script.charAt(part.from() - 1) == '\n') && (part.to() == script.length() || script.charAt(part.to()) == '\n');
   }
 
   /** Whether the part writes a file or a directory that the setting names. Several stand between colons. */
@@ -95,13 +120,21 @@ public record Start(List<String> argv, List<String> settings, String script) imp
     Tokens tokens = Tokens.of(script, language);
     boolean inside = tokens.insideOne(part.from(), part.to());
     boolean command = false;
+    boolean isBackQuoted = false;
     for (int i = 0; i < tokens.list().size(); i++) {
       Token token = tokens.list().get(i);
       boolean mine = part.touches(token.from(), token.to());
       if (token.kind() == Kind.SYMBOL) {
         if (mine) return Choice.COMMAND_GRAMMAR;
-        // What follows a redirection is a file. What follows anything else is another command.
-        startsCommand = "<>".indexOf(script.charAt(token.from())) < 0;
+        char symbol = script.charAt(token.from());
+        if (symbol == '`') isBackQuoted = !isBackQuoted;
+        startsCommand = switch (symbol) {
+          // A file follows, or the rest of the command in which another one stands, or a comment.
+          case '<', '>', ')', '#' -> false;
+          case '$', '%', '^' -> startsCommand;
+          case '`' -> isBackQuoted;
+          default -> true;
+        };
         continue;
       }
       if (mine) {

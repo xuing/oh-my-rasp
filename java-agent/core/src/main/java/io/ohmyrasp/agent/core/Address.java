@@ -22,20 +22,20 @@ public final class Address {
     return host(url).isEmpty() ? Places.choosesFile(url, part) : choosesHost(url, part);
   }
 
-  /**
-   * Where the connection goes: the address that the host resolved to, or the host itself while that is not known. A single
-   * word stays a word, because only the network's own list of names knows it, so it says no more than which service is meant.
-   * That is no excuse for a word that means this machine.
-   */
+  /** Where the connection goes: the address that the host resolved to, or the host itself while that is not known. */
   static String destination(String url, String resolved) {
-    String host = host(url);
-    return resolved != null && (host.indexOf('.') > 0 || isInside(resolved)) ? resolved : host;
+    return resolved != null ? resolved : host(url);
   }
 
   /** Whether the location is fetched the way documents are. */
   static boolean isOrdinary(String url) {
     int scheme = url.indexOf(':');
     return scheme > 0 && EXPECTED.contains(url.substring(0, scheme).toLowerCase(Locale.ROOT));
+  }
+
+  /** Whether it is the place of a file on this machine. */
+  static boolean isFile(String url) {
+    return url.regionMatches(true, 0, "file:", 0, 5) && host(url).isEmpty();
   }
 
   /** Whether the location is on another machine. */
@@ -48,18 +48,18 @@ public final class Address {
   }
 
   /**
-   * Whether the part decides which machine a URL leads to: it writes all of the host. A word may be a host's name by chance,
-   * and a request that says {@code localhost:3000} did not ask for {@code localhost:9200}.
+   * Whether the part decides which machine a URL leads to: it writes all of the host. A word may be a host's name by chance, but
+   * not {@code 167772165}, which is an address, and a request that says {@code localhost:3000} did not ask for {@code localhost:9200}.
    */
   static boolean choosesHost(String url, Part part) {
     String host = host(url);
     int from = hostStart(url);
     int to = from + host.length();
-    if (host.isEmpty() || !part.covers(from, to) || part.isWordOf(url) && !isInside(host)) return false;
-    if (part.known() == null) return true;
-    int at = part.known().indexOf(url.substring(part.from(), part.to()));
-    String port = at < 0 ? "" : port(part.known(), at + to - part.from());
-    return port.isEmpty() || port.equals(port(url, to));
+    if (host.isEmpty() || !part.covers(from, to) || part.isWordOf(url) && !isInside(host) && !isNumeric(host)) return false;
+    return part.known() == null || part.isAnywhere(url, end -> {
+      String port = port(part.known(), end + to - part.to());
+      return port.isEmpty() || port.equals(port(url, to));
+    });
   }
 
   /**
@@ -70,11 +70,15 @@ public final class Address {
     String known = part.known();
     if (known == null) return true;
     if (known.regionMatches(true, 0, "jdbc:", 0, 5)) return false;
-    int from = known.indexOf(url.substring(part.from(), part.to())) + hostStart(url) - part.from();
-    int to = from + host(url).length();
-    String port = port(known, to);
-    if (!port.isEmpty()) to += 1 + port.length();
-    return known.lastIndexOf("://", from) >= 0 || to + 1 < known.length() && known.charAt(to) == '/';
+    return part.isAnywhere(url, end -> {
+      int from = end + hostStart(url) - part.to();
+      int to = from + host(url).length();
+      String port = port(known, to);
+      if (!port.isEmpty()) to += 1 + port.length();
+      // A name and a password may stand between the protocol and the host.
+      while (from > 0 && UseFile.inPath(known.charAt(from - 1)) && known.charAt(from - 1) != '/') from--;
+      return known.startsWith("://", from - 3) || to + 1 < known.length() && known.charAt(to) == '/';
+    });
   }
 
   /** The port that follows a host which ends at {@code end}, or nothing. */
@@ -129,6 +133,9 @@ public final class Address {
 
   /** Whether the host is an address and not a name. */
   public static boolean isNumeric(String host) {
+    for (int i = 0; i < host.length() && host.charAt(i) != '%'; i++) {
+      if (host.charAt(i) < 128 && "0123456789abcdefABCDEFxX.:[]".indexOf(host.charAt(i)) < 0) return false;
+    }
     String name = plain(host);
     return number(name) >= 0 || groups(name) != null;
   }
@@ -169,10 +176,10 @@ public final class Address {
     return plain.toString();
   }
 
-  /** {@code text} with the host of the URL in it written the plain way. */
+  /** {@code text} with the host of the URL in it written the plain way. Java leaves out one that is empty. */
   public static String withPlainHost(String text) {
     String host = host(text);
-    if (host.isEmpty()) return text;
+    if (host.isEmpty()) return text.startsWith("file:///") ? "file:" + text.substring(7) : text;
     int from = hostStart(text);
     String plain = plain(host);
     return text.substring(0, from) + (plain.indexOf(':') < 0 ? plain : '[' + plain + ']') + text.substring(from + host.length());

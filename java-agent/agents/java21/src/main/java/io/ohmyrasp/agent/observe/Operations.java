@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.observe;
 
+import io.ohmyrasp.agent.core.Action;
 import io.ohmyrasp.agent.core.Address;
 import io.ohmyrasp.agent.core.Assign;
 import io.ohmyrasp.agent.core.Author;
@@ -25,18 +26,24 @@ import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.runtime.OwnRights;
 import io.ohmyrasp.agent.util.WeakOwners;
+import java.io.InputStream;
+import java.io.Reader;
 import java.net.InetSocketAddress;
+import java.net.MalformedURLException;
 import java.net.SocketAddress;
 import java.net.URI;
 import java.net.URL;
 import java.net.URLConnection;
 import java.nio.ByteBuffer;
+import java.nio.channels.CompletionHandler;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.security.PrivilegedAction;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.Future;
 
 /**
  * What the hooks saw, as operations. Every method says in one or two lines which operation its arguments mean, has it
@@ -59,9 +66,6 @@ public final class Operations {
 
   /** Who asked for the requests that an HTTP client sends from threads of its own. */
   private static final WeakOwners<RequestContext> ASKED_BY = new WeakOwners<>();
-
-  /** Streams that read objects straight from a request. */
-  private static final WeakOwners<Boolean> OBJECTS_SENT = new WeakOwners<>();
 
   /** The file that turned out last to hold no code. A log writes the same file all day. */
   private static volatile String plainFile;
@@ -94,7 +98,9 @@ public final class Operations {
         try {
           Verdict verdict = Checkpoint.judge(seen);
           RequestContext asking = seen.request() instanceof Arrival arrival ? arrival.context() : request;
-          if (verdict.choice() == null) seen.isTheProgramsOwn();
+          boolean isUnexplained = verdict.author() == Author.UNKNOWN && verdict.action() == Action.RECORD;
+          if (isUnexplained || verdict.choice() == null) seen.isTheProgramsOwn();
+          if (isUnexplained && !seen.isNews(verdict)) verdict = Verdict.NOTHING;
           Findings.report(operation, verdict, verdict.author() == Author.CONTENT ? seen.content() : null, asking, started);
           return seen.request();
         } catch (Throwable failure) {
@@ -148,6 +154,11 @@ public final class Operations {
     judge(new Query(text, driver.contains("mysql") || driver.contains("mariadb") ? Language.SQL_BACKSLASH : Language.SQL));
   }
 
+  /** @param language the name of a {@link Language} */
+  public static void query(String language, Object text) {
+    if (!off() && text != null) judge(new Query(Ask.text(text), Language.valueOf(language)));
+  }
+
   /** The program opens a database. The driver takes options from the address and from {@code properties}. */
   public static void database(String url, Properties properties) {
     if (off() || url == null || !url.regionMatches(true, 0, "jdbc:", 0, 5)) return;
@@ -186,7 +197,8 @@ public final class Operations {
 
   /** @param directory an open directory that {@code path} starts from, or -1 */
   public static void openChannel(int directory, Object path, boolean read, boolean write) {
-    if (directory == -1 && (read || write)) file(path, write ? UseFile.Use.WRITE : UseFile.Use.READ);
+    if (off() || !read && !write) return;
+    file(directory == -1 || !(path instanceof Path below) ? path : HostFileSystem.below(directory, below), write ? UseFile.Use.WRITE : UseFile.Use.READ);
   }
 
   /** @param access what Windows is asked to allow. Programs also open files to look at their dates and sizes. */
@@ -199,10 +211,16 @@ public final class Operations {
     // A path may belong to a file system of its own, inside an archive or in memory. That is not a file of this machine.
     if (off() || path == null || !HostFileSystem.contains(path)) return;
     String member = use == UseFile.Use.WRITE ? Unpacking.name() : null;
-    String name = path.toString();
-    if (use == UseFile.Use.READ && sent() == null) Settings.opened(name);
-    boolean served = use != UseFile.Use.WRITE || !UseFile.isRunnable(name) || WebRoots.serve(name, ServedRequest.object());
-    judge(new UseFile(name, use, served), member == null ? null : new Content(Content.Kind.ARCHIVE, member, false));
+    String name = Ask.text(path);
+    Sent request = sent();
+    if (use == UseFile.Use.READ && request == null) Settings.opened(name);
+    UseFile.Kept kept = use == UseFile.Use.WRITE && isRun(name) ? UseFile.Kept.TO_RUN
+        : request != null && request.index().namesFiles() ? OwnRights.run((PrivilegedAction<UseFile.Kept>) () -> Keeping.at(name)) : UseFile.Kept.NOT_KNOWN;
+    judge(new UseFile(name, use, kept), member == null ? null : new Content(Content.Kind.ARCHIVE, member, false));
+  }
+
+  private static boolean isRun(String file) {
+    return UseFile.isRunnable(file) && WebRoots.serve(file, ServedRequest.object());
   }
 
   public static void connect(URL url) {
@@ -224,16 +242,20 @@ public final class Operations {
   public static void open(Object socket, SocketAddress address) {
     if (off() || !(address instanceof InetSocketAddress target)) return;
     OwnConnections.opened(socket, target.getAddress());
-    // Nobody from outside is there, or an HTTP client told us the whole URL just before.
+    // Nobody from outside is there.
     RequestContext request = OhMyRaspHooks.currentRequest();
-    if (Lookups.wasJudged(target) || !request.active() && !Arrivals.any()) return;
+    if (!request.active() && !Arrivals.any()) return;
     String host = Lookups.nameOf(target);
     String found = target.getAddress() == null ? null : target.getAddress().getHostAddress();
-    judge(new Connect("tcp://" + inUrl(host) + ':' + target.getPort(), found), null, request);
+    String url = "tcp://" + inUrl(host) + ':' + target.getPort();
+    judge(new Connect(url, found), null, request);
     // A library may have looked up another way of writing the address than the one in the request.
     if (found != null && !found.equals(host) && Address.isNumeric(host)) {
       judge(new Connect("tcp://" + inUrl(found) + ':' + target.getPort(), found), null, request);
     }
+    String sender = Redirects.senderTo(host, found, target.getPort(), socket, request);
+    if (sender != null && !sender.equals(url)) redirect(sender, found == null ? host : found, request);
+    quietly(() -> Redirects.opened(socket, url));
   }
 
   private static String inUrl(String host) {
@@ -302,33 +324,60 @@ public final class Operations {
   }
 
   public static void openedStream(Object stream, Object socket) {
-    if (!off()) quietly(() -> Arrivals.openedStream(stream, socket));
+    if (off()) return;
+    quietly(() -> Arrivals.openedStream(stream, socket));
+    quietly(() -> Redirects.openedStream(stream, socket));
   }
 
   public static void received(Object from, byte[] buffer, int offset, int count) {
-    if (!off()) quietly(() -> Arrivals.received(from, buffer, offset, count));
+    if (off()) return;
+    quietly(() -> Arrivals.received(from, buffer, offset, count));
+    quietly(() -> Redirects.read(from, buffer, offset, count));
   }
 
   public static void received(Object from, ByteBuffer buffer, int count) {
-    if (!off()) quietly(() -> Arrivals.received(from, buffer, count));
+    if (off()) return;
+    quietly(() -> Arrivals.received(from, buffer, count));
+    quietly(() -> Redirects.read(from, buffer, count));
   }
 
-  public static void receivedByNetty(Object channel, ByteBuffer buffer, int count) {
-    if (!off()) quietly(() -> Arrivals.receivedByNetty(channel, buffer, count));
+  public static void receivedByNetty(Object pipeline, Object message) {
+    if (off()) return;
+    quietly(() -> Arrivals.receivedByNetty(pipeline, message));
+    quietly(() -> Redirects.readByNetty(pipeline, message));
   }
 
   public static Object receiving(Object from, ByteBuffer[] buffers, int offset, int length) {
     if (off()) return null;
     try {
-      return Arrivals.positions(from, buffers, offset, length);
+      int[] positions = Arrivals.positions(from, buffers, offset, length);
+      return positions != null ? positions : Redirects.positions(from, buffers, offset, length);
     } catch (RuntimeException | Error failure) {
       Findings.failed("note", failure);
       return null;
     }
   }
 
+  /** The program reads from an asynchronous channel. @return the handler to call when the bytes are there */
+  @SuppressWarnings("unchecked")
+  public static CompletionHandler<?, ?> receiving(Object from, ByteBuffer one, ByteBuffer[] several, CompletionHandler<?, ?> own) {
+    if (own == null) return null;
+    ByteBuffer[] buffers = several == null ? new ByteBuffer[] {one} : several;
+    int[] positions = (int[]) receiving(from, buffers, 0, buffers.length);
+    return positions == null ? own : new AsynchronousRead.Handler<>(from, buffers, positions, (CompletionHandler<Number, Object>) own);
+  }
+
+  /** The same without a handler. @return what the program asks for the number of bytes */
+  @SuppressWarnings("unchecked")
+  public static Future<?> receiving(Object from, ByteBuffer buffer, Future<?> own) {
+    boolean isKnown = own != null && receiving(from, new ByteBuffer[] {buffer}, 0, 1) != null;
+    return isKnown ? new AsynchronousRead.Answer(from, buffer, (Future<Integer>) own) : own;
+  }
+
   public static void received(Object from, ByteBuffer[] buffers, int offset, Object positions) {
-    if (!off()) quietly(() -> Arrivals.received(from, buffers, offset, (int[]) positions));
+    if (off()) return;
+    quietly(() -> Arrivals.received(from, buffers, offset, (int[]) positions));
+    quietly(() -> Redirects.read(from, buffers, offset, (int[]) positions));
   }
 
   private static void quietly(Runnable note) {
@@ -341,13 +390,13 @@ public final class Operations {
 
   /** A library replaces the variable called {@code name}, which stood in a text, by what the name says to look up. */
   public static void substitute(String name) {
-    if (!off() && name != null && name.indexOf(':') > 0) Contents.begin(Content.Kind.EXPRESSION, name, sent());
+    if (!off() && name != null && name.indexOf(':') > 0 && Contents.given(Content.Kind.EXPRESSION, name) instanceof Contents given) given.begin(sent());
   }
 
   /** The program asks a directory for an object. A name may be an address of its own, and then that place answers. */
   public static void lookup(Object name) {
     if (off() || name == null) return;
-    String text = name.toString();
+    String text = Ask.text(name);
     int scheme = text.indexOf(':');
     int path = text.indexOf('/');
     if (path == 0 && text.startsWith("//")) judge(new Load("rmi:" + text, false));
@@ -364,7 +413,7 @@ public final class Operations {
   public static void loader(Object places) {
     if (off() || places == null) return;
     for (Object place : places instanceof Object[] all ? all : new Object[] {places}) {
-      String text = String.valueOf(place);
+      String text = place == null ? "" : Ask.text(place);
       if (text.startsWith("jar:")) text = text.substring(4);
       int host = text.indexOf("://") + 3;
       // Nearly all are files of this machine, and their addresses have no host.
@@ -384,14 +433,51 @@ public final class Operations {
     if (!off() && Ask.of(resource, "getURL") instanceof URL place) judge(new Load(place.toString(), false));
   }
 
-  /** An XML parser is about to open {@code target}, which a document names. The document itself is called {@code [xml]}. */
-  public static void entity(URL target, String name, Object source) {
-    if (off() || target == null || "[xml]".equals(name)) return;
-    include(target.toExternalForm(), Ask.of(source, "getBaseSystemId") instanceof String base ? base : null, "[dtd]".equals(name));
+  /** Spring has read the configuration of an application. */
+  public static void settings(Object environment) {
+    if (!off()) quietly(() -> Settings.complete(environment));
+  }
+
+  /**
+   * An XML parser is about to open {@code target}. A document itself is called {@code [xml]}, and it has the address of
+   * another one only when that one names it.
+   */
+  public static void entity(URL target, String name, String base) {
+    boolean isDocument = "[xml]".equals(name);
+    if (off() || target == null || isDocument && base == null) return;
+    include(target.toExternalForm(), base, "[dtd]".equals(name) || isDocument && CallStack.has("xerces.", ".impl.xs."));
+  }
+
+  /** How the readers of documents tell the address of the one at work. */
+  private static final String[] BASES = {"getBaseURL", "getBaseUri", "getBaseURI", "getDocumentBaseURI"};
+
+  /**
+   * Something is about to be opened because {@code document} names it. Ordinary documents name schemas, pictures and
+   * stylesheets by their public address, as they do type definitions.
+   */
+  public static void reference(Object target, Object document) {
+    if (off() || target == null) return;
+    String location = Ask.text(target);
+    // What stands in the document itself is not opened.
+    if (location.isEmpty() || location.startsWith("#") || location.startsWith("data:")) return;
+    Object base = document;
+    for (String question : BASES) if (base == document && Ask.of(document, question) instanceof Object address) base = address;
+    URL from = base == null ? null : address(null, Ask.text(base));
+    // Some only give the answer, not what it is made of.
+    URL at = Ask.with(document, "resolveAgainstBaseUri", location) instanceof URL full ? full : address(from, location);
+    include(at == null ? location : at.toExternalForm(), from == null ? null : from.toExternalForm(), true);
+  }
+
+  private static URL address(URL from, String text) {
+    try {
+      return new URL(from, text);
+    } catch (MalformedURLException noAddress) {
+      return null;
+    }
   }
 
   public static void attachment(Object location) {
-    if (!off() && location != null) include(location.toString(), null, false);
+    if (!off() && location != null) include(Ask.text(location), null, false);
   }
 
   private static void include(String location, String base, boolean definition) {
@@ -403,15 +489,28 @@ public final class Operations {
     if (off() || source == null) return;
     // FreeMarker reads its templates long before it runs them. We ask for the text of one when it does something.
     Object text = engine.equals("freemarker") ? source : Contents.textOf(source);
-    if (engine.equals("xpath")) {
-      judge(new Query(text.toString(), Language.XPATH));
-      return;
-    }
-    if (text instanceof String expression && Contents.isHandedOn(expression)) return;
+    // Nobody can tell what is in a reader that does not go back.
+    if ("".equals(text) && (source instanceof Reader || source instanceof InputStream)) return;
     boolean script = SCRIPTS.contains(engine);
+    Contents given = Contents.given(script ? Content.Kind.SCRIPT : Content.Kind.EXPRESSION, text);
+    if (given == null) return;
     Language language = script ? Language.SCRIPT : TEMPLATES.contains(engine) ? Language.TEMPLATE : Language.EXPRESSION;
     Sent request = text instanceof String expression ? judge(new Evaluate(expression, language)) : sent();
-    Contents.begin(script ? Content.Kind.SCRIPT : Content.Kind.EXPRESSION, text, request);
+    given.begin(request);
+  }
+
+  /**
+   * An engine made something of a text, and will work on that later.
+   *
+   * @param text the text, or something that was made of it before
+   */
+  public static void read(Object made, Object text) {
+    if (!off() && made != null && text != null) Contents.read(made, text);
+  }
+
+  /** An engine works on what it made of a text. */
+  public static void workOn(Object made) {
+    if (!off() && made != null && Contents.given(Content.Kind.EXPRESSION, Contents.readFrom(made)) instanceof Contents given) given.begin(sent());
   }
 
   /** The program writes something into an open file. What it is matters when this server or another program runs the file. */
@@ -419,8 +518,7 @@ public final class Operations {
     if (isPlain(path) || off() || bytes == null || from < 0 || count <= 0 || count > bytes.length - from) return;
     String text = new String(bytes, from, count, StandardCharsets.UTF_8).trim();
     if (text.isEmpty()) return;
-    boolean served = UseFile.isRunnable(path) && WebRoots.serve(path, ServedRequest.object());
-    judge(new UseFile(path, UseFile.Use.WRITE, served, text));
+    judge(new UseFile(path, UseFile.Use.WRITE, isRun(path) ? UseFile.Kept.TO_RUN : UseFile.Kept.NOT_KNOWN, text));
   }
 
   public static void fill(String path, ByteBuffer buffer) {
@@ -440,17 +538,8 @@ public final class Operations {
 
   /** A compiler reads a text of Java. */
   public static void compile(CharSequence source) {
-    if (!off() && source != null && source.length() > 0) judge(new Evaluate(source.toString(), Language.EXPRESSION));
-  }
-
-  /** {@code stream} is going to read objects from {@code input}. */
-  public static void objects(Object stream, Object input) {
-    if (!off() && input != null && Ask.isA(input.getClass(), "javax.servlet.ServletInputStream", "jakarta.servlet.ServletInputStream")) OBJECTS_SENT.put(stream, true);
-  }
-
-  /** The program reads the next object from {@code stream}. */
-  public static void readObject(Object stream) {
-    if (!off() && OBJECTS_SENT.get(stream) != null) Contents.begin(Content.Kind.OBJECTS, null, null);
+    String text = off() || source == null ? "" : Ask.text(source);
+    if (!text.isEmpty()) judge(new Evaluate(text, Language.EXPRESSION));
   }
 
   /** Data named a type, and a library looks for the class file of that name. */
@@ -478,7 +567,7 @@ public final class Operations {
       for (String word : text.split("[\\s,]+")) {
         String value = word.substring(word.indexOf('=') + 1);
         if (value.startsWith("http://") || value.startsWith("https://") || value.startsWith("ldap") || value.startsWith("rmi://")) judge(new Load(value, false));
-        else if (value.indexOf('/') >= 0 || value.indexOf('\\') >= 0) judge(new UseFile(value, UseFile.Use.WRITE, true));
+        else if (value.indexOf('/') >= 0 || value.indexOf('\\') >= 0) judge(new UseFile(value, UseFile.Use.WRITE, UseFile.Kept.TO_RUN));
       }
     }
   }

@@ -30,8 +30,11 @@ final class Places {
 
   /** Places that belong to the operating system or keep somebody's keys. A program that serves files does not mean these. */
   private static final List<String> MACHINES = List.of(
-      "/etc/", "/proc/", "/sys/", "/dev/", "/root/", "/boot/", "/var/spool/", "/var/run/secrets/", "/windows/", "/winnt/", "/users/administrator/",
-      "**/.ssh/", "**/.aws/", "**/.kube/", "**/.docker/");
+      "/etc/", "/proc/", "/sys/", "/dev/", "/root/", "/boot/", "/var/spool/", "/var/run/secrets/", "/windows/", "/winnt/", "/users/administrator/");
+  private static final List<String> KEYS = List.of("**/.ssh/", "**/.aws/", "**/.kube/", "**/.docker/");
+
+  /** Those of them where a program may live itself, and where it reads how its machine is doing. */
+  private static final List<String> COMMON = List.of("/proc/", "/sys/", "/dev/", "/root/", "/users/administrator/");
 
   /** Where a web application keeps what its clients may not see. The application itself reads there all the time. */
   private static final List<String> HIDDEN = List.of("**/web-inf/", "**/meta-inf/", "**/boot-inf/");
@@ -39,11 +42,15 @@ final class Places {
   private Places() {}
 
   static boolean isPrivate(String path) {
-    return isIn(MACHINES, path) || isIn(HIDDEN, path);
+    return isMachines(path) || isIn(HIDDEN, path);
   }
 
   static boolean isMachines(String path) {
-    return isIn(MACHINES, path);
+    return isIn(MACHINES, path) || isIn(KEYS, path);
+  }
+
+  static boolean isCommon(String path) {
+    return isIn(COMMON, path) && !isIn(KEYS, path);
   }
 
   static boolean isHiddenFromClients(String path) {
@@ -58,7 +65,7 @@ final class Places {
     int name = path.length() - name(path).length();
     if (part.from() >= name || part.to() <= name) return false;
     String directory = '/' + path.substring(part.from(), name);
-    return isIn(HIDDEN, directory) || isIn(MACHINES, directory) && resolve(path.substring(0, name)).equals(resolve(directory));
+    return isIn(HIDDEN, directory) || isIn(KEYS, directory) || isIn(MACHINES, directory) && resolve(path.substring(0, name)).equals(resolve(directory));
   }
 
   static boolean isSystemScript(String path) {
@@ -99,6 +106,41 @@ final class Places {
 
   static boolean isAbsolute(String path) {
     return path.startsWith("/") || path.startsWith("\\") || path.startsWith("file:") || path.length() > 2 && path.charAt(1) == ':';
+  }
+
+  /** Whether the text holds a path that goes from the root of a disk through a directory. */
+  static boolean holdsPath(String text) {
+    for (int at = 0; at + 2 < text.length(); at++) {
+      if (!isSeparator(text.charAt(at)) || at > 0 && !beginsPath(text, at)) continue;
+      int name = at + 1;
+      while (name < text.length() && text.charAt(name) > ' ' && "\"'<>|".indexOf(text.charAt(name)) < 0 && !isSeparator(text.charAt(name))) name++;
+      if (name > at + 1 && name < text.length() && isSeparator(text.charAt(name))) return true;
+      at = name - 1;
+    }
+    return false;
+  }
+
+  private static boolean beginsPath(String text, int at) {
+    char before = text.charAt(at - 1);
+    // On Windows the letter of a disk stands before it.
+    if (before == ':') return at > 1 && Character.isLetter(text.charAt(at - 2)) && (at == 2 || !Part.isWordCharacter(text.charAt(at - 3)));
+    return !Part.isWordCharacter(before) && !isSeparator(before) && ".-~)}".indexOf(before) < 0;
+  }
+
+  private static boolean isSeparator(char c) {
+    return c == '/' || c == '\\';
+  }
+
+  /** Whether the text may hold a path that goes above the place it starts from. */
+  static boolean holdsClimb(String text) {
+    for (int at = text.indexOf(".."); at >= 0; at = text.indexOf("..", at + 1)) {
+      if (endsName(text, at - 1) && endsName(text, at + 2)) return true;
+    }
+    return false;
+  }
+
+  private static boolean endsName(String text, int at) {
+    return at < 0 || at >= text.length() || text.charAt(at) != '.' && !Part.isWordCharacter(text.charAt(at));
   }
 
   /** Whether a path goes above the place it starts from. */

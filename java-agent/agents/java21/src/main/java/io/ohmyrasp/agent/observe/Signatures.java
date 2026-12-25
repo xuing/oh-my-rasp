@@ -55,6 +55,10 @@ public final class Signatures {
     PUBLISHED.put(new String(Base64.getMimeDecoder().decode(whole), StandardCharsets.ISO_8859_1), about);
   }
 
+  static boolean isPublished(String secret) {
+    return PUBLISHED.containsKey(secret);
+  }
+
   /** {@code signer} is going to sign with {@code key}. */
   public static void begin(Object signer, Key key) {
     byte[] secret = key == null ? null : key.getEncoded();

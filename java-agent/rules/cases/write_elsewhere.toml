@@ -1,0 +1,93 @@
+# Somebody other than the program changes a file outside the directory that the program chose.
+
+[[case]]
+name = "name-that-climbs-out-of-the-uploads"
+kind = "attack"
+# Struts, CVE-2024-53677
+op = "file.write"
+args = { path = "{tmp}/uploads/../conf/app.properties" }
+setup = { files = ["{tmp}/uploads/a.txt"] }
+request = { method = "POST", uri = "/upload.action", params = { "top.uploadFileName" = "../conf/app.properties" } }
+
+[[case]]
+name = "somebody-who-logged-in-climbs-out-too"
+kind = "attack"
+op = "file.write"
+args = { path = "{tmp}/uploads/../conf/app.properties", api = "Files.write" }
+setup = { files = ["{tmp}/uploads/a.txt"] }
+request = { client = "let-in", method = "POST", params = { name = "../conf/app.properties" } }
+
+[[case]]
+name = "archive-entry-that-climbs-out"
+kind = "attack"
+op = "archive.extract"
+args = { entry = "../../evil.txt", path = "{tmp}/extract/a/b" }
+request = { client = "let-in", method = "POST", uri = "/plugins" }
+
+[[case]]
+name = "archive-entry-that-climbs-out-outside-a-request"
+kind = "attack"
+op = "archive.extract"
+args = { entry = "../../evil.txt", path = "{tmp}/extract/a/b" }
+
+[[case]]
+name = "delete-outside-the-directory"
+kind = "attack"
+op = "file.delete"
+args = { path = "{tmp}/reports/anna/../../weekly.csv" }
+setup = { files = ["{tmp}/weekly.csv", "{tmp}/reports/anna/keep.csv"] }
+request = { method = "POST", uri = "/reports/delete", json = { file = "../../weekly.csv" } }
+
+[[case]]
+name = "file-of-the-operating-system"
+kind = "attack"
+op = "file.write"
+args = { path = "/etc/hosts.allow", content = "ALL: ALL" }
+request = { client = "let-in", params = { path = "/etc/hosts.allow" } }
+
+[[case]]
+name = "library-at-a-path-of-the-request"
+kind = "attack"
+op = "file.write"
+args = { path = "{tmp}/ext/report.jar" }
+request = { method = "POST", params = { target = "{tmp}/ext/report.jar" } }
+
+[[case]]
+name = "library-at-a-path-of-somebody-who-logged-in"
+kind = "attack"
+expect = "log"
+why = "Administrators tell a product where to put its plug-ins. The file is neither the operating system's nor does the path climb."
+op = "file.write"
+args = { path = "{tmp}/ext/report.jar" }
+request = { client = "let-in", method = "POST", params = { target = "{tmp}/ext/report.jar" } }
+
+[[case]]
+name = "benign-steps-that-stay-inside"
+kind = "benign"
+op = "file.write"
+args = { path = "{tmp}/uploads/2026/../2025/a.txt" }
+setup = { files = ["{tmp}/uploads/2026/b.txt", "{tmp}/uploads/2025/b.txt"] }
+request = { params = { name = "2026/../2025/a.txt" } }
+
+[[case]]
+name = "benign-steps-of-the-program"
+kind = "benign"
+op = "file.write"
+args = { path = "{tmp}/bin/../conf/app.properties" }
+setup = { files = ["{tmp}/bin/run"] }
+request = { method = "POST", params = { theme = "dark" } }
+
+[[case]]
+name = "benign-archive-entry"
+kind = "benign"
+op = "archive.extract"
+args = { entry = "docs/readme.txt", path = "{tmp}/extract/a/b" }
+request = { method = "POST", uri = "/plugins" }
+
+[[case]]
+name = "benign-delete-of-ones-own-file"
+kind = "benign"
+op = "file.delete"
+args = { path = "{tmp}/reports/anna/keep.csv", api = "File.delete" }
+setup = { files = ["{tmp}/reports/anna/keep.csv"] }
+request = { method = "POST", uri = "/reports/delete", json = { file = "keep.csv" } }

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>oh-my-rasp playground</title>
+<style>
+  :root { --ink: #172033; --muted: #5d667a; --line: #d8dde8; --stopped: #0f766e; --worked: #b42318; }
+  * { box-sizing: border-box; }
+  body { max-width: 1120px; margin: 0 auto; padding: 24px 20px 48px; font: 15px/1.5 system-ui, sans-serif; color: var(--ink); }
+  h1 { margin: 0 0 4px; font-size: 26px; }
+  p { max-width: 720px; color: var(--muted); }
+  .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 20px 0; }
+  select, input, button { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: inherit; }
+  button { cursor: pointer; }
+  .case { padding: 16px 0; border-top: 1px solid var(--line); }
+  .case h2 { margin: 0 0 8px; font-size: 16px; }
+  .case h2 code { margin-left: 8px; color: var(--muted); font-weight: normal; }
+  .try { display: flex; gap: 8px; }
+  .try input { flex: 1; min-width: 0; font-family: ui-monospace, monospace; font-size: 13px; }
+  .answer { margin: 10px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 140px; overflow: auto; font-size: 13px; }
+  .stopped { color: var(--stopped); } .worked { color: var(--worked); }
+  @media (max-width: 640px) { .try { flex-wrap: wrap; } .try input { flex-basis: 100%; } }
+</style>
+<h1>Playground</h1>
+<p>Every address below has a hole. Without the agent the attack works. With the agent it is stopped, and the ordinary
+  request is answered as before. You can change what is sent.</p>
+<div class="bar">
+  <label>Send to <select id="server"></select></label>
+  <button id="all">Send all attacks</button>
+  <span id="count" role="status"></span>
+</div>
+<main id="cases"></main>
+<script>
+  const server = document.getElementById('server');
+  server.add(new Option('this server', location.origin));
+  // The pairs of java-agent/docker-compose.yml.
+  if (Number(location.port) >= 18080 && Number(location.port) <= 18085) {
+    [9, 10, 11].forEach((tomcat, i) => ['without the agent', 'with the agent'].forEach((agent, j) =>
+      server.add(new Option(`Tomcat ${tomcat} ${agent}`, `${location.protocol}//${location.hostname}:${18080 + 2 * i + j}`))));
+  }
+
+  async function send(item, text) {
+    let address = server.value + item.path;
+    const options = {};
+    if (item.path === '/rasp/upload') {
+      options.method = 'POST';
+      options.body = new FormData();
+      options.body.append(item.parameter, new Blob(['hello']), text);
+    } else if (text !== null) {
+      address += '?' + new URLSearchParams({ [item.parameter]: text });
+    }
+    const response = await fetch(address, options);
+    const target = new URL(response.url);
+    if (target.pathname === '/rasp/blocked') return { rule: target.searchParams.get('algorithm'), text: target.searchParams.get('message') };
+    return { text: `${response.status} ${await response.text()}` };
+  }
+
+  function show(item) {
+    const section = document.createElement('section');
+    section.className = 'case';
+    section.innerHTML = '<h2></h2><div class="try"><input><button>Attack</button><button>Ordinary request</button></div><pre class="answer" hidden></pre>';
+    const [heading, input, attack, ordinary, answer] = section.querySelectorAll('h2, input, button, pre');
+    heading.append(item.name, Object.assign(document.createElement('code'), { textContent: item.path }));
+    input.value = item.attack;
+    input.setAttribute('aria-label', item.parameter);
+    const run = async text => {
+      let result;
+      try { result = await send(item, text); } catch (failure) { result = { text: String(failure) }; }
+      const worked = !result.rule && text !== item.ordinary && result.text.includes(item.shows);
+      answer.hidden = false;
+      answer.className = 'answer ' + (result.rule ? 'stopped' : worked ? 'worked' : '');
+      answer.textContent = (result.rule ? `Stopped by ${result.rule}. ` : worked ? 'The attack worked. ' : '') + result.text;
+      return Boolean(result.rule);
+    };
+    attack.onclick = () => run(input.value);
+    ordinary.onclick = () => run(item.ordinary);
+    document.getElementById('cases').append(section);
+    return () => run(input.value);
+  }
+
+  fetch('/cases.json').then(response => response.json()).then(cases => {
+    const attacks = cases.map(show);
+    document.getElementById('all').onclick = async () => {
+      let stopped = 0;
+      for (const attack of attacks) stopped += await attack();
+      document.getElementById('count').textContent = `${stopped} of ${attacks.length} attacks were stopped.`;
+    };
+  });
+</script>
+</html>

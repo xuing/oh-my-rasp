@@ -36,9 +36,9 @@ and over the evidence ledgers (LEDGERS), which need no Vulhub snapshot here:
   ledger     a row is a list item with its continuation lines. A row names an
              acceptance script by its path in a code span or as a link
              destination; each named script is a tracked file, and each
-             backticked catalogue id (java-agent/rules/*.json, see
-             java-agent/scripts/rule_catalogue.py) after the row's first script
-             is a whole token in at least one of the row's scripts. A backticked
+             backticked rule id after the row's first script names a rule that at
+             least one of the row's scripts names too, by the same id or by
+             another id of that rule (java-agent/rules/registry.json). A backticked
              java8_/java11_/java17_ word fails: no rule id has a Java version in
              front. Every script under java-agent/acceptance/vulhub/ is named on
              a "- [x]" row of the Vulhub ledger's Covered Targets. Text in HTML
@@ -76,7 +76,6 @@ GENERATORS = {
 GENERATED_FILES = {
     "java-agent/docs/DETECTION-COVERAGE.md",  # gen-detection-coverage.py
     "java-agent/docs/HOOK-TARGETS.md",  # gen-hook-targets.py
-    "java-agent/docs/FALSE-POSITIVE-REPORT.md",  # run-fp-report.sh (needs Docker; not re-run here)
     "java-agent/docs/RULE-CASES.md",  # gen-rule-cases.py (from the case files; the rule-cases probe runs them)
     "deploy/shirudo/README.md",  # gen-readmes.py
 }
@@ -482,16 +481,15 @@ def script_text(path: str) -> str | None:
     return read(f"java-agent/{path}") if path in acceptance_scripts() else None
 
 
-script_tokens = functools.cache(rule_catalogue.tokens)
+rules_named = functools.cache(rule_catalogue.asserted)
 
 
 def ledger_row_problems(rel: str, first: int, row: str, script_text) -> list[str]:
     """Problems on one ledger row of `rel` that starts on line `first`. script_text(path) is the script's
     text, or None if it is not tracked.
 
-    On a row that names acceptance scripts, every backticked catalogue id (rule_catalogue.catalogue_ids)
-    after the row's first script reference is a claim that at least one of the row's scripts writes the
-    id as a whole token. Ids before it name the rule or scenario the row is about, such as the labels that
+    On a row that names acceptance scripts, every backticked rule id, old or new, after the row's first
+    script reference is a claim that at least one of the row's scripts names that rule. Ids before it name the rule or scenario the row is about, such as the labels that
     open a Covered Targets row. A backticked java8_/java11_/java17_ word fails anywhere on the row. Other
     backticked words are not claims.
     """
@@ -510,12 +508,12 @@ def ledger_row_problems(rel: str, first: int, row: str, script_text) -> list[str
             problems.append(f"ledger: {where(offset)}: `{path}` is not a tracked script under java-agent/")
         else:
             texts[path] = text
-    ids = rule_catalogue.catalogue_ids()
+    rule_of = rule_catalogue.names()
     for span in INLINE_CODE.finditer(row):
         word = span.group(0)[1:-1]
-        if word in ids:
+        if word in rule_of:
             if span.start() > mentions[0][0] and texts \
-                    and not any(word in script_tokens(text) for text in texts.values()):
+                    and not any(rule_of[word] in rules_named(text) for text in texts.values()):
                 names = f"`{next(iter(texts))}` never names" if len(texts) == 1 else \
                     f"none of {', '.join(f'`{p}`' for p in texts)} names"
                 problems.append(f"ledger: {where(span.start())}: {names} `{word}`; say what the script asserts")

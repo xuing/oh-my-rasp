@@ -16,7 +16,12 @@ import java.net.Socket;
 import java.net.SocketAddress;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
+import java.nio.channels.AsynchronousSocketChannel;
 import java.nio.channels.SocketChannel;
+import java.nio.charset.StandardCharsets;
+import java.util.Iterator;
+import java.util.Locale;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReferenceArray;
@@ -31,16 +36,19 @@ import javax.net.ssl.SSLEngine;
  */
 public final class Arrivals {
   /** Messages kept, and for how long. The work for one may start in another thread, but not much later. */
-  private static final int KEPT = 1 << 10;
+  static final int KEPT = 1 << 10;
   private static final long LATELY_ENDS = TimeUnit.MINUTES.toNanos(10);
   /** Bytes that all of them may take together, beyond the first ones of each. */
-  private static final long BUDGET = Math.max(1L << 24, Runtime.getRuntime().maxMemory() >> 5);
-  private static final int FREE = 1 << 12;
+  static final long BUDGET = Math.max(1L << 24, Runtime.getRuntime().maxMemory() >> 5);
+  static final int FREE = 1 << 12;
 
   private static final AtomicReferenceArray<Room> LATELY = new AtomicReferenceArray<>(KEPT);
-  private static final AtomicLong COUNT = new AtomicLong();
+  /** How many there were so far. Each is in its place before it is counted. */
+  private static volatile long count;
   private static final AtomicLong TAKEN = new AtomicLong();
   private static final WeakOwners<Connection> CONNECTIONS = new WeakOwners<>();
+  /** All of them in one index. */
+  private static volatile SoftReference<Together> together = new SoftReference<>(null);
   /** What this thread read last. A server has many threads, and most of them wait, so memory comes first. */
   private static final ThreadLocal<SoftReference<Arrival>> HERE = new ThreadLocal<>();
 
@@ -52,15 +60,19 @@ public final class Arrivals {
     private long taken;
     private boolean left;
 
-    Room(Connection connection) {
-      message = new Arrival(connection, this);
+    Room(Connection connection, byte[] opening) {
+      message = new Arrival(connection, this, opening);
+    }
+
+    boolean left() {
+      return left;
     }
 
     /** Whether there are {@code more} bytes left for it. */
     boolean take(int more) {
       if (left) return false;
       long counted = Math.max(0, taken + more - FREE) - Math.max(0, taken - FREE);
-      if (TAKEN.addAndGet(counted) > BUDGET) {
+      if (counted > 0 && TAKEN.addAndGet(counted) > BUDGET) {
         TAKEN.addAndGet(-counted);
         return false;
       }
@@ -71,71 +83,186 @@ public final class Arrivals {
     /** Another message gets the place. Whoever still holds this one can read it, but it does not grow any more. */
     void leave() {
       synchronized (message) {
-        TAKEN.addAndGet(-Math.max(0, taken - FREE));
+        if (taken > FREE) TAKEN.addAndGet(FREE - taken);
         left = true;
       }
     }
   }
 
+  /** What the messages on a connection are packed in after the client has left HTTP/1. */
+  interface Envelope {
+    /** Takes the next piece apart. @return false when it is something else. What was not looked at is left in the piece then */
+    boolean receive(ByteBuffer piece);
+  }
+
+  /**
+   * A message that is taken out of an envelope piece by piece. When it had to make room for others before its end, another one
+   * takes what follows.
+   */
+  static final class Growing {
+    /** An envelope keeps the head of a request for as long as it lives. */
+    private static final int MOST_KEPT = 1 << 12;
+
+    private final Connection connection;
+    private final byte[] opening;
+    private WeakReference<Arrival> message = new WeakReference<>(null);
+
+    /** @param opening the head of the request that the message belongs to, or nothing when it has one itself */
+    Growing(Connection connection, byte[] opening) {
+      this.connection = connection;
+      this.opening = opening;
+    }
+
+    /** The message, which this thread is busy with. */
+    Arrival now() {
+      Arrival known = message.get();
+      if (known == null || known.hasLeft()) message = new WeakReference<>(known = connection.begin(opening));
+      HERE.set(known.here);
+      return known;
+    }
+
+    /** The head of a request for the messages that follow it, without what it says of its own body. */
+    static byte[] opening(byte[] head) {
+      var kept = new StringBuilder();
+      for (String line : new String(head, StandardCharsets.ISO_8859_1).split("\r?\n")) {
+        String name = line.substring(0, Math.max(line.indexOf(':'), 0)).trim().toLowerCase(Locale.ROOT);
+        boolean isOfBody = name.equals("transfer-encoding") || name.startsWith("content-") && line.indexOf(Grpc.TYPE) < 0;
+        if (!line.isEmpty() && !isOfBody && kept.length() + line.length() < MOST_KEPT) kept.append(line).append("\r\n");
+      }
+      return kept.append("\r\n").toString().getBytes(StandardCharsets.ISO_8859_1);
+    }
+  }
+
   static final class Connection {
+    /** The first bytes show what a connection speaks. They may come one by one. */
+    private static final int FIRST = 16;
+
     /** Who opened it, or null when it does not say. */
     final InetSocketAddress client;
     /** Whether that was somebody on this machine. */
     final boolean isHere;
     /** The port of this machine to which it leads, or 0 when it does not say. */
     final int port;
+    /** Whether Netty told us of it, because the platform did not. */
+    private final boolean isOfNetty;
     /** What it began with. */
     volatile boolean speaksHttp;
     private WeakReference<Arrival> last = new WeakReference<>(null);
-    private boolean begun;
+    private long received;
     /** What comes in is encrypted. It comes a second time when it was decrypted. */
     private boolean secret;
     /** This program is the client too. When it passes on what others told it, we heard that from them. */
     private boolean own;
+    /** What the messages are packed in, or null while they come as they are. */
+    private Envelope envelope;
+    /** How much of the preface of HTTP/2 the client has said. */
+    private int preface;
 
-    Connection(SocketAddress client, SocketAddress own) {
-      this(client instanceof InetSocketAddress known ? known : null, isHere(client, own), own instanceof InetSocketAddress here ? here.getPort() : 0);
+    Connection(SocketAddress client, SocketAddress own, boolean isOfNetty) {
+      this(client instanceof InetSocketAddress known ? known : null, isHere(client, own), own instanceof InetSocketAddress here ? here.getPort() : 0, isOfNetty);
     }
 
-    private Connection(InetSocketAddress client, boolean isHere, int port) {
+    private Connection(InetSocketAddress client, boolean isHere, int port, boolean isOfNetty) {
       this.client = client;
       this.isHere = isHere;
       this.port = port;
+      this.isOfNetty = isOfNetty;
+    }
+
+    synchronized boolean hasReceived() {
+      return received > 0;
     }
 
     /** The same connection as others see it who read it in another form. */
     Connection within() {
-      return new Connection(client, isHere, port);
+      return new Connection(client, isHere, port, isOfNetty);
     }
 
-    void receive(ByteBuffer piece) {
-      if (!begun) {
-        begun = true;
+    synchronized void receive(ByteBuffer piece) {
+      if (received == 0) {
         int at = piece.position();
         secret = piece.remaining() > 2 && piece.get(at) == 0x16 && piece.get(at + 1) == 3;
-        speaksHttp = Arrival.startsRequest(piece);
         own = OwnConnections.has(client);
       }
-      if (own) {
-        HERE.remove();
+      if (own || secret) {
+        received++;
+        if (own) HERE.remove();
+        else HERE.set(marker().here);
         return;
       }
-      Arrival message = last.get();
-      if (message == null || !secret && !message.goesOn(piece)) {
-        var room = new Room(this);
-        last = new WeakReference<>(message = room.message);
-        if (!secret) keep(room);
+      while (piece.hasRemaining()) {
+        if (envelope != null) {
+          if (envelope.receive(piece)) return;
+          envelope = null;
+        } else if (!isLeftForAnother(piece)) {
+          take(piece);
+        }
       }
+    }
+
+    /** Stands for what is encrypted, which is not kept. */
+    private Arrival marker() {
+      Arrival known = last.get();
+      if (known == null) last = new WeakReference<>(known = new Room(this, null).message);
+      return known;
+    }
+
+    /** Whether the client speaks another protocol from here on. It may say so only where a request could begin. */
+    private boolean isLeftForAnother(ByteBuffer piece) {
+      Arrival before = last.get();
+      int said = Http2.countSaid(piece, preface);
+      int more = said - preface;
+      boolean isPreface = said == Http2.PREFACE.length || more == piece.remaining();
+      isPreface = isPreface && (preface > 0 || received == 0 || before != null && before.isWhole());
+      preface = isPreface && said < Http2.PREFACE.length ? said : 0;
+      if (isPreface && preface == 0) {
+        move(piece, piece.position() + more);
+        // Whoever serves this has something to hold on to before the first request comes.
+        plain(ByteBuffer.wrap(Http2.PREFACE));
+        speaksHttp = true;
+        envelope = new Http2(this);
+        return true;
+      }
+      if (before == null || !WebSocket.mayBegin(piece.get(piece.position())) || Arrival.startsRequest(piece) || !before.opensSocket()) return false;
+      envelope = new WebSocket(this, before.head());
+      return true;
+    }
+
+    /** Reads a piece as it is. */
+    void plain(ByteBuffer piece) {
+      while (piece.hasRemaining()) take(piece);
+    }
+
+    /** Takes as much of a piece as belongs to one message. */
+    private void take(ByteBuffer piece) {
+      Arrival message = last.get();
+      if (message == null || !message.goesOn(piece)) last = new WeakReference<>(message = begin(null));
       HERE.set(message.here);
-      if (!secret) message.add(piece);
+      int before = piece.position();
+      message.add(piece);
+      // The server waits for us, so we never look at the same bytes again.
+      if (piece.position() == before) move(piece, piece.limit());
+      if (received < FIRST) speaksHttp |= message.isRequest();
+      received += piece.position() - before;
+    }
+
+    /** A new message, with the head of the request that it belongs to when it came in an envelope. */
+    Arrival begin(byte[] opening) {
+      var room = new Room(this, opening);
+      keep(room);
+      return room.message;
     }
   }
 
-  /** Stands for all connections that this program opened itself, where we see only that something came back. */
-  private static final Connection OPENED_BY_THE_PROGRAM = new Connection(null, null);
+  /** Stands for the connections of Netty that the program opened itself, and for those where we see already what comes in. */
+  private static final Connection LEFT_OUT = new Connection(null, null, true);
 
   private static void keep(Room room) {
-    Room before = LATELY.getAndSet((int) (COUNT.getAndIncrement() % KEPT), room);
+    Room before;
+    synchronized (LATELY) {
+      before = LATELY.getAndSet((int) (count % KEPT), room);
+      count++;
+    }
     if (before != null) before.leave();
   }
 
@@ -151,17 +278,25 @@ public final class Arrivals {
       } else if (connection instanceof SocketChannel channel) {
         client = channel.getRemoteAddress();
         own = channel.getLocalAddress();
+      } else if (connection instanceof AsynchronousSocketChannel channel) {
+        client = channel.getRemoteAddress();
+        own = channel.getLocalAddress();
       }
     } catch (IOException gone) {
       // It is closed already, and nothing will be read from it.
     }
-    CONNECTIONS.put(connection, new Connection(client, own));
+    CONNECTIONS.put(connection, new Connection(client, own, false));
   }
 
-  /** Whether both ends are on this machine. Who connects to an address of his own machine comes from that address. */
-  private static boolean isHere(SocketAddress client, SocketAddress own) {
+  /**
+   * Whether both ends are on this machine. Who connects to an address of his own machine comes from that address. What a
+   * service mesh puts in front of a program speaks for others, and shows it by a loopback address of its own, 127.0.0.6.
+   */
+  static boolean isHere(SocketAddress client, SocketAddress own) {
     if (!(client instanceof InetSocketAddress there)) return client != null; // a file, which only this machine has
-    return there.getAddress().isLoopbackAddress() || own instanceof InetSocketAddress here && there.getAddress().equals(here.getAddress());
+    byte[] address = there.getAddress().getAddress();
+    return there.getAddress().isLoopbackAddress() && address[address.length - 1] == 1
+        || own instanceof InetSocketAddress here && there.getAddress().equals(here.getAddress());
   }
 
   /** The program reads from {@code socket} through {@code stream}. An encrypted connection has two of them. */
@@ -183,16 +318,31 @@ public final class Arrivals {
     if (connection != null) connection.receive(between(buffer, buffer.position() - count, buffer.position()));
   }
 
-  /** Netty read past the platform, and {@code count} bytes stand at the end of {@code buffer}. Nobody told us of the connection before. */
-  static void receivedByNetty(Object channel, ByteBuffer buffer, int count) {
-    if (count <= 0) return;
-    Connection connection = CONNECTIONS.get(channel);
-    if (connection == null) {
-      boolean accepted = Ask.of(channel, "parent") != null;
-      connection = CONNECTIONS.putIfAbsent(channel, !accepted ? OPENED_BY_THE_PROGRAM
-          : new Connection((SocketAddress) Ask.of(channel, "remoteAddress"), (SocketAddress) Ask.of(channel, "localAddress")));
+  /** A transport of Netty hands on {@code message}, which it just read. */
+  static void receivedByNetty(Object pipeline, Object message) {
+    Connection connection = CONNECTIONS.get(pipeline);
+    if (connection == LEFT_OUT || !(Ask.of(message, "nioBuffer") instanceof ByteBuffer piece)) return;
+    if (connection == null) connection = CONNECTIONS.putIfAbsent(pipeline, connectionOfNetty(Ask.of(pipeline, "channel")));
+    if (connection != LEFT_OUT) connection.receive(piece);
+  }
+
+  private static Connection connectionOfNetty(Object channel) {
+    Object parent = Ask.of(channel, "parent");
+    Object client = Ask.of(channel, "remoteAddress");
+    Object own = Ask.of(channel, "localAddress");
+    if (Ask.of(parent, "sslEngine") instanceof SSLEngine engine) {
+      // One of the streams of a connection over QUIC. Both sides may open one.
+      if (engine.getUseClientMode()) return LEFT_OUT;
+      client = Ask.of(parent, "remoteSocketAddress");
+      own = Ask.of(parent, "localSocketAddress");
     }
-    if (connection != OPENED_BY_THE_PROGRAM) connection.receive(between(buffer, buffer.limit() - count, buffer.limit()));
+    boolean isWithinTheProgram = client != null && client.getClass().getName().endsWith(".channel.local.LocalAddress");
+    if (parent == null || isWithinTheProgram) return LEFT_OUT;
+    var connection = new Connection((SocketAddress) client, (SocketAddress) own, true);
+    // When it came through a socket of the platform, this thread read it there a moment ago.
+    Arrival here = here();
+    boolean isKnown = here != null && !here.connection.isOfNetty && Objects.equals(here.connection.client, connection.client);
+    return isKnown ? LEFT_OUT : connection;
   }
 
   /** Where the buffers stand that somebody is about to read into, or null when it does not matter. */
@@ -214,10 +364,12 @@ public final class Arrivals {
 
   private static Connection connectionOf(Object from) {
     Connection known = CONNECTIONS.get(from);
-    if (known != null || !(from instanceof SSLEngine engine) || engine.getUseClientMode()) return known;
-    // The bytes that it decrypts were read by this thread just now.
+    if (known != null && known.hasReceived() || !(from instanceof SSLEngine engine) || engine.getUseClientMode()) return known;
+    // The bytes that it decrypts were read by this thread just now. While both sides still greet each other, another one may do that.
     Arrival encrypted = here();
-    return CONNECTIONS.putIfAbsent(engine, encrypted == null ? new Connection(null, null) : encrypted.connection.within());
+    Connection found = encrypted == null || !encrypted.connection.secret ? new Connection(null, null, false) : encrypted.connection.within();
+    CONNECTIONS.put(engine, found);
+    return found;
   }
 
   /** A stretch of {@code buffer}. The casts are for Java 8, where these methods return something else. */
@@ -228,23 +380,68 @@ public final class Arrivals {
     return piece;
   }
 
-  static boolean any() {
-    return COUNT.get() > 0;
+  static void move(ByteBuffer piece, int to) {
+    ((Buffer) piece).position(to);
   }
 
-  /** The message that came in as number {@code at}, or the one that took its place, or null. */
-  private static Arrival kept(long at) {
-    Room room = LATELY.get((int) (at % KEPT));
-    return room == null ? null : room.message;
+  /** Takes the next bytes out of {@code piece}, {@code most} of them when there are so many. */
+  static ByteBuffer cut(ByteBuffer piece, long most) {
+    int from = piece.position();
+    int to = from + (int) Math.min(most, piece.remaining());
+    move(piece, to);
+    return between(piece, from, to);
+  }
+
+  static boolean any() {
+    return count > 0;
+  }
+
+  static long count() {
+    return count;
+  }
+
+  /** The number of the first message that is still kept. */
+  static long oldest() {
+    return Math.max(count - KEPT, 0);
+  }
+
+  /** The messages that are kept, the latest first. */
+  static Iterable<Arrival> lately() {
+    long last = count;
+    return () -> new Iterator<Arrival>() {
+      private long at = last;
+
+      @Override
+      public boolean hasNext() {
+        return at > 0 && at > last - KEPT;
+      }
+
+      @Override
+      public Arrival next() {
+        return kept(--at);
+      }
+    };
+  }
+
+  /** The message that came in as number {@code at}, or the one that took its place. */
+  static Arrival kept(long at) {
+    return LATELY.get((int) (at % KEPT)).message;
   }
 
   /** The message with what this thread serves: {@code request} if a servlet container says so, and else what it read last. */
   private static Arrival served(Object request) {
     Arrival here = here();
-    if (!(Ask.of(request, "getRemotePort") instanceof Integer port) || here != null && here.isFrom(port)) return here;
-    long count = COUNT.get();
-    for (long at = count - 1; at >= Math.max(count - KEPT, 0); at--) if (kept(at) instanceof Arrival message && message.isFrom(port)) return message;
-    return null;
+    if (!(Ask.of(request, "getRemotePort") instanceof Integer port)) return here;
+    String page = Ask.text(request, "getRequestURI");
+    if (here != null && here.isFrom(port) && here.asksFor(page)) return here;
+    Arrival other = null;
+    for (Arrival message : lately()) {
+      if (!message.isFrom(port)) continue;
+      if (message.asksFor(page)) return message;
+      // The program may have handed the request on to another page.
+      if (other == null) other = message;
+    }
+    return other;
   }
 
   /** The program has answered {@code request}, and its login still knows the client. */
@@ -267,25 +464,32 @@ public final class Arrivals {
 
   /** What somebody sent lately with {@code piece} in it, or null. */
   static Sent holding(byte[] piece) {
-    long count = COUNT.get();
-    for (long at = count - 1; at >= Math.max(count - KEPT, 0); at--) {
-      if (!(kept(at) instanceof Arrival message) || !message.holds(piece)) continue;
+    for (Arrival message : lately()) {
+      if (!message.holds(piece)) continue;
       RequestContext serving = OhMyRaspHooks.currentRequest();
       return serving.active() && message == served(ServedRequest.object()) ? Inputs.of(serving) : message;
     }
     return null;
   }
 
+  /** {@code message} said more after it had been added to the others. */
+  static void changed(Arrival message) {
+    Together all = together.get();
+    if (all != null) all.changed(message);
+  }
+
   /** The message that asked for {@code operation}, other than the one with what this thread serves, or null when none did. */
   static Arrival behind(Operation operation) {
-    long count = COUNT.get();
-    if (count == 0) return null;
+    if (!any()) return null;
+    Together all = together.get();
+    if (all == null || all.isFull()) together = new SoftReference<>(all = new Together());
+    // A program does thousands of things of which nobody outside knows, and this is much less work than to ask each message.
+    if (!all.names(operation)) return null;
     Arrival served = served(ServedRequest.object());
     Arrival allowed = null;
     long now = System.nanoTime();
-    for (long at = count - 1; at >= Math.max(count - KEPT, 0); at--) {
-      Arrival message = kept(at);
-      if (message == null || message == served || message.age(now) > LATELY_ENDS) continue;
+    for (Arrival message : lately()) {
+      if (message == served || message.age(now) > LATELY_ENDS) continue;
       Verdict asked = Judge.asked(message, operation);
       if (asked.action() != Action.ALLOW) return message;
       if (asked.choice() != null && allowed == null) allowed = message;

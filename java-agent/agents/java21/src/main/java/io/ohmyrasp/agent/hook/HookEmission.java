@@ -298,6 +298,12 @@ final class HookEmission {
     return URLEncoder.encode(value == null ? "" : value, StandardCharsets.UTF_8);
   }
 
+  static void rethrowIfBlocked(Throwable thrown) {
+    Throwable cause = thrown;
+    // Two exceptions may name each other as the cause.
+    for (int depth = 0; cause != null && depth < 32; depth++, cause = cause.getCause()) if (cause instanceof OhMyRaspBlockException refused) throw refused;
+  }
+
   static void quiet(String hook, Throwable throwable) {
     try {
       JsonEventLogger events = events();

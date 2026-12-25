@@ -11,7 +11,6 @@ import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 import io.ohmyrasp.agent.config.StartupSettings;
 import io.ohmyrasp.agent.decision.ControlDocument;
-import io.ohmyrasp.agent.http.ServletDispatchScope;
 import io.ohmyrasp.agent.util.TrustedControlFiles;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -849,55 +848,8 @@ final class SemanticDecisionEngineTest {
   }
 
   @Test
-  void requestTraceIsolatesPooledAndNestedDispatchesReservesSinkBudgetAndRoutesAsyncObserve()
+  void requestTraceReservesSinkBudgetAndRoutesAsyncObserve()
       throws Exception {
-    // 1. ServletDispatchScope lifecycle: pooled threads, nested dispatch isolation, overload sharing.
-    ServletDispatchScope<String, String> scope =
-        new ServletDispatchScope<String, String>(
-            new ThreadLocal<String>(), new ThreadLocal<String>(), new ThreadLocal<String>());
-    Object reqA = new Object();
-    Object reqB = new Object();
-    Object reqC = new Object();
-
-    // Generic + typed service overload pair for the same request shares one trace.
-    scope.enter(reqA, true);
-    scope.enter(reqA, false);
-    SemanticRequestTrace traceA = new SemanticRequestTrace(1L);
-    scope.setSemanticTrace(traceA);
-    traceA.recordBreadcrumb(
-        1L, SemanticConfig.HOOK_FILEUPLOAD, "MultipartUpload", SemanticRequestTrace.VERDICT_MISS, null);
-
-    // Distinct nested dispatch (reqB) gets its own isolated trace and restores reqA on exit.
-    scope.enter(reqB, false);
-    assertNull(scope.semanticTrace(), "distinct nested request must start with clean trace");
-    SemanticRequestTrace traceB = new SemanticRequestTrace(1L);
-    scope.setSemanticTrace(traceB);
-    traceB.recordBreadcrumb(
-        1L, SemanticConfig.HOOK_READFILE, "File.read", SemanticRequestTrace.VERDICT_MISS, null);
-    scope.exit(); // exit reqB
-
-    // Same-object nested RequestDispatcher.forward/include re-enters genericService=true and MUST
-    // ALSO start with an isolated trace rather than sharing reqA's outer history & budget.
-    scope.enter(reqA, true);
-    assertNull(scope.semanticTrace(), "same-object nested generic redispatch must be isolated");
-    SemanticRequestTrace traceNestedSame = new SemanticRequestTrace(1L);
-    scope.setSemanticTrace(traceNestedSame);
-    traceNestedSame.recordBreadcrumb(
-        1L, SemanticConfig.HOOK_SQL, "Jdbc.execute", SemanticRequestTrace.VERDICT_MISS, null);
-    scope.exit(); // exit nested same-object dispatch
-
-    assertEquals(traceA, scope.semanticTrace(), "parent trace must be restored after nested dispatch");
-    assertEquals(1, traceA.breadcrumbCount());
-    scope.exit(); // exit typed reqA
-    assertEquals(traceA, scope.semanticTrace(), "outer generic overload shares trace with inner typed overload");
-    scope.exit(); // exit outermost reqA
-    assertNull(scope.semanticTrace(), "outermost exit must clear trace for pooled worker thread");
-
-    // Next request on the same pooled thread (reqC) starts completely clean.
-    scope.enter(reqC, false);
-    assertNull(scope.semanticTrace());
-    scope.exit();
-
     // Pure zero-I/O UTC RFC-3339 formatter sanity (epoch + leap day + modern date).
     assertEquals("1970-01-01T00:00:00.000Z", SemanticDecisionEngine.formatUtcIso(0L));
     assertEquals("2024-02-29T23:59:59.987Z", SemanticDecisionEngine.formatUtcIso(1709251199987L));
@@ -933,7 +885,7 @@ final class SemanticDecisionEngineTest {
     assertTrue(compactObs.contains("\"request_seq\":7"), compactObs);
     assertTrue(compactObs.contains("\"remote_addr\":\"203.0.113.7\""), compactObs);
 
-    // 2. Budget & sink-diversity reservation + observation-only dedup + policy-generation reset.
+    // Budget & sink-diversity reservation + observation-only dedup + policy-generation reset.
     final String token = "phase2_tok_abc";
     final AtomicInteger evalCalls = new AtomicInteger();
     final AtomicInteger observeCalls = new AtomicInteger();

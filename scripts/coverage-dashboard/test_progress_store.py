@@ -10,7 +10,6 @@ import coverage_data
 import progress
 import progress_store
 import stages
-from application_measurements import worker_options
 
 BUILD = "1" * 64
 OLD = "2" * 64
@@ -856,17 +855,7 @@ class ProgressTest(unittest.TestCase):
                                          rules=[dict(id="r", action="log", count=3)])]
         layer = data["layerReports"][BUILD]["rows"][SCENARIO]
         start = 1797000000000
-        roles = worker_options.summarize("block", [
-            f"5\t{start-100}\tother\ttrue\tfalse\ttrue",
-            f"42\t{start+20}\tgradle-test\ttrue\tfalse\ttrue",
-            f"43\t{start}\tofbiz-test\ttrue\tfalse\ttrue"])
-        events = [json.dumps(dict(action="log", timestamp=t, secret="PRIVATE")) for t in (start-1, start, None)]
-        events.append(json.dumps(dict(action="block", timestamp=start)))
-        timing = worker_options.alert_timing(events, roles)
-        self.assertEqual(dict(before=1, later=1, unknown=1, first_worker_ms=start), timing)
-        self.assertIsNone(worker_options.alert_timing(events, {}))
-        self.assertIsNone(worker_options.alert_timing(events, dict(roles, mismatched_workers=1)))
-        self.assertIsNone(worker_options.alert_timing(events + ["{"], roles))
+        timing = dict(before=1, later=1, unknown=1, first_worker_ms=start)
         for run, count in [(RUN, 1), (RUN+"x", 0)]:
             layer["alertTiming"] = dict(timing, run=run)
             report = read(data)

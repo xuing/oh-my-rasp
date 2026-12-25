@@ -445,6 +445,9 @@ public final class EventRedactor {
       }
       int wordLen = i - wordStart;
       int literalStart = -1;
+      // The quote after "/etc/passwd" ends a path. It does not begin a literal.
+      if (i < len && (text.charAt(i) == '"' || text.charAt(i) == '\'') && wordStart > 0
+          && (text.charAt(wordStart - 1) == '/' || text.charAt(wordStart - 1) == '\\') && !text.startsWith("*/", wordStart - 2)) continue;
       if (wordLen == 10 && text.regionMatches(true, wordStart, "identified", 0, 10)) {
         // IDENTIFIED BY '...' or IDENTIFIED WITH <plugin> BY '...'
         int pos = skipSpaces(text, i);

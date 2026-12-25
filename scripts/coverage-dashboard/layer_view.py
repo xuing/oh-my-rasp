@@ -125,28 +125,6 @@ def input_rules(reference, case, detector):
     return dict(bindings)
 
 
-def policy_actions(seed, expected, row, changes):
-    """Show only the actions actually checked for an unchanged, complete set of inputs."""
-    observations = seed.get("observations", [])
-    policy = row["layers"]["policy"]
-    if not observations or policy["status"] != "equal":
-        return {}
-    require(not policy["differences"] and policy["comparisons"] == len(observations) * len(SCENARIOS))
-    require(len(set(observations)) == len(observations))
-    require(set(policy["rules"]) == {s.partition("|")[0] for s in observations})
-    actions = {}
-    for key in observations:
-        require(key not in changes and key in expected and set(SCENARIOS) <= set(expected[key]))
-        rule = key.partition("|")[0]
-        grouped = actions.setdefault(rule, {"request": {}, "background": {}})
-        for index in SCENARIOS:
-            known, _, action = policy_comparison.decision(expected[key][index])
-            require(known)
-            group = grouped["request" if int(index) & 2 else "background"]
-            group[action] = group.get(action, 0) + 1
-    return actions
-
-
 def selected_build(document):
     require(isinstance(document, dict) and type(document.get("schema")) is int and document["schema"] == 1)
     build = document.get("candidate_sha256")
@@ -253,16 +231,9 @@ def read(pointer, archive, track, *, app_states, run_states):
     import runner_findings
 
     printed = runner_findings.validate(reference)
-    control_profile = reference.get("request_controls")
-    if control_profile is not None:
-        import request_rule_controls
-
-        require(control_profile == request_rule_controls.profile(reference))
+    setup_controls = (reference.get("request_controls") or {}).get("setup", {})
     checked = {}
     unavailable_reviews = 0
-    driver = Path(__file__).with_name("OfflinePolicy.java")
-    track(driver)
-    same_policy_reader = report.get("harness_sha256") == sha256(driver.read_bytes()).hexdigest()
     for case, row in rows.items():
         kind, _, name = case.partition("/")
         require(
@@ -344,8 +315,6 @@ def read(pointer, archive, track, *, app_states, run_states):
             if timing:
                 checked[case]["alertTiming"] = dict(run=measured[case]["run"], **timing)
         policy = checked[case]["layers"]["policy"]
-        if same_policy_reader:
-            checked[case]["actions"] = policy_actions(seed, reference["expected"], row, report["changes"])
         if case in printed or "runner-finding" in policy["sources"] or "runner_findings" in row:
             require(case in printed and row["runner_findings"] == printed[case]["decisions"])
             decisions = printed[case]["decisions"]
@@ -363,16 +332,13 @@ def read(pointer, archive, track, *, app_states, run_states):
         detector = checked[case]["layers"]["detector"]
         if kind == "advisory" and (tested := input_rules(reference, case, detector)):
             checked[case]["inputRules"] = tested
-        if "rule-control" in detector["sources"] or "request_rule_controls" in row or (
-                control_profile and case in control_profile["setup"]):
-            require(control_profile and case in control_profile["setup"] and checked[case]["setupOnly"])
-            tests = request_rule_controls.selection([case])
+        if "rule-control" in detector["sources"] or "request_rule_controls" in row or case in setup_controls:
             proof = row["request_rule_controls"]
             failures = proof["failed"]
-            require(isinstance(failures, list) and len(set(failures)) == len(failures) and set(failures) <= tests.keys())
-            lines = (key + ("\tFAILED" if key in failures else "\tSUCCESSFUL") for key in tests)
-            expected = request_rule_controls.summarize(tests, lines)[case]
-            require(proof == expected and detector["sources"] == {"rule-control": len(tests)}
+            require(case in setup_controls and checked[case]["setupOnly"]
+                    and isinstance(failures, list) and len(set(failures)) == len(failures)
+                    and all(type(n) is int and n >= 0 for v in proof["rules"].values() for n in v.values())
+                    and detector["sources"] == {"rule-control": sum(sum(v.values()) for v in proof["rules"].values())}
                     and detector["differences"] == len(failures) and detector["rules"] == sorted(proof["rules"])
                     and replay == ("changed" if failures else "no-input"))
             checked[case]["ruleControls"] = {
@@ -381,15 +347,15 @@ def read(pointer, archive, track, *, app_states, run_states):
         hook = checked[case]["layers"]["hook"]
         profile = reference.get("archive_reads", {}).get(case)
         if profile or {"archive-path", "resource-path"}.intersection(hook["sources"]):
-            import archive_reads
+            import hook_inputs
 
             require(profile and kind == "app")
             receipt = row["archive_read_hook"]
-            keys = archive_reads.selected_paths(reference["detectors"], case, profile, seed)
+            keys = hook_inputs.selected_paths(reference["detectors"], case, profile, seed)
             is_resource = profile.get("source") == "test-resource"
             category = "resource-path" if is_resource else "archive-path"
             require(receipt["source_java"] == profile["java"]
-                    and receipt["rule"] in archive_reads.receipt_rules(profile["java"]) and receipt["rule"] in hook["rules"]
+                    and receipt["rule"] in hook_inputs.receipt_rules(profile["java"]) and receipt["rule"] in hook["rules"]
                     and receipt["comparisons"] == len(keys) == hook["sources"][category]
                     and set(receipt["differences"]) <= keys.keys()
                     and len(receipt["differences"]) <= hook["differences"])
@@ -397,12 +363,12 @@ def read(pointer, archive, track, *, app_states, run_states):
                 proof = seed["historical_application"]["argument_proof"]
                 require(proof["archive"] == reference["application_history_archive_sha256"])
         if "form-encoding" in hook["sources"]:
-            from servlet_controls import encoding_rows
+            from hook_inputs import form_values
 
             proof = seed["historical_application"]["argument_proof"]
-            entries = encoding_rows(reference["servlet"]["cases"][case], seed)
+            values = form_values(reference["servlet"]["cases"][case], seed)
             require(case == "app/keycloak" and proof["archive"] == reference["application_history_archive_sha256"]
-                    and hook["sources"]["form-encoding"] == (len(entries) + 1) * len(reference["servlet"]["apis"]))
+                    and hook["sources"]["form-encoding"] == (len(values) + 2) * len(reference["servlet"]["apis"]))
         if "uri-policy" in hook["sources"]:
             runs = row["servlet_controls"]["namespaces"]
             route = {k: v for k, v in runs.items() if k.endswith("-route")}
@@ -520,16 +486,6 @@ def project(report, apps, cases, aliases, scenario_id):
         if "printed" in record:
             found = record["printed"]
             record = dict(record, printed=dict(found, rules=sorted({aliases[k] for k in found["rules"] if k in aliases})))
-        if "actions" in record:
-            actions = {}
-            for rule, contexts in record["actions"].items():
-                if rule not in aliases:
-                    continue
-                merged = actions.setdefault(aliases[rule], {"request": {}, "background": {}})
-                for context, values in contexts.items():
-                    for action, n in values.items():
-                        merged[context][action] = merged[context].get(action, 0) + n
-            record = dict(record, actions=actions)
         require(ident not in public)
         public[ident] = {
             **record,

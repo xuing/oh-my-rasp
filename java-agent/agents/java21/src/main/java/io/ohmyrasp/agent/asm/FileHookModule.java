@@ -26,8 +26,12 @@ final class FileHookModule extends HookTable {
     before("sun/nio/fs/WindowsNativeDispatcher.CreateFile(Ljava/lang/String;IIJII)J", "beforeWindowsChannel(Ljava/lang/String;I)V", 0, 1);
 
     String copy = "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)Ljava/nio/file/Path;";
+    // What is copied may be in an archive that the platform shows as a file system.
+    String member = "beforeMember(Ljava/lang/Object;Ljava/lang/Object;)V";
+    before("java/nio/file/Files.copy" + copy, member, 0, 0);
     before("java/nio/file/Files.copy" + copy, READ, 0);
     before("java/nio/file/Files.copy" + copy, WRITE, 1);
+    before("java/nio/file/Files.move" + copy, member, 0, 0);
     before("java/nio/file/Files.move" + copy, DELETE, 0);
     before("java/nio/file/Files.move" + copy, WRITE, 1);
     before("java/io/File.renameTo(Ljava/io/File;)Z", DELETE, THIS);

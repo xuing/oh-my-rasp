@@ -6,7 +6,7 @@ OhMyRASP 通过 `-javaagent` 与 ASM 字节码转换对运行中的 JVM（JDK 8�
 
 ## 构建与制品
 
-Agent 只有一个，可在 Java 8 及之后的所有版本上运行。源码由 `java-agent/agents/java21`（Java 21）和 `java-agent/shared`（Java 8）组成，Gradle 项目 `java-agent/agents/all` 把二者打包成可挂载的 JAR，有两种形式：
+Agent 只有一个，可在 Java 8 及之后的所有版本上运行。源码由 `java-agent/core`、`java-agent/agents/java21`（均为 Java 21）和 `java-agent/shared`（Java 8）组成，Gradle 项目 `java-agent/agents/all` 把三者打包成可挂载的 JAR，有两种形式：
 
 | JAR | Gradle 任务 | 用途 |
 |---|---|---|
@@ -15,8 +15,8 @@ Agent 只有一个，可在 Java 8 及之后的所有版本上运行。源码由
 
 构建依次分为三步：
 
-1. **编译。** 全部代码都用 JDK 25 工具链编译：`agents/java21` 的 `options.release` 为 `21`，`shared` 为 `8`。`shared` 中只有 `shared/src/jdk9` 会调用更新的 JDK 类，它面向 Java 9 编译，也只在 Java 9 及更高版本上加载。
-2. **降级。** `downgradeAgent` 用 [JvmDowngrader](https://github.com/unimined/JvmDowngrader) 把 `agents/java21` 的类转成 Java 8 字节码；对 Java 8 所没有的库方法的调用，会改为调用该工具加入的替身类（位于 `io/ohmyrasp/agent/lowered/`）。构建只接受 [`agents/all/build.gradle.kts`](../java-agent/agents/all/build.gradle.kts) 中 `allowedStandIns` 列出的替身。随后 `lowerAgent` 把每个 lambda 和方法引用改写成普通类，因此 JAR 中没有 `invokedynamic` 调用点。
+1. **编译。** 全部代码都用 JDK 25 工具链编译：`core` 和 `agents/java21` 的 `options.release` 为 `21`，`shared` 为 `8`。`shared` 中只有 `shared/src/jdk9` 会调用更新的 JDK 类，它面向 Java 9 编译，也只在 Java 9 及更高版本上加载。
+2. **降级。** `downgradeAgent` 用 [JvmDowngrader](https://github.com/unimined/JvmDowngrader) 把 `core` 和 `agents/java21` 的类转成 Java 8 字节码；对 Java 8 所没有的库方法的调用，会改为调用该工具加入的替身类（位于 `io/ohmyrasp/agent/lowered/`）。构建只接受 [`agents/all/build.gradle.kts`](../java-agent/agents/all/build.gradle.kts) 中 `allowedStandIns` 列出的替身。随后 `lowerAgent` 把每个 lambda 和方法引用改写成普通类，因此 JAR 中没有 `invokedynamic` 调用点。
 3. **打包。** ShadowJar 加入 `shared` 的类与 ASM（`asm` 与 `asm-commons`），并把 ASM 重定位到 `io.ohmyrasp.agent.shaded.asm` 下，避免与业务应用自带的 ASM 副本（如 Spring CGLIB、Hibernate 或 Struts2）冲突。
 
 替身类属于 JvmDowngrader，沿用 LGPL-2.1 许可。两种 JAR 都带有 `META-INF/NOTICE` 与许可证全文，再分发时请一并保留（见 [`NOTICE`](../NOTICE)）。
@@ -72,13 +72,17 @@ docker run --rm -v "$PWD/java-agent":/workspace -w /workspace "$GRADLE_IMAGE" \
   注入代码调用的每个入口（`OhMyRaspHooks`、`DeserializationGuard`）第一条指令就是读取一个 volatile 标志 `HookActivation`：关闭时立即返回与未插桩代码等价的结果。该标志仅在启动提交的最后一步（打印启动行之后）才打开，因此在启动过程中被转换的类在提交前不会触发任何行为。提交之后才会创建 hook-miss 报告的工作线程。
 
   提交前任何一步失败（清单缺失/为空/不可读、类加载或初始化失败、JVM 正在退出、注册 transformer 后出错）都会逐项回滚，且单步回滚失败不会跳过后续清理：标志保持关闭、清空 hook-miss 队列、移除 transformer、清空并停止事件写线程（不阻塞在满管道上）、移除 shutdown hook、停止控制文件轮询线程，最后在我们的线程全部退出后对本次重转换过的类再次重转换以还原字节码。此时启动器报告 `ohmyrasp-agent-start-failed`，不遗留活跃 hook、transformer 或后台线程。
-- **`hook/Warmup`：** 在注册 transformer 之前，用内存常量输入对每条请求都会经过的入口跑一遍预热：Servlet 入口与退出、POST 请求体读取 hook 对、接收语句的 JDBC 入口以及反序列化过滤器包装器。这样只有运行代码才会触发的工作（如加载 JDK 流类）都在启动阶段完成，而不是落在第一个请求线程上。预热运行在独立的短生命周期线程 `ohmyrasp-warmup` 上（不继承启动线程的 `ThreadLocal`），所有输出都导向空日志器（不产事件、不产遥测、不写 `stderr`）。超过 10 秒或线程被中断时立即终止；不读文件、不建 socket、不启进程；关闭检测时直接返回。
-- **`asm/`（`HookRegistry`、`OhMyRaspTransformer`、`HookClassVisitor`、`SqlCallsiteClassVisitor`、`*HookModule`）：** `HookRegistry.defaults()` 注册全部 `HookModule` 实现（模块清单见自动生成的 [`DETECTION-COVERAGE.md`](../java-agent/docs/DETECTION-COVERAGE.md)）。`OhMyRaspTransformer` 跳过 Agent/ASM/反射内部类和非目标 JDK 类（`isJdkClass(name) && !registry.isDirectTarget(name)`），使用 `ClassReader.EXPAND_FRAMES` 展开栈帧、以 `COMPUTE_MAXS` 重写调用点，若无修改则返回 `null`。
-- **`detect/`：** 每个规则家族对应一个检测器类，暴露供 hook 调用的 `detect*` 方法，涵盖特征分类、请求参数子串关联（`RequestContext.hasParameterIn`）、调用栈帧检查、六重路径混淆解码、SQL 语法分析与 CVE-2026-114938 Base64 尾部越界检查。`DetectorEngine` 按固定的首命中顺序运行 HTTP 请求检测链。各类证据对应的实现见[检测器布局](detection.zh-CN.md#检测器布局)与 [`DETECTION-COVERAGE.md`](../java-agent/docs/DETECTION-COVERAGE.md)。
-- **`hook/`（`OhMyRaspHooks`、`DeserializationGuard`、`OhMyRaspBlockException`）：** 供插桩字节码调用的静态入口。管理 `ThreadLocal<RequestContext>`、评估 `AgentPolicy`、应用 `AgentRuntime` 的运行模式、`outside_request` 与单算法开关、记录检测事件，在活跃 Servlet 响应上重定向到 `/rasp/blocked`，并在阻断时抛出 `OhMyRaspBlockException`。一旦判定阻断，即便事件记录或重定向失败也会照常抛出阻断异常。
+- **`hook/Warmup`：** 在注册 transformer 之前，用内存里的常量输入把每条请求都会经过的入口跑一遍：进来两个请求，一个被问参数，另一个被读请求体，两个都执行查询，再有一个对象流询问它的类。这样只有运行代码才会触发的工作（如加载 JDK 流类）都在启动阶段完成，而不是落在第一个请求线程上。预热运行在独立的短生命周期线程 `ohmyrasp-warmup` 上（不继承启动线程的 `ThreadLocal`），所有输出都导向空日志器（不产事件、不产遥测、不写 `stderr`）。超过 10 秒或线程被中断时立即终止；不读文件、不建 socket、不启进程；关闭检测时直接返回。
+- **`asm/`（`HookRegistry`、`OhMyRaspTransformer`、`HookTable`、`*HookModule`）：** 决定 Agent 盯着哪些方法。大多数模块是一张表（`HookTable`）：一行写明类、方法、要调用 `OhMyRaspHooks` 的哪个方法、告诉它什么。类名里的星号用来找到换了包名的库副本。少数模块按类继承或实现了什么来选择，例如所有 Servlet 过滤器。`HookRegistry.defaults()` 列出全部模块（清单见自动生成的 [`DETECTION-COVERAGE.md`](../java-agent/docs/DETECTION-COVERAGE.md)）。`OhMyRaspTransformer` 只在表里写了某个 JDK 类时才去读它，从不改动 Agent 自己的类；没有模块添加调用时返回 `null`。
+- **`observe/`：** 把程序马上要做的事描述出来，交给 [`core`](#核心模块core) 里的 `Judge` 判断。`Operations` 为每一种操作提供一个方法。其余的类负责弄清楚牵涉到谁：调用栈上的代码里写着的字符串（`CallStack`、`Constants`）、程序的配置（`Settings`）、客户端发来的内容（`Inputs`、`Written`）、到达套接字的消息（`Arrivals`）、正在被解释的内容（`Contents`）和登录状态（`Login`）。
+- **`hook/`：** `OhMyRaspHooks` 是被添加的代码所调用的静态方法。每个方法先看 `HookActivation`，再用一行把调用交出去，大多交给 `observe/Operations`。`Findings` 把判断结果写成事件。`NamedRules` 和 `KnownBugs` 是针对单个产品的规则。`HookEmission` 应用策略、运行模式、`outside_request` 和开关，写出事件，在有 Servlet 响应时让服务器把客户端重定向到 `/rasp/blocked`，并抛出 `OhMyRaspBlockException`。一旦判定阻断，即便事件记录或重定向失败也会照常抛出异常。
 - **`runtime/`（`AgentRuntime`、`DetectionMode`、`ShirudoDefaults`、`AgentOwnIo`）：** 持有控制状态、控制文件轮询线程（`ohmyrasp-control-poller` 守护线程）以及烘焙 `META-INF/ohmyrasp-shirudo.properties` 加载器。控制状态包括当前 `DetectionMode`（`off`、`monitor`、`block`）、`outside_request`、单算法开关、修订号与已安装策略及其来源，作为不可变 `ControlState` 原子发布。`AgentOwnIo` 在当前线程上标记 Agent 自身的事件写入与控制文件读取，标记期间 hook 不上报也不阻断，避免日志或控制路径重入文件 hook（启动行和 `stderr` 错误信息除外；若应用替换了 `System.err` 并在其中做文件 I/O，则在标记线程上同样被忽略）。[`own-writes`](../java-agent/probes/own-writes/check.py) 探针会在矩阵中的每个 JDK 上，把 `.jsp` spool 放在 Web 根目录下来验证此标记。
 - **`log/JsonEventLogger`：** 输出 NDJSON 检测事件与周期性 `hook_latency` 遥测（`latency_us`），同时脱敏敏感请求头、敏感参数与可执行源码参数。`request.query` 也会按 `&` 切分后对每一段做多轮解码检查并脱敏含敏感词的参数值（超过 8192 字符直接整段替换为脱敏标记）。文件目标使用有界 `ArrayBlockingQueue`（容量 `max(256, ohmyrasp.log.queue)`，默认 `8192`）配合后台写线程 `ohmyrasp-event-writer`。JVM 退出时 shutdown hook 最多等 500 ms 让 hook-miss 报告收尾并关闭，再关闭队列入队并最多等 2 秒让写线程排空，超出时间或退出后提交的事件计入丢弃计数，从而将阻塞输出对 JVM 退出的延迟限制在有界范围内。每批写入以单次追加写盘；`stdout` 日志目标仍被接受，但作为 `stderr` 的别名，Agent 从不写入标准输出；控制台输出持写锁执行。
 - **`policy/`（`AgentPolicy`、`PolicyEvaluation`、`PolicyRule`、`SimpleJson`）：** 无外部 JSON 依赖地在本地评估下发的 JSON 策略规则。
+
+### 核心模块（`core`）
+
+源码位于 `java-agent/core/src/main/java/io/ohmyrasp/agent/core/`。算法就在这里，除了 Java 本身不依赖任何东西。`Judge` 收到对一个操作的描述（`Observation`），给出判断（`Verdict`）。每一种操作是一个 record，写明它的哪一部分决定什么：`Start` 是启动程序，`Query` 是查询，`UseFile` 是文件，`Connect` 是地址，`Evaluate` 是表达式，等等。`Choice` 就是策略。解释见[Agent 怎么做判断](detection.zh-CN.md)。
 
 ### 共享模块（`shared`）
 
@@ -86,8 +90,8 @@ docker run --rm -v "$PWD/java-agent":/workspace -w /workspace "$GRADLE_IMAGE" \
 
 - **`launch/`：** `AgentLauncher`（见[选择要挂载的 JAR](#选择要挂载的-jar)）。
 - **`platform/`（`Platform`、`Jdk8Platform`，以及 `shared/src/jdk9` 中的 `Jdk9Platform`）：** Agent 因 JDK 而异的全部操作：读取调用栈、判断模块是否导出某个包、定位 JDK 自带编译器、创建不继承 `ThreadLocal` 的线程，以及检查 `ObjectInputStream` 中的类。Agent 启动时选定其中一种实现。在 Java 9 及更高版本上，Agent 用 `StackWalker` 遍历调用栈，并在流自身的过滤器检查中做出判定。Java 8 没有 `StackWalker`，也只有较新的更新版本才带该过滤器，因此在那里 Agent 通过 JDK 内部的栈访问接口读取栈帧，并在流解析出类之后做出判定。两种实现上的规则相同，被拒绝的类都以 JDK 自身过滤器所抛的 `InvalidClassException` 返回给应用。
-- **`rules/`：** 生成的规则 ID（`RuleIds`）与不依赖具体 hook 的规则，针对单个产品的规则位于 `rules/product/`。
-- **`asm/`、`file/`、`http/`、`jmx/`、`loading/`、`naming/`、`net/`、`process/`、`serialization/`、`sql/`、`xml/`：** 部分 hook 模块插入的 visitor 及其规则使用的解析器，每类操作一个包。
+- **`rules/`：** 生成的规则 ID（`RuleIds`）、[请求之外](detection.zh-CN.md#请求之外)哪些发现会阻断（`OutsideRequest`），以及 `rules/product/` 下针对单个产品的规则。
+- **`asm/`、`file/`、`http/`、`jmx/`：** 部分 hook 模块插入的 visitor、JDK 文件系统能回答的问题、请求及其请求体的各个部分，以及 JMX 属性的显示。
 - **`config/`、`decision/`、`redact/`、`semantic/`、`telemetry/`、`hookmiss/`：** 启动配置、控制文件与阻断判定、脱敏、可选的[决策模型](decision-model.zh-CN.md)、规则耗时统计，以及[未生效 hook 报告](#未生效的-hook)。
 
 ## 运行模式与配置
@@ -96,9 +100,9 @@ docker run --rm -v "$PWD/java-agent":/workspace -w /workspace "$GRADLE_IMAGE" \
 
 1. **宿主机守护进程模式（默认）：** Agent 不发起跨主机网络连接，将 NDJSON 事件追加到 `/tmp/ohmyrasp-events.jsonl`，并每 `2000` ms（`control_poll_ms`，下限 `200` ms）轮询 `/tmp/ohmyrasp-control.json`，获取配套宿主机守护进程（[`../daemon/README.md`](../daemon/README.md)）写入的实时更新：
    ```json
-   { "mode": "monitor", "outside_request": "block", "algorithms": { "sql_userinput": false }, "revision": 3 }
+   { "mode": "monitor", "outside_request": "block", "algorithms": { "query_grammar": false }, "revision": 3 }
    ```
-   这里的 `outside_request` 是宿主机本地设置；云端设置随策略里的 `config.hardening.outside_request` 传递，Agent 从 `"policy"` 成员读取它。请求之外的上下文相关检测结果仅在双方均允许阻断时才阻断，任一方设为 `log` 即改为只记录（见[请求之外](detection.zh-CN.md#请求之外)）。策略携带的 `log` 会随策略撤回而失效。
+   这里的 `outside_request` 是宿主机本地设置；云端设置随策略里的 `config.hardening.outside_request` 传递，Agent 从 `"policy"` 成员读取它。不属于任何请求的发现只有在双方都允许阻断时才阻断，任一方设为 `log` 即改为只记录（见[请求之外](detection.zh-CN.md#请求之外)）。策略携带的 `log` 会随策略撤回而失效。
 
    `control.json` 中的 `"policy"` 字符串字段会经 `AgentPolicy.parse` 解析并在内容变化时安装。若文档缺少 `policy`、为 null 或为空白，则会卸载由控制文件安装的策略（守护进程通过这种方式撤回策略），而程序化安装的策略保持不变。无法解析的策略文本不会产生任何更改，也不会被记为已应用。
 
@@ -152,7 +156,7 @@ docker run --rm -v "$PWD/java-agent":/workspace -w /workspace "$GRADLE_IMAGE" \
 
 Agent 刻意把类加载开销前置到启动阶段，避免 hook 在业务线程上承担这部分开销：启动时先加载并初始化 hook 可达的全部类（JAR 内的预加载清单），再把每条请求都会经过的 hook 预先运行一遍，使它们首次用到的 JDK 类完成加载（`Warmup`），最后才注册 transformer。代价是 JVM 启动时间与 `agentmain` 挂载耗时，前者随清单中类的数量增长。受约束的是业务线程上的时间，而不是启动时间：启动之后，hook 的首次调用不会加载任何 Agent 类。无论在哪个 JDK 上，[`rule-cases`](../java-agent/probes/rule-cases/check.py) 探针只要发现用例操作期间加载了 Agent 类或创建了 Agent 的 lambda 类，就判该用例失败。
 
-预加载不能以业务可见的方式提前初始化 JDK 类。`NetworkHost` 因此用字节数组而非 `InetAddress` 常量保存云元数据地址：JDK 在构造首个 `InetAddress` 时读取 `jdk.net.hosts.file` 和地址缓存安全属性，应用此后再设置的值不起作用。仍有一处这样的初始化，来自 JDK 自身的限制：在 JDK 21 和 25 上，读取任何环境变量（Agent 会读取 `OHMYRASP_*`）都会初始化 `java.lang.ProcessImpl` 并固定 `jdk.lang.Process.launchMechanism`，因此在代码中而不是命令行上设置该属性的应用会得到默认机制。Java 8、11 和 17 无此行为。
+预加载不能以业务可见的方式提前初始化 JDK 类。因此 Agent 按文本比较地址，不保留任何 `InetAddress` 常量：JDK 在构造首个 `InetAddress` 时读取 `jdk.net.hosts.file` 和地址缓存安全属性，应用此后再设置的值不起作用。仍有一处这样的初始化，来自 JDK 自身的限制：在 JDK 21 和 25 上，读取任何环境变量（Agent 会读取 `OHMYRASP_*`）都会初始化 `java.lang.ProcessImpl` 并固定 `jdk.lang.Process.launchMechanism`，因此在代码中而不是命令行上设置该属性的应用会得到默认机制。Java 8、11 和 17 无此行为。
 
 动态挂载（`agentmain`）对运行中应用的影响：
 
@@ -161,17 +165,17 @@ Agent 刻意把类加载开销前置到启动阶段，避免 hook 在业务线�
 
 ### 读取应用对象的 hook
 
-少数 hook 会通过反射向应用对象读取文本：Java 编译单元源码（`getCharContent(true)`）、表达式对象文本、XML 源的 system id，以及包装 Servlet 请求的 URI。这些调用在 hook 所在线程通过公共类型发起，会执行应用代码。在已支持的 javac 路径上，启用编译规则后，agent 随编译器遍历应用提供的输入并检查各个单元，一次性输入流可以正常完成编译。如果标准 JDK 文件包装器转发了源码读取，agent 会在 javac 消费源码前检查实际返回的文本。此时，未使用的任务不会触发源码读取。在 HTTP 请求内提交的任务，会在分派结束后保留请求来源。该路径上的拒绝可能在执行编译任务时以编译器异常抛出，其原因链包含 agent 的拦截异常。无法验证文件包装器，或 agent 需要保留请求体、凭据才能延后判定时，规则仍会在提交时读取源码，可能提前耗尽一次性 getter。其他编译器及未识别的 javac 实现沿用入口检查。
+少数 hook 会通过反射向应用的对象要文本：表达式对象里的表达式，请求的路径、请求头和参数，容器的 Web 目录。这些调用在 hook 所在线程通过公共类型发起，会执行应用代码。被编译的源码只由编译器读一次：Agent 看的是编译器读到的内容（`JavaCompiler.readSource`，以及 Janino 的 `Cookable.cook`），所以只能读一次的源码照样能编译。
 
 ### 请求体捕获
 
-Agent 仅记录应用自身读取调用从请求体返回的数据（Servlet 输入流及 Tomcat 的 reader），从不主动读流，因此应用未读的请求体不会被检查。每个请求最多追踪一个流、上限 8192 字节/字符、完成前最多决策 16 个中间状态；不记录二进制、multipart 或带 `Content-Encoding` 的请求体；不记录跨线程读取（如 `ReadListener` 或 `AsyncContext.start`）及非 Servlet 栈（如 Netty 或 WebFlux）。事件只记字段名而不携带原文，请求结束时清零缓存。详情见[请求体](detection.zh-CN.md#请求体)与[已知限制](detection.zh-CN.md#已知限制)。
+Agent 只留下应用自己从请求体里读到的内容，从不主动读取。事件只写起决定作用的请求体字段，不带请求体原文；请求结束时，留下的内容会被覆盖。保留多少、对不用 Servlet 的服务器怎么处理，见[请求体](detection.zh-CN.md#请求体)。
 
 ### 请求来源地址
 
-在 HTTP 请求内检测到的事件会以 `request.remote_addr` 携带该请求对端的地址。Agent 只在请求进入时读取一次：Servlet 请求读取 `getRemoteAddr()`，WebFlux 读取连接的远端地址。由请求发起、在其他线程上执行的操作，携带的是发起它的那个请求的地址。地址未知时不输出该字段。`response_dataLeak` 与 `xss_echo` 事件省略全部请求字段，也包括该字段。
+属于某个请求的事件会以 `request.remote_addr` 携带该请求对端的地址。在 Servlet 容器里，Agent 只在请求进入时读取一次（`getRemoteAddr()`）；在别处，它是消息所在连接的另一端。由请求发起、在其他线程上执行的操作，携带的是发起它的那个请求的地址。地址未知时不输出该字段。`response_dataLeak` 事件省略全部请求字段，也包括该字段。
 
-Agent 不读取 `X-Forwarded-For`：客户端可以在其中填写任意值。位于反向代理之后时，对端就是代理本身，除非容器配置了受信任的代理并自行解析客户端地址。Tomcat 使用 [`RemoteIpValve`](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html#Remote_IP_Valve)，它必须先于应用执行；其他容器有对应的机制。
+Agent 从不把 `X-Forwarded-For` 里的内容当作地址，因为客户端可以在其中填写任意值。它只用这类请求头回答一个问题：客户端会不会比对端更远；这关系到能不能连接内网。位于反向代理之后时，对端就是代理本身，除非容器配置了受信任的代理并自行解析客户端地址。Tomcat 使用 [`RemoteIpValve`](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html#Remote_IP_Valve)，它必须先于应用执行；其他容器有对应的机制。
 
 该地址属于个人数据。daemon 会随事件上传它，控制面将其保存在 PostgreSQL 中，直到事件被彻底清除。导出的回归用例与[决策模型](decision-model.zh-CN.md#代理架构与信任边界)的上游都不会得到该地址，代理在 `X-Forwarded-For` 等请求头中重复写入的也一并去除。
 
@@ -183,8 +187,8 @@ Agent 不读取 `X-Forwarded-For`：客户端可以在其中填写任意值。�
 
 **什么算未命中。** 预期表中的类被加载、对应单元计划对它插桩，但转换结束后，预期表中记录的任何一个方法都没有调用对应的 Agent 方法。
 
-- *计划插桩*：由模块的 `expectedFor` 决定，默认即 `matchesClass`（精确类名、固定列表，或 JDBC 驱动包、XStream mapper 之类的包前缀）。请求体模块与 Servlet 参数模块按直接父类或接口选择类，从类名看不出来，因此检查表中列出的全部类，这样即使新版本更换了父类而使 hook 失效也会上报。请求体模块会有意跳过无法看到 Agent 的类加载器（引导加载器、OSGi 框架的加载器）所加载的类：transformer 本就不处理它们，不算未命中。
-- *确认已调用对应 Agent 方法*：转换完成后对产物字节码只读检查一次，绝不干预转换返回值，统计直接调用及 EL/JEXL/OSGi 反射调用序列；类上已存在的 hook 也计为已命中。
+- *计划插桩*：预期表为这个类写明了该单元。表里只有该单元在某个已登记版本上改动过的库类。类加载器看不到 Agent 的类不计入：hook 在那里无法链接，不算未命中。
+- *确认已调用对应 Agent 方法*：转换完成后对产物字节码只读检查一次，绝不干预转换返回值，统计对 Agent 的直接调用；类上已存在的 hook 也计为已命中。
 - *多版本备选*：一个单元针对多版本或重载匹配多个方法时，命中其中之一即算生效；在 `hook-miss.toml` 中标为 `absent` 的早期版本缺方法不算未命中，但同库后续版本改签名仍会上报。
 - *不检查的范围*：未在表中的类（业务类、JDK 类）以及仅针对 JDK 的 hook 家族（[`allowlist.toml`](../java-agent/probes/hook-targets/allowlist.toml)，由各 JDK 探针覆盖）。
 - *语义边界*：只说明当前 transformer 未产出该 hook；无法感知后续其他 Agent 的修改或 JVM 最终拒绝定义该类。
@@ -196,7 +200,7 @@ Agent 不读取 `X-Forwarded-For`：客户端可以在其中填写任意值。�
 **日志格式。** Agent 写 `"kind":"diagnostic"` 与 `"diagnostic":"hook_miss"`，不带 `algorithm`、`action` 或请求数据。来自[契约示例](../java-agent/contracts/agent-daemon/README.md)的合成类样例：
 
 ```json
-{"timestamp":"2026-01-01T00:00:00Z","kind":"diagnostic","diagnostic":"hook_miss","unit":"SqlHookModule","class":"org.apache.ibatis.executor.statement.BaseStatementHandler","reason":"no_agent_call","looked_for":["prepare(Ljava/sql/Connection;Ljava/lang/Integer;)Ljava/sql/Statement;"],"found":["prepare(Ljava/sql/Connection;Ljava/time/Duration;)Ljava/sql/Statement;"],"code_source":"mybatis-9.9.9.jar","code_source_path":"/opt/app/lib/mybatis-9.9.9.jar","implementation_version":"9.9.9","message":"Hook SqlHookModule did not apply to org.apache.ibatis.executor.statement.BaseStatementHandler: none of the methods it looks for was instrumented, so its protection is off for this class. Report the library and its version (code_source, implementation_version)."}
+{"timestamp":"2026-01-01T00:00:00Z","kind":"diagnostic","diagnostic":"hook_miss","unit":"EvaluateHookModule","class":"org.apache.struts2.ognl.OgnlUtil","reason":"no_agent_call","looked_for":["getValue(Ljava/lang/String;Ljava/util/Map;Ljava/lang/Object;)Ljava/lang/Object;"],"found":["getValue(Ljava/util/function/Supplier;Ljava/util/Map;Ljava/lang/Object;)Ljava/lang/Object;"],"code_source":"struts2-core-9.9.9.jar","code_source_path":"/opt/app/lib/struts2-core-9.9.9.jar","implementation_version":"9.9.9","message":"Hook EvaluateHookModule did not apply to org.apache.struts2.ognl.OgnlUtil: none of the methods it looks for was instrumented, so its protection is off for this class. Report the library and its version (code_source, implementation_version)."}
 ```
 
 | 字段 | 含义 |
@@ -221,30 +225,26 @@ Agent 不读取 `X-Forwarded-For`：客户端可以在其中填写任意值。�
 
 ## 对比靶场与验收验证
 
-在 `java-agent/` 目录下，[`docker-compose.yml`](../java-agent/docker-compose.yml) 在 JDK 25 上启动三组基线/受保护 Tomcat 对比实例（Tomcat 10/11 使用 Jakarta 靶场 `playground`，Tomcat 9 使用 Javax 靶场 `playgrounds/javax`）：
+在 `java-agent/` 目录下，[`docker-compose.yml`](../java-agent/docker-compose.yml) 在 JDK 25 上启动三组 Tomcat 运行靶场，每组一个不带 Agent，一个带 Agent：
 
 - Tomcat 9：`http://localhost:18080/rasp/ui`（基线），`http://localhost:18081/rasp/ui`（受保护）
 - Tomcat 10：`http://localhost:18082/rasp/ui`（基线），`http://localhost:18083/rasp/ui`（受保护）
 - Tomcat 11：`http://localhost:18084/rasp/ui`（基线），`http://localhost:18085/rasp/ui`（受保护）
 
-`/rasp/labs` 视图从 [`archived-java-ranges.json`](../java-agent/playgrounds/jakarta/src/main/resources/ohmyrasp/labs/archived-java-ranges.json) 加载归档 Java 靶场场景。受保护容器把事件写入 `logs/tomcat{9,10,11}-protected/events.jsonl`。[`docker-compose.daemon.yml`](../java-agent/docker-compose.daemon.yml) 将 Tomcat 11（`18090`）与宿主机守护进程控制台（`7070`）通过共享 spool/控制卷组合运行。
+靶场是一个 Servlet，每个地址都直接拿请求带来的内容做一件危险的事：打开文件、启动程序、发送查询。`/rasp/ui` 为每个地址列出一个攻击和一个正常请求，内容来自 [`cases.json`](../java-agent/playgrounds/javax/src/main/webapp/cases.json)。攻击文本不能写在 Servlet 的代码里，因为 Agent 会把程序里的文本当成程序自己的。源码在 `playgrounds/javax`，`playgrounds/jakarta` 把同一份源码编译给 Tomcat 10 及以后的版本。
+
+受保护容器把事件写入 `logs/tomcat{9,10,11}-protected/events.jsonl`。[`docker-compose.daemon.yml`](../java-agent/docker-compose.daemon.yml) 将 Tomcat 11（`18090`）与宿主机守护进程控制台（`7070`）通过共享 spool/控制卷组合运行。
 
 `java-agent/acceptance/` 中的端到端验证脚本：
 
 ```bash
-# Tomcat 11 -> 10 -> 9 基线/受保护套件（JDK 25）
-bash java-agent/acceptance/runtime/java25.sh
-
-# 较旧 JDK 上的 Tomcat 兼容矩阵（基线 + 受保护）
-bash java-agent/acceptance/runtime/java8.sh     # Tomcat 10.0, 9, 8.5
-bash java-agent/acceptance/runtime/java11.sh    # Tomcat 10.1, 9
-bash java-agent/acceptance/runtime/java17.sh    # Tomcat 11, 10.1, 9
-bash java-agent/acceptance/runtime/java21.sh    # Tomcat 11, 10.1, 9
+# 在 Tomcat 8.5 到 11、Java 8、11、17、21 和 25 上运行靶场。cases.json 里的每个攻击在没有 Agent 时必须成功，
+# 有 Agent 时必须被对应的规则拦下；每个正常请求得到的回答必须相同。
+java-agent/acceptance/runtime/tomcat.sh         # 只运行指定的 Java 版本：tomcat.sh 8 25
 
 # Vulhub CVE 回放脚本（逐个 CVE 的独立脚本）
 ls java-agent/acceptance/vulhub/*/*.sh
 
-# 重新生成覆盖率与误报报告
+# 检查覆盖率表是否最新
 python3 java-agent/scripts/gen-detection-coverage.py --check
-bash java-agent/scripts/run-fp-report.sh
 ```

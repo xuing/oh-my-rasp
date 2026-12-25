@@ -17,10 +17,12 @@ final class Strings {
       to = from;
       for (int letter; (letter = letterAt(bytes, to, size)) > 0; ) to += letter;
       if (to - from >= SHORTEST) add(found, bytes, from, to);
-      // Most protocols write a text as its length and its letters. The length may look like a letter, and so may what follows.
-      for (int start = from; start <= from + 1; start++) {
-        if (start >= 1) addCounted(found, bytes, start, to, bytes[start - 1] & 255);
-        if (start >= 2) addCounted(found, bytes, start, to, (bytes[start - 2] & 255) << 8 | bytes[start - 1] & 255);
+      // Most protocols write a text as its length and its letters. The length may look like letters, and so may what follows.
+      for (int start = Math.max(1, from); start <= from + 2 && start < to; start++) {
+        int length = bytes[start - 1] & 255;
+        // Any byte may say 2 by chance, and any two letters are in most operations.
+        if (length > 2) addCounted(found, bytes, start, to, length);
+        if (start > 1) addCounted(found, bytes, start, to, (bytes[start - 2] & 255) << 8 | length);
       }
     }
     return found;
@@ -43,5 +45,19 @@ final class Strings {
     if (at + length > size) return 0;
     for (int i = 1; i < length; i++) if ((bytes[at + i] & 0xC0) != 0x80) return 0;
     return length;
+  }
+
+  /** Bytes that somebody made unreadable have no stretch as long as this in which each one is a letter. */
+  private static final int STRETCH = 16;
+
+  /** Whether there is text in bytes that ought to be unreadable. It looks at few of them. */
+  static boolean holdsText(byte[] bytes) {
+    for (int last = STRETCH - 1; last < bytes.length; ) {
+      int at = last;
+      while (at > last - STRETCH && bytes[at] >= ' ' && bytes[at] < 127) at--;
+      if (at == last - STRETCH) return true;
+      last = at + STRETCH;
+    }
+    return false;
   }
 }

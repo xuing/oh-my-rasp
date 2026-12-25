@@ -38,7 +38,7 @@
 
 | 文档（英文） | 说明 |
 |---|---|
-| [Algorithm Coverage](development/algorithm-coverage.md) | 持久化检测器账本：每个算法的覆盖范围与对应验收脚本。 |
+| [Algorithm Coverage](development/algorithm-coverage.md) | 每条规则由哪些验收脚本检验。 |
 | [Vulhub Coverage](development/vulhub-coverage.md) | CVE 级基线利用与防护模式验收清单。 |
 
 ## 自动生成文档
@@ -49,7 +49,7 @@
 |---|---|
 | [DETECTION-COVERAGE.md](../java-agent/docs/DETECTION-COVERAGE.md) | `python3 java-agent/scripts/gen-detection-coverage.py` |
 | [HOOK-TARGETS.md](../java-agent/docs/HOOK-TARGETS.md) | `python3 java-agent/scripts/gen-hook-targets.py` |
-| [FALSE-POSITIVE-REPORT.md](../java-agent/docs/FALSE-POSITIVE-REPORT.md) | `bash java-agent/scripts/run-fp-report.sh` |
+| [RULE-CASES.md](../java-agent/docs/RULE-CASES.md) | `python3 java-agent/scripts/gen-rule-cases.py` |
 | [Shirudo 顶层 README](../deploy/shirudo/README.md) 与[包 README](../deploy/shirudo/ohmyrasp/README.md) | `python3 deploy/shirudo/gen-readmes.py` |
 
 ## 维护文档原则

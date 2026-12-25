@@ -125,7 +125,8 @@ public final class PolicyRule {
   }
 
   boolean matches(Detection detection) {
-    if (!hook.isBlank() && !hook.equals(normalize(detection.hook()))) {
+    // Beside the id of a rule its hook says nothing new, and beside an old id it is the hook that the old rule had.
+    if (!hook.isBlank() && !hook.equals(normalize(detection.hook())) && !selectsAlgorithm(detection.algorithm())) {
       return false;
     }
     if (!algorithm.isBlank() && !sameAlgorithm(algorithm, detection.algorithm())) {

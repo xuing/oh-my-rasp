@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.observe;
 
+import io.ohmyrasp.agent.core.Index;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import java.io.DataInputStream;
 import java.io.File;
@@ -51,8 +52,8 @@ final class SentFile extends Sent {
   }
 
   @Override
-  List<Input> read() {
-    return List.of(new Input("body", path));
+  Index read() {
+    return new Index(List.of(new Input("body", path)));
   }
 
   @Override

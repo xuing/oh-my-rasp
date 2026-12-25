@@ -1,0 +1,39 @@
+# The request sends the program to a machine in the private network that the client cannot reach itself.
+
+[[case]]
+name = "address-in-the-private-network"
+kind = "attack"
+op = "net.open"
+args = { url = "http://10.1.2.3:8080/internal" }
+request = { uri = "/fetch", params = { url = "http://10.1.2.3:8080/internal" } }
+
+[[case]]
+name = "only-the-host-is-from-the-request"
+kind = "attack"
+op = "net.open"
+args = { url = "http://192.168.7.20/status.json" }
+request = { client = "stranger", uri = "/monitor", params = { host = "192.168.7.20" } }
+
+[[case]]
+name = "somebody-who-logged-in-from-far-away"
+kind = "attack"
+expect = "log"
+why = "Products that watch or combine other services are told by their administrators where those are."
+op = "net.open"
+args = { url = "http://10.1.2.3:8080/internal" }
+request = { client = "let-in", uri = "/fetch", params = { url = "http://10.1.2.3:8080/internal" } }
+
+[[case]]
+name = "benign-client-in-the-same-network"
+kind = "benign"
+# It could go there itself.
+op = "net.open"
+args = { url = "http://10.1.2.3:8080/internal" }
+request = { address = "10.1.2.77", uri = "/fetch", params = { url = "http://10.1.2.3:8080/internal" } }
+
+[[case]]
+name = "benign-machine-that-the-program-chose"
+kind = "benign"
+op = "net.open"
+args = { url = "http://10.1.2.3:8080/orders/A-1007" }
+request = { uri = "/orders", params = { id = "A-1007" } }

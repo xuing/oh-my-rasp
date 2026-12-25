@@ -1,267 +1,437 @@
 package io.ohmyrasp.agent.core;
 
+import static io.ohmyrasp.agent.core.Operand.STRETCH;
+
+import io.ohmyrasp.agent.core.Operand.Found;
+import io.ohmyrasp.agent.core.Operation.Look;
 import io.ohmyrasp.agent.core.Request.Input;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.BitSet;
+import java.util.HashSet;
 import java.util.List;
-import java.util.Random;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 
 /**
- * Finds what a client sent in the texts of operations. A program may do a thousand things for one request, and a request may
- * hold a million characters. So the request is prepared once, and what a look costs then depends on the operation alone.
+ * Finds what was sent in the texts of operations. A program may do a thousand things for one request, and a request may
+ * hold millions of characters. So everything in it is looked at once, and what a search costs then depends on the
+ * operation alone.
+ *
+ * <p>It holds texts, and values that are pieces of them. A value is only the place where it stands, so there may be as many
+ * as somebody cares to send. Texts are compared in one case, because programs change it and many languages do not mind.
  */
 public final class Index {
-  /** Shorter stretches are in two texts by chance. */
-  static final int STRETCH = 6;
-  /** A text of this length is found by its beginning and then compared. A shorter one is found by all that it says. */
-  private static final int LONG = 63;
-  /** Nobody can know it, so nobody can send texts that all land in one place. */
-  private static final long BASE = new Random().nextLong() | 1;
-  private static final long[] POWERS = powers();
-
-  /** What occurs where in the text of an operation. */
-  interface Found {
-    void at(Input source, int from, int to);
+  /** A value that stands in the text of an operation. */
+  private interface Hit {
+    /** @return whether the shorter ones that begin at the same place do not matter */
+    boolean at(int value, int from, int length);
   }
 
-  private final List<Input> inputs;
-  /** The inputs, each where the hash of its beginning puts it, or in the next free place. */
-  private final Input[] places;
-  /** The lengths of the inputs that begin with the same two characters, one bit for each. */
-  private final long[] lengths;
-  /** One bit for every stretch that is in one of the inputs. */
-  private final long[] stretches;
-  private final boolean climbs;
+  /** From this length on a value is looked for by its beginning first. Few are that long, and of many lengths. */
+  private static final int LONG = 63;
+  /** The number of texts and the characters in one of them for which there is room in the place of a value. */
+  private static final int MOST = 1 << 20;
+  private static final int LONGEST = (1 << 22) - 1;
+  /** Each character in the one case in which everything is compared. */
+  private static final char[] FOLDED = new char[128];
+
+  static {
+    for (char c = 0; c < FOLDED.length; c++) FOLDED[c] = c >= 'A' && c <= 'Z' ? (char) (c + 32) : c == '\\' ? '/' : c;
+  }
+
+  /** What was sent, letter by letter. */
+  private final List<Input> sent = new ArrayList<>();
+  /** The texts in one case. */
+  private final List<Input> texts = new ArrayList<>();
+  /** The place of each value: the number of its text, where it begins, and its length. */
+  private long[] values = new long[32];
+  /** The values that the client sent as such. We only cut the others out of longer ones. */
+  private final BitSet own = new BitSet();
+  /** Those that it sent as such if we read a message right. We do not know the language of a message. */
+  private final BitSet guessed = new BitSet();
+  private int[] marks = new int[32];
+  private int count;
+  /** The numbers of the values, each plus one and where its mark puts it, or in the next place that is free. */
+  private int[] table = new int[64];
+  /** The lengths of the values that begin with the same two characters, one bit for each. */
+  private long[] lengths = new long[64];
+  /** How the long values begin, and the lengths that they have, each with its power of the base. */
+  private final Set<Long> beginnings = new HashSet<>();
+  private final TreeMap<Integer, Long> longer = new TreeMap<>();
+  /** One bit for every stretch that is in one of the texts, as far as they were read. */
+  private long[] stretches = new long[16];
+  private int read;
+  private long characters;
+  private boolean climbs;
+  private boolean namesFiles;
+
+  public Index() {}
 
   /** @param inputs the most telling one first */
   public Index(List<Input> inputs) {
-    this.inputs = inputs;
-    long characters = 0;
-    for (Input input : inputs) characters += input.text().length();
-    places = new Input[powerOfTwo(2L * inputs.size())];
-    lengths = new long[Math.min(places.length, 1 << 12)];
-    stretches = new long[powerOfTwo(characters / 16)];
-    boolean climbs = false;
-    for (Input input : inputs) {
-      if (input.text().length() > 1) add(input);
-      climbs |= Places.climbs(input.text());
-    }
-    this.climbs = climbs;
+    for (Input input : inputs) add(input.place(), input.text());
+    ready();
   }
 
+  // What was sent.
+
+  /**
+   * Adds a text as it was sent.
+   *
+   * @return its number, or -1 when it tells nothing new
+   */
+  int add(String place, String text) {
+    int number = add(place, text, true);
+    if (number >= 0) sent.add(new Input(place, text));
+    return number;
+  }
+
+  /** Adds a form that a program may give to something in text {@code number}. */
+  int add(int number, String form, boolean isOwn) {
+    return add(texts.get(number).place(), form, isOwn);
+  }
+
+  private int add(String place, String text, boolean isOwn) {
+    int number = texts.size();
+    if (number == MOST) return -1;
+    texts.add(new Input(place, fold(text.length() > LONGEST ? text.substring(0, LONGEST) : text)));
+    if (add(number, 0, texts.get(number).text().length(), isOwn)) {
+      characters += texts.get(number).text().length();
+      return number;
+    }
+    texts.remove(number);
+    return -1;
+  }
+
+  /**
+   * Adds what stands in text {@code number} between {@code from} and {@code to} as something that a program may take up by
+   * itself.
+   *
+   * @param isOwn whether the client sent it as such, and we did not cut it out of a longer one
+   * @return whether that tells anything new
+   */
+  boolean add(int number, int from, int to, boolean isOwn) {
+    Input source = texts.get(number);
+    int length = to - from;
+    if (length < 2) return false;
+    long hash = Hash.of(source.text(), from, to);
+    long place = (long) number << 44 | (long) from << 22 | length;
+    int known = valueIn(source.text(), from, length, hash);
+    if (known >= 0) {
+      boolean isNews = isOwn && setOwn(known, source);
+      if (source.weight() <= sourceOf(known).weight()) return isNews;
+      values[known] = place;
+      return true;
+    }
+    if (count == values.length) grow();
+    values[count] = place;
+    if (isOwn) setOwn(count, source);
+    marks[count] = Hash.mark(hash);
+    enter(count++);
+    if (length >= LONG) {
+      beginnings.add(Hash.of(source.text(), from, from + LONG));
+      if (!longer.containsKey(length)) longer.put(length, Hash.power(length));
+    }
+    return true;
+  }
+
+  /** @return whether we did not know that yet */
+  private boolean setOwn(int value, Input source) {
+    BitSet sure = source.isMessage() ? guessed : own;
+    boolean isNews = !sure.get(value) && !own.get(value);
+    sure.set(value);
+    return isNews;
+  }
+
+  private void grow() {
+    values = Arrays.copyOf(values, 2 * count);
+    marks = Arrays.copyOf(marks, 2 * count);
+    table = new int[4 * count];
+    lengths = new long[Math.min(table.length, 1 << 12)];
+    for (int value = 0; value < count; value++) enter(value);
+  }
+
+  private void enter(int value) {
+    int at = marks[value] >>> 1 + Integer.numberOfLeadingZeros(table.length);
+    while (table[at] != 0) at = at + 1 & table.length - 1;
+    table[at] = value + 1;
+    lengths[Operand.pair(sourceOf(value).text(), begin(value)) & lengths.length - 1] |= 1L << Math.min(length(value), LONG);
+  }
+
+  /** What was added can be found from now on. While somebody searches, nothing may be added. */
+  public Index ready() {
+    if (characters / 16 > stretches.length) {
+      stretches = new long[powerOfTwo(characters / 16)];
+      read = 0;
+    }
+    for (; read < texts.size(); read++) {
+      Input input = texts.get(read);
+      String text = input.text();
+      long window = 0;
+      for (int i = 0; i < text.length(); i++) {
+        window = Hash.window(window, text.charAt(i));
+        if (i < STRETCH - 1) continue;
+        int bit = Hash.spread(window, stretches.length * 64);
+        stretches[bit >> 6] |= 1L << bit;
+      }
+      climbs |= Places.holdsClimb(text);
+      // Every page has a path, and it does not mean this disk.
+      namesFiles |= !"path".equals(input.place()) && Places.holdsPath(text);
+    }
+    return this;
+  }
+
+  private Input sourceOf(int value) {
+    return texts.get((int) (values[value] >>> 44));
+  }
+
+  private int begin(int value) {
+    return (int) (values[value] >>> 22) & LONGEST;
+  }
+
+  private int length(int value) {
+    return (int) values[value] & LONGEST;
+  }
+
+  /** The value, and what stands before it from {@code begin} on. */
+  private Input input(int value, int begin) {
+    Input source = sourceOf(value);
+    return new Input(source.place(), source.text().substring(begin, begin(value) + length(value)));
+  }
+
+  /** What was sent, letter by letter, so that all of this can be made again. */
+  public List<Input> sent() {
+    return sent;
+  }
+
+  /** Every value, the texts themselves among them. */
   public List<Input> inputs() {
+    var inputs = new ArrayList<Input>(count);
+    for (int value = 0; value < count; value++) inputs.add(input(value, begin(value)));
     return inputs;
   }
 
-  /** Whether a path among the inputs climbs out of its directory. */
+  // Questions.
+
+  /** Whether there may be a path in it that climbs out of its directory. */
   boolean climbs() {
     return climbs;
   }
 
-  /** Whether one of the inputs holds {@code text}. */
-  public boolean holds(String text) {
-    if (countStretches(hashes(text)) < text.length() - STRETCH + 1) return false;
-    for (Input input : inputs) if (input.text().contains(text)) return true;
-    return false;
-  }
-
-  private void add(Input input) {
-    String text = input.text();
-    long begins = 0;
-    long hash = 0;
-    for (int i = 0; i < text.length(); i++) {
-      if (i < LONG) begins = begins * BASE + text.charAt(i);
-      hash = hash * BASE + text.charAt(i);
-      if (i >= STRETCH) hash -= text.charAt(i - STRETCH) * POWERS[STRETCH];
-      if (i >= STRETCH - 1) {
-        int bit = spread(hash, stretches.length * 64);
-        stretches[bit >> 6] |= 1L << bit;
-      }
-    }
-    lengths[pair(text, 0) & lengths.length - 1] |= 1L << Math.min(text.length(), LONG);
-    int at = spread(begins, places.length);
-    while (places[at] != null && !places[at].text().equals(text)) at = at + 1 & places.length - 1;
-    // Of two equal texts the first one tells more, unless every request says it.
-    if (places[at] == null || places[at].isReturnAddress() && !input.isReturnAddress()) places[at] = input;
+  /** Whether one of the texts may hold the whole path of a file. */
+  public boolean namesFiles() {
+    return namesFiles;
   }
 
   /**
-   * Finds the inputs in {@code text}, or {@code text} in one of them.
+   * Whether {@code text} stands in one of the texts.
    *
-   * @param shared whether to look for stretches that both have in common, too
+   * @param chosen whether it counts only outside of what every request says
    */
-  void find(String text, boolean shared, Found found) {
-    if (text.length() < 2) return;
-    long[] hashes = hashes(text);
-    int common = countStretches(hashes);
-    if (common == text.length() - STRETCH + 1 || text.length() < STRETCH) {
-      Input whole = whole(text);
-      if (whole != null) found.at(whole, 0, text.length());
+  public boolean holds(String text, boolean chosen) {
+    String folded = fold(text);
+    if (countStretches(folded, null) < folded.length() - STRETCH + 1) return false;
+    for (Input input : texts) if ((!chosen || !input.isReturnAddress()) && input.text().contains(folded)) return true;
+    return false;
+  }
+
+  /** Whether one of the texts that have at least {@code size} characters stands in {@code text}. */
+  public boolean isIn(String text, int size) {
+    String folded = fold(text);
+    for (Input input : texts) if (input.text().length() >= size && folded.contains(input.text())) return true;
+    return false;
+  }
+
+  /**
+   * Finds what was sent in {@code text}, or {@code text} in something that was sent.
+   */
+  void find(String text, Look look, Found found) {
+    if (text.length() < 2 || count == 0) return;
+    boolean shared = look != Look.PIECES;
+    String folded = fold(text);
+    var known = new boolean[shared ? folded.length() : 0];
+    int common = countStretches(folded, known);
+    if (common == folded.length() - STRETCH + 1 || folded.length() < STRETCH) {
+      Input whole = whole(folded);
+      if (whole != null) found.at(whole, 0, folded.length());
       // No other explanation can be better.
-      if (whole != null && !whole.isReturnAddress()) return;
+      if (whole != null && whole.weight() == Input.HEAVIEST) return;
     }
+    // The longest one explains all that the others do.
+    search(folded, (value, from, length) -> {
+      if (look == Look.VALUES && !own.get(value) && !guessed.get(value)) return false;
+      found.at(input(value, begin(value)), from, from + length);
+      return sourceOf(value).weight() == Input.HEAVIEST;
+    });
+    if (!shared || common <= 0) return;
+    var operand = new Operand(folded, known);
+    for (int weight = Input.HEAVIEST; weight >= 0; weight--) {
+      for (Input input : texts) {
+        if (input.weight() != weight) continue;
+        if (look == Look.STRETCHES) operand.findShared(input, found);
+        else findMost(operand, input, folded.length(), found);
+      }
+    }
+  }
+
+  /** Finds the stretches that are most of {@code input}, and everything from the first to the last when they are most of the text. */
+  private static void findMost(Operand operand, Input input, int length, Found found) {
+    var common = new BitSet();
+    operand.forget();
+    operand.findShared(input, (source, from, to) -> {
+      common.set(from, to);
+      if (2 * (to - from) > source.text().length()) found.at(source, from, to);
+    });
+    if (2 * common.cardinality() > length) found.at(input, common.nextSetBit(0), common.length());
+  }
+
+  /**
+   * Finds what says something by itself, although a longer text explains it as well: every text that holds all of
+   * {@code text}, the values that the client sent as such, and the paths that it climbed to. When {@code text} is a document
+   * that it sent, the values in there are only what they look like.
+   *
+   * <p>Several values may be the same bytes of a message, each read in another way. The longest one that is here was read
+   * right. The others begin with it, or behind a letter or two that belong to its length.
+   *
+   * @param shared whether to look for the stretches that each text has in common with this one, too
+   */
+  void findEach(String text, boolean shared, Found found) {
+    if (text.length() < 2 || count == 0) return;
+    String folded = fold(text);
+    var known = new boolean[shared ? folded.length() : 0];
+    int common = countStretches(folded, known);
+    if (common >= folded.length() - STRETCH + 1) {
+      for (Input input : texts) if (Operand.standsIn(input.text(), folded)) found.at(input, 0, folded.length());
+    }
+    if (shared && common > 0) {
+      var operand = new Operand(folded, known);
+      for (Input input : texts) {
+        operand.findShared(input, found);
+        operand.forget();
+      }
+    }
+    Index inside = Written.isDocument(folded) ? new Written(folded).all() : null;
+    var ends = new int[folded.length()]; // of the longest value that begins there
+    search(folded, (value, from, length) -> {
+      int end = from + length;
+      int begin = climbs ? beginOfClimb(sourceOf(value).text(), begin(value)) : begin(value);
+      boolean isOwn = own.get(value) || guessed.get(value) && !isReadBetter(ends, from, end);
+      if (isOwn || guessed.get(value)) ends[from] = Math.max(ends[from], end);
+      if (begin < begin(value) || isOwn && length < folded.length() && (inside == null || !inside.knows(folded.substring(from, end)))) {
+        found.at(input(value, begin), from, end);
+      }
+      return false;
+    });
+  }
+
+  private static boolean isReadBetter(int[] ends, int from, int end) {
+    for (int at = Math.max(0, from - 2); at < from; at++) if (ends[at] >= end) return true;
+    return ends[from] > end;
+  }
+
+  /** Whether {@code text} is one of the values. */
+  public boolean knows(String text) {
+    String folded = fold(text);
+    return valueIn(folded, 0, folded.length(), Hash.of(folded, 0, folded.length())) >= 0;
+  }
+
+  /** Goes through the values that stand in {@code text}, and at each place through the longest first. */
+  private void search(String text, Hit hit) {
+    long[] hashes = Hash.of(text);
     for (int from = 0; from + 1 < text.length(); from++) {
-      long open = lengths[pair(text, from) & lengths.length - 1];
-      // The longest one explains all that the others do.
-      for (Input input = null; open != 0 && (input == null || input.isReturnAddress()); ) {
+      long open = lengths[Operand.pair(text, from) & lengths.length - 1];
+      if (open < 0 && searchLonger(text, hashes, from, hit)) continue;
+      for (open &= Long.MAX_VALUE; open != 0; ) {
         int length = 63 - Long.numberOfLeadingZeros(open);
         open ^= 1L << length;
-        if (from + length > text.length()) continue;
-        input = longest(text, from, length, hashes[from + length] - hashes[from] * POWERS[length]);
-        if (input != null) found.at(input, from, from + input.text().length());
+        if (from + length <= text.length() && isHit(text, from, length, Hash.between(hashes, from, length), hit)) break;
       }
     }
-    if (!shared || common <= 0) return;
-    var pairs = new Pairs(text);
-    for (Input input : inputs) if (pairs.mayShare(input.text())) findShared(text, input, found);
   }
 
-  /** An input that holds {@code text} as something of its own, or null. */
+  private boolean searchLonger(String text, long[] hashes, int from, Hit hit) {
+    if (from + LONG > text.length() || !beginnings.contains(Hash.between(hashes, from, LONG))) return false;
+    for (Map.Entry<Integer, Long> each : longer.headMap(text.length() - from, true).descendingMap().entrySet()) {
+      int length = each.getKey();
+      if (isHit(text, from, length, hashes[from + length] - hashes[from] * each.getValue(), hit)) return true;
+    }
+    return false;
+  }
+
+  private boolean isHit(String text, int from, int length, long hash, Hit hit) {
+    int value = valueIn(text, from, length, hash);
+    if (value < 0) return false;
+    // Where a text in a message ends is a guess. When a word goes on there, it was a wrong one.
+    boolean isGuess = !own.get(value) && sourceOf(value).isMessage();
+    return (isGuess ? Operand.isApart(text, from, length) : Operand.isWhole(text, from, length)) && hit.at(value, from, length);
+  }
+
+  /** Whoever writes {@code ../../conf/x.xml} says more than {@code conf/x.xml}. {@code a/../b.pdf} says no more than {@code b.pdf}. */
+  private static int beginOfClimb(String text, int at) {
+    if (!text.startsWith("../", at - 3)) return at;
+    int begin = at;
+    while (begin > 0 && UseFile.inPath(text.charAt(begin - 1))) begin--;
+    return Places.climbs(text.substring(begin, at)) ? begin : at;
+  }
+
+  /** The value that the {@code length} characters of {@code text} at {@code from} are, or -1. */
+  private int valueIn(String text, int from, int length, long hash) {
+    int mark = Hash.mark(hash);
+    for (int at = mark >>> 1 + Integer.numberOfLeadingZeros(table.length); table[at] != 0; at = at + 1 & table.length - 1) {
+      int value = table[at] - 1;
+      if (marks[value] == mark && length(value) == length && text.regionMatches(from, sourceOf(value).text(), begin(value), length)) return value;
+    }
+    return -1;
+  }
+
+  /** A text that holds {@code text} as something of its own, or null. */
   private Input whole(String text) {
-    Input weak = null;
-    for (Input input : inputs) {
-      if (input.text().length() < text.length() || weak != null && input.isReturnAddress() || !standsIn(input.text(), text)) continue;
-      if (!input.isReturnAddress()) return input;
-      weak = input;
+    Input best = null;
+    for (Input input : texts) {
+      if (input.text().length() < text.length() || best != null && input.weight() <= best.weight() || !Operand.standsIn(input.text(), text)) continue;
+      best = input;
+      if (best.weight() == Input.HEAVIEST) return best;
     }
-    return weak;
+    return best;
   }
 
-  /** The longest input that stands in {@code text} at {@code from}, of all that begin with the {@code length} characters of this hash. */
-  private Input longest(String text, int from, int length, long hash) {
-    Input longest = null;
-    for (int at = spread(hash, places.length); places[at] != null; at = at + 1 & places.length - 1) {
-      String source = places[at].text();
-      if (Math.min(source.length(), LONG) != length || longest != null && source.length() <= longest.text().length()) continue;
-      if (text.startsWith(source, from) && isWhole(text, from, source)) longest = places[at];
-    }
-    return longest;
+  /** {@code text} in one case, and with one kind of slash, because Windows takes both. Every character stays where it is. */
+  static String fold(String text) {
+    int same = 0;
+    while (same < text.length() && fold(text.charAt(same)) == text.charAt(same)) same++;
+    if (same == text.length()) return text;
+    char[] folded = text.toCharArray();
+    for (int i = same; i < folded.length; i++) folded[i] = fold(folded[i]);
+    return new String(folded);
   }
 
-  /** Finds one source in {@code text}, or {@code text} in the source. */
-  static void find(String text, Pairs pairs, Input source, boolean shared, Found found) {
-    String known = source.text();
-    if (known.length() < 2) return;
-    if (known.length() >= text.length()) {
-      if (text.length() > 1 && standsIn(known, text)) {
-        found.at(source, 0, text.length());
-        return;
-      }
-    } else if (pairs.mayHold(known)) {
-      for (int at = text.indexOf(known); at >= 0; at = text.indexOf(known, at + 1)) {
-        if (isWhole(text, at, known)) found.at(source, at, at + known.length());
-      }
-    }
-    if (shared && pairs.mayShare(known)) findShared(text, source, found);
+  private static char fold(char c) {
+    // There are letters that only become the same when they are large.
+    return c < 128 ? FOLDED[c] : Character.toLowerCase(Character.toUpperCase(c));
   }
 
-  /** Finds what survives when the program cut, joined or decoded only part of what it was sent. */
-  private static void findShared(String text, Input source, Found found) {
-    for (int from = 0; from + STRETCH <= text.length(); from++) {
-      int to = from + STRETCH;
-      if (source.text().indexOf(text.substring(from, to)) < 0) continue;
-      while (to < text.length() && source.text().indexOf(text.substring(from, to + 1)) >= 0) to++;
-      found.at(source, from, to);
-      from = to - 1;
-    }
-  }
-
-  // Words.
-
-  /** Whether {@code word}, which is in {@code text} at {@code from}, is not a piece of a longer word there. */
-  private static boolean isWhole(String text, int from, String word) {
-    if (edge(text, from - 1) && edge(text, from + word.length())) return true;
-    for (int i = 0; i < word.length(); i++) if (!Part.isWordCharacter(word.charAt(i))) return true;
-    return false;
-  }
-
-  /** Whether {@code text} occurs in {@code source} as something of its own, not as a piece of a longer word or path. */
-  private static boolean standsIn(String source, String text) {
-    // A server takes a.jsp/ for a.jsp, so a suffix may stand before a slash.
-    boolean suffix = text.charAt(0) == '.';
-    for (int at = source.indexOf(text); at >= 0; at = source.indexOf(text, at + 1)) {
-      int end = at + text.length();
-      if ((!Part.isWordCharacter(text.charAt(0)) || separate(source, at - 1))
-          && (!Part.isWordCharacter(text.charAt(text.length() - 1)) || separate(source, end) || suffix && source.charAt(end) == '/')) return true;
-    }
-    return false;
-  }
-
-  static boolean separate(String source, int at) {
-    return edge(source, at) && (at < 0 || at >= source.length() || "/.-".indexOf(source.charAt(at)) < 0);
-  }
-
-  private static boolean edge(String text, int at) {
-    return at < 0 || at >= text.length() || !Part.isWordCharacter(text.charAt(at));
-  }
-
-  // Hashes. The one of a stretch is the difference between those of two beginnings.
-
-  /** The hash of every beginning of {@code text}. */
-  private static long[] hashes(String text) {
-    long[] hashes = new long[text.length() + 1];
-    for (int i = 0; i < text.length(); i++) hashes[i + 1] = hashes[i] * BASE + text.charAt(i);
-    return hashes;
-  }
-
-  /** How many stretches of a text are in the inputs. Now and then it counts one too many, and never one too few. */
-  private int countStretches(long[] hashes) {
+  /**
+   * How many stretches of a text were sent. Now and then it counts one too many, and never one too few.
+   *
+   * @param known gets where they begin, unless it is null or empty
+   */
+  private int countStretches(String text, boolean[] known) {
     int count = 0;
-    for (int to = STRETCH; to < hashes.length; to++) {
-      int bit = spread(hashes[to] - hashes[to - STRETCH] * POWERS[STRETCH], stretches.length * 64);
-      if ((stretches[bit >> 6] & 1L << bit) != 0) count++;
+    long window = 0;
+    for (int i = 0; i < text.length(); i++) {
+      window = Hash.window(window, text.charAt(i));
+      if (i < STRETCH - 1) continue;
+      int bit = Hash.spread(window, stretches.length * 64);
+      if ((stretches[bit >> 6] & 1L << bit) == 0) continue;
+      count++;
+      if (known != null && known.length > 0) known[i - STRETCH + 1] = true;
     }
     return count;
   }
 
-  private static int spread(long hash, int size) {
-    return (int) (hash * 0x9E3779B97F4A7C15L >>> 1 + Long.numberOfLeadingZeros(size));
-  }
-
-  private static long[] powers() {
-    long[] powers = new long[LONG + 1];
-    powers[0] = 1;
-    for (int i = 1; i < powers.length; i++) powers[i] = powers[i - 1] * BASE;
-    return powers;
-  }
-
   private static int powerOfTwo(long size) {
-    return Integer.highestOneBit((int) Math.min(Math.max(size, 8), 1 << 20)) << 1;
-  }
-
-  private static int pair(String text, int at) {
-    return text.charAt(at) * 67 + text.charAt(at + 1) & 4095;
-  }
-
-  /** Which pairs of characters stand side by side in a text. Almost everything that is not in the text fails this, and it takes no time. */
-  static final class Pairs {
-    private final long[] bits = new long[64];
-
-    Pairs(String text) {
-      for (int i = 0; i + 1 < text.length(); i++) {
-        int pair = pair(text, i);
-        bits[pair >> 6] |= 1L << pair;
-      }
-    }
-
-    boolean mayHold(String text) {
-      return holds(text, 0) && holds(text, text.length() - 2) && holds(text, (text.length() - 1) / 2);
-    }
-
-    /** Whether a stretch of the other text may be in this one that is long enough to count. */
-    boolean mayShare(String text) {
-      // It looks at the end of a stretch first. When a pair is not here, no stretch across it is, and most of the text is skipped.
-      int pairs = STRETCH - 1;
-      for (int last = pairs - 1; last + 1 < text.length(); ) {
-        int at = last;
-        while (at > last - pairs && holds(text, at)) at--;
-        if (at == last - pairs) return true;
-        last = at + pairs;
-      }
-      return false;
-    }
-
-    private boolean holds(String text, int at) {
-      int pair = pair(text, at);
-      return (bits[pair >> 6] & 1L << pair) != 0;
-    }
+    return Integer.highestOneBit((int) Math.min(size, 1 << 20)) << 1;
   }
 }

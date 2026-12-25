@@ -1,0 +1,111 @@
+# The request writes more than a value into a query.
+
+[[case]]
+name = "name-that-closes-its-quote"
+kind = "attack"
+op = "h2.execute"
+args = { text = "SELECT * FROM people WHERE name = 'Anna' OR '1'='1'" }
+request = { uri = "/people", params = { name = "Anna' OR '1'='1" } }
+
+[[case]]
+name = "the-same-from-somebody-who-logged-in"
+kind = "attack"
+op = "sql.execute"
+args = { sql = "SELECT * FROM people WHERE name = 'Anna' OR '1'='1'" }
+request = { client = "let-in", uri = "/people", json = { name = "Anna' OR '1'='1" } }
+
+[[case]]
+name = "number-that-goes-on"
+kind = "attack"
+op = "sql.execute"
+args = { sql = "SELECT * FROM orders WHERE id = 7 OR 1=1" }
+request = { uri = "/orders", params = { id = "7 OR 1=1" } }
+
+[[case]]
+name = "column-that-is-a-query"
+kind = "attack"
+op = "sql.execute"
+args = { sql = "SELECT * FROM orders ORDER BY (CASE WHEN (SELECT 1)=1 THEN id ELSE total END) DESC" }
+request = { uri = "/orders", params = { sort = "(CASE WHEN (SELECT 1)=1 THEN id ELSE total END)" } }
+
+[[case]]
+name = "filter-that-closes-a-literal"
+kind = "attack"
+# GeoServer, CVE-2023-25157
+op = "sql.execute"
+args = { sql = "SELECT count(*) FROM example WHERE name::text LIKE 'x') = true and 1=(SELECT CAST ((SELECT version()) AS integer)) -- %' = true" }
+request = { uri = "/geoserver/ows", params = { CQL_FILTER = "strStartsWith(name,'x'') = true and 1=(SELECT CAST ((SELECT version()) AS integer)) -- ') = true" } }
+
+[[case]]
+name = "name-in-an-xml-query"
+kind = "attack"
+op = "xpath.evaluate"
+args = { expression = "/r/item[. = 'x' or '1'='1']" }
+request = { params = { item = "x' or '1'='1" } }
+
+[[case]]
+name = "query-of-somebody-who-is-not-logged-in"
+kind = "attack"
+op = "h2.execute"
+args = { text = "SELECT name, city FROM people WHERE name LIKE 'A%'" }
+request = { client = "stranger", method = "POST", uri = "/console/query", params = { sql = "SELECT name, city FROM people WHERE name LIKE 'A%'" } }
+
+[[case]]
+name = "query-console-for-somebody-who-logged-in"
+kind = "attack"
+expect = "log"
+why = "A console for a database is there to send the queries that its user writes."
+op = "h2.execute"
+args = { text = "SELECT name, city FROM people WHERE name LIKE 'A%'" }
+request = { client = "let-in", method = "POST", uri = "/console/query", params = { sql = "SELECT name, city FROM people WHERE name LIKE 'A%'" } }
+
+[[case]]
+name = "query-for-a-program-without-a-login"
+kind = "attack"
+expect = "log"
+why = "A server that is asked in SQL gets whole queries from its clients, and nothing says that this one may not ask."
+op = "sql.execute"
+args = { sql = "SELECT name, city FROM people WHERE name LIKE 'A%'" }
+request = { method = "POST", uri = "/query", params = { sql = "SELECT name, city FROM people WHERE name LIKE 'A%'" } }
+
+[[case]]
+name = "benign-name"
+kind = "benign"
+op = "h2.execute"
+args = { text = "SELECT * FROM people WHERE name = 'Anna'" }
+request = { uri = "/people", params = { name = "Anna" } }
+
+[[case]]
+name = "benign-name-with-a-quote-that-the-program-doubles"
+kind = "benign"
+op = "h2.execute"
+args = { text = "SELECT * FROM people WHERE name = 'O''Brien'" }
+request = { uri = "/people", params = { name = "O'Brien" } }
+
+[[case]]
+name = "benign-text-about-queries"
+kind = "benign"
+op = "h2.execute"
+args = { text = "INSERT INTO people VALUES ('how to: SELECT * FROM t WHERE 1=1 -- x', 'Leiden')" }
+request = { json = { title = "how to: SELECT * FROM t WHERE 1=1 -- x" } }
+
+[[case]]
+name = "benign-column-to-sort-by"
+kind = "benign"
+op = "h2.execute"
+args = { text = "SELECT * FROM people ORDER BY city DESC" }
+request = { uri = "/people", params = { sort = "city" } }
+
+[[case]]
+name = "benign-query-of-the-program-that-reads-like-an-attack"
+kind = "benign"
+op = "h2.execute"
+args = { text = "SELECT * FROM people WHERE 1=1 OR 1=1" }
+request = { uri = "/people", params = { id = "7" } }
+
+[[case]]
+name = "benign-xml-query"
+kind = "benign"
+op = "xpath.evaluate"
+args = { expression = "count(/r/item[. = 'weekly'])" }
+request = { params = { item = "weekly" } }

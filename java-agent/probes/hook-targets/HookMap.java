@@ -1,10 +1,8 @@
 import io.ohmyrasp.agent.shaded.asm.ClassReader;
 import io.ohmyrasp.agent.shaded.asm.tree.AbstractInsnNode;
 import io.ohmyrasp.agent.shaded.asm.tree.ClassNode;
-import io.ohmyrasp.agent.shaded.asm.tree.LdcInsnNode;
 import io.ohmyrasp.agent.shaded.asm.tree.MethodInsnNode;
 import io.ohmyrasp.agent.shaded.asm.tree.MethodNode;
-import io.ohmyrasp.agent.shaded.asm.Opcodes;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
@@ -23,39 +21,23 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
 /**
- * Prints which methods of real library versions the packaged agent rewrites to call back into itself.
+ * Puts every class of every staged library through the packaged agent's transformer and prints which methods come out
+ * with calls of the agent that they did not have before. The class files are not loaded, so nothing depends on what else
+ * is there.
  *
  * <pre>java -cp &lt;this class&gt;:&lt;agent jar&gt; HookMap &lt;staged tree&gt;</pre>
  *
- * The staged tree holds one folder per group/artifact/version with the library JAR in it. Every class
- * of every JAR goes through the agent's own transformer classes. A method is hooked when its output
- * calls into io/ohmyrasp/agent/ (not the shaded ASM) more often than its input did, and the row
- * records how many more, per callee: losing one of two calls to the same agent method changes the
- * map. A hook that reaches the agent by reflection counts as one call when the output holds the
- * sequence the reflective hooks emit (getSystemClassLoader, the agent class name, loadClass, the
- * method name, getMethod, invoke) and not when only some of those constants are present.
+ * The staged tree is {@code <group>/<artifact>/<version>/<one jar>}. A row is one agent method that one method calls:
  *
- * Entries under META-INF/versions/N/ of a multi-release JAR (Multi-Release: true) go through the
- * transformers under the class name they have at run time, and their rows carry the versions prefix.
+ * <pre>group:artifact version class method descriptor -&gt; owner.method [xN] @ module[,module]</pre>
  *
- * Nothing is loaded from the libraries: the transformers read class files with ASM, and the loader
- * handed to them is a fresh one that resolves nothing, so the result does not depend on a classpath.
- * The loader is not null because several hooks apply only to application classes (loader != null).
- * Two paths of production are therefore not in the map: classBeingRedefined is always null, so the
- * JDBC hook that recognises an already-loaded statement implementation inheriting a JDBC interface
- * is absent, and a loader that resolves classes (an OSGi framework loader, say) is not modelled.
- *
- * The agent is one transformer over a registry of HookModules: the map comes from the whole registry
- * (first match wins, as in production). Each row is attributed by running the class with no module
- * and with each module alone and comparing call counts: what the empty registry already produces
- * belongs to the shared visitors, the rest to the module.
+ * with N the number of calls when there is more than one. The modules are those that add the call when they run alone.
  */
 public final class HookMap {
   private static final String AGENT = "io/ohmyrasp/agent/";
   private static final String SHADED_ASM = "io/ohmyrasp/agent/shaded/asm/";
-  static final String COMMON = "(shared visitors)";
 
-  /** The agent's transformer over some registry: the whole one, one HookModule, or no module (the shared visitors). */
+  /** The agent's transformer over the whole registry, or over one module of it. */
   interface Unit {
     String name();
     byte[] apply(String owner, byte[] bytes) throws Exception;
@@ -105,7 +87,7 @@ public final class HookMap {
     return new Transform(WHOLE, Class.forName("io.ohmyrasp.agent.asm.OhMyRaspTransformer").getConstructor().newInstance());
   }
 
-  /** The shared visitors, and each module of the registry alone. */
+  /** Each module of the registry alone. */
   static List<Unit> modules() throws Exception {
     Class<?> registryType = Class.forName("io.ohmyrasp.agent.asm.HookRegistry");
     Object defaults = registryType.getMethod("defaults").invoke(null);
@@ -117,7 +99,6 @@ public final class HookMap {
     Class<?> transformerType = Class.forName("io.ohmyrasp.agent.asm.OhMyRaspTransformer");
     Constructor<?> transformerConstructor = transformerType.getConstructor(registryType);
     List<Unit> units = new ArrayList<Unit>();
-    units.add(new Transform(COMMON, transformerConstructor.newInstance(registryConstructor.newInstance(Collections.emptyList()))));
     for (Object module : modules) {
       Object registry = registryConstructor.newInstance(Collections.singletonList(module));
       units.add(new Transform(module.getClass().getSimpleName(), transformerConstructor.newInstance(registry)));
@@ -125,19 +106,12 @@ public final class HookMap {
     return units;
   }
 
-  private static AbstractInsnNode previous(AbstractInsnNode insn) {
-    AbstractInsnNode before = insn.getPrevious();
-    while (before != null && before.getOpcode() < 0) before = before.getPrevious();
-    return before;
-  }
-
   // ---- comparing a class with what the agent made of it -----------------------------------------
 
   /** Method (name and descriptor) to the agent callees it calls more often in the output than in the input, with by how many. */
   static Map<String, Map<String, Integer>> gains(byte[] before, byte[] after) {
     Map<String, Map<String, Integer>> gained = new TreeMap<String, Map<String, Integer>>();
-    if (after == null || !(contains(after, AGENT.getBytes(StandardCharsets.ISO_8859_1))
-        || contains(after, AGENT.replace('/', '.').getBytes(StandardCharsets.ISO_8859_1)))) return gained;
+    if (after == null || !contains(after, AGENT.getBytes(StandardCharsets.ISO_8859_1))) return gained;
     Map<String, Map<String, Integer>> was = agentCalls(before);
     for (Map.Entry<String, Map<String, Integer>> method : agentCalls(after).entrySet()) {
       Map<String, Integer> had = was.get(method.getKey());
@@ -166,53 +140,11 @@ public final class HookMap {
         if (insn instanceof MethodInsnNode) {
           MethodInsnNode call = (MethodInsnNode) insn;
           if (call.owner.startsWith(AGENT) && !call.owner.startsWith(SHADED_ASM)) count(found, call.owner + "." + call.name);
-        } else if (insn instanceof LdcInsnNode && ((LdcInsnNode) insn).cst instanceof String) {
-          String constant = (String) ((LdcInsnNode) insn).cst;
-          if (constant.startsWith(AGENT.replace('/', '.')) && !constant.startsWith(SHADED_ASM.replace('/', '.'))) {
-            String hook = reflectiveHook(insn);
-            if (hook != null) count(found, constant.replace('.', '/') + "." + hook + " (reflective)");
-          }
         }
       }
       if (!found.isEmpty()) calls.put(method.name + " " + method.desc, found);
     }
     return calls;
-  }
-
-  private static boolean isCall(AbstractInsnNode insn, int opcode, String owner, String name, String desc) {
-    if (!(insn instanceof MethodInsnNode) || insn.getOpcode() != opcode) return false;
-    MethodInsnNode call = (MethodInsnNode) insn;
-    return owner.equals(call.owner) && name.equals(call.name) && (desc == null || desc.equals(call.desc));
-  }
-
-  /**
-   * The method a reflective hook calls, when the agent class name constant starts the sequence the
-   * EL, JEXL and OSGi servlet hooks emit, or null when it does not:
-   *
-   * <pre>
-   * ClassLoader.getSystemClassLoader(); ldc "agent.Class"; ClassLoader.loadClass(String);
-   * ldc "method"; ... Class.getMethod(String, Class[]); ... Method.invoke(Object, Object[])
-   * </pre>
-   */
-  private static String reflectiveHook(AbstractInsnNode className) {
-    if (!isCall(previous(className), Opcodes.INVOKESTATIC, "java/lang/ClassLoader", "getSystemClassLoader", "()Ljava/lang/ClassLoader;")) return null;
-    AbstractInsnNode load = className.getNext();
-    while (load != null && load.getOpcode() < 0) load = load.getNext();
-    if (load == null || !isCall(load, Opcodes.INVOKEVIRTUAL, "java/lang/ClassLoader", "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;")) return null;
-    AbstractInsnNode name = load.getNext();
-    while (name != null && name.getOpcode() < 0) name = name.getNext();
-    if (!(name instanceof LdcInsnNode) || !(((LdcInsnNode) name).cst instanceof String)
-        || !((String) ((LdcInsnNode) name).cst).matches("[A-Za-z_$][A-Za-z0-9_$]*")) return null;
-    boolean getMethod = false;
-    int looked = 0;
-    for (AbstractInsnNode insn = name.getNext(); insn != null && looked < 24; insn = insn.getNext(), looked++) {
-      if (!getMethod) {
-        getMethod = isCall(insn, Opcodes.INVOKEVIRTUAL, "java/lang/Class", "getMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;");
-      } else if (isCall(insn, Opcodes.INVOKEVIRTUAL, "java/lang/reflect/Method", "invoke", "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;")) {
-        return (String) ((LdcInsnNode) name).cst;
-      }
-    }
-    return null;
   }
 
   private static boolean contains(byte[] haystack, byte[] needle) {
@@ -264,7 +196,6 @@ public final class HookMap {
     return files;
   }
 
-  private static int shadowed;
   static final String VERSIONS = "META-INF/versions/";
 
   /** The entries a run of the JVM would load as classes: base entries, and versioned ones of a multi-release JAR. */
@@ -284,7 +215,7 @@ public final class HookMap {
     Unit whole = whole();
     List<Unit> units = modules();
     List<String> names = new ArrayList<String>();
-    for (Unit unit : units) if (!COMMON.equals(unit.name())) names.add(unit.name());
+    for (Unit unit : units) names.add(unit.name());
     Collections.sort(names);
 
     TreeSet<String> rows = new TreeSet<String>();
@@ -299,7 +230,7 @@ public final class HookMap {
           if (file.startsWith(VERSIONS)) {
             if (!multi) continue;           // a JVM does not read these from a JAR that is not multi-release
             versioned++;
-          } else if (file.startsWith("META-INF/")) {
+          } else if (file.startsWith("META-INF/") || file.contains(".jar/")) {
             continue;
           }
           String path = file.substring(0, file.length() - ".class".length());
@@ -319,7 +250,13 @@ public final class HookMap {
           for (Unit unit : units) alone.put(unit.name(), gains(before, unit.apply(owner, before)));
           for (Map.Entry<String, Map<String, Integer>> method : hooked.entrySet()) {
             for (Map.Entry<String, Integer> callee : method.getValue().entrySet()) {
-              attribute(rows, prefix, method.getKey(), callee.getKey(), callee.getValue(), alone);
+              List<String> by = new ArrayList<String>();
+              for (Map.Entry<String, Map<String, Map<String, Integer>>> unit : alone.entrySet()) {
+                Map<String, Integer> own = unit.getValue().get(method.getKey());
+                if (own != null && own.containsKey(callee.getKey())) by.add(unit.getKey());
+              }
+              int calls = callee.getValue();
+              rows.add(prefix + method.getKey() + " -> " + callee.getKey() + (calls > 1 ? " x" + calls : "") + " @ " + String.join(",", by));
             }
           }
         }
@@ -328,55 +265,6 @@ public final class HookMap {
     System.out.println("# units (" + names.size() + "): " + String.join(" ", names));
     System.out.println("# libraries: " + libraries + ", classes: " + classes + " (multi-release entries: " + versioned
         + "), unreadable by the agent's ASM: " + unreadable);
-    if (shadowed > 0) System.err.println("rows where modules shadow one another and the count is the registry's: " + shadowed);
     for (String row : rows) System.out.println(row);
-  }
-
-  static String row(String prefix, String method, String callee, int calls, String by) {
-    return prefix + method + " -> " + callee + (calls > 1 ? " x" + calls : "") + " @ " + by;
-  }
-
-  /**
-   * Rows of one method and callee. The registry's own count is the truth; the
-   * empty registry's count is what the shared visitors make, and each module's own part is its
-   * count when it runs alone minus that. A module-specific call with the callee of a shared one
-   * therefore stays visible under its module.
-   */
-  static void attribute(TreeSet<String> rows, String prefix, String method, String callee, int total,
-      Map<String, Map<String, Map<String, Integer>>> alone) {
-    int shared = calls(alone.get(COMMON), method, callee);
-    if (shared > 0) rows.add(row(prefix, method, callee, Math.min(shared, total), COMMON));
-    int remaining = total - shared;
-    if (remaining <= 0) return;
-    Map<Integer, TreeSet<String>> byCount = new TreeMap<Integer, TreeSet<String>>();
-    int sum = 0;
-    for (Map.Entry<String, Map<String, Map<String, Integer>>> unit : alone.entrySet()) {
-      if (COMMON.equals(unit.getKey())) continue;
-      int own = calls(unit.getValue(), method, callee) - shared;
-      if (own <= 0) continue;
-      sum += own;
-      TreeSet<String> same = byCount.get(own);
-      if (same == null) byCount.put(own, same = new TreeSet<String>());
-      same.add(unit.getKey());
-    }
-    if (byCount.isEmpty()) {
-      rows.add(row(prefix, method, callee, remaining, "?"));
-    } else if (sum != remaining) {
-      // Modules shadow one another (the first that wraps a method wins): say what production does, and which could.
-      shadowed++;
-      TreeSet<String> any = new TreeSet<String>();
-      for (TreeSet<String> same : byCount.values()) any.addAll(same);
-      rows.add(row(prefix, method, callee, remaining, String.join(",", any)));
-    } else {
-      for (Map.Entry<Integer, TreeSet<String>> same : byCount.entrySet()) {
-        rows.add(row(prefix, method, callee, same.getKey(), String.join(",", same.getValue())));
-      }
-    }
-  }
-
-  private static int calls(Map<String, Map<String, Integer>> gained, String method, String callee) {
-    Map<String, Integer> callees = gained == null ? null : gained.get(method);
-    Integer n = callees == null ? null : callees.get(callee);
-    return n == null ? 0 : n;
   }
 }

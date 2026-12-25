@@ -31,6 +31,13 @@ record CallStack(List<Frame> frames, List<Code> code) {
     return new CallStack(frames, code);
   }
 
+  /** Whether a type whose name has both of these parts is at work. */
+  static boolean has(String part, String other) {
+    boolean[] found = {false};
+    Platform.get().callers((type, name, method) -> !(found[0] = name.contains(part) && name.contains(other)));
+    return found[0];
+  }
+
   /** What the platform is to Java code, the library of its language is to a script. What it does was asked for by the script. */
   private static void countLibraryAsPlatform(List<Frame> frames, List<Code> code, int script) {
     for (int i = 0; i < script; i++) {

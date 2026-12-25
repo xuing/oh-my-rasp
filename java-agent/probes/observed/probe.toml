@@ -1,0 +1,9 @@
+[[fixture]]
+flag = "--recording"
+path = "agents/all/build/libs/ohmyrasp-agent-recording.jar"
+gradle = ":agents:all:recordingAgentJar"
+
+[[fixture]]
+flag = "--libraries"
+path = "build/observed-probe"
+gradle = ":stageObservedProbe"

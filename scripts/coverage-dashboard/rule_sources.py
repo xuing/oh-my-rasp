@@ -19,7 +19,8 @@ REVISION = re.compile(r"[0-9a-f]{40}")
 
 # Match the assigning code in the measured revision. A rule name alone may refer
 # to many independent branches, so it cannot locate the reason for an event.
-# Each site: file, method and the condition in front of the assignment.
+# Each site: file, method and the condition in front of the assignment. These are the reasons that builds from before
+# 26 December 2026 recorded; later ones say what decided the operation, and no branch stands for that.
 SCRIPT_WRITE = "file/ScriptFileWrite.java", "protectedWriteBasis"
 XML_ENTITY = "detect/NetworkDestinationDetector.java", "detectXxeEntity", "boolean localUrl ="
 BRANCHES = {
@@ -160,9 +161,8 @@ def _lookup(repo, revision, aliases):
         result[rule].append(dict(revision=revision, path=path, line=start, end_line=end,
                                  content_sha256=checksum, snippet=text))
     for basis, branch in branches.items():
-        for rule in alert_context.BASES[basis].rules:
-            if rule in names:
-                result[rule].append(branch)
+        for rule in dict.fromkeys(names[rule] for rule in alert_context.BASES[basis].rules if rule in names):
+            result[rule].append(branch)
     return dict(result)
 
 

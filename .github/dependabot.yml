@@ -44,8 +44,8 @@ updates:
         patterns: ["*"]
         update-types: [minor, patch]
 
-  # Root plugin only. Playground manifests are split below so each Servlet
-  # compatibility line can still receive its newest patch release.
+  # Root plugin only. The playgrounds have an entry of their own below,
+  # because they stay on libraries that run on Java 8.
   - package-ecosystem: gradle
     directory: /java-agent
     exclude-paths:
@@ -59,12 +59,10 @@ updates:
     labels: [dependencies, java]
     # Probe fixtures of java-agent/build.gradle.kts that stay where they are: the
     # vulnerable Dubbo, Hadoop, and Elasticsearch 8.19.23 releases the probes
-    # replay (8.19.26+ switched Lz4TransportDecompressor to ByteBuffer), and the
-    # hessian-lite whose decoding the hessian-allocation probe asserts.
+    # replay (8.19.26+ switched Lz4TransportDecompressor to ByteBuffer).
     ignore:
       - dependency-name: "org.apache.dubbo:*"
       - dependency-name: "org.apache.hadoop:*"
-      - dependency-name: com.alibaba:hessian-lite
       - dependency-name: org.elasticsearch:elasticsearch
       # stageReplayJdbc runs the driver on JDK 8. H2 2.3+ ships Java 11 bytecode.
       - dependency-name: com.h2database:h2
@@ -94,12 +92,6 @@ updates:
     labels: [dependencies, java]
     ignore:
       - dependency-name: com.alibaba:fastjson
-      # 4.2.1 is the last 4.x, whose dialects a hook test reads; later lines are in the hook-target probe.
-      - dependency-name: com.github.pagehelper:pagehelper
-      # The two Connector/J oracles of MysqlDeserializationUrlDriverTest: the last
-      # release of each line that still deserializes.
-      - dependency-name: com.mysql:mysql-connector-j
-      - dependency-name: mysql:mysql-connector-java
       # agents/all pins this build tool's SHA-256 next to its version; the two change together, by hand.
       - dependency-name: xyz.wagyourtail.jvmdowngrader:jvmdowngrader
     groups:
@@ -107,13 +99,12 @@ updates:
         patterns: ["*"]
         update-types: [minor, patch]
 
-  # Tomcat 10.1 and 11 share Servlet 6.0, but not Servlet 6.1. Keep accepting
-  # future 6.0.x patches while blocking the incompatible API line.
+  # Both playgrounds run on Java 8, from Tomcat 8.5 (Servlet 3.1) and Tomcat 10.0 (Servlet 5.0) on. Later lines of
+  # these libraries need a newer Java or Tomcat.
   - package-ecosystem: gradle
     directories:
       - /java-agent/playgrounds/jakarta
-      - /java-agent/playgrounds/java11-jakarta
-      - /java-agent/playgrounds/java17-jakarta
+      - /java-agent/playgrounds/javax
     schedule:
       interval: daily
       time: "03:45"
@@ -121,75 +112,15 @@ updates:
     labels: [dependencies, java]
     ignore:
       - dependency-name: jakarta.servlet:jakarta.servlet-api
-        versions: [">=6.1.0"]
-    groups:
-      servlet6-compatible:
-        patterns: ["*"]
-        update-types: [minor, patch]
-
-  # Spring Boot 4.x requires Servlet 6.1 and removed spring-boot-starter-undertow.
-  # Keep the Tomcat/Jetty/Undertow request-body playground on Spring Boot 3.x patches.
-  - package-ecosystem: gradle
-    directory: /java-agent/playgrounds/spring-body
-    schedule:
-      interval: daily
-      time: "03:47"
-      timezone: Asia/Tokyo
-    labels: [dependencies, java]
-    ignore:
-      - dependency-name: "org.springframework.boot:*"
-        versions: [">=4.0.0"]
-    groups:
-      spring-body-compatible:
-        patterns: ["*"]
-        update-types: [minor, patch]
-
-  # The Java 8 Jakarta playground targets Tomcat 10 / Servlet 5.
-  - package-ecosystem: gradle
-    directory: /java-agent/playgrounds/java8-jakarta
-    schedule:
-      interval: daily
-      time: "03:50"
-      timezone: Asia/Tokyo
-    labels: [dependencies, java]
-    ignore:
-      - dependency-name: jakarta.servlet:jakarta.servlet-api
         versions: [">=6.0.0"]
-    groups:
-      servlet5-compatible:
-        patterns: ["*"]
-        update-types: [minor, patch]
-
-  # These playgrounds target Servlet 4; javax.servlet-api 4.0.x is the newest
-  # compatible line.
-  - package-ecosystem: gradle
-    directories:
-      - /java-agent/playgrounds/javax
-      - /java-agent/playgrounds/java11
-      - /java-agent/playgrounds/java17
-    schedule:
-      interval: daily
-      time: "03:55"
-      timezone: Asia/Tokyo
-    labels: [dependencies, java]
-    groups:
-      servlet4-compatible:
-        patterns: ["*"]
-        update-types: [minor, patch]
-
-  # The Java 8 legacy playground targets Tomcat 8 / Servlet 3.1.
-  - package-ecosystem: gradle
-    directory: /java-agent/playgrounds/java8
-    schedule:
-      interval: daily
-      time: "04:00"
-      timezone: Asia/Tokyo
-    labels: [dependencies, java]
-    ignore:
       - dependency-name: javax.servlet:javax.servlet-api
         versions: [">=4.0.0"]
+      - dependency-name: com.h2database:h2
+        versions: [">=2.2.0"]
+      - dependency-name: org.springframework:spring-expression
+        versions: [">=6.0.0"]
     groups:
-      servlet3-compatible:
+      playground-compatible:
         patterns: ["*"]
         update-types: [minor, patch]
 
@@ -206,7 +137,6 @@ updates:
       - /api
       - /daemon
       - /java-agent
-      - /java-agent/docker
     schedule:
       interval: daily
       time: "04:10"
@@ -223,7 +153,6 @@ updates:
       - /
       - /deploy
       - /java-agent
-      - /java-agent/docker
     schedule:
       interval: daily
       time: "04:15"

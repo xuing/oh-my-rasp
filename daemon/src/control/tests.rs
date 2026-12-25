@@ -741,6 +741,31 @@ fn withdrawing_or_replacing_the_policy_leaves_no_stale_cloud_value() {
     assert!(written.get("outside_request").is_none(), "{written}");
 }
 
+/// Policies and switches name the rules as they were called when a customer set them. The agent
+/// knows which rule covers an old name now, so the daemon hands both on as they are.
+#[test]
+fn a_policy_and_a_switch_with_old_rule_names_reach_the_agent_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("control.json");
+    let rules = r#"{"version":7,"rules":[{"hook":"jndi","algorithm":"jndi_disable_all","action":"log"},{"hook":"xxe","expression":"algorithm == \"java8_xxe_external_entity_protocol\"","action":"ignore"}]}"#;
+    let ctrl = Controller::load_or_init(&path, Mode::Block).unwrap();
+    assert!(ctrl.set_policy(Some(rules.into())).unwrap());
+    let off = [("request_expression_parameter".to_string(), false)];
+    ctrl.update(None, Some(off.into_iter().collect())).unwrap();
+    drop(ctrl);
+
+    // A restart and a change of the mode write the file again.
+    let ctrl = Controller::load_or_init(&path, Mode::Block).unwrap();
+    ctrl.update(Some(Mode::Monitor), None).unwrap();
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(written["policy"], rules);
+    assert_eq!(
+        written["algorithms"],
+        serde_json::json!({"request_expression_parameter": false})
+    );
+}
+
 /// The host's value is its own: an unchanged policy and an unrelated policy edit keep it, the
 /// cloud never overwrites it, a cloud `log` still decides while it is in force, and the host
 /// can clear it.

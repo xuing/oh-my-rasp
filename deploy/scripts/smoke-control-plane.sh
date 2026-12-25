@@ -169,12 +169,12 @@ app_secret="$(json_get "$tmp_dir/app-secret.json" secret)"
 require_non_empty "rotated application secret" "$app_secret"
 app_auth=(-H "X-OhMyRasp-App-ID: $app_id" -H "X-OhMyRasp-App-Secret: $app_secret")
 
-request_json POST /api/v1/policies "$tmp_dir/policy.json" "{\"name\":\"Smoke Policy $suffix\",\"description\":\"Disposable smoke-test policy\",\"rules\":[{\"name\":\"Block SQL smoke\",\"hook\":\"sql\",\"algorithm\":\"sql_userinput\",\"action\":\"block\",\"severity\":\"high\",\"expression\":\"' OR '1'='1\",\"tags\":[\"smoke\"],\"description\":\"Smoke test rule\"}]}" "${auth[@]}"
+request_json POST /api/v1/policies "$tmp_dir/policy.json" "{\"name\":\"Smoke Policy $suffix\",\"description\":\"Disposable smoke-test policy\",\"rules\":[{\"name\":\"Block SQL smoke\",\"hook\":\"sql\",\"algorithm\":\"query_grammar\",\"action\":\"block\",\"severity\":\"high\",\"expression\":\"' OR '1'='1\",\"tags\":[\"smoke\"],\"description\":\"Smoke test rule\"}]}" "${auth[@]}"
 policy_id="$(json_get "$tmp_dir/policy.json" id)"
 require_non_empty "policy id" "$policy_id"
 
 # Versions are immutable: an edit is a new version, assigned to take effect.
-request_json POST "/api/v1/policies/$policy_id/versions" "$tmp_dir/policy-version.json" '{"based_on_latest":1,"rules":[{"name":"Block SQL smoke edited","hook":"sql","algorithm":"sql_userinput","action":"block","severity":"high","expression":"'\'' OR '\''1'\''='\''1","tags":["smoke","edited"],"description":"Smoke test edited rule"}],"note":"Smoke edit"}' "${auth[@]}"
+request_json POST "/api/v1/policies/$policy_id/versions" "$tmp_dir/policy-version.json" '{"based_on_latest":1,"rules":[{"name":"Block SQL smoke edited","hook":"sql","algorithm":"query_grammar","action":"block","severity":"high","expression":"'\'' OR '\''1'\''='\''1","tags":["smoke","edited"],"description":"Smoke test edited rule"}],"note":"Smoke edit"}' "${auth[@]}"
 policy_version="$(json_get "$tmp_dir/policy-version.json" version)"
 if [[ "$policy_version" != "2" ]]; then
   echo "editing the policy's rules did not create version 2 (got $policy_version)" >&2
@@ -198,7 +198,7 @@ if [[ "$(json_get "$tmp_dir/agent-policy.json" policy_id)" != "$policy_id" || "$
 fi
 
 echo "Ingesting event and dependency telemetry"
-request_json POST /api/v1/events/attack "$tmp_dir/event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":'"$policy_version"',"hook":"sql","algorithm":"sql_userinput","severity":"critical","message":"Smoke SQL tautology blocked","attributes":{"path":"/smoke"}}' "${app_auth[@]}"
+request_json POST /api/v1/events/attack "$tmp_dir/event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":'"$policy_version"',"hook":"sql","algorithm":"query_grammar","severity":"critical","message":"Smoke SQL tautology blocked","attributes":{"path":"/smoke"}}' "${app_auth[@]}"
 request_json POST /api/v1/events/hook "$tmp_dir/hook-event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":'"$policy_version"',"hook":"servlet","algorithm":"request_trace","severity":"low","message":"Smoke Hook event","attributes":{"latency_us":1200}}' "${app_auth[@]}"
 request_json POST /api/v1/events/performance "$tmp_dir/performance-event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":'"$policy_version"',"hook":"sql","algorithm":"overhead_sample","severity":"low","message":"Smoke performance sample","attributes":{"cpu_overhead_pct":1.2}}' "${app_auth[@]}"
 request_json POST /api/v1/events/crash "$tmp_dir/crash-event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":'"$policy_version"',"hook":"transform","algorithm":"crash_report","severity":"high","message":"Smoke crash report","attributes":{"exception":"SmokeException"}}' "${app_auth[@]}"

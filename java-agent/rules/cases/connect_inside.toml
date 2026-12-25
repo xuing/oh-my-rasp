@@ -1,0 +1,88 @@
+# The request sends the program to this machine, to what its hoster keeps for it, or makes it speak another protocol.
+
+[[case]]
+name = "address-of-this-machine"
+kind = "attack"
+op = "net.open"
+args = { url = "http://127.0.0.1:{port}/actuator/env" }
+request = { uri = "/fetch", params = { url = "http://127.0.0.1:{port}/actuator/env" } }
+
+[[case]]
+name = "json-from-somebody-who-logged-in"
+kind = "attack"
+op = "net.open"
+args = { url = "http://localhost:{port}/health" }
+request = { client = "let-in", uri = "/fetch", json = { url = "http://localhost:{port}/health" } }
+
+[[case]]
+name = "only-the-host-is-from-the-request"
+kind = "attack"
+expect = "log"
+why = "Products are told the host of their mail server and their database, and many of those run on the same machine. The program says there what it says to every server."
+op = "net.open"
+args = { url = "http://127.0.0.1:{port}/status.json" }
+request = { uri = "/monitor", params = { host = "127.0.0.1:{port}" } }
+
+[[case]]
+name = "address-of-this-machine-in-hexadecimal"
+kind = "attack"
+op = "net.open"
+args = { url = "http://0x7f000001:{port}/" }
+request = { uri = "/fetch", params = { url = "http://0x7f000001:{port}/" } }
+
+[[case]]
+name = "credentials-that-the-hoster-keeps"
+kind = "attack"
+op = "net.open"
+args = { url = "http://169.254.169.254/latest/meta-data/iam/" }
+request = { uri = "/fetch", params = { url = "http://169.254.169.254/latest/meta-data/iam/" } }
+
+[[case]]
+name = "address-that-is-a-file"
+kind = "attack"
+# Solr, CVE-2021-27905
+op = "net.open"
+args = { url = "file://{tmp}/conf/security.json" }
+setup = { files = ["{tmp}/conf/security.json"] }
+request = { uri = "/solr/demo/debug/dump", params = { "stream.url" = "file://{tmp}/conf/security.json" } }
+
+[[case]]
+name = "another-protocol"
+kind = "attack"
+op = "net.open"
+args = { url = "ftp://203.0.113.80/a.txt" }
+request = { uri = "/fetch", params = { url = "ftp://203.0.113.80/a.txt" } }
+
+[[case]]
+name = "benign-address-of-somebody-else"
+kind = "benign"
+op = "net.open"
+args = { url = "http://partner.example/feed.xml" }
+request = { uri = "/fetch", params = { url = "http://partner.example/feed.xml" } }
+
+[[case]]
+name = "benign-service-of-the-program-on-this-machine"
+kind = "benign"
+op = "net.open"
+args = { url = "http://127.0.0.1:{port}/actuator/env" }
+request = { uri = "/status" }
+
+[[case]]
+name = "benign-value-in-the-path"
+kind = "benign"
+op = "net.open"
+args = { url = "http://127.0.0.1:{port}/orders/A-1007" }
+request = { uri = "/orders", params = { id = "A-1007" } }
+
+[[case]]
+name = "benign-program-that-calls-itself-by-the-name-it-was-asked-by"
+kind = "benign"
+op = "net.open"
+args = { url = "http://localhost:{port}/print/7" }
+request = { uri = "/orders/7", headers = { Host = "localhost:{port}" } }
+
+[[case]]
+name = "benign-check-without-a-request"
+kind = "benign"
+op = "net.open"
+args = { url = "http://169.254.169.254/latest/meta-data/" }

@@ -235,7 +235,8 @@ wait_for_rogue_no_connection() {
 }
 
 detection_count() {
-  grep -Ec '"kind":"detection"' "$protected_log" 2>/dev/null || true
+  # The page that shows whether Linkis is ready asks for a database on this machine. That is recorded.
+  grep -Ec '"kind":"detection".*"action":"block"' "$protected_log" 2>/dev/null || true
 }
 
 assert_no_detection() {

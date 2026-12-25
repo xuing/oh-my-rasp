@@ -1,35 +1,17 @@
+# A client says that it is one of the servers of a Nacos cluster, which need no login.
+
 [[case]]
-name = "nacos-identity-on-auth-path"
+name = "client-that-calls-itself-a-server"
 kind = "attack"
-via = "request"
-
-[case.request]
-method = "GET"
-uri = "/nacos/v1/auth/users"
-query = "pageNo=1&pageSize=9"
-headers = { User-Agent = "Nacos-Server", Accept = "text/html" }
-
-[case.primary]
-effect = "block"
-rule = "request_internal_identity"
-
-[case.backport]
-effect = "block"
-rule = "request_internal_identity"
+# CVE-2021-29441
+request = { uri = "/nacos/v1/auth/users", query = "pageNo=1&pageSize=9", headers = { User-Agent = "Nacos-Server" } }
 
 [[case]]
-name = "benign-browser-on-auth-path"
+name = "benign-browser"
 kind = "benign"
-via = "request"
+request = { uri = "/nacos/v1/auth/users", query = "pageNo=1&pageSize=9" }
 
-[case.request]
-method = "GET"
-uri = "/nacos/v1/auth/users"
-query = "pageNo=1&pageSize=9"
-headers = { User-Agent = "Mozilla/5.0 (X11; Linux x86_64) Firefox/128.0", Accept = "text/html" }
-
-[case.primary]
-effect = "none"
-
-[case.backport]
-effect = "none"
+[[case]]
+name = "benign-server-that-asks-for-what-servers-ask"
+kind = "benign"
+request = { address = "10.0.0.7", uri = "/nacos/v1/cs/ops/data/removal", headers = { User-Agent = "Nacos-Server" } }

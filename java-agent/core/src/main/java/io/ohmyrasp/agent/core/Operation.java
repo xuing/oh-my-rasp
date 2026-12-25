@@ -22,6 +22,27 @@ public sealed interface Operation permits Start, Query, Evaluate, UseFile, Conne
     return true;
   }
 
+  /**
+   * Whether text number {@code index} is one word that says by itself what happens. A word such as {@code id} is in the code
+   * of most programs, so it counts as the program's own only when a method that is running holds it.
+   */
+  default boolean isWord(int index) {
+    return false;
+  }
+
+  /**
+   * Whether text number {@code index} is written in a language, so that somebody may hand in all of it. What stands in there is
+   * then only a piece of what he said. The others name something: a file, a place, a type, a program.
+   */
+  default boolean isCode(int index) {
+    return false;
+  }
+
+  /** Whether the author of {@code part} says all there is to say in {@code text}, and the program at most adds something around it. */
+  default boolean isAll(String text, Part part) {
+    return part.covers(0, text.length());
+  }
+
   /** Whether it can be seen at once, without looking at who wrote what, that nobody decided anything here. */
   default boolean isHarmless(Request request) {
     return false;
@@ -30,6 +51,12 @@ public sealed interface Operation permits Start, Query, Evaluate, UseFile, Conne
   /** Whether nobody but an attacker does this, whoever seems to have written it. */
   default boolean isKnownAttack() {
     return false;
+  }
+
+  /** Whether it matters so much that a person should look at it when nobody can say who chose it. */
+  default boolean isGrave() {
+    Choice whole = whole();
+    return whole != null && whole.when(Author.UNKNOWN) != Action.ALLOW;
   }
 
   /**
@@ -56,11 +83,18 @@ public sealed interface Operation permits Start, Query, Evaluate, UseFile, Conne
     return this;
   }
 
-  /**
-   * Whether the operation is rare enough to look for stretches of what others wrote, not only for whole values. That
-   * finds text the program cut or decoded in part, and it costs more.
-   */
-  default boolean isRare() {
-    return true;
+  /** What to look for in a text of an operation, to tell what others wrote there. */
+  enum Look {
+    /** What was sent as such, or most of it. Two programs in one language have pieces in common, whoever wrote them. */
+    VALUES,
+    /** Pieces of it as well, which a program gets when it splits a list. */
+    PIECES,
+    /** Any stretch that both have in common as well. That finds text the program cut or decoded in part, and costs more. */
+    STRETCHES
+  }
+
+  /** What to look for in text number {@code index}. Operations that are done all the time leave out the last. */
+  default Look look(int index) {
+    return Look.STRETCHES;
   }
 }

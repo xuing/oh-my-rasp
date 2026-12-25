@@ -1,0 +1,403 @@
+# One example for every entry of the tables of the judgement. TablesTest reads this file: the first word of a
+# heading names the test that reads the lines below it, and the test says what the judge must make of each.
+# An entry that is taken out of a table without its line here failing would be a loss that nobody notices,
+# and that is what `gradle :core:mutation` looks for.
+
+== launcher: what follows it is the program, here a shell with a script that the request sent
+env -u v -C v sh -c
+nohup sh -c
+setsid sh -c
+sudo -u v -g v -h v -p v -C v -r v -t v sh -c
+nice -n v sh -c
+ionice -c v -n v sh -c
+stdbuf -i v -o v -e v sh -c
+time -f v -o v sh -c
+
+== shell: the request sent its script
+sh
+bash
+dash
+ash
+ksh
+zsh
+
+== interpreter: the request sent the code after the option
+python -c
+perl -e
+perl -E
+ruby -e
+node -e
+node --eval
+node -p
+node --print
+php -r
+lua -e
+groovy -e
+osascript -e
+powershell -c
+powershell -command
+powershell -ec
+powershell -encodedcommand
+pwsh -c
+pwsh -command
+pwsh -ec
+pwsh -encodedcommand
+
+== option: the request sent an argument that the program takes for this option, which runs code or writes a file
+git --upload-pack
+git --receive-pack
+git --exec
+git -c
+git --config
+git --config-env
+git --ext-diff
+git --output
+git --open-files-in-pager
+git -O
+hg --config
+hg --debugger
+svn --config-option
+svn --diff-cmd
+svn --diff3-cmd
+svn --editor-cmd
+ssh -o
+ssh -F
+ssh -S
+scp -o
+scp -F
+scp -S
+sftp -o
+sftp -F
+sftp -S
+rsync -e
+rsync --rsh
+rsync --rsync-path
+tar --checkpoint-action
+tar --to-command
+tar -I
+tar --use-compress-program
+tar --rsh-command
+tar -F
+tar --info-script
+tar --new-volume-script
+zip -T
+zip -TT
+zip --unzip-command
+find -exec
+find -execdir
+find -ok
+find -okdir
+find -delete
+find -fprint
+find -fprintf
+find -fls
+curl -o
+curl -O
+curl --output
+curl --remote-name
+curl -K
+curl --config
+curl -T
+curl --upload-file
+wget -O
+wget --output-document
+wget --use-askpass
+wget --post-file
+wget -i
+wget --input-file
+wget -e
+wget --execute
+java -javaagent
+java -agentpath
+java -agentlib
+java -XX:OnError
+java -XX:OnOutOfMemoryError
+java -jar
+java -cp
+java -classpath
+sort --compress-program
+sort -o
+sort --output
+split --filter
+tcpdump -z
+tcpdump -w
+nmap --script
+nmap -oN
+nmap -oG
+nmap -oX
+gcc -wrapper
+gcc -specs
+make -f
+make --file
+make --eval
+openssl -engine
+openssl -config
+gs -c
+gs -sOutputFile
+gs -dNOSAFER
+mysql -e
+mysql --execute
+mysql --pager
+psql -c
+psql --command
+psql -f
+psql --file
+psql -o
+psql --output
+sendmail -C
+sendmail -X
+sendmail -O
+chrome --gpu-launcher
+chrome --renderer-cmd-prefix
+chrome --utility-cmd-prefix
+chrome --browser-subprocess-path
+chromium --gpu-launcher
+chromium --renderer-cmd-prefix
+chromium --utility-cmd-prefix
+chromium --browser-subprocess-path
+
+== variable: a program that is started with it runs code that the value names
+LD_PRELOAD
+LD_LIBRARY_PATH
+LD_AUDIT
+DYLD_INSERT_LIBRARIES
+BASH_ENV
+ENV
+PROMPT_COMMAND
+JAVA_TOOL_OPTIONS
+_JAVA_OPTIONS
+JDK_JAVA_OPTIONS
+PYTHONPATH
+PYTHONSTARTUP
+PERL5OPT
+PERL5LIB
+RUBYOPT
+NODE_OPTIONS
+GIT_SSH
+GIT_SSH_COMMAND
+GIT_ASKPASS
+GIT_EXTERNAL_DIFF
+PAGER
+EDITOR
+PATH
+
+== server script: a file of this kind is run when a client asks for it
+.jsp
+.jspx
+.jspf
+.jspa
+.jsw
+.jsv
+.jtml
+
+== application: a file of this kind is deployed when it appears
+.war
+.ear
+
+== script: a file of this kind is code
+.sh
+.bash
+.ksh
+.bat
+.cmd
+.ps1
+.py
+.pl
+.rb
+.php
+.js
+.lua
+.r
+.gnuplot
+.gp
+.plt
+.plot
+
+== code: a file of this kind is code
+.jar
+.class
+.so
+.dll
+.dylib
+.exe
+.jmod
+
+== system script: the machine runs this file by itself
+/etc/crontab
+/etc/cron.d/job
+/etc/cron.hourly/job
+/etc/cron.daily/job
+/etc/cron.weekly/job
+/etc/cron.monthly/job
+/var/spool/cron/job
+/etc/init.d/job
+/etc/rc.d/job
+/etc/rc.local
+/etc/profile
+/etc/profile.d/job
+/etc/ld.so.preload
+/etc/systemd/job
+/home/app/.ssh/authorized_keys
+/home/app/.bashrc
+/home/app/.bash_profile
+/home/app/.profile
+/home/app/.zshrc
+/home/app/start menu/programs/startup/job
+
+== machine: this file belongs to the machine, not to the program
+/etc/job
+/proc/job
+/sys/job
+/dev/job
+/root/job
+/boot/job
+/var/spool/job
+/var/run/secrets/job
+/windows/job
+/winnt/job
+/users/administrator/job
+/home/app/.ssh/job
+/home/app/.aws/job
+/home/app/.kube/job
+/home/app/.docker/job
+
+== hidden: a server keeps this directory from its clients
+web-inf
+meta-inf
+boot-inf
+
+== query: these words of a query run code or write a file
+create alias
+create aggregate
+runscript
+script to
+link_schema
+file_write
+csvwrite
+external name
+language java
+install_jar
+replace_jar
+from program
+to program
+language c
+language plpythonu
+language plpython3u
+lo_export
+into outfile
+into dumpfile
+soname
+load_extension
+xp_cmdshell
+sp_oacreate
+sp_execute_external_script
+java source
+dbms_scheduler
+dbms_java
+
+== database switch: this option of a driver lets the database server reach into the program
+autodeserialize
+allowloadlocalinfile
+allowurlinlocalinfile
+enable_load_extension
+startmaster
+startslave
+
+== database script: this option of a driver names code to run
+init
+model
+browser
+openbrowsercommand
+krbjaasfile
+initfile
+derby.database.classpath
+
+== callback: a service that tells an attacker that the program called
+dnslog.cn
+ceye.io
+exeye.io
+bxss.me
+tu4.org
+2xss.cc
+burpcollaborator.net
+oastify.com
+interact.sh
+oast.pro
+oast.live
+oast.site
+oast.online
+oast.fun
+oast.me
+dnslog.link
+eyes.sh
+callback.red
+
+== open: a login lets a path with this ending through
+.css
+.js
+.map
+.json
+.xml
+.txt
+.pdf
+.htm
+.html
+.jsp
+.swf
+.png
+.jpg
+.jpeg
+.gif
+.bmp
+.ico
+.svg
+.webp
+.woff
+.woff2
+.ttf
+.eot
+
+== return address: every client fills in this header, and it names this server
+host
+:authority
+origin
+referer
+forwarded
+x-forwarded-for
+x-forwarded-host
+x-forwarded-server
+x-real-ip
+x-original-host
+x-original-url
+
+== runs data: platform code of this type runs what the data it reads says
+java.beans.XMLDecoder
+com.sun.beans.decoder.DocumentHandler
+java.io.ObjectInputStream
+java.io.ObjectStreamClass
+com.sun.org.apache.xalan.internal.xsltc.trax.TemplatesImpl
+jdk.nashorn.internal.runtime.ScriptFunction
+
+== calls what it is handed: platform code that calls a method it does not name
+java.lang.reflect.Method invoke
+java.lang.reflect.Constructor newInstance
+java.lang.reflect.Constructor newInstanceWithCaller
+jdk.internal.reflect.DirectMethodHandleAccessor invoke
+sun.reflect.NativeMethodAccessorImpl invoke0
+java.lang.invoke.LambdaForm$MH invoke
+java.lang.invoke.Invokers$Holder invokeExact_MT
+java.lang.invoke.MethodHandle invokeWithArguments
+java.lang.Class newInstance
+com.example.shop.Cart$$InjectedInvoker reflect_invoke_V
+
+== calls what it names: platform code beside the above that does not
+java.lang.reflect.Method getName
+java.lang.reflect.Field get
+jdk.internal.reflect.Reflection getCallerClass
+java.lang.invoke.MethodHandles lookup
+java.lang.Class forName
+java.util.ArrayList forEach
+
+== proxy: a type that the platform made to pass calls on
+jdk.proxy2.$Proxy12
+com.sun.proxy.$Proxy5

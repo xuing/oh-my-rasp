@@ -29,13 +29,16 @@ public interface Observation {
   /** The strings written in the code that is on the stack. */
   Iterable<String> literals();
 
+  /** Those of them that stand in the methods which are running. */
+  Iterable<String> runningLiterals();
+
   /**
    * An observation whose facts are all known already.
    *
    * @param silent the calls whose caller does not hold the name, each as {@link #call} writes it
    */
-  record Known(Operation operation, List<Frame> stack, Set<String> silent, Request request, Content content, List<String> literals)
-      implements Observation {
+  record Known(Operation operation, List<Frame> stack, Set<String> silent, Request request, Content content, List<String> literals,
+      List<String> runningLiterals) implements Observation {
     @Override
     public boolean holdsNameOf(Frame called, Frame caller) {
       return !silent.contains(call(called, caller));

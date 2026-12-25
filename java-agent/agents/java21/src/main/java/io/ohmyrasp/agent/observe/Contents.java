@@ -4,6 +4,8 @@ import io.ohmyrasp.agent.core.Content;
 import io.ohmyrasp.agent.core.Frame;
 import io.ohmyrasp.agent.platform.Platform;
 import io.ohmyrasp.agent.util.WeakOwners;
+import java.io.InputStream;
+import java.io.Reader;
 import java.util.List;
 import java.util.Set;
 import org.objectweb.asm.ClassReader;
@@ -15,58 +17,70 @@ import org.objectweb.asm.ClassReader;
  */
 public final class Contents {
   private static final Content OBJECTS = new Content(Content.Kind.OBJECTS, null, false);
-  private static final Content OBJECTS_SENT = new Content(Content.Kind.OBJECTS, null, true);
   private static final Content SCRIPT = new Content(Content.Kind.SCRIPT, null, false);
   private static final ThreadLocal<Contents> BEGUN = new ThreadLocal<>();
   /** The scripts that somebody outside sent, by the class loader that holds their classes. */
   private static final WeakOwners<Content> COMPILED = new WeakOwners<>();
+  /** The texts of expressions and templates, by what their engines made of them. */
+  private static final WeakOwners<String> READ = new WeakOwners<>();
 
   private final Content.Kind kind;
   private final Object source;
-  /** What was asked of the program when this began, or null. */
-  private final Sent request;
-  private final String type;
-  private final String method;
+  private final Frame interpreter;
   private final Contents outer;
+  /** What was asked of the program when this began, or null. */
+  private Sent request;
 
-  private Contents(Content.Kind kind, Object source, Sent request, Frame interpreter, Contents outer) {
+  private Contents(Content.Kind kind, Object source, Frame interpreter, Contents outer) {
     this.kind = kind;
     this.source = source;
-    this.request = request;
-    this.type = interpreter.type();
-    this.method = interpreter.method();
+    this.interpreter = interpreter;
     this.outer = outer;
   }
 
   /**
-   * The interpreter whose method calls this starts to interpret {@code source}: a text, or an object that shows its text.
-   * Objects are reported only when the request brought them; others show on the stack by themselves.
+   * The interpreter whose method calls this is given {@code source}: a text, or an object that shows its text. An object
+   * stream is not reported, because it shows on the stack by itself.
+   *
+   * @return what is to {@link #begin}, or null when another interpreter that is at work on it handed it on
    */
-  static void begin(Content.Kind kind, Object source, Sent request) {
+  static Contents given(Content.Kind kind, Object source) {
     List<Frame> stack = CallStack.walk().frames();
     int caller = callerOn(stack);
-    if (caller == stack.size()) return;
+    // What this method worked on before is over, although it is on the stack again.
     Contents outer = BEGUN.get();
-    while (outer != null && outer.positionOn(stack, 0) < 0) outer = outer.outer;
-    BEGUN.set(new Contents(kind, source, request, stack.get(caller), outer));
+    if (outer != null) outer = until(outer, stack, caller + 1);
+    if (outer != null && (source == outer.source || source instanceof String text && outer.source instanceof String given && isSame(text, given))) return null;
+    return new Contents(kind, source, caller == stack.size() ? null : stack.get(caller), outer);
+  }
+
+  /** Whether an interpreter that was {@code given} a text handed it on as {@code text}. BeanShell ends the last statement for its caller. */
+  private static boolean isSame(String text, String given) {
+    String asked = given.trim();
+    String handed = text.trim();
+    return handed.startsWith(asked) && (handed.length() == asked.length() || handed.length() == asked.length() + 1 && handed.endsWith(";"));
+  }
+
+  void begin(Sent request) {
+    if (interpreter == null) return;
+    this.request = request;
+    BEGUN.set(this);
   }
 
   /** The request that this thread served is answered. What was interpreted for it is over. */
   static void forget() {
     Contents begun = BEGUN.get();
     if (begun == null) return;
-    List<Frame> stack = CallStack.walk().frames();
-    while (begun != null && begun.positionOn(stack, 0) < 0) begun = begun.outer;
-    if (begun == null) BEGUN.remove();
-    else BEGUN.set(begun);
+    until(begun, CallStack.walk().frames(), 0);
   }
 
-  /** Whether the interpreter whose method calls this got {@code text} from another one that is at work on it. */
-  static boolean isHandedOn(String text) {
-    Contents begun = BEGUN.get();
-    if (begun == null || !text.equals(begun.source)) return false;
-    List<Frame> stack = CallStack.walk().frames();
-    return begun.positionOn(stack, callerOn(stack) + 1) >= 0;
+  /** Forgets what is over: whose interpreter is not on the stack behind {@code from}. */
+  private static Contents until(Contents begun, List<Frame> stack, int from) {
+    Contents innermost = begun;
+    while (begun != null && begun.positionOn(stack, from) < 0) begun = begun.outer;
+    if (begun == null) BEGUN.remove();
+    else if (begun != innermost) BEGUN.set(begun);
+    return begun;
   }
 
   /** Where the interpreter is that called us. Some of them are called through the platform. */
@@ -88,13 +102,12 @@ public final class Contents {
     int end = begun == null ? frames.size() : begun.positionOn(frames, 0);
     boolean script = false;
     for (int i = 0; i < end; i++) {
-      if (rebuildsObjects(frames.get(i))) return begun != null && begun.kind == Content.Kind.OBJECTS ? OBJECTS_SENT : OBJECTS;
+      if (rebuildsObjects(frames.get(i))) return OBJECTS;
       Code code = stack.code().get(i);
       if (!code.isScript()) continue;
       if (code.compiled != null) return code.compiled;
       script = true;
     }
-    if (begun != null && begun.kind == Content.Kind.OBJECTS) return OBJECTS_SENT;
     if (begun == null || script && begun.kind != Content.Kind.SCRIPT) return script ? SCRIPT : null;
     return begun.content(request);
   }
@@ -118,7 +131,7 @@ public final class Contents {
     if (loader == null || innermost == null || COMPILED.get(loader) != null || !isScript(file)) return;
     Platform.get().callers((type, name, method) -> {
       for (Contents begun = innermost; begun != null; begun = begun.outer) {
-        if (!begun.type.equals(name) || !begun.method.equals(method)) continue;
+        if (!begun.interpreter.type().equals(name) || !begun.interpreter.method().equals(method)) continue;
         Content content = begun.kind == Content.Kind.SCRIPT ? begun.content(null) : SCRIPT;
         if (content.outside()) COMPILED.putIfAbsent(loader, content);
         return false;
@@ -140,18 +153,32 @@ public final class Contents {
     return loader == null ? null : COMPILED.get(loader);
   }
 
+  /** @param text the text that {@code made} was made of, or something made of the same text */
+  static void read(Object made, Object text) {
+    READ.putIfAbsent(made, text instanceof CharSequence ? Ask.text(text) : readFrom(text));
+  }
+
+  /** The text of {@code made}, or nothing when it is not known. */
+  static String readFrom(Object made) {
+    String text = READ.get(made);
+    return text == null ? "" : text;
+  }
+
   /** What an object says that stands for its text: the environment in which FreeMarker runs a template, a parsed expression. */
-  private static final String[] SHOWING_TEXT = {"getMainTemplate", "getTemplate", "getExpressionString", "getScriptText", "toStringAST"};
+  private static final String[] SHOWING_TEXT = {"getMainTemplate", "getTemplate", "getExpressionString", "getScriptText", "toStringAST", "getCharacters"};
 
   static String textOf(Object source) {
-    if (source instanceof CharSequence text) return text.toString();
-    for (String question : SHOWING_TEXT) if (Ask.of(source, question) instanceof Object shown) return shown.toString();
-    return source.toString();
+    if (source instanceof CharSequence) return Ask.text(source);
+    // An array may be longer than the text in it.
+    if (source instanceof char[] text) return new String(text).trim();
+    if (source instanceof Reader || source instanceof InputStream) return Ahead.of(source);
+    for (String question : SHOWING_TEXT) if (Ask.of(source, question) instanceof Object shown) return Ask.text(shown);
+    return Ask.text(source);
   }
 
   private int positionOn(List<Frame> stack, int from) {
     for (int i = from; i < stack.size(); i++) {
-      if (stack.get(i).type().equals(type) && stack.get(i).method().equals(method)) return i;
+      if (stack.get(i).type().equals(interpreter.type()) && stack.get(i).method().equals(interpreter.method())) return i;
     }
     return -1;
   }
@@ -161,12 +188,14 @@ public final class Contents {
    * nothing except the platform, so attackers send one to learn whether their stream is read.
    */
   static boolean hashesUrl() {
-    boolean[] hashes = {false};
+    boolean[] hashes = {false, false};
     Platform.get().callers((type, name, method) -> {
+      hashes[1] = hashes[0] && name.startsWith("java.util.");
+      if (hashes[0]) return false;
       hashes[0] = name.equals("java.net.URL") && method.equals("hashCode");
-      return !hashes[0] && (name.startsWith("java.net.") || name.startsWith("io.ohmyrasp.agent."));
+      return hashes[0] || name.startsWith("java.net.") || name.startsWith("io.ohmyrasp.agent.");
     });
-    return hashes[0] && on(CallStack.walk(), null) instanceof Content content && content.kind() == Content.Kind.OBJECTS;
+    return hashes[1] && on(CallStack.walk(), null) instanceof Content content && content.kind() == Content.Kind.OBJECTS;
   }
 
   private static boolean rebuildsObjects(Frame frame) {

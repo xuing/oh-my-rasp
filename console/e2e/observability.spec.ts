@@ -39,7 +39,7 @@ test("each section shows the numbers it was given, and the rolling window moves 
         rule_overhead: [
           {
             hook: "sql",
-            algorithm: "sql_userinput",
+            algorithm: "query_grammar",
             policy_id: seed.policy.id,
             policy_name: seed.policy.name,
             policy_version: 1,

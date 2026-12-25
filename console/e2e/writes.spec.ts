@@ -83,7 +83,7 @@ test("leaving while a copied policy is still being read creates nothing", async 
     throwOnError: true,
     body: {
       name: `${seed.tag} copy source`,
-      rules: [{ name: "Block SQL tautology", hook: "sql", algorithm: "sql_userinput", action: "block", severity: "high", expression: "' OR '1'='1" }],
+      rules: [{ name: "Block SQL tautology", hook: "sql", algorithm: "query_grammar", action: "block", severity: "high", expression: "' OR '1'='1" }],
     },
   });
   let held: (() => void) | undefined;

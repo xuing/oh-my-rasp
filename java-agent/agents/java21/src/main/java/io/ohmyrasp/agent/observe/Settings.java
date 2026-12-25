@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.observe;
 
+import io.ohmyrasp.agent.core.Index;
 import io.ohmyrasp.agent.platform.Platform;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import java.io.File;
@@ -7,19 +8,27 @@ import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BiConsumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * The places that the program was told to use: web addresses and paths in its environment, its properties and its
- * configuration files. They are the program's own words, as much as the strings in its code. A login through another
- * server sends the address of that server along, and the program goes where its configuration says.
+ * What the program was told in its environment, its properties and its configuration files.
  *
- * <p>Only places count. A configuration is full of short words such as {@code id}, and one of them must not take the
- * blame for a command that a request sent.
+ * <p>The places in there, web addresses and paths, are the program's own words, as much as the strings in its code. A login
+ * through another server sends the address of that server along, and the program goes where its configuration says. Other
+ * words do not count. A configuration is full of short ones such as {@code id}, and one of them must not take the blame for a
+ * command that a request sent.
+ *
+ * <p>The secrets in there are what other programs show to be let in.
  */
 final class Settings {
   private static final List<String> FILES = List.of(".properties", ".yml", ".yaml", ".xml", ".json", ".conf", ".toml", ".ini", ".env", ".cfg");
@@ -28,33 +37,106 @@ final class Settings {
   private static final long FRESH = 60_000;
   private static final long STARTED = System.currentTimeMillis();
 
+  /** How a setting is called that is a secret. */
+  private static final Pattern SECRET = Pattern.compile("(?i)(?:token|secret|passw(?:or)?d|(?:api|access|private|secret)[-_.]?key|credentials?|identity[-_.]value)$");
+  /** The same in a file, whatever its language: {@code accessToken=x}, {@code "accessToken": "x"}, {@code name="accessToken" value="x"}. */
+  private static final Pattern SECRET_IN_FILE = Pattern.compile(SECRET.pattern().replace("$", "")
+      + "(?:[\"']?\\s{0,9}[:=>]|[\"']\\s{1,9}value\\s{0,9}=)\\s{0,9}[\"']?([^\\s\"'<>,;]{8,})");
+  private static final int SHORTEST_SECRET = 8;
+  /** Those that stand in the documents of a product until somebody sets others, and what people try first. They show nothing. */
+  private static final Set<String> KNOWN_TO_ALL = Set.of("default_token", "security", "password", "changeme", "changeit", "admin123", "password123", "12345678",
+      "123456789", "1234567890", "powerjob123");
+
   /** Configuration files that the program opened by itself, not for a request. */
-  private static final Set<String> READ = ConcurrentHashMap.newKeySet();
+  private static final Set<Path> READ = ConcurrentHashMap.newKeySet();
+  /** What Spring read from every kind of source, one for each application, with the references between them resolved. */
+  private static final List<WeakReference<Object>> ENVIRONMENTS = new CopyOnWriteArrayList<>();
   private static volatile Settings last;
 
-  private final WeakReference<Object> application;
   private final long at = System.currentTimeMillis();
   private final Set<String> places = new LinkedHashSet<>();
+  private final Set<String> secrets = new HashSet<>();
 
-  private Settings(Object application) {
-    this.application = new WeakReference<>(application);
-    for (String value : System.getenv().values()) addPlaces(value, places);
-    for (String name : Platform.propertyNames()) addPlaces(System.getProperty(name), places);
-    for (String file : READ) addPlaces(textOf(file), places);
-    addSpring(application);
+  private Settings() {
+    forEach((name, value) -> {
+      addPlaces(value, places);
+      // The whole list of the directories with programs, too, as whoever starts another program hands it on.
+      if (name != null && isPlace(value)) places.add(value);
+      addSecrets(name, value, secrets);
+    });
+    // A program may start another of its own kind.
+    places.add(System.getProperty("java.home") + "/bin/java");
+    // Whoever says "/srv/shop/" says no more than the program does with "/srv/shop".
+    for (String place : List.copyOf(places)) if (!place.endsWith("/")) places.add(place + '/');
+  }
+
+  private static Settings now() {
+    Settings known = last;
+    if (known == null || System.currentTimeMillis() - known.at > FRESH) last = known = new Settings();
+    return known;
+  }
+
+  /** @param told gets everything that the program was told, by its name. A file is one text without a name */
+  private static void forEach(BiConsumer<String, String> told) {
+    System.getenv().forEach(told);
+    for (String name : Platform.propertyNames()) if (System.getProperty(name) instanceof String value) told.accept(name, value);
+    for (Path file : READ) told.accept(null, textOf(file));
+    for (WeakReference<Object> each : ENVIRONMENTS) {
+      Object environment = each.get();
+      if (!(Ask.of(environment, "getPropertySources") instanceof Iterable<?> sources)) continue;
+      for (Object source : sources) {
+        if (!(Ask.of(source, "getPropertyNames") instanceof String[] names)) continue;
+        for (String name : names) if (Ask.with(environment, "getProperty", name) instanceof String value) told.accept(name, value);
+      }
+    }
+  }
+
+  /** Whether {@code word} stands anywhere in what the program was told. */
+  static boolean mention(String word) {
+    if (word.length() < 2) return false;
+    boolean[] found = {false};
+    forEach((name, value) -> found[0] |= value.contains(word));
+    return found[0];
+  }
+
+  /** Spring has read all that it will read into {@code environment}. */
+  static void complete(Object environment) {
+    for (WeakReference<Object> each : ENVIRONMENTS) if (each.get() == environment) return;
+    ENVIRONMENTS.removeIf(each -> each.get() == null);
+    ENVIRONMENTS.add(new WeakReference<>(environment));
+    last = null;
+  }
+
+  /** Adds {@code value} when its name says that it is a secret, or those in a whole file when {@code name} is null. */
+  static void addSecrets(String name, String value, Set<String> secrets) {
+    if (name == null) {
+      for (Matcher secret = SECRET_IN_FILE.matcher(value); secret.find(); ) addSecrets("secret", secret.group(1), secrets);
+    } else if (value.length() >= SHORTEST_SECRET && SECRET.matcher(name).find() && !value.contains("${") // stands for the value
+        && !KNOWN_TO_ALL.contains(value.toLowerCase(Locale.ROOT)) && !Signatures.isPublished(value)) {
+      secrets.add(value);
+    }
+  }
+
+  /**
+   * Whether the client shows a secret that the program was told. Somebody told it to the client too, as a scheduler is told
+   * the token of the machines on which it starts its jobs. Whoever set both up wanted them to work together.
+   */
+  static boolean areShownIn(Index sent) {
+    for (String secret : now().secrets) if (sent.knows(secret)) return true;
+    return false;
   }
 
   /** The program opens {@code file}, and no request asked for it. */
   static void opened(String file) {
-    if (READ.size() < MOST_FILES && isConfiguration(file)) READ.add(file);
+    if (READ.size() < MOST_FILES && isConfiguration(file) && Keeping.path(file) instanceof Path path && READ.add(path)) last = null;
   }
 
-  /** @param request the servlet request that is being served, or null */
-  static Set<String> places(Object request) {
-    Object application = Ask.of(request, "getServletContext");
-    Settings known = last;
-    if (known == null || known.application.get() != application || System.currentTimeMillis() - known.at > FRESH) last = known = new Settings(application);
-    return known.places;
+  static boolean hasRead(Path file) {
+    return READ.contains(file);
+  }
+
+  static Set<String> places() {
+    return now().places;
   }
 
   private static boolean isConfiguration(String file) {
@@ -64,8 +146,8 @@ final class Settings {
   }
 
   /** What the file says, or nothing when somebody may have changed it since the program started. */
-  private static String textOf(String name) {
-    File file = new File(name);
+  private static String textOf(Path path) {
+    File file = path.toFile();
     return file.length() > LARGEST || file.lastModified() > STARTED ? "" : contentOf(file);
   }
 
@@ -94,16 +176,6 @@ final class Settings {
       return "";
     } finally {
       AgentOwnIo.exit(entered);
-    }
-  }
-
-  /** Spring keeps what it read from every kind of source in one object, with the references between them resolved. */
-  private void addSpring(Object application) {
-    Object environment = Ask.of(Ask.with(application, "getAttribute", "org.springframework.web.context.WebApplicationContext.ROOT"), "getEnvironment");
-    if (!(Ask.of(environment, "getPropertySources") instanceof Iterable<?> sources)) return;
-    for (Object source : sources) {
-      if (!(Ask.of(source, "getPropertyNames") instanceof String[] names)) continue;
-      for (String name : names) if (Ask.with(environment, "getProperty", name) instanceof String value) addPlaces(value, places);
     }
   }
 

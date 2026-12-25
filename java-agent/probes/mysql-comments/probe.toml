@@ -1,1 +1,0 @@
-manual = "needs a local MariaDB socket (--socket) and Connector/J (--driver-classpath); see check.py --help"

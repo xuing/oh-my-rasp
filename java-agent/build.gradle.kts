@@ -18,12 +18,6 @@ subprojects {
         }
     }
 
-    if (path.startsWith(":playgrounds:")) {
-        tasks.withType<War>().configureEach {
-            webXml = rootProject.file("playgrounds/jakarta/archive-upload-web.xml")
-        }
-    }
-
     tasks.withType<JavaCompile>().configureEach {
         options.encoding = "UTF-8"
         options.release.set(25)
@@ -60,11 +54,30 @@ tasks.register<Sync>("stageYarnProbe") {
     into(layout.buildDirectory.dir("yarn-probe"))
 }
 
-// Reuse the servlet APIs already resolved to compile the compatibility playgrounds.
+// Reuse the servlet APIs already resolved to compile the playgrounds.
 tasks.register<Sync>("stageServletProbe") {
-    from(rootProject.project(":playgrounds:java8").configurations.named("compileClasspath")) { include("javax.servlet-api-*.jar") }
-    from(rootProject.project(":playgrounds:java8-jakarta").configurations.named("compileClasspath")) { include("jakarta.servlet-api-*.jar") }
+    from(rootProject.project(":playgrounds:javax").configurations.named("compileClasspath")) { include("javax.servlet-api-*.jar") }
+    from(rootProject.project(":playgrounds:jakarta").configurations.named("compileClasspath")) { include("jakarta.servlet-api-*.jar") }
     into(layout.buildDirectory.dir("servlet-probe"))
+}
+
+// The libraries that the rule cases call, each with its own class path. All of them run on every Java version we test on.
+// Most are old on purpose: there an attack still gets past the library and reaches the agent. The versions stand apart from
+// the names because Dependabot would move them.
+tasks.register<Sync>("stageRuleCasesProbe") {
+    val libraries = mapOf(
+        "com.alibaba:fastjson" to "1.2.24", "com.h2database:h2" to "2.1.214", "com.thoughtworks.xstream:xstream" to "1.4.21",
+        "commons-jxpath:commons-jxpath" to "1.3", "ognl:ognl" to "3.1.26", "org.apache.commons:commons-text" to "1.9",
+        "org.apache.logging.log4j:log4j-core" to "2.14.1", "org.apache.velocity:velocity-engine-core" to "2.3",
+        "org.codehaus.groovy:groovy" to "3.0.25", "org.freemarker:freemarker" to "2.3.34", "org.mozilla:rhino" to "1.7.14",
+        "org.springframework:spring-expression" to "5.3.39", "org.yaml:snakeyaml" to "1.33",
+    )
+    for ((library, version) in libraries) {
+        into(library.substringAfter(':')) {
+            from(rootProject.configurations.detachedConfiguration(rootProject.dependencies.create("$library:$version")))
+        }
+    }
+    into(layout.buildDirectory.dir("rule-cases-probe"))
 }
 
 // WebFlux replay uses the same Spring Boot platform as the real servlet replay.
@@ -80,18 +93,6 @@ tasks.register<Sync>("stageReplayJdbc") {
     val h2 = rootProject.dependencies.create("com.h2database:h2:2.2.224")
     from(rootProject.configurations.detachedConfiguration(h2))
     into(layout.buildDirectory.dir("replay-jdbc"))
-}
-
-// Keep Jetty servlet editions and Jakarta API versions in separate runtime classpaths.
-val jettyDispatchFixtures = mapOf("ee10" to "6.0.0", "ee11" to "6.1.0").mapValues { (edition, apiVersion) ->
-    val runtime = configurations.create("jettyDispatch" + edition + "Runtime") { isCanBeConsumed = false }
-    dependencies.add(runtime.name, "org.eclipse.jetty.${edition}:jetty-${edition}-servlet:12.1.15")
-    dependencies.add(runtime.name, "jakarta.servlet:jakarta.servlet-api:${apiVersion}")
-    runtime
-}
-tasks.register<Sync>("stageJettyDispatchProbe") {
-    into(layout.buildDirectory.dir("jetty-dispatch"))
-    jettyDispatchFixtures.forEach { (edition, runtime) -> from(runtime) { into(edition) } }
 }
 
 // One release of every server line that applications still run on, each with its own class path. A line keeps to its own
@@ -124,14 +125,74 @@ tasks.register<Sync>("stageConnectionsProbe") {
     into(layout.buildDirectory.dir("connections-probe"))
 }
 
-// Netty, with the native code that goes past the platform, for the servers without servlets.
-val nettyVersions = listOf("4.1.138.Final", "4.2.20.Final")
-tasks.register<Sync>("stageNettyProbe") {
-    for (version in nettyVersions) {
-        val library = rootProject.dependencies.create("io.netty:netty-transport-native-epoll:$version:linux-x86_64")
-        into("netty-$version") { from(rootProject.configurations.detachedConfiguration(library)) }
+// Expression languages, object builders and databases as applications have them, some at a version with a known hole. They
+// run beside the Tomcat 9 of stageEntrancesProbe, on Java 8 too. The versions stand apart from the names because Dependabot
+// would close the holes.
+tasks.register<Sync>("stageLibrariesProbe") {
+    val libraries = mapOf(
+        "org.springframework:spring-context" to "5.3.39", "ognl:ognl" to "3.1.12",
+        "org.apache.commons:commons-jexl" to "2.1.1", "org.apache.commons:commons-jexl3" to "3.2.1",
+        "org.apache.groovy:groovy" to "4.0.31", "org.mozilla:rhino" to "1.7.14", "org.apache-extras.beanshell:bsh" to "2.0b6",
+        "com.googlecode.aviator:aviator" to "5.4.4", "com.alibaba:QLExpress" to "3.3.4", "com.alibaba:qlexpress4" to "4.1.4",
+        "org.apache.tomcat:tomcat-jasper-el" to "9.0.124", "org.apache.velocity:velocity-engine-core" to "2.4.1",
+        "org.freemarker:freemarker" to "2.3.33", "org.apache.commons:commons-text" to "1.9",
+        "commons-jxpath:commons-jxpath" to "1.3", "org.dom4j:dom4j" to "2.1.4", "jaxen:jaxen" to "1.2.0",
+        "xerces:xercesImpl" to "2.12.2", "org.codehaus.janino:janino" to "3.1.12",
+        "org.apache.logging.log4j:log4j-core" to "2.14.1", "com.alibaba:fastjson" to "1.2.24",
+        "com.alibaba.fastjson2:fastjson2" to "2.0.40", "com.fasterxml.jackson.core:jackson-databind" to "2.13.5",
+        "com.thoughtworks.xstream:xstream" to "1.4.17", "org.yaml:snakeyaml" to "1.33", "com.caucho:hessian" to "4.0.66",
+        "com.alibaba:hessian-lite" to "3.2.5", "commons-collections:commons-collections" to "3.2.1!!",
+        "org.apache.commons:commons-collections4" to "4.0", "com.mchange:c3p0" to "0.9.5.2",
+        "org.apache.activemq:activemq-client" to "5.16.5", "org.apache.activemq:activemq-openwire-legacy" to "5.16.5",
+        "com.h2database:h2" to "2.2.224", "org.xerial:sqlite-jdbc" to "3.55.0.0", "org.mybatis:mybatis" to "3.5.19",
+    ).map { (name, version) -> rootProject.dependencies.create("$name:$version") }
+    into("all") { from(rootProject.configurations.detachedConfiguration(*libraries.toTypedArray())) }
+    // The last MVEL for Java 8 needs a class that Java 21 took away.
+    for ((java, version) in mapOf("java8" to "2.4.15.Final", "java11" to "2.6.0.Final")) {
+        into(java) { from(rootProject.configurations.detachedConfiguration(rootProject.dependencies.create("org.mvel:mvel2:$version"))) }
     }
-    into(layout.buildDirectory.dir("netty-probe"))
+    into(layout.buildDirectory.dir("libraries-probe"))
+}
+
+// The libraries that the probe observed uses, each version with its own class path. probes/observed/libraries.toml lists
+// them, one [[library]] each with its name and its JARs on one line.
+val observedLibraries = providers.fileContents(layout.projectDirectory.file("probes/observed/libraries.toml")).asText.map { text ->
+    val quoted = Regex("\"([^\"]+)\"")
+    val libraries = linkedMapOf<String, List<String>>()
+    var name = ""
+    for (line in text.lines()) {
+        if (line.startsWith("name = ")) name = quoted.find(line)!!.groupValues[1]
+        if (line.startsWith("jars = ")) libraries[name] = quoted.findAll(line).map { it.groupValues[1] }.toList()
+    }
+    libraries
+}
+tasks.register<Sync>("stageObservedProbe") {
+    for ((name, jars) in observedLibraries.get()) {
+        if (jars.isEmpty()) continue
+        val libraries = jars.map { rootProject.dependencies.create(it) }.toTypedArray()
+        into(name) { from(rootProject.configurations.detachedConfiguration(*libraries)) }
+    }
+    into(layout.buildDirectory.dir("observed-probe"))
+}
+
+// What the servers without servlets are made of, and a Tomcat with WebSocket. Netty comes with its native code that goes past
+// the platform, and the newer one with the engines for TLS that stand in for that of the platform.
+tasks.register<Sync>("stageOwnServersProbe") {
+    val old = "4.1.138.Final"
+    val new = "4.2.20.Final"
+    val tomcat = "9.0.125"
+    val servers = mapOf(
+        "netty-4.1" to listOf("io.netty:netty-codec-http2:$old", "io.netty:netty-transport-native-epoll:$old:linux-x86_64"),
+        "netty-4.2" to listOf("io.netty:netty-codec-http2:$new", "io.netty:netty-transport-native-epoll:$new:linux-x86_64",
+            "io.netty:netty-transport-native-io_uring:$new:linux-x86_64",
+            "io.netty:netty-tcnative-classes:2.0.86.Final", "io.netty:netty-tcnative-boringssl-static:2.0.86.Final:linux-x86_64",
+            "org.conscrypt:conscrypt-openjdk-uber:2.5.2", "org.bouncycastle:bctls-jdk18on:1.87", "org.wildfly.openssl:wildfly-openssl:2.3.0.Final"),
+        "tomcat" to listOf("org.apache.tomcat.embed:tomcat-embed-websocket:$tomcat", "org.apache.tomcat:tomcat-coyote-ffm:$tomcat@jar"),
+    )
+    for ((server, libraries) in servers) {
+        into(server) { from(rootProject.configurations.detachedConfiguration(*libraries.map { rootProject.dependencies.create(it) }.toTypedArray())) }
+    }
+    into(layout.buildDirectory.dir("own-servers-probe"))
 }
 
 // A real transport codec for the isolated release check; it is outside the agent classpaths.
@@ -139,60 +200,6 @@ tasks.register<Sync>("stageElasticLz4Probe") {
     val release = rootProject.dependencies.create("org.elasticsearch:elasticsearch:8.19.23")
     from(rootProject.configurations.detachedConfiguration(release))
     into(layout.buildDirectory.dir("elastic-lz4-probe"))
-}
-
-// Exercise the bean lifecycle on Java 8-compatible Spring and on the libraries of the jakarta playground.
-tasks.register<Sync>("stageSpringProcessProbe") {
-    val legacy = listOf("spring-context", "spring-web").map {
-        rootProject.dependencies.create("org.springframework:$it:5.3.39")
-    }
-    into("legacy") { from(rootProject.configurations.detachedConfiguration(*legacy.toTypedArray())) }
-    into("modern") {
-        from(rootProject.project(":playgrounds:jakarta").configurations.named("runtimeClasspath"))
-        include("spring-*.jar", "commons-logging-*.jar", "micrometer-*.jar")
-    }
-    into(layout.buildDirectory.dir("spring-process-probe"))
-}
-
-// The runtime fixture only uses the vendor-fixed release. The older JARs are read as data by the layout audit.
-tasks.register<Sync>("stageOpenWireProbe") {
-    for ((folder, release) in mapOf("fixed" to "5.15.16", "layout" to "5.17.3")) {
-        val modules = listOf("activemq-client", "activemq-openwire-legacy").map {
-            rootProject.dependencies.create("org.apache.activemq:$it:$release@jar")
-        }
-        into(folder) {
-            from(rootProject.configurations.detachedConfiguration(*modules.toTypedArray()).apply { isTransitive = false })
-        }
-    }
-    into(layout.buildDirectory.dir("openwire-probe"))
-}
-
-// Local DTO round trips only; these codecs are not agent runtime dependencies. They stay at these releases:
-// the hessian-allocation probe asserts how they decode its DTOs (a later hessian-lite decodes one differently).
-tasks.register<Sync>("stageHessianProbe") {
-    val dubbo = "2.7.3"
-    val libraries = listOf("com.caucho:hessian:4.0.66@jar", "com.alibaba:hessian-lite:3.2.5@jar",
-        "org.apache.dubbo:dubbo-common:$dubbo@jar", "org.apache.dubbo:dubbo-serialization-api:$dubbo@jar",
-        "org.apache.dubbo:dubbo-serialization-hessian2:$dubbo@jar").map { rootProject.dependencies.create(it) }
-    from(rootProject.configurations.detachedConfiguration(*libraries.toTypedArray()).apply { isTransitive = false })
-    into(layout.buildDirectory.dir("hessian-probe"))
-}
-
-// The Apache XML-RPC parser and its codec utility are used only by the in-memory RPC fixture.
-tasks.register<Sync>("stageXmlRpcProbe") {
-    val parser = rootProject.dependencies.create("org.apache.xmlrpc:xmlrpc-common:3.1.3")
-    from(rootProject.configurations.detachedConfiguration(parser)) {
-        include("xmlrpc-common-*.jar", "ws-commons-util-*.jar")
-    }
-    into(layout.buildDirectory.dir("xmlrpc-probe"))
-}
-
-// Fixed library versions exercise ordinary functor values on both API lines.
-tasks.register<Sync>("stageCollectionsProbe") {
-    val modules = listOf("commons-collections:commons-collections:3.2.2@jar",
-        "org.apache.commons:commons-collections4:4.6.0@jar").map { rootProject.dependencies.create(it) }
-    from(rootProject.configurations.detachedConfiguration(*modules.toTypedArray()).apply { isTransitive = false })
-    into(layout.buildDirectory.dir("collections-probe"))
 }
 
 // Real library versions the agent hooks. probes/hook-targets reads them as ZIP entries and loads none of them.

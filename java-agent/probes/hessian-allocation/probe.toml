@@ -1,4 +1,0 @@
-[[fixture]]
-flag = "--jar-dir"
-path = "build/hessian-probe"
-gradle = ":stageHessianProbe"

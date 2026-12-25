@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blocked by oh-my-rasp</title>
+<style>
+  body { max-width: 720px; margin: 48px auto; padding: 0 20px; font: 16px/1.5 system-ui, sans-serif; color: #172033; }
+  dt { color: #5d667a; font-size: 14px; } dd { margin: 0 0 14px; overflow-wrap: anywhere; }
+</style>
+<h1>The agent stopped this request</h1>
+<dl>
+  <dt>Rule</dt><dd id="algorithm"></dd>
+  <dt>Kind of operation</dt><dd id="hook"></dd>
+  <dt>Why</dt><dd id="message"></dd>
+</dl>
+<p><a href="/rasp/ui">Back to the playground</a></p>
+<script>
+  const query = new URLSearchParams(location.search);
+  for (const name of ['algorithm', 'hook', 'message']) document.getElementById(name).textContent = query.get(name) || '';
+</script>
+</html>

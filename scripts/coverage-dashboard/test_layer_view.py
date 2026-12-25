@@ -9,6 +9,7 @@ import tempfile
 import unittest
 import layer_view
 
+from cohort_audit import digest, encode
 from coverage_data import DashboardData, script_id
 from server import ROOT, Snapshots
 
@@ -69,7 +70,7 @@ class LayerViewTest(unittest.TestCase):
                 "status": "equal" if source else "no-input",
                 "comparisons": int(bool(source)),
                 "differences": 0,
-                "rules": ["archive_traversal", "PRIVATE_RULE"] if source else [],
+                "rules": ["write_elsewhere", "PRIVATE_RULE"] if source else [],
                 "sources": {source: 1} if source else {},
             }
 
@@ -157,14 +158,13 @@ class LayerViewTest(unittest.TestCase):
         self.assertFalse(self.snapshot()["layerReports"][self.sha]["rows"][key]["setupOnly"])
 
     def test_archive_receipt_must_match_runtime_and_exact_input_set(self):
-        from detector_inputs import Corpus
-
         phase, origin = "a" * 64, "b" * 64
         self.seed["cases"][self.app]["phase_sha256"] = {"baseline": phase}
         self.seed["archive_reads"] = {self.app: dict(java=17, paths=1, baseline_sha256=phase, classpath_sha256=origin)}
-        corpus = Corpus([self.app])
-        corpus.add(self.app, "file_sensitive_read", "archive-read", origin, "read", "/private/SECRET.jar", "-")
-        self.seed["detectors"] = corpus.document()
+        value = ["21", "read", "/private/SECRET.jar", "-"]
+        key = digest(encode(value[:3]))
+        self.seed["detectors"] = dict(inputs={key: value}, cases={self.app: dict(
+            checks=[[key, "file_sensitive_read", "archive-read", origin, 1]])})
         self.report["pack_sha256"] = hashed(self.checks, "", self.seed)
         row = self.report["cases"][self.app]
         for rule in ("java17_file_sensitive_read", "readFile_unwanted"):  # the older agent for Java 17, the present one
@@ -293,7 +293,7 @@ class LayerViewTest(unittest.TestCase):
         detector = advisory["layers"]["detector"]
         self.assertEqual(
             (detector["sources"], detector["rules"], detector["outsideCatalogue"]),
-            ({"archived-event": 1}, ["archive_traversal"], 1),
+            ({"archived-event": 1}, ["write_elsewhere"], 1),
         )
         self.assertEqual(
             view["rows"]["app-mybatis-3"]["layers"]["detector"]["sources"],
@@ -505,31 +505,19 @@ class LayerViewTest(unittest.TestCase):
         self.assertFalse(read())
 
     def test_request_family_controls_do_not_replace_historical_inputs(self):
-        import request_rule_controls as controls
-
-        del self.seed["cases"][self.case]
-        template = self.report["cases"].pop(self.case)
-        for case in controls.CONTROLS:
-            self.seed["cases"][case] = dict(status="passed", observations=[], historical_runner=dict(
-                jar_sha256="2" * 64, fingerprint="3" * 24, setup_output_verified=True))
-            tests = controls.selection([case])
-            proof = controls.summarize(tests, [method + "\tSUCCESSFUL" for method in tests])[case]
-            row = copy.deepcopy(template)
-            row.update(shared_sources=False, reference_status="passed", replay_status="no-input",
-                       request_rule_controls=proof)
-            row["layers"]["detector"].update(sources={"rule-control": len(tests)}, rules=list(proof["rules"]),
-                                            comparisons=len(tests))
-            row["layers"]["policy"].update(status="no-input", sources={}, rules=[], comparisons=0)
-            self.report["cases"][case] = row
-        self.seed["request_controls"] = controls.profile(self.seed)
+        self.seed["cases"][self.case] = dict(status="passed", observations=[], historical_runner=dict(
+            jar_sha256="2" * 64, fingerprint="3" * 24, setup_output_verified=True))
+        self.seed["request_controls"] = dict(schema=1, setup={self.case: "3" * 24})
         self.report["pack_sha256"] = hashed(self.checks, "", self.seed)
+        row = self.report["cases"][self.case]
+        row.update(shared_sources=False, reference_status="passed", replay_status="no-input",
+                   request_rule_controls=dict(rules={"write_elsewhere": dict(positive=1, benign=2)}, failed=[]))
+        row["layers"]["detector"].update(sources={"rule-control": 3}, rules=["write_elsewhere"], comparisons=3)
+        row["layers"]["policy"].update(status="no-input", sources={}, rules=[], comparisons=0)
         self.publish(self.report)
-        view = self.snapshot()["layerReports"][self.sha]
-        key = "advisory-" + script_id(controls.JIRA.removeprefix("advisory/"))
-        self.assertEqual({"positive": 1, "benign": 2}, view["rows"][key]["ruleControls"])
-        self.assertTrue(view["rows"][key]["setupOnly"])
-        self.assertNotIn("detectsJira", json.dumps(view))
-        row = self.report["cases"][controls.JIRA]
+        view = self.snapshot()["layerReports"][self.sha]["rows"]["advisory-" + script_id("activemq/java11.sh")]
+        self.assertEqual({"positive": 1, "benign": 2}, view["ruleControls"])
+        self.assertTrue(view["setupOnly"])
         for field, bad in (("replay_status", "equal"), ("request_rule_controls", {"rules": {}, "failed": []})):
             original, row[field] = row[field], bad
             self.publish(self.report)
@@ -539,9 +527,9 @@ class LayerViewTest(unittest.TestCase):
     def test_runner_findings_are_bound_to_a_single_archived_case_and_policy_layer(self):
         fingerprint = "a" * 24
         self.seed["cases"][self.case].update(historical_runner=dict(fingerprint=fingerprint, jar_sha256="1" * 64),
-                                             observations=["archive_traversal|"])
-        self.seed["expected"] = {"archive_traversal|": {}}
-        findings = {"archive_traversal|": {"block": 2}}
+                                             observations=["write_elsewhere|"])
+        self.seed["expected"] = {"write_elsewhere|": {}}
+        findings = {"write_elsewhere|": {"block": 2}}
         receipt = dict(summary_sha256="2" * 64, log_sha256="3" * 64, fingerprint=fingerprint,
                        status="failed", decisions=findings)
         self.seed["runner_findings"] = dict(schema=1, archive_sha256="4" * 64, jar_sha256="1" * 64,
@@ -550,7 +538,7 @@ class LayerViewTest(unittest.TestCase):
         row = self.report["cases"][self.case]
         row["runner_findings"] = findings
         policy = row["layers"]["policy"]
-        policy.update(sources={"runner-finding": 8}, rules=["archive_traversal"], comparisons=8)
+        policy.update(sources={"runner-finding": 8}, rules=["write_elsewhere"], comparisons=8)
         self.publish(self.report)
         view = self.snapshot()["layerReports"][self.sha]
         key = "advisory-" + script_id("activemq/java11.sh")

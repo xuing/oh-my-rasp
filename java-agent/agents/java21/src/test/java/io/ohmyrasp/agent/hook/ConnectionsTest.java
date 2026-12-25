@@ -1,0 +1,276 @@
+package io.ohmyrasp.agent.hook;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import io.ohmyrasp.agent.fake.FakeRequest;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.URI;
+import java.net.URL;
+import java.net.URLConnection;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLEngine;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+/** What comes in on a connection that somebody else opened counts as sent, whatever the server is. */
+class ConnectionsTest extends ProgramTest {
+  /** As Netty has it: the channel that accepted this one, and both ends. */
+  public record Channel(Object parent, InetSocketAddress remoteAddress, InetSocketAddress localAddress) {}
+
+  public record Pipeline(Channel channel) {}
+
+  public record Connecting(Object pipeline) {}
+
+  public record Message(ByteBuffer nioBuffer) {}
+
+  private static final InetSocketAddress FAR = new InetSocketAddress("192.0.2.1", 4711);
+  private static final InetSocketAddress HERE = new InetSocketAddress("10.0.0.7", 80);
+
+  private static ByteBuffer read(String text) {
+    byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+    return ByteBuffer.allocate(256).put(bytes);
+  }
+
+  private static String asksFor(String name) {
+    return "GET /find?name=" + name + " HTTP/1.1\r\nHost: shop\r\n\r\n";
+  }
+
+  /** A message comes in on a new connection, and {@code how} is the way in which the server reads it. */
+  private void arrives(String how, String message) {
+    var connection = new Object();
+    ByteBuffer buffer = read(message);
+    int count = buffer.position();
+    if (!how.equals("netty")) OhMyRaspHooks.afterAccept(connection);
+    switch (how) {
+      case "array" -> OhMyRaspHooks.afterReceive(count, connection, buffer.array(), 0);
+      case "buffer" -> OhMyRaspHooks.afterReceive(count, connection, buffer);
+      case "buffers" -> {
+        var buffers = new ByteBuffer[] {ByteBuffer.allocate(5), ByteBuffer.allocate(256)};
+        Object token = OhMyRaspHooks.beforeReceive(connection, buffers, 0, 2);
+        buffers[0].put(buffer.array(), 0, 5);
+        buffers[1].put(buffer.array(), 5, count - 5);
+        OhMyRaspHooks.afterReceive(connection, buffers, 0, token);
+      }
+      case "stream" -> {
+        var stream = new Object();
+        OhMyRaspHooks.afterStreamOpen(stream, connection);
+        OhMyRaspHooks.afterReceive(count, stream, buffer.array(), 0);
+      }
+      default -> OhMyRaspHooks.beforeNettyRead(new Pipeline(new Channel("server", FAR, HERE)), new Message(ByteBuffer.wrap(buffer.array(), 0, count)));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"array", "buffer", "buffers", "stream", "netty"})
+  void whatAThreadReadsDecidesWhatItDoes(String how) {
+    arrives(how, asksFor("ldap://" + how + ".example/a"));
+    refused(() -> OhMyRaspHooks.beforeLookup("ldap://" + how + ".example/a"));
+    assertEquals(List.of("load_code block"), events());
+    arrives(how, asksFor("lamp"));
+    allowed(() -> OhMyRaspHooks.beforeLookup("ldap://own-" + how + ".example/a"));
+  }
+
+  @Test
+  void anotherThreadMayDoTheWork() {
+    arrives("array", asksFor("ldap://elsewhere.example/a"));
+    CompletableFuture.runAsync(() -> {
+      refused(() -> OhMyRaspHooks.beforeLookup("ldap://elsewhere.example/a"));
+      allowed(() -> OhMyRaspHooks.beforeLookup("ldap://of-the-program.example/a"));
+    }).join();
+    assertEquals(List.of("load_code block"), events());
+    assertEquals("/find", address());
+  }
+
+  private String address() {
+    return log().replaceFirst("(?s).*\"uri\":\"([^\"]*)\".*", "$1");
+  }
+
+  @Test
+  void whatTheProgramDidBeforeNobodyCanHaveStopped() {
+    // A pool looks up its directory by itself.
+    CompletableFuture.runAsync(() -> allowed(() -> OhMyRaspHooks.beforeLookup("ldap://directory.example/users"))).join();
+    // A request does it too, and has nothing to do with it.
+    serve(FakeRequest.get("/any"), () -> OhMyRaspHooks.beforeLookup("ldap://mirror.example/users"));
+    for (String own : List.of("ldap://directory.example/users", "ldap://mirror.example/users")) {
+      arrives("array", asksFor(own));
+      CompletableFuture.runAsync(() -> allowed(() -> OhMyRaspHooks.beforeLookup(own))).join();
+    }
+    // Nothing that we know tells where the second one is from.
+    assertEquals(List.of("load_code log"), events());
+  }
+
+  @Test
+  void whatTheProgramFetchesByItselfIsNotSentByAnybody() {
+    var own = new Object();
+    ByteBuffer answer = read(asksFor("ldap://answer.example/a"));
+    OhMyRaspHooks.afterReceive(answer.position(), own, answer);
+    var alike = new Pipeline(new Channel(null, FAR, HERE));
+    OhMyRaspHooks.beforeNettyRead(alike, new Message(ByteBuffer.wrap(answer.array(), 0, answer.position())));
+    allowed(() -> OhMyRaspHooks.beforeLookup("ldap://answer.example/a"));
+  }
+
+  // ---- Where a request sends the program ----
+
+  @Test
+  void aHostIsKnownByTheNameThatTheRequestGaveIt() throws Exception {
+    var address = InetAddress.getByAddress(new byte[] {10, 0, 0, 5});
+    serve(FakeRequest.get("/ping?host=167772165"), () -> {
+      OhMyRaspHooks.beforeDnsLookup("167772165");
+      OhMyRaspHooks.afterDnsLookup(new InetAddress[] {address}, "167772165");
+      refused(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(address, 80)));
+    });
+    // The program's own, for the same request.
+    serve(FakeRequest.get("/ping?host=17"), () -> allowed(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(address, 80))));
+  }
+
+  @Test
+  void aServerThatTheRequestNamedMayNotSendTheProgramInside() throws Exception {
+    URL named = URI.create("http://192.0.2.9/a").toURL();
+    serve(FakeRequest.get("/fetch?from=http://192.0.2.9/a"), () -> {
+      allowed(() -> OhMyRaspHooks.beforeUrlOpen(named));
+      refused(() -> OhMyRaspHooks.beforeRedirect(new Object(), URI.create("http://169.254.169.254/latest/").toURL(), named));
+    });
+    // A client that works on threads of its own.
+    var first = new Object();
+    var second = new Object();
+    var third = new Object();
+    serve(FakeRequest.get("/fetch?from=http://192.0.2.9/a"), () -> OhMyRaspHooks.beforeExchange(first, URI.create("http://192.0.2.9/a")));
+    CompletableFuture.runAsync(() -> {
+      OhMyRaspHooks.afterRetry(second, first);
+      refused(() -> OhMyRaspHooks.afterRedirect(third, second, URI.create("http://192.0.2.9/a"), URI.create("http://169.254.169.254/latest/")));
+      refused(() -> OhMyRaspHooks.beforeExchangeConnect(third, URI.create("http://192.0.2.9/a"), new InetSocketAddress("169.254.169.254", 80)));
+      refused(() -> OhMyRaspHooks.beforeExchangeConnect(second, URI.create("http://192.0.2.9/a"), new InetSocketAddress("169.254.169.254", 80)));
+      allowed(() -> OhMyRaspHooks.beforeExchangeConnect(new Object(), URI.create("http://192.0.2.9/a"), new InetSocketAddress("169.254.169.254", 80)));
+    }).join();
+  }
+
+  /** The program asks 192.0.2.9 for a page and reads {@code answer} in the way {@code how}, in two pieces. */
+  private static void fetches(String how, String answer) throws Exception {
+    var pipeline = new Object();
+    var channel = new Connecting(pipeline);
+    OhMyRaspHooks.beforeConnect(channel, new InetSocketAddress("192.0.2.9", 80));
+    var stream = new Object();
+    OhMyRaspHooks.afterStreamOpen(stream, channel);
+    SSLEngine engine = SSLContext.getDefault().createSSLEngine();
+    engine.setUseClientMode(true);
+    for (String piece : List.of(answer.substring(0, 9), answer.substring(9))) {
+      ByteBuffer plain = read(piece);
+      int count = plain.position();
+      switch (how) {
+        case "stream" -> OhMyRaspHooks.afterReceive(count, stream, plain.array(), 0);
+        case "channel" -> OhMyRaspHooks.afterReceive(count, channel, plain);
+        case "netty" -> OhMyRaspHooks.beforeNettyRead(pipeline, new Message(ByteBuffer.wrap(plain.array(), 0, count)));
+        default -> {
+          OhMyRaspHooks.afterReceive(2, channel, ByteBuffer.allocate(256).put(new byte[] {0x16, 3}));
+          var buffers = new ByteBuffer[] {ByteBuffer.allocate(256)};
+          Object token = OhMyRaspHooks.beforeReceive(engine, buffers, 0, 1);
+          buffers[0].put(plain.array(), 0, count);
+          OhMyRaspHooks.afterReceive(engine, buffers, 0, token);
+        }
+      }
+    }
+  }
+
+  private static final String SENT_INSIDE = "HTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\n\r\nHTTP/1.1 302 Found\r\nlocation: http://10.0.0.5:8080/a\r\n\r\nmoved";
+
+  private static void connectsInside() {
+    OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress("10.0.0.5", 8080));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"stream", "channel", "encrypted", "netty"})
+  void anAnswerThatSendsTheProgramInsideIsFollowedByNoClient(String how) {
+    // The client is one that has no hook of its own.
+    serve(FakeRequest.get("/fetch?from=http://192.0.2.9/a"), () -> {
+      fetches(how, SENT_INSIDE);
+      allowed(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress("10.0.0.5", 5432)));
+      refused(ConnectionsTest::connectsInside);
+    });
+    assertEquals(List.of("connect_private block"), events());
+  }
+
+  @Test
+  void anAnswerThatIsOnlyHandedOnSaysNothingAboutTheNextRequest() {
+    serve(FakeRequest.get("/fetch?from=http://192.0.2.9/a"), () -> fetches("channel", SENT_INSIDE));
+    serve(FakeRequest.get("/orders"), () -> allowed(ConnectionsTest::connectsInside));
+    // The page of a server that the program knows by itself.
+    serve(FakeRequest.get("/orders"), () -> {
+      fetches("channel", SENT_INSIDE);
+      allowed(ConnectionsTest::connectsInside);
+    });
+  }
+
+  @Test
+  void whatANamedServerAnswersIsTheWordOfTheRequest() throws Exception {
+    byte[] answer = "job=/etc/passwd\n".getBytes(StandardCharsets.UTF_8);
+    for (String host : List.of("192.0.2.9", "192.0.2.10")) {
+      var connection = new URLConnection(URI.create("http://" + host + "/jobs").toURL()) {
+        @Override
+        public void connect() {}
+      };
+      serve(FakeRequest.get("/fetch?from=http://192.0.2.9/jobs"), () -> {
+        var stream = new Object();
+        OhMyRaspHooks.afterAnswer(stream, connection);
+        OhMyRaspHooks.afterAnswerRead(answer.length, stream, answer, 0);
+        if (host.equals("192.0.2.9")) refused(() -> OhMyRaspHooks.beforeRead("/etc/passwd"));
+        else allowed(() -> OhMyRaspHooks.beforeRead("/etc/passwd"));
+      });
+    }
+  }
+
+  @Test
+  void whereANamedServerSendsTheProgramOnToAnswersForItToo() throws Exception {
+    byte[] answer = "job=/etc/passwd\n".getBytes(StandardCharsets.UTF_8);
+    URL named = URI.create("http://192.0.2.9/jobs").toURL();
+    URL next = URI.create("http://192.0.2.10/jobs").toURL();
+    var connection = new URLConnection(next) {
+      @Override
+      public void connect() {}
+    };
+    serve(FakeRequest.get("/fetch?from=http://192.0.2.9/jobs"), () -> {
+      var stream = new Object();
+      allowed(() -> OhMyRaspHooks.beforeRedirect(connection, next, named));
+      OhMyRaspHooks.afterAnswer(stream, connection);
+      OhMyRaspHooks.afterAnswerRead(answer.length, stream, answer, 0);
+      refused(() -> OhMyRaspHooks.beforeRead("/etc/passwd"));
+    });
+  }
+
+  @Test
+  void membersOfAClusterOnOneMachineMayNameIt() {
+    byte[] message = "ask http://127.0.0.1:3888/members now".getBytes(StandardCharsets.UTF_8);
+    // Who connects to an address of his own machine comes from that address.
+    for (boolean here : new boolean[] {true, false}) {
+      var channel = new Channel("server", here ? new InetSocketAddress("10.0.0.7", 4711) : new InetSocketAddress("10.0.0.8", 4711), HERE);
+      OhMyRaspHooks.beforeNettyRead(new Pipeline(channel), new Message(ByteBuffer.wrap(message)));
+      Executable connects = () -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress("127.0.0.1", 3888));
+      if (here) allowed(connects);
+      else refused(connects);
+    }
+  }
+
+  @Test
+  void aDirectoryMayHaveManyPlacesAndEachCounts() {
+    serve(FakeRequest.get("/login?mirror=ldap://192.0.2.9/users"), () -> refused(() -> OhMyRaspHooks.beforeDirectory(
+        Map.of("java.naming.provider.url", "ldap://directory.corp/users ldap://192.0.2.9/users"))));
+  }
+
+  @Test
+  void aProgramThatRunsWithoutARequestConnectsAsItLikes() throws Exception {
+    try (var server = new ServerSocket(0); var client = new Socket()) {
+      allowed(() -> OhMyRaspHooks.beforeConnect(client, new InetSocketAddress("127.0.0.1", server.getLocalPort())));
+      allowed(() -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://169.254.169.254/latest/meta-data/").toURL()));
+    }
+    assertEquals(List.of(), events());
+  }
+}

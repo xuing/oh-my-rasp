@@ -1,0 +1,6 @@
+windows = true
+
+[[fixture]]
+flag = "--server"
+path = "build/entrances-probe/tomcat9"
+gradle = ":stageEntrancesProbe"

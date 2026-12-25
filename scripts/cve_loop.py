@@ -9,8 +9,7 @@ Closes the Red/Blue/Verifier engineering loop without relying on fragile ad-hoc 
                      adversarial-benign lookalikes (rich text, docs, short-param collisions, safe
                      equivalents) that MUST incur 0 false positives.
   3. `verify`      — Uncheatable multi-gate Verifier enforcing docs/ratchets/rule-cases/
-                     probes/zero-secret checks (plus live multi-JDK FpReport,
-                     benign-app-replay, invokedynamic, and rule-cases in --mode standard) and
+                     probes/zero-secret checks (plus benign-app-replay, invokedynamic, and rule-cases in --mode standard) and
                      emitting a machine-readable JSON verdict.
   4. `canary-plan` — Emit a staged Go Control Plane policy + `control.json` declarative rule
                      rollout plan (5% -> 25% -> 100% monitor -> 10% -> 100% block) with automated
@@ -117,7 +116,7 @@ def triage_brief(brief: dict) -> dict:
         "existing_vulhub_acceptance": vulhub_scripts,
         "already_covered_in_vulhub": len(vulhub_scripts) > 0,
         "recommended_tracks": recommended_tracks,
-        "implementation_requirement": "Add the check to its detector under java-agent/agents/java21 or java-agent/shared. The one JAR runs on JDK 8 and later, so its rule case must pass on every tested JDK.",
+        "implementation_requirement": "Say in java-agent/core what the operation is and which part of it others may not choose; a hook module under java-agent/agents/java21 only reports it. The one JAR runs on JDK 8 and later, so its rule case must pass on every tested JDK.",
     }
 
 
@@ -272,7 +271,6 @@ def verify_loop(mode: str, feedback_dir: Path | None = None, benign_only: bool =
         gates.extend(
             [
                 run_gate("no-invokedynamic", ["python3", "java-agent/scripts/check-dynamic-calls.py", "--check"]),
-                run_gate("fp-report", ["bash", "java-agent/scripts/run-fp-report.sh", "--check"]),
                 run_gate("benign-app-replay", ["bash", "java-agent/scripts/check-agent.sh", "--line", "java8,java21", "benign-app-replay"]),
                 run_gate("rule-cases-jvm", ["bash", "java-agent/scripts/check-agent.sh", "--line", "java8,java21", "rule-cases", *case_args]),
             ]

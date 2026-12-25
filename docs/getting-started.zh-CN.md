@@ -254,13 +254,13 @@ curl -i -G --data-urlencode "value=' OR '1'='1" \
   "http://localhost:${OHMYRASP_DEMO_PORT:-18090}/rasp/sql"
 ```
 
-预期结果：返回 `HTTP/1.1 302`，`Location: /rasp/blocked?hook=sql&algorithm=sql_userinput&...`。从 daemon API 查询记录下的 `sql_userinput` 阻断事件，或在浏览器打开 `http://localhost:7070` 查看：
+预期结果：返回 `HTTP/1.1 302`，`Location: /rasp/blocked?hook=sql&algorithm=query_grammar&...`。也就是说，请求改动了查询语句的结构，而不只是填了一个值（见[Agent 怎样判断](detection.zh-CN.md)）。从 daemon API 查询记录下的 `query_grammar` 阻断事件，或在浏览器打开 `http://localhost:7070` 查看：
 
 ```bash
 curl -s "http://localhost:${OHMYRASP_DAEMON_CONSOLE_PORT:-7070}/api/events?limit=5"
 ```
 
-如果请求返回 `200 rows=1`，说明卷里仍保留着之前运行或在控制台切换时写入的 `monitor` 模式。执行 `docker compose -f docker-compose.daemon.yml down -v` 重置卷即可。
+如果请求返回 `200 rows=2`，说明卷里仍保留着之前运行或在控制台切换时写入的 `monitor` 模式。执行 `docker compose -f docker-compose.daemon.yml down -v` 重置卷即可。
 
 在浏览器中打开 `http://localhost:7070`。daemon 控制台显示攻击日志、运行模式开关，以及触发次数最多的那些检测算法的开关。**Business latency impact** 面板显示单次 hook 调用耗时的分位数，样本来自实时流量（包括演示自带的健康检查）。
 
@@ -281,16 +281,7 @@ docker compose up -d --build
 | 10 | `http://localhost:18082/rasp/ui` | `http://localhost:18083/rasp/ui` |
 | 11 | `http://localhost:18084/rasp/ui` | `http://localhost:18085/rasp/ui` |
 
-`/rasp/ui` 提供覆盖 SQL 注入、命令注入、JNDI/Log4Shell、反序列化、XXE、文件读写、SSRF、Base64 AVX-512 尾部越界以及表达式注入（OGNL/SpEL/FreeMarker）的测试用例，对应 [DETECTION-COVERAGE.md](../java-agent/docs/DETECTION-COVERAGE.md) 中验收脚本断言的算法签名。
-
-### 方式 C：自动化验收脚本
-
-```bash
-cd java-agent
-bash acceptance/runtime/java25.sh
-```
-
-该脚本构建 Agent 和靶场 WAR 包（`playground` 与 `playgrounds/javax`），启动全部三组 Tomcat 基线/受保护容器，运行攻击套件，并验证受保护端口重定向到 `/rasp/blocked` 且输出预期 NDJSON 记录而基线端口不受阻断。
+`/rasp/ui` 列出 SQL 注入、命令注入、JNDI、反序列化、XXE、文件访问、SSRF 和表达式注入的测试用例。每个用例有一个攻击和一个正常请求，发送的内容可以修改。在受保护的端口上，被拦截的攻击会跳转到 `/rasp/blocked`，事件写在 `java-agent/logs/tomcat{9,10,11}-protected/events.jsonl`。
 
 ## 5. 本地开发环境搭建
 

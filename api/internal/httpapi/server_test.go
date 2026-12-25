@@ -132,7 +132,7 @@ func TestPolicyAlgorithmCatalogListsDetectors(t *testing.T) {
 
 	catalog := client.request(t, http.MethodGet, "/api/v1/policies/algorithms", token, nil)
 	items := arrayValue(t, catalog, "items")
-	if !containsAlgorithmCatalogItem(items, "sql", "sql_userinput") || !containsAlgorithmCatalogItem(items, "command", "command_userinput") {
+	if !containsAlgorithmCatalogItem(items, "sql", "query_grammar") || !containsAlgorithmCatalogItem(items, "command", "command_grammar") {
 		t.Fatalf("expected SQL and command algorithms in catalog, got %#v", items)
 	}
 }

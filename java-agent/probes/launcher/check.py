@@ -32,7 +32,7 @@ class Probe:
         self.work, self.passed = work, 0
         classes = work / "classes"
         classes.mkdir()
-        subprocess.run(["javac", "-d", str(classes), str(COMMON / "HttpTransportCheck.java"),
+        subprocess.run(["javac", "-d", str(classes), str(COMMON / "FakeRequest.java"),
                         str(Path(__file__).with_name("LauncherCheck.java"))], check=True)
         tools = Path(shutil.which("java")).resolve().parent.parent / "lib" / "tools.jar"  # the attach API on JDK 8
         self.classpath = [str(classes), *([str(tools)] if tools.is_file() else [])]
@@ -40,7 +40,7 @@ class Probe:
     def run(self, name, options, agents, app_args=("request",), extra_classpath=()):
         command = ["java", "-Djdk.attach.allowAttachSelf=true", *options, *(f"-javaagent:{agent}" for agent in agents),
                    "-cp", os.pathsep.join([*self.classpath, *map(str, extra_classpath)]), "LauncherCheck", *map(str, app_args)]
-        return Run(self, name, subprocess.run(command, capture_output=True, text=True, timeout=120))
+        return Run(self, name, subprocess.run(command, input="/etc/hosts\n", capture_output=True, text=True, timeout=120))
 
 
 class Run:

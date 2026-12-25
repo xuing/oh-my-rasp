@@ -5,10 +5,14 @@
     "fields": "把条目名称、解压目录及实际写入位置对应起来。",
     "limit": "只看压缩包名称不能判定条目写入位置。",
     "methods": [
-      "afterArchiveEntry",
-      "afterZipEntryRead"
+      "afterZipEntryRead",
+      "afterZipLookup",
+      "beforeMember",
+      "closeArchiveReader"
     ],
     "older_methods": [
+      "clearArchiveEntry",
+      "afterArchiveEntry",
       "afterArchiveEntryName"
     ]
   },
@@ -27,6 +31,9 @@
     "fields": "核对参与类定义的实际内容来源和加载器。",
     "limit": "创建资源地址不等于已加载远程类。",
     "methods": [
+      "beforeClassLoader"
+    ],
+    "older_methods": [
       "beforeClassDefinition",
       "beforeClassLoaderUrl",
       "beforeClassLoaderUrls",
@@ -41,6 +48,9 @@
     "fields": "对照直接调用方、程序、参数和请求信息。",
     "limit": "启动请求不代表进程已经运行成功。",
     "methods": [
+      "beforeStart"
+    ],
+    "older_methods": [
       "beforeProcessBuilderStart",
       "beforeProcessEnv",
       "beforeProcessLaunch",
@@ -49,26 +59,22 @@
       "beforeSpringProcessStart"
     ]
   },
-  "deletefile": {
-    "label": "删除文件",
-    "when": "应用提交删除操作时",
-    "fields": "核对待删除对象、目录边界和操作来源。",
-    "limit": "尝试删除不代表删除成功。",
-    "methods": [
-      "beforeFileDelete",
-      "beforeFileDeletePath",
-      "beforeHostDelete",
-      "beforePathDelete",
-      "beforePortablePathDelete",
-      "beforeSecureDelete"
-    ]
-  },
   "deserialization": {
     "label": "对象还原",
-    "when": "数据输入流选择类型、还原对象或分配实例时",
-    "fields": "核对对象类型、解码器、输入来源与业务协议。",
+    "when": "数据写明类型，程序准备查找类或创建对象时",
+    "fields": "核对类型名称的来源，以及创建它会造成什么。",
     "limit": "判断能否还原某个类型和判断它是否触发副作用需要不同的记录。",
     "methods": [
+      "beforeCreate",
+      "beforeClassFile",
+      "beforeOpenWireThrowable",
+      "rethrowIfOhMyRaspBlock",
+      "beforeManage",
+      "jmxAttributeDisplayReceiver",
+      "enforceElasticLz4Bounds"
+    ],
+    "older_methods": [
+      "afterObjectStreamOpen",
       "beforeDeserializationClass",
       "beforeFastjsonClassResource",
       "beforeHessianAllocation",
@@ -76,10 +82,16 @@
       "beforeHttpInvokerDeserialization",
       "beforeHttpInvokerRead",
       "beforeJavaBeansStatement",
+      "beforeJmxChannelWrite",
+      "beforeJmxMBeanInvoke",
+      "beforeJmxStreamWrite",
       "beforeObjectInputStream",
-      "beforeOpenWireThrowable",
+      "beforeObjectRead",
+      "beforeObjectStreamClassResolve",
+      "beforeObjectStreamProxyResolve",
       "beforePolymorphicType",
       "beforeProtocolClassInstantiation",
+      "beforeResolvedJmxInvoke",
       "beforeRmiRegistryBind",
       "beforeServletObjectRead",
       "beforeSessionDeserialization",
@@ -87,10 +99,6 @@
       "beforeXmlDecoderNew",
       "beforeXmlRpcObjectRead",
       "beforeXmlRpcSerializableValue"
-    ],
-    "older_methods": [
-      "beforeObjectStreamClassResolve",
-      "beforeObjectStreamProxyResolve"
     ]
   },
   "directory": {
@@ -99,28 +107,12 @@
     "fields": "核对目录位置、请求来源和遍历上下文。",
     "limit": "访问目录并不意味着其中每个文件都被读取。",
     "methods": [
+      "afterList"
+    ],
+    "older_methods": [
       "beforeDirectoryList",
       "beginDirectoryVisit",
       "captureDirectoryWalk"
-    ]
-  },
-  "dns": {
-    "label": "域名解析",
-    "when": "提交地址解析请求时",
-    "fields": "核对实际查询的域名及相关策略。",
-    "limit": "域名查询不能证明已连接到目标服务。",
-    "methods": [
-      "beforeDnsLookup"
-    ]
-  },
-  "el": {
-    "label": "EL 表达式",
-    "when": "EL 引擎准备解析或求值时",
-    "fields": "核对表达式和运行时调用语义。",
-    "limit": "属性读取和调用系统能力需要分开判断。",
-    "methods": [],
-    "older_methods": [
-      "beforeElExpression"
     ]
   },
   "eval": {
@@ -128,17 +120,31 @@
     "when": "应用提交动态求值内容时",
     "fields": "核对输入内容与启用的匹配规则。",
     "limit": "需要结合实际求值范围确认风险。",
-    "methods": [
+    "methods": [],
+    "older_methods": [
       "beforeEval"
     ]
   },
   "expression": {
-    "label": "表达式求值",
-    "when": "表达式进入解析器或求值器时",
-    "fields": "核对表达式来源、操作语义和求值上下文。",
-    "limit": "单独匹配文本无法证明求值成功。",
+    "label": "表达式、模板与脚本",
+    "when": "引擎或编译器收到文字，准备求值时",
+    "fields": "核对文字的来源，以及其中调用方法、指定类型或创建对象的部分。",
+    "limit": "求值前的判断不能说明代码随后是否执行成功。",
     "methods": [
-      "beforeExpressionEvaluation"
+      "beforeEvaluate",
+      "beforeWorkingOn",
+      "afterReadingText",
+      "beforeSubstitute",
+      "beforeCompile"
+    ],
+    "older_methods": [
+      "beforeElExpression",
+      "beforeExpressionEvaluation",
+      "beforeJavaCompilationSource",
+      "beforeJavaCompilationUnits",
+      "beforeJexlExpression",
+      "beforeOgnl",
+      "beforeScriptEval"
     ]
   },
   "fileupload": {
@@ -147,36 +153,13 @@
     "fields": "检查提交名称、内容类型及接收该文件的业务功能。",
     "limit": "仅凭文件名无法证明文件类型或实际部署位置。",
     "methods": [
+      "afterUploadName"
+    ],
+    "older_methods": [
       "beforeFileUpload",
+      "beforeWebdavUpload",
       "inspectMultipartFilename"
     ]
-  },
-  "include": {
-    "label": "页面包含",
-    "when": "页面处理代码选定要包含的资源时",
-    "fields": "检查资源来源、目标路径和参数之间的关系。",
-    "limit": "选择资源不等于执行其中的内容。",
-    "methods": [
-      "beforeDispatcherInclude",
-      "beforeInclude"
-    ]
-  },
-  "java_compile": {
-    "label": "Java 源码编译",
-    "when": "编译器准备任务或读取编译单元时",
-    "fields": "对照已提交的源码、编译器类型、请求上下文以及其中的操作。",
-    "limit": "识别到运行时调用仍然只是编译阶段的判断，不能说明生成的类已经执行。",
-    "methods": [
-      "beforeJavaCompilationSource",
-      "beforeJavaCompilationUnits"
-    ]
-  },
-  "javascript": {
-    "label": "JavaScript",
-    "when": "引擎解析脚本或访问宿主功能时",
-    "fields": "核对脚本内容及所调用的运行时能力。",
-    "limit": "执行计算脚本不必然涉及系统调用。",
-    "methods": []
   },
   "jdbc": {
     "label": "数据库连接",
@@ -184,82 +167,36 @@
     "fields": "核对驱动类型、最终生效的连接配置和选项来源。",
     "limit": "尝试连接和已执行初始化逻辑需要分别验证。",
     "methods": [
-      "beforeJdbcConnect"
+      "beforeDatabase"
     ],
     "older_methods": [
       "beforeH2JdbcConnection",
+      "beforeJdbcConnect",
       "beforeJdbcConnection"
     ]
   },
-  "jexl": {
-    "label": "JEXL 表达式",
-    "when": "JEXL 引擎准备解析或求值时",
-    "fields": "结合表达式内容和引擎上下文判断。",
-    "limit": "同一语法在受限上下文中可能不具备系统权限。",
-    "methods": [],
-    "older_methods": [
-      "beforeJexlExpression"
-    ]
-  },
-  "jiffle": {
-    "label": "图像计算",
-    "when": "解析或运行栅格计算表达式时",
-    "fields": "核对计算内容与产生的运行时操作。",
-    "limit": "应区分图像计算和超出计算需要的操作。",
-    "methods": []
-  },
-  "jmx": {
-    "label": "远程管理",
-    "when": "调用管理方法或保存管理操作结果时",
-    "fields": "核对管理对象、方法参数和实际发生的资源访问。",
-    "limit": "管理操作本身可能合法，需要确认权限和目标。",
-    "methods": [
-      "beforeJmxChannelWrite",
-      "beforeJmxMBeanInvoke",
-      "beforeJmxStreamWrite",
-      "beforeResolvedJmxInvoke"
-    ]
-  },
   "jndi": {
-    "label": "命名查询",
-    "when": "JNDI 解析名称并选择资源提供方时",
-    "fields": "比较名称、协议、调用位置以及目录服务配置。",
+    "label": "命名查询与外部代码来源",
+    "when": "应用按名称查找对象、加载原生库或读取配置时",
+    "fields": "核对名称或地址由谁决定。",
     "limit": "发生查询不代表远程对象已返回或执行。",
     "methods": [
+      "beforeLookup",
+      "beforeDirectory",
+      "beforeLibrary",
+      "beforeConfiguration",
+      "afterSettings"
+    ],
+    "older_methods": [
       "beforeJaasConfig",
       "beforeJaasConfigEntry",
       "beforeJndiLookup",
       "beforeJndiProviderLookup",
-      "onJndiRoute"
-    ]
-  },
-  "link": {
-    "label": "文件链接",
-    "when": "创建文件链接时",
-    "fields": "核对链接路径和它实际指向的资源。",
-    "limit": "链接操作与后续访问需要独立确认。",
-    "methods": [
-      "beforeLink",
-      "beforeLinkObject"
-    ]
-  },
-  "loadlibrary": {
-    "label": "加载原生库",
-    "when": "提交运行库加载请求时",
-    "fields": "检查库的解析位置和来源。",
-    "limit": "加载请求可能在真正加载前失败。",
-    "methods": [
       "beforeLoadLibrary",
-      "beforeRuntimeLoad"
-    ]
-  },
-  "ognl": {
-    "label": "OGNL 表达式",
-    "when": "OGNL 接收表达式或触发调用时",
-    "fields": "核对实际表达式、配置限制和运行时上下文。",
-    "limit": "表达式的长度和风险并不总是相关。",
-    "methods": [
-      "beforeOgnl"
+      "beforeRuntimeLoad",
+      "beforeSpringConfigLocation",
+      "beforeSpringConfigLocations",
+      "onJndiRoute"
     ]
   },
   "readfile": {
@@ -268,25 +205,21 @@
     "fields": "比较实际文件位置、访问来源和请求选择的资源。",
     "limit": "打开文件与成功返回内容是两个步骤。",
     "methods": [
+      "beforeRead",
+      "beforeRandomAccess",
+      "beforeChannel",
+      "beforeWindowsChannel"
+    ],
+    "older_methods": [
       "beforeArgumentFileExpansion",
+      "beforeDispatcherInclude",
       "beforeFileRead",
       "beforeFileReadObject",
+      "beforeInclude",
+      "beforeNioFileRead",
       "beforePathRead",
       "beforeStreamFileRead",
       "beginNioRead"
-    ],
-    "older_methods": [
-      "beforeNioFileRead"
-    ]
-  },
-  "rename": {
-    "label": "文件移动",
-    "when": "更改文件名或移动文件前",
-    "fields": "比较原位置、目标位置和修改后的文件用途。",
-    "limit": "目标名称相似不表示文件可执行。",
-    "methods": [
-      "beforeRename",
-      "beforeRenameObject"
     ]
   },
   "request": {
@@ -295,20 +228,39 @@
     "fields": "核对当前请求、路由、字段来源与分派上下文。",
     "limit": "请求中出现某段内容，不能单独证明后面的操作已经执行。",
     "methods": [
+      "enterRequest",
+      "isRefused",
+      "exitRequest",
+      "beforeForward",
+      "afterParameterAccess",
       "beforeDataEaseFilterContinuation",
-      "beforeJwtVerificationFailure",
-      "beforeParameterAccess",
-      "beforeRemoteJobSubmission",
-      "beforeServletIncludeAttributes",
       "beforeSparkSubmitDispatch",
-      "enterHttpRequest"
+      "afterYarnSubmitPrepared",
+      "enterBodyRead",
+      "abortBodyRead",
+      "exitBodyRead",
+      "exitBodyChars",
+      "exitBodyLine",
+      "afterAccept",
+      "afterStreamOpen",
+      "afterReceive",
+      "beforeReceive",
+      "beforeNettyRead",
+      "afterHandle",
+      "beforeSign",
+      "afterSign"
     ],
     "older_methods": [
       "beforeContainerRequest",
       "beforeGenericHttpRequest",
       "beforeHttpRequest",
+      "beforeJwtVerificationFailure",
+      "beforeParameterAccess",
+      "beforeRemoteJobSubmission",
+      "beforeServletIncludeAttributes",
       "beforeSparkRestSubmit",
-      "beforeYarnApplicationSubmit"
+      "beforeYarnApplicationSubmit",
+      "enterHttpRequest"
     ]
   },
   "response": {
@@ -317,40 +269,15 @@
     "fields": "在当前请求上下文里核对响应格式、内容类型和回显来源。",
     "limit": "响应内容匹配不证明浏览器已执行内容。",
     "methods": [
-      "beforeResponseDataLeak",
-      "beforeResponseFlush",
-      "beforeXssEcho",
-      "observeResponseByteBuffer",
       "observeResponseBytes",
       "observeResponseChars",
-      "observeResponseString"
-    ]
-  },
-  "script": {
-    "label": "脚本执行",
-    "when": "应用把脚本交给脚本引擎时",
-    "fields": "检查脚本内容、执行上下文和调用来源。",
-    "limit": "正常计算也会使用脚本，需核对具体操作。",
-    "methods": [],
+      "observeResponseString",
+      "observeResponseByteBuffer",
+      "beforeResponseFlush"
+    ],
     "older_methods": [
-      "beforeScriptEval"
-    ]
-  },
-  "spel": {
-    "label": "Spring 表达式",
-    "when": "Spring 表达式求值时",
-    "fields": "核对求值内容和访问的运行时功能。",
-    "limit": "普通模板也可能通过表达式读取业务字段。",
-    "methods": []
-  },
-  "spring": {
-    "label": "Spring 配置",
-    "when": "容器解析配置资源位置时",
-    "fields": "核对资源是否来自受信任的应用配置。",
-    "limit": "解析配置与实际执行初始化回调需要分别核对。",
-    "methods": [
-      "beforeSpringConfigLocation",
-      "beforeSpringConfigLocations"
+      "beforeResponseDataLeak",
+      "beforeXssEcho"
     ]
   },
   "sql": {
@@ -360,22 +287,16 @@
     "limit": "输入里有 SQL 关键字不能单独证明查询结构已改变。",
     "methods": [
       "beforeSql",
-      "beforeSqlRegex",
-      "observeMyBatisSubstitution"
+      "beforeQuery"
     ],
     "older_methods": [
       "beforeMyBatisBoundSql",
+      "beforeSqlException",
       "beforeSqlIdentifier",
-      "beforeSqlStatement"
-    ]
-  },
-  "sql_exception": {
-    "label": "SQL 异常",
-    "when": "数据库返回错误时",
-    "fields": "核对错误类型和相关 SQL 操作。",
-    "limit": "异常属于执行后的信息，不能据此宣称已提前拦截。",
-    "methods": [
-      "beforeSqlException"
+      "beforeSqlRegex",
+      "beforeSqlStatement",
+      "beforeXPathExpression",
+      "observeMyBatisSubstitution"
     ]
   },
   "ssrf": {
@@ -384,74 +305,65 @@
     "fields": "比较目标服务、地址、协议、重定向记录与请求来源。",
     "limit": "区分地址解析、实际连接和接收远端数据。",
     "methods": [
+      "beforeConnect",
+      "beforeDnsLookup",
+      "afterDnsLookup",
+      "beforeUrlOpen",
+      "beforeRedirect",
+      "afterAnswer",
+      "afterAnswerRead",
+      "beforeExchange",
+      "afterRedirect",
+      "afterRetry",
+      "beforeExchangeConnect"
+    ],
+    "older_methods": [
       "beforeHttpDial",
       "beforeHttpExchange",
       "beforeHttpTransport",
       "beforeHttpWrite",
       "beforeResolvedHttpExchange",
       "beforeUrlConnectionFactory",
-      "beforeUrlDataSource",
-      "beforeUrlOpen"
-    ]
-  },
-  "template": {
-    "label": "模板处理",
-    "when": "生成模板输出或执行模板语句时",
-    "fields": "区分信任的模板逻辑和用户提供的显示内容。",
-    "limit": "出现模板字符不代表执行了模板。",
-    "methods": []
-  },
-  "webdav": {
-    "label": "WebDAV 资源操作",
-    "when": "WebDAV 处理远程文件请求时",
-    "fields": "核对请求方法、资源位置和目标文件类型。",
-    "limit": "资源操作是否成功还需看实际写入结果。",
-    "methods": [
-      "beforeWebdavUpload"
-    ]
-  },
-  "webshell": {
-    "label": "服务端脚本",
-    "when": "应用调用动态功能、生成活动文件或创建进程时",
-    "fields": "比较调用参数、运行时操作和可执行内容的来源。",
-    "limit": "单次文件写入无法证明服务器会执行该文件。",
-    "methods": [
-      "beforeWebshellCallable",
-      "beforeWebshellCommand",
-      "beforeWebshellEval",
-      "beforeWebshellFileWrite",
-      "beforeWebshellLdPreload"
+      "beforeUrlDataSource"
     ]
   },
   "writefile": {
-    "label": "写入文件",
-    "when": "打开可写文件或写入内容时",
-    "fields": "检查目标位置、写入方式和可用的请求或部署上下文。",
+    "label": "写入、移动和删除文件",
+    "when": "打开可写文件、写入内容、移动或删除文件时",
+    "fields": "核对路径中由外部决定的部分、目标目录和文件用途。",
     "limit": "写入检查不等于文件随后已被解释或执行。",
     "methods": [
+      "beforeWrite",
+      "beforeDelete",
+      "beforeContent"
+    ],
+    "older_methods": [
       "beforeEncodedScriptWrite",
+      "beforeFileContentWrite",
+      "beforeFileDelete",
+      "beforeFileDeletePath",
       "beforeFileWrite",
       "beforeFileWriteObject",
       "beforeGeneratedLine",
       "beforeGeneratedScriptFileWrite",
-      "beforePathWrite",
-      "beforeUnixChannelWrite",
-      "beforeWindowsStreamWrite"
-    ],
-    "older_methods": [
-      "beforeFileContentWrite",
+      "beforeHostDelete",
+      "beforeLink",
+      "beforeLinkObject",
       "beforeNioFileWrite",
-      "beforeRandomFileWrite"
-    ]
-  },
-  "xpath": {
-    "label": "XPath 查询",
-    "when": "XML 路径表达式进入求值器时",
-    "fields": "核对选择节点以外的运行时能力。",
-    "limit": "普通节点选择属于预期行为。",
-    "methods": [],
-    "older_methods": [
-      "beforeXPathExpression"
+      "beforePathDelete",
+      "beforePathWrite",
+      "beforePortablePathDelete",
+      "beforeRandomFileWrite",
+      "beforeRename",
+      "beforeRenameObject",
+      "beforeSecureDelete",
+      "beforeUnixChannelWrite",
+      "beforeWebshellCallable",
+      "beforeWebshellCommand",
+      "beforeWebshellEval",
+      "beforeWebshellFileWrite",
+      "beforeWebshellLdPreload",
+      "beforeWindowsStreamWrite"
     ]
   },
   "xxe": {
@@ -460,6 +372,11 @@
     "fields": "比较解析请求中的地址、实际资源及本地目录的解析结果。",
     "limit": "记录外部引用和确认实际打开资源需要区分。",
     "methods": [
+      "beforeEntity",
+      "beforeReference",
+      "beforeAttachment"
+    ],
+    "older_methods": [
       "beforeXmlAttachmentReference",
       "beforeXmlEntity",
       "beforeXmlEntityOpen",

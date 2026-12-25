@@ -16,7 +16,7 @@ def main():
     source = Path(__file__).parent
     with tempfile.TemporaryDirectory(prefix="own-writes-") as tmp:
         work = Path(tmp)
-        subprocess.run(["javac", "-d", tmp, COMMON / "HttpTransportCheck.java", source / "OwnWritesCheck.java"], check=True)
+        subprocess.run(["javac", "-d", tmp, COMMON / "FakeRequest.java", source / "OwnWritesCheck.java"], check=True)
         for sync in ("true", "false"):
             root = work / sync / "webapps" / "ROOT"
             root.mkdir(parents=True)
@@ -24,7 +24,7 @@ def main():
             try:
                 run = subprocess.run(["java", f"-javaagent:{jar}", "-Dohmyrasp.standalone=true", "-Dohmyrasp.mode=block",
                                       f"-Dohmyrasp.log.sync={sync}", f"-Dohmyrasp.log={spool}",
-                                      "-cp", tmp, "OwnWritesCheck", str(target)],
+                                      "-cp", tmp, "OwnWritesCheck"], input=f"{target}\n{spool}\n",
                                      text=True, capture_output=True, timeout=60)
             except subprocess.TimeoutExpired:
                 raise SystemExit(f"log.sync={sync}: the JVM did not finish")

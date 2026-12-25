@@ -7,15 +7,26 @@ import java.util.List;
  * Uses a file.
  *
  * @param path what the program passed, before anything normalised it
- * @param served false when the servers in this process are known not to serve the place, so that nobody can ask for the file
+ * @param kept for whom the program keeps files in that place
  * @param content what is written to a page that the server runs or to a script for another program, or null when it was not seen
  */
-public record UseFile(String path, Use use, boolean served, String content) implements Operation {
-  public UseFile(String path, Use use, boolean served) {
-    this(path, use, served, null);
+public record UseFile(String path, Use use, Kept kept, String content) implements Operation {
+  public UseFile(String path, Use use, Kept kept) {
+    this(path, use, kept, null);
   }
 
   public enum Use { READ, LIST, WRITE, DELETE }
+
+  public enum Kept {
+    /** For the server, which runs what lies there when somebody asks for it. */
+    TO_RUN,
+    /** For the clients. The program has put files there while it served them, or everybody leaves files there for a while. */
+    FOR_CLIENTS,
+    /** For nobody but the program, which read the file when no client had asked for anything. */
+    FOR_ITSELF,
+    /** We have seen nothing that tells. */
+    NOT_KNOWN
+  }
 
   /** Whether a Java server that serves the file runs it. */
   public static boolean isRunnable(String path) {
@@ -40,36 +51,58 @@ public record UseFile(String path, Use use, boolean served, String content) impl
     return texts;
   }
 
+  @Override
+  public boolean isCode(int index) {
+    return index > (isPage() ? 1 : 0);
+  }
+
   /** Whether the server runs the file when somebody asks for it. */
   boolean isPage() {
-    return use == Use.WRITE && served && isRunnable(path);
+    return use == Use.WRITE && kept == Kept.TO_RUN && isRunnable(path);
   }
 
   @Override
   public Choice whole() {
     if (isPage() || use == Use.WRITE && Places.isSystemScript(path)) return Choice.WRITE_RUNNABLE;
-    return changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_ELSEWHERE;
+    return changes() ? Choice.WRITE_ELSEWHERE : Places.isMachines(path) && !Places.isCommon(path) ? Choice.READ_PRIVATE : Choice.READ_ELSEWHERE;
+  }
+
+  @Override
+  public boolean isGrave() {
+    return Operation.super.isGrave() || Places.climbs(path);
   }
 
   @Override
   public Choice decidedBy(int index, Part part) {
     if (index == 1 && isPage()) {
-      // The page that the request asked for may end the same way. It counts only when it names the file.
-      if (("path".equals(part.place()) || part.isReturnAddress()) && !part.known().contains(Places.name(path))) return null;
+      // The page that the request asked for may end the same way. It counts only when it names the file, for which a
+      // program may have put something before the name.
+      if (("path".equals(part.place()) || part.isReturnAddress()) && !isNamedIn(part)) return null;
       return Places.isApplication(path) ? Choice.DEPLOY : Choice.WRITE_RUNNABLE;
     }
     if (index > 0) return decidedInCode(part);
     if (use == Use.WRITE && Places.isSystemScript(path) && Places.choosesFile(path, part) || namesPage(part)) return Choice.WRITE_RUNNABLE;
     if (choosesPrivate(part)) return changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_PRIVATE;
     // The address that somebody asks for may read like a path of this disk, because a disk can be laid out like a site.
-    if (isCodeInPlace() && part.covers(0, path.length()) && !"path".equals(part.place())) return Choice.WRITE_ELSEWHERE;
+    boolean isWhole = part.covers(0, path.length()) && !"path".equals(part.place());
+    if (isCodeInPlace() && isWhole) return Choice.WRITE_ELSEWHERE;
+    // Whoever says the whole path chooses among all files of the machine, unless the program keeps files for its clients there.
+    if (isWhole && part.author() == Author.OUTSIDE && kept != Kept.FOR_CLIENTS && Places.isAbsolute(path) && Places.hasDirectories(path)) {
+      return changes() ? Choice.WRITE_ELSEWHERE : kept == Kept.FOR_ITSELF ? Choice.READ_PRIVATE : Choice.READ_ELSEWHERE;
+    }
     String piece = path.substring(part.from(), part.to());
-    if (!Places.climbs(piece) && (part.known() == null || !Places.climbs(around(part.known(), piece)))) return null;
+    if (!Places.climbs(piece) && (part.known() == null || !part.isAnywhere(path, end -> Places.climbs(around(part.known(), end - piece.length(), end))))) return null;
     return changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_ELSEWHERE;
   }
 
+  private boolean isNamedIn(Part request) {
+    String name = Places.name(path);
+    String last = Places.name(request.known());
+    return request.inKnown(name, 0) >= 0 || !last.isEmpty() && name.regionMatches(true, name.length() - last.length(), last, 0, last.length());
+  }
+
   /** Whether something that can be run is put where the path says from the root of the disk on. No program lets its clients choose that. */
-  private boolean isCodeInPlace() {
+  boolean isCodeInPlace() {
     return use == Use.WRITE && Places.isAbsolute(path) && Places.isCode(path);
   }
 
@@ -102,17 +135,18 @@ public record UseFile(String path, Use use, boolean served, String content) impl
     String piece = path.substring(part.from(), part.to());
     // A page called /sys is no reason not to look into /sys.
     if ("path".equals(part.place()) && !Places.hasDirectories(piece)) return false;
+    if (part.author() == Author.UNKNOWN && Places.isCommon(path)) return false;
     if (part.author() == Author.CONTENT && !Places.isMachines(path)) return false;
     // Whoever writes a path from its root chooses the directory too. Programs do pass whole paths back and forth, so
     // this counts only where no file of the program can be.
     return Places.namesPrivate(path, part) || part.from() == 0 && Places.isAbsolute(piece) && Places.isPrivate(piece);
   }
 
-  /** A program reads files all the time. Only one that is private, or a path that climbs, can be somebody else's choice. */
+  /** A program reads files all the time. Only one that is private, or that the client may have named, can be somebody else's choice. */
   @Override
   public boolean isHarmless(Request request) {
     if (changes() || Places.isPrivate(path) || Places.climbs(path)) return false;
-    return request == null || !request.index().climbs();
+    return request == null || !request.index().climbs() && !request.index().namesFiles();
   }
 
   @Override
@@ -121,18 +155,18 @@ public record UseFile(String path, Use use, boolean served, String content) impl
   }
 
   @Override
-  public boolean isRare() {
-    return content != null || Places.isMachines(path) || Places.climbs(path);
+  public Look look(int index) {
+    return isCode(index) ? Look.VALUES : isKept() ? Look.STRETCHES : Look.PIECES;
   }
 
   @Override
   public boolean isKept() {
-    return isRare();
+    return content != null || Places.isMachines(path) || Places.climbs(path);
   }
 
   @Override
   public boolean isTelling() {
-    return isRare() || isPage() || isCodeInPlace() || changes() && (Places.isPrivate(path) || Places.isSystemScript(path));
+    return isKept() || isPage() || isCodeInPlace() || changes() && (Places.isPrivate(path) || Places.isSystemScript(path));
   }
 
   /** Whether the server runs something in this stretch of a page instead of sending it to the client. */
@@ -144,17 +178,14 @@ public record UseFile(String path, Use use, boolean served, String content) impl
     return use == Use.WRITE || use == Use.DELETE;
   }
 
-  /** The whole path that {@code piece} is a piece of, in the text it was found in. */
-  private static String around(String known, String piece) {
-    int from = known.indexOf(piece);
-    if (from < 0) return "";
-    int to = from + piece.length();
-    while (from > 0 && inPath(known.charAt(from - 1))) from--;
-    while (to < known.length() && inPath(known.charAt(to))) to++;
-    return known.substring(from, to);
+  /** The whole path that goes on around a piece of {@code text}. */
+  private static String around(String text, int from, int to) {
+    while (from > 0 && inPath(text.charAt(from - 1))) from--;
+    while (to < text.length() && inPath(text.charAt(to))) to++;
+    return text.substring(from, to);
   }
 
-  private static boolean inPath(char c) {
+  static boolean inPath(char c) {
     return !Character.isWhitespace(c) && "\"'<>|,;&?=()#".indexOf(c) < 0;
   }
 }

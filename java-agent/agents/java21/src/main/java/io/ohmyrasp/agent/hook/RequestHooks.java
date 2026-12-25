@@ -9,6 +9,7 @@ import io.ohmyrasp.agent.observe.Operations;
 import io.ohmyrasp.agent.runtime.OwnRights;
 import java.security.PrivilegedAction;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** What a request goes through: it comes in, the program reads its parameters and its body, and it is answered. */
@@ -115,6 +116,14 @@ final class RequestHooks {
     } catch (Throwable failure) {
       HookEmission.quiet("parametersRead", failure);
     }
+  }
+
+  /** The program asked an uploaded file for the name that the client gave it. */
+  static void uploadNamed(String name) {
+    RequestScope scope = RequestScope.current();
+    if (scope == null) return;
+    scope.refuseAgain();
+    if (name != null) scope.context.learn(Map.of("filename", List.of(name)));
   }
 
   static void forwarded(String page) {

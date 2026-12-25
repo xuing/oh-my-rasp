@@ -7,6 +7,7 @@ import io.ohmyrasp.agent.core.Judge;
 import io.ohmyrasp.agent.core.Observation;
 import io.ohmyrasp.agent.core.Operation;
 import io.ohmyrasp.agent.core.UseFile;
+import io.ohmyrasp.agent.core.Verdict;
 import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.model.RequestContext;
 import java.util.ArrayList;
@@ -87,6 +88,7 @@ final class Live implements Observation {
   /** Nobody decided anything here. What the program does by itself, nobody can ask for later. */
   void isTheProgramsOwn() {
     if (isNew) Habits.add(operation);
+    if (request != null && operation instanceof UseFile file && file.use() == UseFile.Use.WRITE) Keeping.put(file.path());
   }
 
   @Override
@@ -99,8 +101,27 @@ final class Live implements Observation {
     if (literals == null) {
       literals = new ArrayList<>();
       for (Code code : new LinkedHashSet<>(callStack().code())) literals.addAll(code.literals());
-      literals.addAll(Settings.places(ServedRequest.object()));
+      literals.addAll(Settings.places());
     }
     return literals;
+  }
+
+  @Override
+  public List<String> runningLiterals() {
+    var literals = new ArrayList<String>();
+    CallStack calls = callStack();
+    for (int i = 0; i < calls.frames().size(); i++) literals.addAll(calls.code().get(i).literals(calls.frames().get(i).method()));
+    return literals;
+  }
+
+  /**
+   * Whether a person should hear of it that nobody can explain {@code found}. One finding for each place in the program is
+   * enough, and none when its settings mention the first word.
+   */
+  boolean isNews(Verdict found) {
+    var place = new ArrayList<Object>(4);
+    place.add(found.choice());
+    for (Frame frame : stack()) if (frame.kind() != Frame.Kind.PLATFORM && place.size() < 4) place.add(frame);
+    return Habits.isNews(place) && !Settings.mention(found.part().trim().split("[\\s'\"]", 2)[0]);
   }
 }
