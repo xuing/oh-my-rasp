@@ -283,6 +283,9 @@ class JudgeTest {
       write("/work/build/reports/js/report.js", ours).sends("message", theirs).byPeer().isAllowed();
       write("/srv/shop/js/report.js", ours).sends("form file", theirs).byStranger().isAllowed();
       script(ours).sends("form file", theirs).byStranger().isAllowed();
+      // Even what a method is called can be a word of a program.
+      write("/work/build/reports/js/report.js", ours).sends("query test", "testConstructor()").byStranger().isAllowed();
+      write("/srv/shop/js/report.js", ours + "\nshow.bind(document).call()").sends("query name", "show.bind(document).call();").byStranger().isBlocked(Choice.WRITE_CODE);
       // The program took a backslash out of what it was sent.
       String shell = "var is = java.lang.Runtime.getRuntime().exec('id').getInputStream()\nshow(new java.util.Scanner(is).useDelimiter('\\A').next())";
       String url = "jdbc:h2:mem:x;INIT=CREATE TRIGGER t AS $$//javascript\n" + shell.replace("\\", "\\\\") + "$$";
@@ -326,6 +329,8 @@ class JudgeTest {
           .byUser().writes("jsp", "org.apache.catalina.jsp_classpath", "org.apache.jsp", "*.jsp", "/index.jsp");
       log.isBlocked(Choice.WRITE_RUNNABLE);
       write("/srv/shop/pages/news-7.jsp").sends("form title", "news.jsp").byUser().writes(".jsp").isAllowed();
+      // Another application on the server names a page in its configuration, and what is configured is known with a slash behind it too.
+      write("/opt/tomcat/webapps/ROOT/shell.jsp").sends("path", "/shell.jsp/").writes("/WEB-INF/jsp/404.jsp", "/WEB-INF/jsp/404.jsp/").isBlocked(Choice.WRITE_RUNNABLE);
       Seen named = write("./accounting/webapp/index.jsp").sends("form save", "./accounting/webapp/index.jsp").writes(".jsp");
       named.isBlocked(Choice.WRITE_RUNNABLE);
       named.byUser().isRecorded(Choice.WRITE_RUNNABLE);

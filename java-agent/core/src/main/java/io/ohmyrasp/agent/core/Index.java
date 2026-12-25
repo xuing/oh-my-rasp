@@ -276,13 +276,13 @@ public final class Index {
     }
   }
 
-  /** Finds the stretches that are most of {@code input}, and everything from the first to the last when they are most of the text. */
+  /** Finds the stretches that are almost all of {@code input}, and everything from the first to the last when they are most of the text. */
   private static void findMost(Operand operand, Input input, int length, Found found) {
     var common = new BitSet();
     operand.forget();
     operand.findShared(input, (source, from, to) -> {
       common.set(from, to);
-      if (2 * (to - from) > source.text().length()) found.at(source, from, to);
+      if (4 * (to - from) > 3 * source.text().length()) found.at(source, from, to);
     });
     if (2 * common.cardinality() > length) found.at(input, common.nextSetBit(0), common.length());
   }
