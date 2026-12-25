@@ -112,6 +112,7 @@ LoadHookModule org/springframework/beans/factory/xml/XmlBeanDefinitionReader rep
 NamedRuleHookModule org/apache/hadoop/yarn/server/resourcemanager/webapp/RMWebServices report submitApplication(Lorg/apache/hadoop/yarn/server/resourcemanager/webapp/dao/ApplicationSubmissionContextInfo;Ljavax/servlet/http/HttpServletRequest;)Ljavax/ws/rs/core/Response;=afterYarnSubmitPrepared
 NamedRuleHookModule org/apache/spark/deploy/rest/SubmitRequestServlet report doPost(Ljakarta/servlet/http/HttpServletRequest;Ljakarta/servlet/http/HttpServletResponse;)V=beforeSparkSubmitDispatch doPost(Ljavax/servlet/http/HttpServletRequest;Ljavax/servlet/http/HttpServletResponse;)V=beforeSparkSubmitDispatch
 ResponseHookModule io/undertow/servlet/spec/ServletOutputStreamImpl report write(Ljava/nio/ByteBuffer;)V=observeResponseByteBuffer write([BII)V=observeResponseBytes
+ResponseHookModule io/undertow/servlet/spec/ServletPrintWriter report write(Ljava/lang/String;II)V=observeResponseString write([CII)V=observeResponseChars
 ResponseHookModule org/apache/catalina/connector/OutputBuffer report doFlush(Z)V=beforeResponseFlush write(Ljava/lang/String;II)V=observeResponseString write(Ljava/nio/ByteBuffer;)V=observeResponseByteBuffer write([BII)V=observeResponseBytes write([CII)V=observeResponseChars
 ResponseHookModule org/eclipse/jetty/ee10/servlet/HttpOutput report write(Ljava/nio/ByteBuffer;)V=observeResponseByteBuffer write([BII)V=observeResponseBytes
 ResponseHookModule org/eclipse/jetty/ee11/servlet/HttpOutput report write(Ljava/nio/ByteBuffer;)V=observeResponseByteBuffer write([BII)V=observeResponseBytes
@@ -122,4 +123,4 @@ ResponseHookModule org/spark_project/jetty/server/HttpOutput report write(Ljava/
 ResponseHookModule org/sparkproject/jetty/ee10/servlet/HttpOutput report write(Ljava/nio/ByteBuffer;)V=observeResponseByteBuffer write([BII)V=observeResponseBytes
 ResponseHookModule org/sparkproject/jetty/server/HttpOutput report write(Ljava/nio/ByteBuffer;)V=observeResponseByteBuffer write([BII)V=observeResponseBytes
 WebFluxHookModule org/springframework/web/server/adapter/HttpWebHandlerAdapter report handle(Lorg/springframework/http/server/reactive/ServerHttpRequest;Lorg/springframework/http/server/reactive/ServerHttpResponse;)Lreactor/core/publisher/Mono;=attach,enter,exit
-#! end rows=119 sha256=52043a42a7f8d081642c4d8e96e53d58e23c0b0d90ccb85b9fc20ddc1a55ca8e
+#! end rows=120 sha256=1d1398a16894ce87aa77eb57c409b7921cf466ca2e4fc8c73c83487b7d5a1b96
