@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.platform;
 
 import io.ohmyrasp.agent.hook.HookActivation;
+import io.ohmyrasp.agent.hook.NotOurs;
 import java.io.ObjectInputStream;
 
 /** The installed class check, asked by the code either platform weaves into {@code ObjectInputStream}. */
@@ -17,6 +18,7 @@ final class SerialClassChecks {
     try {
       return installed.rejects(serialClass, stream);
     } catch (Throwable unexpected) {
+      NotOurs.passOn(unexpected);
       // A failing check must not override the application's own filters.
       return false;
     }

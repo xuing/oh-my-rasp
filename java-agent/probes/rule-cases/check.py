@@ -374,6 +374,8 @@ def run_case(case, agent, classpath, libraries, classes, work, major) -> tuple[A
         if event.get("kind") == "detection":
             events.append(event)
     actual = classify(case, result, [(e["algorithm"], e["action"]) for e in events])
+    if failures := agent_jvm.own_failures(log):
+        actual = Actual("broken", actual.rule, actual.also, "the agent itself failed: " + "; ".join(failures))
     leak = body_text_in_events(case, events)
     if leak:
         actual = Actual("broken", actual.rule, actual.also, f"an event carries request-body text ({leak})")

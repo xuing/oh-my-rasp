@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.ohmyrasp.agent.util.ThreadMark;
 import java.net.URL;
 import java.security.CodeSource;
 import java.security.ProtectionDomain;
@@ -130,11 +131,11 @@ final class HookMissLifecycleTest {
     final CountDownLatch goOn = new CountDownLatch(1);
     final Thread[] reader = new Thread[1];
     Recorder recorder = new Recorder() {
-      @Override public boolean enterOwnIo() {
+      @Override public ThreadMark enterOwnIo() {
         reader[0] = Thread.currentThread();
         inManifestRead.countDown();
         awaitUninterruptibly(goOn);
-        return false;
+        return null;
       }
     };
     HookMisses.startHeld(TABLE, recorder);
@@ -300,10 +301,10 @@ final class HookMissLifecycleTest {
       lines.add(diagnostic + " " + fields);
     }
 
-    @Override public boolean enterOwnIo() {
-      return false;
+    @Override public ThreadMark enterOwnIo() {
+      return null;
     }
 
-    @Override public void exitOwnIo(boolean entered) {}
+    @Override public void exitOwnIo(ThreadMark entered) {}
   }
 }

@@ -138,8 +138,9 @@ def over_socket(port: int, scheme: str, what: str, number: str, *frames: bytes, 
                     return (zlib.decompressobj(-15).decompress(content) if first & 64 else content).decode()
 
 
-def in_own_protocol(port: int, scheme: str, what: str, value: str, number: str) -> str:
-    with socket.create_connection(("127.0.0.1", port), timeout=SECONDS) as server:
+def in_own_protocol(port: int, scheme: str, what: str, value: str, number: str, own: int = 0) -> str:
+    """@param own the port to come from, or 0 for any"""
+    with socket.create_connection(("127.0.0.1", port), timeout=SECONDS, source_address=("127.0.0.1", own)) as server:
         for text in (what, value):
             server.sendall(struct.pack(">H", len(text)) + text.encode())
         answer = b""
@@ -161,6 +162,16 @@ ENCRYPTED = {"https", "nio2 tls", "nio ffm", *NETTY_TLS}
 
 # They serve as ports too, at which nobody listens.
 NUMBERS = itertools.count(1100)
+# The ports of servers that a message named. The agent notes only once that the program goes to one of them.
+NAMED = set()
+
+
+def listen() -> socket.socket:
+    """Listens at a port that no message has named yet."""
+    while (listening := socket.create_server(("127.0.0.1", 0))).getsockname()[1] in NAMED:
+        listening.close()
+    NAMED.add(listening.getsockname()[1])
+    return listening
 
 
 def problem_of(case: str, way, number: str, before: str, after: str, findings: list[dict]) -> str | None:
@@ -176,6 +187,17 @@ def problem_of(case: str, way, number: str, before: str, after: str, findings: l
     if case in NOTED or case in NOTED_AMONG_SERVERS and way is in_own_protocol:
         return None if before == after and noted == rule and not blocked else f"does not work, or is not noted under {rule}"
     return None if blocked == rule and after.startswith("failed") else f"is not stopped by {rule}"
+
+
+def port_before(port: int) -> int:
+    """The port from which the program connected to somebody just now. It is free again."""
+    with listen() as listening:
+        in_own_protocol(port, "", "connect", f"127.0.0.1:{listening.getsockname()[1]}", "")
+        connection, (_, own) = listening.accept()
+        # Otherwise the platform keeps the port for a while.
+        connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        connection.close()
+    return own
 
 
 def compare(name: str, work: Path, agent: Path, command: list[str], doors: dict) -> int:
@@ -197,13 +219,21 @@ def compare(name: str, work: Path, agent: Path, command: list[str], doors: dict)
             for case, (what, value, *_) in CASES.items():
                 for way in ways:
                     number = next(NUMBERS)
-                    with socket.create_server(("127.0.0.1", 0)) as listening:
+                    with listen() as listening:
                         given = value.replace("{number}", str(number)).replace("{open}", str(listening.getsockname()[1]))
                         before, after = (way(port, scheme, what, given, str(number)) for port in ports)
                     findings = guarded.findings()
                     if problem := problem_of(case, way, str(number), before, after, findings):
                         failed += 1
                         print(f"{name}, {door}: {case} {way.__name__}: {problem}\n    alone: {before}\n    guarded: {after}\n    findings: {findings}")
+            if in_own_protocol in ways:
+                # Whoever gets a port that the program had is not the program. This attack has no word in common with one before it.
+                number = next(NUMBERS)
+                answer = in_own_protocol(ports[1], scheme, "run", f"{number}; {number}", "", port_before(ports[1]))
+                guarded.findings()
+                if not answer.startswith("failed"):
+                    failed += 1
+                    print(f"{name}, {door}: an attack from a port that the program had: is not stopped\n    guarded: {answer}")
             if not failed:
                 print(f"{name}, {door}: ordinary messages get the same answer, attacks are stopped", flush=True)
             failures += failed

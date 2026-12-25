@@ -243,9 +243,21 @@ public final class Operations {
     String name = Ask.text(path);
     Sent request = sent();
     if (use == UseFile.Use.READ && request == null) Settings.opened(name);
-    UseFile.Kept kept = use == UseFile.Use.WRITE && isRun(name) ? UseFile.Kept.TO_RUN
-        : request != null && request.index().namesFiles() ? OwnRights.run((PrivilegedAction<UseFile.Kept>) () -> Keeping.at(name)) : UseFile.Kept.NOT_KNOWN;
-    judge(new UseFile(name, use, kept), member == null ? null : new Content(Content.Kind.ARCHIVE, member, false));
+    judge(new UseFile(name, use, kept(name, use, request)), member == null ? null : new Content(Content.Kind.ARCHIVE, member, false));
+  }
+
+  /**
+   * What {@code file} is kept for. A failure of ours has to end here: a class of the platform may open the file to set itself
+   * up, and could never be used again.
+   */
+  private static UseFile.Kept kept(String file, UseFile.Use use, Sent request) {
+    try {
+      if (use == UseFile.Use.WRITE && isRun(file)) return UseFile.Kept.TO_RUN;
+      if (request != null && request.index().namesFiles()) return OwnRights.run((PrivilegedAction<UseFile.Kept>) () -> Keeping.at(file));
+    } catch (RuntimeException | Error failure) {
+      Findings.failed("UseFile", failure);
+    }
+    return UseFile.Kept.NOT_KNOWN;
   }
 
   private static boolean isRun(String file) {
@@ -270,7 +282,7 @@ public final class Operations {
   /** The program opens a connection. What it is going to say on it is not known. */
   public static void open(Object socket, SocketAddress address) {
     if (off() || !(address instanceof InetSocketAddress target)) return;
-    OwnConnections.opened(socket, target.getAddress());
+    OwnConnections.opened(socket, target);
     // Nobody from outside is there.
     RequestContext request = OhMyRaspHooks.currentRequest();
     if (!request.active() && !Arrivals.any()) return;
@@ -458,7 +470,7 @@ public final class Operations {
 
   /** The places of a directory, of which the program takes the first that answers. */
   private static String[] placesOf(Map<?, ?> environment) {
-    return environment.get("java.naming.provider.url") instanceof String places ? places.trim().split("\\s+") : new String[0];
+    return Ask.with(environment, "get", "java.naming.provider.url") instanceof String places ? places.trim().split("\\s+") : new String[0];
   }
 
   private static boolean isLdap(String place) {
@@ -583,6 +595,24 @@ public final class Operations {
     if (isPlain(path) || off() || buffer == null || !buffer.hasRemaining()) return;
     byte[] bytes = new byte[buffer.remaining()];
     buffer.duplicate().get(bytes);
+    fill(path, bytes, 0, bytes.length);
+  }
+
+  /** @param buffers one text, which may be cut anywhere */
+  public static void fill(String path, ByteBuffer[] buffers, int from, int count) {
+    if (isPlain(path) || off() || buffers == null || from < 0 || count > buffers.length - from) return;
+    int size = 0;
+    for (int i = from; i < from + count; i++) size += buffers[i].remaining();
+    ByteBuffer text = ByteBuffer.allocate(size);
+    for (int i = from; i < from + count; i++) text.put(buffers[i].duplicate());
+    fill(path, text.array(), 0, size);
+  }
+
+  /** @param text a RandomAccessFile writes the lower half of each letter */
+  public static void fill(String path, String text) {
+    if (isPlain(path) || off() || text == null) return;
+    byte[] bytes = new byte[text.length()];
+    for (int i = 0; i < bytes.length; i++) bytes[i] = (byte) text.charAt(i);
     fill(path, bytes, 0, bytes.length);
   }
 

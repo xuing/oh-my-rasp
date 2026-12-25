@@ -1,5 +1,7 @@
 package io.ohmyrasp.agent.hook;
 
+import io.ohmyrasp.agent.util.ThreadMark;
+
 /**
  * Whether a class loader can resolve the agent's own hook classes.
  *
@@ -8,7 +10,7 @@ package io.ohmyrasp.agent.hook;
  * {@code loadClass} of the program, also while the hooks are off, because rewritten code has to link.
  */
 public final class AgentReach {
-  private static final ThreadLocal<Boolean> PROBING = new ThreadLocal<Boolean>();
+  private static final ThreadLocal<ThreadMark> PROBING = new ThreadLocal<ThreadMark>();
 
   private AgentReach() {}
 
@@ -30,10 +32,11 @@ public final class AgentReach {
     if (loader == null) {
       return true;
     }
-    if (PROBING.get() != null) {
+    ThreadMark probing = ThreadMark.of(PROBING);
+    if (probing.isSet) {
       return true;
     }
-    PROBING.set(Boolean.TRUE);
+    probing.isSet = true;
     try {
       if (Class.forName("io.ohmyrasp.agent.hook.HookActivation", false, loader) != HookActivation.class) {
         return false;
@@ -43,7 +46,7 @@ public final class AgentReach {
     } catch (Throwable notVisible) {
       return false;
     } finally {
-      PROBING.remove();
+      probing.isSet = false;
     }
   }
 }

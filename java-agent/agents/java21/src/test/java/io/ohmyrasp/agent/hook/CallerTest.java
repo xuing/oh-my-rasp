@@ -190,11 +190,12 @@ class CallerTest extends ProgramTest {
     try (var server = new ServerSocket(0); var client = new Socket()) {
       OhMyRaspHooks.beforeConnect(client, new InetSocketAddress(server.getInetAddress(), server.getLocalPort()));
       client.connect(new InetSocketAddress("127.0.0.1", server.getLocalPort()));
-      assertEquals(From.HERE, from(page().from("127.0.0.1", client.getLocalPort())));
-      assertEquals(From.SEEMS_HERE, from(page().from("127.0.0.1", client.getLocalPort() ^ 1)));
-      assertEquals(From.FAR, from(page().from("192.0.2.7", client.getLocalPort())));
+      assertEquals(From.HERE, from(page().from("127.0.0.1", client.getLocalPort()).to(server.getLocalPort())));
+      assertEquals(From.SEEMS_HERE, from(page().from("127.0.0.1", client.getLocalPort() ^ 1).to(server.getLocalPort())));
+      assertEquals(From.SEEMS_HERE, from(page().from("127.0.0.1", client.getLocalPort()).to(server.getLocalPort() ^ 1)));
+      assertEquals(From.FAR, from(page().from("192.0.2.7", client.getLocalPort()).to(server.getLocalPort())));
       // It writes the addresses of its own pages as it likes.
-      serve(FakeRequest.get("/a/..;/b").from("127.0.0.1", client.getLocalPort()), () -> {});
+      serve(FakeRequest.get("/a/..;/b").from("127.0.0.1", client.getLocalPort()).to(server.getLocalPort()), () -> {});
       assertEquals(List.of(), events());
       // Clients keep a connection open and come back to it when many others have come and gone.
       for (int i = 0; i < 300; i++) {
@@ -204,7 +205,7 @@ class CallerTest extends ProgramTest {
           server.accept().close();
         }
       }
-      assertEquals(From.HERE, from(page().from("127.0.0.1", client.getLocalPort())));
+      assertEquals(From.HERE, from(page().from("127.0.0.1", client.getLocalPort()).to(server.getLocalPort())));
     }
   }
 
@@ -214,7 +215,7 @@ class CallerTest extends ProgramTest {
     try (var server = new ServerSocket(0); var client = new Socket()) {
       OhMyRaspHooks.beforeConnect(client, new InetSocketAddress(server.getInetAddress(), server.getLocalPort()));
       client.connect(new InetSocketAddress("127.0.0.1", server.getLocalPort()));
-      sends(FakeRequest.get("/forward?to=http://localhost:8099").from("127.0.0.1", client.getLocalPort()), "http://localhost:8099/hello", "127.0.0.1");
+      sends(FakeRequest.get("/forward?to=http://localhost:8099").from("127.0.0.1", client.getLocalPort()).to(server.getLocalPort()), "http://localhost:8099/hello", "127.0.0.1");
       assertEquals(List.of(), events());
     }
     sends(FakeRequest.get("/fetch?from=http://10.0.0.5/a").user("alice"), "http://10.0.0.5/a", "10.0.0.5");

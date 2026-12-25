@@ -11,6 +11,7 @@ import io.ohmyrasp.agent.hookmiss.AgentCalls;
 import io.ohmyrasp.agent.hookmiss.HookExpectations;
 import io.ohmyrasp.agent.hookmiss.HookMissSink;
 import io.ohmyrasp.agent.hookmiss.HookMisses;
+import io.ohmyrasp.agent.util.ThreadMark;
 import java.io.OutputStream;
 import java.net.URL;
 import java.nio.file.Files;
@@ -217,11 +218,11 @@ final class HookMissReportTest {
           throw (RuntimeException) failure;
         }
 
-        @Override public boolean enterOwnIo() {
-          return false;
+        @Override public ThreadMark enterOwnIo() {
+          return null;
         }
 
-        @Override public void exitOwnIo(boolean entered) {}
+        @Override public void exitOwnIo(ThreadMark entered) {}
       }, true);
 
       assertArrayEquals(unwatched, transform(HANDLER, input, null), "the same class as with the report off: " + failure);
@@ -283,11 +284,11 @@ final class HookMissReportTest {
         threads.add(Thread.currentThread().getName());
       }
 
-      @Override public boolean enterOwnIo() {
-        return false;
+      @Override public ThreadMark enterOwnIo() {
+        return null;
       }
 
-      @Override public void exitOwnIo(boolean entered) {}
+      @Override public void exitOwnIo(ThreadMark entered) {}
     });
 
     transform(HANDLER, classWith(HANDLER, CHANGED), null);
@@ -308,11 +309,11 @@ final class HookMissReportTest {
         lines.add(new String[] {diagnostic, fields});
       }
 
-      @Override public boolean enterOwnIo() {
-        return false;
+      @Override public ThreadMark enterOwnIo() {
+        return null;
       }
 
-      @Override public void exitOwnIo(boolean entered) {}
+      @Override public void exitOwnIo(ThreadMark entered) {}
     }, true);
   }
 

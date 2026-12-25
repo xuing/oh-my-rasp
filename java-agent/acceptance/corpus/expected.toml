@@ -49,13 +49,6 @@ tests = ["org.geoserver.wms.WMSServiceExceptionTest", "org.geoserver.wms.wms_1_1
 why = "They let anybody send GeoServer to a file or to a server on its own machine. The list of addresses that GeoServer may ask is what the second one tests."
 
 [[expected]]
-app = "vertx"
-rule = "connect_inside"
-details = 'localhost:4043'
-tests = ["io.vertx.tests.http.Http1xProxyTest", "io.vertx.tests.http.HttpsProxyTest"]
-why = "The test runs a proxy, which connects to wherever a client says. A program that was not meant to be one should be reported."
-
-[[expected]]
 app = "zeppelin"
 rule = "run_script"
 details = 'echo|sleep|invalid_cmd'

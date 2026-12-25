@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **New rule names; the old ones still work.** There are fewer and wider rules: `sql_userinput` is now part of `query_grammar`, and `readFile_unwanted` of `read_private` ([all names](java-agent/rules/registry.json)). A policy or a switch with an old name applies to the whole new rule, so an old exception may now allow more than you meant. Review your exceptions. Events carry the new name, so a dashboard or a filter on events needs it too.
 - **An event says why.** `details` holds the text that decided (`decided`), who wrote it (`decision_basis`) and the parameter it came in (`parameter`). The field `evidence_scope` is gone. The daemon and the control plane accept events of old and new agents, so upgrade in any order.
 
+### Added
+
+- **The agent says when it fails itself.** A failure inside a hook never reaches the program, but the call goes on without a check. The agent now writes one line for each place where that happens (`"diagnostic":"hook_failure"`). Please report such a line ([When the agent itself fails](docs/agent.md#when-the-agent-itself-fails)).
+
 ### No longer blocked
 
 - **What the program does by itself.** Reading `/etc/passwd`, asking the cloud's metadata address, a query with `1=1`, an LDAP lookup, compiling a class or writing a JSP is no finding when no text from outside decided it. Servers and libraries do all of this. The same operation is blocked when a request decides it.
@@ -33,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Known attacks, whoever wrote them, also outside a request when `outside_request` is `log`: a database address that runs a script from another machine or rebuilds objects that a server sends, for example.
 - An attack behind the first part of a large request body. The agent keeps more of the body than before.
 - **Programs that a library starts without Java.** NuProcess, with which Bitbucket runs Git, jnr-posix, with which JRuby starts programs, and pty4j, which opens terminals, call the operating system themselves. The agent now looks at what they start, too.
+- **An attack from the end of the stack.** A client decides how much of the stack is left when the program does something, by how many brackets it puts inside each other in a document. Where the agent had no room for its check, it let the attack through. The program now gets the `StackOverflowError` that it would get without the agent a little further down.
 - **Paths that no ordinary client writes.** An encoded letter (`/%61dmin`), a name that begins with two dots (`/..admin`) and a parameter without a name (`/admin;.js`) lead a login to another page than the program opens. A monitoring tool or a script of your own that asks for such an address is refused as well.
 
 Run the agent in monitor mode before you switch to block mode, and look at what it would have blocked. [Letting something through](docs/detection.md#letting-something-through) says how to allow it.

@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.semantic;
 
 import io.ohmyrasp.agent.telemetry.RuleTimer;
+import io.ohmyrasp.agent.util.ThreadMark;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -275,12 +276,15 @@ public final class SemanticDecisionEngine {
             : Math.min((long) config.timeoutMs, (long) SemanticBrokerClient.OBSERVE_ADMISSION_MAX_MS);
     long deadlineNanos = started + effectiveCapMs * 1_000_000L;
 
-    boolean enteredEval = SemanticBrokerClient.enterEvaluation();
-    if (!enteredEval) {
+    ThreadMark enteredEval = SemanticBrokerClient.enterEvaluation();
+    if (enteredEval == null) {
       return Outcome.SKIPPED;
     }
-    boolean enteredOwnIo = ownIoGuard != null && ownIoGuard.enter();
+    ThreadMark enteredOwnIo = null;
     try {
+      if (ownIoGuard != null) {
+        enteredOwnIo = ownIoGuard.enter();
+      }
       if (!canBlock) {
         String obsId = SemanticBrokerClient.nextObservationId();
         String observedAt = formatUtcIso(System.currentTimeMillis());
@@ -358,10 +362,10 @@ public final class SemanticDecisionEngine {
           SemanticConfig.ruleIdForHook(hookIndex), outcome.verdict == VERDICT_BLOCK, elapsed);
       return outcome;
     } finally {
+      SemanticBrokerClient.exitEvaluation(enteredEval);
       if (ownIoGuard != null) {
         ownIoGuard.exit(enteredOwnIo);
       }
-      SemanticBrokerClient.exitEvaluation(enteredEval);
     }
   }
 

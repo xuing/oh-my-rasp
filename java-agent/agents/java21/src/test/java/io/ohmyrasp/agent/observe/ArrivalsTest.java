@@ -232,8 +232,9 @@ class ArrivalsTest {
   @Test
   void whatTheProgramSaysToItselfIsNobodyElsesWordWhenItIsEncryptedEither() throws Exception {
     try (var server = new ServerSocket(0); var client = new Socket()) {
-      OwnConnections.opened(client, server.getInetAddress());
-      client.connect(new InetSocketAddress("127.0.0.1", server.getLocalPort()));
+      var target = new InetSocketAddress("127.0.0.1", server.getLocalPort());
+      OwnConnections.opened(client, target);
+      client.connect(target);
       SSLEngine engine = SSLContext.getDefault().createSSLEngine();
       engine.setUseClientMode(false);
       Socket accepted = server.accept();

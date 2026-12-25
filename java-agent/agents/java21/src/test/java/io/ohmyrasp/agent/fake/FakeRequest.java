@@ -27,6 +27,7 @@ public class FakeRequest {
   private String type = "REQUEST";
   private String address = "192.0.2.1";
   private int port = 1;
+  private int ownPort;
   private boolean later;
   private Object user;
   private Object session;
@@ -87,6 +88,12 @@ public class FakeRequest {
     return this;
   }
 
+  /** @param port the one on which the program listens */
+  public FakeRequest to(int port) {
+    ownPort = port;
+    return this;
+  }
+
   /** Whether the program answers in another thread. */
   public FakeRequest later(boolean later) {
     this.later = later;
@@ -134,7 +141,7 @@ public class FakeRequest {
     if (stream == null) stream = new java.io.ByteArrayInputStream(body);
     var buffer = new byte[size];
     for (int count = 0; count >= 0; ) {
-      Object token = OhMyRaspHooks.enterBodyRead(stream);
+      Object[] token = OhMyRaspHooks.enterBodyRead(stream);
       count = stream.read(buffer, 0, size);
       OhMyRaspHooks.exitBodyRead(count, token, buffer, 0);
       if (count <= 0) continue;
@@ -152,6 +159,7 @@ public class FakeRequest {
   public String getDispatcherType() { return type; }
   public String getRemoteAddr() { return address; }
   public int getRemotePort() { return port; }
+  public int getLocalPort() { return ownPort; }
   public String getContentType() { return getHeader("Content-Type"); }
   public int getContentLength() { return headers.containsKey("Content-Length") ? body.length : -1; }
   public String getCharacterEncoding() { return null; }

@@ -16,13 +16,15 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.stream.Stream;
 
 /**
- * The mutation check: {@code Mutation CORPUS UNNOTICED}. It breaks the judgement in every place where it decides
+ * The mutation check: {@code Mutation CORPUS UNNOTICED [REPORT]}. It breaks the judgement in every place where it decides
  * ({@link Breakages}) and asks for each breakage whether a unit test fails or a line of the corpus is judged differently.
  * A breakage that nobody notices is a part of the judgement that could change without any test saying so.
  *
  * <p>{@code UNNOTICED} lists the breakages that are known to go unnoticed, under the reason for each group. The check fails
  * when a breakage goes unnoticed that is not listed, and when a listed one is noticed or gone, so the list cannot grow
  * without somebody writing a line, and cannot keep a line that is no longer true.
+ *
+ * <p>With {@code -Donly=Decoded} it breaks only the places whose names begin like that, which takes much less time.
  */
 final class Mutation {
   /** It judges the corpus again itself, which this check does line by line. */
@@ -40,7 +42,9 @@ final class Mutation {
     Path corpus = Path.of(arguments[0]);
     Path unnoticed = Path.of(arguments[1]);
     Path work = Files.createTempDirectory(Files.createDirectories(Path.of("build")), "broken-judgement");
-    List<Breakage> breakages = Breakages.build(Path.of("src/main/java"), work.resolve("source"), work.resolve("classes"));
+    List<Breakage> all = Breakages.build(Path.of("src/main/java"), work.resolve("source"), work.resolve("classes"));
+    String only = System.getProperty("only", "");
+    List<Breakage> breakages = all.stream().filter(each -> each.name().startsWith(only)).toList();
     var names = new ArrayList<String>();
     var lines = new ArrayList<Map<String, Object>>();
     for (Path file : recordings(corpus)) {
@@ -52,8 +56,8 @@ final class Mutation {
       });
     }
     List<String> tests = tests(Path.of("src/test/java"));
-    String[] byTest = new String[breakages.size()];
-    int[] byLine = new int[breakages.size()];
+    String[] byTest = new String[all.size()];
+    int[] byLine = new int[all.size()];
 
     var places = new ConcurrentLinkedQueue<Breakage>(breakages.stream().filter(each -> !each.atStart()).toList());
     var atStart = new ConcurrentLinkedQueue<Breakage>(breakages.stream().filter(Breakage::atStart).toList());
@@ -63,7 +67,7 @@ final class Mutation {
       var worker = new Thread(null, () -> {
         try {
           var copy = new Copy(work.resolve("classes"));
-          List<?> unbroken = (List<?>) copy.call("start", lines, tests, breakages.size());
+          List<?> unbroken = (List<?>) copy.call("start", lines, tests, all.size());
           if (unbroken.size() > lines.size()) failures.add("unit tests fail before anything is broken: " + unbroken.subList(lines.size(), unbroken.size()));
           for (Breakage place; (place = places.poll()) != null; ) note(place, (Object[]) copy.call("notices", place.id()), byTest, byLine);
           for (Breakage place; (place = atStart.poll()) != null; ) {
@@ -102,6 +106,7 @@ final class Mutation {
     }
 
     Map<String, String> known = known(unnoticed);
+    known.keySet().removeIf(name -> !name.startsWith(only));
     List<String> added = missed.stream().filter(name -> !known.containsKey(name)).toList();
     List<String> stale = known.keySet().stream().filter(name -> !missed.contains(name)).toList();
     added.forEach(name -> System.out.println("not noticed, and not listed: " + name));

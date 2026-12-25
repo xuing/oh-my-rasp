@@ -11,6 +11,7 @@ import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 import io.ohmyrasp.agent.config.StartupSettings;
 import io.ohmyrasp.agent.decision.ControlDocument;
+import io.ohmyrasp.agent.util.ThreadMark;
 import io.ohmyrasp.agent.util.TrustedControlFiles;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -218,14 +219,14 @@ final class SemanticDecisionEngineTest {
       SemanticBrokerClient.OwnIoGuard guard =
           new SemanticBrokerClient.OwnIoGuard() {
             @Override
-            public boolean enter() {
+            public ThreadMark enter() {
               enterCount.incrementAndGet();
-              return true;
+              return ThreadMark.of(new ThreadLocal<ThreadMark>());
             }
 
             @Override
-            public void exit(boolean entered) {
-              if (entered) {
+            public void exit(ThreadMark entered) {
+              if (entered != null) {
                 exitCount.incrementAndGet();
               }
             }

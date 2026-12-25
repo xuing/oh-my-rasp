@@ -149,7 +149,7 @@ final class RequestHooks {
 
   private static void takeOverBody(RequestScope scope) {
     RequestBody body = RequestBodyCapture.current();
-    if (body == null || body.version() == 0 || HookEmission.detectionDisabled()) return;
+    if (body == null || !body.saysMore() || HookEmission.detectionDisabled()) return;
     RequestBodySnapshot read = body.next();
     if (read == null) return;
     scope.context.observeBody(read);
@@ -160,7 +160,7 @@ final class RequestHooks {
     } catch (OhMyRaspBlockException refused) {
       throw refuse(scope, refused);
     } catch (Throwable failure) {
-      HookEmission.quietBody(failure);
+      HookEmission.quiet("requestBody", failure);
     }
   }
 }

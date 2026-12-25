@@ -25,7 +25,7 @@ import zlib
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "common"))
-from agent_jvm import java_major  # noqa: E402
+from agent_jvm import java_major, own_failures  # noqa: E402
 
 SECONDS = 300
 
@@ -150,6 +150,8 @@ def run_program(uses: list[Use], classes: Path, recording: Path, stage: Path, op
             never[current].append(tuple(unquote_plus(word[1:]) for word in line.split()[1:]))
         elif current and line == "failed":
             said[current].append(None)
+    if failures := own_failures(work / "events.jsonl"):
+        raise SystemExit("the agent itself failed: " + "; ".join(failures))
     found = recorded(log)
     return [(each.name, [step for step in said[each.name] if step], never[each.name], found[each.name],
              each.name in said and None not in said[each.name], wrong) for each in uses]

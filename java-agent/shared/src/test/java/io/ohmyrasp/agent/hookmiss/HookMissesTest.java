@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.ohmyrasp.agent.util.ThreadMark;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -178,11 +179,11 @@ final class HookMissesTest {
         written.add(fields);
       }
 
-      @Override public boolean enterOwnIo() {
-        return false;
+      @Override public ThreadMark enterOwnIo() {
+        return null;
       }
 
-      @Override public void exitOwnIo(boolean entered) {}
+      @Override public void exitOwnIo(ThreadMark entered) {}
     }, true);
 
     HookMisses.miss(HookMisses.table().forClass("a/B")[0], classCalling("a/B", null), null, HookMisses.NO_AGENT_CALL, null);
@@ -198,6 +199,31 @@ final class HookMissesTest {
     HookExpectations table = HookExpectations.parse("U a/B report m()V\n");
     HookMisses.miss(table.forClass("a/B")[0], classCalling("a/B", null), null, HookMisses.NO_AGENT_CALL, null);
     assertNull(HookMisses.table());
+  }
+
+  @Test
+  void aFailureOfTheAgentIsToldOnceForEachPlace() {
+    List<String> written = new ArrayList<String>();
+    HookMisses.start(HookExpectations.parse(""), recorder(written), true);
+    for (int i = 0; i < 3; i++) {
+      HookMisses.failed("UseFile", failureAt("Keeping", 88, "password=" + i));
+    }
+    HookMisses.failed("UseFile", failureAt("Keeping", 90, ""));
+    assertEquals(2, written.size(), written.toString());
+    assertTrue(written.get(0).contains("\"at\":\"io.ohmyrasp.agent.observe.Keeping.at:88\""), written.get(0));
+    assertFalse(written.toString().contains("password"), "a message may quote what a client sent");
+    for (int i = 0; i < 2 * HookMisses.LIMIT; i++) {
+      HookMisses.failed("Start", failureAt("Code", i, ""));
+    }
+    assertEquals(HookMisses.LIMIT, written.size());
+  }
+
+  private static RuntimeException failureAt(String type, int line, String message) {
+    RuntimeException failure = new IllegalStateException(message);
+    failure.setStackTrace(new StackTraceElement[] {
+        new StackTraceElement("java.util.HashMap", "hash", "HashMap.java", 338),
+        new StackTraceElement("io.ohmyrasp.agent.observe." + type, "at", type + ".java", line)});
+    return failure;
   }
 
   // ---- what a queued miss keeps and how much of it -----------------------------------------------------
@@ -272,11 +298,11 @@ final class HookMissesTest {
         throw new IllegalStateException("sink down");
       }
 
-      @Override public boolean enterOwnIo() {
-        return false;
+      @Override public ThreadMark enterOwnIo() {
+        return null;
       }
 
-      @Override public void exitOwnIo(boolean entered) {}
+      @Override public void exitOwnIo(ThreadMark entered) {}
     });
 
     HookMisses.miss(HookMisses.table().forClass("a/B")[0], classCalling("a/B", null), null, HookMisses.NO_AGENT_CALL, null);
@@ -317,21 +343,22 @@ final class HookMissesTest {
     java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("hook-miss-origin");
     try {
       final List<String> marks = new ArrayList<String>();
+      final ThreadMark mark = ThreadMark.of(new ThreadLocal<ThreadMark>());
       HookMissSink sink = new HookMissSink() {
         @Override public void write(String diagnostic, String fields) {}
 
-        @Override public boolean enterOwnIo() {
+        @Override public ThreadMark enterOwnIo() {
           marks.add("enter");
-          return true;
+          return mark;
         }
 
-        @Override public void exitOwnIo(boolean entered) {
-          marks.add("exit " + entered);
+        @Override public void exitOwnIo(ThreadMark entered) {
+          marks.add(entered == mark ? "exit" : "exit without the mark");
         }
       };
       java.io.File small = jarWithManifest(dir.resolve("small-1.2.3.jar"), "Implementation-Version: 1.2.3\n");
       assertEquals("1.2.3", originOf(small).version(sink));
-      assertEquals(Arrays.asList("enter", "exit true"), marks, "the mark is set before the first file call and cleared after");
+      assertEquals(Arrays.asList("enter", "exit"), marks, "the mark is set before the first file call and cleared after");
 
       marks.clear();
       StringBuilder padding = new StringBuilder("Implementation-Version: 9.9.9\n");
@@ -343,7 +370,7 @@ final class HookMissesTest {
 
       marks.clear();
       assertNull(originOf(new java.io.File(dir.toFile(), "missing.jar")).version(sink), "no such file");
-      assertEquals(Arrays.asList("enter", "exit true"), marks, "the mark covers the check that the file exists too");
+      assertEquals(Arrays.asList("enter", "exit"), marks, "the mark covers the check that the file exists too");
 
       marks.clear();
       HookMisses.Origin directory = HookMisses.Origin.of(new ProtectionDomain(
@@ -387,11 +414,11 @@ final class HookMissesTest {
         written.add(fields);
       }
 
-      @Override public boolean enterOwnIo() {
-        return false;
+      @Override public ThreadMark enterOwnIo() {
+        return null;
       }
 
-      @Override public void exitOwnIo(boolean entered) {}
+      @Override public void exitOwnIo(ThreadMark entered) {}
     };
   }
 

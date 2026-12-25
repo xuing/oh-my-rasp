@@ -1539,13 +1539,10 @@ io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/HttpServletRe
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/HttpServletRequestImpl getRequestDispatcher (Ljava/lang/String;)Ljavax/servlet/RequestDispatcher; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeForward @ ForwardHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/PartImpl getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterUploadName @ ParameterHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/ServletContextImpl getRequestDispatcher (Ljava/lang/String;)Ljavax/servlet/RequestDispatcher; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeForward @ ForwardHookModule
-io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x3 @ RequestBodyHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/ServletOutputStreamImpl resetBuffer ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterResponseReset @ ResponseHookModule
@@ -1553,13 +1550,10 @@ io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/ServletOutput
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/ServletOutputStreamImpl write ([BII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseBytes @ ResponseHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/ServletPrintWriter write (Ljava/lang/String;II)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseString @ ResponseHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/ServletPrintWriter write ([CII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseChars @ ResponseHookModule
-io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x3 @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/core/ManagedFilter doFilter (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Ljavax/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterRequest @ EntranceHookModule
@@ -1571,13 +1565,10 @@ io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/HttpServletRe
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/HttpServletRequestImpl getRequestDispatcher (Ljava/lang/String;)Ljavax/servlet/RequestDispatcher; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeForward @ ForwardHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/PartImpl getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterUploadName @ ParameterHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/ServletContextImpl getRequestDispatcher (Ljava/lang/String;)Ljavax/servlet/RequestDispatcher; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeForward @ ForwardHookModule
-io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x3 @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/ServletOutputStreamImpl resetBuffer ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterResponseReset @ ResponseHookModule
@@ -1585,13 +1576,10 @@ io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/ServletOutput
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/ServletOutputStreamImpl write ([BII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseBytes @ ResponseHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/ServletPrintWriter write (Ljava/lang/String;II)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseString @ ResponseHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/ServletPrintWriter write ([CII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseChars @ ResponseHookModule
-io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x3 @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/core/ManagedFilter doFilter (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Ljavax/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterRequest @ EntranceHookModule
@@ -1603,13 +1591,10 @@ io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/HttpServletRe
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/HttpServletRequestImpl getRequestDispatcher (Ljava/lang/String;)Ljavax/servlet/RequestDispatcher; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeForward @ ForwardHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/PartImpl getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterUploadName @ ParameterHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/ServletContextImpl getRequestDispatcher (Ljava/lang/String;)Ljavax/servlet/RequestDispatcher; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeForward @ ForwardHookModule
-io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x3 @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/ServletOutputStreamImpl resetBuffer ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterResponseReset @ ResponseHookModule
@@ -1617,13 +1602,10 @@ io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/ServletOutput
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/ServletOutputStreamImpl write ([BII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseBytes @ ResponseHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/ServletPrintWriter write (Ljava/lang/String;II)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseString @ ResponseHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/ServletPrintWriter write ([CII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseChars @ ResponseHookModule
-io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x3 @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/core/ManagedFilter doFilter (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Ljakarta/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterRequest @ EntranceHookModule
@@ -1635,13 +1617,10 @@ io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/HttpServletRe
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/HttpServletRequestImpl getRequestDispatcher (Ljava/lang/String;)Ljakarta/servlet/RequestDispatcher; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeForward @ ForwardHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/PartImpl getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterUploadName @ ParameterHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/ServletContextImpl getRequestDispatcher (Ljava/lang/String;)Ljakarta/servlet/RequestDispatcher; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeForward @ ForwardHookModule
-io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x3 @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/ServletOutputStreamImpl resetBuffer ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterResponseReset @ ResponseHookModule
@@ -1649,13 +1628,10 @@ io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/ServletOutput
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/ServletOutputStreamImpl write ([BII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseBytes @ ResponseHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/ServletPrintWriter write (Ljava/lang/String;II)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseString @ ResponseHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/ServletPrintWriter write ([CII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseChars @ ResponseHookModule
-io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x3 @ RequestBodyHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/core/ManagedFilter doFilter (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Ljakarta/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterRequest @ EntranceHookModule
@@ -1667,13 +1643,10 @@ io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/HttpS
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/HttpServletRequestImpl getRequestDispatcher (Ljava/lang/String;)Ljakarta/servlet/RequestDispatcher; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeForward @ ForwardHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/PartImpl getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterUploadName @ ParameterHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/ServletContextImpl getRequestDispatcher (Ljava/lang/String;)Ljakarta/servlet/RequestDispatcher; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeForward @ ForwardHookModule
-io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x3 @ RequestBodyHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/ServletOutputStreamImpl resetBuffer ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterResponseReset @ ResponseHookModule
@@ -1681,13 +1654,10 @@ io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/Servl
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/ServletOutputStreamImpl write ([BII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseBytes @ ResponseHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/ServletPrintWriter write (Ljava/lang/String;II)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseString @ ResponseHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/ServletPrintWriter write ([CII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseChars @ ResponseHookModule
-io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x3 @ RequestBodyHookModule
 it.geosolutions.jaiext.jiffle:jt-jiffle-language 1.1.20 it/geosolutions/jaiext/jiffle/Jiffle setScript (Ljava/lang/String;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeEvaluate @ EvaluateHookModule
@@ -2595,10 +2565,8 @@ org.apache.spark:spark-core_2.12 2.4.8 org/spark_project/jetty/continuation/Cont
 org.apache.spark:spark-core_2.12 2.4.8 org/spark_project/jetty/continuation/ContinuationFilter doFilter (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Ljavax/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitRequest x2 @ EntranceHookModule
 org.apache.spark:spark-core_2.12 2.4.8 org/spark_project/jetty/continuation/ContinuationFilter doFilter (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Ljavax/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.isRefused @ EntranceHookModule
 org.apache.spark:spark-core_2.12 2.4.8 org/spark_project/jetty/http/MultiPartFormInputStream$MultiPart getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterUploadName @ ParameterHookModule
-org.apache.spark:spark-core_2.12 2.4.8 org/spark_project/jetty/server/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.spark:spark-core_2.12 2.4.8 org/spark_project/jetty/server/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.spark:spark-core_2.12 2.4.8 org/spark_project/jetty/server/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.spark:spark-core_2.12 2.4.8 org/spark_project/jetty/server/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.spark:spark-core_2.12 2.4.8 org/spark_project/jetty/server/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.spark:spark-core_2.12 2.4.8 org/spark_project/jetty/server/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
 org.apache.spark:spark-core_2.12 2.4.8 org/spark_project/jetty/server/HttpOutput resetBuffer ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterResponseReset @ ResponseHookModule
@@ -2692,10 +2660,8 @@ org.apache.spark:spark-core_2.12 3.5.10 org/sparkproject/jetty/continuation/Cont
 org.apache.spark:spark-core_2.12 3.5.10 org/sparkproject/jetty/continuation/ContinuationFilter doFilter (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Ljavax/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitRequest x2 @ EntranceHookModule
 org.apache.spark:spark-core_2.12 3.5.10 org/sparkproject/jetty/continuation/ContinuationFilter doFilter (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Ljavax/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.isRefused @ EntranceHookModule
 org.apache.spark:spark-core_2.12 3.5.10 org/sparkproject/jetty/http/MultiPartFormInputStream$MultiPart getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterUploadName @ ParameterHookModule
-org.apache.spark:spark-core_2.12 3.5.10 org/sparkproject/jetty/server/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.spark:spark-core_2.12 3.5.10 org/sparkproject/jetty/server/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.spark:spark-core_2.12 3.5.10 org/sparkproject/jetty/server/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.spark:spark-core_2.12 3.5.10 org/sparkproject/jetty/server/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.spark:spark-core_2.12 3.5.10 org/sparkproject/jetty/server/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.spark:spark-core_2.12 3.5.10 org/sparkproject/jetty/server/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
 org.apache.spark:spark-core_2.12 3.5.10 org/sparkproject/jetty/server/HttpOutput resetBuffer ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterResponseReset @ ResponseHookModule
@@ -2801,13 +2767,10 @@ org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/Filte
 org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/FilterHolder$Wrapper doFilter (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Ljakarta/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterRequest @ EntranceHookModule
 org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/FilterHolder$Wrapper doFilter (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Ljakarta/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitRequest x2 @ EntranceHookModule
 org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/FilterHolder$Wrapper doFilter (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Ljakarta/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.isRefused @ EntranceHookModule
-org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/HttpInput read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/HttpInput read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/HttpInput read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
 org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/HttpOutput resetBuffer ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterResponseReset @ ResponseHookModule
@@ -2843,13 +2806,10 @@ org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/Servl
 org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/ServletHolder$Wrapper service (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitRequest x2 @ EntranceHookModule
 org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/ServletHolder$Wrapper service (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.isRefused @ EntranceHookModule
 org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/ServletMultiPartFormData$ServletPart getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterUploadName @ ParameterHookModule
-org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/util/ServletInputStreamWrapper read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/util/ServletInputStreamWrapper read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/util/ServletInputStreamWrapper read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/util/ServletInputStreamWrapper read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/util/ServletInputStreamWrapper read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/util/ServletInputStreamWrapper read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/util/ServletInputStreamWrapper read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/util/ServletInputStreamWrapper read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlet/util/ServletInputStreamWrapper read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
 org.apache.spark:spark-core_2.13 4.3.0 org/sparkproject/jetty/ee10/servlets/CrossOriginFilter doFilter (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Ljakarta/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterRequest @ EntranceHookModule
@@ -2988,28 +2948,20 @@ org.apache.tomcat.embed:tomcat-embed-core 10.1.62 jakarta/servlet/http/HttpFilte
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 jakarta/servlet/http/HttpServlet service (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterRequest @ EntranceHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 jakarta/servlet/http/HttpServlet service (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitRequest x2 @ EntranceHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 jakarta/servlet/http/HttpServlet service (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.isRefused @ EntranceHookModule
-org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteInputStream read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteInputStream read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteInputStream read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyLine x2 @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/OutputBuffer doFlush (Z)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeResponseFlush @ ResponseHookModule
@@ -3091,13 +3043,10 @@ org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/loader/Web
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/loader/WebappClassLoaderBase loadClass (Ljava/lang/String;)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.load @ AgentReachHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/loader/WebappClassLoaderBase loadClass (Ljava/lang/String;Z)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.isAgents @ AgentReachHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/loader/WebappClassLoaderBase loadClass (Ljava/lang/String;Z)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.load @ AgentReachHookModule
-org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/coyote/http11/upgrade/UpgradeServletInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/coyote/http11/upgrade/UpgradeServletInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/coyote/http11/upgrade/UpgradeServletInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x3 @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/tomcat/util/net/openssl/OpenSSLEngine unwrap (Ljava/nio/ByteBuffer;[Ljava/nio/ByteBuffer;II)Ljavax/net/ssl/SSLEngineResult; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterReceive x5 @ ArrivalHookModule
@@ -3109,28 +3058,20 @@ org.apache.tomcat.embed:tomcat-embed-core 11.0.29 jakarta/servlet/http/HttpFilte
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 jakarta/servlet/http/HttpServlet service (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterRequest @ EntranceHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 jakarta/servlet/http/HttpServlet service (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitRequest x2 @ EntranceHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 jakarta/servlet/http/HttpServlet service (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.isRefused @ EntranceHookModule
-org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteInputStream read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteInputStream read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteInputStream read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyLine x2 @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/OutputBuffer doFlush (Z)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeResponseFlush @ ResponseHookModule
@@ -3206,13 +3147,10 @@ org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/loader/Web
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/loader/WebappClassLoaderBase loadClass (Ljava/lang/String;)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.load @ AgentReachHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/loader/WebappClassLoaderBase loadClass (Ljava/lang/String;Z)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.isAgents @ AgentReachHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/loader/WebappClassLoaderBase loadClass (Ljava/lang/String;Z)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.load @ AgentReachHookModule
-org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/coyote/http11/upgrade/UpgradeServletInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/coyote/http11/upgrade/UpgradeServletInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/coyote/http11/upgrade/UpgradeServletInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x3 @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/tomcat/util/net/openssl/OpenSSLEngine unwrap (Ljava/nio/ByteBuffer;[Ljava/nio/ByteBuffer;II)Ljavax/net/ssl/SSLEngineResult; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterReceive x5 @ ArrivalHookModule
@@ -3224,28 +3162,20 @@ org.apache.tomcat.embed:tomcat-embed-core 9.0.124 javax/servlet/http/HttpFilter 
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 javax/servlet/http/HttpServlet service (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterRequest @ EntranceHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 javax/servlet/http/HttpServlet service (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitRequest x2 @ EntranceHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 javax/servlet/http/HttpServlet service (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.isRefused @ EntranceHookModule
-org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteInputStream read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteInputStream read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteInputStream read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyLine x2 @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/OutputBuffer doFlush (Z)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeResponseFlush @ ResponseHookModule
@@ -3327,39 +3257,28 @@ org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/loader/Web
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/loader/WebappClassLoaderBase loadClass (Ljava/lang/String;)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.load @ AgentReachHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/loader/WebappClassLoaderBase loadClass (Ljava/lang/String;Z)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.isAgents @ AgentReachHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/loader/WebappClassLoaderBase loadClass (Ljava/lang/String;Z)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.load @ AgentReachHookModule
-org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/coyote/http11/upgrade/UpgradeServletInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/coyote/http11/upgrade/UpgradeServletInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/coyote/http11/upgrade/UpgradeServletInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x3 @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/tomcat/util/net/openssl/OpenSSLEngine unwrap (Ljava/nio/ByteBuffer;[Ljava/nio/ByteBuffer;II)Ljavax/net/ssl/SSLEngineResult; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterReceive x5 @ ArrivalHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/tomcat/util/net/openssl/OpenSSLEngine unwrap (Ljava/nio/ByteBuffer;[Ljava/nio/ByteBuffer;II)Ljavax/net/ssl/SSLEngineResult; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeReceive @ ArrivalHookModule
-org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteInputStream read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteInputStream read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteInputStream read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyLine x2 @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/OutputBuffer doFlush (Z)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeResponseFlush @ ResponseHookModule
@@ -3438,28 +3357,20 @@ org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/loader/WebappClass
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/loader/WebappClassLoaderBase loadClass (Ljava/lang/String;)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.load @ AgentReachHookModule
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/loader/WebappClassLoaderBase loadClass (Ljava/lang/String;Z)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.isAgents @ AgentReachHookModule
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/loader/WebappClassLoaderBase loadClass (Ljava/lang/String;Z)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.load @ AgentReachHookModule
-org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteInputStream read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteInputStream read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteInputStream read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyLine x2 @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/OutputBuffer doFlush (Z)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeResponseFlush @ ResponseHookModule
@@ -3541,28 +3452,20 @@ org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/loader/WebappClass
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/loader/WebappClassLoaderBase loadClass (Ljava/lang/String;)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.load @ AgentReachHookModule
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/loader/WebappClassLoaderBase loadClass (Ljava/lang/String;Z)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.isAgents @ AgentReachHookModule
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/loader/WebappClassLoaderBase loadClass (Ljava/lang/String;Z)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.load @ AgentReachHookModule
-org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteInputStream read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteInputStream read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteInputStream read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyLine x2 @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/OutputBuffer doFlush (Z)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeResponseFlush @ ResponseHookModule
@@ -3638,28 +3541,20 @@ org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/loader/WebappClass
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/loader/WebappClassLoaderBase loadClass (Ljava/lang/String;)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.load @ AgentReachHookModule
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/loader/WebappClassLoaderBase loadClass (Ljava/lang/String;Z)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.isAgents @ AgentReachHookModule
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/loader/WebappClassLoaderBase loadClass (Ljava/lang/String;Z)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.load @ AgentReachHookModule
-org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyLine x2 @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/OutputBuffer doFlush (Z)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeResponseFlush @ ResponseHookModule
@@ -3744,28 +3639,20 @@ org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/websocket/WsHttpSe
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/websocket/WsHttpServletRequestWrapper getParameterMap ()Ljava/util/Map; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterParameterAccess @ ParameterHookModule
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/websocket/WsHttpServletRequestWrapper getParameterValues (Ljava/lang/String;)[Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterParameterAccess @ ParameterHookModule
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/websocket/WsHttpServletRequestWrapper getRequestDispatcher (Ljava/lang/String;)Ljavax/servlet/RequestDispatcher; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeForward @ ForwardHookModule
-org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteInputStream read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteInputStream read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteInputStream read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyLine x2 @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/OutputBuffer doFlush (Z)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeResponseFlush @ ResponseHookModule
@@ -3850,28 +3737,20 @@ org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/loader/WebappClass
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/ssi/SSIFilter doFilter (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Ljavax/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterRequest @ EntranceHookModule
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/ssi/SSIFilter doFilter (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Ljavax/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitRequest x2 @ EntranceHookModule
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/ssi/SSIFilter doFilter (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Ljavax/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.isRefused @ EntranceHookModule
-org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteInputStream read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteInputStream read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteInputStream read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteReader read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteReader read ([C)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteReader read ([CII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyChars @ RequestBodyHookModule
-org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyLine x2 @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/OutputBuffer doFlush (Z)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeResponseFlush @ ResponseHookModule
@@ -3953,35 +3832,26 @@ org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/loader/WebappClass
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/loader/WebappClassLoaderBase loadClass (Ljava/lang/String;)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.load @ AgentReachHookModule
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/loader/WebappClassLoaderBase loadClass (Ljava/lang/String;Z)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.isAgents @ AgentReachHookModule
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/loader/WebappClassLoaderBase loadClass (Ljava/lang/String;Z)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.load @ AgentReachHookModule
-org.apache.tomcat:tomcat-coyote 11.0.30 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-coyote 11.0.30 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-coyote 11.0.30 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.tomcat:tomcat-coyote 11.0.30 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-coyote 11.0.30 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-coyote 11.0.30 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat:tomcat-coyote 11.0.30 org/apache/coyote/http11/upgrade/UpgradeServletInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-coyote 11.0.30 org/apache/coyote/http11/upgrade/UpgradeServletInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-coyote 11.0.30 org/apache/coyote/http11/upgrade/UpgradeServletInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x3 @ RequestBodyHookModule
 org.apache.tomcat:tomcat-coyote 11.0.30 org/apache/tomcat/util/net/openssl/OpenSSLEngine unwrap (Ljava/nio/ByteBuffer;[Ljava/nio/ByteBuffer;II)Ljavax/net/ssl/SSLEngineResult; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterReceive x5 @ ArrivalHookModule
 org.apache.tomcat:tomcat-coyote 11.0.30 org/apache/tomcat/util/net/openssl/OpenSSLEngine unwrap (Ljava/nio/ByteBuffer;[Ljava/nio/ByteBuffer;II)Ljavax/net/ssl/SSLEngineResult; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeReceive @ ArrivalHookModule
-org.apache.tomcat:tomcat-coyote 8.5.100 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-coyote 8.5.100 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-coyote 8.5.100 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.tomcat:tomcat-coyote 8.5.100 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-coyote 8.5.100 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-coyote 8.5.100 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.tomcat:tomcat-coyote 8.5.100 org/apache/coyote/http11/upgrade/UpgradeServletInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-coyote 8.5.100 org/apache/coyote/http11/upgrade/UpgradeServletInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-coyote 8.5.100 org/apache/coyote/http11/upgrade/UpgradeServletInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x3 @ RequestBodyHookModule
 org.apache.tomcat:tomcat-coyote 8.5.100 org/apache/tomcat/util/net/openssl/OpenSSLEngine unwrap (Ljava/nio/ByteBuffer;[Ljava/nio/ByteBuffer;II)Ljavax/net/ssl/SSLEngineResult; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterReceive x5 @ ArrivalHookModule
 org.apache.tomcat:tomcat-coyote 8.5.100 org/apache/tomcat/util/net/openssl/OpenSSLEngine unwrap (Ljava/nio/ByteBuffer;[Ljava/nio/ByteBuffer;II)Ljavax/net/ssl/SSLEngineResult; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeReceive @ ArrivalHookModule
-org.apache.tomcat:tomcat-coyote 9.0.125 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-coyote 9.0.125 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-coyote 9.0.125 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.apache.tomcat:tomcat-coyote 9.0.125 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-coyote 9.0.125 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-coyote 9.0.125 org/apache/coyote/http11/upgrade/UpgradeServletInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
-org.apache.tomcat:tomcat-coyote 9.0.125 org/apache/coyote/http11/upgrade/UpgradeServletInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-coyote 9.0.125 org/apache/coyote/http11/upgrade/UpgradeServletInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-coyote 9.0.125 org/apache/coyote/http11/upgrade/UpgradeServletInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x3 @ RequestBodyHookModule
 org.apache.tomcat:tomcat-coyote 9.0.125 org/apache/tomcat/util/net/openssl/OpenSSLEngine unwrap (Ljava/nio/ByteBuffer;[Ljava/nio/ByteBuffer;II)Ljavax/net/ssl/SSLEngineResult; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterReceive x5 @ ArrivalHookModule
@@ -4139,13 +4009,10 @@ org.eclipse.jetty.ee10:jetty-ee10-servlet 12.0.41 org/eclipse/jetty/ee10/servlet
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.0.41 org/eclipse/jetty/ee10/servlet/FilterHolder$Wrapper doFilter (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Ljakarta/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterRequest @ EntranceHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.0.41 org/eclipse/jetty/ee10/servlet/FilterHolder$Wrapper doFilter (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Ljakarta/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitRequest x2 @ EntranceHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.0.41 org/eclipse/jetty/ee10/servlet/FilterHolder$Wrapper doFilter (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Ljakarta/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.isRefused @ EntranceHookModule
-org.eclipse.jetty.ee10:jetty-ee10-servlet 12.0.41 org/eclipse/jetty/ee10/servlet/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.0.41 org/eclipse/jetty/ee10/servlet/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.0.41 org/eclipse/jetty/ee10/servlet/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.eclipse.jetty.ee10:jetty-ee10-servlet 12.0.41 org/eclipse/jetty/ee10/servlet/HttpInput read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.0.41 org/eclipse/jetty/ee10/servlet/HttpInput read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.0.41 org/eclipse/jetty/ee10/servlet/HttpInput read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.eclipse.jetty.ee10:jetty-ee10-servlet 12.0.41 org/eclipse/jetty/ee10/servlet/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.0.41 org/eclipse/jetty/ee10/servlet/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.0.41 org/eclipse/jetty/ee10/servlet/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.0.41 org/eclipse/jetty/ee10/servlet/HttpOutput resetBuffer ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterResponseReset @ ResponseHookModule
@@ -4192,13 +4059,10 @@ org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/FilterHolder$Wrapper doFilter (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Ljakarta/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterRequest @ EntranceHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/FilterHolder$Wrapper doFilter (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Ljakarta/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitRequest x2 @ EntranceHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/FilterHolder$Wrapper doFilter (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Ljakarta/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.isRefused @ EntranceHookModule
-org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/HttpInput read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/HttpInput read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/HttpInput read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/HttpOutput resetBuffer ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterResponseReset @ ResponseHookModule
@@ -4234,13 +4098,10 @@ org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/ServletHolder$Wrapper service (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitRequest x2 @ EntranceHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/ServletHolder$Wrapper service (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.isRefused @ EntranceHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/ServletMultiPartFormData$ServletPart getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterUploadName @ ParameterHookModule
-org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/util/ServletInputStreamWrapper read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/util/ServletInputStreamWrapper read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/util/ServletInputStreamWrapper read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/util/ServletInputStreamWrapper read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/util/ServletInputStreamWrapper read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/util/ServletInputStreamWrapper read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/util/ServletInputStreamWrapper read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/util/ServletInputStreamWrapper read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/util/ServletInputStreamWrapper read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/CrossContextServletContext getRequestDispatcher (Ljava/lang/String;)Ljakarta/servlet/RequestDispatcher; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeForward @ ForwardHookModule
@@ -4254,13 +4115,10 @@ org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/FilterHolder$Wrapper doFilter (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Ljakarta/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterRequest @ EntranceHookModule
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/FilterHolder$Wrapper doFilter (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Ljakarta/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitRequest x2 @ EntranceHookModule
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/FilterHolder$Wrapper doFilter (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Ljakarta/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.isRefused @ EntranceHookModule
-org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/HttpInput read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/HttpInput read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/HttpInput read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/HttpOutput resetBuffer ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterResponseReset @ ResponseHookModule
@@ -4296,26 +4154,20 @@ org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/ServletHolder$Wrapper service (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitRequest x2 @ EntranceHookModule
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/ServletHolder$Wrapper service (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.isRefused @ EntranceHookModule
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/ServletMultiPartFormData$ServletPart getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterUploadName @ ParameterHookModule
-org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/util/ServletInputStreamWrapper read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/util/ServletInputStreamWrapper read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/util/ServletInputStreamWrapper read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/util/ServletInputStreamWrapper read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/util/ServletInputStreamWrapper read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/util/ServletInputStreamWrapper read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/util/ServletInputStreamWrapper read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/util/ServletInputStreamWrapper read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/util/ServletInputStreamWrapper read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee8:jetty-ee8-nested 12.0.41 org/eclipse/jetty/ee8/nested/ContextHandler loadClass (Ljava/lang/String;)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.isAgents @ AgentReachHookModule
 org.eclipse.jetty.ee8:jetty-ee8-nested 12.0.41 org/eclipse/jetty/ee8/nested/ContextHandler loadClass (Ljava/lang/String;)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.load @ AgentReachHookModule
 org.eclipse.jetty.ee8:jetty-ee8-nested 12.0.41 org/eclipse/jetty/ee8/nested/ContextHandler$APIContext getRequestDispatcher (Ljava/lang/String;)Ljavax/servlet/RequestDispatcher; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeForward @ ForwardHookModule
 org.eclipse.jetty.ee8:jetty-ee8-nested 12.0.41 org/eclipse/jetty/ee8/nested/CrossContextServletContext getRequestDispatcher (Ljava/lang/String;)Ljavax/servlet/RequestDispatcher; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeForward @ ForwardHookModule
-org.eclipse.jetty.ee8:jetty-ee8-nested 12.0.41 org/eclipse/jetty/ee8/nested/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee8:jetty-ee8-nested 12.0.41 org/eclipse/jetty/ee8/nested/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee8:jetty-ee8-nested 12.0.41 org/eclipse/jetty/ee8/nested/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.eclipse.jetty.ee8:jetty-ee8-nested 12.0.41 org/eclipse/jetty/ee8/nested/HttpInput read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee8:jetty-ee8-nested 12.0.41 org/eclipse/jetty/ee8/nested/HttpInput read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee8:jetty-ee8-nested 12.0.41 org/eclipse/jetty/ee8/nested/HttpInput read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.eclipse.jetty.ee8:jetty-ee8-nested 12.0.41 org/eclipse/jetty/ee8/nested/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee8:jetty-ee8-nested 12.0.41 org/eclipse/jetty/ee8/nested/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee8:jetty-ee8-nested 12.0.41 org/eclipse/jetty/ee8/nested/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee8:jetty-ee8-nested 12.0.41 org/eclipse/jetty/ee8/nested/HttpOutput resetBuffer ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterResponseReset @ ResponseHookModule
@@ -4332,13 +4184,10 @@ org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/Cont
 org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/ContextHandler loadClass (Ljava/lang/String;)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.load @ AgentReachHookModule
 org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/ContextHandler$APIContext getRequestDispatcher (Ljava/lang/String;)Ljakarta/servlet/RequestDispatcher; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeForward @ ForwardHookModule
 org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/CrossContextServletContext getRequestDispatcher (Ljava/lang/String;)Ljakarta/servlet/RequestDispatcher; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeForward @ ForwardHookModule
-org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/HttpInput read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/HttpInput read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/HttpInput read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/HttpOutput resetBuffer ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterResponseReset @ ResponseHookModule
@@ -4352,13 +4201,10 @@ org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/Requ
 org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/Request getParameterValues (Ljava/lang/String;)[Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterParameterAccess x2 @ ParameterHookModule
 org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/Request getRequestDispatcher (Ljava/lang/String;)Ljakarta/servlet/RequestDispatcher; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeForward @ ForwardHookModule
 org.eclipse.jetty:jetty-http 9.4.57.v20241219 org/eclipse/jetty/http/MultiPartFormInputStream$MultiPart getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterUploadName @ ParameterHookModule
-org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/HttpInput read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/HttpInput read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/HttpInput read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/HttpOutput resetBuffer ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterResponseReset @ ResponseHookModule
@@ -4375,13 +4221,10 @@ org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/handler/ContextH
 org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/handler/ContextHandler loadClass (Ljava/lang/String;)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.load @ AgentReachHookModule
 org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/handler/ContextHandler$Context getRequestDispatcher (Ljava/lang/String;)Ljavax/servlet/RequestDispatcher; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeForward @ ForwardHookModule
 org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/handler/ContextHandler$StaticContext getRequestDispatcher (Ljava/lang/String;)Ljavax/servlet/RequestDispatcher; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeForward @ ForwardHookModule
-org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/HttpInput read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/HttpInput read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/HttpInput read (Ljava/nio/ByteBuffer;)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/HttpOutput resetBuffer ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterResponseReset @ ResponseHookModule
@@ -4398,10 +4241,8 @@ org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/handler/ContextH
 org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/handler/ContextHandler loadClass (Ljava/lang/String;)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.load @ AgentReachHookModule
 org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/handler/ContextHandler$Context getRequestDispatcher (Ljava/lang/String;)Ljakarta/servlet/RequestDispatcher; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeForward @ ForwardHookModule
 org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/handler/ContextHandler$StaticContext getRequestDispatcher (Ljava/lang/String;)Ljakarta/servlet/RequestDispatcher; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeForward @ ForwardHookModule
-org.eclipse.jetty:jetty-server 9.4.57.v20241219 org/eclipse/jetty/server/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 9.4.57.v20241219 org/eclipse/jetty/server/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 9.4.57.v20241219 org/eclipse/jetty/server/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.eclipse.jetty:jetty-server 9.4.57.v20241219 org/eclipse/jetty/server/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 9.4.57.v20241219 org/eclipse/jetty/server/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 9.4.57.v20241219 org/eclipse/jetty/server/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 9.4.57.v20241219 org/eclipse/jetty/server/HttpOutput resetBuffer ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterResponseReset @ ResponseHookModule
@@ -5066,6 +4907,8 @@ org.openjdk.nashorn:nashorn-core 15.0 org/openjdk/nashorn/api/scripting/NashornS
 org.openjdk.nashorn:nashorn-core 15.0 org/openjdk/nashorn/api/scripting/NashornScriptEngine compile (Ljava/lang/String;)Ljavax/script/CompiledScript; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeEvaluate @ EvaluateHookModule
 org.openjdk.nashorn:nashorn-core 15.0 org/openjdk/nashorn/api/scripting/NashornScriptEngine eval (Ljava/io/Reader;Ljavax/script/ScriptContext;)Ljava/lang/Object; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeEvaluate @ EvaluateHookModule
 org.openjdk.nashorn:nashorn-core 15.0 org/openjdk/nashorn/api/scripting/NashornScriptEngine eval (Ljava/lang/String;Ljavax/script/ScriptContext;)Ljava/lang/Object; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeEvaluate @ EvaluateHookModule
+org.openjdk.nashorn:nashorn-core 15.0 org/openjdk/nashorn/internal/runtime/Context eval (Lorg/openjdk/nashorn/internal/runtime/ScriptObject;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeEvaluate @ EvaluateHookModule
+org.openjdk.nashorn:nashorn-core 15.0 org/openjdk/nashorn/internal/runtime/Context eval (Lorg/openjdk/nashorn/internal/runtime/ScriptObject;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;ZZ)Ljava/lang/Object; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeEvaluate @ EvaluateHookModule
 org.openjdk.nashorn:nashorn-core 15.0 org/openjdk/nashorn/internal/runtime/ScriptLoader loadClass (Ljava/lang/String;Z)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.isAgents @ AgentReachHookModule
 org.openjdk.nashorn:nashorn-core 15.0 org/openjdk/nashorn/internal/runtime/ScriptLoader loadClass (Ljava/lang/String;Z)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.load @ AgentReachHookModule
 org.openjdk.nashorn:nashorn-core 15.0 org/openjdk/nashorn/internal/runtime/linker/JavaAdapterClassLoader$2 loadClass (Ljava/lang/String;Z)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.isAgents @ AgentReachHookModule
@@ -5074,6 +4917,8 @@ org.openjdk.nashorn:nashorn-core 15.7 org/openjdk/nashorn/api/scripting/NashornS
 org.openjdk.nashorn:nashorn-core 15.7 org/openjdk/nashorn/api/scripting/NashornScriptEngine compile (Ljava/lang/String;)Ljavax/script/CompiledScript; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeEvaluate @ EvaluateHookModule
 org.openjdk.nashorn:nashorn-core 15.7 org/openjdk/nashorn/api/scripting/NashornScriptEngine eval (Ljava/io/Reader;Ljavax/script/ScriptContext;)Ljava/lang/Object; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeEvaluate @ EvaluateHookModule
 org.openjdk.nashorn:nashorn-core 15.7 org/openjdk/nashorn/api/scripting/NashornScriptEngine eval (Ljava/lang/String;Ljavax/script/ScriptContext;)Ljava/lang/Object; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeEvaluate @ EvaluateHookModule
+org.openjdk.nashorn:nashorn-core 15.7 org/openjdk/nashorn/internal/runtime/Context eval (Lorg/openjdk/nashorn/internal/runtime/ScriptObject;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeEvaluate @ EvaluateHookModule
+org.openjdk.nashorn:nashorn-core 15.7 org/openjdk/nashorn/internal/runtime/Context eval (Lorg/openjdk/nashorn/internal/runtime/ScriptObject;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;ZZ)Ljava/lang/Object; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeEvaluate @ EvaluateHookModule
 org.openjdk.nashorn:nashorn-core 15.7 org/openjdk/nashorn/internal/runtime/ScriptLoader loadClass (Ljava/lang/String;Z)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.isAgents @ AgentReachHookModule
 org.openjdk.nashorn:nashorn-core 15.7 org/openjdk/nashorn/internal/runtime/ScriptLoader loadClass (Ljava/lang/String;Z)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.load @ AgentReachHookModule
 org.openjdk.nashorn:nashorn-core 15.7 org/openjdk/nashorn/internal/runtime/linker/JavaAdapterClassLoader$1 loadClass (Ljava/lang/String;Z)Ljava/lang/Class; -> io/ohmyrasp/agent/hook/AgentReach.isAgents @ AgentReachHookModule
@@ -5304,7 +5149,6 @@ org.springframework:spring-expression 7.1.0 org/springframework/expression/spel/
 org.springframework:spring-expression 7.1.0 org/springframework/expression/spel/standard/SpelExpression setValue (Ljava/lang/Object;Ljava/lang/Object;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeEvaluate @ EvaluateHookModule
 org.springframework:spring-expression 7.1.0 org/springframework/expression/spel/standard/SpelExpression setValue (Lorg/springframework/expression/EvaluationContext;Ljava/lang/Object;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeEvaluate @ EvaluateHookModule
 org.springframework:spring-expression 7.1.0 org/springframework/expression/spel/standard/SpelExpression setValue (Lorg/springframework/expression/EvaluationContext;Ljava/lang/Object;Ljava/lang/Object;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeEvaluate @ EvaluateHookModule
-org.springframework:spring-test 4.3.30.RELEASE org/springframework/mock/web/DelegatingServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.springframework:spring-test 4.3.30.RELEASE org/springframework/mock/web/DelegatingServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.springframework:spring-test 4.3.30.RELEASE org/springframework/mock/web/DelegatingServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
 org.springframework:spring-test 4.3.30.RELEASE org/springframework/mock/web/MockFilterChain$ServletFilterProxy doFilter (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Ljavax/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterRequest @ EntranceHookModule
@@ -5319,7 +5163,6 @@ org.springframework:spring-test 4.3.30.RELEASE org/springframework/mock/web/Mock
 org.springframework:spring-test 4.3.30.RELEASE org/springframework/test/web/servlet/setup/PatternMappingFilterProxy doFilter (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Ljavax/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterRequest @ EntranceHookModule
 org.springframework:spring-test 4.3.30.RELEASE org/springframework/test/web/servlet/setup/PatternMappingFilterProxy doFilter (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Ljavax/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitRequest x2 @ EntranceHookModule
 org.springframework:spring-test 4.3.30.RELEASE org/springframework/test/web/servlet/setup/PatternMappingFilterProxy doFilter (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Ljavax/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.isRefused @ EntranceHookModule
-org.springframework:spring-test 5.3.39 org/springframework/mock/web/DelegatingServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.springframework:spring-test 5.3.39 org/springframework/mock/web/DelegatingServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.springframework:spring-test 5.3.39 org/springframework/mock/web/DelegatingServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
 org.springframework:spring-test 5.3.39 org/springframework/mock/web/MockFilterChain$ServletFilterProxy doFilter (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Ljavax/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterRequest @ EntranceHookModule
@@ -5334,7 +5177,6 @@ org.springframework:spring-test 5.3.39 org/springframework/mock/web/MockServletC
 org.springframework:spring-test 5.3.39 org/springframework/test/web/servlet/setup/PatternMappingFilterProxy doFilter (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Ljavax/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterRequest @ EntranceHookModule
 org.springframework:spring-test 5.3.39 org/springframework/test/web/servlet/setup/PatternMappingFilterProxy doFilter (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Ljavax/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitRequest x2 @ EntranceHookModule
 org.springframework:spring-test 5.3.39 org/springframework/test/web/servlet/setup/PatternMappingFilterProxy doFilter (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Ljavax/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.isRefused @ EntranceHookModule
-org.springframework:spring-test 6.2.19 org/springframework/mock/web/DelegatingServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.springframework:spring-test 6.2.19 org/springframework/mock/web/DelegatingServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.springframework:spring-test 6.2.19 org/springframework/mock/web/DelegatingServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
 org.springframework:spring-test 6.2.19 org/springframework/mock/web/MockFilterChain$ServletFilterProxy doFilter (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Ljakarta/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterRequest @ EntranceHookModule
@@ -5349,7 +5191,6 @@ org.springframework:spring-test 6.2.19 org/springframework/mock/web/MockServletC
 org.springframework:spring-test 6.2.19 org/springframework/test/web/servlet/setup/MockMvcFilterDecorator doFilter (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Ljakarta/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterRequest @ EntranceHookModule
 org.springframework:spring-test 6.2.19 org/springframework/test/web/servlet/setup/MockMvcFilterDecorator doFilter (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Ljakarta/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitRequest x2 @ EntranceHookModule
 org.springframework:spring-test 6.2.19 org/springframework/test/web/servlet/setup/MockMvcFilterDecorator doFilter (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Ljakarta/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.isRefused @ EntranceHookModule
-org.springframework:spring-web 3.2.18.RELEASE org/springframework/web/filter/AbstractRequestLoggingFilter$RequestCachingRequestWrapper$RequestCachingInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 3.2.18.RELEASE org/springframework/web/filter/AbstractRequestLoggingFilter$RequestCachingRequestWrapper$RequestCachingInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 3.2.18.RELEASE org/springframework/web/filter/AbstractRequestLoggingFilter$RequestCachingRequestWrapper$RequestCachingInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 3.2.18.RELEASE org/springframework/web/filter/CompositeFilter doFilter (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Ljavax/servlet/FilterChain;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterRequest @ EntranceHookModule
@@ -5379,7 +5220,6 @@ org.springframework:spring-web 4.3.30.RELEASE org/springframework/web/filter/Onc
 org.springframework:spring-web 4.3.30.RELEASE org/springframework/web/util/ContentCachingRequestWrapper getParameter (Ljava/lang/String;)Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterParameterAccess @ ParameterHookModule
 org.springframework:spring-web 4.3.30.RELEASE org/springframework/web/util/ContentCachingRequestWrapper getParameterMap ()Ljava/util/Map; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterParameterAccess @ ParameterHookModule
 org.springframework:spring-web 4.3.30.RELEASE org/springframework/web/util/ContentCachingRequestWrapper getParameterValues (Ljava/lang/String;)[Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterParameterAccess @ ParameterHookModule
-org.springframework:spring-web 4.3.30.RELEASE org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 4.3.30.RELEASE org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 4.3.30.RELEASE org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 5.3.39 org/springframework/http/server/reactive/ServletHttpHandlerAdapter service (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterRequest @ EntranceHookModule
@@ -5407,16 +5247,12 @@ org.springframework:spring-web 5.3.39 org/springframework/web/server/adapter/Htt
 org.springframework:spring-web 5.3.39 org/springframework/web/util/ContentCachingRequestWrapper getParameter (Ljava/lang/String;)Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterParameterAccess @ ParameterHookModule
 org.springframework:spring-web 5.3.39 org/springframework/web/util/ContentCachingRequestWrapper getParameterMap ()Ljava/util/Map; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterParameterAccess @ ParameterHookModule
 org.springframework:spring-web 5.3.39 org/springframework/web/util/ContentCachingRequestWrapper getParameterValues (Ljava/lang/String;)[Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterParameterAccess @ ParameterHookModule
-org.springframework:spring-web 5.3.39 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 5.3.39 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 5.3.39 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.springframework:spring-web 5.3.39 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 5.3.39 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 5.3.39 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.springframework:spring-web 5.3.39 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 5.3.39 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 5.3.39 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.springframework:spring-web 5.3.39 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 5.3.39 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 5.3.39 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 6.2.19 org/springframework/http/server/reactive/ServletHttpHandlerAdapter service (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterRequest @ EntranceHookModule
@@ -5441,16 +5277,12 @@ org.springframework:spring-web 6.2.19 org/springframework/web/server/adapter/Htt
 org.springframework:spring-web 6.2.19 org/springframework/web/util/ContentCachingRequestWrapper getParameter (Ljava/lang/String;)Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterParameterAccess @ ParameterHookModule
 org.springframework:spring-web 6.2.19 org/springframework/web/util/ContentCachingRequestWrapper getParameterMap ()Ljava/util/Map; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterParameterAccess @ ParameterHookModule
 org.springframework:spring-web 6.2.19 org/springframework/web/util/ContentCachingRequestWrapper getParameterValues (Ljava/lang/String;)[Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterParameterAccess @ ParameterHookModule
-org.springframework:spring-web 6.2.19 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 6.2.19 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 6.2.19 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.springframework:spring-web 6.2.19 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 6.2.19 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 6.2.19 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.springframework:spring-web 6.2.19 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 6.2.19 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 6.2.19 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.springframework:spring-web 6.2.19 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 6.2.19 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 6.2.19 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 7.1.0 org/springframework/http/server/reactive/ServletHttpHandlerAdapter service (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterRequest @ EntranceHookModule
@@ -5475,16 +5307,12 @@ org.springframework:spring-web 7.1.0 org/springframework/web/server/adapter/Http
 org.springframework:spring-web 7.1.0 org/springframework/web/util/ContentCachingRequestWrapper getParameter (Ljava/lang/String;)Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterParameterAccess @ ParameterHookModule
 org.springframework:spring-web 7.1.0 org/springframework/web/util/ContentCachingRequestWrapper getParameterMap ()Ljava/util/Map; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterParameterAccess @ ParameterHookModule
 org.springframework:spring-web 7.1.0 org/springframework/web/util/ContentCachingRequestWrapper getParameterValues (Ljava/lang/String;)[Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterParameterAccess @ ParameterHookModule
-org.springframework:spring-web 7.1.0 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 7.1.0 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 7.1.0 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.springframework:spring-web 7.1.0 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 7.1.0 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 7.1.0 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ([B)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.springframework:spring-web 7.1.0 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 7.1.0 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 7.1.0 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
-org.springframework:spring-web 7.1.0 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 7.1.0 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.springframework:spring-web 7.1.0 org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream readLine ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
 org.wildfly.openssl:wildfly-openssl-java 1.0.12.Final org/wildfly/openssl/OpenSSLEngine unwrap (Ljava/nio/ByteBuffer;[Ljava/nio/ByteBuffer;II)Ljavax/net/ssl/SSLEngineResult; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterReceive x6 @ ArrivalHookModule

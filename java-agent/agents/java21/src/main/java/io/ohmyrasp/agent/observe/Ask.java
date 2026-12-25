@@ -1,6 +1,9 @@
 package io.ohmyrasp.agent.observe;
 
+import io.ohmyrasp.agent.hook.NotOurs;
 import io.ohmyrasp.agent.platform.Platform;
+import io.ohmyrasp.agent.util.ThreadMark;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.Map;
@@ -23,7 +26,7 @@ public final class Ask {
    * Set while this thread waits for an answer. To give one, the program may load classes, or a session that an attacker wrote.
    * What it does for that is judged like everything else, only without another question.
    */
-  private static final ThreadLocal<Boolean> ASKING = new ThreadLocal<>();
+  private static final ThreadLocal<ThreadMark> ASKING = new ThreadLocal<>();
 
   private Ask() {}
 
@@ -44,7 +47,7 @@ public final class Ask {
   /** The answer as text, or "". */
   public static String text(Object receiver, String call) {
     Object answer = of(receiver, call);
-    return answer == null ? "" : answer.toString();
+    return answer == null ? "" : text(answer);
   }
 
   /** What {@code object} says as text, or "" when it cannot. The program would not have asked it, and must not fail because we did. */
@@ -53,6 +56,7 @@ public final class Ask {
       String text = object.toString();
       return text == null ? "" : text;
     } catch (RuntimeException | Error broken) {
+      NotOurs.passOnFromAsked(broken);
       return "";
     }
   }
@@ -66,10 +70,11 @@ public final class Ask {
   }
 
   private static Object invoke(Object receiver, String name, Object... arguments) {
-    if (ASKING.get() != null) return null;
+    ThreadMark asking = ThreadMark.of(ASKING);
+    if (asking.isSet) return null;
     Class<?> type = receiver instanceof Class<?> named ? named : receiver.getClass();
     String key = arguments.length == 0 ? name : name + ' ' + arguments[0].getClass().getName();
-    ASKING.set(true);
+    asking.isSet = true;
     try {
       Map<String, Object> known = METHODS.get(type);
       Object method = known.get(key);
@@ -78,10 +83,13 @@ public final class Ask {
         known.put(key, method == null ? NONE : method);
       }
       return method instanceof Method callable ? callable.invoke(receiver, arguments) : null;
+    } catch (InvocationTargetException failed) {
+      NotOurs.passOnFromAsked(failed.getCause());
+      return null;
     } catch (ReflectiveOperationException | RuntimeException | LinkageError unusable) {
       return null;
     } finally {
-      ASKING.remove();
+      asking.isSet = false;
     }
   }
 

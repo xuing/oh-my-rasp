@@ -139,12 +139,14 @@ final class RequestScope {
     var got = new LinkedHashMap<String, List<String>>();
     if (name != null) {
       put(name, result, got);
-    } else if (result instanceof Map<?, ?> all && (all != lastMap || all.size() != lastSize)) {
-      for (Map.Entry<?, ?> each : all.entrySet()) if (each.getKey() instanceof String key) put(key, each.getValue(), got);
-      lastMap = all;
-      lastSize = all.size();
+      return context.learn(got) ? got.keySet() : Set.of();
     }
-    return context.learn(got) ? got.keySet() : Set.of();
+    if (!(result instanceof Map<?, ?> all) || all == lastMap && all.size() == lastSize) return Set.of();
+    for (Map.Entry<?, ?> each : all.entrySet()) if (each.getKey() instanceof String key) put(key, each.getValue(), got);
+    boolean isNews = context.learn(got);
+    lastMap = all;
+    lastSize = all.size();
+    return isNews ? got.keySet() : Set.of();
   }
 
   private void put(String name, Object value, Map<String, List<String>> got) {

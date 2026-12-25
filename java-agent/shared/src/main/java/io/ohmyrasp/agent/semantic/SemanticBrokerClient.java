@@ -1,5 +1,7 @@
 package io.ohmyrasp.agent.semantic;
 
+import io.ohmyrasp.agent.hook.NotOurs;
+import io.ohmyrasp.agent.util.ThreadMark;
 import io.ohmyrasp.agent.util.TrustedControlFiles;
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
@@ -68,15 +70,16 @@ public final class SemanticBrokerClient {
   private static final long CIRCUIT_BREAKER_COOLDOWN_NANOS = 30_000_000_000L;
   private static final char[] HEX = "0123456789abcdef".toCharArray();
 
-  private static final ThreadLocal<Boolean> IN_EVAL = new ThreadLocal<Boolean>();
+  private static final ThreadLocal<ThreadMark> IN_EVAL = new ThreadLocal<ThreadMark>();
   private static volatile SecureRandom nonceRng;
   private static volatile UdsReflection udsReflection;
 
   /** Marks this client's own I/O on the calling thread, so that the hooks leave it alone ({@code AgentOwnIo}). */
   public interface OwnIoGuard {
-    boolean enter();
+    ThreadMark enter();
 
-    void exit(boolean entered);
+    /** @param entered what {@link #enter} gave out */
+    void exit(ThreadMark entered);
   }
 
   /** Parsed outcome from {@code POST /api/decision/evaluate}. */
@@ -292,21 +295,16 @@ public final class SemanticBrokerClient {
   private long nextProbeToken = 1L;
 
   public static boolean inEvaluation() {
-    return Boolean.TRUE.equals(IN_EVAL.get());
+    return ThreadMark.of(IN_EVAL).isSet;
   }
 
-  public static boolean enterEvaluation() {
-    if (Boolean.TRUE.equals(IN_EVAL.get())) {
-      return false;
-    }
-    IN_EVAL.set(Boolean.TRUE);
-    return true;
+  /** @return what {@link #exitEvaluation} needs, or null when this thread is at an evaluation already */
+  public static ThreadMark enterEvaluation() {
+    return ThreadMark.of(IN_EVAL).set();
   }
 
-  public static void exitEvaluation(boolean entered) {
-    if (entered) {
-      IN_EVAL.remove();
-    }
+  public static void exitEvaluation(ThreadMark entered) {
+    entered.isSet = false;
   }
 
   public void resetCircuitBreaker() {
@@ -502,7 +500,8 @@ public final class SemanticBrokerClient {
         return OBSERVE_ACCEPTED;
       }
       return OBSERVE_SKIPPED;
-    } catch (Throwable ignored) {
+    } catch (Throwable failure) {
+      NotOurs.passOn(failure);
       return OBSERVE_DROPPED;
     }
   }
@@ -556,6 +555,7 @@ public final class SemanticBrokerClient {
       settled = true;
       return parsed;
     } catch (Throwable err) {
+      NotOurs.passOn(err);
       recordFailure(ticket);
       settled = true;
       return BrokerResponse.transportError(err.getClass().getSimpleName());
@@ -899,8 +899,8 @@ public final class SemanticBrokerClient {
       Method ofPath = udsAddrClass.getMethod("of", Path.class);
       Method open = SocketChannel.class.getMethod("open", ProtocolFamily.class);
       resolved = new UdsReflection(unix, ofPath, open);
-    } catch (Throwable ignored) {
-      resolved = UdsReflection.UNSUPPORTED;
+    } catch (Throwable unsupported) {
+      NotOurs.passOn(unsupported);
     }
     udsReflection = resolved;
     return resolved;
@@ -919,12 +919,12 @@ public final class SemanticBrokerClient {
   private CircuitTicket tryAcquireCircuit() {
     synchronized (circuitLock) {
       if (circuitOpenUntilNanos != 0L) {
-        if (System.nanoTime() - circuitOpenUntilNanos < 0L) {
+        long now = System.nanoTime();
+        if (now - circuitOpenUntilNanos < 0L) {
           return null;
         }
-        if (activeProbeToken != 0L) {
-          return null;
-        }
+        // The others wait until this one has an answer, but not for ever: a thread that has used up its stack cannot say that it has none.
+        circuitOpenUntilNanos = now + CIRCUIT_BREAKER_COOLDOWN_NANOS;
         nextProbeToken++;
         if (nextProbeToken == 0L) {
           nextProbeToken = 1L;
@@ -940,6 +940,7 @@ public final class SemanticBrokerClient {
     synchronized (circuitLock) {
       if (epoch == circuitEpoch && activeProbeToken == probeToken) {
         activeProbeToken = 0L;
+        circuitOpenUntilNanos = System.nanoTime();
       }
     }
   }

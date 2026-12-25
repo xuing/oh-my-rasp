@@ -216,8 +216,8 @@ before the hooked code existed). `never`: not reported.
 | `com.zaxxer:nuprocess` | 4.0.0 | 6 |
 | `org.jetbrains.pty4j:pty4j` | 0.12.10 | 1 |
 | `org.jetbrains.pty4j:pty4j` | 0.14.0 | 1 |
-| `org.openjdk.nashorn:nashorn-core` | 15.0 | 6 |
-| `org.openjdk.nashorn:nashorn-core` | 15.7 | 6 |
+| `org.openjdk.nashorn:nashorn-core` | 15.0 | 8 |
+| `org.openjdk.nashorn:nashorn-core` | 15.7 | 8 |
 | `org.mozilla:rhino-engine` | 1.7.14 | 4 |
 | `org.mozilla:rhino-engine` | 1.9.3 | 4 |
 | `org.graalvm.js:js-scriptengine` | 20.3.9 | 4 |

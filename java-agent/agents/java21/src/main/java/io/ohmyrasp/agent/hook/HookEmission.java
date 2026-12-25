@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.hook;
 import io.ohmyrasp.agent.decision.ControlSnapshot;
 import io.ohmyrasp.agent.decision.Decision;
 import io.ohmyrasp.agent.decision.DecisionCore;
+import io.ohmyrasp.agent.hookmiss.HookMisses;
 import io.ohmyrasp.agent.http.BodyEvidence;
 import io.ohmyrasp.agent.http.RequestBody;
 import io.ohmyrasp.agent.http.RequestBodyCapture;
@@ -304,12 +305,15 @@ final class HookEmission {
     for (int depth = 0; cause != null && depth < 32; depth++, cause = cause.getCause()) if (cause instanceof OhMyRaspBlockException refused) throw refused;
   }
 
+  /** Tells of a failure of ours. The program goes on as if the hook were not there, unless {@code throwable} is the program's. */
   static void quiet(String hook, Throwable throwable) {
+    NotOurs.passOn(throwable);
     try {
       JsonEventLogger events = events();
       if (events.discards()) {
         return; // the warm-up's logger: nothing is reported anywhere
       }
+      HookMisses.failed(hook, throwable);
       // A failure on a request with a body may quote it (a sink's exception message): its class alone.
       if (Boolean.getBoolean("ohmyrasp.debug")) {
         Throwable shown = requestBodyMayBeIn() ? new IllegalStateException(throwable.getClass().getName()) : throwable;
@@ -317,14 +321,6 @@ final class HookEmission {
       }
     } catch (Throwable unreportable) {
       // Reporting a failure never fails the application's call.
-    }
-  }
-
-  static void quietBody(Throwable throwable) {
-    try {
-      quiet("requestBody", new IllegalStateException(throwable.getClass().getName()));
-    } catch (Throwable ignored) {
-      // Reporting a failure never fails the application's read.
     }
   }
 

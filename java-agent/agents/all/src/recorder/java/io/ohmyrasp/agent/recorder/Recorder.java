@@ -21,6 +21,7 @@ import io.ohmyrasp.agent.core.Written;
 import io.ohmyrasp.agent.observe.Checkpoint;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import io.ohmyrasp.agent.runtime.OwnRights;
+import io.ohmyrasp.agent.util.ThreadMark;
 import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -144,7 +145,7 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
       }
       // This asks the program who the client is, and what it does to find that out has to be judged.
       byte[] line = line(seen, verdict, running, again).getBytes(StandardCharsets.UTF_8);
-      boolean entered = AgentOwnIo.enter();
+      ThreadMark entered = AgentOwnIo.enter();
       try {
         synchronized (out) {
           out.write(line);

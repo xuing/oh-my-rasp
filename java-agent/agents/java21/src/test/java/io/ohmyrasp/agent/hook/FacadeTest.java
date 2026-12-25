@@ -14,6 +14,7 @@ import io.ohmyrasp.agent.fake.Directory;
 import io.ohmyrasp.agent.fake.FakeRequest;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import io.ohmyrasp.agent.runtime.Installation;
+import io.ohmyrasp.agent.util.ThreadMark;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -142,7 +143,7 @@ class FacadeTest extends ProgramTest {
     assertEquals(List.of(expected), judged());
 
     operations.clear();
-    boolean entered = AgentOwnIo.enter();
+    ThreadMark entered = AgentOwnIo.enter();
     try {
       call.execute();
     } finally {

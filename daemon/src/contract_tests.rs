@@ -857,6 +857,7 @@ fn expectations() -> Vec<Expect> {
         // `action`, so neither is a detection. The backports name them in `event`, not `kind`.
         e("primary/diagnostic-hook-miss.json", "diagnostic", "", "", "", 0, None, at, "low", Diagnostic),
         e("primary/diagnostic-hook-miss-suppressed.json", "diagnostic", "", "", "", 0, None, at, "low", Diagnostic),
+        e("primary/diagnostic-hook-failure.json", "diagnostic", "UseFile", "", "", 0, None, at, "low", Diagnostic),
         e("backport/hook-miss.json", "diagnostic", "", "", "", 0, None, at, "low", Diagnostic),
         e("backport/hook-miss-suppressed.json", "diagnostic", "", "", "", 0, None, at, "low", Diagnostic),
     ]
@@ -1175,9 +1176,11 @@ fn only_golden_detections_are_recorded_as_attacks() {
             "{name} telemetry"
         );
         assert!(stats.ignored_kinds.is_empty(), "{name} is a known kind");
-        // A diagnostic is counted in the status view; the suppressed line only sets the flag.
+        // A diagnostic is counted in the status view; the suppressed line only sets the flag, and
+        // a failure of the agent itself is no miss.
         let is_diagnostic = want.class == EventClass::Diagnostic;
         let suppressed = name.contains("suppressed");
+        let is_miss = is_diagnostic && !suppressed && !name.contains("failure");
         assert_eq!(
             stats.diagnostics,
             u64::from(is_diagnostic),
@@ -1185,7 +1188,7 @@ fn only_golden_detections_are_recorded_as_attacks() {
         );
         assert_eq!(
             stats.hook_misses.len(),
-            usize::from(is_diagnostic && !suppressed),
+            usize::from(is_miss),
             "{name} hook_misses"
         );
         assert_eq!(

@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.hookmiss;
 
+import io.ohmyrasp.agent.util.ThreadMark;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -47,6 +48,8 @@ import org.objectweb.asm.Opcodes;
  * and then {@link #close} before it drains its own queue, so a line in progress gets a bounded time to reach it
  * and nothing reaches it afterwards.
  *
+ * <p>A failure of the agent itself ({@link #failed}) goes the same way, because it leaves a call unchecked as well.
+ *
  * <p>At most {@link #LIMIT} lines per JVM, then one {@code hook_miss_suppressed} line and nothing more, charged when
  * a miss is queued: the table holds a few hundred pairs, a library release that breaks a hook usually breaks one to
  * a few classes, and the cap keeps a JVM that runs many such libraries to a few dozen lines (each a few hundred
@@ -71,6 +74,8 @@ public final class HookMisses {
   private static Generation current;
   // Guarded by LOCK: what this JVM reported, whichever generation reported it.
   private static final Set<HookExpectation> SEEN = new HashSet<HookExpectation>();
+  // Guarded by LOCK: the failures of the agent that this JVM reported.
+  private static final Set<String> FAILED = new HashSet<String>();
   private static int written;
   private static boolean suppressed;
   private static final AtomicLong SINK_FAILURES = new AtomicLong();
@@ -141,6 +146,7 @@ public final class HookMisses {
         previous = ended.worker;
       }
       SEEN.clear();
+      FAILED.clear();
       written = 0;
       suppressed = false;
       SINK_FAILURES.set(0);
@@ -263,6 +269,7 @@ public final class HookMisses {
   public static void forget() {
     synchronized (LOCK) {
       SEEN.clear();
+      FAILED.clear();
       written = 0;
       suppressed = false;
     }
@@ -332,6 +339,44 @@ public final class HookMisses {
     }
     if (now != null) {
       process(now, new Served(inlineGeneration));
+    }
+  }
+
+  /**
+   * The agent itself failed inside {@code hook}. The program goes on as if there were no agent, so this one call was not
+   * checked. Each place where that happens gets one line, and there are at most {@link #LIMIT} of them. Only the type of
+   * {@code failure} is told, because its message may quote what a client sent.
+   */
+  public static void failed(String hook, Throwable failure) {
+    synchronized (LOCK) {
+      if (current == null || FAILED.size() >= LIMIT) {
+        return;
+      }
+    }
+    String at = "";
+    for (StackTraceElement frame : failure.getStackTrace()) {
+      if (frame.getClassName().startsWith("io.ohmyrasp.agent.")) {
+        at = frame.getClassName() + '.' + frame.getMethodName() + ':' + frame.getLineNumber();
+        break;
+      }
+    }
+    String fields = "\"hook\":" + quote(hook) + ",\"exception\":" + quote(failure.getClass().getName()) + ",\"at\":" + quote(at)
+        + ",\"message\":" + quote("The agent failed inside this hook. The program went on, and the call was not checked. Report this line.");
+    Generation now = null;
+    synchronized (LOCK) {
+      Generation generation = current;
+      if (generation == null || FAILED.size() >= LIMIT || !FAILED.add(fields)) {
+        return;
+      }
+      if (generation.inline) {
+        now = generation;
+      } else {
+        generation.pending.add(Candidate.failure(fields));
+        LOCK.notifyAll();
+      }
+    }
+    if (now != null) {
+      process(Candidate.failure(fields), new Served(now));
     }
   }
 
@@ -451,12 +496,12 @@ public final class HookMisses {
     }
 
     @Override
-    public boolean enterOwnIo() {
+    public ThreadMark enterOwnIo() {
       return served.sink.enterOwnIo();
     }
 
     @Override
-    public void exitOwnIo(boolean entered) {
+    public void exitOwnIo(ThreadMark entered) {
       served.sink.exitOwnIo(entered);
     }
   }
@@ -485,19 +530,26 @@ public final class HookMisses {
     final int foundOmitted;
     /** Where the class came from; null when it has no code source. */
     final Origin origin;
+    /** The members of the line for a failure of the agent, or null when a hook did not apply. */
+    final String failure;
 
     private Candidate(HookExpectation expectation, String reason, String exception, List<String> found,
-        int foundOmitted, Origin origin) {
+        int foundOmitted, Origin origin, String failure) {
       this.expectation = expectation;
       this.reason = reason;
       this.exception = exception;
       this.found = found;
       this.foundOmitted = foundOmitted;
       this.origin = origin;
+      this.failure = failure;
     }
 
     static Candidate suppressedLine() {
-      return new Candidate(null, null, null, null, 0, null);
+      return new Candidate(null, null, null, null, 0, null, null);
+    }
+
+    static Candidate failure(String fields) {
+      return new Candidate(null, null, null, null, 0, null, fields);
     }
 
     /** The candidate for a miss, or null when the pair is exempt for this class. */
@@ -511,7 +563,7 @@ public final class HookMisses {
       String exception = failure == null ? null : cut(failure.getClass().getName());
       return new Candidate(expectation, reason, exception,
           methods == null ? new ArrayList<String>(0) : methods.shown, methods == null ? 0 : methods.omitted,
-          Origin.of(domain));
+          Origin.of(domain), null);
     }
   }
 
@@ -526,6 +578,10 @@ public final class HookMisses {
    * manifest of a plain JAR file is read here.
    */
   static void process(Candidate candidate, HookMissSink target) {
+    if (candidate.failure != null) {
+      target.write("hook_failure", candidate.failure);
+      return;
+    }
     if (candidate.expectation == null) {
       target.write("hook_miss_suppressed", "\"limit\":" + LIMIT + ",\"message\":"
           + quote("More hooks did not apply to the classes they were meant for; further hook-miss lines in this JVM are suppressed."));
@@ -620,7 +676,7 @@ public final class HookMisses {
       if (file == null || !file.getName().endsWith(".jar")) {
         return null;
       }
-      boolean ownIo = target.enterOwnIo();
+      ThreadMark ownIo = target.enterOwnIo();
       try {
         if (!file.isFile() || file.length() > MAX_JAR_BYTES) {
           return null;

@@ -5,6 +5,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Pattern;
 
 /** All modules, in the order in which their calls are added to a method. */
 public final class HookRegistry {
@@ -41,6 +43,8 @@ public final class HookRegistry {
       "javax.servlet.Filter", "javax.servlet.Servlet", "javax.servlet.ServletRequest", "javax.servlet.ServletContext", "javax.servlet.ServletInputStream",
       "jakarta.servlet.Filter", "jakarta.servlet.Servlet", "jakarta.servlet.ServletRequest", "jakarta.servlet.ServletContext", "jakarta.servlet.ServletInputStream");
 
+  private static final Pattern PLATFORM = Pattern.compile("(java|javax|jdk|sun|com/sun)/");
+
   private final List<HookModule> modules;
   private final Map<String, HookModule> byName = new HashMap<>();
 
@@ -67,6 +71,13 @@ public final class HookRegistry {
   boolean names(String className) {
     for (HookModule module : modules) if (module.names(className)) return true;
     return false;
+  }
+
+  /** The classes of the platform that have something to tell, as some version of it names them. */
+  public Set<String> ofThePlatform() {
+    var names = new TreeSet<String>();
+    for (HookModule module : modules) for (String type : module.types()) if (PLATFORM.matcher(type).lookingAt()) names.add(type.replace('/', '.'));
+    return names;
   }
 
   List<HookModule> concernedBy(ClassShape type) {

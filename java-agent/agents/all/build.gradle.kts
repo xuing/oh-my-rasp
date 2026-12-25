@@ -10,7 +10,8 @@ import java.util.jar.JarFile
 // The lowering has two steps. JvmDowngrader rewrites the newer bytecode forms (records, sealed types, pattern
 // switches) and redirects each call of a library method newer than Java 8 to a stand-in class it adds under
 // io/ohmyrasp/agent/lowered/. Then src/lowering turns every lambda and method reference into a plain class, so the
-// JAR holds no invokedynamic call site: one would be linked on its first use, inside a hook.
+// JAR holds no invokedynamic call site: one would be linked on its first use, inside a hook. It also puts a handler
+// around every method that hooks call, so that no failure of the agent gets into the program.
 // :shared is Java 8 source without lambdas already, and its classes for Java 9 and later (shared/src/jdk9, loaded
 // only there) must stay as they are, so only the agent's own classes go through the lowering.
 plugins {
@@ -34,7 +35,7 @@ dependencies {
     agentClasses(project(":core", "agentClasses"))
     agentRuntime(project(":shared"))
 }
-// The second lowering step, ours: every lambda becomes a plain class (src/lowering).
+// The second lowering step, ours (src/lowering).
 val lowering = sourceSets.create("lowering")
 dependencies {
     "loweringImplementation"("org.ow2.asm:asm:9.11.1")
@@ -131,7 +132,7 @@ val downgradeAgent = tasks.register<JavaExec>("downgradeAgent") {
 
 val lowerAgent = tasks.register<JavaExec>("lowerAgent") {
     group = "build"
-    description = "Replaces every lambda of the downgraded agent with a plain class: the JAR holds no invokedynamic."
+    description = "Replaces every lambda of the downgraded agent with a plain class, and guards the methods that hooks call."
     val input = downgradedDir
     val output = loweredDir
     dependsOn(downgradeAgent)
@@ -139,7 +140,7 @@ val lowerAgent = tasks.register<JavaExec>("lowerAgent") {
     inputs.files(lowering.runtimeClasspath).withPropertyName("tool")
     outputs.dir(output)
     classpath = lowering.runtimeClasspath
-    mainClass.set("io.ohmyrasp.lowering.LambdaLowering")
+    mainClass.set("io.ohmyrasp.lowering.Lowering")
     argumentProviders.add(CommandLineArgumentProvider {
         listOf(input.get().asFile.absolutePath, output.get().asFile.absolutePath)
     })

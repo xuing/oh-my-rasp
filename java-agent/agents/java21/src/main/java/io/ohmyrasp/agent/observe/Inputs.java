@@ -27,6 +27,8 @@ final class Inputs extends Sent {
   private RequestBodySnapshot body;
   private int answers;
   private int openedBefore;
+  /** Set while something is added to what is there. When that fails, everything is taken apart again. */
+  private boolean isBroken;
 
   private Inputs(RequestContext context) {
     this.context = context;
@@ -58,6 +60,8 @@ final class Inputs extends Sent {
 
   @Override
   public Index index() {
+    if (isBroken) changed();
+    isBroken = true;
     Written written = written();
     Map<String, List<String>> before = parameters;
     parameters = context.parameters();
@@ -67,7 +71,9 @@ final class Inputs extends Sent {
     if (answers != Answers.size()) Answers.addTo(written, context);
     answers = Answers.size();
     while (openedBefore < opened.size()) written.add("decrypted", opened.get(openedBefore++));
-    return written.all();
+    Index index = written.all();
+    isBroken = false;
+    return index;
   }
 
   @Override
@@ -123,7 +129,7 @@ final class Inputs extends Sent {
 
   @Override
   public From from() {
-    if (OwnConnections.has(context.remoteAddr(), context.remotePort())) return From.HERE;
+    if (OwnConnections.has(context.remoteAddr(), context.remotePort(), port())) return From.HERE;
     return from(context.remoteAddr(), context.headers());
   }
 }

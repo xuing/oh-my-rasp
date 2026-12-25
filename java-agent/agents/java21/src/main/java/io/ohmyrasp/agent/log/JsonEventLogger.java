@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.log;
 
 import io.ohmyrasp.agent.config.StartupSettings;
+import io.ohmyrasp.agent.hook.NotOurs;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.redact.EventRedactor;
@@ -8,6 +9,7 @@ import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
 import io.ohmyrasp.agent.runtime.ShirudoDefaults;
 import io.ohmyrasp.agent.telemetry.RuleTimer;
+import io.ohmyrasp.agent.util.ThreadMark;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.ByteBuffer;
@@ -474,7 +476,7 @@ public final class JsonEventLogger {
       builder.append(fields).append('}');
       byte[] line = (withoutUnpairedSurrogates(builder.toString()) + System.lineSeparator())
           .getBytes(StandardCharsets.UTF_8);
-      boolean ownIo = AgentOwnIo.enter();
+      ThreadMark ownIo = AgentOwnIo.enter();
       try {
         Path parent = logPath.getParent();
         if (parent != null) {
@@ -555,6 +557,7 @@ public final class JsonEventLogger {
 
   private boolean submit(Sample sample) {
     if (cancelled || target == LogTarget.NONE) return false;
+    NotOurs.needRoom();
     if (target != LogTarget.FILE || syncWrites) return flush(List.of(sample));
     if (closed || !queue.offer(sample)) {
       dropped.incrementAndGet();
@@ -652,7 +655,7 @@ public final class JsonEventLogger {
       fileBuffer.append(line).append(separator);
     }
     byte[] bytes = fileBuffer.toString().getBytes(StandardCharsets.UTF_8);
-    boolean ownIo = AgentOwnIo.enter();
+    ThreadMark ownIo = AgentOwnIo.enter();
     try {
       if (lockWrites()) {
         try {
@@ -682,7 +685,7 @@ public final class JsonEventLogger {
 
   /** Writes a batch as the agent's own I/O, invisible to the hooks. */
   private boolean flush(List<Sample> batch) {
-    boolean ownIo = AgentOwnIo.enter();
+    ThreadMark ownIo = AgentOwnIo.enter();
     try {
       return write(batch);
     } finally {
