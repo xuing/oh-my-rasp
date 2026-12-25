@@ -14,7 +14,7 @@ probe runs every case on every Java version that the agent is tested on. How to 
 | [change_settings](../rules/cases/change_settings.toml) | 4 | 4 | 0 | 3 |
 | [command_grammar](../rules/cases/command_grammar.toml) | 11 | 11 | 0 | 5 |
 | [connect_inside](../rules/cases/connect_inside.toml) | 6 | 5 | 1 | 5 |
-| [connect_private](../rules/cases/connect_private.toml) | 3 | 2 | 1 | 2 |
+| [connect_private](../rules/cases/connect_private.toml) | 4 | 2 | 2 | 2 |
 | [create_type](../rules/cases/create_type.toml) | 7 | 7 | 0 | 7 |
 | [deploy](../rules/cases/deploy.toml) | 3 | 2 | 1 | 2 |
 | [eval_regex](../rules/cases/eval_regex.toml) | 1 | 1 | 0 | 1 |
@@ -39,6 +39,7 @@ probe runs every case on every Java version that the agent is tested on. How to 
 ## Attacks that are not stopped
 
 - `connect_inside::only-the-host-is-from-the-request`: Products are told the host of their mail server and their database, and many of those run on the same machine. The program says there what it says to every server.
+- `connect_private::only-the-host-is-from-somebody-whose-login-is-not-known`: Products that watch machines or read databases are told where those are, and many have a login that the agent cannot read. The program says there what it says to every machine.
 - `connect_private::somebody-who-logged-in-from-far-away`: Products that watch or combine other services are told by their administrators where those are.
 - `deploy::manager-for-somebody-who-logged-in`: The manager of a server is there to add applications for its administrators.
 - `query_grammar::query-console-for-somebody-who-logged-in`: A console for a database is there to send the queries that its user writes.

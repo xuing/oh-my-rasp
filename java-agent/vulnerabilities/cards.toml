@@ -245,7 +245,7 @@ A feed, a picture or a web hook at any address on the internet. Members of a clu
 who enters the address of a database."""
 limits = [
   "A connection to a public address is never stopped. If the program sends its own password along, the attacker gets it (VMware vRealize Operations, CVE-2021-21975).",
-  "A machine of the private network that a request gives by its name is recorded and not stopped, unless the agent knows that nobody is logged in. Many products ask for the name of a server (Oracle E-Business Suite, CVE-2025-61884).",
+  "A machine of the private network that a request gives by its name, or alone by its number, is recorded and not stopped, unless the agent knows that nobody is logged in. Many products ask for the name of a server (Oracle E-Business Suite, CVE-2025-61884).",
   "The same holds for this machine when the request says only which server and port, and the program says what it asks there (SonicWall SMA1000, CVE-2026-15409).",
 ]
 attacks = [

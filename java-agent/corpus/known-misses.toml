@@ -297,10 +297,5 @@ reason = "It is recorded and not blocked. A notebook runs the commands that its 
 
 [[miss]]
 file = "ordinary/zeppelin"
-kind = "from afar: Connect tcp | CONNECT_PRIVATE"
-reason = "A process of Zeppelin tells another at which address it listens. Both run on one machine or near each other, and from afar nobody may name an address inside."
-
-[[miss]]
-file = "ordinary/zeppelin"
 kind = "from afar: Start bash | RUN_SCRIPT"
 reason = "A notebook runs the commands that its users type. The message with the command comes from another process of Zeppelin on the same machine and not from afar."

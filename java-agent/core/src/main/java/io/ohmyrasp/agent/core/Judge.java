@@ -9,39 +9,60 @@ import java.util.function.BiFunction;
  * {@link Choice} says whether that author may decide it.
  */
 public final class Judge {
-  private Judge() {}
+  private final Observation seen;
+  private final Operation operation;
+  /** What is being served, or null. */
+  private final Request request;
+  /** Who sent it, once that was asked. */
+  private Request.Caller caller;
+
+  private Judge(Observation seen) {
+    this.seen = seen;
+    operation = seen.operation();
+    request = seen.request();
+  }
 
   public static Verdict judge(Observation seen) {
-    if (seen.operation().isHarmless(seen.request())) return Verdict.NOTHING;
-    // Somebody is being served whom the program did not let in, and what is about to happen matters. Then a person should look
-    // at it also when nobody that we know wrote it. A name out of a database looks like that, and so does what a client sent
-    // in a form that we cannot read.
-    boolean asksWho = seen.request() instanceof Request request && request.caller() != Request.Caller.LET_IN && !request.isFromPart() && seen.operation().isGrave();
+    return seen.operation().isHarmless(seen.request()) ? Verdict.NOTHING : new Judge(seen).verdict();
+  }
+
+  private Verdict verdict() {
     // The strings in the program's code are expensive to collect. They can only take decisions away from the others,
     // so they are not needed when nobody else decided anything.
-    Verdict verdict = look(seen, asksWho, (text, i) -> Part.split(text, i, seen, false));
-    if (verdict.action() != Action.ALLOW) verdict = look(seen, asksWho, (text, i) -> Part.split(text, i, seen, true));
+    boolean matters = request != null && operation.isGrave();
+    Verdict verdict = look(matters, (text, i) -> Part.split(text, i, seen, false));
+    if (verdict.action() != Action.ALLOW) verdict = look(matters, (text, i) -> Part.split(text, i, seen, true));
+    // Nobody that we know wrote it. A name out of a database looks like that, and so does what a client sent in a form that
+    // we cannot read. When it matters what is about to happen, a person should look at it, unless the program let the client in.
+    if (verdict.author() == Author.UNKNOWN && isTrusted()) verdict = look(false, (text, i) -> Part.split(text, i, seen, true));
     // The longest text explains a part best, so a client could hide what it decided behind a longer text that decides nothing,
     // or that it may say. Nothing that it adds may make it look better. So each value has a say of its own, too.
-    if (verdict.action() != Action.BLOCK && seen.request() != null) {
-      Verdict each = look(seen, false, (text, i) -> Part.each(text, i, seen));
+    if (verdict.action() != Action.BLOCK && request != null) {
+      Verdict each = look(false, (text, i) -> Part.each(text, i, seen));
       if (each.action().compareTo(verdict.action()) > 0) verdict = each;
     }
-    if (verdict.action() == Action.BLOCK) return verdict;
-
     // Nobody's text was found. The operation itself may still have been chosen by data.
-    Choice whole = seen.operation().whole();
-    if (whole != null && whole.when(Author.CONTENT) == Action.BLOCK && nobodyNames(seen)) {
-      String text = String.join(" ", seen.operation().texts());
+    Choice whole = operation.whole();
+    if (verdict.action() != Action.BLOCK && whole != null && whole.when(Author.CONTENT) == Action.BLOCK && nobodyNames(seen)) {
+      String all = String.join(" ", operation.texts());
       Author author = seen.content() instanceof Content content ? content.author() : Author.CONTENT;
-      verdict = stronger(verdict, whole, new Part(author, 0, text.length(), null, null), text, seen);
-      if (verdict.action() == Action.BLOCK) return verdict;
+      verdict = stronger(verdict, whole, new Part(author, 0, all.length(), null, null), all);
     }
-    if (seen.operation().isKnownAttack()) {
-      String text = String.join(" ", seen.operation().texts());
-      return new Verdict(Action.BLOCK, Choice.KNOWN_ATTACK, Author.UNKNOWN, text, 0, text.length(), null);
-    }
-    return verdict;
+    if (verdict.action() == Action.BLOCK || !operation.isKnownAttack()) return verdict;
+    String all = String.join(" ", operation.texts());
+    return new Verdict(Action.BLOCK, Choice.KNOWN_ATTACK, Author.UNKNOWN, all, 0, all.length(), null);
+  }
+
+  /** Whom this is done for. The program has to look that up, so it is asked once, and only when something depends on it. */
+  private Request.Caller caller() {
+    // Without a request, nobody from outside is there.
+    if (caller == null) caller = request == null ? Request.Caller.LET_IN : request.caller();
+    return caller;
+  }
+
+  /** Whether the program let the client in, or is one of two on this machine that speak a language of their own with each other. */
+  private boolean isTrusted() {
+    return caller() == Request.Caller.LET_IN || caller() == Request.Caller.PEER && request.from() == Request.From.HERE;
   }
 
   /**
@@ -50,33 +71,31 @@ public final class Judge {
    */
   public static Verdict asked(Request request, Operation operation) {
     var seen = new Observation.Known(operation, List.of(), Set.of(), request, null, List.of(), List.of());
-    return look(seen, false, (text, i) -> Part.split(text, i, seen, false));
+    return new Judge(seen).look(false, (text, i) -> Part.split(text, i, seen, false));
   }
 
   /** Whether the program's own code holds what makes the file run: its suffix, or the whole path. */
-  private static boolean isInCode(Observation seen) {
-    List<String> texts = seen.operation().texts();
-    int telling = seen.operation() instanceof UseFile file && file.isPage() ? 1 : 0;
-    for (String literal : seen.literals()) if (literal.endsWith(texts.get(telling)) && seen.operation().mayComeFrom(telling, literal)) return true;
+  private boolean isInCode() {
+    int telling = operation instanceof UseFile file && file.isPage() ? 1 : 0;
+    for (String literal : seen.literals()) if (literal.endsWith(operation.texts().get(telling)) && operation.mayComeFrom(telling, literal)) return true;
     return false;
   }
 
   /**
-   * @param asksWho whether to report what nobody can explain
+   * @param tellsUnknown whether to report what nobody can explain
    * @param parts the parts of each text, by its number
    */
-  private static Verdict look(Observation seen, boolean asksWho, BiFunction<String, Integer, List<Part>> parts) {
+  private Verdict look(boolean tellsUnknown, BiFunction<String, Integer, List<Part>> parts) {
     Verdict strongest = Verdict.NOTHING;
-    Operation operation = seen.operation();
     List<String> texts = operation.texts();
     for (int i = 0; i < texts.size(); i++) {
       String text = texts.get(i);
       Verdict here = Verdict.NOTHING;
       for (Part part : parts.apply(text, i)) {
         // The program may decide everything.
-        if (part.author() == Author.PROGRAM || part.author() == Author.UNKNOWN && !asksWho) continue;
+        if (part.author() == Author.PROGRAM || part.author() == Author.UNKNOWN && !tellsUnknown) continue;
         Choice choice = operation.decidedBy(i, part);
-        if (choice != null) here = stronger(here, choice, part, text, seen);
+        if (choice != null) here = stronger(here, choice, part, text);
       }
       // The first text says what is done, as the path of a file does. What else is known of it says less.
       if (strongest.choice() == null || here.weighs(strongest) > 0) strongest = here;
@@ -84,16 +103,16 @@ public final class Judge {
     return strongest;
   }
 
-  private static Verdict stronger(Verdict before, Choice choice, Part part, String text, Observation seen) {
+  private Verdict stronger(Verdict before, Choice choice, Part part, String text) {
     Action action = choice.when(part.author());
     if (part.author() == Author.UNKNOWN) {
       // A program does not write itself a way out of its directory.
       if (Places.climbs(text.substring(part.from(), part.to()))) action = Action.RECORD;
       // Only behind very much else can a client hide what it wrote. So that much makes it answer for what nobody can explain.
-      if ((action != Action.ALLOW || choice == Choice.RUN_SCRIPT) && seen.request().isCut()) action = Action.BLOCK;
+      if ((action != Action.ALLOW || choice == Choice.RUN_SCRIPT) && request.isCut()) action = Action.BLOCK;
     }
     if (action == Action.ALLOW) return before;
-    if (action == Action.BLOCK) action = asUsual(choice, part, text, seen);
+    if (action == Action.BLOCK) action = asUsual(choice, part, text);
     // What somebody else decided is kept, also when he may. Of two parts that weigh the same, the longer one says more: in
     // files/../../etc/passwd the first slash is in the request too.
     var verdict = new Verdict(action, choice, part.author(), text, part.from(), part.to(), part.place());
@@ -103,12 +122,12 @@ public final class Judge {
   }
 
   /** What is an attack when a stranger does it, and the ordinary use of a product when others do. */
-  private static Action asUsual(Choice choice, Part part, String text, Observation seen) {
-    Request request = seen.request();
-    // Who handed in the script that is at work, or else who is being served. Without either, nobody from outside is there.
-    Request.Caller caller = seen.content() instanceof Content content && content.by() != null ? content.by()
-        : request == null ? Request.Caller.LET_IN : request.caller();
+  private Action asUsual(Choice choice, Part part, String text) {
+    // Who handed in the script that is at work, or else who is being served.
+    Request.Caller caller = seen.content() instanceof Content content && content.by() != null ? content.by() : caller();
     boolean letIn = caller == Request.Caller.LET_IN;
+    boolean isStranger = caller == Request.Caller.STRANGER;
+    boolean isPeer = caller == Request.Caller.PEER;
     boolean isHere = request != null && request.from() == Request.From.HERE;
     // Running code is what a script engine is for. A product that runs its own scripts, or offers an engine to the
     // people it let in, does what it was built to do. A stranger's request has no business there.
@@ -123,36 +142,33 @@ public final class Judge {
       // are told the names of their mail server and their database, and many of those run on the same machine too. The
       // program says there what it says to every server, unless it was told that as well.
       case CONNECT_INSIDE -> isHere && !Address.choosesProtocol(text, part) ? Action.ALLOW
-          : isSetting || seen.operation() instanceof Connect connect
-              && (caller != Request.Caller.STRANGER && !connect.isAsked(part) || connect.isOpenTo(request, part)) ? Action.RECORD : Action.BLOCK;
-      // A client in the same network could go there itself. One from outside does not know the numbers there. It may know a
-      // name, such as the place where the whole company logs in, but a stranger has nothing to ask at it.
+          : isSetting || operation instanceof Connect to && (!isStranger && !to.isAsked(part) || to.isOpenTo(request, part)) ? Action.RECORD : Action.BLOCK;
+      // A client in the same network could go there itself. Products that watch machines, read databases or start jobs are
+      // told from everywhere where those are, and many have a login that we cannot read. A stranger may know a name, such as
+      // the place where the whole company logs in, but has nothing to ask there, and does not know the numbers.
       case CONNECT_PRIVATE -> letIn ? Action.RECORD : request == null || request.from() != Request.From.FAR ? Action.ALLOW
-          : seen.operation() instanceof Connect connect && connect.isByName()
-              && (caller != Request.Caller.STRANGER || !connect.isAsked(part)) ? Action.RECORD : Action.BLOCK;
+          : operation instanceof Connect to && (to.isByName() ? !isStranger || !to.isAsked(part) : !isStranger && !to.isAsked(part)) ? Action.RECORD : Action.BLOCK;
       // A program that asks itself for a page has no login to get past.
       case MISLEAD_CHECK -> isHere ? Action.ALLOW : Action.BLOCK;
       // Many products have a console for statements and a login of their own that we cannot read. Some servers are asked in
       // a programming language, as others are in SQL, and some are there to run the programs that people send them. What a
       // script then does is judged by itself.
       case QUERY_GRAMMAR, WRITE_CODE, RUN_SCRIPT, DEPLOY -> {
-        boolean isQuestion = choice == Choice.QUERY_GRAMMAR || seen.operation() instanceof Load
-            || seen.operation() instanceof Evaluate code && code.language() == Language.SCRIPT;
-        boolean isPeer = caller == Request.Caller.PEER;
+        boolean isQuestion = choice == Choice.QUERY_GRAMMAR || operation instanceof Load
+            || operation instanceof Evaluate code && code.language() == Language.SCRIPT;
         // One part of a product may finish what the other began. A script may be whole and still stand below lines of the program.
-        if (choice != Choice.RUN_SCRIPT && !seen.operation().isAll(text, part)) yield request != null && request.isFromPart() ? Action.RECORD : Action.BLOCK;
+        if (choice != Choice.RUN_SCRIPT && !operation.isAll(text, part)) yield isPeer && isHere ? Action.RECORD : Action.BLOCK;
         // Whoever speaks the protocol of a database does nothing else.
         if (isQuestion && isPeer) yield Action.ALLOW;
         // The members of a cluster hand each other their work.
-        boolean isWork = isPeer && request != null && request.from() != Request.From.FAR;
-        yield letIn || isWork || isQuestion && caller != Request.Caller.STRANGER ? Action.RECORD : Action.BLOCK;
+        yield letIn || isPeer && request != null && request.from() != Request.From.FAR || isQuestion && !isStranger ? Action.RECORD : Action.BLOCK;
       }
       // A product for web sites lets people edit its pages, and knows how their names end.
-      case WRITE_RUNNABLE -> letIn && part.author() == Author.OUTSIDE && isInCode(seen) ? Action.RECORD : Action.BLOCK;
+      case WRITE_RUNNABLE -> letIn && part.author() == Author.OUTSIDE && isInCode() ? Action.RECORD : Action.BLOCK;
       case READ_ELSEWHERE, WRITE_ELSEWHERE -> {
         // Nobody has to climb out of the directory that the program chose, or needs what belongs to the operating system.
-        boolean isUrl = seen.operation() instanceof Connect;
-        if (!isUrl && !(seen.operation() instanceof UseFile) || Places.isPrivate(text) || Places.climbs(text)) yield Action.BLOCK;
+        boolean isUrl = operation instanceof Connect;
+        if (!isUrl && !(operation instanceof UseFile) || Places.isPrivate(text) || Places.climbs(text)) yield Action.BLOCK;
         // A configuration file may name a class that writes a file, and a program cleans up through all kinds of helpers. It
         // may also hold an expression such as payload.delete(), and we see that nobody sent the text of it.
         if (part.author() == Author.CONTENT) {
@@ -163,12 +179,12 @@ public final class Judge {
         boolean isChosen = part.known() == null && seen.content() != null && seen.content().text() != null;
         if (part.from() > 0 || isChosen && !letIn) yield Action.BLOCK;
         // Who was let in may look after the files of the machine and says from the root on where they are.
-        if (seen.operation() instanceof UseFile file && file.isCodeInPlace()) yield letIn ? Action.RECORD : Action.BLOCK;
+        if (operation instanceof UseFile file && file.isCodeInPlace()) yield letIn ? Action.RECORD : Action.BLOCK;
         // So do members of a cluster. Of the others we may only have missed that the program let them in, but a program that asks
         // people for the address of a page does not expect the one of a file.
-        yield letIn || isHere || caller == Request.Caller.PEER ? Action.ALLOW : caller == Request.Caller.STRANGER || isUrl ? Action.BLOCK : Action.RECORD;
+        yield letIn || isHere || isPeer ? Action.ALLOW : isStranger || isUrl ? Action.BLOCK : Action.RECORD;
       }
-      case READ_PRIVATE -> isSetting || letIn && seen.operation() instanceof UseFile file && file.kept() == UseFile.Kept.FOR_ITSELF ? Action.RECORD : Action.BLOCK;
+      case READ_PRIVATE -> isSetting || letIn && operation instanceof UseFile file && file.kept() == UseFile.Kept.FOR_ITSELF ? Action.RECORD : Action.BLOCK;
       case START_PROGRAM, LOAD_CODE -> isSetting ? Action.RECORD : Action.BLOCK;
       default -> Action.BLOCK;
     };
