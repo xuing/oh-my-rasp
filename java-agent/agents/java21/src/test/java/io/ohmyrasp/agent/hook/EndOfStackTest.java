@@ -64,12 +64,29 @@ class EndOfStackTest extends ProgramTest {
     return most;
   }
 
+  /** Something that a program does so many calls further down. */
+  private interface Deep {
+    boolean goesWell(int calls) throws Throwable;
+  }
+
+  /** Does {@code work} from the end of the stack upwards, until there is room for all of it. */
+  private static void fromTheEnd(Deep work) throws Throwable {
+    int start;
+    do {
+      start = most() + 100;
+      int inARow = 0;
+      for (int calls = start; inARow < ENOUGH; calls--) {
+        assertTrue(calls > 0, "it never goes well");
+        inARow = work.goesWell(calls) ? inARow + 1 : 0;
+      }
+      // When the JVM has made the calls smaller meanwhile, the end was further down.
+    } while (most() > start);
+  }
+
   /** What becomes of {@code work} from the end of the stack upwards, until {@code expected} is all that happens. */
   private static Map<String, Integer> everywhere(Executable work, String expected) throws Throwable {
     var became = new LinkedHashMap<String, Integer>();
-    int inARow = 0;
-    for (int calls = most() + 100; inARow < ENOUGH; calls--) {
-      assertTrue(calls > 0, () -> "it never went well everywhere: " + became);
+    fromTheEnd(calls -> {
       String result = "passed";
       try {
         below(calls, work);
@@ -77,8 +94,8 @@ class EndOfStackTest extends ProgramTest {
         result = failure.getClass().getSimpleName();
       }
       became.merge(result, 1, Integer::sum);
-      inARow = result.equals(expected) ? inARow + 1 : 0;
-    }
+      return result.equals(expected);
+    });
     return became;
   }
 
@@ -170,8 +187,7 @@ class EndOfStackTest extends ProgramTest {
     byte[] body = "{\"name\": \"a value\", \"file\": \"/etc/shadow\"}".getBytes(StandardCharsets.UTF_8);
     inThread(() -> Program.does(() -> {
       assertTrue(isReadAsAWhole(body, 0));
-      int whole = 0;
-      for (int calls = most() + 100; whole < ENOUGH; calls--) whole = isReadAsAWhole(body, calls) ? whole + 1 : 0;
+      fromTheEnd(calls -> isReadAsAWhole(body, calls));
     }));
   }
 
