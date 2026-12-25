@@ -70,7 +70,7 @@ final class RequestScope {
   private static RequestContext contextOf(Object request) {
     Object type = Ask.of(request, "getDispatcherType");
     // The same request once more, and we know what the program has read of it already.
-    if (type != null && !type.toString().equals("REQUEST") && LATER.remove(request) instanceof RequestContext known) return known;
+    if (type != null && !type.toString().equals("REQUEST") && LATER.remove(request) instanceof RequestContext known) return known.withDispatcherType(type.toString());
     String query = Ask.text(request, "getQueryString");
     return new RequestContext(Ask.text(request, "getMethod"), Ask.text(request, "getRequestURI"), query, ServletQueryParameters.parse(query), headersOf(request))
         .withRemoteAddr(Ask.text(request, "getRemoteAddr"))
