@@ -59,12 +59,12 @@ This is the whole policy. Each line is also the name of a rule, the one you see 
 | `mislead_check` | a page other than the one that a login takes it for, as in `/xxx/..;/admin/` | no | yes |
 | `known_attack` | something that only attackers do | no | no |
 
-The program may decide everything, and so may an author the agent cannot name: it blames nobody without evidence. Content may do what documents and scripts are for, which is to read, to ask and to compute. It may not run programs or change the machine.
+The program may decide everything, and so may an author the agent cannot name: it blames nobody without evidence. When nobody can explain something grave, such as which program starts, the agent records it once for each place in the program. Content may do what documents and scripts are for, which is to read, to ask and to compute. It may not run programs or change the machine.
 
 Two checks do not need the author.
 
 - **Reflection.** Code that calls a method holds the method's name. If no code on the stack holds the name of the platform method that is about to run, some data chose it. The agent then treats the operation as decided by content. That is how it stops an engine or a gadget chain it has never heard of.
-- **Known attacks.** A few texts are written by attackers and nobody else: a shell that is handed to another machine through `/dev/tcp`, a command that only puts itself together again, the domains of callback services such as `dnslog.cn`, a chart that starts a program, a database address that runs a script from another machine. `known_attack` blocks them whoever seems to have written them.
+- **Known attacks.** A few texts are written by attackers and nobody else: a shell that is handed to another machine through `/dev/tcp`, a command that only puts itself together again, the domains of callback services such as `dnslog.cn`, a chart that starts a program, a database address that runs a script from another machine, the one parameter that opens the installation of Confluence again. `known_attack` blocks them whoever seems to have written them.
 
 ### 4. Is it the ordinary use of a product?
 
@@ -75,9 +75,10 @@ Some products exist to do what would be an attack elsewhere: a database console 
 | `query_grammar`, `write_code`, `run_script`, `deploy` | a user who is logged in sends the **whole** query, script or application. A piece that breaks out of a value is blocked for everybody. |
 | `query_grammar`, and scripts in a programming language | the agent cannot tell whether the client is logged in, and it sends the whole question. If the agent knows that nobody is logged in, it blocks. |
 | `write_runnable` | a logged-in user edits a page, and the program's own code knows how the names of pages end. |
-| `write_elsewhere` | a logged-in user gives a whole path. A path with `../`, or a place of the operating system, is blocked for everybody. |
+| `read_elsewhere`, `write_elsewhere` | the agent cannot tell whether the client is logged in, and it gives the **whole** path to an ordinary file. For a logged-in user that passes without a record, unless it puts code in place. Somebody who is known not to be logged in is blocked. A path with `../`, or a place of the operating system, is blocked for everybody. |
+| `read_private` | a logged-in user reads by its whole path what the program itself wrote and keeps for itself. |
 | `connect_private` | a user is logged in, or a client from outside gives only the *name* of a machine. Somebody from outside is blocked with an address such as `10.1.2.3`, and without a login also when the text says what to ask there, as `http://geo-db:18080/x` does. A client in the same network may go there. |
-| `connect_inside` | the request says only which server, and the program says what it asks there. If the request also writes the protocol or the path, or names the metadata address of a hoster, it is blocked. So is a client that the agent knows not to be logged in. |
+| `connect_inside` | the request says only which server, and the program says what it asks there. If the request also writes the protocol or the path, or names the metadata address of a hoster, it is blocked. So is a client that the agent knows not to be logged in. A client on the same machine may name another service there with the whole address, as services do that register with each other. If the request shows that a proxy passed it on, or may have, it is blocked. |
 | `start_program`, `load_code`, `read_private`, `connect_inside` | a logged-in user sent the value in an earlier request that was already answered. What administrators send and the program uses later is configuration. |
 
 What a script does while it runs is judged by the same four questions. A script of a logged-in user may start programs, and the agent records it.
@@ -126,7 +127,8 @@ This is the event of a request that asks for `/etc/passwd` in the header `X-File
 | `request` | The client wrote the deciding part. |
 | `script`, `expression`, `objects`, `document`, `archive` | Content of that kind asked for the operation. |
 | `reflection` | No code names the method, and the agent does not know which content chose it. |
-| `known_attack` | The author is not known. With the rule `known_attack` the text is an attack whoever wrote it. With `write_runnable` the program wrote a page for a client it had not let in, and nothing in the program's code speaks of pages. That is only recorded, and worth a look. |
+| `known_attack` | The author is not known. The text is an attack whoever wrote it. |
+| `unexplained` | The author is not known, and neither the program's code nor its settings speak of it. That is only recorded, once for each place in the program, and worth a look. It is blocked when the client sent more than the agent keeps, because the rest may hold the explanation. |
 | `policy_regex` | One of your own patterns matched. |
 
 If the request has a body, the event shows less, because a body may hold anything. The message is then `Rule <id> matched a request that has a body; its operands are withheld`. The details keep `decision_basis`, the one field that decided (`input_field` and `input_value`), and the length of the operation (`operand`, as in `command, 23 chars`). The value of a field with a name such as `password` is not shown.
@@ -177,7 +179,9 @@ The agent asks your own rules about everything that it lets pass itself, also wh
 
 The agent never reads a body itself. It keeps what the program reads, so the program finds its body unchanged, and a body that nobody reads is not looked at.
 
-- It keeps the first 1 MiB of a text body (form, JSON, XML, plain text) and the first 64 KiB of a binary one. Of an upload with several parts it keeps the headers of each part, the short fields and the beginning of each file. It does not keep a body with a `Content-Encoding`.
+- It keeps the first 4 million characters of a text body (form, JSON, XML, plain text) and the first 64 KiB of a binary one. Of an upload with several parts it keeps every field whole and the first 16 KiB of each file.
+- It unpacks a compressed body, and compressed or Base64 text within a body, up to 1 MiB each.
+- What the program decrypts belongs to the request when the client sent the encrypted text.
 - A form or a JSON document is also taken apart into its names and values.
 - Parameters are looked at when the program asks for them.
 - When the request ends, the kept bytes are overwritten.
@@ -202,9 +206,10 @@ On x86-64 processors with AVX-512, some input makes `java.util.Base64` write out
 
 ## Known limitations
 
-- **A whole path to an ordinary file passes.** If the program lets the client give a path from the root of the disk, `file=/srv/shop/conf/app.properties` is read, also for a stranger. The agent blocks `../`, places of the operating system, keys, what an application hides in `WEB-INF`, and code that is written to such a path. Many programs pass whole paths back and forth, so a whole path alone proves nothing.
-- **A value that means something only to the program passes.** Examples are the number of somebody else's order, a price, or `setupComplete=false` in Confluence (CVE-2023-22515). No operation of the platform shows that it was wrong.
-- **Text that the agent cannot follow has no author.** If a program encrypts what it was sent, or builds it from single characters, the agent does not blame the request. The reflection check and `known_attack` still hold.
+- **A whole path to an ordinary file passes when the agent cannot read the program's login.** `file=/srv/shop/conf/app.properties` is then read and recorded. The agent blocks `../`, places of the operating system, keys, what an application hides in `WEB-INF`, and code that is written to such a path. Many programs pass whole paths back and forth, so a whole path alone proves nothing.
+- **A value that means something only to the program passes.** Examples are the number of somebody else's order, or a price. No operation of the platform shows that it was wrong.
+- **Text that the agent cannot follow has no author.** If a program builds a text from single characters or from a table of its own, the agent does not blame the request. The reflection check and `known_attack` still hold.
+- **A proxy on the same machine has to say for whom it asks.** With `X-Forwarded-For` the agent knows that a client is from outside. Without it, a client of such a proxy looks nearer than it is.
 - **The JVM's class path comes before the agent JAR.** The JVM appends a `-javaagent` JAR to the end of the application class path and loads its entry class by name. Whoever controls the class path or the options of the JVM can replace or disable the agent, also a locked one. See [which JAR to attach](agent.md#which-jar-to-attach).
 - **Java 6 and 7 are not supported.** The agent prints a line and the JVM runs without protection.
 - **Real attacks that are not stopped yet** are listed in the [Vulhub ledger](development/vulhub-coverage.md#not-blocked-yet), and the ones that a script cannot set up under [setup boundaries](development/vulhub-coverage.md#setup-boundaries).

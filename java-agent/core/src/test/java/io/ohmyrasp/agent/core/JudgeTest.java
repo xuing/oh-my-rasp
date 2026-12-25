@@ -914,6 +914,15 @@ class JudgeTest {
     }
 
     @Test
+    void theServicesOfOneMachineTellEachOtherWhereTheyAre() {
+      String health = "http://localhost:8081/actuator/health";
+      connect(health).sends("body healthUrl", health).seemsFromHere().isRecorded(Choice.CONNECT_INSIDE);
+      connect(health).sends("body healthUrl", health).fromNearby().isBlocked(Choice.CONNECT_INSIDE);
+      connect("gopher://localhost:8081/_a").sends("body healthUrl", "gopher://localhost:8081/_a").seemsFromHere().isBlocked(Choice.CONNECT_INSIDE);
+      connect("http://169.254.169.254/latest").sends("body healthUrl", "http://169.254.169.254/latest").seemsFromHere().isBlocked(Choice.CONNECT_INSIDE);
+    }
+
+    @Test
     void theRequestMayNameAPageElsewhere() {
       connect("https://example.org/logo.png").sends("query image", "https://example.org/logo.png").isAllowed();
       for (String host : new String[] {"[2001:db8::1]", "8.8.8.8", "1.example.org", "0xcafe.example", "127.0.0.1.example.org", "a.b.c.d.e"}) {
@@ -1051,6 +1060,8 @@ class JudgeTest {
     void theRequestMayNotReachTheFramework() {
       assign("class.module.classLoader.resources.context.parent.pipeline.first.pattern")
           .sends("name", "class.module.classLoader.resources.context.parent.pipeline.first.pattern").isBlocked(Choice.CHANGE_SETTINGS);
+      assign("bootstrapStatusProvider.applicationConfig.setupComplete").sends("name", "bootstrapStatusProvider.applicationConfig.setupComplete").isBlocked(Choice.KNOWN_ATTACK);
+      assign("applicationConfig.setupComplete").sends("name", "applicationConfig.setupComplete").isAllowed();
       assign("user.class").sends("name", "user.class").isAllowed();
       assign("order.items[3].classification").sends("name", "order.items[3].classification").isAllowed();
     }

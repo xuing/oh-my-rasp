@@ -10,6 +10,7 @@ import example.Engine;
 import io.ohmyrasp.agent.core.Connect;
 import io.ohmyrasp.agent.core.Operation;
 import io.ohmyrasp.agent.core.UseFile;
+import io.ohmyrasp.agent.fake.Directory;
 import io.ohmyrasp.agent.fake.FakeRequest;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import io.ohmyrasp.agent.runtime.Installation;
@@ -66,7 +67,8 @@ class FacadeTest extends ProgramTest {
     calls.put("Start LD_PRELOAD=/tmp/a.so", () -> OhMyRaspHooks.beforeStart(Map.of("LD_PRELOAD", "/tmp/a.so", "LANG", "C")));
     calls.put("Load ldap://192.0.2.9/a", () -> OhMyRaspHooks.beforeLookup("ldap://192.0.2.9/a"));
     calls.put("Load rmi://192.0.2.9/a", () -> OhMyRaspHooks.beforeLookup("//192.0.2.9/a"));
-    calls.put("Load ldap://192.0.2.8", () -> OhMyRaspHooks.beforeDirectory(Map.of("java.naming.provider.url", "ldap://192.0.2.8")));
+    calls.put("Load rmi://192.0.2.8", () -> OhMyRaspHooks.beforeDirectory(Map.of("java.naming.provider.url", "rmi://192.0.2.8")));
+    calls.put("Load ldap://192.0.2.8/cn=a", () -> OhMyRaspHooks.beforeLookup(new Directory("ldap://192.0.2.8"), "cn=a"));
     calls.put("Load http://192.0.2.9/a.jar!/", () -> OhMyRaspHooks.beforeClassLoader(new URL[] {url("file:/srv/a.jar"), url("jar:http://192.0.2.9/a.jar!/")}));
     calls.put("Load /srv/a.so", () -> OhMyRaspHooks.beforeLibrary("/srv/a.so"));
     calls.put("Load http://192.0.2.9/beans.xml", () -> OhMyRaspHooks.beforeConfiguration(new Resource(url("http://192.0.2.9/beans.xml"))));

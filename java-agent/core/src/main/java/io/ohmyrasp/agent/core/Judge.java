@@ -122,7 +122,7 @@ public final class Judge {
       // program says there what it says to every server, unless it was told that as well.
       case CONNECT_INSIDE -> isHere && !Address.choosesProtocol(text, part) ? Action.ALLOW
           : isSetting || seen.operation() instanceof Connect connect
-              && (caller != Request.Caller.STRANGER && !connect.isAsked(part) || connect.isBackTo(request, part)) ? Action.RECORD : Action.BLOCK;
+              && (caller != Request.Caller.STRANGER && !connect.isAsked(part) || connect.isOpenTo(request, part)) ? Action.RECORD : Action.BLOCK;
       // A client in the same network could go there itself. One from outside does not know the numbers there. It may know a
       // name, such as the place where the whole company logs in, but a stranger has nothing to ask at it.
       case CONNECT_PRIVATE -> letIn ? Action.RECORD : request == null || request.from() != Request.From.FAR ? Action.ALLOW

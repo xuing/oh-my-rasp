@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.hook;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import io.ohmyrasp.agent.fake.Directory;
 import io.ohmyrasp.agent.fake.FakeRequest;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -89,6 +90,29 @@ class ConnectionsTest extends ProgramTest {
     }).join();
     assertEquals(List.of("load_code block"), events());
     assertEquals("/find", address());
+  }
+
+  /** As in STOMP, where a client says which host it speaks to. */
+  @Test
+  void everyMachineCallsItselfLocalhost() {
+    arrives("array", asksFor("localhost"));
+    CompletableFuture.runAsync(() -> allowed(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress("localhost", 5432)))).join();
+    assertEquals(List.of(), events());
+    arrives("array", asksFor("localhost:5433"));
+    CompletableFuture.runAsync(() -> allowed(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress("localhost", 5433)))).join();
+    assertEquals(List.of("connect_inside log"), events());
+  }
+
+  /** As a service registers where its health can be read. */
+  @Test
+  void aTimerThatGoesWhereSomebodySentItIsToldOfOnce() {
+    var here = new InetSocketAddress("127.0.0.1", 4711);
+    byte[] register = "POST /instances HTTP/1.1\r\nHost: localhost:8080\r\nContent-Length: 28\r\n\r\nhttp://localhost:8081/health".getBytes(StandardCharsets.UTF_8);
+    OhMyRaspHooks.beforeNettyRead(new Pipeline(new Channel("server", here, new InetSocketAddress("127.0.0.1", 8080))), new Message(ByteBuffer.wrap(register)));
+    for (int i = 0; i < 3; i++) {
+      CompletableFuture.runAsync(() -> allowed(() -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://localhost:8081/health").toURL()))).join();
+    }
+    assertEquals(List.of("connect_inside log"), events());
   }
 
   private String address() {
@@ -261,8 +285,21 @@ class ConnectionsTest extends ProgramTest {
 
   @Test
   void aDirectoryMayHaveManyPlacesAndEachCounts() {
-    serve(FakeRequest.get("/login?mirror=ldap://192.0.2.9/users"), () -> refused(() -> OhMyRaspHooks.beforeDirectory(
-        Map.of("java.naming.provider.url", "ldap://directory.corp/users ldap://192.0.2.9/users"))));
+    serve(FakeRequest.get("/login?mirror=rmi://192.0.2.9/users"), () -> refused(() -> OhMyRaspHooks.beforeDirectory(
+        Map.of("java.naming.provider.url", "rmi://directory.corp/users rmi://192.0.2.9/users"))));
+  }
+
+  /** As whoever sets up a product tells it where the people of the company are kept. Only an object from there may bring code. */
+  @Test
+  void whoeverNamesADirectoryMayHaveTheProgramConnectToIt() {
+    var directory = new Directory("ldaps://directory.corp/users ldap://192.0.2.9/users");
+    serve(FakeRequest.get("/setup?server=ldap://192.0.2.9/users"), () -> {
+      allowed(() -> OhMyRaspHooks.beforeDirectory(directory.getEnvironment()));
+      allowed(() -> OhMyRaspHooks.beforeLookup(directory, "java:comp/env/jdbc/shop"));
+      assertEquals(List.of(), events());
+      refused(() -> OhMyRaspHooks.beforeLookup(directory, "cn=anna"));
+    });
+    serve(FakeRequest.get("/login?name=anna"), () -> allowed(() -> OhMyRaspHooks.beforeLookup(new Directory("ldap://directory.corp"), "cn=anna")));
   }
 
   @Test

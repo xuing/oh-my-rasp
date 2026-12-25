@@ -342,7 +342,7 @@ public final class Written {
         continue;
       }
       char escaped = text.charAt(++at);
-      int code = escaped == 'u' && at + 4 < to ? Decoded.hex(text, at + 1) : -1;
+      int code = escaped == 'u' && at + 4 < to ? Decoded.hex(text, at + 1, 4) : -1;
       if (code >= 0) at += 4;
       int letter = "bfnrt".indexOf(escaped);
       value.append(code >= 0 ? (char) code : letter >= 0 ? "\b\f\n\r\t".charAt(letter) : escaped);

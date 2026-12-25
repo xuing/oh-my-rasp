@@ -153,6 +153,17 @@ class CallerTest extends ProgramTest {
   }
 
   @Test
+  void whoeverAsksOnThisMachineForThisMachineSeemsToBeOnIt() {
+    assertEquals(From.SEEMS_HERE, from(page().from("127.0.0.1", 1).header("Host", "localhost:8080")));
+    assertEquals(From.SEEMS_HERE, from(page().from("0:0:0:0:0:0:0:1", 1).header("Host", "[::1]:8080")));
+    assertEquals(From.NEAR, from(page().from("10.1.2.3", 1).header("Host", "localhost:8080")));
+    // Any of these may be from a server in front of this one.
+    for (List<String> header : List.of(List.of("Host", "shop.example"), List.of("Connection", "close"), List.of("X-Forwarded-Proto", "https"), List.of("Via", "1.1 edge"))) {
+      assertEquals(From.NEAR, from(page().from("127.0.0.1", 1).header("Host", "localhost:8080").header(header.get(0), header.get(1))), header.toString());
+    }
+  }
+
+  @Test
   void aProgramThatAsksItselfIsItsOwnClient() throws Exception {
     try (var server = new ServerSocket(0); var client = new Socket()) {
       OhMyRaspHooks.beforeConnect(client, new InetSocketAddress(server.getInetAddress(), server.getLocalPort()));

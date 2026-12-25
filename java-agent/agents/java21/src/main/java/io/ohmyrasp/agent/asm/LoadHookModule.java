@@ -3,12 +3,16 @@ package io.ohmyrasp.agent.asm;
 /** Where a program gets code or whole objects from: a directory, a class loader, a library, a configuration that names classes. */
 final class LoadHookModule extends HookTable {
   private static final String LOOKUP = "beforeLookup(Ljava/lang/Object;)V";
+  private static final String LOOKUP_IN = "beforeLookup(Ljava/lang/Object;Ljava/lang/Object;)V";
   private static final String CLASS_LOADER = "beforeClassLoader(Ljava/lang/Object;)V";
 
   LoadHookModule() {
     // Every operation of a directory begins by finding out which directory the name means.
     before("javax/naming/InitialContext.getURLOrDefaultInitCtx(Ljava/lang/String;)Ljavax/naming/Context;", LOOKUP, 0);
     before("javax/naming/InitialContext.getURLOrDefaultInitCtx(Ljavax/naming/Name;)Ljavax/naming/Context;", LOOKUP, 0);
+    // Where the name says nothing of a directory, it is one in the directory to which the program connected.
+    before("javax/naming/InitialContext.lookup(Ljava/lang/String;)Ljava/lang/Object;", LOOKUP_IN, THIS, 0);
+    before("javax/naming/InitialContext.lookup(Ljavax/naming/Name;)Ljava/lang/Object;", LOOKUP_IN, THIS, 0);
     before("com/sun/jndi/toolkit/url/GenericURLContext.lookup(Ljava/lang/String;)Ljava/lang/Object;", LOOKUP, 0);
     before("java/rmi/Naming.lookup(Ljava/lang/String;)Ljava/rmi/Remote;", LOOKUP, 0);
     before("javax/naming/spi/NamingManager.getInitialContext(Ljava/util/Hashtable;)Ljavax/naming/Context;", "beforeDirectory(Ljava/util/Map;)V", 0);

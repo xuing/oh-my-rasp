@@ -94,9 +94,9 @@ abstract class Sent implements Request {
     return index().holds("://" + host, true);
   }
 
-  /** Whether somebody at {@code address}, or somebody for whom that one asks, is outside this private network. */
-  static boolean isDistant(String address, Map<String, String> headers) {
-    if (!isNear(address)) return true;
+  /** Where somebody at {@code address} is, or somebody for whom that one asks. */
+  static From from(String address, Map<String, String> headers) {
+    if (!isNear(address)) return From.FAR;
     // A server in front of this one says for whom it asks.
     for (String name : List.of("x-forwarded-for", "x-real-ip", "forwarded")) {
       for (String each : headers.getOrDefault(name, "").split("[,;]")) {
@@ -107,10 +107,18 @@ abstract class Sent implements Request {
         if (!client.startsWith("[") && client.indexOf(':') == client.lastIndexOf(':') && client.indexOf(':') > 0) {
           client = client.substring(0, client.indexOf(':'));
         }
-        if (!client.isEmpty() && !isNear(client)) return true;
+        if (!client.isEmpty() && !isNear(client)) return From.FAR;
       }
     }
-    return false;
+    return Address.isInside(address) && isAskedDirectly(headers) ? From.SEEMS_HERE : From.NEAR;
+  }
+
+  /** Whether the client calls this machine by a name that only holds on it, and nothing looks as if another server passed that on. */
+  private static boolean isAskedDirectly(Map<String, String> headers) {
+    if (!Address.isInside(Address.host("http://" + headers.getOrDefault("host", "none")))) return false;
+    for (String name : headers.keySet()) if (name.startsWith("x-forwarded") || name.equals("x-real-ip") || name.equals("forwarded") || name.equals("via")) return false;
+    // A server that was told no more than where to pass requests on says nothing of all that, but closes the connection.
+    return !"close".equalsIgnoreCase(headers.get("connection"));
   }
 
   private static boolean isNear(String address) {

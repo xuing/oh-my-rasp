@@ -114,6 +114,6 @@ final class Inputs extends Sent {
   @Override
   public From from() {
     if (OwnConnections.brought(ServedRequest.object())) return From.HERE;
-    return isDistant(context.remoteAddr(), context.headers()) ? From.FAR : From.NEAR;
+    return from(context.remoteAddr(), context.headers());
   }
 }

@@ -28,6 +28,12 @@ args = { url = "http://abc123.oast.fun/" }
 request = { params = { id = "7" } }
 
 [[case]]
+name = "parameter-that-opens-the-installation-again"
+kind = "attack"
+# Confluence, CVE-2023-22515
+request = { uri = "/server-info.action", params = { "bootstrapStatusProvider.applicationConfig.setupComplete" = "false" } }
+
+[[case]]
 name = "chart-that-starts-a-program"
 kind = "attack"
 op = "file.write"

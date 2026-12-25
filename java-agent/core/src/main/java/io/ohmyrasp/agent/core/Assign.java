@@ -20,6 +20,11 @@ public record Assign(String path) implements Operation {
     return leavesTheObject() ? Choice.CHANGE_SETTINGS : null;
   }
 
+  @Override
+  public boolean isKnownAttack() {
+    return KnownAttack.opensSetup(path);
+  }
+
   /**
    * Whether the path leaves the object it starts from. Every Java object leads to its class, and from there to the class
    * loader and the framework behind it. A form field never means to go there. A last segment named {@code class} only

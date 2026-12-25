@@ -56,14 +56,14 @@ final class Decoded {
   }
 
   /** The byte that is written at {@code at}, or -1. */
-  private static int octet(String text, int at) {
+  static int octet(String text, int at) {
     if (at + 2 >= text.length() || text.charAt(at) != '%') return -1;
     int high = digit(text.charAt(at + 1));
     int low = digit(text.charAt(at + 2));
     return high < 0 || low < 0 ? -1 : high << 4 | low;
   }
 
-  /** Some servers work out a digit without a look at whether it is one, and take {@code %5g} for a letter, too. */
+  /** Some servers work out a digit without a look at whether it is one. Jetty took {@code %2>} for a dot for years. */
   private static int digit(char c) {
     int digit = c > 127 ? -1 : (c & 31) + (c >> 6) * 25 - 16;
     return digit < 16 ? digit : -1;
@@ -73,18 +73,18 @@ final class Decoded {
   static String unicode(String text) {
     var decoded = new StringBuilder(text.length());
     for (int at = 0; at < text.length(); at++) {
-      boolean isEscape = text.charAt(at) == '\\' && at + 5 < text.length() && (text.charAt(at + 1) | 32) == 'u';
-      int point = isEscape ? hex(text, at + 2) : -1;
+      int point = text.regionMatches(true, at, "\\u", 0, 2) ? hex(text, at + 2, 4) : -1;
       decoded.append(point > 0 ? (char) point : text.charAt(at));
       if (point > 0) at += 5;
     }
     return decoded.toString();
   }
 
-  /** The number that the four digits at {@code at} are, or -1. */
-  static int hex(String text, int at) {
+  /** The number that so many {@code digits} at {@code at} are, or -1. */
+  static int hex(String text, int at, int digits) {
+    if (at + digits > text.length()) return -1;
     int number = 0;
-    for (int i = at; i < at + 4; i++) {
+    for (int i = at; i < at + digits; i++) {
       int digit = Character.digit(text.charAt(i), 16);
       if (digit < 0) return -1;
       number = number << 4 | digit;

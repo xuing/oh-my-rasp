@@ -49,12 +49,13 @@ public record Connect(String url, String address, boolean redirected) implements
   }
 
   /**
-   * Whether the program calls itself where it got {@code request}, and does it the way that everybody does. Somebody in the
-   * same network could have called there directly.
+   * Whether the client could as well have called there directly, and the program does it the way that everybody does. One
+   * service of a machine tells another where it is. Somebody in the same network reaches the program where it got the request.
    */
-  boolean isBackTo(Request request, Part part) {
-    return request != null && request.from() != Request.From.FAR && !redirected && request.port() > 0 && request.port() == Address.port(url)
-        && !Address.choosesProtocol(url, part) && !Address.isHosters(Address.destination(url, address));
+  boolean isOpenTo(Request request, Part part) {
+    if (request == null || redirected || Address.choosesProtocol(url, part) || Address.isHosters(Address.destination(url, address))) return false;
+    return request.from() == Request.From.SEEMS_HERE
+        || request.from() != Request.From.FAR && request.port() > 0 && request.port() == Address.port(url);
   }
 
   /** Whether the URL gives the place a name, so that the owner of the name says where it leads. */
