@@ -47,6 +47,13 @@ final class Classes {
     var seconds = new HashMap<String, Double>();
     for (String row : Files.readAllLines(recording.resolve("classes.tsv"))) seconds.put(row.split("\t")[0], Double.parseDouble(row.split("\t")[1]));
     double all = seconds.values().stream().mapToDouble(Double::doubleValue).sum();
+    String name = recording.toAbsolutePath().getParent().getFileName().toString();
+    // A build tool selects a class by the name in its reports. The tests of some classes are all in the nested classes of
+    // their parent and stand there under the parent's name. Hibernate reports "Enhanced:" and the name without the package.
+    var unknown = new TreeSet<>(kinds.keySet());
+    unknown.removeIf(each -> seconds.containsKey(each) || seconds.keySet().stream().anyMatch(other -> other.endsWith(":" + each.substring(each.lastIndexOf('.') + 1))));
+    if (!unknown.isEmpty()) System.out.printf("%s: the reports do not name %s, so the build tool cannot be told to run it%n", name, unknown);
+    kinds.keySet().removeAll(unknown);
 
     var chosen = new TreeSet<String>();
     if (Files.exists(list)) Files.readAllLines(list).stream().filter(line -> !line.startsWith("#") && kinds.containsKey(line)).forEach(chosen::add);
@@ -86,7 +93,6 @@ final class Classes {
     }
 
     double time = chosen.stream().mapToDouble(each -> seconds.getOrDefault(each, 1.0)).sum();
-    String name = recording.toAbsolutePath().getParent().getFileName().toString();
     var lines = new ArrayList<String>();
     lines.add("# The test classes of " + name + " that together show every kind of operation its complete suite shows.");
     lines.add("# Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).");
