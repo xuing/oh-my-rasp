@@ -21,7 +21,7 @@ probe runs every case on every Java version that the agent is tested on. How to 
 | [known_attack](../rules/cases/known_attack.toml) | 12 | 12 | 0 | 6 |
 | [load_code](../rules/cases/load_code.toml) | 11 | 11 | 0 | 7 |
 | [mislead_check](../rules/cases/mislead_check.toml) | 10 | 10 | 0 | 8 |
-| [page_grammar](../rules/cases/page_grammar.toml) | 18 | 16 | 2 | 19 |
+| [page_grammar](../rules/cases/page_grammar.toml) | 20 | 18 | 2 | 20 |
 | [query_grammar](../rules/cases/query_grammar.toml) | 9 | 7 | 2 | 7 |
 | [read_elsewhere](../rules/cases/read_elsewhere.toml) | 6 | 6 | 0 | 6 |
 | [read_private](../rules/cases/read_private.toml) | 10 | 10 | 0 | 5 |

@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -306,6 +307,8 @@ final class Seen {
     Verdict worst = null;
     for (Operation operation : operations) {
       Verdict verdict = Judge.judge(new Observation.Known(operation, stack, silent, request, interpreted, literals, running));
+      // The agent looks at a page only when these two say so.
+      if (operation instanceof Show && verdict.action() != Action.ALLOW) assertTrue(sent().mayRun() && sent().mayShare(operation.texts().get(0)), "nobody looks at " + operation);
       if (worst == null || verdict.action().compareTo(worst.action()) > 0) worst = verdict;
     }
     return worst == null ? Verdict.NOTHING : worst;

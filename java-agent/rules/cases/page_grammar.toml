@@ -51,6 +51,21 @@ args = { page = "<script>var filter = '';document.title='seen'//'; show(filter);
 request = { uri = "/admin/queues.jsp", params = { QueueFilter = "';document.title='seen'//" } }
 
 [[case]]
+name = "value-that-says-where-the-browser-goes"
+kind = "attack"
+# No bracket and no semicolon. The name of a window is chosen by the page that opened it, and it may be an address that is code.
+op = "page.show"
+args = { page = "<script>var filter = '',location=name,x=''; show(filter);</script>" }
+request = { uri = "/list", params = { filter = "',location=name,x='" } }
+
+[[case]]
+name = "call-without-a-name-before-the-bracket"
+kind = "attack"
+op = "page.show"
+args = { page = "<script>var id=(0,start)(7); show(id);</script>" }
+request = { uri = "/item", params = { id = "(0,start)(7)" } }
+
+[[case]]
 name = "script-that-is-loaded-from-elsewhere"
 kind = "attack"
 op = "page.show"
@@ -158,6 +173,13 @@ kind = "benign"
 op = "page.show"
 args = { page = "<script>document.getElementById('q').focus()</script><p>Nothing found for &lt;script&gt;document.title='seen'&lt;/script&gt;</p><a onclick=\"go(2)\">2</a>" }
 request = { uri = "/search", params = { q = "<script>document.title='seen'</script>" } }
+
+[[case]]
+name = "benign-search-for-a-line-of-the-page"
+kind = "benign"
+op = "page.show"
+args = { page = "<script>(function($) { var self = this; self.now = new Date(); })(jQuery);</script><p>Nothing found for var self = this</p>" }
+request = { uri = "/search", params = { q = "var self = this", sort = "name" } }
 
 [[case]]
 name = "benign-question-about-a-tag"

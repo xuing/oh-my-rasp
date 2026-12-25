@@ -67,13 +67,13 @@ public record Evaluate(String text, Language language) implements Operation {
   }
 
   /**
-   * Whether the part ends token number {@code i}, a text of the program, and goes on with a word as O'Neill does. A browser
-   * runs nothing of such a script.
+   * Whether the part ends token number {@code i}, a text of the program, and goes on with a word or a number in the same line,
+   * as O'Neill does. A browser runs nothing of such a script.
    */
-  private static boolean isBroken(Tokens tokens, int i, Part part) {
-    if (i + 1 >= tokens.list().size() || tokens.list().get(i).kind() != Kind.LITERAL || tokens.list().get(i).from() >= part.from()) return false;
-    Token next = tokens.list().get(i + 1);
-    return next.kind() == Kind.WORD && next.from() == tokens.list().get(i).to() && !tokens.isOneOf(i + 1, List.of("in", "instanceof"));
+  private boolean isBroken(Tokens tokens, int i, Part part) {
+    return i + 1 < tokens.list().size() && tokens.list().get(i).kind() == Kind.LITERAL && tokens.list().get(i).from() < part.from()
+        && (tokens.list().get(i + 1).kind() == Kind.WORD || tokens.list().get(i + 1).kind() == Kind.NUMBER) && !tokens.isOneOf(i + 1, List.of("in", "instanceof"))
+        && text.substring(tokens.list().get(i).to(), tokens.list().get(i + 1).from()).chars().noneMatch(c -> language.endsLine((char) c));
   }
 
   /**
@@ -84,24 +84,30 @@ public record Evaluate(String text, Language language) implements Operation {
     Token token = tokens.list().get(i);
     Token before = i == 0 ? token : tokens.list().get(i - 1);
     Token after = i + 1 == tokens.list().size() ? token : tokens.list().get(i + 1);
-    boolean isCall = token.kind() == Kind.SYMBOL && text.charAt(token.from()) == '(' && before.kind() == Kind.WORD && part.covers(before.from(), token.to());
+    char sign = text.charAt(token.from());
+    boolean isPage = language == Language.PAGE;
+    int first = tokens.at(part.from());
     // People look for window.print(); and the page may call that itself. Whoever ends a text of the page looks for nothing.
-    boolean isSearch = language == Language.PAGE && tokens.list().get(tokens.at(part.from())).from() == part.from();
-    if (isSearch && isCall && text.charAt(after.from()) == ')') return false;
+    boolean isSearch = isPage && tokens.list().get(first).from() == part.from();
+    // In a query a name stands before the value, and a page that is asked for with sort=name may say the same in its script.
+    if (isSearch && !part.place().startsWith("parameter ") && first + 2 < tokens.list().size() && tokens.is(first + 1, '=')
+        && part.inKnown('=' + text.substring(part.from(), tokens.list().get(first + 1).to()), 0) < 0) first += 2;
+    // A script calls more than words, as in (f)(1), [f][0](1) and f?.(1), and f`1` is a call, too.
+    boolean isCall = (sign == '(' || isPage && sign == '`') && part.covers(before.from(), token.from() + 1)
+        && (before.kind() == Kind.WORD || isPage && ")].".indexOf(text.charAt(before.from())) >= 0);
+    if (isSearch && isCall && sign == '(' && text.charAt(after.from()) == ')') return false;
     // A path compares with one equals sign, and an at sign stands before an attribute.
     if (language == Language.XPATH) return isCall && !(tokens.isOneOf(i - 1, FUNCTIONS) && isPlain(tokens, i - 1));
-    if (token.kind() == Kind.WORD) return tokens.is(token, "new") && part.covers(token.from(), after.to());
-    // A browser finds code in a text in backquotes, and calls a word before it.
-    if (language == Language.PAGE && text.charAt(token.from()) == '`') {
-      return before.kind() == Kind.WORD && part.covers(before.from(), token.from() + 1)
-          || text.substring(Math.max(token.from(), part.from()), Math.min(token.to(), part.to())).contains("${");
-    }
-    if (token.kind() != Kind.SYMBOL) return false;
-    return switch (text.charAt(token.from())) {
+    if (token.kind() == Kind.WORD) return tokens.is(token, "new") && !isSearch && part.covers(token.from(), after.to());
+    // A browser finds code in a text in backquotes.
+    if (token.kind() != Kind.SYMBOL) return isCall || isPage && sign == '`' && text.substring(Math.max(token.from(), part.from()), Math.min(token.to(), part.to())).contains("${");
+    // They look for var self = this; too, and to set a number does nothing.
+    boolean isSetting = sign == '=' && isSearch && (i < first || after.kind() == Kind.NUMBER || i > 1 && i - 2 <= first && tokens.isOneOf(i - 2, List.of("var", "let", "const")));
+    return switch (sign) {
       case '(' -> isCall;
       case '@', '#', ';' -> part.covers(token.from(), after.to());
-      // A page that is asked for with size=20 did not write the size=20 of a script.
-      case '=' -> !isComparison(token.from()) && part.covers(before.from(), token.to()) && (part.covers(0, text.length()) || !isPlain(tokens, i - 1));
+      case '=' -> !isComparison(token.from()) && part.covers(before.from(), token.to()) && (part.covers(0, text.length()) || !isPlain(tokens, i - 1)
+          || isPage && part.covers(token.from(), after.from() + 1) && !isSetting);
       default -> false;
     };
   }

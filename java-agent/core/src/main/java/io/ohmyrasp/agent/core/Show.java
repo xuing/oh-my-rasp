@@ -37,12 +37,14 @@ public record Show(String text, int from, int to) implements Operation {
 
   /**
    * Whether the program put the part where it is. Whoever asks about some script has stretches in common with others, too.
-   * What was put in is almost all that somebody sent, or he begins with it and it ends the script, or it begins a text in quotes.
+   * What was put in is almost all that somebody sent, or a whole value in a query, or he begins with it and it ends the script,
+   * or it begins a text in quotes.
    */
   private boolean isPutIn(Part part) {
-    boolean isMost = 4 * (part.to() - part.from()) > 3 * part.known().length();
-    return isMost || part.to() == text.length() && part.inKnown(text.substring(part.from()), 0) == 0
-        || Tokens.of(text, Language.PAGE).list().stream().anyMatch(token -> token.kind() == Tokens.Kind.LITERAL && token.from() == part.from() - 1);
+    return 4 * (part.to() - part.from()) > 3 * part.known().length() || part.to() == text.length() && part.inKnown(text.substring(part.from()), 0) == 0
+        || Tokens.of(text, Language.PAGE).list().stream().anyMatch(token -> token.kind() == Tokens.Kind.LITERAL && token.from() == part.from() - 1)
+        || part.isAnywhere(text, end -> (end == part.known().length() || part.known().charAt(end) == '&')
+            && (end == part.to() - part.from() || "=&".indexOf(part.known().charAt(end - part.to() + part.from() - 1)) >= 0));
   }
 
   /**

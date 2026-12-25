@@ -104,9 +104,8 @@ final class Decoded {
     var decoded = new StringBuilder(text.length());
     int from = 0;
     for (Matcher entity = ENTITY.matcher(text); entity.find(); ) {
-      String name = entity.group(1);
-      int known = name == null ? -1 : ENTITIES.indexOf(name.toLowerCase(Locale.ROOT));
-      int point = known >= 0 ? "<>&\"'/\\;:\t\n".charAt(known) : name != null ? 0 : entity.group(2) != null ? Integer.parseInt(entity.group(2), 16) : Integer.parseInt(entity.group(3));
+      int known = entity.group(1) == null ? -1 : ENTITIES.indexOf(entity.group(1).toLowerCase(Locale.ROOT));
+      int point = known >= 0 ? "<>&\"'/\\;:\t\n".charAt(known) : entity.group(2) != null ? Integer.parseInt(entity.group(2), 16) : entity.group(3) != null ? Integer.parseInt(entity.group(3)) : 0;
       if (point == 0 || !Character.isValidCodePoint(point)) continue;
       decoded.append(text, from, entity.start()).appendCodePoint(point);
       from = entity.end();

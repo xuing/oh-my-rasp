@@ -39,9 +39,7 @@ public interface Request {
     return 0;
   }
 
-  default Cause cause() {
-    return Cause.NOT_KNOWN;
-  }
+  Cause cause();
 
   /** @param place where the text was, such as {@code parameter id} or {@code header referer} */
   record Input(String place, String text) {

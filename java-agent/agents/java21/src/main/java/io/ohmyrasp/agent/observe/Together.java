@@ -99,4 +99,9 @@ final class Together implements Request {
   public From from() {
     return From.FAR;
   }
+
+  @Override
+  public Cause cause() {
+    return Cause.NOT_KNOWN;
+  }
 }

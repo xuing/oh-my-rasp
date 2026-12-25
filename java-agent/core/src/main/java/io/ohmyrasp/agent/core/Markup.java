@@ -15,8 +15,8 @@ public final class Markup {
   private enum State { TEXT, OPEN, COMMENT, TAG, VERBATIM }
 
   /** What a tag loads into the page, or instead of it. */
-  private static final Set<String> LOADED = Set.of("script src", "iframe src", "iframe srcdoc", "frame src", "object data", "embed src", "base href");
-  /** Attributes with an address that a browser opens. With the last three a drawing changes one. */
+  private static final Set<String> LOADED = Set.of("script src", "script href", "script xlink:href", "iframe src", "iframe srcdoc", "frame src", "object data", "embed src", "base href");
+  /** Attributes with an address that a browser opens. With the last three a drawing changes one, and the last holds a list. */
   private static final Set<String> ADDRESSES = Set.of("href", "src", "srcdoc", "data", "action", "formaction", "from", "to", "values");
   /** Between these tags a browser looks for nothing but the end. */
   private static final Set<String> VERBATIM = Set.of("script", "title", "textarea", "style", "xmp", "iframe", "noembed", "noframes", "noscript");
@@ -80,7 +80,7 @@ public final class Markup {
 
   /** Decides what {@code <} or {@code </} begins. */
   private void open(char c) {
-    if (isLetter(c)) state = State.TAG;
+    if (c < 128 && Character.isLetter(c)) state = State.TAG;
     else if (c == '!' || c == '?' || held.length() == 3 && c != '>') state = State.COMMENT;
     else if (c == '<') held.setLength(1);
     else if (c != '/') begin(State.TEXT);
@@ -123,7 +123,7 @@ public final class Markup {
     if (from == to || !isHandler && !ADDRESSES.contains(name.substring(name.indexOf(':') + 1))) return;
 
     Matcher code = CODE.matcher(says);
-    String script = isHandler ? says : code.lookingAt() ? Decoded.percent(says.substring(code.end())) : "";
+    String script = isHandler ? says : code.lookingAt() || name.equals("values") && code.find() ? Decoded.percent(says.substring(code.end())) : "";
     if (!IDLE.matcher(script).matches()) {
       places.accept(isHandler ? new Show(held.toString(), from - 1, from + 1) : new Show(says, code.end() - 1, code.end() + 1));
       places.accept(new Show(script + held.charAt(to), 0, 0));
@@ -137,7 +137,8 @@ public final class Markup {
     draws |= tag.equals("svg") || tag.equals("math");
     boolean isClosed = draws && held.charAt(held.length() - 2) == '/';
     boolean isVerbatim = VERBATIM.contains(tag);
-    if (isClosed && isVerbatim) places.accept(new Show(held.toString(), 0, held.length() - 1));
+    // In a page that is XML a script may have a prefix.
+    if (isClosed && isVerbatim || tag.endsWith(":script")) places.accept(new Show(held.toString(), 0, tag.length() + 1));
     isRun = tag.equals("script") && (type.isEmpty() || type.contains("script") || type.equals("module") || type.equals("importmap"));
     opening = held.toString();
     hidesTag = false;
@@ -147,7 +148,7 @@ public final class Markup {
   private void readVerbatim(char c) {
     int end = held.length() - 3 - tag.length();
     boolean ends = ENDS.indexOf(c) >= 0 && end >= 0 && held.charAt(end) == '<' && held.substring(end + 1).equalsIgnoreCase('/' + tag + c);
-    hidesTag |= draws && isLetter(c) && held.length() > 1 && held.charAt(held.length() - 2) == '<';
+    hidesTag |= draws && c < 128 && Character.isLetter(c) && held.length() > 1 && held.charAt(held.length() - 2) == '<';
     if (opening != null && (ends && isRun || hidesTag && c == '>')) {
       int first = 0;
       while (held.charAt(first) <= ' ') first++;
@@ -159,9 +160,5 @@ public final class Markup {
     held.delete(0, end);
     state = State.TAG;
     readTag(c);
-  }
-
-  private static boolean isLetter(char c) {
-    return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z';
   }
 }

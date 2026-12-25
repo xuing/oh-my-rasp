@@ -46,7 +46,8 @@ record Tokens(String text, Language language, List<Token> list) {
         continue;
       }
       Token next = next(text, at, language);
-      list.add(next);
+      // Between the words of a script a comment is no more than a blank.
+      if (next.kind != Kind.COMMENT || language != Language.PAGE) list.add(next);
       at = next.to;
     }
     return new Tokens(text, language, list);
