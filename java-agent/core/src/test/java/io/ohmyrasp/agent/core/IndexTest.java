@@ -34,6 +34,27 @@ class IndexTest {
   }
 
   @Test
+  void aValueOfAnyLengthIsFound() {
+    String longest = "z" + "7 or 2=2 ".repeat(20);
+    for (int length = 2; length <= longest.length(); length++) index.add("q", longest.substring(0, length));
+    for (int length = 2; length <= longest.length(); length++) {
+      String value = longest.substring(0, length);
+      assertEquals(List.of("q: " + value), found("(" + value + ")", Look.PIECES));
+      assertEquals(List.of("q: " + value), found("(" + value, Look.PIECES));
+      assertEquals(List.of("q: " + value), found(value, Look.PIECES));
+      assertTrue(index.knows(value));
+    }
+  }
+
+  @Test
+  void aLongValueThatOnlyBeginsLikeTheTextHidesNoShortOne() {
+    String query = "1 or 1=1 and price < 100 and name like '%tea%' and color = 'green' order by name";
+    index.add("a", "1 or 1=1");
+    index.add("b", query + ", price");
+    assertEquals(List.of("a: 1 or 1=1"), found("where id = " + query, Look.PIECES));
+  }
+
+  @Test
   void theLongestValueExplainsWhatTheOthersDo() {
     String beginning = "x".repeat(70);
     index.add("a", beginning + " and");
@@ -77,6 +98,42 @@ class IndexTest {
     assertEquals(List.of(new Input("a", "one, two"), new Input("a", "two")), index.inputs().subList(0, 2));
     assertEquals(1002, index.inputs().size());
     assertEquals(List.of("n: value 999"), found("(value 999)", Look.PIECES));
+  }
+
+  /** A recording keeps this, so that somebody can judge again what happened. */
+  @Test
+  void whatWasSentIsKeptLetterByLetter() {
+    index.add("query q", "C:\\Data%20\u00C4");
+    index.add(0, "c:/data \u00e4", true);
+    assertEquals(List.of(new Input("query q", "C:\\Data%20\u00C4")), index.sent());
+  }
+
+  @Test
+  void aTextIsHeldOnlyWhereSomebodySentIt() {
+    index.add("body", "name=report.txt&size=20");
+    index.ready();
+    for (String sent : List.of("name=report.txt&size=20", "REPORT", "txt", "=")) assertTrue(index.holds(sent, false), sent);
+    for (String other : List.of("report.pdf", "name=report.txt&size=200", "xls")) assertFalse(index.holds(other, false), other);
+  }
+
+  /** A program writes a file that begins with lines of its own. What it was sent is in there when it is long enough to tell. */
+  @Test
+  void aLongTextIsFoundInAFileThatHoldsMore() {
+    String sent = "Dear Kim, ".repeat(3);
+    index.add("body", "Dear");
+    index.add("body", sent);
+    assertTrue(index.isIn("<p>" + sent + "</p>", 30));
+    assertFalse(index.isIn("<p>" + sent + "</p>", 31));
+    assertFalse(index.isIn("<p>Dear Lee</p>", 30));
+  }
+
+  /** Nobody can fill the memory with values, and what came first is still there. */
+  @Test
+  void whatThereIsNoRoomForIsLeftOut() {
+    for (int i = 0; i < 1 << 20; i++) index.add("n", "" + (char) (i >> 10 | 0x4000) + (char) (i & 1023 | 0x4000));
+    assertEquals(-1, index.add("n", "one more"));
+    assertTrue(index.knows("\u4000\u4000"));
+    assertFalse(index.knows("one more"));
   }
 
   @Test

@@ -1,0 +1,66 @@
+package io.ohmyrasp.agent.core;
+
+import static io.ohmyrasp.agent.core.Seen.sql;
+import static io.ohmyrasp.agent.core.Seen.start;
+import static io.ohmyrasp.agent.core.Seen.startScript;
+
+import io.ohmyrasp.agent.core.Content.Kind;
+import org.junit.jupiter.api.Test;
+
+/** What a program works through, such as a document, a script or a template, says things that the program does. */
+class ContentTest {
+
+  /** An expression rarely holds the whole command. It puts one together, and what it said itself is still in there. */
+  @Test
+  void anExpressionMayNotPutACommandTogether() {
+    start("sh", "-c", "tar -cf report.tar /srv; curl example.com").interprets(Kind.EXPRESSION, "run('tar -cf report.tar ' + directory + '; curl example.com')").serving()
+        .isBlocked(Choice.START_PROGRAM);
+  }
+
+  /** It writes a path as it is, with capital letters. */
+  @Test
+  void aDocumentMayNotSayWhereAProgramIs() {
+    start("/opt/Tools/bin/report").interprets(Kind.DOCUMENT, "/opt/Tools/").isBlocked(Choice.START_PROGRAM);
+  }
+
+  /** Scripts begin alike, whoever wrote them. */
+  @Test
+  void aScriptIsNotWrittenByATemplateThatBeginsLikeIt() {
+    String beginning = "#!/bin/sh\nset -e\nexport PATH=/usr/bin:/bin\n";
+    startScript(beginning + "tar -cf report.tar /srv\n", "sh", "/srv/jobs/daily.sh").interprets(Kind.EXPRESSION, beginning + "echo ${name}\n").serving()
+        .writes("sh", "/srv/jobs/daily.sh").isAllowed();
+  }
+
+  /** Nobody from outside is there while a program starts. What its configuration holds, somebody put there who may. */
+  @Test
+  void theConfigurationMayHoldAScriptThatRunsWhenTheProgramStarts() {
+    startScript("tar -cf report.tar /srv", "sh", "/srv/jobs/daily.sh").interprets(Kind.EXPRESSION, "tar -cf report.tar /srv").isRecorded(Choice.RUN_SCRIPT);
+  }
+
+  @Test
+  void aScriptOfOneWordIsTheProgramsOwn() {
+    startScript("backup", "sh", "/srv/jobs/daily.sh").writes("backup", "sh", "/srv/jobs/daily.sh").sends("body", "name=report.txt").isCut().isAllowed();
+  }
+
+  /** The help of a program shows a command. That does not make it the program's own when somebody sends the end of it. */
+  @Test
+  void anExampleInAProgramIsNoCommandThatItGives() {
+    start("sh", "-c", "tar -cf report.tar /srv; id > log").sends("form directory", "/srv; id").writes("sh", "-c", "tar -cf report.tar ", " > log", "Try: tar -cf report.tar /srv; id -u")
+        .isBlocked(Choice.COMMAND_GRAMMAR);
+  }
+
+  /** Two programs of one product on one machine share their work. One writes the beginning of a query and the other its end. */
+  @Test
+  void aPartOfTheProductMayFinishAQuery() {
+    String statement = "select name from goods where id = 1 or id = 2";
+    sql(statement).sends("message", "1 or id = 2").byPeer().fromHere().isRecorded(Choice.QUERY_GRAMMAR);
+    sql(statement).sends("message", "1 or id = 2").byPeer().fromNearby().isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
+  /** Products put a line or two above what somebody typed into their console. */
+  @Test
+  void aConsoleMayAddALineToAScript() {
+    startScript("set -e\nid\necho done\n", "sh", "/tmp/console.sh").sends("form script", "id\necho done").byUser().isRecorded(Choice.RUN_SCRIPT);
+    startScript("set -e\nid\necho done\n", "sh", "/tmp/console.sh").sends("form script", "id\necho done").byStranger().isBlocked(Choice.RUN_SCRIPT);
+  }
+}
