@@ -41,7 +41,7 @@ public record Show(String text, int from, int to) implements Operation {
    */
   private boolean isPutIn(Part part) {
     boolean isMost = 4 * (part.to() - part.from()) > 3 * part.known().length();
-    return isMost || part.to() == text.length() && part.inKnown(text.substring(part.from()), 0) == 0 
+    return isMost || part.to() == text.length() && part.inKnown(text.substring(part.from()), 0) == 0
         || Tokens.of(text, Language.PAGE).list().stream().anyMatch(token -> token.kind() == Tokens.Kind.LITERAL && token.from() == part.from() - 1);
   }
 

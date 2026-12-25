@@ -163,6 +163,16 @@
       "authn"
     ]
   },
+  "page_grammar": {
+    "scope": "general",
+    "method": "direct",
+    "operation": "把页面发给浏览器",
+    "signal": "判断链接或表单带来的文字是否原样进了页面，并且决定了浏览器会执行什么：脚本、事件属性或 javascript: 地址。",
+    "normal": "页面把搜索词转义后显示，或编辑者预览自己写的富文本。",
+    "risks": [
+      "browser"
+    ]
+  },
   "query_grammar": {
     "scope": "general",
     "method": "direct",
@@ -377,16 +387,6 @@
     "risks": [
       "write",
       "upload"
-    ]
-  },
-  "xss_userinput": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "请求中的页面标记",
-    "signal": "按策略识别输入中的活动页面内容，尚不能确认浏览器是否执行。",
-    "normal": "富文本编辑器或提交 HTML 示例。",
-    "risks": [
-      "browser"
     ]
   },
   "xxe_semantic_decision": {

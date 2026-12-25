@@ -2,7 +2,7 @@
 
 **Languages:** English | [简体中文](detection.zh-CN.md)
 
-The agent sits inside the JVM and watches the moments at which a program does something that matters: it starts another program, asks a database, opens a file or a connection, evaluates an expression, creates an object from data, or loads code. At each of these moments it knows the exact text that is about to be used, before it is used.
+The agent sits inside the JVM and watches the moments at which a program does something that matters: it starts another program, asks a database, opens a file or a connection, evaluates an expression, creates an object from data, loads code, or sends a page to a browser. At each of these moments it knows the exact text that is about to be used, before it is used.
 
 This page is for whoever runs the agent. It explains how the agent comes to a decision, what an event says, and what you can do when it stops something that it should not.
 
@@ -57,6 +57,7 @@ This is the whole policy. Each line is also the name of a rule, the one you see 
 | `write_code` | what a piece of code does | no | yes |
 | `query_grammar` | the grammar of a query | no | yes |
 | `mislead_check` | a page other than the one that a login takes it for, as in `/xxx/..;/admin/` | no | yes |
+| `page_grammar` | what a browser runs in a page that this server sends, such as a `<script>` or an `onclick` | no | yes |
 | `known_attack` | something that only attackers do | no | no |
 
 The program may decide everything, and so may an author the agent cannot name: it blames nobody without evidence. When nobody can explain something grave, such as which program starts, the agent records it once for each place in the program. Content may do what documents and scripts are for, which is to read, to ask and to compute. It may not run programs or change the machine.
@@ -89,10 +90,24 @@ Some products exist to do what would be an attack elsewhere: a database console 
 | `connect_private` | a user is logged in, or a client from outside gives only the *name* of a machine. Somebody from outside is blocked with an address such as `10.1.2.3`, and without a login also when the text says what to ask there, as `http://geo-db:18080/x` does. A client in the same network may go there. |
 | `connect_inside` | the request says only which server, and the program says what it asks there. If the request also writes the protocol or the path, or names the metadata address of a hoster, it is blocked. So is a client that the agent knows not to be logged in. A client on the same machine may name another service there with the whole address, as services do that register with each other. If the request shows that a proxy passed it on, or may have, it is blocked. |
 | `start_program`, `load_code`, `read_private`, `connect_inside` | a logged-in user sent the value in an earlier request that was already answered. What administrators send and the program uses later is configuration. |
+| `page_grammar` | a page of the same site sent the request, so somebody sees what he typed himself, as in the preview of an editor. [More about pages](#pages-that-go-to-a-browser) |
 
 What a script does while it runs is judged by the same four questions. A script of a logged-in user may start programs, and the agent records it.
 
 The agent knows a login from the servlet API (`getUserPrincipal`), Spring Security, Apache Shiro and OFBiz. If your product has a login of its own, the agent reads *not known*, which is stricter than *logged in*.
+
+**A form that another site sends does not count as the wish of whoever is logged in.** An attacker can have a page of his own send a form to your server from the browser of a logged-in person, and the browser may add the login. When the browser says that the form comes from another site (`Sec-Fetch-Site: cross-site`), the agent treats the client like somebody who is not logged in. What it would only record is then blocked, such as a whole script for a console. This holds for a `POST` that a plain form can send. It does not hold for JSON or for a request with a bearer token, so a front end at another address than its server goes on as before. A link counts as the wish of whoever follows it.
+
+## Pages that go to a browser
+
+A program that shows what somebody typed has to write `<` as `&lt;`. If it forgets that, a link can bring a script, and the script runs in the browser of whoever opens the link, with his login. This is called reflected cross-site scripting (XSS). `page_grammar` stops the page at that place. A client may fill in what a page says, and may not write what runs in it.
+
+The agent reads the page as a browser does, while the program writes it.
+
+- **Which requests.** Only what a link or a form can bring counts, because an attacker cannot make somebody else's browser send more than that: the path, the query, the fields of a form and the names of uploaded files. A JSON body, a header or a cookie does not count. The agent reads the page that answers a form, and any other page only if the path or the query holds something that a browser may run.
+- **Which answers.** HTML, XHTML and SVG, and an answer without a type that begins with `<`. A page that the browser saves as a file is not read. The agent sees the pages that Tomcat, Jetty and Undertow send from the thread that serves the request.
+- **What passes.** Everything that the page shows as text, so also a search for `<script>`. Markup that runs nothing, such as `<b>` or a link. A value within a script of the program, as long as it stays between its quotes.
+- **Editors of your own site.** Whoever writes a page looks at it before others do. When a page of the same site sent the request, the agent only records the finding. The browser says so in `Sec-Fetch-Site`, but only if your site has HTTPS. Without HTTPS the agent compares the host in `Origin` or `Referer` with the host that was asked for. If a proxy in front changes the host, let it pass the old one on in `X-Forwarded-Host`, or the preview of an editor may be blocked.
 
 ## Outside an HTTP request
 
@@ -128,7 +143,7 @@ This is the event of a request that asks for `/etc/passwd` in the header `X-File
 - **`algorithm`** is the rule, which says what was decided.
 - **`decision_basis`** says who decided it (table below).
 - **`parameter`** is the field that brought the text: the name of a parameter, a cookie or a header, or `path`, `query`, `body`.
-- **`decided`** is the part that made the decision. The operation itself stands next to it as `command`, `query`, `path`, `className`, `property`, `expression`, `host` or `url`.
+- **`decided`** is the part that made the decision. The operation itself stands next to it as `command`, `query`, `path`, `className`, `property`, `expression`, `host`, `url` or `page`. Of a page the event holds only the place around that part, with up to 200 characters on each side.
 - **`action`** is `block` when the operation was stopped. `monitor` means it would have been stopped in block mode. `log` means it was let through: ordinary use of a product, a setting, or a policy.
 
 | `decision_basis` | Who decided |
@@ -176,7 +191,6 @@ For the job rule, name the role on the JVM of the Spark REST server or of the Re
 These work only when a policy names them.
 
 - **`request_scanner`** looks for the names of scanners in the `User-Agent` header.
-- **`xss_userinput`** looks for markup in parameters. Many programs accept markup as ordinary text, so try `log` first.
 - **`response_dataLeak`** reads up to 64 KiB of an HTML, JSON or XML answer on Tomcat, Jetty and Undertow, and looks for Chinese identity card numbers (18 digits with a valid checksum), Chinese mobile numbers and payment card numbers (with a valid Luhn digit). The event names only the kind.
 - **`sql_regex` and `eval_regex`** look for your own patterns in queries and in evaluated code.
 - **Declarative rules** compare the operation, the stack and the request with conditions of yours. They arrive in the control file (`custom_rules`) or in a policy, log by default, and need no restart.
@@ -201,6 +215,8 @@ For servers without servlets and for other threads, the agent works from the byt
 
 The agent throws an exception out of the call that it stops, so the operation does not happen. In a servlet request it first asks the server to redirect the client to `/rasp/blocked`. What the client sees depends on the server and on the program: a redirect, an error page, or whatever the program makes of an exception. If the program catches the exception and goes on, every later operation is judged again. If the request itself was refused, the program gets nothing more from that request.
 
+A page that is refused ends before the text that would run. If nothing of it has left the server yet, Tomcat sends its error page with the status 500, and Jetty and Undertow send the redirect. If the beginning is already with the browser, the connection closes in the middle of the page.
+
 ## Repairs
 
 Two defects sit in code that no request can be blamed for. The agent handles them on its own.
@@ -217,6 +233,8 @@ On x86-64 processors with AVX-512, some input makes `java.util.Base64` write out
 
 - **A whole path to an ordinary file passes when the agent cannot read the program's login.** `file=/srv/shop/conf/app.properties` is then read and recorded. The agent blocks `../`, places of the operating system, keys, what an application hides in `WEB-INF`, and code that is written to such a path. Many programs pass whole paths back and forth, so a whole path alone proves nothing.
 - **A value that means something only to the program passes.** Examples are the number of somebody else's order, or a price. No operation of the platform shows that it was wrong.
+- **Only a script that the request itself brings is stopped in a page.** A text that was stored earlier and is shown later passes, because nothing in the request says who wrote it, and mail, wikis and editors keep markup on purpose. A page that its own script puts together in the browser never passes the server. The agent also does not see the pages of servers on Netty, on which Vert.x and most programs with WebFlux run, and pages that the program compresses itself or writes from another thread. [More](../java-agent/docs/VULNERABILITIES.md#script)
+- **Without HTTPS the browser does not say which site sent a form.** The agent then takes the form for the wish of whoever is logged in.
 - **Text that the agent cannot follow has no author.** If a program builds a text from single characters or from a table of its own, the agent does not blame the request. The reflection check and `known_attack` still hold.
 - **A proxy on the same machine has to say for whom it asks.** With `X-Forwarded-For` the agent knows that a client is from outside. Without it, a client of such a proxy looks nearer than it is.
 - **The agent keeps the first four megabytes of a request.** When a client sent more, the agent does not know the rest. It then blocks what nobody can explain and what is dangerous whoever wrote it, such as a started program or a whole script. It does not block an SQL statement that nobody can explain, because programs bring those all the time. Limit the size of a request in the server.
