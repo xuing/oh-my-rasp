@@ -23,9 +23,11 @@ class RegistryTest(unittest.TestCase):
         cls.probes = runner.load_probes()
         cls.gradle = "\n".join(p.read_text() for p in JAVA_AGENT.glob("**/build.gradle.kts") if "/build/" not in p.as_posix())
 
-    def test_registry_is_not_empty(self):
+    def test_every_directory_with_a_check_is_a_probe(self):
         # A scan that silently finds nothing would make every other check here pass.
-        self.assertGreaterEqual(len(self.probes), 20)
+        checks = {check.parent.name for check in (JAVA_AGENT / "probes").glob("*/check.py")}
+        self.assertIn("entrances", checks)
+        self.assertEqual(checks, set(self.probes))
 
     def test_every_line_is_the_one_agent_jar_on_a_jdk(self):
         self.assertEqual([(line.id, line.jdk) for line in self.lines.values()],

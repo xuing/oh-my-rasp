@@ -57,11 +57,6 @@ tasks.test {
     })
 }
 
-tasks.register<Sync>("stageC3p0Probe") {
-    from(configurations.testRuntimeClasspath) { include("c3p0-*.jar", "mchange-commons-java-*.jar") }
-    into(layout.buildDirectory.dir("c3p0-probe"))
-}
-
 // The agent is written in Java 21. :agents:all lowers these classes to Java 8 bytecode for the JAR; the unit
 // tests here run them as compiled.
 tasks.withType<JavaCompile>().configureEach {
