@@ -2,7 +2,7 @@ What the corpus holds, written by `Corpus` (docs/development/regression.md). Rea
 the compressed files beside it are its data. Below a file stands every kind of operation in which somebody other
 than the program decided something, with what the judgement says to it and how many kept operations are of it.
 
-ordinary, 15 files: 11651 of 674883 recorded operations kept, they notice 648 of 2093 breakages of the judgement
+ordinary, 16 files: 12652 of 739138 recorded operations kept, they notice 664 of 2093 breakages of the judgement
 attacks, 118 files: 16418 of 232965 recorded operations kept, they notice 867 of 2093 breakages of the judgement
 
 attacks/activemq-46604-java11: 123 of 342 operations, 87 kinds, notices 109 breakages
@@ -859,6 +859,42 @@ attacks/xxljob-unacc-java8: 30 of 41 operations, 24 kinds, notices 107 breakages
   1 x Start bash SCRIPT for NOT_KNOWN NEAR | BLOCK RUN_SCRIPT OUTSIDE | com.xxl.job.core.util.ScriptUtil
       [bash, /var/log/xxl-job/gluesource/1_N.sh, demoJobHandler, 0, 0, touch /tmp/ohmyrasp-xxljob-success]
       decided by: touch /tmp/ohmyrasp-xxljob-success
+
+ordinary/activemq: 1001 of 64255 operations, 538 kinds, notices 291 breakages
+  Connect ALLOW 141, Connect BLOCK 1, Create BLOCK 8, Include ALLOW 1, Load ALLOW 11, Load BLOCK 2, Resolve ALLOW 34, Serve ALLOW 4, Start ALLOW 5, UseFile ALLOW 794
+  1 x Connect tcp for NOT_KNOWN HERE | ALLOW CONNECT_INSIDE OUTSIDE | org.apache.http.conn.socket.PlainConnectionSocketFactory
+      [tcp://localhost:N]
+      decided by: p://localhost:N
+  1 x Connect tcp for NOT_KNOWN HERE | BLOCK CONNECT_INSIDE OUTSIDE | org.apache.activemq.transport.tcp.TcpTransport
+      [tcp://localhost:N]
+      decided by: tcp://localhost:N
+  2 x Connect tcp for PEER HERE | ALLOW CONNECT_INSIDE OUTSIDE |
+      [tcp://localhost:N]
+      decided by: localhost
+  2 x Connect tcp for PEER HERE | ALLOW CONNECT_INSIDE OUTSIDE | org.apache.activemq.broker.jmx.ManagementContext
+      [tcp://localhost:N]
+      decided by: localhost
+  1 x Connect tcp for PEER HERE | ALLOW CONNECT_INSIDE OUTSIDE | org.apache.activemq.transport.tcp.TcpTransport
+      [tcp://localhost:N]
+      decided by: localhost
+  1 x Connect tcp for PEER HERE | ALLOW CONNECT_PRIVATE OUTSIDE |
+      [tcp://N.17.0.2:N]
+      decided by: N.17.0.2
+  2 x Create  for NOT_KNOWN FAR in OBJECTS | BLOCK CREATE_TYPE OUTSIDE | com.thoughtworks.xstream.mapper.CachingMapper
+      [java.lang.ProcessBuilder]
+      decided by: java.lang.ProcessBuilder
+  2 x Create  for NOT_KNOWN FAR in OBJECTS | BLOCK CREATE_TYPE OUTSIDE | com.thoughtworks.xstream.mapper.DefaultMapper
+      [java.lang.ProcessBuilder]
+      decided by: java.lang.ProcessBuilder
+  2 x Create  for PEER HERE in OBJECTS | BLOCK CREATE_TYPE OUTSIDE | com.thoughtworks.xstream.mapper.CachingMapper
+      [java.lang.ProcessBuilder]
+      decided by: java.lang.ProcessBuilder
+  2 x Create  for PEER HERE in OBJECTS | BLOCK CREATE_TYPE OUTSIDE | com.thoughtworks.xstream.mapper.DefaultMapper
+      [java.lang.ProcessBuilder]
+      decided by: java.lang.ProcessBuilder
+  2 x Load  for PEER HERE | BLOCK LOAD_CODE OUTSIDE | org.apache.activemq.broker.jmx.ManagementContext
+      [rmi://localhost:N/jmxrmi]
+      decided by: localhost
 
 ordinary/camel: 758 of 50161 operations, 483 kinds, notices 154 breakages
   Assign ALLOW 1, Connect ALLOW 172, Database ALLOW 5, Evaluate ALLOW 1, Load ALLOW 4, Query ALLOW 15, Resolve ALLOW 25, Serve ALLOW 12, Start ALLOW 17, UseFile ALLOW 506
