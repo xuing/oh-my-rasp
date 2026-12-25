@@ -218,7 +218,11 @@ class WrittenTest {
   void aHostIsThereAsLibrariesWriteIt() {
     for (String before : List.of("http://", "jdbc:postgresql://", "https://user@", "://")) {
       for (String host : List.of("127.1", "0x7f.0.0.1", "2130706433", "[::ffff:7f00:1]", "①②⑦.⓪.⓪.①")) assertTrue(parameter(before + host + "/x").contains(before + "127.0.0.1/x"), before + host);
+      assertTrue(parameter(before + "0/x").contains(before + "0.0.0.0/x"));
+      assertTrue(parameter(before + "[::1]/x").contains(before + "[0:0:0:0:0:0:0:1]/x"));
     }
+    assertTrue(parameter("①②⑦.⓪.⓪.①").contains("127.0.0.1"));
+    assertTrue(parameter("⓪.⓪.⓪.⓪").contains("0.0.0.0"));
   }
 
   /** What is a word or two signs by chance among the bytes of a message is what somebody typed in a form. */

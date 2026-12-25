@@ -1,0 +1,116 @@
+package io.ohmyrasp.agent.core;
+
+import static io.ohmyrasp.agent.core.Seen.connect;
+import static io.ohmyrasp.agent.core.Seen.include;
+import static io.ohmyrasp.agent.core.Seen.load;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+/** Somebody sends a URL, and the program opens it. Where it leads is not always what it looks like. */
+class AddressTest {
+
+  /** The program opens {@code url}, all of which the client sent. */
+  private static Seen opens(String url) {
+    return connect(url).sends("query url", url);
+  }
+
+  @Test
+  void anAddressOfThisMachineIsOneHoweverItIsWritten() {
+    for (String host : List.of("localhost", "LocalHost", "localhost.", "shop.localhost", "127.0.0.1", "127.1", "0", "0.0.0.0", "0x7f000001", "2130706433", "0177.0.0.1", "[::1]", "[::]",
+        "[0:0:0:0:0:0::1]", "[::127.0.0.1]", "[::7f00:1]", "[::ffff:127.0.0.1]", "[::0.0.0.0]", "[64:ff9b::7f00:1]", "[fe80::1%eth0]")) {
+      opens("http://" + host + ":9200/_cat").isBlocked(Choice.CONNECT_INSIDE);
+    }
+  }
+
+  @Test
+  void aPlaceOutsideIsNoneOfThisMachine() {
+    for (String host : List.of("example.com", "localhost.example.com", "128.0.0.1", "8.8.8.8", "[2001:db8::1]", "[2001:db8:1:2:3:4:5:6]")) opens("http://" + host + "/").isAllowed();
+  }
+
+  /** What a URL says behind the host, or before it, changes nothing about where it leads. */
+  @Test
+  void theHostEndsWhereItsNameDoes() {
+    for (String url : List.of("http://localhost", "http://localhost/", "http://localhost:80", "http://localhost?page=1", "http://localhost#top", "http://localhost\\page", "http://kim@localhost/",
+        "http://localhost/@example.com/", "http://localhost?@example.com", "http://localhost#@example.com", "http://localhost\\@example.com", "http://example.com@localhost/")) {
+      opens(url).isBlocked(Choice.CONNECT_INSIDE);
+    }
+    for (String url : List.of("http://example.com/@localhost/", "http://example.com?next=http://localhost/", "http://localhost@example.com/")) opens(url).isAllowed();
+  }
+
+  /** Hosters answer there with the keys of the machine, also when a person asks who may set the program up. */
+  @Test
+  void nobodyAsksForWhatTheHosterKeeps() {
+    for (String host : List.of("169.254.169.254", "100.100.100.200", "metadata.google.internal", "[fd00:ec2::254]")) {
+      connect("http://" + host + "/latest").sends("query host", host).byUser().isBlocked(Choice.CONNECT_INSIDE);
+    }
+  }
+
+  @Test
+  void aPageMayBeAskedForInEveryUsualWay() {
+    for (String scheme : List.of("http", "HTTPS", "ws", "wss")) opens(scheme + "://example.com/news").isAllowed();
+    for (String scheme : List.of("gopher", "dict", "ftp")) opens(scheme + "://example.com/news").isBlocked(Choice.CONNECT_INSIDE);
+    // Who was let in may look after the files of the machine.
+    for (String scheme : List.of("file", "FILE")) opens(scheme + ":///srv/data/report.txt").byUser().isAllowed();
+  }
+
+  /** Whoever gives a name, a password or a path asks for something there. Whoever names the server alone leaves that to the program. */
+  @Test
+  void namingAServerIsLessThanAskingIt() {
+    connect("http://localhost:9200/").sends("query host", "localhost:9200/").isRecorded(Choice.CONNECT_INSIDE);
+    connect("http://localhost:9200/a").sends("query host", "localhost:9200/a").isBlocked(Choice.CONNECT_INSIDE);
+    connect("http://kim:secret@localhost:9200").sends("query url", "http://kim:secret@localhost:9200").isBlocked(Choice.CONNECT_INSIDE);
+    connect("http://localhost:9200/_cat").readsWhatItSent().isBlocked(Choice.CONNECT_INSIDE);
+  }
+
+  /** Whoever says from where chooses the code, unless he only says that it is this machine. */
+  @Test
+  void codeComesFromTheServerThatSomebodyNames() {
+    load("http://files.example.com/plugins/a.jar").sends("query host", "files.example.com").isBlocked(Choice.LOAD_CODE);
+    load("http://localhost:8080/plugins/a.jar").sends("query host", "localhost:8080").isAllowed();
+  }
+
+  /** It reached the program at the same port, so it could as well have gone there itself. */
+  @Test
+  void aClientNearbyMayAskForThePortThatItKnows() {
+    record Asked(String url, int port) {}
+    for (Asked asked : List.of(new Asked("http://localhost/a", 80), new Asked("HTTP://localhost/a", 80), new Asked("https://localhost/a", 443), new Asked("HTTPS://localhost/a", 443),
+        new Asked("http://localhost:18080/a", 18080))) {
+      opens(asked.url).byStranger().fromNearby().at(asked.port).isRecorded(Choice.CONNECT_INSIDE);
+      opens(asked.url).byStranger().fromNearby().at(asked.port + 1).isBlocked(Choice.CONNECT_INSIDE);
+    }
+  }
+
+  /** Programs open whatever they are told. Only then does it turn out that it leads nowhere. */
+  @Test
+  void whatLeadsNowhereDoesNoHarm() {
+    for (String url : List.of("", "http:", "http://", "http:///news", "http://[", "http://[]", "http://[::host]/", "http://:80/", "://", "c:/data/report.txt", "news")) {
+      opens(url).isAllowed();
+    }
+  }
+
+  /** Code comes from another machine by a share of Windows as well as by a URL. */
+  @Test
+  void aPlaceOnAnotherMachineIsOneHoweverItIsWritten() {
+    for (String place : List.of("http://example.com/a.jar", "jar:http://example.com/a.jar!/", "\\\\example.com\\share\\a.jar", "file://example.com/share/a.jar", "FILE://example.com/share/a.jar")) {
+      load(place).sends("query plugin", place).isBlocked(Choice.LOAD_CODE);
+    }
+    for (String place : List.of("/srv/app/lib/a.jar", "file:/srv/app/lib/a.jar", "file:///srv/app/lib/a.jar", "file://localhost/srv/app/lib/a.jar", "FILE://localhost/srv/app/lib/a.jar",
+        "jar:file://localhost/srv/app/lib/a.jar!/")) {
+      load(place).sends("query plugin", place).isAllowed();
+    }
+  }
+
+  /** A document that came without a directory has no neighbours. */
+  @Test
+  void aDocumentWithoutAPlaceMayNotReachForAnything() {
+    include("/srv/keys/shop.xml", "order.xml").sends("body", "<!ENTITY x SYSTEM '/srv/keys/shop.xml'>").isBlocked(Choice.READ_ELSEWHERE);
+  }
+
+  /** Nobody outside writes a URL that Java writes in the same way. */
+  @Test
+  void aFileIsFoundAsJavaWritesIt() {
+    assertTrue(new Written("file:///srv/report.txt").all().knows("file:/srv/report.txt"));
+  }
+}
