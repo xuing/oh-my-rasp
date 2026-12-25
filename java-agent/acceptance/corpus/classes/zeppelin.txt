@@ -1,26 +1,19 @@
 # The test classes of zeppelin that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 46 of 75 classes, 637 of 694 seconds, 365 kinds.
+# 39 of 72 classes, 489 of 526 seconds, 378 kinds.
 org.apache.zeppelin.dep.DependencyResolverTest
-org.apache.zeppelin.display.AngularObjectRegistryTest
-org.apache.zeppelin.display.GUITest
+org.apache.zeppelin.display.AngularObjectTest
 org.apache.zeppelin.helium.ApplicationLoaderTest
-org.apache.zeppelin.helium.HeliumPackageTest
-org.apache.zeppelin.interpreter.InterpreterContextTest
-org.apache.zeppelin.interpreter.InterpreterHookRegistryTest
-org.apache.zeppelin.interpreter.InterpreterOutputChangeWatcherTest
-org.apache.zeppelin.interpreter.InterpreterOutputTest
-org.apache.zeppelin.interpreter.InterpreterTest
-org.apache.zeppelin.interpreter.LazyOpenInterpreterTest
+org.apache.zeppelin.interpreter.ZeppCtxtVariableTest
+org.apache.zeppelin.interpreter.ZeppelinContextTest
 org.apache.zeppelin.interpreter.remote.RemoteInterpreterServerTest
 org.apache.zeppelin.jdbc.JDBCInterpreterInterpolationTest
 org.apache.zeppelin.jdbc.JDBCInterpreterTest
-org.apache.zeppelin.jdbc.hive.HiveUtilsTest
+org.apache.zeppelin.jdbc.SqlCompleterTest
 org.apache.zeppelin.metric.MetricEndpointTest
 org.apache.zeppelin.realm.ActiveDirectoryGroupRealmFilterInjectionTest
 org.apache.zeppelin.realm.LdapRealmFilterInjectionTest
 org.apache.zeppelin.recovery.RecoveryTest
-org.apache.zeppelin.resource.ResourceTest
 org.apache.zeppelin.rest.ConfigurationsRestApiTest
 org.apache.zeppelin.rest.CredentialsRestApiTest
 org.apache.zeppelin.rest.HeliumRestApiTest
@@ -32,6 +25,7 @@ org.apache.zeppelin.rest.SessionRestApiTest
 org.apache.zeppelin.rest.ZeppelinRestApiTest
 org.apache.zeppelin.rest.filter.AllowedContentTypeFilterTest
 org.apache.zeppelin.scheduler.JobTest
+org.apache.zeppelin.scheduler.ParallelSchedulerTest
 org.apache.zeppelin.security.DirAccessTest
 org.apache.zeppelin.server.CorsFilterTest
 org.apache.zeppelin.server.IndexHtmlServletTest
@@ -44,6 +38,5 @@ org.apache.zeppelin.socket.ConnectionManagerTest
 org.apache.zeppelin.socket.NotebookServerTest
 org.apache.zeppelin.tabledata.InterpreterResultTableDataTest
 org.apache.zeppelin.tabledata.TableDataProxyTest
-org.apache.zeppelin.utils.CorsUtilsTest
 org.apache.zeppelin.utils.ExceptionUtilsTest
 org.apache.zeppelin.utils.PEMImporterTest

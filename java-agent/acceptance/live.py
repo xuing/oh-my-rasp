@@ -10,14 +10,16 @@ and leaves the application's tests as they are. docs/development/regression.md h
   python3 java-agent/acceptance/live.py --applications 3/16 --agent ohmyrasp-agent-all.jar
   python3 java-agent/acceptance/live.py --applications 1/1 --app flink --app nacos     # these two, here
                                                          # (--skip-prepare when they are prepared already)
+                                                         # (--fetch: with what an earlier run on GitHub prepared)
   python3 java-agent/acceptance/live.py --attacks 2/8
   python3 java-agent/acceptance/live.py --plan 16        # which application runs in which share, and the seconds
                                                          # (with --complete 1/1: the shares of the weekly run)
   python3 java-agent/acceptance/live.py --complete 5/16  # the weekly run: complete suites with the recorder
+  python3 java-agent/acceptance/live.py --measured RUN   # writes the seconds that a run on GitHub took into seconds.tsv
 
 An application fails its share when the agent blocked or recorded something in it, when a test fails with the
 agent that passes without it (the failed classes run once more without the agent, and those that pass then once
-more with it), or when it did not run. The tests of some applications attack them. What the agent has to say
+more with it), or when it did not run or did not end. The tests of some applications attack them. What the agent has to say
 there is in corpus/expected.toml, and an application fails as well when the agent does not say it.
 An attack fails when its script does: the exploit got through, or the application broke.
 
@@ -26,9 +28,11 @@ chooses the test classes again from what it recorded (`gradle :core:choose`). It
 operation the list of chosen classes lacked, and it fails when one of them had a request, content or a choice in
 it. The lists it changed and the recordings are what to commit and to make the corpus from.
 
-The shares are cut from corpus/seconds.tsv: what preparing an application and running its chosen classes, or its
-complete suite, took the last time somebody measured. An application that is not in the file counts as ten minutes.
-An application whose chosen classes take longer than twenty minutes is cut into parts that run in different shares.
+The shares are cut from corpus/seconds.tsv: how long it took the last time somebody measured to get an application
+ready, to run its chosen classes, and to run its complete suite. An application that is not in the file counts as
+ten minutes. One whose chosen classes take longer than LONGEST is cut into parts that run in different shares. What
+takes half as long again and five more minutes is ended, so that a share with it still ends within half an hour.
+vulhub/seconds.tsv says the same of the attack scenarios.
 """
 from __future__ import annotations
 
@@ -48,34 +52,72 @@ ROOT = HERE.parents[1]
 RESULTS = HERE.parent / "logs" / "corpus"
 SECONDS = HERE / "corpus" / "seconds.tsv"
 CHOSEN = HERE / "corpus" / "classes"
-EXPECTED = HERE / "corpus" / "expected.toml"
+ATTACK_SECONDS = HERE / "vulhub" / "seconds.tsv"
 UNMEASURED = 600
-# An application whose chosen classes take longer than this is cut into parts, which run in different shares.
-# Each part gets the application ready again, which is what READY stands for.
-LONGEST = 1200
-READY = 200
+# An application that takes longer than this is cut into parts, which run in different shares. Each part gets the
+# application ready again and starts its build tool again, which takes START before the first test runs.
+LONGEST = 780
+START = 30
 
 sys.path.insert(0, str(HERE / "corpus"))
+import prepared  # noqa: E402  (what earlier runs got ready)
 import run  # noqa: E402  (the runner of one application, beside this file's corpus directory)
 
+sys.path.insert(0, str(ROOT / "scripts"))
+import vulhub_runner  # noqa: E402  (the runner of the attack scenarios)
 
-def measured(complete: bool) -> dict[str, float]:
-    """The seconds of each application in seconds.tsv: its chosen classes, or its complete suite."""
+
+def measured() -> dict[str, list[int]]:
+    """seconds.tsv: for each application the seconds to get it ready, of its chosen classes, and of its complete suite."""
     rows = [line.split("\t") for line in SECONDS.read_text().splitlines() if line and not line.startswith("#")]
-    return {row[0]: float(row[2 if complete else 1]) for row in rows}
+    return {row[0]: [int(cell) for cell in row[1:4]] for row in rows}
+
+
+def measure(number: str) -> None:
+    """Takes the seconds from the tables of a run on GitHub. What did not run there to its end keeps its old ones."""
+    log = subprocess.run(["gh", "run", "view", number, "--log"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    seconds = measured()
+    for (name, column), times in table_seconds(log).items():
+        row = seconds.setdefault(name, [0, UNMEASURED, UNMEASURED])
+        row[0] = max(ready for ready, _ in times)
+        row[column] = sum(tests for _, tests in times) - START * (len(times) - 1)
+    header = [line for line in SECONDS.read_text().splitlines() if line.startswith("#")]
+    SECONDS.write_text("\n".join(header + ["\t".join(map(str, [name, *row])) for name, row in sorted(seconds.items())]) + "\n")
+    if attacks := {**attack_seconds(), **{script: float(took) for script, took in re.findall(r"\] [A-Z]+ (\S+\.sh) in ([\d.]+)s", log)}}:
+        ATTACK_SECONDS.write_text("".join(f"{script}\t{took:.0f}\n" for script, took in sorted(attacks.items())))
+
+
+def table_seconds(log: str) -> dict[tuple[str, int], list[tuple[int, int]]]:
+    """(seconds to get it ready, seconds of its tests) of every part, by application and column of seconds.tsv."""
+    found: dict[tuple[str, int], dict[str, tuple[int, int]]] = {}
+    parts: dict[tuple[str, int], int] = {}
+    column = 1
+    for line in log.splitlines():
+        if header := re.search(r"\| application \| (chosen )?classes", line):
+            column = 1 if header.group(1) else 2
+        row = re.search(r"\| ([\w.-]+)(?: (\d+)/(\d+))? \|(.*)\| (\d+) \+ (\d+)[^|]*\|$", line)
+        if row and not re.search(r"did not run \(|timed out|no test ran", row.group(4)):
+            found.setdefault((row.group(1), column), {})[row.group(2) or "1"] = (int(row.group(5)), int(row.group(6)))
+            parts[row.group(1), column] = int(row.group(3) or 1)
+    return {key: list(times.values()) for key, times in found.items() if len(times) == parts[key]}
+
+
+def attack_seconds() -> dict[str, float]:
+    """vulhub/seconds.tsv: what each attack scenario took."""
+    rows = [line.split("\t") for line in ATTACK_SECONDS.read_text().splitlines()] if ATTACK_SECONDS.is_file() else []
+    return {script: float(took) for script, took in rows}
 
 
 def units(names: list[str], complete: bool) -> dict[str, float]:
     """What the shares are cut from, with its seconds: an application, or `name I/K` for one part of a long one."""
-    seconds = measured(complete)
+    seconds = measured()
     units: dict[str, float] = {}
     for name in names:
-        whole = seconds.get(name, UNMEASURED)
-        parts = 1 if complete or not (CHOSEN / f"{name}.txt").is_file() else -(-int(whole - READY) // (LONGEST - READY))
-        if parts <= 1:
-            units[name] = whole
-        else:
-            units.update({f"{name} {index}/{parts}": READY + (whole - READY) / parts for index in range(1, parts + 1)})
+        ready, chosen, whole = seconds.get(name, [0, UNMEASURED, UNMEASURED])
+        fixed, tests = ready + START, (whole if complete else chosen) - START
+        parts = 1 if complete or not (CHOSEN / f"{name}.txt").is_file() else max(1, -(-tests // max(60, LONGEST - fixed)))
+        for index in range(1, parts + 1):
+            units[name if parts == 1 else f"{name} {index}/{parts}"] = fixed + tests / parts
     return units
 
 
@@ -96,14 +138,21 @@ def share_of(spec: str, names: list[str], complete: bool = False) -> list[str]:
     return shares(names, total, complete)[index - 1]
 
 
-def complete_suite(name: str, agent: Path, more: list[str]) -> dict:
+def runner(name: str, options: argparse.Namespace, *more: str) -> list[str]:
+    """The command that runs one application. What an earlier run got ready is unpacked here."""
+    ready = options.skip_prepare or (options.fetch and prepared.fetch(run.load_apps()[name]))
+    return [sys.executable, str(HERE / "corpus" / "run.py"), "--no-archive", "--app", name, "--agent", str(options.agent.resolve()),
+            *more, *(["--skip-prepare"] if ready else []), *(["--purge"] if options.purge else [])]
+
+
+def complete_suite(name: str, options: argparse.Namespace) -> dict:
     """Records the complete suite of one application and chooses its test classes again."""
     started = time.time()
-    command = [sys.executable, str(HERE / "corpus" / "run.py"), "--no-archive", "--app", name, "--arm", "record",
-               "--agent", str(agent), *more]
+    command = runner(name, options, "--arm", "record")
     record = RESULTS / name / "record"
     (record / "summary.json").unlink(missing_ok=True)
     exit_code = subprocess.run(command, cwd=ROOT, check=False).returncode
+    ran = time.time() - started
     row = {"name": name, "problems": []}
     if exit_code != 0 or not (record / "summary.json").is_file():
         row["problems"].append(f"did not run (run.py exit {exit_code})")
@@ -118,19 +167,26 @@ def complete_suite(name: str, agent: Path, more: list[str]) -> dict:
                            f"-Precording=logs/corpus/{name}/record -Pchosen=acceptance/corpus/classes/{name}.txt"],
             cwd=HERE.parent, capture_output=True, text=True, check=False)
         said = [line.split(": ", 1)[1] for line in chosen.stdout.splitlines() if line.startswith(name + ": ")]
-        row["choice"] = "; ".join(said) or f"the classes could not be chosen: {chosen.stderr.strip()[-300:]}"
+        why = next((line for line in chosen.stderr.splitlines() if "Exception" in line), "")
+        row["choice"] = "; ".join(said) or f"the classes could not be chosen: {why}"
         # A kind in which only the caller differs comes and goes with the order in which classes load.
         lacked = re.search(r"lacked \d+ kinds that the complete suite shows, (\d+) of them", row["choice"])
         if not said:
             row["problems"].append("the classes could not be chosen")
         elif lacked and int(lacked.group(1)):
             row["problems"].append(f"the choice lacked {lacked.group(1)} kinds with somebody but the program in them")
-    row["seconds"] = round(time.time() - started)
+    row["seconds"] = took(name, ran, "record")
     return row
 
 
+def took(name: str, seconds: float, arm: str, *more: str) -> str:
+    """How long an application took, as `getting ready + its tests`, and what ran again because tests failed."""
+    tests, *again = [json.loads(file.read_text())["seconds"] if (file := RESULTS / name / each / "summary.json").is_file() else 0 for each in (arm, *more)]
+    return f"{seconds - tests - sum(again):.0f} + {tests:.0f}" + (f", and {sum(again):.0f} for what failed" if any(again) else "")
+
+
 def complete_table(rows: list[dict]) -> list[str]:
-    lines = ["| application | classes | tests | what the choice of classes says | to look at | seconds |", "|---|---:|---:|---|---|---:|"]
+    lines = ["| application | classes | tests | what the choice of classes says | to look at | seconds: ready + tests |", "|---|---:|---:|---|---|---:|"]
     for row in rows:
         lines.append(f"| {row['name']} | {row.get('classes', '')} | {row.get('tests', '')} | {row.get('choice', '')} | "
                      f"{'; '.join(row['problems']) or 'nothing'} | {row['seconds']} |")
@@ -141,9 +197,9 @@ def is_event(line: str) -> bool:
     return line.startswith("{") and '"kind":"detection"' in line
 
 
-def said(name: str, block: Path, ran: set[str]) -> tuple[list[str], set[str]]:
-    """What the agent said that it should not have, or did not say although it should. And the classes that it may break."""
-    expected = [each for each in tomllib.loads(EXPECTED.read_text())["expected"] if each["app"] == name]
+def said(name: str, block: Path, ran: set[str]) -> list[str]:
+    """What the agent said that it should not have, or did not say although it should."""
+    expected = [each for each in tomllib.loads(run.EXPECTED.read_text())["expected"] if each["app"] == name]
     events = [json.loads(line) for line in (block / "events.jsonl").read_text(errors="replace").splitlines() if is_event(line)] \
         if (block / "events.jsonl").is_file() else []
     heard: set[int] = set()
@@ -159,22 +215,22 @@ def said(name: str, block: Path, ran: set[str]) -> tuple[list[str], set[str]]:
         samples.setdefault((event["action"], event["algorithm"]), details[:200])
     problems = [f"{action} {rule} x{count}: {samples[action, rule]}" for (action, rule), count in others.items()]
     for at, each in enumerate(expected):
-        if "rule" in each and at not in heard and ran & set(each.get("tests", [])):
+        if "rule" in each and at not in heard and ran & {test.split("#")[0] for test in each.get("tests", [])}:
             problems.append(f"the agent no longer says {each['rule']} here: {each['why']}")
-    return problems, {test for each in expected for test in each.get("tests", [])}
+    return problems
 
 
-def application(unit: str, agent: Path, more: list[str]) -> dict:
+def application(unit: str, options: argparse.Namespace) -> dict:
     """Runs the chosen classes of one application, or one part of them, in block mode and says what happened."""
     started = time.time()
     name, _, part = unit.partition(" ")
-    command = [sys.executable, str(HERE / "corpus" / "run.py"), "--no-archive", "--app", name, "--arm", "block", "--chosen",
-               "--part", part or "1/1", "--recheck", "--agent", str(agent), *more]
+    limit = 1.5 * units([name], False).get(unit, UNMEASURED) + 300
+    command = runner(name, options, "--arm", "block", "--chosen", "--part", part or "1/1", "--recheck", "--limit", str(round(limit)))
     for stale in ("block", "baseline", "again"):
         for file in ("summary.json", "tests.json"):
             (RESULTS / name / stale / file).unlink(missing_ok=True)
     exit_code = subprocess.run(command, cwd=ROOT, check=False).returncode
-    row = {"name": unit, "seconds": round(time.time() - started), "problems": []}
+    row = {"name": unit, "seconds": took(name, time.time() - started, "block", "baseline", "again"), "problems": []}
     block = RESULTS / name / "block"
     if exit_code != 0 or not (block / "summary.json").is_file():
         row["problems"].append(f"did not run (run.py exit {exit_code})")
@@ -195,13 +251,13 @@ def application(unit: str, agent: Path, more: list[str]) -> dict:
         row["problems"].append("no JVM started the agent")
     if summary["tests"]["total"] == 0:
         row["problems"].append("no test ran")
-    problems, attacked = said(name, block, ran)
-    row["problems"] += problems
+    row["problems"] += said(name, block, ran)
     results = {arm: json.loads(file.read_text()) if (file := RESULTS / name / arm / "tests.json").is_file() else {} for arm in ("block", "baseline", "again")}
     failed = {test for test, status in results["block"].items() if status == "failed"}
     # What passes without the agent has to fail with it twice: some tests fetch something from the Internet.
+    known = run.may_fail(name)
     only_with_agent = sorted(test for test in failed if results["baseline"].get(test) != "failed"
-                             and results["again"].get(test, "failed") == "failed" and test.split("#")[0].split("$")[0] not in attacked)
+                             and results["again"].get(test, "failed") == "failed" and not known(test))
     row["failed_anyway"] = len(failed) - len(only_with_agent)
     if only_with_agent:
         row["problems"].append(f"{len(only_with_agent)} tests fail only with the agent: " + ", ".join(only_with_agent[:3]))
@@ -209,7 +265,7 @@ def application(unit: str, agent: Path, more: list[str]) -> dict:
 
 
 def applications_table(rows: list[dict]) -> list[str]:
-    lines = ["| application | chosen classes | tests | wrongly blocked, recorded or broken by the agent | seconds |", "|---|---:|---:|---|---:|"]
+    lines = ["| application | chosen classes | tests | wrongly blocked, recorded or broken by the agent | seconds: ready + tests |", "|---|---:|---:|---|---:|"]
     for row in rows:
         problems = "; ".join(row["problems"]) or ("none" + (f" ({row['failed_anyway']} tests fail for another reason)" if row.get("failed_anyway") else ""))
         lines.append(f"| {row['name']} | {row.get('classes', '')} | {row.get('tests', '')} | {problems} | {row['seconds']} |")
@@ -219,6 +275,9 @@ def applications_table(rows: list[dict]) -> list[str]:
 def attacks(spec: str, cache: Path, more: list[str]) -> tuple[list[str], bool]:
     """Runs one shard of the attack scenarios with scripts/vulhub_runner.py and reads its report."""
     started = time.time()
+    if not vulhub_runner.verified_state_path(cache).is_file():
+        # The runner cuts its shards from what the scenarios took before on this machine. A new machine has to be told.
+        vulhub_runner.save_verified_state(cache, {script: {"duration_sec": seconds} for script, seconds in attack_seconds().items()})
     subprocess.run([sys.executable, str(ROOT / "scripts" / "vulhub_runner.py"), "--shard", spec, "--skip-build", "--cache-dir", str(cache), *more],
                    cwd=ROOT, check=False)
     reports = sorted((cache / "runs").glob("*/summary.json"))
@@ -238,14 +297,19 @@ def main() -> None:
     parser.add_argument("--attacks", metavar="INDEX/TOTAL", help="run this shard of the attack scenarios")
     parser.add_argument("--complete", metavar="INDEX/TOTAL", help="record the complete suites of this share and choose their classes again")
     parser.add_argument("--plan", type=int, metavar="TOTAL", help="print the shares of the applications and stop")
+    parser.add_argument("--measured", metavar="RUN", help="write the seconds of this run on GitHub into seconds.tsv and stop")
     parser.add_argument("--app", action="append", default=[], help="with --applications: only these (default: all of apps.toml)")
     parser.add_argument("--agent", type=Path, default=HERE.parent / "agents" / "all" / "build" / "libs" / "ohmyrasp-agent-all.jar")
     parser.add_argument("--purge", action="store_true", help="remove each application's checkout and home after it (a runner's disk is small)")
-    parser.add_argument("--skip-prepare", action="store_true", help="use the checkouts that an earlier run prepared here")
+    preparation = parser.add_mutually_exclusive_group()
+    preparation.add_argument("--skip-prepare", action="store_true", help="use the checkouts that an earlier run prepared here")
+    preparation.add_argument("--fetch", action="store_true", help="use what an earlier run on GitHub prepared (corpus/prepared.py), where it is kept")
     parser.add_argument("--cache-dir", type=Path, default=Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "ohmyrasp-vulhub")
     options, more = parser.parse_known_args()
     names = options.app or list(run.load_apps())
-    to_runner = [flag for flag, given in (("--purge", options.purge), ("--skip-prepare", options.skip_prepare)) if given]
+    if options.measured:
+        measure(options.measured)
+        return
     if options.plan:
         seconds = units(names, bool(options.complete))
         for index, share in enumerate(shares(names, options.plan, bool(options.complete)), 1):
@@ -254,13 +318,13 @@ def main() -> None:
     if options.attacks:
         lines, good = attacks(options.attacks, options.cache_dir, more)
     elif options.complete:
-        rows = [complete_suite(name, options.agent.resolve(), to_runner) for name in share_of(options.complete, names, True)]
+        rows = [complete_suite(name, options) for name in share_of(options.complete, names, True)]
         lines, good = complete_table(rows), not any(row["problems"] for row in rows)
     elif options.applications:
-        rows = [application(name, options.agent.resolve(), to_runner) for name in share_of(options.applications, names)]
+        rows = [application(name, options) for name in share_of(options.applications, names)]
         lines, good = applications_table(rows), not any(row["problems"] for row in rows)
     else:
-        parser.error("one of --applications, --attacks, --complete or --plan")
+        parser.error("one of --applications, --attacks, --complete, --plan or --measured")
     print("\n".join(lines))
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:

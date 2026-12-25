@@ -7,7 +7,7 @@
 # rule = "mislead_check"        # the rule that speaks. Without it and the next line, the tests may only fail
 # details = "%2e"               # a regular expression that occurs in the details of the event
 # tests = ["org.example.Test"]  # the classes that do it. They may fail, because the agent stops what they do. Without
-#                               # this line nobody misses the event
+#                               # this line nobody misses the event. "org.example.Test#method" lets one method fail
 # why = "..."                   # one sentence
 
 [[expected]]
@@ -23,6 +23,11 @@ tests = [
     "org.eclipse.jetty.ee10.webapp.WebAppContextTest",
 ]
 why = "They ask for addresses such as /context/dir%3B/../index.html and /foo/%u002e%u002e/test.xml, to see that Jetty itself is not misled."
+
+[[expected]]
+app = "jetty"
+tests = ["org.eclipse.jetty.ee10.webapp.HugeResourceTest#testUploadMultipartDelayed"]
+why = "It gives an upload of 10 GB 90 seconds. The disk of a runner on GitHub needs about as long, with and without the agent."
 
 [[expected]]
 app = "geoserver"

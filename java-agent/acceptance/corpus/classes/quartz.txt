@@ -1,0 +1,28 @@
+# The test classes of quartz that together show every kind of operation its complete suite shows.
+# Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
+# 25 of 64 classes, 400 of 580 seconds, 167 kinds.
+org.quartz.AnnualCalendarTest
+org.quartz.CalendarIntervalTriggerTest
+org.quartz.PriorityTest
+org.quartz.Qtz205SchedulerListenerTest
+org.quartz.Quartz601Test
+org.quartz.RAMSchedulerTest
+org.quartz.SimpleTriggerTest
+org.quartz.core.QTZ212_SchedulerListener_Test
+org.quartz.core.QTZ385Test
+org.quartz.impl.RemoteMBeanSchedulerTest
+org.quartz.impl.SchedulerDetailsSetterTest
+org.quartz.impl.jdbcjobstore.MSSQLJdbcStoreTest
+org.quartz.impl.jdbcjobstore.MariaDBJdbcStoreTest
+org.quartz.impl.jdbcjobstore.PostgresJdbcStoreTest
+org.quartz.impl.jdbcjobstore.StdJDBCDelegateTest
+org.quartz.impl.triggers.DailyTimeIntervalTriggerImplTest
+org.quartz.integrations.tests.QTZ179_TriggerLostAfterDbRestart_Test
+org.quartz.integrations.tests.QTZ283_IgnoreMisfirePolicyJdbcStore_Test
+org.quartz.integrations.tests.QuartzDatabasePauseAndResumeTest
+org.quartz.integrations.tests.QuartzDatabaseSimplePropertiesTest
+org.quartz.integrations.tests.QuartzMSSQLDatabaseCronTriggerTest
+org.quartz.integrations.tests.QuartzMemoryPauseAndResumeTest
+org.quartz.utils.HikariCpPoolingConnectionProviderTest
+org.quartz.xml.XMLSchedulingDataProcessorPluginTest
+org.quartz.xml.XMLSchedulingDataProcessorTest
