@@ -1,0 +1,134 @@
+# What labels.py and products.py get wrong. A label without a reason: the description says it in words that the script does not know.
+# Exploited vulnerabilities have their label in exploited.tsv.
+id	cause	operation	reason
+CVE-2001-0179	check and use disagree	file read	
+CVE-2002-1666	permission not checked	forbidden action	
+CVE-2003-1226	secret in the open	secret shown	
+CVE-2005-0685	data picks a file	file read	
+CVE-2005-2187	permission not checked	forbidden action	
+CVE-2005-4709	identity not proven	login passed	
+CVE-2005-4760	permission not checked	forbidden action	
+CVE-2006-1628	identity not proven	login passed	
+CVE-2006-1830	permission not checked	forbidden action	
+CVE-2006-3921	data picks a file	file read	
+CVE-2006-5274	memory error below Java	memory corrupted	
+CVE-2006-5324	identity not proven	login passed	
+CVE-2007-1526	identity not proven	login passed	
+CVE-2007-1642	data picks a file	file read	
+CVE-2007-2429	text in a system command	program started	
+CVE-2009-0027	data picks a file	file read	
+CVE-2009-5066	secret in the open	secret shown	
+CVE-2011-0951	permission not checked	forbidden action	
+CVE-2011-1370	identity not proven	secret shown	
+CVE-2011-1789	identity not proven	login passed	
+CVE-2011-3290	identity not proven	login passed	
+CVE-2012-0700	secret in the open	secret shown	
+CVE-2012-1472	XML that loads something	XML entity loaded	
+CVE-2012-1710	not Java		The flaw is in a designer that runs on the client as an ActiveX control.
+CVE-2012-2379	identity not proven	login passed	
+CVE-2012-3306	secret in the open	secret shown	
+CVE-2013-1170	identity not proven	login passed	
+CVE-2013-3996	request forged through a browser	browser sent elsewhere	
+CVE-2013-4021	data picks a file	file read	
+CVE-2013-4022	secret in the open	secret shown	
+CVE-2013-4091	secret in the open	secret shown	
+CVE-2013-4098	text run by the browser	script in the browser	
+CVE-2013-4831	permission not checked	forbidden action	
+CVE-2013-6288	not Java		An extension of TYPO3 for Apache Solr, written in PHP.
+CVE-2014-2514	permission not checked	forbidden action	
+CVE-2014-5504	identity not proven	login passed	
+CVE-2014-8036	permission not checked	forbidden action	
+CVE-2015-7913	permission not checked	code run in the JVM	
+CVE-2015-9246	identity not proven	file uploaded	
+CVE-2016-0330	identity not proven	login passed	
+CVE-2016-0888	permission not checked	forbidden action	
+CVE-2016-2996	data picks a file	file written	
+CVE-2016-3643	not Java		A setting of sudo on the machine.
+CVE-2016-5890	permission not checked	forbidden action	
+CVE-2016-6877	request forged through a browser	browser sent elsewhere	
+CVE-2017-1504	weak cryptography	secret shown	
+CVE-2017-1545	secret in the open	secret shown	
+CVE-2017-6792	data picks a file	file written	
+CVE-2017-7669	text in a system command	program started	
+CVE-2017-1000406	identity not proven	login passed	
+CVE-2018-0275	permission not checked	forbidden action	
+CVE-2018-1256	identity not proven	login passed	
+CVE-2018-1457	not disclosed	login passed	
+CVE-2018-2424	text run by the browser	script in the browser	
+CVE-2018-6505	identity not proven	file read	
+CVE-2018-10832	XML that loads something	outside a server	
+CVE-2018-19530	object rebuilt from data	object built from data	
+CVE-2019-4357	data picks a file	file written	
+CVE-2019-4446	permission not checked	forbidden action	
+CVE-2019-4679	secret in the open	secret shown	
+CVE-2019-4716	not Java		The server that is attacked, TM1, is a native program.
+CVE-2019-6515	identity not proven	file read	
+CVE-2019-9612	data picks a file	file uploaded	
+CVE-2019-12426	identity not proven	secret shown	
+CVE-2019-1010234	text in a system command	program started	
+CVE-2020-3345	text run by the browser	script in the browser	
+CVE-2020-3952	not Java		The directory service of vCenter is written in C.
+CVE-2020-4163	check and use disagree	code run in the JVM	
+CVE-2020-4214	data picks a file	file deleted	
+CVE-2020-4708	request forged through a browser	browser sent elsewhere	
+CVE-2020-6202	XML that loads something	XML entity loaded	
+CVE-2020-8574	identity not proven	code run in the JVM	
+CVE-2020-24618	permission not checked	secret shown	
+CVE-2020-24647	text run as code	code run in the JVM	
+CVE-2020-24649	text run as code	code run in the JVM	
+CVE-2020-35209	identity not proven	login passed	
+CVE-2020-35211	identity not proven	login passed	
+CVE-2020-35547	identity not proven	login passed	
+CVE-2021-22017	not Java		The proxy in front of vCenter is written in C++.
+CVE-2021-25759	permission not checked	forbidden action	
+CVE-2021-25767	secret in the open	secret shown	
+CVE-2021-36381	text run by the browser	script in the browser	
+CVE-2021-42575	text run by the browser	script in the browser	
+CVE-2021-45807	data picks a file	file uploaded	
+CVE-2022-2668	text run as code	code run in the JVM	
+CVE-2022-20775	not Java		The command line of the system is a native program.
+CVE-2022-22364	data picks an address	request to another server	
+CVE-2022-22455	permission not checked	forbidden action	
+CVE-2022-22948	not Java		A file on the machine has the wrong permissions.
+CVE-2022-22960	not Java		A script of the machine has the wrong permissions.
+CVE-2022-24336	identity not proven	login passed	
+CVE-2022-26143	not Java		A driver for telephones that answers over UDP.
+CVE-2022-27924	not Java		The proxy in front, nginx, passes the text on to memcached.
+CVE-2022-36950	data changes a setting	code run in the JVM	
+CVE-2022-41352	not Java		A mail is unpacked by cpio, which the mail filter starts.
+CVE-2023-29261	secret in the open	secret shown	
+CVE-2023-38988	permission not checked	forbidden action	
+CVE-2024-1714	check and use disagree	forbidden action	
+CVE-2024-38813	not Java		It goes with CVE-2024-38812, a flaw of a service that is written in C.
+CVE-2024-45519	not Java		The service that takes mails is written in C.
+CVE-2024-49579	text run by the browser	script in the browser	
+CVE-2024-55952	data changes a setting	code run in the JVM	
+CVE-2025-41244	not Java		Scripts of VMware Tools on the machine.
+CVE-2026-1281	not Java		A script for Bash that the web server Apache starts.
+CVE-2026-1340	not Java		A script for Bash that the web server Apache starts.
+CVE-2026-18875	identity not proven	login passed	
+CVE-2026-20127	not Java		The service that talks to other controllers is a native program.
+CVE-2026-20133	not Java		The shell of the system is a native program.
+CVE-2026-20182	not Java		The service that talks to other controllers is a native program.
+CVE-2026-20209	permission not checked	forbidden action	
+CVE-2026-20245	not Java		The command line of the system is a native program.
+CVE-2026-20282	data picks a file	file written	
+CVE-2026-24858	not Java		The login for all products of the vendor is not a Java program.
+CVE-2026-40967	text in a database query	NoSQL query	
+CVE-2026-41042	data changes a setting	code run in the JVM	
+CVE-2026-59310	not Java		The service that takes log messages is a native program.
+CVE-2026-59650	weak cryptography	secret shown	
+CVE-2026-65831	permission not checked	code run in the JVM	
+CVE-2026-67341	permission not checked	code run in the JVM	
+CVE-2026-68481	identity not proven	login passed	
+CVE-2026-73570	not Java		A script that a mail filter starts.
+CVE-2026-82442	check and use disagree	forbidden action	
+CVE-2026-93643	data picks a file	file written	
+CVE-2026-108500	text in a directory or XML query	LDAP or XPath query	
+CVE-2026-108780	data changes a setting	setting changed	
+CVE-2026-123890	not Java		The directory service of vCenter is written in C.
+CVE-2026-123903	not Java		The directory service of vCenter is written in C.
+CVE-2026-126100	permission not checked	forbidden action	
+CVE-2026-140028	identity not proven	login passed	
+CVE-2026-154392	identity not proven	login passed	
+GHSA-hw7r-qrhp-5pff	permission not checked	forbidden action	

@@ -111,6 +111,7 @@ cisco = [
   'emergency responder', 'unity connection', 'ciscoworks', 'firewall management center|firepower management center',
 ]
 citrix = ['xenmobile (server|device)']
+claris = ['^filemaker server']
 commvault = ['.']
 dahuasecurity = ['dss express|smart park']
 hikvision = ['isecure|综合安防']
@@ -121,6 +122,8 @@ draytek = ['vigorconnect']
 emc = ['documentum', 'm&r', 'vipr', 'unisphere', 'data protection', 'identity (governance|management)']
 esri = ['^portal', '^arcgis (server|enterprise)']
 f5 = ['^big-?ip', '^big-?iq']
+fatpipe = ['.']
+fatpipeinc = ['.']
 fortinet = ['fortinac', 'fortisiem', 'fortiwlm']
 fortra = ['goanywhere', 'filecatalyst']
 google = ['^(gson|guava|gwt|gerrit)']
@@ -157,9 +160,11 @@ oracle = [
   'hyperion', '^knowledge', 'flexcube', 'transportation management', '^health sciences', '^utilities', 'supply chain', 'application object library', 'application development framework', 'applications framework',
   'concurrent processing', '^configurator', '^scripting', '^opensso',
 ]
+perforce = ['^puppet']
 pivotal = ['spring|reactor|uaa|gemfire']
 'pivotal software' = ['spring|reactor|uaa|gemfire']
 ptc = ['windchill', 'thingworx', 'flexplm']
+puppet = ['.']
 redhat = ['jboss', 'wildfly', 'keycloak', 'undertow', 'single sign', 'resteasy', 'build of (quarkus|keycloak|apache camel|apicurio|optaplanner)', 'decision manager', 'process automation', 'data grid', '\bfuse\b', '\bamq\b', 'application runtimes', 'richfaces', 'integration camel', 'streams for apache kafka', 'openshift application']
 'red hat' = ['jboss', 'wildfly', 'keycloak', 'undertow', 'single sign', 'resteasy', 'build of (quarkus|keycloak|apache camel|apicurio|optaplanner)', 'decision manager', 'process automation', 'data grid', '\bfuse\b', '\bamq\b', 'application runtimes', 'richfaces', 'integration camel', 'streams for apache kafka']
 quantum = ['catdv']
@@ -170,12 +175,14 @@ sap = ['customer relationship management', 'netweaver', 'businessobjects', 'hybr
 'sap se' = ['customer relationship management', 'netweaver', 'businessobjects', 'hybris', 'commerce', 'solution manager', 'enterprise portal', 'j2ee', 'java']
 siemens = ['teamcenter', 'polarion', 'opcenter', 'mendix', 'sinec nms|sinec network management']
 solarwinds = ['web help desk', 'storage (manager|resource)', 'virtualization manager', 'log( and | & )event', 'database performance', 'security event manager']
-sonicwall = ['gms|global management', 'analytics', 'sma ?1000']
+smarsh = ['telemessage']
+sonicwall = ['gms|global management', 'analytics', 'sma ?1000', 'e-?mail security']
 sophos = ['firewall', 'sfos', '\bxg\b', '^mobile$']
 squarebox = ['catdv']
 sun = ['java system (access|application|portal|identity)', 'opensso', 'one (application|portal|identity)', 'glassfish']
 symantec = ['data loss prevention$', 'endpoint protection manager', 'messaging gateway', 'brightmail', 'workspace streaming', 'identity governance']
 talend = ['.']
+telemessage = ['.']
 tibco = ['jasper', 'spotfire (server|analytics)', 'businessworks', 'managed file', 'activematrix', '^ebx', 'administrator']
 ubiquiti = ['unifi (network|controller|access)']
 ui = ['unifi (network|controller|access)']
@@ -190,6 +197,11 @@ vmware = ['vcenter', 'vrealize', '^aria', 'workspace one access', 'identity mana
 '^commvault\|' = 'Command ?Center|deployWebpackage|\.do\b|\bJava\b|\bJSP\b|Tomcat'
 '(firewall|firepower) management center' = '\bJava\b|deserializ'
 '^f5[^|]*\|big-?ip' = 'Configuration utility|\bTMUI\b|Traffic Management User Interface|iControl|iApps|Tomcat|\bJava\b|\bJSP\b'
+'^claris\|' = 'Web Publishing|WebDirect|\bApache\b'
+# Puppet itself is written in Ruby. Its server runs in a JVM, the Ruby code included.
+'^(puppet|perforce)\|' = 'Puppet ?Server|PuppetDB|trapperkeeper'
+'^fatpipe' = '^(?![\s\S]*(daemon|/usr/sbin))'
+'^sonicwall\|.*mail' = '^(?![\s\S]*(\bCLI\b|root filesystem|initial setup|appliance database))'
 # The conferencing part of MiCollab is a set of CGI programs.
 '^mitel\|' = '^(?![\s\S]*(\bAWV\b|Audio, Web,? and Video|web conferenc))'
 
