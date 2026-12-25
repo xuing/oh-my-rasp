@@ -2,7 +2,7 @@
 
 > **Generated** by `java-agent/vulnerabilities/cards.py` from `cards.toml`, `cells.tsv` and `exploited.tsv` in that directory; do not edit.
 
-A script reads the public databases and lists every known vulnerability that is about Java: 37,623 on 2026-12-25. For 3,111 of them an exploit is public, and 324 have been used in real attacks, according to the American agency CISA. [How the list is made](../vulnerabilities/README.md) also says how to look up one of them.
+A script reads the public databases and lists every known vulnerability that is about Java: 37,416 on 2026-12-25. For 3,096 of them an exploit is public, and 324 have been used in real attacks, according to the American agency CISA. [How the list is made](../vulnerabilities/README.md) also says how to look up one of them.
 
 Each vulnerability has two labels: the mistake that caused it, and the operation in which it ends, such as a program that is started. The agent stands in the JVM and sees operations. So the vulnerabilities that end in the same operation have one answer, and that answer is a card. A card says why this kind of vulnerability happens, what stops it, why that holds for a product that nobody has heard of, what ordinary programs do that looks the same, and which tests show both.
 
@@ -10,33 +10,33 @@ The agent asks one question: who wrote the part of the text that decided what ha
 
 ## Overview
 
-11 cards rest on that principle and hold 10,357 of the 37,623 vulnerabilities. For the others no principle is known that would tell the attack from ordinary work, and the card says why. That a card has a principle does not mean that each of its vulnerabilities is stopped: every card also says what it cannot do.
+11 cards rest on that principle and hold 10,284 of the 37,416 vulnerabilities. For the others no principle is known that would tell the attack from ordinary work, and the card says why. That a card has a principle does not mean that each of its vulnerabilities is stopped: every card also says what it cannot do.
 
 | Card | Rests on the principle | Known | Public exploit | Exploited |
 |---|---|---:|---:|---:|
-| [Text runs as code in the JVM](#code) | yes | 2,050 | 340 | 53 |
-| [A file is read](#read) | yes | 1,681 | 347 | 33 |
-| [A query asks for something else](#query) | yes | 1,653 | 382 | 5 |
-| [A file is written, uploaded or deleted](#write) | yes | 1,257 | 239 | 34 |
-| [Objects are built from data](#objects) | yes | 1,052 | 153 | 50 |
-| [A program is started](#program) | yes | 837 | 156 | 28 |
-| [An XML document loads something](#document) | yes | 791 | 80 | 10 |
-| [The server connects where a client sends it](#address) | yes | 678 | 63 | 9 |
+| [Text runs as code in the JVM](#code) | yes | 1,931 | 333 | 53 |
+| [A file is read](#read) | yes | 1,675 | 344 | 33 |
+| [A query asks for something else](#query) | yes | 1,651 | 383 | 5 |
+| [A file is written, uploaded or deleted](#write) | yes | 1,248 | 240 | 34 |
+| [Objects are built from data](#objects) | yes | 1,062 | 154 | 50 |
+| [A program is started](#program) | yes | 813 | 153 | 28 |
+| [An XML document loads something](#document) | yes | 790 | 80 | 10 |
+| [The server connects where a client sends it](#address) | yes | 763 | 63 | 9 |
 | [The login and the program read one path in two ways](#misread) | yes | 235 | 21 | 18 |
 | [Data reaches a setting](#settings) | yes | 63 | 7 | 3 |
-| [A look-up fetches code](#lookup) | yes | 60 | 14 | 7 |
-| [Text runs as a script in somebody's browser](#script) | no | 6,775 | 432 | 12 |
-| [Nobody checks who asks, or what he may do](#who) | no | 6,135 | 290 | 39 |
-| [The source does not say what is wrong](#undisclosed) | no | 5,983 | 142 | 0 |
-| [A secret lies open](#secret) | no | 3,104 | 178 | 7 |
-| [Work without end](#work) | no | 2,185 | 75 | 1 |
-| [Another site uses somebody's browser](#forged) | no | 1,504 | 95 | 3 |
-| [Not in a server](#outside) | no | 536 | 48 | 12 |
-| [A secret can be guessed or computed](#cryptography) | no | 448 | 10 | 0 |
-| [A memory error below Java](#native) | no | 241 | 26 | 0 |
-| [Text breaks out of a log, a header, a mail or a table](#format) | no | 195 | 10 | 0 |
-| [Something changes between the check and the use](#race) | no | 145 | 2 | 0 |
-| [The program itself is hostile](#hostile) | no | 15 | 1 | 0 |
+| [A look-up fetches code](#lookup) | yes | 53 | 15 | 7 |
+| [Text runs as a script in somebody's browser](#script) | no | 6,766 | 432 | 12 |
+| [The source does not say what is wrong](#undisclosed) | no | 6,074 | 143 | 0 |
+| [Nobody checks who asks, or what he may do](#who) | no | 6,030 | 292 | 39 |
+| [A secret lies open](#secret) | no | 3,109 | 177 | 7 |
+| [Work without end](#work) | no | 2,184 | 69 | 1 |
+| [Another site uses somebody's browser](#forged) | no | 1,500 | 95 | 3 |
+| [A secret can be guessed or computed](#cryptography) | no | 446 | 10 | 0 |
+| [Not in a server](#outside) | no | 423 | 48 | 12 |
+| [A memory error below Java](#native) | no | 230 | 23 | 0 |
+| [Text breaks out of a log, a header, a mail or a table](#format) | no | 211 | 11 | 0 |
+| [Something changes between the check and the use](#race) | no | 143 | 2 | 0 |
+| [The program itself is hostile](#hostile) | no | 16 | 1 | 0 |
 
 ## What should be stopped and is not
 
@@ -58,7 +58,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### A program is started
 
-837 known, 28 exploited. Causes: text in a system command (665), not disclosed (69), permission not checked (62), identity not proven (24), data changes a setting (9), not sorted (5), check and use disagree (3).
+813 known, 28 exploited. Causes: text in a system command (629), not disclosed (81), permission not checked (63), identity not proven (23), data changes a setting (9), not sorted (5), check and use disagree (3).
 
 **Why it happens.** The application runs a command of the operating system and puts text from a request into it. Or an expression, a template or a stream of objects calls the method that starts programs. A shell reads `;`, `|` and `$(...)` in that text as grammar, and many programs take options that run another program, as `git --upload-pack` does.
 
@@ -85,7 +85,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### Text runs as code in the JVM
 
-2,050 known, 53 exploited. Causes: text run as code (1,181), not disclosed (491), permission not checked (230), identity not proven (86), check and use disagree (24), data changes a setting (23), weak cryptography (9), not sorted (6).
+1,931 known, 53 exploited. Causes: text run as code (986), not disclosed (575), permission not checked (221), identity not proven (85), data changes a setting (24), check and use disagree (24), weak cryptography (10), not sorted (6).
 
 **Why it happens.** The program hands text to an engine for expressions, templates or scripts, or to a compiler, and a piece of that text comes from a request: a header, the name of a parameter, a step of the path, an error message that is evaluated once more. The engine does what the text says, and most engines reach every class of the JVM.
 
@@ -112,7 +112,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### Objects are built from data
 
-1,052 known, 50 exploited. Causes: object rebuilt from data (1,041), identity not proven (5), check and use disagree (3), permission not checked (3).
+1,062 known, 50 exploited. Causes: object rebuilt from data (1,051), identity not proven (5), check and use disagree (3), permission not checked (3).
 
 **Why it happens.** A reader for objects builds whatever types the data names: Java's own serialization, XStream, fastjson, SnakeYAML, Hessian and many more. Some types of the platform and of common libraries do something while they are built, compared or put into a table. An attacker lines them up so that the last one starts a program or loads code.
 
@@ -137,7 +137,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### A look-up fetches code
 
-60 known, 7 exploited. Causes: text run as code (55), check and use disagree (2), identity not proven (2), permission not checked (1).
+53 known, 7 exploited. Causes: text run as code (48), check and use disagree (2), identity not proven (2), permission not checked (1).
 
 **Why it happens.** The program looks something up in a directory, and the name comes from a request or from a text that is only logged. A name such as `ldap://...` or `rmi://...` leads to another machine, and what that one answers may be an object that brings its own code.
 
@@ -162,7 +162,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### A query asks for something else
 
-1,653 known, 5 exploited. Causes: text in a database query (1,506), text in a directory or XML query (95), permission not checked (21), identity not proven (11), not disclosed (9), not sorted (8), check and use disagree (3).
+1,651 known, 5 exploited. Causes: text in a database query (1,503), text in a directory or XML query (98), permission not checked (21), identity not proven (11), not disclosed (8), not sorted (7), check and use disagree (3).
 
 **Why it happens.** The program puts text from a request between the quotes of a query. A quote, a bracket or the beginning of a comment in that text ends the value, and the database reads the rest as a part of the question.
 
@@ -189,7 +189,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### An XML document loads something
 
-791 known, 10 exploited. Causes: XML that loads something (791).
+790 known, 10 exploited. Causes: XML that loads something (790).
 
 **Why it happens.** XML lets a document name a file or an address, and the parser puts what it finds there into the text. Parsers do so unless the program forbids it.
 
@@ -214,7 +214,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### The server connects where a client sends it
 
-678 known, 9 exploited. Causes: data picks an address (669), permission not checked (7), identity not proven (2).
+763 known, 9 exploited. Causes: data picks an address (669), permission not checked (92), identity not proven (2).
 
 **Why it happens.** The program fetches something from an address in a request: a picture, a feed, the answer of a web hook. The server stands inside the network. So a client from outside reaches machines through it that he cannot reach himself.
 
@@ -240,7 +240,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### A file is read
 
-1,681 known, 33 exploited. Causes: data picks a file (1,491), permission not checked (130), identity not proven (31), check and use disagree (14), not disclosed (9), not sorted (6).
+1,675 known, 33 exploited. Causes: data picks a file (1,495), permission not checked (126), identity not proven (27), check and use disagree (14), not disclosed (8), not sorted (5).
 
 **Why it happens.** A request says which file to show, and the program puts the name behind a directory of its own. `../` leads out of that directory. Or the program takes a whole path and opens whatever it names.
 
@@ -265,7 +265,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### A file is written, uploaded or deleted
 
-1,257 known, 34 exploited. Causes: data picks a file (1,106), permission not checked (101), identity not proven (21), race (15), not disclosed (9), data changes a setting (2), check and use disagree (2), not sorted (1).
+1,248 known, 34 exploited. Causes: data picks a file (1,097), permission not checked (100), identity not proven (21), race (16), not disclosed (9), data changes a setting (2), check and use disagree (2), not sorted (1).
 
 **Why it happens.** An upload keeps the name that the client gave it, an archive is unpacked under the names that stand in it, or a path comes from a request. A file that lands where the server looks for pages becomes a program of the attacker. So does a file that lands where the operating system looks for scripts.
 
@@ -343,7 +343,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### Nobody checks who asks, or what he may do
 
-6,135 known, 39 exploited. Causes: permission not checked (3,420), identity not proven (2,715).
+6,030 known, 39 exploited. Causes: permission not checked (3,347), identity not proven (2,683).
 
 **Why it happens.** A page asks for no login. Or it believes a header or a token that anybody can make, or a password that every copy is delivered with. Or it knows who asks and forgets to look whether he may.
 
@@ -363,7 +363,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### Text runs as a script in somebody's browser
 
-6,775 known, 12 exploited. Causes: text run by the browser (6,775).
+6,766 known, 12 exploited. Causes: text run by the browser (6,766).
 
 **Why it happens.** The program puts text from one client into a page for another and does not write `<` as `&lt;`. The browser takes the text for a part of the page and runs the script in it.
 
@@ -383,7 +383,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### Another site uses somebody's browser
 
-1,504 known, 3 exploited. Causes: request forged through a browser (1,504).
+1,500 known, 3 exploited. Causes: request forged through a browser (1,500).
 
 **Why it happens.** A browser sends the cookies of a site along, whoever caused the request. So a page of an attacker can have a logged-in person change a password without knowing it. Or the program sends a browser on to an address that stands in a link.
 
@@ -401,7 +401,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### A secret lies open
 
-3,104 known, 7 exploited. Causes: secret in the open (3,104).
+3,109 known, 7 exploited. Causes: secret in the open (3,109).
 
 **Why it happens.** The program writes a password into a log, shows an error with details of its inside, keeps a key in a file that everybody can read, or answers with more than was asked for.
 
@@ -419,7 +419,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### A secret can be guessed or computed
 
-448 known, 0 exploited. Causes: weak cryptography (448).
+446 known, 0 exploited. Causes: weak cryptography (446).
 
 **Why it happens.** A token is made from numbers that can be foretold, a password is kept with an old method that can be undone, or a comparison takes longer the more characters are right.
 
@@ -439,7 +439,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### Work without end
 
-2,185 known, 1 exploited. Causes: too much work (1,903), not disclosed (179), permission not checked (47), identity not proven (38), race (13), check and use disagree (5).
+2,184 known, 1 exploited. Causes: too much work (1,882), not disclosed (204), permission not checked (42), identity not proven (38), race (13), check and use disagree (5).
 
 **Why it happens.** A small message makes the program do very much: a document that unpacks to gigabytes, a pattern that is tried in every way, a length that is believed without a look, thousands of requests that are begun and given up. Or an error that nobody caught ends a thread.
 
@@ -457,7 +457,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### A memory error below Java
 
-241 known, 0 exploited. Causes: memory error below Java (241).
+230 known, 0 exploited. Causes: memory error below Java (230).
 
 **Why it happens.** Native code of the JVM or of a library reads or writes outside its memory, because it believes a length or counts wrongly.
 
@@ -477,7 +477,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### Text breaks out of a log, a header, a mail or a table
 
-195 known, 0 exploited. Causes: text in another format (195).
+211 known, 0 exploited. Causes: text in another format (211).
 
 **Why it happens.** The program writes text from a client into something that is read line by line or field by field. A line break in the text begins an entry of its own: a second header, a false line in a log, a formula in a table.
 
@@ -495,7 +495,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### Something changes between the check and the use
 
-145 known, 0 exploited. Causes: race (145).
+143 known, 0 exploited. Causes: race (143).
 
 **Why it happens.** The program looks at something and uses it a moment later, and in between somebody else changes it. Or it puts a temporary file where others can read or replace it.
 
@@ -513,7 +513,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### The program itself is hostile
 
-15 known, 0 exploited. Causes: hostile code (15).
+16 known, 0 exploited. Causes: hostile code (16).
 
 **Why it happens.** Somebody changed a library before it was published, or published one with a name that is easy to mistake. The operator installs it like any other.
 
@@ -533,7 +533,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### The source does not say what is wrong
 
-5,983 known, 0 exploited. Causes: not disclosed (5,712), not sorted (271).
+6,074 known, 0 exploited. Causes: not disclosed (5,799), not sorted (275).
 
 **Why it happens.** The advisory says what an attacker gains and keeps the mistake to itself, as the quarterly lists of Oracle do. Or the script that sorts the descriptions did not understand this one.
 
@@ -551,7 +551,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### Not in a server
 
-536 known, 12 exploited. Causes: not disclosed (328), permission not checked (35), data picks a file (30), secret in the open (26), memory error below Java (25), too much work (15), text run as code (14), object rebuilt from data (13), identity not proven (10), not sorted (9), text run by the browser (7), text in a system command (5), weak cryptography (5), XML that loads something (5), request forged through a browser (2), race (2), data picks an address (2), text in another format (1), hostile code (1), text in a database query (1).
+423 known, 12 exploited. Causes: not disclosed (224), data picks a file (32), permission not checked (30), secret in the open (26), memory error below Java (25), identity not proven (13), text run as code (12), too much work (11), not sorted (9), object rebuilt from data (7), text run by the browser (7), text in a system command (6), weak cryptography (5), XML that loads something (5), data picks an address (3), request forged through a browser (2), race (2), text in a database query (2), text in another format (1), hostile code (1).
 
 **Why it happens.** The flaw is in the part of Java that ran programs from web pages in the browser, or in a program on somebody's desk: an editor, a tool, a game.
 

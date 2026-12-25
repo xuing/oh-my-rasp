@@ -12,7 +12,7 @@ not_java = [
   '^apache\|(apisix|casbin|answer|solr operator|camel k\b|skywalking (banyandb|mcp|nodejs)|iggy|opendal|kvrocks|yunikorn|teaclave|rust|milagro)',
   '^apache\|(mesos|impala|kudu|arrow|thrift$|brpc|nimble|nuttx|mynewt|celix|lucy|vcl|virtual computing|spamassassin|nifi minifi|log4(cxx|net|php))',
   '^apache\|(qpid[ -](cpp|dispatch|proton)|tomcat (native|jk|connectors)|activemq (nms|cpp)|xerces.*c\+\+|xerces-?c|xml.security.*c(\+\+)?$|axis2/c|rampart/c|echarts)',
-  '\bc\+\+|\bgo (sdk|components|client|library)|mcp[- ]server|-mcp\b|\bmcp\b|\bkubernetes operator$|\bpython\b|\bruby\b|\brails\b|\bnpm\b|\bpypi\b|node\.?js|\.net\b|c#|csharp|\bphp|\bdrupal|\bjoomla|\bwordpress|^typo3\|',
+  '\bc\+\+|\bgo (sdk|components|client|library)|mcp[- ]server|-mcp\b|\bmcp\b|\bkubernetes operator$|\bpython\b|\bruby\b|\brails\b|\bnpm\b|\bpypi\b|node\.?js|\bjavascript\b|\btypescript\b|\.net\b|c#|csharp|\bphp|\bdrupal|\bjoomla|\bwordpress|^typo3\|',
   # Eclipse
   '^eclipse[^|]*\|(omr|openj9|mosquitto|paho|threadx|cyclone|iceoryx|wakaama|tinydtls|theia|zenoh|ankaios|openmcl|cdt|sumo|ecal|s-core|score|4diac|kuksa)',
   '^eclipse[^|]*\|(ide$|memory analyzer|wild web|accessibility|platform$|egit|web tools|buildship|xtend|target management)',
@@ -24,7 +24,7 @@ not_java = [
   '^oracle\|.*(siebel|hospitality|proxy plug-in|http server|database server|essbase$|opensso web policy|session border|signaling router|eagle)|^bea[^|]*\|tuxedo',
   '^(sun|iplanet|netscape|oracle)\|(iplanet )?(web server|messaging server|directory server|certificate|enterprise server|calendar|iplanet)',
   # IBM
-  '^ibm\|.*(tivoli (storage|monitoring|netcool|endpoint|provisioning|management framework)|netcool/omnibus|websphere mq|\bmq\b|message broker|integration bus|app connect|caching proxy)',
+  '^ibm\|.*(tivoli (storage|monitoring|netcool|endpoint|provisioning|management framework)|netcool/omnibus|websphere mq|\bmq\b|message broker|integration bus|app connect|caching proxy|cognos command)',
   '^ibm\|.*(directory server|directory suite|verify directory|secret server|verify privilege|verify access|access manager|clearquest|clearcase|clearcase|appscan|qradar (edr|wincollect|network)|qradar edr)',
   '^ibm\|.*(spectrum protect (client|server|for)|sterling connect|sterling secure|aspera|api connect|cloud pak|watson|license key|requirements management doors$|rhapsody|guardium (data encryption|for cloud))',
   # Cisco, network and security appliances
@@ -40,6 +40,7 @@ not_java = [
   '^sap( se)?\|.*(abap(?!.*java)|rfc sdk|business client|internet transaction|internet communication manager)|^(3ds|dassault)[^|]*\|.*solidworks|pacs ?one|^alibaba\|(tengine|lowcode|alipay|t-head|cloud rds)',
   '^jamf\|(?!jamf|pro\b|casper)|^mobileiron\|(mobile@work|cloud)|^gerrit van aaken|\bjenkins software|raknet|unifi.*(video|protect|os\b|access points|reader)|^cdata\|fd|^informatica del este|^(8cms|dswjcms|cgi script center)',
   '^(gitlab|mozilla|rarlab|frappe|awstats|directadmin|talentsoft|digitaldruid|aleadsoft\.com|sweethawk|decapcms|vexorian)\||^adobe\|(air|flash)|^apple\|safari|^gnu\|cpio',
+  '^(steeltoeoss|riscv|teluu|grooni|nltk)\||^jenkins\|mattermost$|^matrix\|synapse|^rapid7\|metasploit|^opentelemetry\|ebpf|^ruckus[^|]*\|.*unleashed',
   '^oneidentity\||^(microsoft|google\|android|trend|h2o|jenzabar|sitecore|langchain|android)|\bfor (android|ios)\b|android app|quicktime|ghidra|radare|bytecode.viewer|jadx|rabbitmq|^ibm\|cloudant',
 ]
 
@@ -51,7 +52,7 @@ vendors = [
   'hibernate', 'resteasy', 'undertow', 'netty', 'vertx', 'quarkus', 'quarkusio', 'micronaut', 'playframework', 'lightbend', 'akka', 'infinispan', 'hazelcast', 'shiro', 'primefaces', 'primetek',
   'zkoss', 'vaadin', 'mybatis', 'baomidou', 'hutool', 'bouncycastle', 'ff4j', 'jolokia', 'hawt', 'jackson',
   # building, running and watching programs
-  'jenkins', 'jenkins-ci', 'cloudbees', 'sonatype', 'jfrog', 'sonarsource', 'gradle', 'gocd', 'rundeck', 'atlassian', 'theonedev', 'onedev', 'gitblit', 'gitbucket', 'graylog', 'opennms',
+  'jenkins', 'jenkins-ci', 'confluence', 'cloudbees', 'sonatype', 'jfrog', 'sonarsource', 'gradle', 'gocd', 'rundeck', 'atlassian', 'theonedev', 'onedev', 'gitblit', 'gitbucket', 'graylog', 'opennms',
   'neo4j', 'orientdb', 'openrefine', 'metabase', 'kestra', 'kestra-io', 'conductor-oss', 'datahub-project', 'linkedin-datahub', 'zohocorp', 'manageengine', 'adventnet',
   # documents, content, portals, shops
   'liferay', 'alfresco', 'nuxeo', 'xwiki', 'xwiki-contrib', 'jspwiki', 'dotcms', 'alkacon', 'opencms', 'magnolia', 'magnolia-cms', 'hippo', 'bloomreach', 'jahia', 'openkm', 'logicaldoc',
@@ -124,7 +125,7 @@ esri = ['^portal', '^arcgis (server|enterprise)']
 f5 = ['^big-?ip', '^big-?iq']
 fatpipe = ['.']
 fatpipeinc = ['.']
-fortinet = ['fortinac', 'fortisiem', 'fortiwlm']
+fortinet = ['fortinac', 'fortisiem']
 fortra = ['goanywhere', 'filecatalyst']
 google = ['^(gson|guava|gwt|gerrit)']
 hitachi = ['pentaho']
@@ -176,10 +177,10 @@ sap = ['customer relationship management', 'netweaver', 'businessobjects', 'hybr
 siemens = ['teamcenter', 'polarion', 'opcenter', 'mendix', 'sinec nms|sinec network management']
 solarwinds = ['web help desk', 'storage (manager|resource)', 'virtualization manager', 'log( and | & )event', 'database performance', 'security event manager']
 smarsh = ['telemessage']
-sonicwall = ['gms|global management', 'analytics', 'sma ?1000', 'e-?mail security']
+sonicwall = ['gms|global management', 'analytics', 'sma ?1000', 'e-?mail security', '^analyzer']
 sophos = ['firewall', 'sfos', '\bxg\b', '^mobile$']
 squarebox = ['catdv']
-sun = ['java system (access|application|portal|identity)', 'opensso', 'one (application|portal|identity)', 'glassfish']
+sun = ['java (system )?(access|application|portal|identity|delegated|communications)', 'opensso', 'one (application|portal|identity)', 'glassfish']
 symantec = ['data loss prevention$', 'endpoint protection manager', 'messaging gateway', 'brightmail', 'workspace streaming', 'identity governance']
 talend = ['.']
 telemessage = ['.']
@@ -197,6 +198,10 @@ vmware = ['vcenter', 'vrealize', '^aria', 'workspace one access', 'identity mana
 '^commvault\|' = 'Command ?Center|deployWebpackage|\.do\b|\bJava\b|\bJSP\b|Tomcat'
 '(firewall|firepower) management center' = '\bJava\b|deserializ'
 '^f5[^|]*\|big-?ip' = 'Configuration utility|\bTMUI\b|Traffic Management User Interface|iControl|iApps|Tomcat|\bJava\b|\bJSP\b'
+# SAP's older pages and function modules are written in ABAP.
+'^sap( se)?\|' = '^(?![\s\S]*\b(ABAP|BSP|SAP_BASIS)\b)|\bJava\b'
+# The players for recordings are native programs for a desktop.
+'^cisco\|webex' = '^(?![\s\S]*(Recording Player|Webex Player|Recording Format))'
 '^claris\|' = 'Web Publishing|WebDirect|\bApache\b'
 # Puppet itself is written in Ruby. Its server runs in a JVM, the Ruby code included.
 '^(puppet|perforce)\|' = 'Puppet ?Server|PuppetDB|trapperkeeper'

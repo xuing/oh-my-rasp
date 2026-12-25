@@ -22,6 +22,7 @@ CVE-2011-0951	permission not checked	forbidden action
 CVE-2011-1370	identity not proven	secret shown	
 CVE-2011-1789	identity not proven	login passed	
 CVE-2011-3290	identity not proven	login passed	
+CVE-2012-0394	text run as code	code run in the JVM	The debugging interceptor of Struts evaluates OGNL from the request.
 CVE-2012-0700	secret in the open	secret shown	
 CVE-2012-1472	XML that loads something	XML entity loaded	
 CVE-2012-1710	not Java		The flaw is in a designer that runs on the client as an ActiveX control.
@@ -53,6 +54,8 @@ CVE-2017-7669	text in a system command	program started
 CVE-2017-1000406	identity not proven	login passed	
 CVE-2018-0275	permission not checked	forbidden action	
 CVE-2018-1256	identity not proven	login passed	
+CVE-2018-1270	text run as code	code run in the JVM	The selector of a STOMP subscription is evaluated as SpEL.
+CVE-2018-1275	text run as code	code run in the JVM	The selector of a STOMP subscription is evaluated as SpEL.
 CVE-2018-1457	not disclosed	login passed	
 CVE-2018-2424	text run by the browser	script in the browser	
 CVE-2018-6505	identity not proven	file read	
@@ -97,8 +100,13 @@ CVE-2022-27924	not Java		The proxy in front, nginx, passes the text on to memcac
 CVE-2022-36950	data changes a setting	code run in the JVM	
 CVE-2022-41352	not Java		A mail is unpacked by cpio, which the mail filter starts.
 CVE-2023-29261	secret in the open	secret shown	
+CVE-2023-32697	text run as code	code run in the JVM	The JDBC address names an extension that the driver loads.
 CVE-2023-38988	permission not checked	forbidden action	
+CVE-2023-49070	object rebuilt from data	object built from data	XML-RPC rebuilds serialized objects.
+CVE-2023-52251	text run as code	code run in the JVM	The filter of a message search is evaluated as Groovy.
 CVE-2024-1714	check and use disagree	forbidden action	
+CVE-2024-21683	text run as code	code run in the JVM	A language file for the code macro is run as JavaScript in the server.
+CVE-2024-24780	text run as code	code run in the JVM	A user-defined function is loaded from an address that the attacker names.
 CVE-2024-38813	not Java		It goes with CVE-2024-38812, a flaw of a service that is written in C.
 CVE-2024-45519	not Java		The service that takes mails is written in C.
 CVE-2024-49579	text run by the browser	script in the browser	
@@ -123,7 +131,9 @@ CVE-2026-67341	permission not checked	code run in the JVM
 CVE-2026-68481	identity not proven	login passed	
 CVE-2026-73570	not Java		A script that a mail filter starts.
 CVE-2026-82442	check and use disagree	forbidden action	
+CVE-2026-85714	text in a database query	SQL query	The uploaded SQL file is run by the H2 database.
 CVE-2026-93643	data picks a file	file written	
+CVE-2026-93649	not Java		The website of a project, not a program in Java.
 CVE-2026-108500	text in a directory or XML query	LDAP or XPath query	
 CVE-2026-108780	data changes a setting	setting changed	
 CVE-2026-123890	not Java		The directory service of vCenter is written in C.

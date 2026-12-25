@@ -1,115 +1,115 @@
 # How many vulnerabilities each cell has, as build.py counted them on 2026-12-25.
 cause	operation	known	exploited	public_exploit	examples
-text run by the browser	script in the browser	6775	12	432	CVE-2018-6882, CVE-2024-27443, CVE-2025-4388
-not disclosed	not disclosed	5678	0	92	CVE-2007-0297, CVE-2008-1193, CVE-2010-2375
-secret in the open	secret shown	2997	7	176	CVE-2010-1428, CVE-2016-2388, CVE-2013-0631
-identity not proven	login passed	2316	26	156	CVE-2013-0625, CVE-2020-4427, CVE-2020-6287
-permission not checked	forbidden action	2293	4	78	CVE-2024-57726, CVE-2026-42016, CVE-2026-86934
-too much work	resources used up	1903	1	72	CVE-2023-44487, CVE-1999-0060, CVE-2000-0538
-request forged through a browser	browser sent elsewhere	1504	3	95	CVE-2024-25608, CVE-2012-0518, CVE-2023-2533
-data picks a file	file read	1491	31	331	CVE-2010-2861, CVE-2012-3152, CVE-2016-3976
-text in a database query	SQL query	1486	5	362	CVE-2016-2386, CVE-2026-72898, CVE-2020-12271
-text run as code	code run in the JVM	1181	46	135	CVE-2010-1871, CVE-2012-0391, CVE-2014-3120
-object rebuilt from data	object built from data	1041	49	152	CVE-2013-4810, CVE-2015-4852, CVE-2015-7450
-XML that loads something	XML entity loaded	791	10	80	CVE-2009-3960, CVE-2019-2616, CVE-2019-9670
-permission not checked	secret shown	769	1	17	CVE-2025-48928, CVE-2008-6580, CVE-2019-19774
-data picks a file	file uploaded	696	12	179	CVE-2016-3088, CVE-2018-15961, CVE-2019-8394
+text run by the browser	script in the browser	6766	12	432	CVE-2018-6882, CVE-2024-27443, CVE-2025-4388
+not disclosed	not disclosed	5774	0	93	CVE-2007-0297, CVE-2008-1193, CVE-2010-2375
+secret in the open	secret shown	3004	7	176	CVE-2010-1428, CVE-2016-2388, CVE-2013-0631
+permission not checked	forbidden action	2404	4	83	CVE-2024-57726, CVE-2026-42016, CVE-2026-86934
+identity not proven	login passed	2328	26	155	CVE-2013-0625, CVE-2020-4427, CVE-2020-6287
+too much work	resources used up	1882	1	66	CVE-2023-44487, CVE-1999-0060, CVE-2000-0538
+request forged through a browser	browser sent elsewhere	1500	3	95	CVE-2024-25608, CVE-2012-0518, CVE-2023-2533
+data picks a file	file read	1495	31	330	CVE-2010-2861, CVE-2012-3152, CVE-2016-3976
+text in a database query	SQL query	1483	5	363	CVE-2016-2386, CVE-2026-72898, CVE-2020-12271
+object rebuilt from data	object built from data	1051	49	153	CVE-2013-4810, CVE-2015-4852, CVE-2015-7450
+text run as code	code run in the JVM	986	46	125	CVE-2010-1871, CVE-2012-0391, CVE-2014-3120
+XML that loads something	XML entity loaded	790	10	80	CVE-2009-3960, CVE-2019-2616, CVE-2019-9670
+data picks a file	file uploaded	691	12	181	CVE-2016-3088, CVE-2018-15961, CVE-2019-8394
 data picks an address	request to another server	669	9	63	CVE-2019-9621, CVE-2021-21973, CVE-2025-54249
-text in a system command	program started	665	21	125	CVE-2017-6327, CVE-2020-1956, CVE-2020-4428
-not disclosed	code run in the JVM	491	2	161	CVE-2022-47966, CVE-2026-6973, CVE-2006-3733
-weak cryptography	secret shown	397	0	8	CVE-1999-0757, CVE-1999-0944, CVE-2008-5659
-identity not proven	secret shown	376	2	23	CVE-2025-48927, CVE-2026-42018, CVE-2007-5333
-not disclosed	outside a server	328	7	20	CVE-2010-0840, CVE-2002-2281, CVE-2007-4381
-data picks a file	file written	307	19	37	CVE-2018-2380, CVE-2019-3398, CVE-2021-21972
-permission not checked	login passed	294	5	14	CVE-2010-0738, CVE-2023-22518, CVE-2025-40536
-not sorted	not disclosed	241	0	38	CVE-2003-0621, CVE-2003-1521, CVE-2014-0867
-memory error below Java	memory corrupted	241	0	26	CVE-2000-0848, CVE-2001-0098, CVE-2002-2272
-permission not checked	code run in the JVM	230	1	15	CVE-2024-38856, CVE-1999-0455, CVE-2000-0685
-text in another format	text in another format	195	0	10	CVE-2006-6697, CVE-2009-1357, CVE-2014-3427
-not disclosed	resources used up	179	0	1	CVE-2017-10355
-check and use disagree	forbidden action	161	6	9	CVE-2022-43939, CVE-2023-29298, CVE-2023-45648
-permission not checked	file read	130	0	8	CVE-2002-0300, CVE-2006-4954, CVE-2008-5596
-secret in the open	login passed	107	0	2	CVE-2014-0999, CVE-2023-50720, CVE-2001-1513
+text in a system command	program started	629	21	121	CVE-2017-6327, CVE-2020-1956, CVE-2020-4428
+permission not checked	secret shown	580	1	15	CVE-2025-48928, CVE-2008-6580, CVE-2019-19774
+not disclosed	code run in the JVM	575	2	166	CVE-2022-47966, CVE-2026-6973, CVE-2006-3733
+weak cryptography	secret shown	396	0	8	CVE-1999-0757, CVE-1999-0944, CVE-2008-5659
+identity not proven	secret shown	333	2	22	CVE-2025-48927, CVE-2026-42018, CVE-2007-5333
+data picks a file	file written	303	19	36	CVE-2018-2380, CVE-2019-3398, CVE-2021-21972
+permission not checked	login passed	299	5	15	CVE-2010-0738, CVE-2023-22518, CVE-2025-40536
+not sorted	not disclosed	246	0	38	CVE-2003-0621, CVE-2003-1521, CVE-2014-0867
+memory error below Java	memory corrupted	230	0	23	CVE-2000-0848, CVE-2001-0098, CVE-2002-2272
+not disclosed	outside a server	224	7	19	CVE-2010-0840, CVE-2002-2281, CVE-2007-4381
+permission not checked	code run in the JVM	221	1	14	CVE-2024-38856, CVE-1999-0455, CVE-2000-0685
+text in another format	text in another format	211	0	11	CVE-2006-6697, CVE-2009-1357, CVE-2011-2732
+not disclosed	resources used up	204	0	1	CVE-2017-10355
+check and use disagree	forbidden action	162	6	9	CVE-2022-43939, CVE-2023-29298, CVE-2023-45648
+permission not checked	file read	126	0	6	CVE-2002-0300, CVE-2006-4954, CVE-2008-5596
+secret in the open	login passed	105	0	1	CVE-2023-50720, CVE-2001-1513, CVE-2003-1437
 data picks a file	file deleted	103	0	6	CVE-2006-4900, CVE-2014-3914, CVE-2014-5370
-text in a directory or XML query	LDAP or XPath query	95	0	8	CVE-2016-9299, CVE-2019-14277, CVE-2020-35775
-race	race won	93	0	1	CVE-2024-50379, CVE-2003-1438, CVE-2005-2306
-identity not proven	code run in the JVM	86	2	20	CVE-2019-11580, CVE-2023-27350, CVE-2010-4094
-not disclosed	program started	69	0	17	CVE-2006-3734, CVE-2012-0392, CVE-2017-6326
+text in a directory or XML query	LDAP or XPath query	98	0	8	CVE-2016-9299, CVE-2019-14277, CVE-2020-35775
+race	race won	94	0	1	CVE-2024-50379, CVE-2003-1438, CVE-2005-2306
+permission not checked	request to another server	92	0	0	CVE-2018-1000412, CVE-2019-10341, CVE-2019-10387
+identity not proven	code run in the JVM	85	2	19	CVE-2019-11580, CVE-2023-27350, CVE-2010-4094
+not disclosed	program started	81	0	18	CVE-2001-0308, CVE-2006-3734, CVE-2012-0392
 permission not checked	setting changed	64	0	1	CVE-2020-35737, CVE-2003-0731, CVE-2008-4679
+permission not checked	program started	63	2	3	CVE-2023-38035, CVE-2026-41225, CVE-2017-6622
 data changes a setting	setting changed	62	2	7	CVE-2022-22965, CVE-2023-22515, CVE-2004-0671
-permission not checked	program started	62	2	3	CVE-2023-38035, CVE-2026-41225, CVE-2017-6622
-text run as code	JNDI lookup	55	7	14	CVE-2020-2551, CVE-2021-21985, CVE-2021-44228
-weak cryptography	login passed	51	0	2	CVE-2016-2183, CVE-2023-34039, CVE-2006-6969
-permission not checked	resources used up	47	0	1	CVE-2024-55963, CVE-2012-0205, CVE-2014-2634
+weak cryptography	login passed	50	0	2	CVE-2016-2183, CVE-2023-34039, CVE-2006-6969
+text run as code	JNDI lookup	48	7	15	CVE-2020-2551, CVE-2021-21985, CVE-2021-44228
 check and use disagree	login passed	46	12	12	CVE-2020-14750, CVE-2020-5902, CVE-2021-40539
+permission not checked	resources used up	42	0	1	CVE-2024-55963, CVE-2012-0205, CVE-2014-2634
 identity not proven	resources used up	38	0	1	CVE-2012-0406, CVE-2005-1730, CVE-2005-4764
 permission not checked	file uploaded	37	0	5	CVE-2017-15013, CVE-2018-15379, CVE-2023-50164
-permission not checked	file written	36	1	2	CVE-2024-45195, CVE-2018-15768, CVE-2012-2969
-permission not checked	outside a server	35	3	6	CVE-2012-4681, CVE-2003-1123, CVE-2020-37020
-race	secret shown	32	0	0	CVE-2014-8122, CVE-2016-2941, CVE-2016-8745
-identity not proven	file read	31	0	0	CVE-2004-0928, CVE-2010-2928, CVE-2013-4766
-data picks a file	outside a server	30	0	3	CVE-2000-0676, CVE-2011-2657, exploit-db.com/exploits/20306
+permission not checked	file written	35	1	2	CVE-2024-45195, CVE-2018-15768, CVE-2012-2969
+data picks a file	outside a server	32	0	3	CVE-2000-0676, CVE-2011-2657, exploit-db.com/exploits/20306
+permission not checked	outside a server	30	3	6	CVE-2012-4681, CVE-2003-1123, CVE-2020-37020
+race	secret shown	30	0	0	CVE-2014-8122, CVE-2016-2941, CVE-2016-8745
 permission not checked	file deleted	28	0	0	CVE-1999-1403, CVE-2011-2779, CVE-2017-6635
+identity not proven	file read	27	0	0	CVE-2004-0928, CVE-2010-2928, CVE-2014-0731
 secret in the open	outside a server	26	0	2	CVE-2003-1516, CVE-2001-1254, CVE-2004-1489
-check and use disagree	secret shown	26	0	0	CVE-2017-2666, CVE-2018-1000068, CVE-2020-1694
-memory error below Java	outside a server	25	2	7	CVE-2012-0507, CVE-2013-2465, CVE-2002-2248
-identity not proven	program started	24	3	8	CVE-2020-6207, CVE-2026-49869, CVE-2019-15106
+memory error below Java	outside a server	25	2	8	CVE-2012-0507, CVE-2013-2465, CVE-2019-11932
+check and use disagree	secret shown	25	0	0	CVE-2017-2666, CVE-2018-1000068, CVE-2020-1694
+data changes a setting	code run in the JVM	24	0	6	CVE-2014-0112, CVE-2015-0104, CVE-2024-25153
 check and use disagree	code run in the JVM	24	2	2	CVE-2024-32113, CVE-2025-61757, CVE-2017-16590
-data changes a setting	code run in the JVM	23	0	6	CVE-2014-0112, CVE-2015-0104, CVE-2024-25153
-identity not proven	setting changed	23	1	1	CVE-2026-81578, CVE-2017-1368, CVE-2020-27181
+identity not proven	program started	23	3	8	CVE-2020-6207, CVE-2026-49869, CVE-2019-15106
 not sorted	secret shown	22	0	12	CVE-2020-11450, github.com/projectdiscovery/nuclei-templates/blob/HEAD/http/exposures/configs/snoop-servlet-exposure.yaml, github.com/projectdiscovery/nuclei-templates/blob/HEAD/http/misconfiguration/ecology-info-leak.yaml
+identity not proven	setting changed	22	1	1	CVE-2026-81578, CVE-2017-1368, CVE-2020-27181
 permission not checked	SQL query	21	0	1	CVE-2015-7766, CVE-2015-5020, CVE-2015-7521
-race	login passed	20	0	1	CVE-2025-34027, CVE-2009-4440, CVE-2014-7170
 text in a database query	NoSQL query	20	0	1	exploit-db.com/exploits/36292, CVE-2021-1349, CVE-2025-66169
-not disclosed	secret shown	17	0	0	CVE-2006-4222, CVE-2011-1860, CVE-2015-5173
-not disclosed	login passed	17	0	0	CVE-2010-0311, CVE-2011-1534, CVE-2011-1683
+race	login passed	19	0	1	CVE-2025-34027, CVE-2014-7170, CVE-2015-7817
+hostile code	hostile code at work	16	0	1	CVE-2024-3094, CVE-2008-3440, CVE-2010-3358
+race	file written	16	0	2	CVE-2024-56337, exploit-db.com/exploits/24264, CVE-2013-2035
 identity not proven	file uploaded	16	1	6	CVE-2021-44077, CVE-2010-0219, CVE-2016-20026
-too much work	outside a server	15	0	2	CVE-2004-2280, exploit-db.com/exploits/15243, CVE-2003-1572
-race	file written	15	0	2	CVE-2024-56337, exploit-db.com/exploits/24264, CVE-2013-4373
-hostile code	hostile code at work	15	0	1	CVE-2024-3094, CVE-2010-3358, CVE-2010-5212
 check and use disagree	file read	14	2	5	CVE-2021-26085, CVE-2003-0411, CVE-2021-28164
-text run as code	outside a server	14	0	2	CVE-2003-0896, CVE-2008-4385, CVE-2004-1145
-object rebuilt from data	outside a server	13	0	1	CVE-2008-5353, CVE-2021-33806, CVE-2023-38689
+identity not proven	outside a server	13	0	0	CVE-2001-1008, CVE-2003-1229, CVE-2015-1261
+not disclosed	secret shown	13	0	0	CVE-2006-5323, CVE-2011-1860, CVE-2015-5173
 race	resources used up	13	0	0	CVE-2019-10072, CVE-2020-3163, CVE-2020-35216
+text run as code	outside a server	12	0	2	CVE-2003-0896, CVE-2008-4385, CVE-2004-1145
+not disclosed	login passed	12	0	0	CVE-2010-0311, CVE-2011-1534, CVE-2011-1683
+too much work	outside a server	11	0	2	CVE-2004-2280, exploit-db.com/exploits/15243, CVE-2003-1572
 identity not proven	SQL query	11	0	1	CVE-2015-3001, CVE-2007-5797, CVE-2021-35232
-identity not proven	outside a server	10	0	0	CVE-2001-1008, CVE-2003-1229, CVE-2015-1261
+weak cryptography	code run in the JVM	10	0	0	CVE-2003-0148, CVE-2009-1472, CVE-2014-2271
 not sorted	outside a server	9	0	2	CVE-2008-4910, CVE-2001-0068, GHSA-fjh6-p566-wr6q
-not disclosed	file read	9	0	0	CVE-2002-2187, CVE-2005-4804, CVE-2007-6384
-weak cryptography	code run in the JVM	9	0	0	CVE-2003-0148, CVE-2009-1472, CVE-2016-10622
-not disclosed	SQL query	9	0	4	CVE-2013-5795
 data changes a setting	program started	9	1	1	CVE-2026-86218, CVE-2020-25802, CVE-2021-23258
-not sorted	SQL query	8	0	5	github.com/eeeeeeeeee-code/POC/blob/HEAD/wpoc/企望制造ERP/企望制造ERP系统drawGrid.action存在SQL漏洞.md, github.com/eeeeeeeeee-code/POC/blob/HEAD/wpoc/泛微OA/泛微ecology9系统接口ModeDateService存在SQL漏洞.md, github.com/eeeeeeeeee-code/POC/blob/HEAD/wpoc/浙大恩特客户资源管理系统/浙大恩特客户资源管理系统-purchaseaction.entphone接口存在SQL漏洞.md
-not sorted	login passed	8	0	0	CVE-2008-3820, CVE-2013-0456, CVE-2014-0034
+not disclosed	file read	8	0	0	CVE-2002-2187, CVE-2005-4804, CVE-2007-6384
+not disclosed	SQL query	8	0	4	CVE-2013-5795, CVE-2023-37470
+not disclosed	file uploaded	7	0	1	CVE-2019-9624, CVE-2000-0629, CVE-2010-1165
+not sorted	SQL query	7	0	5	github.com/eeeeeeeeee-code/POC/blob/HEAD/wpoc/企望制造ERP/企望制造ERP系统drawGrid.action存在SQL漏洞.md, github.com/eeeeeeeeee-code/POC/blob/HEAD/wpoc/泛微OA/泛微ecology9系统接口ModeDateService存在SQL漏洞.md, github.com/eeeeeeeeee-code/POC/blob/HEAD/wpoc/浙大恩特客户资源管理系统/浙大恩特客户资源管理系统-purchaseaction.entphone接口存在SQL漏洞.md
+not sorted	login passed	7	0	0	CVE-2008-3820, CVE-2014-0034, CVE-2018-1000149
+object rebuilt from data	outside a server	7	0	1	CVE-2008-5353, CVE-2021-33806, CVE-2023-38689
 text run by the browser	outside a server	7	0	0	CVE-2012-0715, CVE-2015-1275, CVE-2022-39259
-permission not checked	request to another server	7	0	0	CVE-2019-1003047, CVE-2023-32992, CVE-2023-50767
-not sorted	file read	6	0	3	CVE-1999-0800, CVE-2001-0555, github.com/zan8in/afrog/blob/HEAD/pocs/afrog-pocs/vulnerability/o2oa-open-read-file.yaml
-not disclosed	file uploaded	6	0	1	CVE-2019-9624, CVE-2000-0629, CVE-2011-2739
+text in a system command	outside a server	6	0	1	CVE-2010-1423, CVE-2005-0418, CVE-2026-0500
 not sorted	code run in the JVM	6	0	1	CVE-2017-8046, CVE-2006-4951, CVE-2017-8994
-text in a system command	outside a server	5	0	1	CVE-2010-1423, CVE-2005-0418, CVE-2026-107872
-weak cryptography	outside a server	5	0	1	CVE-2005-4197, CVE-2009-2843, CVE-2024-56141
+not sorted	file read	5	0	3	CVE-1999-0800, CVE-2001-0555, github.com/zan8in/afrog/blob/HEAD/pocs/afrog-pocs/vulnerability/o2oa-open-read-file.yaml
+weak cryptography	outside a server	5	0	1	CVE-2005-4197, CVE-2009-2843, CVE-2021-40824
 check and use disagree	resources used up	5	0	0	CVE-2014-0227, CVE-2020-5129, CVE-2024-20915
 not sorted	program started	5	0	0	CVE-2017-1122, CVE-2018-11766, CVE-2020-15817
 XML that loads something	outside a server	5	0	1	CVE-2018-10832, CVE-2020-6958, CVE-2022-0219
 identity not proven	object built from data	5	0	0	CVE-2018-5393, CVE-2020-36239, CVE-2025-32896
-not disclosed	file written	3	0	0	CVE-2001-1427, CVE-2006-2513, CVE-2015-1900
 check and use disagree	SQL query	3	0	0	CVE-2004-1362, CVE-2026-104143, CVE-2026-113605
 check and use disagree	program started	3	1	2	CVE-2023-42793, CVE-2014-9390, CVE-2020-3384
 check and use disagree	object built from data	3	1	1	CVE-2020-15505, CVE-2026-40899, CVE-2026-54513
 identity not proven	file deleted	3	0	0	CVE-2022-29186, CVE-2026-103538, CVE-2026-137661
+data picks an address	outside a server	3	0	0	CVE-2026-103922, CVE-2026-42188, CVE-2026-55758
 permission not checked	object built from data	3	0	0	CVE-2026-59889, CVE-2026-85245
+not disclosed	file written	2	0	0	CVE-2001-1427, CVE-2015-1900
 request forged through a browser	outside a server	2	0	0	CVE-2005-4845, CVE-2026-110950
 race	outside a server	2	0	0	CVE-2013-5512, CVE-2020-17534
+text in a database query	outside a server	2	0	0	CVE-2015-5463, CVE-2019-15566
 data changes a setting	file written	2	0	0	CVE-2017-1000391, CVE-2026-42812
 check and use disagree	setting changed	2	0	0	CVE-2021-21682, CVE-2026-23686
 identity not proven	file written	2	1	1	CVE-2021-44515, CVE-2026-134809
 check and use disagree	JNDI lookup	2	0	0	CVE-2023-40037, CVE-2026-84218
 identity not proven	JNDI lookup	2	0	0	CVE-2026-101296, CVE-2026-15563
 identity not proven	request to another server	2	0	0	CVE-2026-111500, CVE-2026-14529
-data picks an address	outside a server	2	0	0	CVE-2026-42188, CVE-2026-55758
 data changes a setting	resources used up	1	1	0	CVE-2006-1547
 text in another format	outside a server	1	0	0	CVE-2009-1105
 hostile code	outside a server	1	0	0	CVE-2013-0513
-text in a database query	outside a server	1	0	0	CVE-2015-5463
 permission not checked	JNDI lookup	1	0	0	CVE-2016-6797
 check and use disagree	file written	1	0	0	CVE-2023-4759
 check and use disagree	file uploaded	1	0	0	CVE-2026-121984

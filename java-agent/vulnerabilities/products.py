@@ -21,11 +21,11 @@ LEGAL_FORM = re.compile(r'[,.]? *(software foundation|corporation|corp\.?|inc\.?
 
 # Words of a description that only a flaw in Java code has.
 JAVA_WORDS = re.compile(
-    r'\.jspx?\b|\.jsf\b|\w\.(do|action)\b|\.java\b|[Ss]ervlets?\b|\bJSP\b|\bJVM\b|\bJava\b(?!\s*Script)|\bJ2EE\b|\bJakarta EE\b|\bJNDI\b|\bJDBC\b|\bJMX\b|\bOGNL\b|\bSpEL\b'
-    r'|\bSpring (Boot|Framework|Security|Cloud|MVC)\b|Apache Struts|Log4j|Fastjson|XStream|ysoserial|MyBatis|Free[Mm]arker|\bGroovy\b|Tomcat|WebLogic|WebSphere|JBoss|Apache Axis|\bAxis2\b')
+    r'\.jspx?\b|\.jsf\b|\w\.(do|action)\b|\.java\b|[Ss]ervlets?\b|\bJSP\b|\bJVM\b|\bJava\b(?!\s*([Ss]cripts?\b|System (Web|Directory|Messaging|Calendar)))|\bJ2EE\b|\bJakarta EE\b|\bJNDI\b|\bJDBC\b|\bJMX\b|\bOGNL\b|\bSpEL\b'
+    r'|\bSpring (Boot|Framework|Security|Cloud|MVC)\b|Apache Struts|Log4j|Fastjson|XStream|ysoserial(?!\.net)|MyBatis|Free[Mm]arker|\bGroovy\b|Tomcat|WebLogic|WebSphere|JBoss|Apache Axis|\bAxis2\b')
 # Words that say the flawed code is in another language, whatever product carries it.
 OTHER_LANGUAGE = re.compile(
-    r'WordPress|\bPHP\b|\.php\d?\b|ASP\.NET|\.aspx?\b|\.ashx\b|\bDjango\b|\bFlask\b|\bNode\.js\b|\bnpm package|\bPython (package|library|module)|\bJoomla|\bDrupal|\bRuby on Rails|\bAndroid (app|application)|\bfor Android\b|\bApp\b.{0,30} on Android\b'
+    r'\.NET (SDK|library|Remoting)|Lucene\.N[Ee][Tt]|WordPress|\bPHP\b|\.php\d?\b|ASP\.NET|\.aspx?\b|\.ashx\b|\bDjango\b|\bFlask\b|\bNode\.js\b|\bnpm package|\bPython (package|library|module)|\bJoomla|\bDrupal|\bRuby on Rails|\bAndroid (app|application)|\bfor Android\b|\bApp\b.{0,30} on Android\b'
     r'|in JavaScript|JavaScript library|Prototype Pollution|\bjQuery\b|\bGo (package|module|library)\b|\bGolang\b|\bRust crate\b')
 MEMORY_ERROR = re.compile(r'buffer (overflow|underflow|over-?read)|(heap|stack)[- ]based|heap[- ](overflow|corruption)|out[- ]of[- ]bounds (memory |heap |stack )?(read|write|access)|use[- ]after[- ]free|memory corruption|double free|format string|uninitiali[sz]ed (memory|variable)', re.I)
 MEMORY_CWE = {119, 120, 121, 122, 123, 124, 125, 126, 127, 131, 134, 415, 416, 590, 761, 762, 763, 786, 787, 788, 805, 806, 822, 823, 824, 825, 908, 909}
@@ -50,9 +50,15 @@ def kind(name):
     return ''
 
 
+# Words in names of products that also stand in descriptions of something else.
+GENERIC = set("""access application automation binding build center client cloud communication communications control core data edge edition enterprise environment execution expansion exposure
+    framework function integration loss management manager module monitor native network pack platform point policy process protection proxy retail security server service services sign single
+    software suite support system systems virtual vulnerability world""".split())
+
+
 def _named(name, text):
-    """Whether the text speaks of the vendor or the product."""
-    words = {word for word in re.split(r'[^a-z0-9]+', name) if len(word) > 3 and word not in ('server', 'enterprise', 'management', 'manager', 'platform', 'framework', 'application', 'data', 'center')}
+    """Whether the text speaks of this product."""
+    words = {word for word in re.split(r'[^a-z0-9]+', name.split('|', 1)[1]) if len(word) > 3 and word not in GENERIC}
     text = text.lower()
     return any(word in text for word in words)
 
