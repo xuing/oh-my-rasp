@@ -56,10 +56,9 @@ final class ArchiveHookModule extends HookTable {
       protected void onMethodEnter() {
         loadThis();
         invokeHook(DONE);
-        name = newLocal(Type.getType(String.class));
         visitInsn(ACONST_NULL);
         checkCast(Type.getType(String.class));
-        storeLocal(name);
+        name = keep(Type.getType(String.class));
       }
 
       /** An entry is an object of the program. The name that counts is the one that the archive looks for. */
@@ -73,8 +72,7 @@ final class ArchiveHookModule extends HookTable {
       }
 
       @Override
-      protected void onMethodExit(int opcode) {
-        if (opcode != ARETURN) return;
+      protected void onReturn() {
         dup();
         loadLocal(name);
         loadThis();

@@ -78,28 +78,16 @@ final class Redirects {
   }
 
   /** Whether {@code from} hands out what comes in on a connection that the program opened. */
-  private static boolean reads(Object from) {
+  static boolean reads(Object from) {
     if (OPENED.get(from) != null) return true;
     if (!(from instanceof SSLEngine engine) || !engine.getUseClientMode() || !Incoming.isEncrypted()) return false;
     OPENED.put(from, Incoming.decrypted());
     return true;
   }
 
-  /** Where the buffers stand that the program is about to read into, or null when it does not matter. */
-  static int[] positions(Object from, ByteBuffer[] buffers, int offset, int length) {
-    if (buffers == null || offset < 0 || length < 0 || offset > buffers.length - length || !reads(from)) return null;
-    int[] positions = new int[length];
-    for (int i = 0; i < length; i++) positions[i] = buffers[offset + i] == null ? 0 : buffers[offset + i].position();
-    return positions;
-  }
-
-  static void read(Object from, ByteBuffer[] buffers, int offset, int[] positions) {
+  static void read(Object from, Filling filling) {
     Incoming opened = OPENED.get(from);
-    if (opened == null) return;
-    for (int i = 0; i < positions.length; i++) {
-      ByteBuffer buffer = buffers[offset + i];
-      if (buffer != null) opened.read(buffer, positions[i], buffer.position());
-    }
+    if (opened != null) filling.each((buffer, start) -> opened.read(buffer, start, buffer.position()));
   }
 
   static void read(Object from, byte[] buffer, int offset, int count) {
