@@ -5,6 +5,7 @@ final class LoadHookModule extends HookTable {
   private static final String LOOKUP = "beforeLookup(Ljava/lang/Object;)V";
   private static final String LOOKUP_IN = "beforeLookup(Ljava/lang/Object;Ljava/lang/Object;)V";
   private static final String CLASS_LOADER = "beforeClassLoader(Ljava/lang/Object;)V";
+  private static final String LIBRARY = "beforeLibrary(Ljava/lang/String;)V";
 
   LoadHookModule() {
     // Every operation of a directory begins by finding out which directory the name means.
@@ -21,7 +22,11 @@ final class LoadHookModule extends HookTable {
     given(CLASS_LOADER, "java/net/URLClassLoader URL addURL");
     // OSGi fetches a bundle by itself. Felix and Equinox have the same name for what does it.
     given(CLASS_LOADER, "*/BundleContextImpl FIRST installBundle");
-    before("java/lang/Runtime.load0(Ljava/lang/Class;Ljava/lang/String;)V", "beforeLibrary(Ljava/lang/String;)V", 1);
+    before("java/lang/Runtime.load0(Ljava/lang/Class;Ljava/lang/String;)V", LIBRARY, 1);
+    before("jdk/internal/loader/RawNativeLibraries.load(Ljava/lang/String;)Ljdk/internal/loader/NativeLibrary;", LIBRARY, 0);
+    // Keys may be on a device. The configuration names the library that can ask it, or the directory of NSS.
+    before("sun/security/pkcs11/wrapper/PKCS11.<init>(Ljava/lang/String;Ljava/lang/String;)V", LIBRARY, 0);
+    before("sun/security/pkcs11/Secmod.initialize(Lsun/security/pkcs11/Secmod$DbMode;Ljava/lang/String;Ljava/lang/String;Z)V", LIBRARY, 2);
     given("beforeConfiguration(Ljava/lang/Object;)V", "*/springframework/beans/factory/xml/XmlBeanDefinitionReader Resource loadBeanDefinitions");
     // Every application of Spring asks for this once, when it has read its configuration.
     given("afterSettings(Ljava/lang/Object;)V", "*/springframework/core/env/AbstractEnvironment THIS validateRequiredProperties");
