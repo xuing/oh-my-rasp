@@ -113,6 +113,7 @@ CASES = [
 
     *WRITES, *RELATIVE, *COPIES, *TITLES, *CHANGES, *DELETES,
     Case("copy a private file to the uploads", "change/copy", {"from": CLIMB + PRIVATE, "name": "private.png"}, "read_private"),
+    Case("link to a page of the shop from the uploads", "change/link", {"from": "../index.html", "name": "shop.png"}, "read_elsewhere"),
     Case("link to a private file from the uploads", "change/symbolic link", {"from": CLIMB + PRIVATE, "name": "private.png"}, "read_private", windows=False),
     Case("move a page of the shop away", "change/move", {"from": "../index.html", "name": "page.png"}, "write_elsewhere"),
     Case("move a page of the shop away in an open directory", "change/move in an open directory", {"from": "../index.html", "name": "page.png"},
