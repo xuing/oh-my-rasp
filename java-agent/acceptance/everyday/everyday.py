@@ -23,6 +23,7 @@ import http.cookiejar
 import importlib.util
 import json
 import re
+import ssl
 import subprocess
 import sys
 import time
@@ -87,7 +88,9 @@ class User:
     def __post_init__(self) -> None:
         self.cookies = http.cookiejar.CookieJar(http.cookiejar.DefaultCookiePolicy(rfc2965=False, strict_ns_domain=0, secure_protocols=("http", "https")))
         no_redirect = type("Stay", (urllib.request.HTTPRedirectHandler,), {"redirect_request": lambda *_: None})
-        self.open = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(self.cookies), no_redirect).open
+        # A product that comes with HTTPS signs its own certificate.
+        trusting = urllib.request.HTTPSHandler(context=ssl._create_unverified_context())
+        self.open = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(self.cookies), no_redirect, trusting).open
 
     def ask(self, method: str, path: str, *, data: object = None, form: dict | None = None, files: dict | None = None,
             headers: dict | None = None, expect: int | Container[int] = SUCCESS, says: str = "") -> Answer:
@@ -196,7 +199,7 @@ class Product:
         time.sleep(seconds)
 
     def start(self, image: str, port: int, *args: str, env: dict[str, str] | None = None, options: tuple[str, ...] = (), java: str = "JAVA_TOOL_OPTIONS",
-              ready: str = "/", status: int | tuple[int, ...] = 200, seconds: int = 420) -> None:
+              ready: str = "/", status: int | tuple[int, ...] = 200, seconds: int = 420, scheme: str = "http") -> None:
         """Starts the product with the agent and waits until it answers at `ready`."""
         self.container = f"ohmyrasp-everyday-{self.name}"
         docker("rm", "-f", self.container, check=False)
@@ -217,7 +220,7 @@ class Product:
         docker("network", "connect", INSIDE[0], self.container)
         docker("start", self.container)
         address = docker("inspect", "-f", "{{(index .NetworkSettings.Networks \"" + OUTSIDE[0] + "\").IPAddress}}", self.container)
-        self.base = f"http://{address}:{port}"
+        self.base = f"{scheme}://{address}:{port}"
         self.wait(ready, status, seconds)
 
     def wait(self, path: str, status: int | tuple[int, ...] = 200, seconds: int = 420) -> None:
