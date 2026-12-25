@@ -1,6 +1,6 @@
 # The test classes of spring-integration that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 51 of 165 classes, 104 of 266 seconds, 212 kinds.
+# 50 of 155 classes, 106 of 271 seconds, 146 kinds.
 org.springframework.integration.file.AutoCreateDirectoryTests
 org.springframework.integration.file.aggregator.FileAggregatorTests
 org.springframework.integration.file.config.AutoCreateDirectoryIntegrationTests
@@ -13,7 +13,7 @@ org.springframework.integration.file.inbound.FileReadingMessageSourcePersistentF
 org.springframework.integration.file.inbound.FileToChannelIntegrationTests
 org.springframework.integration.file.locking.FileChannelCacheTests
 org.springframework.integration.file.outbound.FileOutboundChannelAdapterInsideChainTests
-org.springframework.integration.file.remote.RemoteFileStreamingMessageSourceTests
+org.springframework.integration.file.outbound.FileOutboundGatewayIntegrationTests
 org.springframework.integration.file.remote.gateway.RemoteFileOutboundGatewayTests
 org.springframework.integration.file.remote.synchronizer.AbstractRemoteFileSynchronizerTests
 org.springframework.integration.file.splitter.FileSplitterTests
@@ -31,7 +31,6 @@ org.springframework.integration.ip.tcp.connection.PushbackTcpTests
 org.springframework.integration.ip.tcp.connection.SocketSupportTests
 org.springframework.integration.ip.tcp.outbound.TcpConfigOutboundGatewayTests
 org.springframework.integration.ip.tcp.serializer.DeserializationTests
-org.springframework.integration.ip.tcp.serializer.PooledDeserializationTests
 org.springframework.integration.ip.tcp.serializer.SerializationTests
 org.springframework.integration.ip.udp.UdpChannelAdapterTests
 org.springframework.integration.jdbc.AggregatorIntegrationTests

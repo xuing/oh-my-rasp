@@ -1,6 +1,6 @@
 # The test classes of dropwizard that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 85 of 281 classes, 144 of 282 seconds, 363 kinds.
+# 75 of 239 classes, 125 of 248 seconds, 183 kinds.
 com.example.app1.App1Test
 com.example.badlog.BadLogTest
 com.example.forms.FormsAppTest
@@ -38,22 +38,13 @@ io.dropwizard.http2.Http2CIntegrationTest
 io.dropwizard.http2.Http2WithConscryptTest
 io.dropwizard.http2.Http2WithCustomCipherTest
 io.dropwizard.jdbi3.JdbiFactoryTest
-io.dropwizard.jdbi3.JdbiHealthCheckTest
 io.dropwizard.jdbi3.bundles.JdbiExceptionsBundleTest
 io.dropwizard.jersey.errors.LoggingExceptionMapperTest
 io.dropwizard.jersey.filter.AllowedMethodsFilterTest
 io.dropwizard.jersey.guava.OptionalHeaderParamResourceTest
 io.dropwizard.jersey.jackson.JsonProcessingExceptionMapperWithDetailsTest
-io.dropwizard.jersey.jsr310.InstantParamTest
 io.dropwizard.jersey.jsr310.InstantSecondParamTest
-io.dropwizard.jersey.jsr310.LocalDateParamTest
-io.dropwizard.jersey.jsr310.LocalDateTimeParamTest
-io.dropwizard.jersey.jsr310.LocalTimeParamTest
-io.dropwizard.jersey.jsr310.OffsetDateTimeParamTest
-io.dropwizard.jersey.jsr310.YearMonthParamTest
-io.dropwizard.jersey.jsr310.YearParamTest
 io.dropwizard.jersey.jsr310.ZoneIdParamTest
-io.dropwizard.jersey.jsr310.ZonedDateTimeParamTest
 io.dropwizard.jersey.params.NonEmptyStringParamProviderTest
 io.dropwizard.jersey.validation.ConstraintViolationExceptionMapperTest
 io.dropwizard.jetty.GzipHttpHandlerTest
@@ -77,7 +68,6 @@ io.dropwizard.testing.DropwizardTestSupportWithResourceConfigProviderTest
 io.dropwizard.testing.DropwizardTestSupportWithUrlConfigProviderTest
 io.dropwizard.testing.junit5.DropwizardAppExtensionRegisterExtensionTest
 io.dropwizard.testing.junit5.DropwizardClientExtensionTest
-io.dropwizard.testing.junit5.DropwizardExtensionsSupport_ChildHasExtension_OuterUseTest
 io.dropwizard.testing.junit5.PersonResourceTest
 io.dropwizard.unixsocket.UnixSocketConnectorFactoryTest
 io.dropwizard.util.DurationTest

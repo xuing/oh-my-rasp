@@ -148,35 +148,56 @@ def runner(name: str, options: argparse.Namespace, *more: str) -> list[str]:
 def complete_suite(name: str, options: argparse.Namespace) -> dict:
     """Records the complete suite of one application and chooses its test classes again."""
     started = time.time()
-    command = runner(name, options, "--arm", "record")
+    exit_code = run_anew(name, runner(name, options, "--arm", "record", "--recheck"), "record")
+    seconds = time.time() - started
     record = RESULTS / name / "record"
-    (record / "summary.json").unlink(missing_ok=True)
-    exit_code = subprocess.run(command, cwd=ROOT, check=False).returncode
-    ran = time.time() - started
     row = {"name": name, "problems": []}
     if exit_code != 0 or not (record / "summary.json").is_file():
         row["problems"].append(f"did not run (run.py exit {exit_code})")
     else:
-        summary = json.loads((record / "summary.json").read_text())
-        row["classes"] = len((record / "classes.tsv").read_text().splitlines())
-        row["tests"] = summary["tests"]["total"]
-        for group in summary["detections"]:
-            row["problems"].append(f"would be: {group.get('action', 'detected')} {group.get('rule', '?')} x{group['count']}")
+        ran = classes_of(record)
+        row["classes"] = len(ran)
+        row["tests"] = json.loads((record / "summary.json").read_text())["tests"]["total"]
+        row["problems"] += [f"would be: {each}" for each in said(name, record, ran)]
+        row["problems"] += broken(name, "record")[0]
         chosen = subprocess.run(
             ["bash", "-c", "source acceptance/lib/agent-build.sh && ohmyrasp_build -q :core:choose "
                            f"-Precording=logs/corpus/{name}/record -Pchosen=acceptance/corpus/classes/{name}.txt"],
             cwd=HERE.parent, capture_output=True, text=True, check=False)
-        said = [line.split(": ", 1)[1] for line in chosen.stdout.splitlines() if line.startswith(name + ": ")]
+        choice = [line.split(": ", 1)[1] for line in chosen.stdout.splitlines() if line.startswith(name + ": ")]
         why = next((line for line in chosen.stderr.splitlines() if "Exception" in line), "")
-        row["choice"] = "; ".join(said) or f"the classes could not be chosen: {why}"
+        row["choice"] = "; ".join(choice) or f"the classes could not be chosen: {why}"
         # A kind in which only the caller differs comes and goes with the order in which classes load.
         lacked = re.search(r"lacked \d+ kinds that the complete suite shows, (\d+) of them", row["choice"])
-        if not said:
+        if not choice:
             row["problems"].append("the classes could not be chosen")
         elif lacked and int(lacked.group(1)):
             row["problems"].append(f"the choice lacked {lacked.group(1)} kinds with somebody but the program in them")
-    row["seconds"] = took(name, ran, "record")
+    row["seconds"] = took(name, seconds, "record", "baseline", "again")
     return row
+
+
+def run_anew(name: str, command: list[str], arm: str) -> int:
+    """Runs one application without what an earlier run left of its results."""
+    for stale in (arm, "baseline", "again"):
+        for file in ("summary.json", "tests.json"):
+            (RESULTS / name / stale / file).unlink(missing_ok=True)
+    return subprocess.run(command, cwd=ROOT, check=False).returncode
+
+
+def classes_of(arm: Path) -> set[str]:
+    return {line.split("\t")[0] for line in (arm / "classes.tsv").read_text().splitlines()}
+
+
+def broken(name: str, arm: str) -> tuple[list[str], int]:
+    """What the agent broke, and how many tests failed for another reason."""
+    results = {each: json.loads(file.read_text()) if (file := RESULTS / name / each / "tests.json").is_file() else {} for each in (arm, "baseline", "again")}
+    failed = {test for test, status in results[arm].items() if status == "failed"}
+    # What passes without the agent has to fail with it twice: some tests fetch something from the Internet.
+    known = run.may_fail(name)
+    tests = sorted(test for test in failed if results["baseline"].get(test) != "failed"
+                   and results["again"].get(test, "failed") == "failed" and not known(test))
+    return [f"{len(tests)} tests fail only with the agent: " + ", ".join(tests[:3])] if tests else [], len(failed) - len(tests)
 
 
 def took(name: str, seconds: float, arm: str, *more: str) -> str:
@@ -197,11 +218,11 @@ def is_event(line: str) -> bool:
     return line.startswith("{") and '"kind":"detection"' in line
 
 
-def said(name: str, block: Path, ran: set[str]) -> list[str]:
-    """What the agent said that it should not have, or did not say although it should."""
+def said(name: str, arm: Path, ran: set[str]) -> list[str]:
+    """What the agent said in one arm that it should not have, or did not say although it should."""
     expected = [each for each in tomllib.loads(run.EXPECTED.read_text())["expected"] if each["app"] == name]
-    events = [json.loads(line) for line in (block / "events.jsonl").read_text(errors="replace").splitlines() if is_event(line)] \
-        if (block / "events.jsonl").is_file() else []
+    events = [json.loads(line) for line in (arm / "events.jsonl").read_text(errors="replace").splitlines() if is_event(line)] \
+        if (arm / "events.jsonl").is_file() else []
     heard: set[int] = set()
     others: Counter = Counter()
     samples: dict[tuple[str, str], str] = {}
@@ -226,17 +247,14 @@ def application(unit: str, options: argparse.Namespace) -> dict:
     name, _, part = unit.partition(" ")
     limit = 1.5 * units([name], False).get(unit, UNMEASURED) + 300
     command = runner(name, options, "--arm", "block", "--chosen", "--part", part or "1/1", "--recheck", "--limit", str(round(limit)))
-    for stale in ("block", "baseline", "again"):
-        for file in ("summary.json", "tests.json"):
-            (RESULTS / name / stale / file).unlink(missing_ok=True)
-    exit_code = subprocess.run(command, cwd=ROOT, check=False).returncode
+    exit_code = run_anew(name, command, "block")
     row = {"name": unit, "seconds": took(name, time.time() - started, "block", "baseline", "again"), "problems": []}
     block = RESULTS / name / "block"
     if exit_code != 0 or not (block / "summary.json").is_file():
         row["problems"].append(f"did not run (run.py exit {exit_code})")
         return row
     summary = json.loads((block / "summary.json").read_text())
-    ran = {line.split("\t")[0] for line in (block / "classes.tsv").read_text().splitlines()}
+    ran = classes_of(block)
     row["classes"] = len(ran)
     row["tests"] = summary["tests"]["total"]
     wanted = set(run.chosen_classes({"name": name}, part or "1/1") or [])
@@ -252,15 +270,8 @@ def application(unit: str, options: argparse.Namespace) -> dict:
     if summary["tests"]["total"] == 0:
         row["problems"].append("no test ran")
     row["problems"] += said(name, block, ran)
-    results = {arm: json.loads(file.read_text()) if (file := RESULTS / name / arm / "tests.json").is_file() else {} for arm in ("block", "baseline", "again")}
-    failed = {test for test, status in results["block"].items() if status == "failed"}
-    # What passes without the agent has to fail with it twice: some tests fetch something from the Internet.
-    known = run.may_fail(name)
-    only_with_agent = sorted(test for test in failed if results["baseline"].get(test) != "failed"
-                             and results["again"].get(test, "failed") == "failed" and not known(test))
-    row["failed_anyway"] = len(failed) - len(only_with_agent)
-    if only_with_agent:
-        row["problems"].append(f"{len(only_with_agent)} tests fail only with the agent: " + ", ".join(only_with_agent[:3]))
+    problems, row["failed_anyway"] = broken(name, "block")
+    row["problems"] += problems
     return row
 
 

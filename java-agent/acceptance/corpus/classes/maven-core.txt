@@ -1,6 +1,6 @@
 # The test classes of maven-core that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 36 of 95 classes, 31 of 46 seconds, 162 kinds.
+# 27 of 69 classes, 39 of 58 seconds, 74 kinds.
 org.apache.maven.DefaultMavenTest
 org.apache.maven.MavenLifecycleParticipantTest
 org.apache.maven.ProjectDependenciesResolverTest
@@ -11,18 +11,10 @@ org.apache.maven.artifact.resolver.ArtifactResolverTest
 org.apache.maven.bridge.MavenRepositorySystemTest
 org.apache.maven.cli.MavenCliTest
 org.apache.maven.cli.event.ExecutionEventLoggerTest
-org.apache.maven.cli.transfer.FileSizeFormatTest
-org.apache.maven.cli.transfer.SimplexTransferListenerTest
 org.apache.maven.configuration.DefaultBeanConfiguratorTest
 org.apache.maven.execution.DefaultMavenExecutionRequestPopulatorTest
 org.apache.maven.lifecycle.LifecycleExecutorTest
-org.apache.maven.lifecycle.MavenExecutionPlanTest
-org.apache.maven.lifecycle.internal.BuildListCalculatorTest
-org.apache.maven.lifecycle.internal.DefaultLifecyclePluginAnalyzerTest
-org.apache.maven.lifecycle.internal.LifecycleDependencyResolverEventsTest
-org.apache.maven.lifecycle.internal.LifecycleExecutionPlanCalculatorTest
 org.apache.maven.lifecycle.internal.LifecycleModuleBuilderTest
-org.apache.maven.lifecycle.internal.builder.multithreaded.ThreadOutputMuxerTest
 org.apache.maven.plugin.PluginManagerTest
 org.apache.maven.plugin.PluginParameterExpressionEvaluatorTest
 org.apache.maven.profiles.manager.DefaultProfileManagerTest
@@ -35,5 +27,4 @@ org.apache.maven.repository.LegacyRepositorySystemTest
 org.apache.maven.repository.legacy.DefaultWagonManagerTest
 org.apache.maven.repository.metadata.DefaultClasspathTransformationTest
 org.apache.maven.toolchain.DefaultToolchainManagerTest
-org.apache.maven.toolchain.RequirementMatcherFactoryTest
 org.apache.maven.toolchain.merge.MavenToolchainMergerTest

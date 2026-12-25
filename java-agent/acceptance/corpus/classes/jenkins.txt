@@ -1,6 +1,6 @@
 # The test classes of jenkins that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 35 of 80 classes, 835 of 1568 seconds, 412 kinds.
+# 35 of 80 classes, 3357 of 6422 seconds, 404 kinds.
 hudson.cli.BuildCommandTest
 hudson.cli.CLIActionTest
 hudson.cli.CLIEnvVarTest

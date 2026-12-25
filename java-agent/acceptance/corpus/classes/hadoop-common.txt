@@ -1,7 +1,6 @@
 # The test classes of hadoop-common that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 44 of 71 classes, 142 of 194 seconds, 406 kinds.
-org.apache.hadoop.fs.TestBlockLocation
+# 42 of 67 classes, 123 of 167 seconds, 145 kinds.
 org.apache.hadoop.fs.TestFileSystemCaching
 org.apache.hadoop.fs.TestFileSystemInitialization
 org.apache.hadoop.fs.TestFileSystemStorageStatistics
@@ -33,7 +32,6 @@ org.apache.hadoop.security.authorize.TestProxyServers
 org.apache.hadoop.security.authorize.TestServiceAuthorization
 org.apache.hadoop.security.http.TestCrossOriginFilter
 org.apache.hadoop.security.http.TestRestCsrfPreventionFilter
-org.apache.hadoop.security.http.TestXFrameOptionsFilter
 org.apache.hadoop.security.ssl.TestDelegatingSSLSocketFactory
 org.apache.hadoop.security.ssl.TestReloadingX509KeyManager
 org.apache.hadoop.security.ssl.TestReloadingX509TrustManager

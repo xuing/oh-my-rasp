@@ -1,6 +1,7 @@
 # The test classes of dubbo that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 13 of 45 classes, 108 of 349 seconds, 101 kinds.
+# 13 of 30 classes, 105 of 344 seconds, 54 kinds.
+org.apache.dubbo.config.AbstractConfigTest
 org.apache.dubbo.config.ApplicationConfigTest
 org.apache.dubbo.config.ReferenceConfigTest
 org.apache.dubbo.config.bootstrap.DubboBootstrapTest
@@ -12,5 +13,4 @@ org.apache.dubbo.remoting.transport.netty4.NettyTransporterTest
 org.apache.dubbo.remoting.transport.netty4.ReplierDispatcherTest
 org.apache.dubbo.remoting.transport.netty4.SslContextsTest
 org.apache.dubbo.rpc.protocol.dubbo.ArgumentCallbackTest
-org.apache.dubbo.rpc.protocol.dubbo.filter.TraceFilterTest
 org.apache.dubbo.rpc.protocol.dubbo.status.ThreadPoolStatusCheckerTest

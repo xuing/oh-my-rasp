@@ -1,21 +1,11 @@
 # The test classes of cxf that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 119 of 253 classes, 392 of 585 seconds, 587 kinds.
+# 106 of 213 classes, 373 of 548 seconds, 374 kinds.
 org.apache.cxf.jaxrs.JAXRSServerFactoryBeanTest
 org.apache.cxf.jaxrs.SelectMethodCandidatesTest
 org.apache.cxf.jaxrs.impl.AsyncResponseImplTest
-org.apache.cxf.jaxrs.impl.CacheControlHeaderProviderTest
-org.apache.cxf.jaxrs.impl.ContainerRequestContextImplTest
-org.apache.cxf.jaxrs.impl.HttpHeadersImplTest
-org.apache.cxf.jaxrs.impl.MetadataMapTest
-org.apache.cxf.jaxrs.impl.RequestImplTest
-org.apache.cxf.jaxrs.impl.RequestPreprocessorTest
-org.apache.cxf.jaxrs.impl.ResponseImplTest
 org.apache.cxf.jaxrs.model.doc.JavaDocProviderTest
-org.apache.cxf.jaxrs.provider.BinaryDataProviderTest
-org.apache.cxf.jaxrs.provider.EntityPartProviderTest
 org.apache.cxf.jaxrs.provider.JAXBElementProviderTest
-org.apache.cxf.jaxrs.provider.JavaTimeTypesParamConverterProviderTest
 org.apache.cxf.jaxrs.provider.PrimitiveTextProviderTest
 org.apache.cxf.jaxrs.provider.XSLTJaxbProviderResolverTest
 org.apache.cxf.systest.dispatch.DispatchClientServerTest
@@ -110,10 +100,7 @@ org.apache.cxf.systest.swa.ClientServerSwaTest
 org.apache.cxf.transport.http.HTTPConduitTest
 org.apache.cxf.transport.http.HTTPConduitURLConnectionTest
 org.apache.cxf.transport.http.HTTPConduitURLEasyMockTest
-org.apache.cxf.transport.http.HttpClientBodyPublisherTest
 org.apache.cxf.transport.http.HttpClientHTTPConduitSharedClientTest
-org.apache.cxf.transport.http.auth.DigestAuthSupplierTest
-org.apache.cxf.transport.http.policy.HTTPServerAssertionBuilderTest
 org.apache.cxf.transport.http.spring.HttpConduitConfigurationTest
 org.apache.cxf.transport.https.HttpsURLConnectionFactoryTest
 org.apache.cxf.transport.https.httpclient.DefaultHostnameVerifierTest

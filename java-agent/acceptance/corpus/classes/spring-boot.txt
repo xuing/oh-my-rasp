@@ -1,6 +1,6 @@
 # The test classes of spring-boot that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 72 of 177 classes, 343 of 600 seconds, 606 kinds.
+# 72 of 174 classes, 265 of 455 seconds, 497 kinds.
 org.springframework.boot.build.ConventionsPluginTests
 org.springframework.boot.build.antora.AntoraAsciidocAttributesTests
 org.springframework.boot.build.antora.GenerateAntoraPlaybookTests

@@ -65,6 +65,24 @@ class LiveTest(unittest.TestCase):
                 expected.write_text('expected = [{app = "shop", tests = ["org.shop.CartTest", "org.shop.PayTest#huge", "org.shop.PayTest#hugeRefund"]}]')
                 self.assertEqual(["org.shop.ShipTest", "org.shop.DeadTest"], live.run.failed_classes("shop", "block"))
 
+    def test_the_agent_answers_for_what_it_says_and_for_what_only_fails_with_it(self):
+        def event(rule, details):
+            return json.dumps({"kind": "detection", "action": "log", "algorithm": rule, "details": details}, separators=(",", ":")) + "\n"
+        with tempfile.TemporaryDirectory() as folder:
+            expected = Path(folder) / "expected.toml"
+            for arm, tests in {"record": {"T#a": "failed", "T#b": "failed", "T#c": "failed", "T#d": "passed"},
+                               "baseline": {"T#a": "failed", "T#b": "passed", "T#c": "passed"}, "again": {"T#b": "failed", "T#c": "passed"}}.items():
+                (Path(folder) / "shop" / arm).mkdir(parents=True)
+                (Path(folder) / "shop" / arm / "tests.json").write_text(json.dumps(tests))
+            record = Path(folder) / "shop" / "record"
+            (record / "events.jsonl").write_text(event("connect_inside", {"url": "http://localhost:1/"}) + event("read_private", {"path": "/etc/passwd"}))
+            expected.write_text('[[expected]]\napp = "shop"\nrule = "connect_inside"\ndetails = "localhost"\nwhy = "It asks itself."\n'
+                                '[[expected]]\napp = "shop"\nrule = "deploy"\ndetails = "x"\ntests = ["U"]\nwhy = "It deploys."\n')
+            with mock.patch.object(live, "RESULTS", Path(folder)), mock.patch.object(live.run, "EXPECTED", expected):
+                self.assertEqual((["1 tests fail only with the agent: T#b"], 2), live.broken("shop", "record"))
+                self.assertEqual(['log read_private x1: {"path": "/etc/passwd"}'], live.said("shop", record, {"T"}))
+                self.assertEqual("the agent no longer says deploy here: It deploys.", live.said("shop", record, {"T", "U"})[1])
+
 
 if __name__ == "__main__":
     unittest.main()

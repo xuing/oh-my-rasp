@@ -1,25 +1,19 @@
 # The test classes of spring-batch that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 22 of 80 classes, 11 of 29 seconds, 133 kinds.
-org.springframework.batch.core.aot.CoreRuntimeHintsTests
+# 16 of 41 classes, 9 of 28 seconds, 65 kinds.
 org.springframework.batch.core.configuration.annotation.BatchRegistrarTests
 org.springframework.batch.core.configuration.annotation.JobParameterInjectionTests
 org.springframework.batch.core.configuration.support.DefaultBatchConfigurationTests
-org.springframework.batch.core.converter.JsonJobParametersConverterTests
 org.springframework.batch.core.converter.StringToLocalTimeConverterTests
 org.springframework.batch.core.listener.ItemListenerErrorTests
-org.springframework.batch.core.listener.JobListenerFactoryBeanTests
-org.springframework.batch.core.listener.StepListenerFactoryBeanTests
 org.springframework.batch.core.observability.micrometer.MicrometerMetricsTests
 org.springframework.batch.core.observability.micrometer.MicrometerTracingTests
 org.springframework.batch.core.partition.ExampleItemReaderTests
 org.springframework.batch.core.partition.PartitionStepTests
 org.springframework.batch.core.partition.support.SimpleStepExecutionSplitterTests
-org.springframework.batch.core.repository.dao.JacksonExecutionContextStringSerializerTests
 org.springframework.batch.core.repository.dao.TablePrefixTests
 org.springframework.batch.core.repository.dao.jdbc.JdbcExecutionContextDaoTests
 org.springframework.batch.core.scope.JobScopeMultiThreadingTests
 org.springframework.batch.core.step.item.ChunkOrientedStepShutdownTests
 org.springframework.batch.core.step.job.JobStepTests
 org.springframework.batch.core.step.skip.ReprocessExceptionTests
-org.springframework.batch.core.step.tasklet.SystemCommandTaskletTests

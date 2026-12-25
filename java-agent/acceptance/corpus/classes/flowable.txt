@@ -1,6 +1,6 @@
 # The test classes of flowable that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 35 of 126 classes, 100 of 206 seconds, 194 kinds.
+# 35 of 126 classes, 128 of 269 seconds, 89 kinds.
 org.flowable.engine.test.api.history.ChangeHistoryLevelTest
 org.flowable.engine.test.api.history.HistoricProcessInstanceAndVariablesQueryTest
 org.flowable.engine.test.api.history.HistoricProcessInstanceQueryAndWithExceptionTest

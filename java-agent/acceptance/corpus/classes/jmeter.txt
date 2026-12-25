@@ -1,26 +1,20 @@
 # The test classes of jmeter that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 44 of 91 classes, 115 of 131 seconds, 237 kinds.
+# 29 of 55 classes, 91 of 104 seconds, 132 kinds.
 org.apache.jmeter.JMeterTest
 org.apache.jmeter.curl.BasicCurlParserTest
 org.apache.jmeter.dsl.action.DslPrinterTraverserTest
-org.apache.jmeter.engine.TestTreeCloner
-org.apache.jmeter.engine.util.DeepPropertyTransformerTest
-org.apache.jmeter.engine.util.TestValueReplacer
-org.apache.jmeter.engine.util.UseFunctionsTest
 org.apache.jmeter.gui.action.ParseCurlCommandActionTest
 org.apache.jmeter.gui.util.JSyntaxTextAreaTest
-org.apache.jmeter.listeners.TestResultAction
 org.apache.jmeter.protocol.http.control.DNSCacheManagerTest
 org.apache.jmeter.protocol.http.control.DnsManagerTest
+org.apache.jmeter.protocol.http.control.TestAuthManager
 org.apache.jmeter.protocol.http.control.TestCacheManagerHC4
 org.apache.jmeter.protocol.http.control.TestCacheManagerUrlConnection
 org.apache.jmeter.protocol.http.control.TestHTTPMirrorThread
 org.apache.jmeter.protocol.http.modifier.TestAnchorModifier
-org.apache.jmeter.protocol.http.parser.TestBug60842HtmlParser
 org.apache.jmeter.protocol.http.parser.TestCssParser
 org.apache.jmeter.protocol.http.parser.TestHTMLParser
-org.apache.jmeter.protocol.http.proxy.DefaultSamplerCreatorTest
 org.apache.jmeter.protocol.http.proxy.TestHttpRequestHdr
 org.apache.jmeter.protocol.http.proxy.TestProxyControl
 org.apache.jmeter.protocol.http.sampler.HttpSamplerTest
@@ -32,16 +26,7 @@ org.apache.jmeter.protocol.java.sampler.JSR223SamplerTest
 org.apache.jmeter.protocol.jdbc.sampler.JDBCSamplerTest
 org.apache.jmeter.protocol.ldap.config.gui.PackageTest
 org.apache.jmeter.report.core.CsvSampleReaderTest
-org.apache.jmeter.report.processor.ErrorsSummaryConsumerTest
-org.apache.jmeter.report.processor.graph.impl.CustomGraphConsumerTest
-org.apache.jmeter.report.processor.graph.impl.ResponseTimePercentilesOverTimeGraphConsumerTest
 org.apache.jmeter.resources.ResourceKeyUsageTestHttp
 org.apache.jmeter.services.FileServerTest
-org.apache.jmeter.testbeans.gui.TestComboStringEditor
-org.apache.jmeter.threads.TestJMeterThread
-org.apache.jmeter.threads.openmodel.EvenArrivalsRampTest
-org.apache.jmeter.threads.openmodel.PoissonArrivalsRampTest
-org.apache.jmeter.threads.openmodel.ThreadScheduleProcessGeneratorTest
-org.apache.jmeter.threads.openmodel.ThreadsInterruptAtFinishTest
 org.apache.jmeter.util.JSR223TestElementTest
 org.apache.jmeter.util.XPathUtilTest

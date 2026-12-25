@@ -1,6 +1,6 @@
 # The test classes of rocketmq that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 105 of 252 classes, 735 of 1497 seconds, 390 kinds.
+# 91 of 183 classes, 554 of 1282 seconds, 119 kinds.
 org.apache.rocketmq.acl.common.AclSignerTest
 org.apache.rocketmq.acl.common.AclUtilsTest
 org.apache.rocketmq.broker.BrokerControllerTest
@@ -59,20 +59,13 @@ org.apache.rocketmq.broker.transaction.queue.TransactionalMessageServiceImplTest
 org.apache.rocketmq.broker.transaction.queue.TransactionalMessageUtilTest
 org.apache.rocketmq.client.ClientConfigTest
 org.apache.rocketmq.client.consumer.DefaultLitePullConsumerTest
-org.apache.rocketmq.client.consumer.DefaultMQPullConsumerTest
 org.apache.rocketmq.client.consumer.DefaultMQPushConsumerTest
-org.apache.rocketmq.client.consumer.rebalance.AllocateMessageQueueByMachineRoomTest
-org.apache.rocketmq.client.consumer.rebalance.AllocateMessageQueueConsitentHashTest
 org.apache.rocketmq.client.consumer.store.LocalFileOffsetStoreTest
 org.apache.rocketmq.client.impl.MQAdminImplTest
 org.apache.rocketmq.client.impl.MQClientAPIImplTest
-org.apache.rocketmq.client.impl.consumer.ConsumeMessageOrderlyServiceTest
 org.apache.rocketmq.client.impl.consumer.ConsumeMessagePopConcurrentlyServiceTest
-org.apache.rocketmq.client.impl.consumer.RebalancePushImplTest
 org.apache.rocketmq.client.impl.mqclient.MQClientAPIExtTest
-org.apache.rocketmq.client.impl.mqclient.MQClientAPITest
 org.apache.rocketmq.client.producer.DefaultMQProducerTest
-org.apache.rocketmq.client.trace.DefaultMQLitePullConsumerWithTraceTest
 org.apache.rocketmq.client.trace.DefaultMQProducerWithTraceTest
 org.apache.rocketmq.client.trace.TransactionMQProducerWithOpenTracingTest
 org.apache.rocketmq.namesrv.NameServerInstanceTest
@@ -83,13 +76,7 @@ org.apache.rocketmq.remoting.netty.NettyClientConfigTest
 org.apache.rocketmq.remoting.netty.NettyRemotingClientTest
 org.apache.rocketmq.remoting.netty.NettyRemotingServerTest
 org.apache.rocketmq.remoting.netty.RemotingCodeDistributionHandlerTest
-org.apache.rocketmq.remoting.protocol.RegisterBrokerBodyTest
 org.apache.rocketmq.remoting.protocol.RemotingSerializableCompatTest
-org.apache.rocketmq.remoting.protocol.body.SubscriptionGroupWrapperTest
-org.apache.rocketmq.remoting.protocol.filter.FilterAPITest
-org.apache.rocketmq.remoting.protocol.statictopic.TopicQueueMappingUtilsTest
-org.apache.rocketmq.remoting.rpc.ClientMetadataTest
-org.apache.rocketmq.remoting.rpc.RpcClientImplTest
 org.apache.rocketmq.store.ConsumeQueueTest
 org.apache.rocketmq.store.DefaultMessageStoreCleanFilesTest
 org.apache.rocketmq.store.DefaultMessageStoreTest
@@ -100,7 +87,6 @@ org.apache.rocketmq.store.index.IndexServiceTest
 org.apache.rocketmq.store.logfile.DefaultMappedFilePerformanceTest
 org.apache.rocketmq.store.queue.BatchConsumeMessageTest
 org.apache.rocketmq.store.queue.ConsumeQueueTest
-org.apache.rocketmq.store.queue.RocksDBConsumeQueueTableTest
 org.apache.rocketmq.store.queue.RocksDBConsumeQueueTest
 org.apache.rocketmq.store.queue.SparseConsumeQueueTest
 org.apache.rocketmq.store.rocksdb.CqCompactionFilterJniTest
