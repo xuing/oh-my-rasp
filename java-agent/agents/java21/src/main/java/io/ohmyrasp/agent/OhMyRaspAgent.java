@@ -32,7 +32,6 @@ public final class OhMyRaspAgent {
     "io.ohmyrasp.agent.hook.OhMyRaspHooks",
     "io.ohmyrasp.agent.platform.Platform",
     "io.ohmyrasp.agent.hook.AgentReach",
-    "io.ohmyrasp.agent.hook.WebFluxRequestScope",
     "io.ohmyrasp.agent.hook.OhMyRaspBlockException",
   };
 

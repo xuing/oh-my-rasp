@@ -155,7 +155,7 @@ wait_for_shiro "$protected_name" "$protected_port" "$protected_dir"
 expect_startup_without_detection
 protected_status="$(send_cookie "$protected_port" "${protected_dir}/rememberme.response")"
 printf 'protected_rememberme_status=%s\n' "$protected_status" >> "${protected_dir}/attempts.log"
-ohmyrasp_expect_block "$protected_log" "Shiro CVE-2016-4437" deserialization_gadget request_default_crypto_cookie
+ohmyrasp_expect_block "$protected_log" "Shiro CVE-2016-4437" create_type
 if docker exec "$protected_name" test -f "$marker"; then
   docker exec "$protected_name" ls -la "$marker" >&2 || true
   echo "Shiro CVE-2016-4437 protected marker was created despite block" >&2

@@ -20,6 +20,9 @@ public final class Ask {
     }
   };
 
+  /** Set while this thread waits for an answer. */
+  private static final ThreadLocal<Boolean> ASKING = new ThreadLocal<>();
+
   private Ask() {}
 
   /** The class called {@code name} as {@code loader}, or the loader of the current work, knows it, or null. */
@@ -55,6 +58,16 @@ public final class Ask {
     return answer == null ? "" : answer.toString();
   }
 
+  /** What {@code object} says as text, or "" when it cannot. The program would not have asked it, and must not fail because we did. */
+  static String text(Object object) {
+    try {
+      String text = object.toString();
+      return text == null ? "" : text;
+    } catch (RuntimeException | Error broken) {
+      return "";
+    }
+  }
+
   /** Whether {@code type}, or something that it extends or implements, has one of these names. */
   static boolean isA(Class<?> type, String... names) {
     if (type == null) return false;
@@ -73,7 +86,16 @@ public final class Ask {
         method = find(type, name, arguments);
         known.put(key, method == null ? NONE : method);
       }
-      return method instanceof Method callable ? callable.invoke(receiver, arguments) : null;
+      if (!(method instanceof Method callable)) return null;
+      // To answer us, the program may load a session that an attacker wrote. That is judged like everything else it does,
+      // only without another question.
+      if (ASKING.get() != null) return null;
+      ASKING.set(true);
+      try {
+        return callable.invoke(receiver, arguments);
+      } finally {
+        ASKING.remove();
+      }
     } catch (InvocationTargetException refused) {
       return null;
     } catch (ReflectiveOperationException | RuntimeException | LinkageError unusable) {

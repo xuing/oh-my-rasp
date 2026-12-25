@@ -1,1 +1,0 @@
-{"timestamp":"2026-01-01T00:00:00Z","kind":"observation","hook":"fileUpload","algorithm":"fileUpload_multipart_html","action":"observe","confidence":90,"latency_us":1234,"message":"HTML document name submitted","request":{"method":"","uri":"","query":"","parameters":{},"headers":{}},"details":{"decision_basis":"html_filename_only","filename":"report.html"}}

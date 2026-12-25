@@ -288,8 +288,7 @@ if [[ "$protected_status" == "000" ]]; then
   echo "protected XStream CVE-2021-29505 request did not reach the server" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "XStream CVE-2021-29505" \
-  request_xml_polymorphic_gadget deserialization_polymorphic_type
+ohmyrasp_expect_block "$protected_log" "XStream CVE-2021-29505" create_type
 sleep 2
 if docker exec "$protected_name" sh -c "test -e '${success_file}'"; then
   sed -n '1,220p' "$protected_log" >&2 || true

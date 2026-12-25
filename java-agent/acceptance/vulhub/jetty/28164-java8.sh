@@ -117,7 +117,7 @@ if grep -Fq "<web-app>" "${protected_dir}/exploit-webinf.body"; then
   echo "protected Jetty CVE-2021-28164 request still disclosed WEB-INF/web.xml" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Jetty CVE-2021-28164" request_internal_resource request_path_confusion
+ohmyrasp_expect_block "$protected_log" "Jetty CVE-2021-28164" mislead_check
 printf 'blocked=1\n' >> "${protected_dir}/attempts.log"
 
 echo "vulhub Jetty 9.4.37 CVE-2021-28164 Java8 acceptance passed"

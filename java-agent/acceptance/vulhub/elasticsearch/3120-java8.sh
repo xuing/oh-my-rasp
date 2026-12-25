@@ -170,6 +170,6 @@ if docker exec "$protected_name" test -e "$marker"; then
   echo "protected Elasticsearch CVE-2014-3120 created ${marker} despite the agent; status=${protected_status}" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Elasticsearch CVE-2014-3120" script_runtime
+ohmyrasp_expect_block "$protected_log" "Elasticsearch CVE-2014-3120" start_program
 
 echo "vulhub Elasticsearch CVE-2014-3120 Java8 acceptance passed"

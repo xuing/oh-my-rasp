@@ -96,11 +96,9 @@ if grep -q 'ProcessImpl cannot be cast' "${protected_dir}/wfs-valuereference.txt
   echo "protected GeoServer CVE-2024-36401 request still reached Runtime.exec" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "GeoServer CVE-2024-36401" \
-  request_expression_parameter xpath_runtime
-if grep -q '"algorithm":"xxe_' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "GeoServer runtime DTDs were incorrectly reported as XXE" >&2
+ohmyrasp_expect_block "$protected_log" "GeoServer CVE-2024-36401" start_program
+if grep '"kind":"detection"' "$protected_log" | grep -v '"algorithm":"start_program"' >&2; then
+  echo "GeoServer's own DTDs were reported" >&2
   exit 1
 fi
 

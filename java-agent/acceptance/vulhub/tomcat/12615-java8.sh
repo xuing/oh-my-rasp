@@ -154,7 +154,7 @@ run_protected() {
     echo "protected Tomcat executed the uploaded JSP" >&2
     exit 1
   fi
-  ohmyrasp_expect_block "$protected_log" "Tomcat CVE-2017-12615" request_server_side_script_put writeFile_script
+  ohmyrasp_expect_block "$protected_log" "Tomcat CVE-2017-12615" write_runnable
 }
 
 build_vulhub_image

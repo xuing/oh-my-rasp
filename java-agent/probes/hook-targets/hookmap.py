@@ -9,8 +9,7 @@ one row per hooked method,
     group:artifact version class method descriptor -> agent owner.method [xN] @ unit[,unit]
 
 where xN is the number of calls to that agent method the unit adds (absent for one) and a unit is one of the
-agent's HookModules. A row that the agent's shared call-site visitors make in any class carries the unit COMMON
-instead of a module.
+agent's HookModules.
 """
 from __future__ import annotations
 
@@ -20,6 +19,10 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+# Modules that choose a class by what it declares. One without the method has nothing to tell, so they cannot miss any.
+BY_SHAPE = {"AgentReachHookModule", "EntranceHookModule", "ForwardHookModule", "ParameterHookModule", "QueryHookModule",
+            "RequestBodyHookModule"}
+
 HERE = Path(__file__).resolve().parent
 LIBRARIES = HERE / "libraries.toml"
 ALLOWLIST = HERE / "allowlist.toml"
@@ -28,7 +31,6 @@ RECORDED = HERE / "recorded" / "primary.txt"
 # The hook-miss report's table: where the agent JAR carries it, and its source in the :shared module.
 TABLE = "META-INF/ohmyrasp/hook-expectations/primary.txt"
 EXPECTATIONS = HERE.parent.parent / "shared" / "src" / "main" / "resources" / TABLE
-COMMON = "(shared visitors)"
 
 
 @dataclass(frozen=True)
@@ -38,6 +40,7 @@ class Library:
     versions: tuple[str, ...]
     why: str
     none: dict
+    links: bool = False  # only here so that the classes of another library can be linked
 
     @property
     def id(self) -> str:
@@ -65,7 +68,8 @@ class HookMap:
 
 def load_libraries(path: Path = LIBRARIES) -> list[Library]:
     data = tomllib.loads(path.read_text())
-    return [Library(row["group"], row["artifact"], tuple(row["versions"]), row["why"], dict(row.get("none", {})))
+    return [Library(row["group"], row["artifact"], tuple(row["versions"]), row["why"], dict(row.get("none", {})),
+                    row.get("links", False))
             for row in data["library"]]
 
 
@@ -81,8 +85,7 @@ def banner(update_command: str) -> str:
             "# One row per method that an agent unit rewrites to call back into the agent:\n"
             "#   library version class method descriptor -> agent owner.method [xN] @ unit[,unit]\n"
             "# xN is how many calls to that agent method the unit adds to the method (absent for one). A class under\n"
-            "# META-INF/versions/N/ of a multi-release JAR carries that prefix.\n"
-            f"# The unit {COMMON} is the call-site rewriting that applies to any class, not a hook on a named target.\n")
+            "# META-INF/versions/N/ of a multi-release JAR carries that prefix.\n")
 
 
 def parse(text: str) -> HookMap:
@@ -112,16 +115,13 @@ def load_recorded(path: Path = RECORDED) -> HookMap:
     return parse(path.read_text())
 
 
-def named_rows(hook_map: HookMap) -> list[Row]:
-    """Rows of hooks on named targets: everything except the shared call-site rewriting."""
-    return [row for row in hook_map.rows if row.units != (COMMON,)]
-
-
 def check_library_versions(libraries: list[Library], hook_map: HookMap) -> list[str]:
     """Every library version is hooked somewhere, or says in libraries.toml why not."""
-    hooked = {(row.library, row.version) for row in named_rows(hook_map)}
+    hooked = {(row.library, row.version) for row in hook_map.rows}
     problems = []
     for library in libraries:
+        if library.links:
+            continue
         for version in library.versions:
             expected_none = library.none.get(version)
             if (library.id, version) in hooked and expected_none is not None:
@@ -142,7 +142,7 @@ def check_units(hook_map: HookMap, allowlist: dict[str, str]) -> list[str]:
     longer exists, fails too.
     """
     problems = []
-    used = {unit for row in named_rows(hook_map) for unit in row.units}
+    used = {unit for row in hook_map.rows for unit in row.units}
     for unit in hook_map.units:
         if unit not in used and unit not in allowlist:
             problems.append(f"{unit} hooks no method of any library in libraries.toml; "
@@ -188,18 +188,17 @@ def load_hook_miss(path: Path = HOOK_MISS) -> dict[tuple[str, str], MissPair]:
 
 
 def callee_name(callee: str) -> str:
-    """The agent method a recorded row's callee names, without its owner and without the ` (reflective)` mark:
-    `io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeX` is `beforeX`."""
-    return callee.removesuffix(" (reflective)").rsplit(".", 1)[-1]
+    """`io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeX` is `beforeX`."""
+    return callee.rsplit(".", 1)[-1]
 
 
 def expected_hooks(hook_map: HookMap) -> dict[tuple[str, str], dict[str, set[str]]]:
-    """(unit, run-time class) -> each method (name + descriptor) the unit instruments there on some recorded version,
-    with the names of the agent methods it calls from it."""
+    """(unit, run-time class) -> each method (name + descriptor) that the unit changes there on some recorded version, with
+    the names of the agent methods that it calls from it. Only of units that know a class by its name."""
     pairs: dict[tuple[str, str], dict[str, set[str]]] = {}
-    for row in named_rows(hook_map):
+    for row in hook_map.rows:
         for unit in row.units:
-            if unit != "?":
+            if unit not in BY_SHAPE:
                 methods = pairs.setdefault((unit, runtime_class(row.cls)), {})
                 methods.setdefault(row.method + row.descriptor, set()).add(callee_name(row.callee))
     return pairs
@@ -260,7 +259,7 @@ def parse_miss_run(text: str) -> tuple[list[Claim], set[tuple[str, str, str, str
 def derived_misses(claims: list[Claim], hook_map: HookMap, hook_miss: dict[tuple[str, str], MissPair]) -> tuple[set, set]:
     """From the recorded map: the (unit, class, library, version) a correct run-time report writes, and the pairs
     hook-miss.toml exempts on recorded versions (to find entries no version needs)."""
-    hooked = {(unit, runtime_class(row.cls), row.library, row.version) for row in named_rows(hook_map) for unit in row.units}
+    hooked = {(unit, runtime_class(row.cls), row.library, row.version) for row in hook_map.rows for unit in row.units}
     expected, exempted = set(), set()
     for claim in claims:
         key = (claim.unit, claim.cls, claim.library, claim.version)

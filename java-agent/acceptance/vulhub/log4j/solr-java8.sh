@@ -168,6 +168,6 @@ if [[ "$protected_status" == "000" ]]; then
   echo "protected Solr Log4Shell request did not reach the HTTP endpoint" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Solr Log4Shell" jndi_disable_all
+ohmyrasp_expect_block "$protected_log" "Solr Log4Shell" load_code
 
 echo "vulhub Log4j CVE-2021-44228 Solr Java8 acceptance passed"

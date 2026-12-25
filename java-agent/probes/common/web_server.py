@@ -13,6 +13,9 @@ import threading
 SECONDS = 60  # for a server to start, and for one answer
 
 
+FORM = "application/x-www-form-urlencoded"
+
+
 @dataclass(frozen=True)
 class Answer:
     status: int
@@ -24,8 +27,8 @@ class Answer:
 
     def __str__(self) -> str:
         text = " ".join(html.unescape(re.sub(r"(?s)<style.*?</style>|<[^>]*>", " ", self.body)).split())
-        findings = "".join("\n        " + json.dumps(f, ensure_ascii=False) for f in self.findings)
-        return f"{self.status} {text[:1000]}\n      findings: {findings or 'none'}"
+        findings = "".join(f"\n        {f['action']} {f['algorithm']} {json.dumps(f['details'], ensure_ascii=False)}" for f in self.findings)
+        return f"{self.status} {text[:500]}\n      findings: {findings or 'none'}"
 
 
 class WebServer:
@@ -34,15 +37,23 @@ class WebServer:
     start at the same time when both are made before either is asked for something.
     """
 
-    def __init__(self, directory: Path, command: list[str], agent: Path | None = None):
+    def __init__(self, directory: Path, command: list[str], agent: Path | None = None, files: dict[str, bytes] | None = None,
+                 control: dict | None = None):
         directory.mkdir()
+        for name, content in (files or {}).items():
+            (directory / name).parent.mkdir(parents=True, exist_ok=True)
+            (directory / name).write_bytes(content)
         self.name = directory.name
         self.log = directory / "events.jsonl"
         self.errors = directory / "stderr.txt"
         self.read = 0
         self.listening = None
+        settings = ["-Dohmyrasp.standalone=true", "-Dohmyrasp.control=none"]
+        if control is not None:  # what an operator sets
+            (directory / "control.json").write_text(json.dumps(control))
+            settings = [f"-Dohmyrasp.control={directory / 'control.json'}"]
         flags = [] if agent is None else [
-            "-Xverify:all", f"-javaagent:{agent}", "-Dohmyrasp.standalone=true", "-Dohmyrasp.control=none",
+            "-Xverify:all", f"-javaagent:{agent}", *settings,
             "-Dohmyrasp.mode=block", "-Dohmyrasp.log.sync=true", f"-Dohmyrasp.log={self.log}"]
         with self.errors.open("w") as errors:
             self.process = subprocess.Popen(["java", *flags, *command], cwd=directory, text=True,
@@ -75,14 +86,14 @@ class WebServer:
                 raise SystemExit(f"{self.name} did not start:\n{''.join(said)}{self.errors.read_text()[-3000:]}")
         return self.listening
 
-    def ask(self, method: str, target: str, form: str | None = None) -> Answer:
+    def ask(self, method: str, target: str, body: str | bytes | None = None, kind: str = FORM) -> Answer:
         # The client is outside, and a server in front of this one says so.
         headers = {"Connection": "close", "X-Forwarded-For": "203.0.113.9"}
-        if form is not None:
-            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        if body is not None:
+            headers["Content-Type"] = kind
         connection = http.client.HTTPConnection("127.0.0.1", self.port(), timeout=SECONDS)
         try:
-            connection.request(method, target, form, headers)
+            connection.request(method, target, body, headers)
             response = connection.getresponse()
             body = response.read().decode("utf-8", "replace")
         finally:

@@ -1,17 +1,16 @@
 package io.ohmyrasp.agent.hook;
 
-import static io.ohmyrasp.agent.hook.HookActivation.inactive;
-
 import io.ohmyrasp.agent.http.RequestBodyCapture;
 import io.ohmyrasp.agent.log.JsonEventLogger;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.observe.Lookups;
 import io.ohmyrasp.agent.observe.Operations;
+import io.ohmyrasp.agent.observe.ReactorWork;
+import io.ohmyrasp.agent.observe.Signatures;
 import io.ohmyrasp.agent.observe.Unpacking;
 import io.ohmyrasp.agent.policy.AgentPolicy;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
-import java.io.ObjectInputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
@@ -21,9 +20,11 @@ import java.net.URLConnection;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
+import java.security.Key;
 import java.util.Map;
 import java.util.Properties;
 import java.util.function.UnaryOperator;
+import static io.ohmyrasp.agent.hook.HookActivation.inactive;
 
 /**
  * What the code that we add to other classes calls. The tables in the package {@code asm} name these methods, in the same
@@ -43,6 +44,7 @@ public final class OhMyRaspHooks {
   public static void exitRequest(Object entered) { if (entered != null) RequestHooks.exit(entered); }
   public static void beforeForward(String page) { if (!inactive()) RequestHooks.forwarded(page); }
   public static void afterParameterAccess(Object result, Object request, String name) { if (!inactive()) RequestHooks.parametersRead(result, request, name); }
+  public static void afterUploadName(String name) { if (!inactive()) RequestHooks.uploadNamed(name); }
 
   public static Object enterBodyRead(Object source) { return inactive() ? null : RequestBodyCapture.enter(source); }
   public static Object enterBodyRead(Object source, Buffer buffer) { return inactive() ? null : RequestBodyCapture.enter(source, buffer); }
@@ -123,8 +125,6 @@ public final class OhMyRaspHooks {
 
   public static void beforeCreate(String type) { if (!inactive()) Operations.create(type); }
   public static void beforeClassFile(String resource) { if (!inactive()) Operations.find(resource); }
-  public static void afterObjectStreamOpen(ObjectInputStream stream, Object input) { if (!inactive()) Operations.objects(stream, input); }
-  public static void beforeObjectRead(ObjectInputStream stream) { if (!inactive()) Operations.readObject(stream); }
   public static void beforeOpenWireThrowable(Class<?> type) { if (!inactive()) Operations.createInsteadOf(Throwable.class, type); }
 
   public static void rethrowIfOhMyRaspBlock(Object thrown) { if (!inactive()) HookEmission.rethrowIfBlocked((Throwable) thrown); }
@@ -140,6 +140,10 @@ public final class OhMyRaspHooks {
   public static void beforeBase64Decode(byte[] source, int from, int to, boolean isUrl, boolean isMime) { if (!inactive()) KnownBugs.beforeBase64Decode(source, from, to, isUrl, isMime); }
   public static Object jmxAttributeDisplayReceiver(Object value) { return inactive() ? value : KnownBugs.displayed(value); }
   public static boolean enforceElasticLz4Bounds() { return !inactive() && HookEmission.runtimeRepairEnabled(); }
+  /** @return what the method returns instead of {@code work} */
+  public static Object afterHandle(Object work) { return inactive() ? work : ReactorWork.withMessage(work); }
+  public static void beforeSign(Object signer, Key key) { if (!inactive()) Signatures.begin(signer, key); }
+  public static void afterSign(byte[] signature, Object signer) { if (!inactive()) NamedRules.signed(signer, signature); }
   public static void beforeDataEaseFilterContinuation(String rejection, Object request) { if (!inactive()) NamedRules.beforeDataEaseFilterContinuation(rejection); }
   public static void beforeSparkSubmitDispatch(boolean creation, Object request, Class<?> api) { if (!inactive()) NamedRules.beforeSparkSubmitDispatch(creation, request, api); }
   public static void afterYarnSubmitPrepared(Object prepared, Object request, Class<?> api) { if (!inactive()) NamedRules.afterYarnSubmitPrepared(prepared, request, api); }

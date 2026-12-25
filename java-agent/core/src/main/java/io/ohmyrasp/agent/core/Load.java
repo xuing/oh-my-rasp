@@ -6,8 +6,13 @@ import java.util.List;
  * Loads code, or an object that brings its own code, from a location.
  *
  * @param library whether it is a native library, which runs wherever it is
+ * @param isSent whether somebody sent the code itself, and {@code from} is only the file where the program put it
  */
-public record Load(String from, boolean library) implements Operation {
+public record Load(String from, boolean library, boolean isSent) implements Operation {
+
+  public Load(String from, boolean library) {
+    this(from, library, false);
+  }
 
   @Override
   public List<String> texts() {
@@ -21,7 +26,13 @@ public record Load(String from, boolean library) implements Operation {
 
   @Override
   public Choice decidedBy(int index, Part part) {
+    if (isSent) return part.covers(0, from.length()) ? Choice.RUN_SCRIPT : null;
     return (library ? Places.choosesFile(from, part) : Address.isRemote(from) && Address.choosesHost(from, part)) ? Choice.LOAD_CODE : null;
+  }
+
+  @Override
+  public boolean isKept() {
+    return true;
   }
 
   @Override

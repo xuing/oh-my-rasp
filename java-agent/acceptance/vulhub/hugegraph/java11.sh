@@ -137,6 +137,6 @@ if docker exec "$protected_name" test -e "$success_file"; then
   echo "protected HugeGraph created ${success_file} despite the agent" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "HugeGraph CVE-2024-27348" script_runtime command_common
+ohmyrasp_expect_block "$protected_log" "HugeGraph CVE-2024-27348" start_program
 
 echo "vulhub HugeGraph 1.2.0 CVE-2024-27348 Java11 acceptance passed"

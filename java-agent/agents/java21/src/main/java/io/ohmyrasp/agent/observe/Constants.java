@@ -6,11 +6,13 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * What a class file holds as text.
  *
- * @param strings the strings written in the code. Of a concatenation, the pieces between the values
+ * @param strings the strings written in the code. Of a concatenation or a format also the pieces between the values
  * @param types the classes that the code mentions, as the file writes them, such as {@code java/lang/Runtime}
  */
 record Constants(List<String> strings, Set<String> types) {
@@ -47,13 +49,19 @@ record Constants(List<String> strings, Set<String> types) {
     return new Constants(pieces, named);
   }
 
-  /** The compiler marks the place of a value in a concatenation with one of two characters. */
+  /**
+   * Where a value goes. The compiler marks the place in a concatenation with one of two characters. Formats have places
+   * such as {@code %1$s} and {@code {0}}.
+   */
+  private static final Pattern VALUE = Pattern.compile("[\\x01\\x02]|%(?:\\d+\\$)?[-#+ 0,(<]*\\d*(?:\\.\\d+)?[a-zA-Z]|\\{\\d*\\}");
+
   private static void addPieces(String text, List<String> pieces) {
+    boolean joined = text.indexOf('\1') >= 0 || text.indexOf('\2') >= 0;
+    // What looks like a format may mean what it says.
+    if (!joined && text.length() > 1) pieces.add(text);
+    if (!joined && text.indexOf('%') < 0 && text.indexOf('{') < 0) return;
     int from = 0;
-    for (int at = 0; at <= text.length(); at++) {
-      if (at < text.length() && text.charAt(at) != '\1' && text.charAt(at) != '\2') continue;
-      if (at - from > 1) pieces.add(text.substring(from, at));
-      from = at + 1;
-    }
+    for (Matcher value = VALUE.matcher(text); value.find(); from = value.end()) if (value.start() - from > 1) pieces.add(text.substring(from, value.start()));
+    if (from > 0 && text.length() - from > 1) pieces.add(text.substring(from));
   }
 }

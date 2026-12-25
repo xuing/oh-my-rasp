@@ -27,15 +27,18 @@ CASES = {
     "say a sentence": ("run", "that is all for today"),
     "look up a name": ("look up", "java:comp/env/jdbc/shop"),
     "fill in a script": ("write a report", "march"),
-    "climb": ("read", "../" * 16 + "etc/passwd", "read_elsewhere"),
+    "climb": ("read", "../" * 16 + "etc/passwd", "read_private"),
     "add a command": ("run", "hello; id", "command_grammar"),
     "put in a command": ("run", "$(id)", "command_grammar"),
     "send a script": ("run a job", "echo today; id", "run_script"),
     "load an object": ("look up", "ldap://127.0.0.1:1/shop", "load_code"),
-    "go to a port of this machine": ("connect", "localhost:{port}", "connect_inside"),
+    "ask a server on this machine": ("fetch", "http://localhost:1/stop", "connect_inside"),
+    "name a server on this machine": ("connect", "localhost:{port}", "connect_inside"),
 }
 # A program on this machine can go there itself, so this counts only for a request over HTTP. A server in front may have sent that.
-ONLY_HTTP = {"go to a port of this machine"}
+ONLY_HTTP = {"ask a server on this machine", "name a server on this machine"}
+# Products are told where their mail server is. The program says there what it says to every server. That works, and is noted under the rule.
+NOTED = {"name a server on this machine"}
 
 
 def in_query(port: int, scheme: str, what: str, value: str) -> str:
@@ -99,10 +102,14 @@ def main():
                         after = way(guarded.port(), name, what, value.replace("{port}", str(guarded.port())))
                         findings = guarded.findings()
                         blocked = {finding["algorithm"] for finding in findings if finding["action"] == "block"}
+                        noted = {finding["algorithm"] for finding in findings if finding["action"] == "log"}
                         if not before.startswith("done"):
                             problem = "does not work without the agent"
                         elif rule and not (case in ONLY_HTTP and way is in_own_protocol):
-                            problem = None if blocked == set(rule) and after.startswith("failed") else f"is not stopped by {rule[0]}"
+                            if case in NOTED:
+                                problem = None if before == after and noted == set(rule) and not blocked else f"does not work, or is not noted under {rule[0]}"
+                            else:
+                                problem = None if blocked == set(rule) and after.startswith("failed") else f"is not stopped by {rule[0]}"
                         else:
                             problem = None if before == after and not findings else "gets another answer with the agent, or a finding"
                         if problem:

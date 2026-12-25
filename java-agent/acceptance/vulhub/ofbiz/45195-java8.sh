@@ -159,7 +159,7 @@ wait_for_protected_startup() {
 
 assert_only_script_write_detection() {
   if grep -F '"kind":"detection"' "$protected_log" \
-    | grep -Ev '"algorithm":"(request_remote_import_script_write|writeFile_script)"' >&2; then
+    | grep -Ev '"algorithm":"(write_code|write_runnable)"' >&2; then
     echo "protected OFBiz produced a detection other than the script write for CVE-2024-45195" >&2
     exit 1
   fi
@@ -221,8 +221,7 @@ run_protected() {
   local status
   status="$(post_viewdatafile "$protected_port" "${protected_dir}/viewdatafile-index.response" protected)"
   printf 'protected_viewdatafile_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
-  ohmyrasp_expect_block "$protected_log" "OFBiz CVE-2024-45195" \
-    request_remote_import_script_write writeFile_script
+  ohmyrasp_expect_block "$protected_log" "OFBiz CVE-2024-45195" write_code write_runnable
   assert_only_script_write_detection
   if docker exec "$protected_name" grep -Fq "OhMyRASP" \
     /usr/src/apache-ofbiz/applications/accounting/webapp/accounting/index.jsp; then

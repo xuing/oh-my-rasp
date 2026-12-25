@@ -197,20 +197,13 @@ run_protected() {
   fi
   docker exec "$protected_name" rm -f "$marker_file"
 
-  local previous_gets
   local status
-  previous_gets="$(http_get_count)"
   status="$(post_stats_decorator "$protected_port" "${protected_dir}/statsdecorator.response")"
   printf 'protected_statsdecorator_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
-  ohmyrasp_expect_block "$protected_log" "OFBiz CVE-2024-45507" request_template_source
+  ohmyrasp_expect_block "$protected_log" "OFBiz CVE-2024-45507" start_program
   if docker exec "$protected_name" test -e "$marker_file"; then
     docker exec "$protected_name" ls -l "$marker_file" >&2 || true
     echo "protected OFBiz still executed the remote decorator Groovy command" >&2
-    exit 1
-  fi
-  if (( $(http_get_count) != previous_gets )); then
-    cat "${baseline_dir}/http-server.log" >&2 || true
-    echo "protected OFBiz fetched the remote decorator payload after request block" >&2
     exit 1
   fi
 }

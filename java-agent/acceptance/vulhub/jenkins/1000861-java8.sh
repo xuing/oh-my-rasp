@@ -126,8 +126,7 @@ if [[ "$protected_status" =~ ^2 ]]; then
   echo "Jenkins CVE-2018-1000861 protected exploit unexpectedly returned ${protected_status}" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Jenkins CVE-2018-1000861" \
-  request_dynamic_script_config script_runtime
+ohmyrasp_expect_block "$protected_log" "Jenkins CVE-2018-1000861" start_program
 if docker exec "$protected_name" test -f "$marker"; then
   docker exec "$protected_name" ls -la "$marker" >&2 || true
   echo "Jenkins CVE-2018-1000861 protected marker was created despite block" >&2

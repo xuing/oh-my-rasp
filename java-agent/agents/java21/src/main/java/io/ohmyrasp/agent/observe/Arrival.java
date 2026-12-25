@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.observe;
 
+import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.http.RequestBodySnapshot;
 import io.ohmyrasp.agent.http.ServletQueryParameters;
 import io.ohmyrasp.agent.model.RequestContext;
@@ -27,13 +28,16 @@ final class Arrival extends Sent {
   private static final long PAUSE = 1_000_000_000L;
 
   final Arrivals.Connection connection;
+  final SoftReference<Arrival> here = new SoftReference<>(this);
   private final Arrivals.Room room;
   private byte[] bytes = {};
   private int size;
   private long touched = System.nanoTime();
   private boolean isRequest;
-  private SoftReference<List<Input>> inputs = new SoftReference<>(null);
+  /** What the program's login said of the client when the program had answered, or null while it had not. */
+  private volatile Caller answered;
   private SoftReference<Http> http = new SoftReference<>(null);
+  private SoftReference<RequestContext> context = new SoftReference<>(null);
 
   Arrival(Arrivals.Connection connection, Arrivals.Room room) {
     this.connection = connection;
@@ -44,6 +48,19 @@ final class Arrival extends Sent {
   synchronized boolean goesOn(ByteBuffer piece) {
     if (isRequest(piece)) return false;
     return isRequest || size < MOST_UNKNOWN && System.nanoTime() - touched < PAUSE;
+  }
+
+  boolean isFrom(int port) {
+    return connection.client != null && connection.client.getPort() == port;
+  }
+
+  void answered(Caller client) {
+    answered = client;
+  }
+
+  @Override
+  public boolean isAnswered() {
+    return answered != null;
   }
 
   /** How long ago the last piece came, in nanoseconds. */
@@ -63,8 +80,18 @@ final class Arrival extends Sent {
     }
     piece.get(bytes, size, more);
     size += more;
-    inputs.clear();
+    changed();
     http.clear();
+    context.clear();
+  }
+
+  synchronized boolean holds(byte[] piece) {
+    for (int from = 0; from <= size - piece.length; from++) {
+      int at = 0;
+      while (at < piece.length && bytes[from + at] == piece[at]) at++;
+      if (at == piece.length) return true;
+    }
+    return false;
   }
 
   private static boolean isRequest(ByteBuffer piece) {
@@ -86,15 +113,11 @@ final class Arrival extends Sent {
   }
 
   @Override
-  public synchronized List<Input> inputs() {
-    List<Input> known = inputs.get();
-    if (known != null) return known;
+  synchronized List<Input> read() {
     var written = new Written();
     if (http() instanceof Http request) written.addRequest(context(), request.path, request.query);
     else for (String text : Strings.in(bytes, size)) written.add("message", text);
-    known = written.all();
-    inputs = new SoftReference<>(known);
-    return known;
+    return written.all();
   }
 
   private Http http() {
@@ -105,14 +128,22 @@ final class Arrival extends Sent {
 
   @Override
   public Caller caller() {
-    return connection.speaksHttp || from() == From.FAR ? Login.caller(null) : Caller.PEER;
+    if (answered != null) return answered;
+    if (!connection.speaksHttp && from() != From.FAR) return Caller.PEER;
+    // Where this thread serves a request, the login speaks of the one who sent that.
+    return ServedRequest.object() == null ? Login.caller(null) : Caller.NOT_KNOWN;
   }
 
   @Override
   public synchronized From from() {
     // A server in front of this one, on the same machine, speaks HTTP and does not always say for whom.
-    if (connection.isHere && !connection.speaksHttp || OwnConnections.has(connection.client)) return From.HERE;
+    if (connection.isHere && !connection.speaksHttp) return From.HERE;
     return isDistant(address(), http() instanceof Http request ? request.headers : Map.of()) ? From.FAR : From.NEAR;
+  }
+
+  @Override
+  public int port() {
+    return connection.port;
   }
 
   private String address() {
@@ -122,13 +153,23 @@ final class Arrival extends Sent {
 
   /** The message as the rest of the agent writes a request down. */
   synchronized RequestContext context() {
-    if (!(http() instanceof Http request)) return new RequestContext("", "tcp", "", Map.of(), Map.of()).withRemoteAddr(address());
-    var context = new RequestContext(request.method, request.path, request.query, ServletQueryParameters.parse(request.query), request.headers).withRemoteAddr(address());
-    context.observeBody(request.body);
-    return context;
+    RequestContext known = context.get();
+    if (known != null) return known;
+    if (http() instanceof Http request) {
+      known = new RequestContext(request.method, request.path, request.query, ServletQueryParameters.parse(request.query), request.headers).withRemoteAddr(address());
+      if (request.body != null) known.observeBody(request.body);
+    } else {
+      known = new RequestContext("", "tcp", "", Map.of(), Map.of()).withRemoteAddr(address());
+    }
+    context = new SoftReference<>(known);
+    return known;
   }
 
-  /** A request of HTTP/1. Nothing is checked, because that is what the server does. */
+  /**
+   * A request of HTTP/1. Nothing is checked, because that is what the server does.
+   *
+   * @param body null when there is none
+   */
   private record Http(String method, String path, String query, Map<String, String> headers, RequestBodySnapshot body) {
 
     /** Reads what {@code size} bytes say, or null when they speak something else. */
@@ -160,7 +201,7 @@ final class Arrival extends Sent {
       byte[] sent = from >= size ? new byte[0] : Arrays.copyOfRange(bytes, from, size);
       if (headers.getOrDefault("transfer-encoding", "").toLowerCase(Locale.ROOT).contains("chunked")) sent = joined(sent);
       if (headers.getOrDefault("content-encoding", "").toLowerCase(Locale.ROOT).contains("gzip")) sent = unpacked(sent);
-      return new Http(first[0], path, query, headers, RequestBodySnapshot.of(sent, headers.get("content-type")));
+      return new Http(first[0], path, query, headers, sent.length == 0 ? null : RequestBodySnapshot.of(sent, headers.get("content-type")));
     }
 
     /** The pieces of a body that came one by one, each after a line with its length. */

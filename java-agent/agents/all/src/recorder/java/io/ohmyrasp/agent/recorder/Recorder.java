@@ -70,19 +70,22 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
 
   @Override
   public void accept(Observation seen, Verdict verdict) {
-    boolean entered = AgentOwnIo.enter();
     try {
       String key = seen.operation() + verdict.toString() + nearest(seen.stack());
       if (!written.add(key)) return;
+      // This asks the program who the client is, and what it does to find that out has to be judged.
       byte[] line = line(seen, verdict).getBytes(StandardCharsets.UTF_8);
-      synchronized (out) {
-        out.write(line);
-        out.flush();
+      boolean entered = AgentOwnIo.enter();
+      try {
+        synchronized (out) {
+          out.write(line);
+          out.flush();
+        }
+      } finally {
+        AgentOwnIo.exit(entered);
       }
     } catch (IOException | RuntimeException failure) {
       failure.printStackTrace();
-    } finally {
-      AgentOwnIo.exit(entered);
     }
   }
 
@@ -118,6 +121,8 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
       text(json, request.caller().name());
       json.append(",\"from\":");
       text(json, request.from().name());
+      if (request.isAnswered()) json.append(",\"answered\":true");
+      if (request.port() > 0) json.append(",\"port\":").append(request.port());
       json.append(",\"inputs\":[");
       for (Request.Input input : request.inputs()) {
         if (json.charAt(json.length() - 1) != '[') json.append(',');
@@ -205,7 +210,7 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
     if (operation instanceof Evaluate) return ((Evaluate) operation).language().name();
     if (operation instanceof Connect) return (((Connect) operation).redirected() ? "REDIRECTED " : "") + ((Connect) operation).address();
     if (operation instanceof Serve) return ((Serve) operation).by().name();
-    if (operation instanceof Load) return ((Load) operation).library() ? "LIBRARY" : null;
+    if (operation instanceof Load) return ((Load) operation).library() ? "LIBRARY" : ((Load) operation).isSent() ? "SENT" : null;
     if (operation instanceof Include) return (((Include) operation).definition() ? "DEFINITION " : "") + ((Include) operation).base();
     if (operation instanceof Start) return ((Start) operation).argv().size() + (((Start) operation).script() == null ? "" : " SCRIPT");
     return null;

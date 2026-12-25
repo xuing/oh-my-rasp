@@ -28,12 +28,10 @@ import java.util.jar.JarFile;
  * Defines every library class the agent's transformer rewrites in a fresh class loader and has this JVM verify it,
  * so that a hook that writes bytecode the JVM rejects fails the probe instead of the application.
  *
- * <pre>java -cp &lt;this class&gt;:&lt;HookMap&gt;:&lt;agent jar&gt; HookVerify &lt;staged tree&gt; [dependency jar...]</pre>
+ * <pre>java -cp &lt;this class&gt;:&lt;HookMap&gt;:&lt;agent jar&gt; HookVerify &lt;staged tree&gt;</pre>
  *
- * <p>The units are HookMap's: the whole registry (what production runs), and each unit alone (the shared visitors,
- * and each HookModule) on the classes the whole registry changes. A class is rewritten by a unit when the bytes the
- * unit returns differ from the bytes it was given; a HookModule's, from what the shared visitors alone write, since
- * the transformer writes again every class it reads.
+ * <p>The units are HookMap's: the whole registry (what production runs), and each HookModule alone
+ * on the classes the whole registry changes.
  *
  * <p>How a class is verified without running library code: it is defined from its bytes in a fresh loader and
  * {@code getDeclaredConstructors()} (an interface: {@code getDeclaredFields()}) is called on it. In HotSpot, on
@@ -48,7 +46,7 @@ import java.util.jar.JarFile;
  * JAR itself (for a multi-release JAR, the entry this JVM would read); the JDK's platform (on 8, extension) loader;
  * and last the nearest other staged JAR that has the class: most leading group segments in common, then the same
  * version, then the nearest major version, then the highest version, then the order of the staged tree, skipping a
- * class file newer than this JVM reads; after every staged JAR, the dependency JARs given on the command line. A
+ * class file newer than this JVM reads. A
  * container's stream class thus finds its servlet API and the rest of its own release (tomcat-catalina 9.0.124 finds
  * Coyote in tomcat-embed-core 9.0.124).
  *
@@ -89,18 +87,15 @@ public final class HookVerify {
     final Map<String, String> entries = new HashMap<String, String>();
     final Map<String, Library> fallback = new ConcurrentHashMap<String, Library>();
     final Map<String, List<Library>> providers;
-    /** A JAR given only to resolve classes the staged tree lacks: never transformed, and the last fallback. */
-    final boolean dependency;
     JarFile jar;
 
-    Library(int index, String name, String version, File file, Map<String, List<Library>> providers, boolean dependency) {
+    Library(int index, String name, String version, File file, Map<String, List<Library>> providers) {
       this.index = index;
       this.name = name;
       this.group = name.substring(0, name.indexOf(':'));
       this.version = version;
       this.file = file;
       this.providers = providers;
-      this.dependency = dependency;
     }
 
     synchronized JarFile jar() throws Exception {
@@ -130,8 +125,7 @@ public final class HookVerify {
     }
 
     private boolean nearer(Library a, Library b) {
-      int c = Boolean.compare(a.dependency, b.dependency);
-      if (c == 0) c = Integer.compare(commonSegments(b.group), commonSegments(a.group));
+      int c = Integer.compare(commonSegments(b.group), commonSegments(a.group));
       if (c == 0) c = Boolean.compare(!a.version.equals(version), !b.version.equals(version));
       if (c == 0) c = Integer.compare(Math.abs(majorOf(a.version) - majorOf(version)), Math.abs(majorOf(b.version) - majorOf(version)));
       if (c == 0) c = -compareVersions(a.version, b.version);
@@ -173,14 +167,12 @@ public final class HookVerify {
     return bytes;
   }
 
-  /** The staged libraries, then the dependency JARs, each indexed by the class names it provides. */
-  static List<Library> stage(File root, List<File> dependencies) throws Exception {
+  /** The staged libraries, each indexed by the class names it provides. */
+  static List<Library> stage(File root) throws Exception {
     List<Library> all = new ArrayList<Library>();
     Map<String, List<Library>> providers = new HashMap<String, List<Library>>();
-    List<String[]> jars = new ArrayList<String[]>(HookMap.libraries(root));
-    for (File dependency : dependencies) jars.add(new String[] {"dependency:" + dependency.getName(), "", dependency.getPath()});
-    for (String[] staged : jars) {
-      Library library = new Library(all.size(), staged[0], staged[1], new File(staged[2]), providers, staged[0].startsWith("dependency:"));
+    for (String[] staged : HookMap.libraries(root)) {
+      Library library = new Library(all.size(), staged[0], staged[1], new File(staged[2]), providers);
       all.add(library);
       try (JarFile jar = new JarFile(library.file)) {
         boolean multi = HookMap.multiRelease(jar);
@@ -198,7 +190,7 @@ public final class HookVerify {
               continue;
             }
             if (version > FEATURE) continue;
-          } else if (file.startsWith("META-INF/")) {
+          } else if (file.startsWith("META-INF/") || file.contains(".jar/")) {
             continue;
           }
           String internal = HookMap.runtimeName(file.substring(0, file.length() - ".class".length()));
@@ -441,14 +433,9 @@ public final class HookVerify {
       byte[] production = whole.apply(internal, original);
       if (!changed(original, production)) continue;
       record(whole.name(), library, internal, original, production);
-      // The shared visitors rewrite against the original; a module, against what the shared visitors alone write,
-      // since the transformer writes every class it reads again and a module's own change is the rest.
-      byte[] shared = original;
       for (HookMap.Unit unit : units) {
-        boolean common = HookMap.COMMON.equals(unit.name());
         byte[] alone = unit.apply(internal, original);
-        if (changed(common ? original : shared, alone)) record(unit.name(), library, internal, original, alone);
-        if (common && alone != null) shared = alone;
+        if (changed(original, alone)) record(unit.name(), library, internal, original, alone);
       }
     }
   }
@@ -457,7 +444,7 @@ public final class HookVerify {
 
   /** Each class of BodyReadShapes through the transformer as production runs it, then verified. */
   void synthetic(List<Library> all, HookMap.Unit whole) throws Exception {
-    Library servlet = new Library(-1, "javax.servlet:synthetic", "", null, all.get(0).providers, false);
+    Library servlet = new Library(-1, "javax.servlet:synthetic", "", null, all.get(0).providers);
     for (BodyReadShapes.Shape shape : BodyReadShapes.all()) {
       Throwable original = link(servlet, shape.className, shape.bytes);
       if (original != null) {
@@ -484,7 +471,7 @@ public final class HookVerify {
 
   /** Stops the run when this JVM accepts a class that does not verify, or initialises a class it only links. */
   static void canary(List<Library> all) {
-    Library none = new Library(-1, "canary:canary", "", null, new HashMap<String, List<Library>>(), false);
+    Library none = new Library(-1, "canary:canary", "", null, new HashMap<String, List<Library>>());
     for (boolean iface : new boolean[] {false, true}) {
       String name = iface ? "ohmyrasp/canary/Interface" : "ohmyrasp/canary/Class";
       Throwable valid = link(none, name, BodyReadShapes.canary(name, iface, false));
@@ -500,13 +487,11 @@ public final class HookVerify {
   // ---- the run ----------------------------------------------------------------------------------
 
   public static void main(String[] args) throws Exception {
-    if (args.length < 1) throw new IllegalArgumentException("usage: HookVerify <staged tree> [dependency jar...]");
+    if (args.length != 1) throw new IllegalArgumentException("usage: HookVerify <staged tree>");
     long start = System.nanoTime();
     final HookMap.Unit whole = HookMap.whole();
     final List<HookMap.Unit> units = HookMap.modules();
-    List<File> dependencies = new ArrayList<File>();
-    for (int i = 1; i < args.length; i++) dependencies.add(new File(args[i]));
-    List<Library> all = stage(new File(args[0]), dependencies);
+    List<Library> all = stage(new File(args[0]));
     canary(all);
     HookVerify run = new HookVerify();
     run.synthetic(all, whole);
@@ -515,8 +500,7 @@ public final class HookVerify {
     ExecutorService pool = Executors.newFixedThreadPool(threads);
     List<Future<?>> done = new ArrayList<Future<?>>();
     // The largest JARs first, so that one of them does not start last.
-    List<Library> order = new ArrayList<Library>();
-    for (Library library : all) if (!library.dependency) order.add(library);
+    List<Library> order = new ArrayList<Library>(all);
     Collections.sort(order, (a, b) -> Long.compare(b.file.length(), a.file.length()));
     for (final Library library : order) {
       done.add(pool.submit(() -> {
@@ -552,7 +536,7 @@ public final class HookVerify {
     List<String> failures = new ArrayList<String>(run.failures);
     Collections.sort(failures);
     for (String failure : failures) System.out.println(failure);
-    System.err.println("hook verify: " + order.size() + " libraries and " + dependencies.size() + " dependency JARs on Java " + FEATURE + " with " + threads + " threads in "
+    System.err.println("hook verify: " + order.size() + " libraries on Java " + FEATURE + " with " + threads + " threads in "
         + (System.nanoTime() - start) / 1000000 + " ms");
   }
 

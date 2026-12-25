@@ -145,11 +145,8 @@ if [[ "$(marker_state "$protected_name")" != "missing" ]]; then
   echo "protected Solr RunExecutableListener still created ${marker}" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Solr RunExecutableListener RCE" command_config_listener
-if ! grep -q 'sh -c touch /tmp/ohmyrasp-solr12629-success' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing Solr RunExecutableListener command details in protected log" >&2
-  exit 1
-fi
+# The event names the setting that held the command.
+OHMYRASP_EVENT_TEXT='"input_field":"args"' \
+  ohmyrasp_expect_block "$protected_log" "Solr RunExecutableListener RCE" run_script
 
 echo "vulhub Solr CVE-2017-12629 RunExecutableListener Java8 acceptance passed"

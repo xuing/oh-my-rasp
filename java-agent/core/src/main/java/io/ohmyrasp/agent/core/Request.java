@@ -7,21 +7,30 @@ import java.util.Set;
 /** What the client sent with the request being served, and what is known about the client. */
 public interface Request {
 
-  /** Every text in it, each in every form the program may have decoded it to. */
+  /** Every text in it, each in every form the program may have decoded it to. The most telling place comes first. */
   List<Input> inputs();
 
-  /** Whether a path in it climbs out of its directory. Every file that is read asks this. */
-  default boolean climbs() {
-    for (Input input : inputs()) if (Places.climbs(input.text())) return true;
-    return false;
+  /** The same, ready to be searched. Every operation asks for it, so it should be made only once. */
+  default Index index() {
+    return new Index(inputs());
   }
 
   Caller caller();
 
   From from();
 
+  /** Whether the program has answered it already. What still happens because of it was kept, as settings are. */
+  default boolean isAnswered() {
+    return false;
+  }
+
+  /** The port of this machine at which the program got it, or 0 when that is not known. */
+  default int port() {
+    return 0;
+  }
+
   /** @param place where the text was, such as {@code parameter id} or {@code header referer} */
-  record Input(String place, String text) {
+  record Input(String place, String text) implements Comparable<Input> {
     private static final Set<String> RETURN_ADDRESSES = Set.of("host", ":authority", "origin", "referer", "forwarded", "x-forwarded-for",
         "x-forwarded-host", "x-forwarded-server", "x-real-ip", "x-original-host", "x-original-url");
 
@@ -35,6 +44,13 @@ public interface Request {
 
     static boolean isReturnAddress(String place) {
       return place != null && place.startsWith("header ") && RETURN_ADDRESSES.contains(place.substring(7).toLowerCase(Locale.ROOT));
+    }
+
+    /** A client can send many texts with the same hash. A set of them stays quick only when they have an order. */
+    @Override
+    public int compareTo(Input other) {
+      int order = text.compareTo(other.text);
+      return order != 0 ? order : place.compareTo(other.place);
     }
   }
 
@@ -63,5 +79,13 @@ public interface Request {
   }
 
   /** A request whose facts are all known. */
-  record Known(List<Input> inputs, Caller caller, From from) implements Request {}
+  record Known(List<Input> inputs, Caller caller, From from, boolean isAnswered, int port, Index index) implements Request {
+    public Known(List<Input> inputs, Caller caller, From from) {
+      this(inputs, caller, from, false, 0);
+    }
+
+    public Known(List<Input> inputs, Caller caller, From from, boolean isAnswered, int port) {
+      this(inputs, caller, from, isAnswered, port, new Index(inputs));
+    }
+  }
 }

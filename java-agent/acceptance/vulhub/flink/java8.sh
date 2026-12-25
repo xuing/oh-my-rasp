@@ -134,7 +134,7 @@ run_protected() {
   docker exec "$protected_name" rm -f "$marker_path" || true
   status="$(upload_marker "$protected_port" "$protected_dir")"
   printf 'upload_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
-  ohmyrasp_expect_block "$protected_log" "Flink CVE-2020-17518" writeFile_script
+  ohmyrasp_expect_block "$protected_log" "Flink CVE-2020-17518" write_elsewhere
   if marker_matches "$protected_name"; then
     cat "$protected_log" >&2 || true
     echo "protected Flink still wrote marker content" >&2

@@ -119,7 +119,7 @@ if [[ "${baseline_status}" != "200" ]] || ! grep -q '^root:x:0:0:' "${baseline_r
 fi
 
 protected_status="$(send_traversal "${protected_port}" "${protected_response}")"
-ohmyrasp_expect_block "${protected_log}" "Nexus CVE-2024-4956" readFile_unwanted
+ohmyrasp_expect_block "${protected_log}" "Nexus CVE-2024-4956" mislead_check
 
 if grep -q '^root:x:0:0:' "${protected_response}"; then
   echo "protected Nexus CVE-2024-4956 traversal disclosed /etc/passwd despite RASP; status=${protected_status}" >&2

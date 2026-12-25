@@ -151,7 +151,7 @@ run_protected() {
     echo "protected Nacos still returned command output" >&2
     exit 1
   fi
-  ohmyrasp_expect_block "$protected_log" "Nacos CVE-2021-29442" sql_derby_code_execution
+  ohmyrasp_expect_block "$protected_log" "Nacos CVE-2021-29442" load_code
 }
 
 rm -rf "$baseline_dir" "$protected_dir"

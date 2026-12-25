@@ -68,11 +68,21 @@ final class WebPath {
       } else if (value >= 0) {
         decoded.append((char) value);
         at += 3;
+      } else if (path.charAt(at) == '%' && at + 2 < path.length() && ("./\\;".indexOf(careless(path, at + 1)) >= 0)) {
+        decoded.append((char) careless(path, at + 1));
+        at += 3;
       } else {
         decoded.append(path.charAt(at++));
       }
     }
     return decoded.toString();
+  }
+
+  /** What two characters stand for when nobody checks that they are digits. Jetty took {@code %2>} for a dot for years. */
+  private static int careless(String text, int from) {
+    int high = text.charAt(from);
+    int low = text.charAt(from + 1);
+    return ((high & 31) + (high >> 6) * 25 - 16) * 16 + (low & 31) + (low >> 6) * 25 - 16 & 255;
   }
 
   private static int hex(String text, int from, int digits) {

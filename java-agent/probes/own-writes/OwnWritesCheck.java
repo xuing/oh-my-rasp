@@ -2,22 +2,24 @@ import java.io.FileOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Scanner;
 
 /**
- * Writes a script file into a private web root during a request. The agent's own event spool sits
- * in the same web root and also ends in .jsp, so the agent's write of the event matches the rule it
- * reports. Only private temporary files are written.
+ * Writes a page where a request says. The request also names the file that the agent writes its events to, so the
+ * agent's write of the event would match the rule that it reports. Only private temporary files are written.
  */
 public final class OwnWritesCheck {
   public static void main(String[] args) throws Exception {
-    Path target = Paths.get(args[0]);
+    Scanner input = new Scanner(System.in);
+    String[] files = {input.nextLine(), input.nextLine()};
+    Path target = Paths.get(files[0]);
     boolean denied = false;
-    try (HttpTransportCheck.Scope ignored = new HttpTransportCheck.Scope("weekly")) {
+    try (FakeRequest ignored = new FakeRequest(files)) {
       try (FileOutputStream out = new FileOutputStream(target.toFile())) {
         out.write(1);
       }
     } catch (Exception failure) {
-      if (!HttpTransportCheck.blocked(failure)) throw failure;
+      if (!FakeRequest.isRefusal(failure)) throw failure;
       denied = true;
     }
     System.out.println("row,denied," + denied + ",created," + Files.exists(target));

@@ -95,7 +95,7 @@ final class Recording {
       }
       case "Resolve" -> new Resolve(text);
       case "Serve" -> new Serve(text, detail == null ? Serve.By.CLIENT : Serve.By.valueOf(detail));
-      case "Load" -> new Load(text, "LIBRARY".equals(detail));
+      case "Load" -> new Load(text, "LIBRARY".equals(detail), "SENT".equals(detail));
       case "Include" -> {
         boolean definition = detail.startsWith("DEFINITION ");
         String base = definition ? detail.substring(11) : detail;
@@ -119,7 +119,8 @@ final class Recording {
       return caller.equals("ITSELF") ? new Request.Known(inputs, Request.Caller.NOT_KNOWN, Request.From.HERE)
           : new Request.Known(inputs, Request.Caller.valueOf(caller), distant ? Request.From.FAR : Request.From.NEAR);
     }
-    return new Request.Known(inputs, Request.Caller.valueOf(caller), Request.From.valueOf((String) json.get("from")));
+    return new Request.Known(inputs, Request.Caller.valueOf(caller), Request.From.valueOf((String) json.get("from")), json.get("answered") != null,
+        json.get("port") instanceof Number port ? port.intValue() : 0);
   }
 
   private static Content content(Map<?, ?> json) {

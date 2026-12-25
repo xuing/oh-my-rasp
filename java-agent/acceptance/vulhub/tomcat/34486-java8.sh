@@ -180,8 +180,7 @@ run_protected() {
 
   docker exec "$protected_name" rm -f "$marker"
   send_payload "$protected_tribes_port" "${protected_dir}/poc.out"
-  ohmyrasp_expect_block "$protected_log" "Tomcat CVE-2026-34486" \
-    deserialization_blacklist deserialization_cluster_message
+  ohmyrasp_expect_block "$protected_log" "Tomcat CVE-2026-34486" create_type
   sleep 2
   if docker exec "$protected_name" test -f "$marker"; then
     cat "$protected_log" >&2 || true

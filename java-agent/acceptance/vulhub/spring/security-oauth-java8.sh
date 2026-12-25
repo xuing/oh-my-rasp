@@ -153,6 +153,6 @@ if docker exec "$protected_name" sh -c "test -e '${success_file}'"; then
   echo "protected Spring Security OAuth created ${success_file} despite the agent" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Spring Security OAuth CVE-2016-4977" request_expression_parameter spel_runtime
+ohmyrasp_expect_block "$protected_log" "Spring Security OAuth CVE-2016-4977" start_program
 
 echo "vulhub Spring Security OAuth CVE-2016-4977 Java8 acceptance passed"

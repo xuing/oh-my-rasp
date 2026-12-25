@@ -1,5 +1,7 @@
 package io.ohmyrasp.agent.core;
 
+import io.ohmyrasp.agent.core.Index.Pairs;
+import io.ohmyrasp.agent.core.Request.Input;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -11,29 +13,30 @@ import java.util.List;
  */
 public record Part(Author author, int from, int to, String known, String place) {
 
-  /** Shorter common stretches happen by chance. */
-  private static final int COMMON = 6;
-
   /**
-   * Splits {@code text}, which is text number {@code index} of the operation, by author. Every character belongs to the longest known text that covers it, because a long
-   * match is a better explanation than a short one. When the program and someone else explain a character equally well,
-   * the program wrote it: a request that says {@code sh} did not write the {@code sh} in the program's own code.
+   * Splits {@code text}, which is text number {@code index} of the operation, by author. Every character belongs to the
+   * longest known text that covers it, because a long match is a better explanation than a short one. When the program and
+   * someone else explain a character equally well, the program wrote it: a request that says {@code sh} did not write the
+   * {@code sh} in the program's own code.
    */
   static List<Part> split(String text, int index, Observation seen, Iterable<String> literals) {
     Operation operation = seen.operation();
-    boolean stretches = operation.isRare() && text.length() >= COMMON;
+    boolean shared = operation.isRare();
     var known = new Part[text.length()];
+    if (seen.request() instanceof Request request) request.index().find(text, shared, (input, from, to) -> mark(known, Author.OUTSIDE, input, from, to));
     var pairs = new Pairs(text);
-    if (seen.request() instanceof Request request) {
-      for (Request.Input input : request.inputs()) cover(known, text, pairs, input.text(), Author.OUTSIDE, input.place(), stretches);
-    }
     Author rest = Author.UNKNOWN;
     if (seen.content() instanceof Content content) {
-      if (content.text() != null) cover(known, text, pairs, content.text(), content.author(), null, stretches);
+      Author author = content.author();
+      if (content.text() != null) Index.find(text, pairs, new Input(null, content.text()), shared, (input, from, to) -> mark(known, author, input, from, to));
       // Content that cannot be shown cannot be searched either. What nobody else wrote came out of it.
-      else rest = content.author();
+      else rest = author;
     }
-    for (String literal : literals) if (operation.mayComeFrom(index, literal)) cover(known, text, pairs, literal, Author.PROGRAM, null, false);
+    for (String literal : literals) {
+      if (operation.mayComeFrom(index, literal)) {
+        Index.find(text, pairs, new Input(null, literal), false, (input, from, to) -> mark(known, Author.PROGRAM, input, from, to));
+      }
+    }
 
     var parts = new ArrayList<Part>();
     for (int from = 0, to; from < text.length(); from = to) {
@@ -47,36 +50,9 @@ public record Part(Author author, int from, int to, String known, String place) 
     return parts;
   }
 
-  private static void cover(Part[] known, String text, Pairs pairs, String source, Author author, String place, boolean stretches) {
-    int size = source.length();
-    if (size < 2) return;
-    if (size >= text.length()) {
-      if (text.length() > 1 && standsIn(source, text)) {
-        mark(known, new Part(author, 0, text.length(), source, place));
-        return;
-      }
-    } else if (pairs.mayHold(source)) {
-      boolean word = isWord(source);
-      for (int at = text.indexOf(source); at >= 0; at = text.indexOf(source, at + 1)) {
-        if (!word || edge(text, at - 1) && edge(text, at + size)) mark(known, new Part(author, at, at + size, source, place));
-      }
-    }
-    if (stretches && pairs.mayShare(source)) coverStretches(known, text, source, author, place);
-  }
-
-  /** Finds what survives when the program cut, joined or decoded only part of what it was sent. */
-  private static void coverStretches(Part[] known, String text, String source, Author author, String place) {
-    for (int from = 0; from + COMMON <= text.length(); from++) {
-      int to = from + COMMON;
-      if (source.indexOf(text.substring(from, to)) < 0) continue;
-      while (to < text.length() && source.indexOf(text.substring(from, to + 1)) >= 0) to++;
-      mark(known, new Part(author, from, to, source, place));
-      from = to - 1;
-    }
-  }
-
   /** Return addresses explain only what nothing else does. Otherwise a client could hide its choice behind one. */
-  private static void mark(Part[] known, Part part) {
+  private static void mark(Part[] known, Author author, Input source, int from, int to) {
+    var part = new Part(author, from, to, source.text(), source.place());
     boolean weak = part.isReturnAddress();
     Part last = null;
     boolean better = false;
@@ -92,44 +68,6 @@ public record Part(Author author, int from, int to, String known, String place) 
         better = weak == before.isReturnAddress() ? longer : !weak;
       }
       if (better) known[i] = part;
-    }
-  }
-
-  /** Which pairs of characters stand side by side in a text. Almost everything that is not in the text fails this, and it takes no time. */
-  private static final class Pairs {
-    private final long[] bits = new long[64];
-
-    Pairs(String text) {
-      for (int i = 1; i < text.length(); i++) {
-        int pair = pair(text, i);
-        bits[pair >> 6] |= 1L << pair;
-      }
-    }
-
-    boolean mayHold(String text) {
-      return holds(text, 1) && holds(text, text.length() - 1) && holds(text, (text.length() + 1) / 2);
-    }
-
-    /** Whether a stretch of the other text may be in this one that is long enough to count. */
-    boolean mayShare(String text) {
-      // It looks at the end of a stretch first. When a pair is not here, no stretch across it is, and most of the text is skipped.
-      int pairs = COMMON - 1;
-      for (int last = pairs; last < text.length(); ) {
-        int at = last;
-        while (at > last - pairs && holds(text, at)) at--;
-        if (at == last - pairs) return true;
-        last = at + pairs;
-      }
-      return false;
-    }
-
-    private boolean holds(String text, int at) {
-      int pair = pair(text, at);
-      return (bits[pair >> 6] & 1L << pair) != 0;
-    }
-
-    private static int pair(String text, int at) {
-      return (text.charAt(at - 1) * 67 + text.charAt(at)) & 4095;
     }
   }
 
@@ -155,14 +93,14 @@ public record Part(Author author, int from, int to, String known, String place) 
     if (known == null) return false;
     String piece = text.substring(from, to);
     for (int at = known.indexOf(piece); at >= 0; at = known.indexOf(piece, at + 1)) {
-      if (separate(known, at + piece.length())) return false;
+      if (Index.separate(known, at + piece.length())) return false;
     }
     return true;
   }
 
   /** Whether every request says this somewhere, so that the client chose nothing by it. */
   boolean isReturnAddress() {
-    return Request.Input.isReturnAddress(place);
+    return Input.isReturnAddress(place);
   }
 
   boolean touches(int from, int to) {
@@ -171,31 +109,6 @@ public record Part(Author author, int from, int to, String known, String place) 
 
   boolean covers(int from, int to) {
     return this.from <= from && to <= this.to;
-  }
-
-  /** Whether {@code text} occurs in {@code source} as something of its own, not as a piece of a longer word or path. */
-  private static boolean standsIn(String source, String text) {
-    // A server takes a.jsp/ for a.jsp, so a suffix may stand before a slash.
-    boolean suffix = text.charAt(0) == '.';
-    for (int at = source.indexOf(text); at >= 0; at = source.indexOf(text, at + 1)) {
-      int end = at + text.length();
-      if ((!isWordCharacter(text.charAt(0)) || separate(source, at - 1))
-          && (!isWordCharacter(text.charAt(text.length() - 1)) || separate(source, end) || suffix && source.charAt(end) == '/')) return true;
-    }
-    return false;
-  }
-
-  private static boolean separate(String source, int at) {
-    return edge(source, at) && (at < 0 || at >= source.length() || "/.-".indexOf(source.charAt(at)) < 0);
-  }
-
-  private static boolean edge(String text, int at) {
-    return at < 0 || at >= text.length() || !isWordCharacter(text.charAt(at));
-  }
-
-  private static boolean isWord(String text) {
-    for (int i = 0; i < text.length(); i++) if (!isWordCharacter(text.charAt(i))) return false;
-    return true;
   }
 
   static boolean isWordCharacter(char c) {

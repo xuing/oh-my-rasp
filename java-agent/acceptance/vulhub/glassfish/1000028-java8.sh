@@ -109,6 +109,6 @@ if [[ "$protected_status" == "000" ]] \
   echo "protected GlassFish CVE-2017-1000028 traversal was not blocked before passwd disclosure; status=${protected_status}" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "GlassFish CVE-2017-1000028" readFile_unwanted
+ohmyrasp_expect_block "$protected_log" "GlassFish CVE-2017-1000028" mislead_check
 
 echo "vulhub GlassFish CVE-2017-1000028 Java8 acceptance passed"

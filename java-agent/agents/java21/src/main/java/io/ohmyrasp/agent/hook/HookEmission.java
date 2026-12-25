@@ -299,7 +299,9 @@ final class HookEmission {
   }
 
   static void rethrowIfBlocked(Throwable thrown) {
-    for (Throwable cause = thrown; cause != null; cause = cause.getCause()) if (cause instanceof OhMyRaspBlockException refused) throw refused;
+    Throwable cause = thrown;
+    // Two exceptions may name each other as the cause.
+    for (int depth = 0; cause != null && depth < 32; depth++, cause = cause.getCause()) if (cause instanceof OhMyRaspBlockException refused) throw refused;
   }
 
   static void quiet(String hook, Throwable throwable) {

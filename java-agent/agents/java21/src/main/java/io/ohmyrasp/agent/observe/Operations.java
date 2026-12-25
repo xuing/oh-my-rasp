@@ -32,6 +32,7 @@ import java.net.URL;
 import java.net.URLConnection;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.security.PrivilegedAction;
 import java.util.List;
 import java.util.Map;
@@ -60,9 +61,6 @@ public final class Operations {
   /** Who asked for the requests that an HTTP client sends from threads of its own. */
   private static final WeakOwners<RequestContext> ASKED_BY = new WeakOwners<>();
 
-  /** Streams that read objects straight from a request. */
-  private static final WeakOwners<Boolean> OBJECTS_SENT = new WeakOwners<>();
-
   /** The file that turned out last to hold no code. A log writes the same file all day. */
   private static volatile String plainFile;
 
@@ -82,15 +80,19 @@ public final class Operations {
 
   /** @return the request that the operation was compared with, or null */
   private static Sent judge(Operation operation, Content content, RequestContext request) {
+    return judge(new Live(operation, request, content), request);
+  }
+
+  private static Sent judge(Live seen, RequestContext request) {
+    Operation operation = seen.operation();
     return OwnRights.run(new PrivilegedAction<Sent>() {
       @Override
       public Sent run() {
         long started = System.nanoTime();
         try {
-          Live seen = new Live(operation, request, content);
           Verdict verdict = Checkpoint.judge(seen);
           RequestContext asking = seen.request() instanceof Arrival arrival ? arrival.context() : request;
-          if (verdict.choice() == null && request.active()) Habits.whileServing(operation);
+          if (verdict.choice() == null) seen.isTheProgramsOwn();
           Findings.report(operation, verdict, verdict.author() == Author.CONTENT ? seen.content() : null, asking, started);
           return seen.request();
         } catch (Throwable failure) {
@@ -102,9 +104,25 @@ public final class Operations {
   }
 
   /** What this thread is busy with, or null. */
-  private static Sent sent() {
+  static Sent sent() {
     RequestContext request = OhMyRaspHooks.currentRequest();
     return request.active() ? Inputs.of(request) : Arrivals.here();
+  }
+
+  /** The same as the rest of the agent writes a request down. */
+  public static RequestContext request() {
+    return written(sent());
+  }
+
+  private static RequestContext written(Sent request) {
+    return request instanceof Arrival message ? message.context() : OhMyRaspHooks.currentRequest();
+  }
+
+  /** The request that brought {@code text}, which another thread may have read, or null. */
+  static RequestContext bringing(String text) {
+    Sent request = sent();
+    if (request == null || !request.brought(text)) request = Arrivals.holding(text.getBytes(StandardCharsets.ISO_8859_1));
+    return request == null ? null : written(request);
   }
 
   public static void start(String[] argv) {
@@ -166,7 +184,8 @@ public final class Operations {
 
   /** @param directory an open directory that {@code path} starts from, or -1 */
   public static void openChannel(int directory, Object path, boolean read, boolean write) {
-    if (directory == -1 && (read || write)) file(path, write ? UseFile.Use.WRITE : UseFile.Use.READ);
+    if (off() || !read && !write) return;
+    file(directory == -1 || !(path instanceof Path below) ? path : HostFileSystem.below(directory, below), write ? UseFile.Use.WRITE : UseFile.Use.READ);
   }
 
   /** @param access what Windows is asked to allow. Programs also open files to look at their dates and sizes. */
@@ -179,7 +198,7 @@ public final class Operations {
     // A path may belong to a file system of its own, inside an archive or in memory. That is not a file of this machine.
     if (off() || path == null || !HostFileSystem.contains(path)) return;
     String member = use == UseFile.Use.WRITE ? Unpacking.name() : null;
-    String name = path.toString();
+    String name = Ask.text(path);
     if (use == UseFile.Use.READ && sent() == null) Settings.opened(name);
     boolean served = use != UseFile.Use.WRITE || !UseFile.isRunnable(name) || WebRoots.serve(name, ServedRequest.object());
     judge(new UseFile(name, use, served), member == null ? null : new Content(Content.Kind.ARCHIVE, member, false));
@@ -204,9 +223,9 @@ public final class Operations {
   public static void open(Object socket, SocketAddress address) {
     if (off() || !(address instanceof InetSocketAddress target)) return;
     OwnConnections.opened(socket, target.getAddress());
-    // Nobody from outside is there, or an HTTP client told us the whole URL just before.
+    // Nobody from outside is there.
     RequestContext request = OhMyRaspHooks.currentRequest();
-    if (Lookups.wasJudged(target) || !request.active() && !Arrivals.any()) return;
+    if (!request.active() && !Arrivals.any()) return;
     String host = Lookups.nameOf(target);
     String found = target.getAddress() == null ? null : target.getAddress().getHostAddress();
     judge(new Connect("tcp://" + inUrl(host) + ':' + target.getPort(), found), null, request);
@@ -221,7 +240,9 @@ public final class Operations {
   }
 
   public static void resolve(String host) {
-    if (!off() && host != null) judge(new Resolve(host));
+    if (off() || host == null) return;
+    judge(new Resolve(host));
+    if (Contents.hashesUrl()) judge(new Create("java.net.URL"), new Content(Content.Kind.OBJECTS, null, false));
   }
 
   /** The server at {@code from} told the program to go on to {@code host}. Who chose the first chose the second. */
@@ -325,7 +346,7 @@ public final class Operations {
   /** The program asks a directory for an object. A name may be an address of its own, and then that place answers. */
   public static void lookup(Object name) {
     if (off() || name == null) return;
-    String text = name.toString();
+    String text = Ask.text(name);
     int scheme = text.indexOf(':');
     int path = text.indexOf('/');
     if (path == 0 && text.startsWith("//")) judge(new Load("rmi:" + text, false));
@@ -342,11 +363,14 @@ public final class Operations {
   public static void loader(Object places) {
     if (off() || places == null) return;
     for (Object place : places instanceof Object[] all ? all : new Object[] {places}) {
-      String text = String.valueOf(place);
+      String text = place == null ? "" : Ask.text(place);
       if (text.startsWith("jar:")) text = text.substring(4);
       int host = text.indexOf("://") + 3;
       // Nearly all are files of this machine, and their addresses have no host.
       if (host > 2 && host < text.length() && text.charAt(host) != '/') judge(new Load(text, false));
+      else if (place instanceof URL file && SentFile.at(file) instanceof SentFile sent) {
+        judge(new Live(new Load(sent.path, false, true), sent), written(sent.message));
+      }
     }
   }
 
@@ -366,7 +390,7 @@ public final class Operations {
   }
 
   public static void attachment(Object location) {
-    if (!off() && location != null) include(location.toString(), null, false);
+    if (!off() && location != null) include(Ask.text(location), null, false);
   }
 
   private static void include(String location, String base, boolean definition) {
@@ -415,17 +439,8 @@ public final class Operations {
 
   /** A compiler reads a text of Java. */
   public static void compile(CharSequence source) {
-    if (!off() && source != null && source.length() > 0) judge(new Evaluate(source.toString(), Language.EXPRESSION));
-  }
-
-  /** {@code stream} is going to read objects from {@code input}. */
-  public static void objects(Object stream, Object input) {
-    if (!off() && input != null && Ask.isA(input.getClass(), "javax.servlet.ServletInputStream", "jakarta.servlet.ServletInputStream")) OBJECTS_SENT.put(stream, true);
-  }
-
-  /** The program reads the next object from {@code stream}. */
-  public static void readObject(Object stream) {
-    if (!off() && OBJECTS_SENT.get(stream) != null) Contents.begin(Content.Kind.OBJECTS, null, null);
+    String text = off() || source == null ? "" : Ask.text(source);
+    if (!text.isEmpty()) judge(new Evaluate(text, Language.EXPRESSION));
   }
 
   /** Data named a type, and a library looks for the class file of that name. */
@@ -474,14 +489,22 @@ public final class Operations {
     if (!off() && page != null && OhMyRaspHooks.currentRequest().active()) judge(new Serve(page, Serve.By.PROGRAM));
   }
 
-  /** The names of a form's fields may be paths into the program's objects. */
-  public static void request(RequestContext request) {
+  /** The program read parameters. Their {@code names} may be paths into its objects. */
+  public static void request(RequestContext request, Set<String> names) {
     if (off() || !request.active()) return;
-    for (String name : request.inputParameters().keySet()) {
+    for (String name : names) {
       if (name.indexOf('.') < 0 && name.indexOf('[') < 0) continue;
       var assign = new Assign(name);
       if (request.isNew(assign)) judge(assign, null, request);
     }
+  }
+
+  /** The innermost of the program's methods has answered the request. Its login may forget the client from here on. */
+  public static void answered() {
+    if (!off()) quietly(() -> OwnRights.run((PrivilegedAction<Void>) () -> {
+      Arrivals.answered(ServedRequest.object());
+      return null;
+    }));
   }
 
   /** The request is answered. This thread will serve others. */
@@ -490,5 +513,7 @@ public final class Operations {
     Answers.forget();
     Contents.forget();
     Unpacking.forget();
+    Lookups.forget();
+    Arrivals.goOn(null);
   }
 }

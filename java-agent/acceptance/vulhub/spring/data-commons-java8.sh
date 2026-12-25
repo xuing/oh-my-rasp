@@ -137,7 +137,6 @@ if docker exec "$protected_name" sh -c "test -e '${success_file}'"; then
   echo "protected Spring Data Commons created ${success_file} despite the agent" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Spring Data Commons CVE-2018-1273" \
-  request_expression_parameter_name spel_runtime
+ohmyrasp_expect_block "$protected_log" "Spring Data Commons CVE-2018-1273" write_code
 
 echo "vulhub Spring Data Commons CVE-2018-1273 Java8 acceptance passed"

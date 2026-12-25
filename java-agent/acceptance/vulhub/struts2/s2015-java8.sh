@@ -142,7 +142,7 @@ if docker exec "$protected_name" test -e "$marker_path"; then
   echo "protected Struts2 S2-015 created ${marker_path} despite the agent; status=${protected_status}" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Struts2 S2-015" ognl_blacklist request_expression_path
+ohmyrasp_expect_block "$protected_log" "Struts2 S2-015" write_code
 wait_for "$protected_name" "$protected_port"  # and the application still serves
 
 echo "vulhub Struts2 S2-015 Java8 acceptance passed"

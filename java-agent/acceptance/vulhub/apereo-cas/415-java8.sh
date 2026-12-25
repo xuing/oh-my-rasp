@@ -182,7 +182,7 @@ fi
 
 docker exec "${protected_name}" rm -f "${marker}"
 protected_status="$(send_login_payload "${protected_port}" "${protected_payload}" "${protected_response}")"
-ohmyrasp_expect_block "${protected_log}" "Apereo CAS 4.1" deserialization_webflow_state deserialization_blacklist
+ohmyrasp_expect_block "${protected_log}" "Apereo CAS 4.1" create_type
 if docker exec "${protected_name}" test -f "${marker}"; then
   echo "protected Apereo CAS 4.1 created ${marker} despite the agent; status=${protected_status}" >&2
   cat "${protected_log}" >&2 || true

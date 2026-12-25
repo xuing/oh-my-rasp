@@ -1,0 +1,102 @@
+package io.ohmyrasp.agent.asm;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.ohmyrasp.agent.core.Author;
+import io.ohmyrasp.agent.core.Evaluate;
+import io.ohmyrasp.agent.core.Start;
+import io.ohmyrasp.agent.fake.FakeRequest;
+import io.ohmyrasp.agent.hook.OhMyRaspBlockException;
+import io.ohmyrasp.agent.hook.OhMyRaspHooks;
+import io.ohmyrasp.agent.hook.ProgramTest;
+import java.io.Reader;
+import java.io.StringReader;
+import java.lang.reflect.InvocationTargetException;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+/** Real libraries, changed by the agent as it changes them in a program, do real work. */
+class LibrariesTest extends ProgramTest {
+  private static final String SOURCE = "public class Demo { public int one() { return 1; } }";
+
+  private static Object make(ClassLoader library, String type) throws Exception {
+    return library.loadClass(type).getConstructor().newInstance();
+  }
+
+  private static Object call(Object target, String method, Class<?>[] types, Object... arguments) throws Throwable {
+    try {
+      return (target instanceof Class<?> type ? type : target.getClass()).getMethod(method, types).invoke(target instanceof Class<?> ? null : target, arguments);
+    } catch (InvocationTargetException thrown) {
+      throw thrown.getCause();
+    }
+  }
+
+  private List<String> evaluated() {
+    return operations.stream().filter(seen -> seen.operation() instanceof Evaluate).map(seen -> ((Evaluate) seen.operation()).text()).toList();
+  }
+
+  @Test
+  void aCompilerOfJavaTellsItsSourceOnce() throws Throwable {
+    var janino = ClassFiles.library("org.codehaus.janino.", "org.codehaus.commons.");
+    call(make(janino, "org.codehaus.janino.SimpleCompiler"), "cook", new Class<?>[] {String.class}, SOURCE);
+    // The first argument is the name of a file, and nobody may take that for the source.
+    call(make(janino, "org.codehaus.janino.SimpleCompiler"), "cook", new Class<?>[] {String.class, String.class}, "Demo.java", SOURCE);
+    call(make(janino, "org.codehaus.janino.SimpleCompiler"), "cook", new Class<?>[] {String.class, Reader.class}, "Demo.java", new StringReader(SOURCE));
+    call(make(janino, "org.codehaus.janino.ScriptEvaluator"), "cook", new Class<?>[] {String.class}, "int a = 1;");
+    assertEquals(List.of(SOURCE, SOURCE, "int a = 1;"), evaluated());
+  }
+
+  @Test
+  void aTypeThatDataNamesIsNotFetchedFromAnotherServer() throws Throwable {
+    var json = ClassFiles.library("com.alibaba.fastjson.").loadClass("com.alibaba.fastjson.JSON");
+    var text = new Class<?>[] {String.class};
+    call(json, "parse", text, "{\"@type\":\"java.util.HashMap\",\"name\":\"a\"}");
+    // Fastjson puts slashes for the dots and asks its class loader, which takes this for an address (CVE-2022-25845 and later).
+    // It catches what we throw there and says itself that it does not know the type. Nothing was fetched.
+    assertThrows(RuntimeException.class, () -> call(json, "parse", text, "{\"@type\":\"http:..2130706433:19090.a\"}"));
+    assertEquals(List.of("load_code block"), events());
+    var gadget = refused(() -> call(json, "parse", text, "{\"@type\":\"com.sun.rowset.JdbcRowSetImpl\"}"));
+    assertEquals("create_type", gadget.detection().algorithm());
+    assertEquals(List.of("load_code block", "create_type block"), events());
+  }
+
+  /** Groovy asks it for a text in the middle of its own library. No code of the program is near by then. */
+  public static final class Starter {
+    @Override
+    public String toString() {
+      OhMyRaspHooks.beforeStart(new String[] {"uptime"});
+      return "started";
+    }
+  }
+
+  private static final String SCRIPT = "[new io.ohmyrasp.agent.asm.LibrariesTest.Starter()].join('')";
+
+  private Object runs(ClassLoader groovy, String script) throws Throwable {
+    return call(make(groovy, "groovy.lang.GroovyShell"), "evaluate", new Class<?>[] {String.class}, script);
+  }
+
+  @Test
+  void aScriptAnswersForWhatTheLibraryOfItsLanguageDoes() throws Throwable {
+    var groovy = ClassFiles.library("groovy.", "org.codehaus.groovy.", "org.apache.groovy.", "groovyjarjar");
+    var sent = FakeRequest.form("/console").with("script", SCRIPT);
+    serve(sent, () -> {
+      // An engine that is there to run scripts does so. What a script from outside does with the machine is another matter.
+      var thrown = refused(() -> runs(groovy, sent.getParameter("script")));
+      assertInstanceOf(OhMyRaspBlockException.class, thrown);
+      assertEquals("start_program", thrown.detection().algorithm());
+      assertEquals(Author.OUTSIDE, last().author());
+    });
+    assertEquals(List.of("uptime"), ((Start) operations.get(operations.size() - 1).operation()).argv());
+
+    // The same script is the program's own when nobody sent it, and then it may.
+    serve(FakeRequest.get("/console?script=status"), () -> assertEquals("started", runs(groovy, SCRIPT)));
+    assertEquals("start_program log", events().get(events().size() - 1));
+    int before = events().size();
+    assertEquals("started", runs(groovy, SCRIPT));
+    assertEquals(before, events().size());
+    assertTrue(evaluated().contains(SCRIPT));
+  }
+}

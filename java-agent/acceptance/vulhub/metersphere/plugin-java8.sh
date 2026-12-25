@@ -181,17 +181,6 @@ assert_no_protected_detection() {
   fi
 }
 
-assert_no_protected_plugin_file() {
-  docker exec "$protected_name" sh -c \
-    'find /opt/metersphere/data/body/plugin -name "*Evil.jar" -print 2>/dev/null' \
-    > "${protected_dir}/plugin-evil-files.txt" || true
-  if [[ -s "${protected_dir}/plugin-evil-files.txt" ]]; then
-    cat "${protected_dir}/plugin-evil-files.txt" >&2
-    echo "protected MeterSphere still wrote the malicious plugin jar" >&2
-    exit 1
-  fi
-}
-
 rm -rf "$baseline_dir" "$protected_dir" "$payload_dir"
 mkdir -p "$baseline_dir" "$protected_dir" "$payload_dir"
 docker rm -f -v "$baseline_name" "$protected_name" "$db_name" "$kafka_name" >/dev/null 2>&1 || true
@@ -231,7 +220,7 @@ docker rm -f -v "$baseline_name" >/dev/null 2>&1 || true
 start_metersphere "$protected_name" "$protected_port" \
   -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-  -e JAVA_TOOL_OPTIONS="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true -Dserver.servlet.context-parameters.[ohmyrasp.archiveUpload.POST/plugin/add]=deny"
+  -e JAVA_TOOL_OPTIONS="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true"
 wait_for_plugin_api "$protected_name" "$protected_port" "$protected_dir"
 
 if ! ohmyrasp_agent_started "$protected_log"; then
@@ -248,14 +237,13 @@ if [[ "$protected_upload_status" =~ ^2 ]]; then
   echo "protected MeterSphere plugin upload unexpectedly returned ${protected_upload_status}" >&2
   exit 1
 fi
-OHMYRASP_EVENT_TEXT='"decision_basis":"archive_upload_denied"' \
-  ohmyrasp_expect_block "$protected_log" "MeterSphere plugin upload" fileUpload_java_archive
-assert_no_protected_plugin_file
+# MeterSphere keeps the file, and is stopped when it loads classes from it.
+ohmyrasp_expect_block "$protected_log" "MeterSphere plugin upload" run_script
 
 custom_method "$protected_port" "touch ${marker}" "${protected_dir}/custom-touch.response" >/dev/null
 if docker exec "$protected_name" test -f "$marker"; then
   cat "${protected_dir}/custom-touch.response" >&2 || true
-  echo "protected MeterSphere plugin customMethod still created marker after blocked upload" >&2
+  echo "protected MeterSphere plugin customMethod still created marker after the plugin was refused" >&2
   exit 1
 fi
 

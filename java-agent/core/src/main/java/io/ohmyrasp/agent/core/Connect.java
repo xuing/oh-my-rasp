@@ -36,9 +36,37 @@ public record Connect(String url, String address, boolean redirected) implements
     return Address.isPrivate(destination) ? Choice.CONNECT_PRIVATE : null;
   }
 
+  /**
+   * Whether the author of the part decides what is asked there, and not only where the program goes. The machines of hosters
+   * answer only one kind of question.
+   */
+  boolean isAsked(Part part) {
+    return Address.choosesProtocol(url, part) || Address.isHosters(Address.destination(url, address)) || Address.isMoreThanHost(url, part);
+  }
+
+  /**
+   * Whether the program calls itself where it got {@code request}, and does it the way that everybody does. Somebody in the
+   * same network could have called there directly.
+   */
+  boolean isBackTo(Request request, Part part) {
+    return request != null && request.from() != Request.From.FAR && !redirected && request.port() > 0 && request.port() == Address.port(url)
+        && !Address.choosesProtocol(url, part) && !Address.isHosters(Address.destination(url, address));
+  }
+
   /** Whether the URL gives the place a name, so that the owner of the name says where it leads. */
   boolean isByName() {
     return !redirected && !Address.isNumeric(Address.host(url));
+  }
+
+  @Override
+  public boolean isKept() {
+    return true;
+  }
+
+  /** One client tells us the address before it connects, and another does not. They go to the same place. */
+  @Override
+  public Object shape() {
+    return redirected ? this : url;
   }
 
   @Override

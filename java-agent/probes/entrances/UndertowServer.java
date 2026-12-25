@@ -10,11 +10,16 @@ public final class UndertowServer {
     public static void main(String[] args) throws Exception {
         DeploymentInfo application = Servlets.deployment().setDeploymentName("app").setContextPath("/")
                 .setClassLoader(UndertowServer.class.getClassLoader())
-                .addFilter(Servlets.filter("gate", App.Gate.class))
+                .addFilter(Servlets.filter("gate", App.Gate.class).setAsyncSupported(true))
                 .addFilterUrlMapping("gate", "/*", DispatcherType.REQUEST)
                 .addServlets(Servlets.servlet("page", App.Page.class).addMapping("/page/*").addMapping("/"),
                         Servlets.servlet("raw", App.Raw.class).addMapping("/raw"),
-                        Servlets.servlet("forward", App.Forward.class).addMapping("/forward"));
+                        Servlets.servlet("forward", App.Forward.class).addMapping("/forward"),
+                        Servlets.servlet("settings", App.Settings.class).addMapping("/settings"),
+                        Servlets.servlet("document", App.Document.class).addMapping("/document/*"),
+                        Servlets.servlet("upload", App.Upload.class).addMapping("/upload").setMultipartConfig(App.uploads()),
+                        Servlets.servlet("later", App.Later.class).addMapping("/later").setAsyncSupported(true),
+                        Servlets.servlet("card", App.Card.class).addMapping("/card"));
         DeploymentManager manager = Servlets.defaultContainer().addDeployment(application);
         manager.deploy();
         Undertow server = Undertow.builder().addHttpListener(0, "127.0.0.1").setHandler(manager.start()).build();

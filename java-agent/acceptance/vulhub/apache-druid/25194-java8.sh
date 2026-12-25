@@ -227,7 +227,7 @@ protected_status="$(
     "${protected_response}" \
     "${protected_ldap_log}"
 )"
-ohmyrasp_expect_block "${protected_log}" "Druid CVE-2023-25194" jndi_jaas_config jndi_disable_all
+ohmyrasp_expect_block "${protected_log}" "Druid CVE-2023-25194" load_code
 
 if grep -q "Connection received" "${protected_ldap_log}"; then
   echo "protected Druid CVE-2023-25194 reached attacker LDAP despite RASP; status=${protected_status}" >&2

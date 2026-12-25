@@ -106,7 +106,8 @@ send_exploit() {
       --data-binary "${payload}" \
       "http://127.0.0.1:${port}/service/rest/beta/repositories/go/group"
   )"
-  if [[ "${status}" != "400" && "${status}" != "201" ]]; then
+  # 302 leads to the page for blocked requests.
+  if [[ "${status}" != "400" && "${status}" != "201" && "${status}" != "302" ]]; then
     echo "Nexus CVE-2020-10199 exploit request failed on port ${port}; status=${status}" >&2
     cat "${response_file}" >&2 || true
     return 1
@@ -181,7 +182,7 @@ fi
 
 docker exec "${protected_name}" rm -f "${marker}"
 send_exploit "${protected_port}" "${protected_response}"
-ohmyrasp_expect_block "${protected_log}" "Nexus CVE-2020-10199" el_runtime
+ohmyrasp_expect_block "${protected_log}" "Nexus CVE-2020-10199" write_code
 
 if docker exec "${protected_name}" test -f "${marker}"; then
   echo "protected Nexus CVE-2020-10199 exploit created marker despite RASP" >&2

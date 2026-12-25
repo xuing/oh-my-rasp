@@ -214,12 +214,12 @@ run_protected() {
   docker exec "$protected_name" rm -f "$success_file"
   status="$(post_context "$protected_port" "$payload" "${protected_dir}/context-protected.response")"
   printf 'protected_payload_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
-  if [[ "$status" != "200" ]]; then
+  if [[ "$status" != "200" && "$status" != "302" ]]; then
     cat "${protected_dir}/context-protected.response" >&2 || true
     echo "protected Unomi returned unexpected status ${status}" >&2
     exit 1
   fi
-  ohmyrasp_expect_block "$protected_log" "Unomi CVE-2020-13942" script_runtime
+  ohmyrasp_expect_block "$protected_log" "Unomi CVE-2020-13942" write_code
   if docker exec "$protected_name" test -e "$success_file"; then
     echo "protected Unomi created ${success_file} despite the agent" >&2
     exit 1

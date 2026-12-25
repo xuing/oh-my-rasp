@@ -27,7 +27,7 @@ public class ContentsTest {
   private static Sent request(Request.Caller caller, String body) {
     return new Sent() {
       @Override
-      public List<Input> inputs() {
+      List<Input> read() {
         return List.of(new Input("body", body));
       }
 

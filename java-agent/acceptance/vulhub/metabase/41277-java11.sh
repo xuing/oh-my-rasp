@@ -112,6 +112,6 @@ if grep -q 'root:x:0:0:' "${protected_dir}/geojson.response" ||
   exit 1
 fi
 OHMYRASP_EVENT_TEXT='"path":"/etc/passwd"' \
-  ohmyrasp_expect_block "$protected_log" "Metabase CVE-2021-41277" readFile_unwanted
+  ohmyrasp_expect_block "$protected_log" "Metabase CVE-2021-41277" read_private
 
 echo "vulhub Metabase CVE-2021-41277 Java11 acceptance passed"

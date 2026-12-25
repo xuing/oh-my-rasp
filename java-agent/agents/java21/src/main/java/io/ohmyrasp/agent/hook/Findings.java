@@ -16,6 +16,7 @@ import io.ohmyrasp.agent.core.Verdict;
 import io.ohmyrasp.agent.http.BodyEvidence;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.observe.Operations;
 import io.ohmyrasp.agent.rules.RuleIds;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -51,20 +52,30 @@ public final class Findings {
     if (verdict.action() == Action.ALLOW) {
       Choice usual = operation.whole();
       if (usual != null) HookEmission.recordRuleTiming(ORDINALS[usual.ordinal()], false, started);
-      if (operation instanceof Query query) match("sql_regex", query.text(), request, started);
-      if (operation instanceof Evaluate evaluate) match("eval_regex", evaluate.text(), request, started);
-      if (SemanticHooks.isActive()) ask(operation, request);
+      askCustomer(operation, request, started);
       return;
     }
     Map<String, String> details = new LinkedHashMap<>();
     details.put("decision_basis", basis(verdict, content));
     if (verdict.place() != null) details.put(BodyEvidence.PARAMETER, name(verdict.place()));
-    details.put(operand(operation), String.join(" ", operation.texts()));
+    // The core also looks at the suffix of a file and at what goes into it. The path that a reader gets is only the path.
+    details.put(operand(operation), operation instanceof UseFile file ? file.path() : String.join(" ", operation.texts()));
     details.put("decided", verdict.part());
     int rule = verdict.choice().ordinal();
     Detection finding = Detection.log(RuleIds.hookOf(RULES[rule]), RULES[rule], 95, verdict.explain(), request, details);
-    if (verdict.action() == Action.RECORD) HookEmission.emitAdvisoryLog(finding);
-    else HookEmission.emit(finding, started);
+    if (verdict.action() == Action.BLOCK) {
+      HookEmission.emit(finding, started);
+      return;
+    }
+    HookEmission.emitAdvisoryLog(finding);
+    askCustomer(operation, request, started);
+  }
+
+  /** The agent lets this pass. What a customer added may still stop it. */
+  private static void askCustomer(Operation operation, RequestContext request, long started) {
+    if (operation instanceof Query query) match("sql_regex", query.text(), request, started);
+    if (operation instanceof Evaluate evaluate) match("eval_regex", evaluate.text(), request, started);
+    if (SemanticHooks.isActive()) ask(operation, request.active() ? request : Operations.request());
   }
 
   /** Who decided: the request, a known attack, or the kind of content. */
@@ -79,7 +90,7 @@ public final class Findings {
   /** The name of the field alone, of a place such as {@code parameter id}. */
   private static String name(String place) {
     int space = place.indexOf(' ');
-    return space < 0 ? place : place.substring(space + 1);
+    return space < 0 || place.startsWith("answer ") ? place : place.substring(space + 1);
   }
 
   private static String operand(Operation operation) {

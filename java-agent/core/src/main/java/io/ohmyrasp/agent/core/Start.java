@@ -66,6 +66,11 @@ public record Start(List<String> argv, List<String> settings, String script) imp
   }
 
   @Override
+  public boolean isKept() {
+    return true;
+  }
+
+  @Override
   public boolean isKnownAttack() {
     for (String argument : argv) if (KnownAttack.isReverseShell(argument) || KnownAttack.namesCallback(argument)) return true;
     int inline = CommandLine.of(argv).script();

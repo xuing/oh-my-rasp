@@ -10,6 +10,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.security.KeyStore;
@@ -134,6 +135,12 @@ public final class OwnServers {
             case "connect":
                 connecting.connect(value.substring(0, value.indexOf(':')), Integer.parseInt(value.substring(value.indexOf(':') + 1)));
                 return "connected";
+            case "fetch":
+                try (InputStream page = new URL(value).openStream()) {
+                    return "fetched " + page.read();
+                } catch (IOException nothing) {
+                    return "nothing there";
+                }
             case "look up":
                 try {
                     return "found " + new InitialContext().lookup(value);

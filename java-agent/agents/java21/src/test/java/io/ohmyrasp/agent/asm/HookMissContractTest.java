@@ -36,7 +36,7 @@ final class HookMissContractTest {
   void aHookThatDidNotApply(@TempDir Path dir) throws Exception {
     Path log = dir.resolve("events.jsonl");
     HookMisses.start(HookExpectations.parse(TABLE), new HookMissLines(logger(log)), true);
-    Path jar = jar(dir.resolve("mybatis-9.9.9.jar"), "9.9.9");
+    Path jar = jar(dir.resolve("struts2-core-9.9.9.jar"), "9.9.9");
 
     transform(HANDLER, classWith(HANDLER, CHANGED), domain(jar.toUri().toURL()));
 
@@ -49,7 +49,7 @@ final class HookMissContractTest {
     HookMissLines real = new HookMissLines(logger(log));
     StringBuilder table = new StringBuilder();
     for (int i = 0; i <= HookMisses.LIMIT; i++) {
-      table.append("SqlHookModule org/h2/jdbc/Missing").append(i).append(" report execute(Ljava/lang/String;)Z\n");
+      table.append("EvaluateHookModule org/h2/jdbc/Missing").append(i).append(" report execute(Ljava/lang/String;)Z\n");
     }
     // Only the last line reaches the log: the lines before it are the other golden file's kind.
     HookMisses.start(HookExpectations.parse(table.toString()), new HookMissSink() {

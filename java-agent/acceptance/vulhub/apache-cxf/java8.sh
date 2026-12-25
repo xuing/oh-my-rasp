@@ -166,7 +166,7 @@ run_protected() {
     echo "protected CXF still disclosed /etc/hosts through the XOP file reference" >&2
     exit 1
   fi
-  ohmyrasp_expect_block "$protected_log" "CXF CVE-2024-28752" ssrf_protocol
+  ohmyrasp_expect_block "$protected_log" "CXF CVE-2024-28752" read_private
 }
 
 rm -rf "$baseline_dir" "$protected_dir"

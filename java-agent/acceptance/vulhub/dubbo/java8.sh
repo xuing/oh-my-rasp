@@ -216,7 +216,7 @@ run_protected() {
     echo "protected Dubbo created ${success_file} despite the agent" >&2
     exit 1
   fi
-  ohmyrasp_expect_block "$protected_log" "Dubbo CVE-2019-17564" deserialization_blacklist
+  ohmyrasp_expect_block "$protected_log" "Dubbo CVE-2019-17564" create_type
 }
 
 rm -rf "$baseline_dir" "$protected_dir"

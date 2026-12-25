@@ -252,7 +252,6 @@ if ! grep -q '^TIMEOUT ' "$protected_listener"; then
   echo "protected XStream CVE-2021-21351 still reached the outbound LDAP listener" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "XStream CVE-2021-21351" \
-  request_xml_polymorphic_gadget deserialization_polymorphic_type
+ohmyrasp_expect_block "$protected_log" "XStream CVE-2021-21351" create_type
 
 echo "vulhub XStream CVE-2021-21351 Java8 acceptance passed"

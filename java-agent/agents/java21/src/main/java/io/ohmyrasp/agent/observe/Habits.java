@@ -1,10 +1,6 @@
 package io.ohmyrasp.agent.observe;
 
-import io.ohmyrasp.agent.core.Connect;
-import io.ohmyrasp.agent.core.Database;
-import io.ohmyrasp.agent.core.Load;
 import io.ohmyrasp.agent.core.Operation;
-import io.ohmyrasp.agent.core.Start;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -19,11 +15,6 @@ final class Habits {
   private static final Map<Class<?>, Map<Object, Boolean>> KNOWN = new ConcurrentHashMap<>();
 
   private Habits() {}
-
-  /** A request is being served, and it has nothing to do with {@code operation}. We only note what other threads may do too, and what is rare. */
-  static void whileServing(Operation operation) {
-    if (operation instanceof Connect || operation instanceof Database || operation instanceof Start || operation instanceof Load) add(operation);
-  }
 
   static void add(Operation operation) {
     Map<Object, Boolean> known = of(operation);

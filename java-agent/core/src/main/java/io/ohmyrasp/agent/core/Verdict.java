@@ -18,7 +18,7 @@ public record Verdict(Action action, Choice choice, Author author, String text, 
     return text.substring(from, to);
   }
 
-  /** One sentence that says who decided what, with what text. */
+  /** One sentence that says who decided what, with what text. What becomes of it, the mode and the policy decide later. */
   public String explain() {
     if (choice == null) return "Nothing in this operation was decided by anyone but the program.";
     String who = switch (author) {
@@ -27,11 +27,6 @@ public record Verdict(Action action, Choice choice, Author author, String text, 
       case CONTENT -> "Content being interpreted";
       case UNKNOWN -> "Someone we cannot name";
     };
-    String how = switch (action) {
-      case ALLOW -> "Allowed";
-      case RECORD -> "Recorded";
-      case BLOCK -> "Blocked";
-    };
-    return who + " decided " + choice.meaning + ", with \"" + part() + "\" in \"" + text + "\". " + how + ".";
+    return who + " decided " + choice.meaning + ", with \"" + part() + "\" in \"" + text + "\".";
   }
 }

@@ -39,25 +39,25 @@ final class HookMissesTest {
   @Test
   void theTableIsReadByClass() {
     HookExpectations table = HookExpectations.parse("# comment\n\n"
-        + "SqlHookModule a/B report m(I)V m(J)V n()V\n"
-        + "ExpressionHookModule a/B absent m(I)V\n");
+        + "QueryHookModule a/B report m(I)V m(J)V n()V\n"
+        + "EvaluateHookModule a/B absent m(I)V\n");
 
     assertEquals(2, table.size());
     HookExpectation[] pairs = table.forClass("a/B");
     assertEquals(2, pairs.length);
     assertNull(table.forClass("a/C"));
-    assertEquals("SqlHookModule", pairs[0].unit);
+    assertEquals("QueryHookModule", pairs[0].unit);
     assertArrayEquals(new String[] {"m(I)V", "m(J)V", "n()V"}, pairs[0].methods);
     assertArrayEquals(new String[] {"m", "n"}, pairs[0].names);
     assertFalse(pairs[0].absentIsVersionGap);
     assertArrayEquals(new String[0], pairs[0].callees[0], "a table written by hand may leave a callee out");
-    assertEquals("ExpressionHookModule", pairs[1].unit);
+    assertEquals("EvaluateHookModule", pairs[1].unit);
     assertTrue(pairs[1].absentIsVersionGap);
   }
 
   @Test
   void aMalformedTableIsRejected() {
-    for (String line : Arrays.asList("SqlHookModule a/B report", "SqlHookModule a/B maybe m()V", "SqlHookModule a/B report m")) {
+    for (String line : Arrays.asList("QueryHookModule a/B report", "QueryHookModule a/B maybe m()V", "QueryHookModule a/B report m")) {
       assertThrows(IllegalArgumentException.class, () -> HookExpectations.parse(line + "\n"), line);
     }
   }

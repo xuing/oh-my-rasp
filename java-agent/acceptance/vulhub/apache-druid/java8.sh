@@ -131,8 +131,8 @@ run_baseline_sampler() {
 }
 
 run_protected_sampler() {
-  # The JavaScript in the request, the listing of the /etc it names, and the JavaScript when it runs.
-  local rules=(request_dynamic_script_config directory_userinput javascript_runtime)
+  # The listing of the /etc that the request names, and the program that its JavaScript starts.
+  local rules=(read_private start_program)
   local payload="${protected_dir}/sampler-payload.json"
   local status
   local response

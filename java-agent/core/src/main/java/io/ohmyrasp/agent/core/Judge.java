@@ -75,8 +75,10 @@ public final class Judge {
   private static Verdict stronger(Verdict before, Choice choice, Part part, String text, Observation seen) {
     if (choice.when(part.author()) != Action.BLOCK) return before;
     Action action = asUsual(choice, part, text, seen);
-    // What somebody else decided is kept, also when he may.
-    if (before.choice() != null && action.compareTo(before.action()) <= 0) return before;
+    // What somebody else decided is kept, also when he may. Of two parts that weigh the same, the longer one says more: in
+    // files/../../etc/passwd the first slash is in the request too.
+    int weighs = action.compareTo(before.action());
+    if (before.choice() != null && (weighs < 0 || weighs == 0 && part.to() - part.from() <= before.to() - before.from())) return before;
     return new Verdict(action, choice, part.author(), text, part.from(), part.to(), part.place());
   }
 
@@ -94,9 +96,15 @@ public final class Judge {
       if (part.author() == Author.CONTENT) return request == null ? Action.ALLOW : Action.RECORD;
       if (letIn && content.outside()) return Action.RECORD;
     }
+    // What people whom the program let in have sent before is how they set it up.
+    boolean isSetting = letIn && part.author() == Author.OUTSIDE && request != null && request.isAnswered();
     return switch (choice) {
-      // Members of a cluster tell each other where they are. When all run on one machine, that is where they are.
-      case CONNECT_INSIDE -> isHere && !Address.choosesProtocol(text, part) ? Action.ALLOW : Action.BLOCK;
+      // Members of a cluster tell each other where they are. When all run on one machine, that is where they are. Products
+      // are told the names of their mail server and their database, and many of those run on the same machine too. The
+      // program says there what it says to every server, unless it was told that as well.
+      case CONNECT_INSIDE -> isHere && !Address.choosesProtocol(text, part) ? Action.ALLOW
+          : isSetting || seen.operation() instanceof Connect connect
+              && (caller != Request.Caller.STRANGER && !connect.isAsked(part) || connect.isBackTo(request, part)) ? Action.RECORD : Action.BLOCK;
       // A client in the same network could go there itself. One from outside may know a name in it, such as the place where
       // the whole company logs in, but it does not know the numbers.
       case CONNECT_PRIVATE -> letIn ? Action.RECORD : request == null || request.from() != Request.From.FAR ? Action.ALLOW
@@ -104,9 +112,11 @@ public final class Judge {
       // A program that asks itself for a page has no login to get past.
       case MISLEAD_CHECK -> isHere ? Action.ALLOW : Action.BLOCK;
       // Many products have a console for statements and a login of their own that we cannot read. Some servers are asked in
-      // a programming language, as others are in SQL. What a script then does is judged by itself.
+      // a programming language, as others are in SQL, and some are there to run the programs that people send them. What a
+      // script then does is judged by itself.
       case QUERY_GRAMMAR, WRITE_CODE, RUN_SCRIPT, DEPLOY -> {
-        boolean isQuestion = choice == Choice.QUERY_GRAMMAR || seen.operation() instanceof Evaluate code && code.language() == Language.SCRIPT;
+        boolean isQuestion = choice == Choice.QUERY_GRAMMAR || seen.operation() instanceof Load
+            || seen.operation() instanceof Evaluate code && code.language() == Language.SCRIPT;
         // A script may be whole and still stand below lines of the program.
         if (choice != Choice.RUN_SCRIPT && !part.covers(0, text.length())) yield Action.BLOCK;
         // Whoever speaks the protocol of a database does nothing else.
@@ -120,6 +130,7 @@ public final class Judge {
       // its operating system. Nobody has to climb out of the directory that the program chose.
       case WRITE_ELSEWHERE -> Places.isPrivate(text) || Places.climbs(text) ? Action.BLOCK
           : part.author() == Author.CONTENT && seen.content() == null ? Action.ALLOW : letIn && part.author() == Author.OUTSIDE && part.covers(0, text.length()) ? Action.RECORD : Action.BLOCK;
+      case START_PROGRAM, LOAD_CODE, READ_PRIVATE -> isSetting ? Action.RECORD : Action.BLOCK;
       default -> Action.BLOCK;
     };
   }

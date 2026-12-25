@@ -29,9 +29,9 @@ spec.loader.exec_module(hookmap)
 
 
 def hooked_methods(hook_map) -> dict:
-    """(library, version) -> set of (class, method, descriptor) hooked on a named target."""
+    """(library, version) -> set of (class, method, descriptor) that a hook is in."""
     found: dict = collections.defaultdict(set)
-    for row in hookmap.named_rows(hook_map):
+    for row in hook_map.rows:
         found[(row.library, row.version)].add((row.cls, row.method, row.descriptor))
     return found
 
@@ -42,7 +42,7 @@ def gaps(libraries, hook_map) -> list[tuple[str, str, str, list[str]]]:
     The unit is class and method name; descriptors that differ between versions count as one method.
     """
     by_method: dict = collections.defaultdict(set)
-    for row in hookmap.named_rows(hook_map):
+    for row in hook_map.rows:
         by_method[(row.library, row.cls, row.method)].add(row.version)
     grouped: dict = collections.defaultdict(list)
     for (library, cls, method), versions in sorted(by_method.items()):
@@ -73,25 +73,6 @@ def render() -> str:
     w("[`recorded/primary.txt`](../probes/hook-targets/recorded/primary.txt), the versions and why they")
     w("were chosen in [`libraries.toml`](../probes/hook-targets/libraries.toml).")
     w("")
-    w("A hooked method is one class, method and descriptor that the agent rewrites to call into itself. The")
-    w("call-site rewriting that the agent applies to any class (JDBC and multipart call sites) is not")
-    w("counted, only hooks on named targets.")
-    w("")
-    w("## What the map does not show")
-    w("")
-    w("The transformers run on class files with no class loader that resolves anything and with")
-    w("`classBeingRedefined` unset, so that the result does not depend on the checker's classpath. Two paths")
-    w("of the running agent are therefore absent from the map and no recorded row speaks for them:")
-    w("")
-    w("- The JDBC hook that recognises an already-loaded statement implementation which inherits a JDBC")
-    w("  interface keys on the loaded class, not on its bytes. A driver class matched only that way is not")
-    w("  listed here.")
-    w("- Behaviour that depends on a loader other than a plain application loader, such as an OSGi framework")
-    w("  loader.")
-    w("")
-    w("Entries under `META-INF/versions/` are scanned for multi-release JARs (`Multi-Release: true`) and")
-    w("recorded with that prefix; a JAR that is not multi-release does not load them, so they are skipped.")
-    w("")
     w("## At run time")
     w("")
     w("The agent JAR carries a table derived from this map: per hook module, the classes it hooks on some")
@@ -115,6 +96,8 @@ def render() -> str:
     w("| Library | Version | Hooked methods |")
     w("|---|---|--:|")
     for library in libraries:
+        if library.links:
+            continue
         for version in library.versions:
             note = " (no hook, see below)" if version in library.none else ""
             w(f"| `{library.id}` | {version}{note} | {len(counts.get((library.id, version), ()))} |")

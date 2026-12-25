@@ -156,8 +156,7 @@ run_protected() {
   docker exec "$protected_name" rm -f "$success_file"
   run_exploit "$protected_dir"
 
-  ohmyrasp_expect_block "$protected_log" "RMI Registry direct exploit" \
-    deserialization_blacklist deserialization_rmi_transport
+  ohmyrasp_expect_block "$protected_log" "RMI Registry direct exploit" create_type
   if docker exec "$protected_name" sh -c "test -e '${success_file}'"; then
     cat "$protected_log" >&2 || true
     echo "protected RMI Registry direct exploit created ${success_file} despite the agent" >&2

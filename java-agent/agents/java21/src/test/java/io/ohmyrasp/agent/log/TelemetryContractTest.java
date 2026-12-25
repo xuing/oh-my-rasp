@@ -31,8 +31,8 @@ final class TelemetryContractTest {
   @Test
   void ruleTimingTelemetryMatchesGoldenContract() {
     RuleTimer timer = new RuleTimer();
-    timer.recordSample("sql_userinput", true, 10000L);
-    timer.recordSample("sql_userinput", false, 5000L);
+    timer.recordSample("query_grammar", true, 10000L);
+    timer.recordSample("query_grammar", false, 5000L);
     List<String> lines = timer.drainLines(30000L, ContractFiles.FIXED_TIMESTAMP);
     ContractFiles.assertGolden("events/primary/telemetry-rule-timing.json", lines.get(0));
   }

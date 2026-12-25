@@ -111,10 +111,10 @@ if docker exec "$protected_name" test -e "$marker"; then
   echo "protected Struts2 S2-059 created ${marker} despite the agent" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Struts2 S2-059" request_expression_parameter ognl_blacklist
+ohmyrasp_expect_block "$protected_log" "Struts2 S2-059" write_code
 # The first request runs nothing, but it would leave the application open to every later one.
 for _ in $(seq 1 30); do
-  blocked="$(grep -cE '"algorithm":"(request_expression_parameter|ognl_blacklist)".*"action":"block"' "$protected_log" || true)"
+  blocked="$(grep -cE '"algorithm":"write_code".*"action":"block"' "$protected_log" || true)"
   (( blocked < 2 )) || break
   sleep 1
 done

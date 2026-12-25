@@ -141,7 +141,6 @@ if [[ "$protected_status" == "000" ]] \
   echo "protected H2 CVE-2022-23221 login payload was not blocked before command output" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "H2 CVE-2022-23221" \
-  request_dynamic_script_config jdbc_h2_init
+ohmyrasp_expect_block "$protected_log" "H2 CVE-2022-23221" load_code
 
 echo "vulhub H2 CVE-2022-23221 Java8 acceptance passed"

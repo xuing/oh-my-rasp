@@ -145,7 +145,7 @@ run_case() {
     -H 'Content-Type: application/json' \
     -d "$payload" \
     "http://127.0.0.1:${protected_port}/api/jolokia/" || true
-  ohmyrasp_expect_block "$protected_log" "ActiveMQ ${version}" jmx_remote_config
+  ohmyrasp_expect_block "$protected_log" "ActiveMQ ${version}" load_code
   if grep -q 'web-jsptaglibrary' "$protected_log"; then
     cat "$protected_log" >&2
     echo "ActiveMQ runtime JSP tag library DTD was incorrectly reported as XXE on ${version}" >&2

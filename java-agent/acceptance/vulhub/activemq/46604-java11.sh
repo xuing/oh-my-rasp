@@ -200,7 +200,7 @@ run_protected() {
     echo "protected ActiveMQ CVE-2023-46604 created ${success_file}" >&2
     exit 1
   fi
-  ohmyrasp_expect_block "$protected_log" "ActiveMQ CVE-2023-46604" deserialization_protocol_class
+  ohmyrasp_expect_block "$protected_log" "ActiveMQ CVE-2023-46604" create_type
   printf 'protected_marker=absent\n' >> "${protected_dir}/attempts.log"
 }
 
