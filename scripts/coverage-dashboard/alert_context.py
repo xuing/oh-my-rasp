@@ -74,7 +74,11 @@ OLDER = re.compile(r"^java(?:8|11|17)_")
 
 
 def artifact(event, data):
-    """Recognize a background write attempt only. A JAR entry does not establish trusted content."""
+    """Recognize a background write attempt only. A JAR entry does not establish trusted content.
+
+    Only agents up to 0.5 wrote `evidence_scope`. A present event has neither that field nor these conditions, and says
+    in `decision_basis` who decided the operation, so it is never taken for one of these.
+    """
     path = data.get("path")
     if (event.get("kind") != "detection" or "event" in event
             or event.get("evidence_scope") != "background" or event.get("confidence") != 90

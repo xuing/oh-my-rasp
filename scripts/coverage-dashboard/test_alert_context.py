@@ -128,6 +128,13 @@ class ContextTest(unittest.TestCase):
                        dict(decision_basis="module_cache_class")):
             self.assertIsNone(alert_context.operation(dict(event, details=dict(details, **change))))
 
+    def test_a_present_event_is_not_taken_for_a_background_write_of_an_older_agent(self):
+        event = dict(kind="detection", action="log", algorithm="write_runnable", hook="writeFile", confidence=95,
+                     details=dict(path="/srv/app/lib/Example.jar", decided="/srv/app/lib/Example.jar",
+                                  decision_basis="known_attack"),
+                     request=dict(method="", uri="", query="", parameters={}, headers={}))
+        self.assertIsNone(alert_context.operation(event))
+
     def test_http_operation_is_known_without_claiming_a_request_or_test_owner(self):
         examples = [
             ("java8_request_default_credential", "HttpServlet.service",
