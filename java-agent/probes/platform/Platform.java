@@ -18,9 +18,11 @@ import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -138,6 +140,14 @@ public final class Platform {
         all.put("write/asynchronous channel", request -> {
             try (AsynchronousFileChannel channel = AsynchronousFileChannel.open(UPLOADS.resolve(request.getParameter("name")), StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
                 channel.write(ByteBuffer.wrap(request.getParameter("text").getBytes("UTF-8")), 0).get();
+            }
+            return "written";
+        });
+        all.put("write/open directory", request -> {
+            // The system finds the name below a directory that is open, so a path of the file is never written down.
+            try (SecureDirectoryStream<Path> directory = (SecureDirectoryStream<Path>) Files.newDirectoryStream(UPLOADS);
+                    SeekableByteChannel channel = directory.newByteChannel(Paths.get(request.getParameter("name")), EnumSet.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE))) {
+                channel.write(ByteBuffer.wrap(request.getParameter("text").getBytes("UTF-8")));
             }
             return "written";
         });

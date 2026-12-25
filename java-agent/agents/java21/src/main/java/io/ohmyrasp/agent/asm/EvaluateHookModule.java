@@ -17,26 +17,26 @@ final class EvaluateHookModule extends HookTable {
         mvel       org/mvel2/MVEL                                               FIRST            eval* compile*
         jexl       org/apache/commons/jexl/ExpressionFactory                    FIRST            createExpression
         jexl       org/apache/commons/jexl/ScriptFactory                        FIRST            createScript
-        jexl       org/apache/commons/jexl2/JexlEngine                          FIRST            createExpression createScript parse
+        jexl       org/apache/commons/jexl2/JexlEngine                          FIRST            createExpression createScript
         jexl       org/apache/commons/jexl2/UnifiedJEXL                         FIRST            createTemplate parse
-        jexl       org/apache/commons/jexl2/internal/*                          FIRST            compile parse evaluate execute <init>
+        jexl       org/apache/commons/jexl2/internal/*                          FIRST            <init>
         jexl       org/apache/commons/jexl3/JexlEngine                          FIRST            createExpression createScript
-        jexl       org/apache/commons/jexl3/internal/*                          FIRST            createExpression createScript createTemplate compile parse evaluate execute <init>
+        jexl       org/apache/commons/jexl3/internal/*                          FIRST            createExpression createScript createTemplate parse <init>
         expression javax/el/ELProcessor                                         FIRST            eval getValue setValue
         expression jakarta/el/ELProcessor                                       FIRST            eval getValue setValue
         el         */ExpressionFactoryImpl                                      FIRST            createValueExpression createMethodExpression
-        el         */lang/ExpressionBuilder                                     FIRST            createNode build <init>
+        el         */lang/ExpressionBuilder                                     FIRST            createNode <init>
         freemarker freemarker/core/Environment                                  THIS             process
         template   org/apache/velocity/app/VelocityEngine                       LAST             evaluate
         template   org/apache/velocity/app/Velocity                             LAST             evaluate
         template   org/apache/velocity/runtime/RuntimeInstance                  LAST             evaluate
         xpath      com/sun/org/apache/xpath/internal/jaxp/XPath*                FIRST            evaluate compile
         xpath      org/apache/xpath/jaxp/XPath*                                 FIRST            evaluate compile
-        xpath      org/jaxen/BaseXPath                                          FIRST            evaluate selectNodes selectSingleNode <init>
-        jxpath     org/apache/commons/jxpath/JXPathContext                      FIRST            compile getValue setValue iterate selectNodes selectSingleNode removePath createPath createPathAndSetValue
-        jxpath     org/apache/commons/jxpath/ri/JXPath*                         FIRST            compile getValue setValue iterate selectNodes selectSingleNode removePath createPath createPathAndSetValue <init>
+        xpath      org/jaxen/BaseXPath                                          FIRST            <init>
+        jxpath     org/apache/commons/jxpath/JXPathContext                      FIRST            compile selectNodes selectSingleNode
+        jxpath     org/apache/commons/jxpath/ri/JXPath*                         FIRST            getValue setValue iterate removePath createPath createPathAndSetValue <init>
         expression com/googlecode/aviator/AviatorEvaluator*                     FIRST            execute compile innerCompile
-        expression com/ql/util/express/ExpressRunner                            FIRST            execute compile eval
+        expression com/ql/util/express/ExpressRunner                            FIRST            execute
         expression com/alibaba/qlexpress4/Express4Runner                        FIRST            execute executeTemplate executeWithAliasObjects addFunctionsDefinedInScript
         jiffle     it/geosolutions/jaiext/jiffle/Jiffle*                        FIRST            setScript script <init>
         script     *ScriptEngine                                                FIRST            eval compile

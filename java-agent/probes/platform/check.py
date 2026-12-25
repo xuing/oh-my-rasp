@@ -60,6 +60,8 @@ READS = [case for way in ("RandomAccessFile", "FileChannel", "byte channel", "as
 WRITES = [case for way in ("RandomAccessFile", "FileChannel", "asynchronous channel", "copy in") for case in (
     Case(f"upload a note with {way}", f"write/{way}", {"name": f"{way}.txt", "text": "see <% page %>"}),
     Case(f"upload a page with {way}", f"write/{way}", {"name": "page.jsp", "text": PAGE}, "write_runnable"))]
+RELATIVE = [Case("upload a note below an open directory", "write/open directory", {"name": "open directory.txt", "text": "see <% page %>"}, windows=False),
+            Case("upload a page below an open directory", "write/open directory", {"name": "page.jsp", "text": PAGE}, "write_runnable", windows=False)]
 COPIES = [case for way in ("copy a file", "transfer a file") for case in (
     Case(f"{way} to a picture", f"write/{way}", {"name": f"{way}.png"}),
     Case(f"{way} to a page", f"write/{way}", {"name": "page.jsp"}, "write_runnable"))]
@@ -81,7 +83,7 @@ CASES = [
     Case("walk own files", "walk", {"name": "."}),
     Case("walk a private directory", "walk", {"name": CLIMB + PRIVATE_DIRECTORY}, "read_elsewhere", DIRECTORY_SHOWS),
 
-    *WRITES, *COPIES, *TITLES,
+    *WRITES, *RELATIVE, *COPIES, *TITLES,
     Case("page in an archive", "write/member of an archive", {"name": "page.jsp", "text": PAGE}),
     Case("stream of a page", "write/RandomAccessFile", {"name": "page.jsp::$DATA", "text": PAGE}, "write_runnable", windows=True),
     Case("delete an upload", "delete if it exists", {"name": "copy in.txt"}),

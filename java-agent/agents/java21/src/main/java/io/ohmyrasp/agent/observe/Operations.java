@@ -32,6 +32,7 @@ import java.net.URL;
 import java.net.URLConnection;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.security.PrivilegedAction;
 import java.util.List;
 import java.util.Map;
@@ -183,7 +184,8 @@ public final class Operations {
 
   /** @param directory an open directory that {@code path} starts from, or -1 */
   public static void openChannel(int directory, Object path, boolean read, boolean write) {
-    if (directory == -1 && (read || write)) file(path, write ? UseFile.Use.WRITE : UseFile.Use.READ);
+    if (off() || !read && !write) return;
+    file(directory == -1 || !(path instanceof Path below) ? path : HostFileSystem.below(directory, below), write ? UseFile.Use.WRITE : UseFile.Use.READ);
   }
 
   /** @param access what Windows is asked to allow. Programs also open files to look at their dates and sizes. */
