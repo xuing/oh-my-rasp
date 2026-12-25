@@ -128,9 +128,5 @@ jobs:
       - name: Run Tomcat 11/10/9 JDK 25 behavioral suite
         working-directory: java-agent
         env:
-          OHMYRASP_SKIP_AGENT_BUILD: "1"
-          COMPOSE_PROJECT_NAME: "ohmyrasp-ci-java25"
-        run: |
-          set -euo pipefail
-          trap 'docker compose down --remove-orphans >/dev/null 2>&1 || true' EXIT
-          bash acceptance/runtime/java25.sh
+          OHMYRASP_AGENT_JAR: ${{ github.workspace }}/java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar
+        run: bash acceptance/runtime/tomcat.sh 25

@@ -28,7 +28,7 @@ A JVM that is given the agent more than once runs it once. The first copy the JV
 
 The agent has **20** hook modules and **39** rules, which [DETECTION-COVERAGE.md](../../java-agent/docs/DETECTION-COVERAGE.md) lists. **123** Vulhub acceptance scripts run the exploit on a supported JVM.
 
-Benign-traffic precision across the curated engine corpus: **0 / 416** false positives across **30** categories (0.0%; see [FALSE-POSITIVE-REPORT.md](../../java-agent/docs/FALSE-POSITIVE-REPORT.md)).
+The [rule cases](../../java-agent/docs/RULE-CASES.md) run ordinary operations that look like an attack next to the attacks, on every tested Java version. The tests fail when the agent stops one.
 
 ## Check that it is active
 

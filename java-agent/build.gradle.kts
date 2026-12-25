@@ -18,12 +18,6 @@ subprojects {
         }
     }
 
-    if (path.startsWith(":playgrounds:")) {
-        tasks.withType<War>().configureEach {
-            webXml = rootProject.file("playgrounds/jakarta/archive-upload-web.xml")
-        }
-    }
-
     tasks.withType<JavaCompile>().configureEach {
         options.encoding = "UTF-8"
         options.release.set(25)
@@ -60,10 +54,10 @@ tasks.register<Sync>("stageYarnProbe") {
     into(layout.buildDirectory.dir("yarn-probe"))
 }
 
-// Reuse the servlet APIs already resolved to compile the compatibility playgrounds.
+// Reuse the servlet APIs already resolved to compile the playgrounds.
 tasks.register<Sync>("stageServletProbe") {
-    from(rootProject.project(":playgrounds:java8").configurations.named("compileClasspath")) { include("javax.servlet-api-*.jar") }
-    from(rootProject.project(":playgrounds:java8-jakarta").configurations.named("compileClasspath")) { include("jakarta.servlet-api-*.jar") }
+    from(rootProject.project(":playgrounds:javax").configurations.named("compileClasspath")) { include("javax.servlet-api-*.jar") }
+    from(rootProject.project(":playgrounds:jakarta").configurations.named("compileClasspath")) { include("jakarta.servlet-api-*.jar") }
     into(layout.buildDirectory.dir("servlet-probe"))
 }
 

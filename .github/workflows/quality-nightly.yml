@@ -29,6 +29,8 @@ jobs:
         run: scripts/with-test-services.sh python3 scripts/check-case-export-contract.py
       - name: Run application replay
         run: java-agent/acceptance/benign/replay.sh
+      - name: Run the playground on Tomcat
+        run: java-agent/acceptance/runtime/tomcat.sh
       - name: Generate quality scorecard
         if: success() || failure()
         run: python3 scripts/rasp-loop.py scorecard --mode standard --benign-only --out scorecard.json

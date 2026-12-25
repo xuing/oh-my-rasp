@@ -225,25 +225,22 @@ Each list holds at most 16 entries and each text at most 512 characters, cut on 
 
 ## Comparative playground and acceptance verification
 
-From `java-agent/`, [`docker-compose.yml`](../java-agent/docker-compose.yml) runs baseline/protected Tomcat pairs on JDK 25 with the comparative playground WAR (`playground` for Jakarta on Tomcat 10/11, `playgrounds/javax` for Javax on Tomcat 9):
+From `java-agent/`, [`docker-compose.yml`](../java-agent/docker-compose.yml) runs the playground on pairs of Tomcats on JDK 25, one without the agent and one with it:
 
 - Tomcat 9: `http://localhost:18080/rasp/ui` (baseline), `http://localhost:18081/rasp/ui` (protected)
 - Tomcat 10: `http://localhost:18082/rasp/ui` (baseline), `http://localhost:18083/rasp/ui` (protected)
 - Tomcat 11: `http://localhost:18084/rasp/ui` (baseline), `http://localhost:18085/rasp/ui` (protected)
 
-The `/rasp/labs` view loads archived Java range scenarios from [`archived-java-ranges.json`](../java-agent/playgrounds/jakarta/src/main/resources/ohmyrasp/labs/archived-java-ranges.json). Protected containers write events to `logs/tomcat{9,10,11}-protected/events.jsonl`. [`docker-compose.daemon.yml`](../java-agent/docker-compose.daemon.yml) pairs Tomcat 11 (`18090`) with the host daemon console (`7070`) over a shared spool/control volume.
+The playground is one servlet whose addresses each do something dangerous with what the request brings: open the file, start the program, send the query. `/rasp/ui` lists an attack and an ordinary request for each, from [`cases.json`](../java-agent/playgrounds/javax/src/main/webapp/cases.json). No attack may stand in the servlet's code, because the agent takes a text in the program for the program's own. The source is in `playgrounds/javax`, and `playgrounds/jakarta` compiles it for Tomcat 10 and later.
 
-End-to-end verification scripts in `java-agent/acceptance/`. The `runtime/java*.sh` suites still look for the rule names of the earlier agent in the events, so they fail with the present one; the Vulhub scripts ask for the present names.
+Protected containers write events to `logs/tomcat{9,10,11}-protected/events.jsonl`. [`docker-compose.daemon.yml`](../java-agent/docker-compose.daemon.yml) pairs Tomcat 11 (`18090`) with the host daemon console (`7070`) over a shared spool/control volume.
+
+End-to-end verification scripts in `java-agent/acceptance/`:
 
 ```bash
-# Tomcat 11 -> 10 -> 9 baseline/protected suite (JDK 25)
-bash java-agent/acceptance/runtime/java25.sh
-
-# Tomcat compatibility matrices on the older JDKs (baseline + protected)
-bash java-agent/acceptance/runtime/java8.sh     # Tomcat 10.0, 9, 8.5
-bash java-agent/acceptance/runtime/java11.sh    # Tomcat 10.1, 9
-bash java-agent/acceptance/runtime/java17.sh    # Tomcat 11, 10.1, 9
-bash java-agent/acceptance/runtime/java21.sh    # Tomcat 11, 10.1, 9
+# The playground on Tomcat 8.5 to 11 and Java 8, 11, 17, 21 and 25. Every attack in cases.json has to work without the
+# agent and to be stopped by its rule with it, and every ordinary request has to get the same answer.
+java-agent/acceptance/runtime/tomcat.sh         # name Java versions to run only those: tomcat.sh 8 25
 
 # Vulhub CVE replay scripts (individual per-CVE scripts)
 ls java-agent/acceptance/vulhub/*/*.sh

@@ -43,11 +43,9 @@ README aliases missing from that manifest. Its `--evidence-report` output
 identifies which catalog entries fall within the Java roots used by this
 checklist. A script reference or ledger entry establishes inventory coverage.
 The evidence for a runtime block depends on the application, agent build and
-observed outcome. The [offline decision check](../../java-agent/scripts/check-vulhub-event-decisions.py)
-can compare retained hook arguments with what the agent decides now. For servlet path-confusion events it checks both the decision and the recorded normalization of the original URI. A classifier match leaves the original dispatch and authorization unverified. For internal-identity events it compares the normalized User-Agent and URI with the fields emitted by the current classifier. Caller identity and actual authorization remain unknown. A plot-script pathname without the original bytes cannot verify a content-based write decision. For SQL identifiers, a retained reason and length cannot reconstruct the original value. MyBatis order summaries also lack the substitution offsets and final JDBC handoff. Older JMX events combine the bean name, operation and a display string. This field cannot establish successful target lookup or the type of the supplied argument. Historical host-file
-reads with parent segments also depend on the original filesystem layout. The offline
-check excludes those arguments from execution when the layout is missing. A retained
-filename alone cannot identify the originating HTTP input or attachment data source.
+observed outcome. A recorded operand
+alone cannot be judged again, because the agent decides by what the request of the
+operation brought. The [rule cases](../../java-agent/docs/RULE-CASES.md) send whole requests.
 
 Java/JVM source scope currently covers 53 Vulhub roots and 149 README
 environment or alias paths. The upstream catalogue lists 148 environments within these roots.
@@ -63,8 +61,8 @@ environment or alias paths. The upstream catalogue lists 148 environments within
 and `xxl-job`.
 
 The Java/JVM README CVE-token audit is currently balanced: 130 unique Vulhub
-CVE tokens are present in this checklist, `java-agent/acceptance/runtime/java25.sh`,
-or `docs/development/algorithm-coverage.md`. Non-CVE or alias paths checked in
+CVE tokens are present in this checklist or in
+`docs/development/algorithm-coverage.md`. Non-CVE or alias paths checked in
 the same audit:
 
 - [x] `fastjson/vuln` is a redirect README to `fastjson/1.2.24-rce`.
@@ -115,11 +113,9 @@ image has.
   (`:agents:all:agentAllJar`).
 - [x] `java-agent/Dockerfile` pins the current Gradle release on JDK 25; CI
   derives the build image from that Dependabot-managed file.
-- [x] `java-agent/acceptance/runtime/java<N>.sh` runs the playground on one
-  JDK, newest Tomcat first: Tomcat 11, 10.1 and 9 on Java 17, 21 and 25; Tomcat
-  10.1 and 9 on Java 11; Tomcat 10.0 (`jakarta.servlet`), 9 and 8.5 on Java 8.
-  These suites still look for the rule names of the earlier agent in the
-  events, so they fail with the present one.
+- [x] `java-agent/acceptance/runtime/tomcat.sh` runs the playground on Tomcat
+  8.5, 9 and 10.0 (`jakarta.servlet`) with Java 8; 9 and 10.1 with Java 11; 9,
+  10.1 and 11 with Java 17, 21 and 25.
 - [x] Apache Tomcat's supported Java version table is the source of truth for
   these pairs: each JDK covers every supported Tomcat major version that can
   run on it, with the Servlet namespace of that Tomcat line. The 2026 table

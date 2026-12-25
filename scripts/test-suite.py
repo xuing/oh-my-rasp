@@ -7,7 +7,7 @@ Separates quick local verification (< 1-5 min) from heavy 10+ minute container m
   Tier 1 — fast (~30-60s, supports `--changed`):
     Runs docs/ratchet, Rust daemon, Go API (persistent GOMODCACHE), React console static+build
     (skipping redundant `npm ci` & browser E2E), and a SINGLE combined Gradle invocation covering
-    `:shared:test`, `:agents:java21:test`, `:agents:all:test`, the 0% FP benign corpus, and
+    `:core:test`, `:shared:test`, `:agents:java21:test`, `:agents:all:test` and the
     `invokedynamic` checks — in parallel across CPU cores.
 
   Tier 2 — standard (~2-5 min):
@@ -17,8 +17,7 @@ Separates quick local verification (< 1-5 min) from heavy 10+ minute container m
 
   Tier 3 — full (10+ min heavy acceptance / nightly CI):
     Everything in `standard` plus `agent-probes` and `rule-cases` on every JDK the agent is tested
-    on, the full benign FP report (`run-fp-report.sh`), Tomcat LTS runtime replay (`java25.sh`), and
-    all Vulhub Java targets via `scripts/vulhub_runner.py` (supporting `--shard`, `--resume`, `--filter`).
+    on, the playground on every Tomcat line, and all Vulhub Java targets via `scripts/vulhub_runner.py` (supporting `--shard`, `--resume`, `--filter`).
 """
 from __future__ import annotations
 
@@ -131,7 +130,7 @@ def build_fast_steps(cache_dir: Path, changed_only: bool, base_ref: str | None) 
 
     fast_build_dir = resolve_fast_build_dir()
 
-    # One Gradle container for the unit tests, the benign corpus and the JAR check-dynamic-calls.py reads.
+    # One Gradle container for the unit tests and the JAR check-dynamic-calls.py reads.
     # Uses a checkout-keyed build dir and flock so concurrent worktrees never collide.
     agent_fast_cmd = (
         "set -euo pipefail; "
@@ -157,9 +156,7 @@ def build_fast_steps(cache_dir: Path, changed_only: bool, base_ref: str | None) 
         'set -euo pipefail; '
         'cp -a /src /tmp/project; cd /tmp/project; '
         'gradle --no-daemon --parallel --configuration-cache -I /state/builddir.init.gradle '
-        ':shared:test :agents:java21:test :agents:all:test :agents:all:agentAllJar :agents:all:compileFpReport; '
-        'java -cp /state/build/agents/all/libs/ohmyrasp-agent-all.jar:/state/build/agents/all/classes/fpReport FpReport --check '
-        '| diff -u docs/FALSE-POSITIVE-REPORT.md -; '
+        ':core:test :shared:test :agents:java21:test :agents:all:test :agents:all:agentAllJar; '
         '\'; '
         'python3 java-agent/scripts/check-dynamic-calls.py --build-root "$CACHE_DIR/build" --check'
     )
@@ -193,7 +190,7 @@ def build_fast_steps(cache_dir: Path, changed_only: bool, base_ref: str | None) 
         ),
         Step(
             "agent-fast",
-            "Java agent checker scripts, unit tests, 0% FP, invokedynamic",
+            "Java agent checker scripts, unit tests, invokedynamic",
             agent_fast_cmd,
         ),
     ]
@@ -299,18 +296,7 @@ def main(argv: list[str] | None = None) -> int:
                 "All packaged probes on every JDK the agent is tested on",
                 f"java-agent/scripts/check-agent.sh --line {gates.ALL_LINES} all",
             ),
-            Step(
-                "fp-report",
-                "Full benign false-positive report (enforcing 0.0% FP)",
-                "cd java-agent && bash scripts/run-fp-report.sh --check",
-            ),
-            Step(
-                "tomcat-java25",
-                "Tomcat 11/10/9 runtime acceptance on JDK 25 (isolated compose project with teardown)",
-                "cd java-agent && COMPOSE_PROJECT_NAME=ohmyrasp-test-full bash -c "
-                "'set -euo pipefail; trap \"docker compose down --remove-orphans >/dev/null 2>&1 || true\" EXIT; "
-                "bash acceptance/runtime/java25.sh'",
-            ),
+            Step("playground", "The playground on every Tomcat line, with and without the agent", "java-agent/acceptance/runtime/tomcat.sh"),
         ])
         if not args.skip_vulhub:
             vh_cmd = [

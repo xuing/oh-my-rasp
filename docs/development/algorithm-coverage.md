@@ -202,17 +202,12 @@ Rules that no Vulhub script needs, such as `deploy` or `command_grammar`, are
 shown by the [rule cases](../../java-agent/rules/cases/). Some of those cases
 are attacks that the agent only records, each with the reason.
 
-## Tomcat suites
+## Playground on Tomcat
 
-`acceptance/runtime/java<N>.sh` runs a playground on every Tomcat line of its
-JDK, without the agent and with it. It requires that each attack work without
-the agent, that a named rule block it with the agent, and that ordinary traffic
-stay quiet. The playground is `playgrounds/java8`, `playgrounds/java11` or
-`playgrounds/java17` for `javax.servlet`, with a `-jakarta` twin for
-`jakarta.servlet`. The JDK 21 suite uses the Java 17 pair, and the JDK 25 suite
-`playgrounds/javax` and `playgrounds/jakarta`. The
+`acceptance/runtime/tomcat.sh` runs the playground on every Tomcat line of each
+JDK, without the agent and with it. It requires that each attack in
+[`cases.json`](../../java-agent/playgrounds/javax/src/main/webapp/cases.json)
+work without the agent, that the rule named there stop it with the agent, and
+that every ordinary request get the same answer. The
 [Vulhub ledger](vulhub-coverage.md#java-runtimes) lists the Tomcat lines per
 JDK.
-
-The suites still look for the rule names of the earlier agent in the events, so
-they fail with the present one.

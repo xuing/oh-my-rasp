@@ -76,7 +76,6 @@ GENERATORS = {
 GENERATED_FILES = {
     "java-agent/docs/DETECTION-COVERAGE.md",  # gen-detection-coverage.py
     "java-agent/docs/HOOK-TARGETS.md",  # gen-hook-targets.py
-    "java-agent/docs/FALSE-POSITIVE-REPORT.md",  # run-fp-report.sh (needs Docker; not re-run here)
     "java-agent/docs/RULE-CASES.md",  # gen-rule-cases.py (from the case files; the rule-cases probe runs them)
     "deploy/shirudo/README.md",  # gen-readmes.py
 }

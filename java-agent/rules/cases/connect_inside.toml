@@ -17,6 +17,8 @@ request = { client = "let-in", uri = "/fetch", json = { url = "http://localhost:
 [[case]]
 name = "only-the-host-is-from-the-request"
 kind = "attack"
+expect = "log"
+why = "Products are told the host of their mail server and their database, and many of those run on the same machine. The program says there what it says to every server."
 op = "net.open"
 args = { url = "http://127.0.0.1:{port}/status.json" }
 request = { uri = "/monitor", params = { host = "127.0.0.1:{port}" } }

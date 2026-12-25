@@ -49,7 +49,7 @@
 |---|---|
 | [DETECTION-COVERAGE.md](../java-agent/docs/DETECTION-COVERAGE.md) | `python3 java-agent/scripts/gen-detection-coverage.py` |
 | [HOOK-TARGETS.md](../java-agent/docs/HOOK-TARGETS.md) | `python3 java-agent/scripts/gen-hook-targets.py` |
-| [FALSE-POSITIVE-REPORT.md](../java-agent/docs/FALSE-POSITIVE-REPORT.md) | `bash java-agent/scripts/run-fp-report.sh` |
+| [RULE-CASES.md](../java-agent/docs/RULE-CASES.md) | `python3 java-agent/scripts/gen-rule-cases.py` |
 | [Shirudo 顶层 README](../deploy/shirudo/README.md) 与[包 README](../deploy/shirudo/ohmyrasp/README.md) | `python3 deploy/shirudo/gen-readmes.py` |
 
 ## 维护文档原则

@@ -4,14 +4,13 @@
 Tracks comment-stripped code bytes on hotspot files (via a string-literal-aware
 lexer so URLs and markers inside strings are counted as code, not comments), the
 largest source file of tracked directories (a key ending in `/`), plus structural
-and report invariants (zero HookRegistry instanceof branches, zero logic in the hook
-facade, zero recorded false positives in FALSE-POSITIVE-REPORT.md, and zero rules
-missing from the registry).
+invariants (zero HookRegistry instanceof branches, zero logic in the hook facade, and
+zero rules missing from the registry).
 
 A directory's ceiling is the size one file in it may reach. It is set by hand and
 `--prune` leaves it: a directory grows with what the product does, a file should not.
 
-Corpus floors can only increase and ceilings can only decrease. Passing `--against-git-ref REF` checks
+Ceilings can only decrease. Passing `--against-git-ref REF` checks
 for deleted or relaxed bounds relative to `REF`.
 
 Usage:
@@ -33,13 +32,17 @@ RATCHETS_FILE = Path(__file__).resolve().parent / "ratchets.json"
 sys.path.insert(0, str(ROOT / "java-agent" / "scripts"))
 import rule_catalogue  # noqa: E402
 
-# Invariants that a base branch may still list under another name, or that measured something the repository no
-# longer contains (None). Any other invariant that goes missing is a relaxed bound.
-REPLACED_INVARIANTS: dict[str, str | None] = {
+# Bounds that a base branch may still list under another name, or that measured something the repository no longer
+# contains (None). Any other bound that goes missing is a relaxed one.
+PLAYGROUND = "java-agent/playgrounds/{}/src/main/java/io/ohmyrasp/playground/"
+REPLACED: dict[str, str | None] = {
     "backport_hooks_facade_violations": None,
+    "fp_report_false_positives": None,
     "primary_hooks_facade_violations": "hooks_facade_violations",
     "registry_unmapped_primary": "registry_unmapped_rules",
     "rule_cases_divergences": None,
+    PLAYGROUND.format("jakarta"): PLAYGROUND.format("javax"),
+    PLAYGROUND.format("jakarta") + "VulnerableServlet.java": PLAYGROUND.format("javax") + "PlaygroundServlet.java",
 }
 
 
@@ -215,15 +218,6 @@ def measure_hook_registry_instanceof(root: Path) -> int:
     return len(re.findall(r"\binstanceof\b", text))
 
 
-def fp_report_totals(root: Path) -> tuple[int, int]:
-    path = root / "java-agent/docs/FALSE-POSITIVE-REPORT.md"
-    text = path.read_text(encoding="utf-8")
-    match = re.search(r"\|\s*\*\*Overall\*\*\s*\|\s*\*\*(\d+)\*\*\s*\|\s*\*\*(\d+)\*\*\s*\|", text)
-    if not match:
-        raise ValueError("could not find Overall row in java-agent/docs/FALSE-POSITIVE-REPORT.md")
-    return int(match.group(1)), int(match.group(2))
-
-
 def measure_registry_unmapped_rules(root: Path) -> int:
     registry = json.loads((root / "java-agent/rules/registry.json").read_text(encoding="utf-8"))
     mapped: set[str] = set()
@@ -238,7 +232,6 @@ def collect_metrics(root: Path, baseline: dict) -> dict[str, int]:
         measured[f"code_bytes:{rel_path}"] = measure_code_bytes(root, rel_path)
     invariants = {
         "hook_registry_instanceof": measure_hook_registry_instanceof,
-        "fp_report_false_positives": lambda root: fp_report_totals(root)[1],
         "registry_unmapped_rules": measure_registry_unmapped_rules,
         "hooks_facade_violations": lambda root: len(_load_agent_rules_module().check_hooks_facade(root / "java-agent")),
     }
@@ -246,10 +239,6 @@ def collect_metrics(root: Path, baseline: dict) -> dict[str, int]:
         if key not in invariants:
             raise KeyError(f"unknown ratchet invariant: {key}")
         measured[f"invariant:{key}"] = invariants[key](root)
-    for key in baseline.get("floors", {}):
-        if key != "fp_report_min_inputs":
-            raise KeyError(f"unknown ratchet floor: {key}")
-        measured[f"floor:{key}"] = fp_report_totals(root)[0]
     return measured
 
 
@@ -268,12 +257,6 @@ def evaluate(baseline: dict, measured: dict[str, int]) -> tuple[list[str], list[
             failures.append(f"ratchet: invariant {key}: {actual} exceeds ceiling {ceiling} (+{actual - ceiling})")
         elif actual < ceiling:
             prunable.append(f"invariant:{key} ({ceiling} -> {actual})")
-    for key, floor in baseline.get("floors", {}).items():
-        actual = measured[f"floor:{key}"]
-        if actual < floor:
-            failures.append(f"ratchet: {key}: {actual} below floor {floor}")
-        elif actual > floor:
-            prunable.append(f"floor:{key} ({floor} -> {actual})")
     return failures, prunable
 
 
@@ -285,12 +268,12 @@ def check_monotonic_against(
     """Verify candidate_baseline neither deletes tracked keys nor raises any ceiling vs base_baseline.
 
     When `renames` maps an old tracked path to a new path detected by `git diff -M`, a renamed
-    `code_bytes` key may move to its new path provided the ceiling does not increase. An invariant
-    may move to its replacement in REPLACED_INVARIANTS on the same terms.
+    `code_bytes` key may move to its new path provided the ceiling does not increase. Any
+    key may move to its replacement in REPLACED on the same terms.
     """
     violations: list[str] = []
     rename_map = renames or {}
-    for section in ("code_bytes", "invariants", "floors"):
+    for section in ("code_bytes", "invariants"):
         base_map = base_baseline.get(section, {})
         cand_map = candidate_baseline.get(section, {})
         for key, base_ceiling in sorted(base_map.items()):
@@ -299,10 +282,10 @@ def check_monotonic_against(
                 renamed = rename_map[key]
                 if renamed in cand_map:
                     cand_key = renamed
-            if cand_key not in cand_map and section == "invariants" and key in REPLACED_INVARIANTS:
-                if REPLACED_INVARIANTS[key] is None:
+            if cand_key not in cand_map and key in REPLACED:
+                if REPLACED[key] is None:
                     continue
-                cand_key = REPLACED_INVARIANTS[key]
+                cand_key = REPLACED[key]
             if cand_key not in cand_map:
                 hint = (
                     "; if renamed, ensure git detects the move"
@@ -312,9 +295,6 @@ def check_monotonic_against(
                 violations.append(
                     f"ratchet-monotonic: deleted {section} key {key!r} (base bound {base_ceiling}{hint})"
                 )
-            elif section == "floors":
-                if cand_map[cand_key] < base_ceiling:
-                    violations.append(f"ratchet-monotonic: lowered {key} floor: {base_ceiling} -> {cand_map[cand_key]}")
             elif cand_map[cand_key] > base_ceiling:
                 label = f"{key!r} -> {cand_key!r}" if cand_key != key else repr(key)
                 violations.append(
@@ -381,21 +361,14 @@ def prune_baseline(baseline: dict, measured: dict[str, int]) -> tuple[dict, int]
         if actual < ceiling:
             updated["invariants"][key] = actual
             changed += 1
-    if "floors" in baseline:
-        updated["floors"] = dict(baseline["floors"])
-        for key, floor in baseline["floors"].items():
-            actual = measured[f"floor:{key}"]
-            if actual > floor:
-                updated["floors"][key] = actual
-                changed += 1
     return updated, changed
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--check", action="store_true", help="fail when a metric crosses its ceiling or floor")
-    mode.add_argument("--prune", action="store_true", help="tighten ceilings and floors to current measured values")
+    mode.add_argument("--check", action="store_true", help="fail when a metric crosses its ceiling")
+    mode.add_argument("--prune", action="store_true", help="tighten ceilings to current measured values")
     parser.add_argument("--baseline", type=Path, default=RATCHETS_FILE, help="path to ratchets.json")
     parser.add_argument("--against-git-ref", help="reject removed or relaxed bounds relative to git REF")
     parser.add_argument("--json", type=Path, help="write structured JSON report to PATH")

@@ -37,7 +37,9 @@ How the case is run:
                                               simple names or those of a superclass
     setup = { files = ["{tmp}/a/b.txt"] }     files that are there before
     stubs = ["org.example.Gadget"]            empty serializable classes with these names
-    properties = { "ohmyrasp.x" = "..." }     more system properties
+    properties = { "app.ping" = "sh -c echo" }    more system properties. They are the program's settings for the agent. It
+                                              records a command that matters and that neither code nor settings nor a
+                                              request holds, and the args of a case are in none of them
     control = { outside_request = "log" }     members of a control document, as the daemon writes it. The agent then runs
                                               under the daemon and not alone
     rule_events = 1                           how many events of the rule a block or a log writes
@@ -99,6 +101,7 @@ OPS = {
     "beans.decode": ({"document"}, {"witness", "returns"}),
     "java.compile": ({"source"}, {"api"}),
     "xpath.evaluate": ({"expression"}, set()),
+    "token.check": ({"secret"}, set()),                       # whether the bearer token of the request is signed with it
     **{op: ({"text"}, set()) for op in LIBRARIES},
 }
 LISTS = ("argv", "env")

@@ -80,6 +80,7 @@ kind = "benign"
 op = "file.read"
 args = { path = "/etc/passwd" }
 request = { uri = "/report", params = { id = "7" } }
+properties = { "app.users" = "/etc/passwd" }
 
 [[case]]
 name = "benign-directory-that-is-only-called-etc"

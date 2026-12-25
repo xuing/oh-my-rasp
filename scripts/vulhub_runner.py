@@ -184,45 +184,8 @@ def discover_scripts(
     return selected
 
 
-SCRIPT_FAMILY_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("xxe", ("xxe", "xmldocument", "xmlentity", "external_entity", "external entity")),
-    ("jndi", ("jndi", "ldap://", "rmi://", "iiop", "lookup")),
-    ("deserialization", ("deserialization", "objectinputstream", "ysoserial", "gadget", "xstream", "fastjson", "jackson")),
-    ("hessian", ("hessian",)),
-    ("command", ("command_common", "command_config", "command_userinput", "processbuilder", "runtime.exec", "_runtime")),
-    ("expression", ("ognl", "spel", "mvel", "jexl", "expression", "el_", "velocity", "freemarker", "ssti")),
-    ("ssrf", ("ssrf", "url_open", "url.openconnection", "metadata")),
-    ("sql", ("sql_", "sqli", "mybatis", "sql_injection", "sql_identifier")),
-    ("jdbc", ("jdbc", "h2database", "derby", "mysql", "postgresql")),
-    ("file", ("readfile", "writefile", "directory_userinput", "path_traversal", "traversal")),
-    ("upload", ("upload", "multipart", "attachment")),
-    ("request", ("request_path_confusion", "request_internal_resource", "request_header", "request_setup", "request_parameter")),
-    ("classloader", ("classloader", "codebase", "urlclassloader", "rmiclassloader")),
-    ("script", ("script_runtime", "groovy", "nashorn", "jiffle", "bsh", "beanshell")),
-    ("jmx", ("jmx", "mbean", "jolokia")),
-    ("jwt", ("jwt",)),
-    ("archive", ("archive", "zip_slip", "zipslip")),
-    ("beans", ("xmldecoder", "xml_decoder", "beans.decode")),
-)
-
-SOURCE_PATH_TAG_RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
-    (("xml/", "xxe"), ("xxe",)),
-    (("naming/", "jndi"), ("jndi",)),
-    (("deser", "fastjson", "jackson", "xstream", "gadget"), ("deserialization",)),
-    (("hessian",), ("hessian", "deserialization")),
-    (("process/", "shell", "command"), ("command",)),
-    (("expression", "ognl", "spel", "mvel", "jexl", "template"), ("expression",)),
-    (("net/", "ssrf", "http"), ("ssrf", "request")),
-    (("sql", "mybatis", "jdbc"), ("sql", "jdbc")),
-    (("file/", "upload", "multipart", "attachment"), ("file", "upload")),
-    (("request_internal", "request_path", "http/"), ("request",)),
-    (("loading/", "classloader", "codebase"), ("classloader",)),
-    (("script", "groovy", "jiffle"), ("script", "command")),
-    (("jmx/", "jolokia"), ("jmx",)),
-    (("jwt",), ("jwt",)),
-    (("archive", "zip"), ("archive", "file")),
-    (("beans", "xmldecoder"), ("beans",)),
-)
+REGISTRY = ROOT / "java-agent" / "rules" / "registry.json"
+RULE_IDS = frozenset(rule["canonical_id"] for rule in json.loads(REGISTRY.read_text(encoding="utf-8"))["rules"])
 
 
 def target_jdk(rel_script: str) -> str | None:
@@ -235,13 +198,9 @@ def target_jdk(rel_script: str) -> str | None:
 
 
 def infer_script_tags(rel_script: str, script_text: str) -> list[str]:
+    """The JDK of the target and the rules that the script names."""
     jdk = target_jdk(rel_script)
-    tags: set[str] = {jdk} if jdk else set()
-    low = (rel_script + "\n" + script_text).lower()
-    for family, keywords in SCRIPT_FAMILY_KEYWORDS:
-        if any(k in low for k in keywords):
-            tags.add(family)
-    return sorted(tags)
+    return sorted(({jdk} if jdk else set()) | (RULE_IDS & set(re.findall(r"\w+", script_text))))
 
 
 def primary_image_key(rel_script: str, scripts_root: Path = VULHUB_SCRIPTS_DIR) -> str:
@@ -309,7 +268,7 @@ def apply_shard(
 
 
 # What goes into the agent JAR.
-AGENT_SOURCE_DIRS = ("shared/src/main", "rules", "agents/java21/src/main", "agents/all/src/lowering")
+AGENT_SOURCE_DIRS = ("core/src/main", "shared/src/main", "rules", "agents/java21/src/main", "agents/all/src/lowering")
 
 
 @functools.cache
@@ -414,56 +373,43 @@ def record_verified_result(
     }
 
 
+def rules_of_operation(path: Path) -> set[str]:
+    """The rules that one kind of operation can break, read from its class. Empty for any other file."""
+    if path.suffix != ".java" or not path.is_file():
+        return set()
+    source = path.read_text(encoding="utf-8")
+    if "implements Operation" not in source:
+        return set()
+    return RULE_IDS & {name.lower() for name in re.findall(r"\bChoice\.([A-Z_]+)", source)}
+
+
 def impacted_scripts_from_paths(
     changed_paths: list[str],
     all_scripts: list[str],
     scripts_root: Path = VULHUB_SCRIPTS_DIR,
+    repo_root: Path = ROOT,
 ) -> list[str]:
-    """Map changed repo paths to the minimal impacted subset of Vulhub acceptance scripts."""
+    """The scripts to run again after a change.
+
+    A changed script runs itself. A changed operation of the core runs the scripts that expect one of its rules.
+    Everything else in the agent serves every operation, so it runs them all.
+    """
     direct: set[str] = set()
-    wanted_tags: set[str] = set()
-    broad_agent_change = False
-
+    rules: set[str] = set()
     for raw in changed_paths:
-        p = raw.strip().replace("\\", "/")
-        if not p:
-            continue
-        prefix = "java-agent/acceptance/vulhub/"
-        if p.startswith(prefix):
-            rel = p[len(prefix):]
-            if rel in all_scripts:
-                direct.add(rel)
-            continue
-        if not p.startswith("java-agent/"):
-            continue
-        low = p.lower()
-        if "/src/test/" in low or low.endswith(".md"):
-            continue
-        matched_family = False
-        for needles, tags in SOURCE_PATH_TAG_RULES:
-            if any(n in low for n in needles):
-                wanted_tags.update(tags)
-                matched_family = True
-        if not matched_family:
-            broad_agent_change = True
+        path = raw.strip().replace("\\", "/")
+        if path.startswith("java-agent/acceptance/vulhub/"):
+            direct.add(path.removeprefix("java-agent/acceptance/vulhub/"))
+        elif path.startswith(("java-agent/acceptance/lib/", *(f"java-agent/{sub}/" for sub in AGENT_SOURCE_DIRS))):
+            changed = rules_of_operation(repo_root / path)
+            if not changed:
+                return list(all_scripts)
+            rules |= changed
 
-    if not direct and not wanted_tags and not broad_agent_change:
-        return []
+    def names_a_rule(rel: str) -> bool:
+        return bool(rules & set(infer_script_tags(rel, (scripts_root / rel).read_text(encoding="utf-8", errors="ignore"))))
 
-    selected: list[str] = []
-    for rel in all_scripts:
-        if rel in direct:
-            selected.append(rel)
-            continue
-        script_path = scripts_root / rel
-        text = script_path.read_text(encoding="utf-8", errors="ignore") if script_path.is_file() else ""
-        if broad_agent_change:
-            selected.append(rel)
-            continue
-        tags = set(infer_script_tags(rel, text))
-        if tags & wanted_tags:
-            selected.append(rel)
-    return selected
+    return [rel for rel in all_scripts if rel in direct or (rules and names_a_rule(rel))]
 
 
 def git_changed_paths(since_ref: str, repo_root: Path = ROOT) -> list[str]:
@@ -905,7 +851,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Disk-safe OhMyRASP Vulhub Java acceptance runner.")
     parser.add_argument("--smoke", action="store_true", help="Run the 5 curated representative Vulhub targets (~3-5 min).")
     parser.add_argument("--filter", action="append", default=[], help="Filter scripts by substring or glob (repeatable).")
-    parser.add_argument("--tag", action="append", default=[], help="Filter scripts by inferred rule tag or by the target's JDK (e.g. xxe, jndi, java8; repeatable).")
+    parser.add_argument("--tag", action="append", default=[], help="Filter scripts by a rule they name or by the target's JDK (e.g. load_code, java8; repeatable).")
     parser.add_argument("--impacted", nargs="?", const="HEAD", default=None, help="Select only scripts impacted by changes since GIT_REF (default: HEAD / working tree).")
     parser.add_argument("--shard", default=None, help="Run shard INDEX/TOTAL (e.g. 1/8) for parallel CI matrix jobs.")
     parser.add_argument("--resume", default=None, help="Skip targets already marked passed in a previous summary.json.")

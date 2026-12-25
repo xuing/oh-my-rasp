@@ -122,5 +122,5 @@ ResponseHookModule org/eclipse/jetty/server/HttpOutput report write(Ljava/nio/By
 ResponseHookModule org/spark_project/jetty/server/HttpOutput report write(Ljava/nio/ByteBuffer;)V=observeResponseByteBuffer write([BII)V=observeResponseBytes
 ResponseHookModule org/sparkproject/jetty/ee10/servlet/HttpOutput report write(Ljava/nio/ByteBuffer;)V=observeResponseByteBuffer write([BII)V=observeResponseBytes
 ResponseHookModule org/sparkproject/jetty/server/HttpOutput report write(Ljava/nio/ByteBuffer;)V=observeResponseByteBuffer write([BII)V=observeResponseBytes
-WebFluxHookModule org/springframework/web/server/adapter/HttpWebHandlerAdapter report handle(Lorg/springframework/http/server/reactive/ServerHttpRequest;Lorg/springframework/http/server/reactive/ServerHttpResponse;)Lreactor/core/publisher/Mono;=attach,enter,exit
-#! end rows=120 sha256=1d1398a16894ce87aa77eb57c409b7921cf466ca2e4fc8c73c83487b7d5a1b96
+WebFluxHookModule org/springframework/web/server/adapter/HttpWebHandlerAdapter report handle(Lorg/springframework/http/server/reactive/ServerHttpRequest;Lorg/springframework/http/server/reactive/ServerHttpResponse;)Lreactor/core/publisher/Mono;=afterHandle
+#! end rows=120 sha256=499bbc599a1497f4de4afac4c5f8f02f05d18f90d46e25b374f9b44379e79bba

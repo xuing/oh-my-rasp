@@ -50,7 +50,7 @@ A blocking rule stops the call when the agent runs in `block` mode. A rule that 
 
 The repository replays real exploits to test the rules. Each script under [`java-agent/acceptance/vulhub/`](java-agent/acceptance/vulhub/) runs an exploit against two [Vulhub](https://github.com/vulhub/vulhub) containers. One container has no agent, and the exploit must work there. In the other container the agent must block the exploit. The setup-boundary scripts for Confluence and Jira are the exceptions. CI runs the scripts for Java 8 and later every night. Covered Vulhub targets include GhostBits, Spring4Shell, Log4Shell, ZipSlip, Tomcat Tribes, ActiveMQ Jolokia, DataEase, and GeoServer RCE. Six of the exploits get past the agent, Ghostcat among them ([Known limitations](docs/detection.md#known-limitations)). Standalone probes and rule tests also verify [Java2Shell](docs/detection.md#base64-avx-512-tail-underflow-guard-cve-2026-114938) and [Elasticsearch LZ4 transport](docs/detection.md#elasticsearch-lz4-transport-block-isolation-cve-2026-82303). [`docs/development/vulhub-coverage.md`](docs/development/vulhub-coverage.md) lists every Java target in the audited Vulhub snapshot with its evidence.
 
-For false positives, [`java-agent/scripts/FpReport.java`](java-agent/scripts/FpReport.java) feeds benign inputs to the detectors. The `benign-app-replay` probe sends ordinary traffic through a servlet application with the agent in `block` mode.
+Ordinary use has to pass. The [rule cases](java-agent/docs/RULE-CASES.md) hold operations that look like an attack and are none, and the probes run them on every tested JDK. [`ordinary.txt`](java-agent/core/src/test/resources/ordinary.txt) lists more of them for the unit tests. The `benign-app-replay` probe sends ordinary traffic through a servlet application with the agent in `block` mode.
 
 ## By the numbers
 
@@ -62,7 +62,7 @@ A script generates this table from the hooks, the rules, and the test scripts in
 | Where the agent watches | 20 ASM hook modules (`agents/java21`) | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
 | Detection rules | 39, of which the rule cases show 25 at work on attacks to stop and on look-alikes to allow | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
 | Exploit replay suite | 139 scenarios across 53 [Vulhub](https://github.com/vulhub/vulhub) roots (130 CVEs tracked) | [vulhub-coverage.md](docs/development/vulhub-coverage.md) |
-| Benign corpus precision | `0 / 416` false positives across 33 categories | [FALSE-POSITIVE-REPORT.md](java-agent/docs/FALSE-POSITIVE-REPORT.md) |
+| Ordinary use that must pass | 99 rule cases on every tested JDK and 35 more operations in the unit tests; stopping one fails the test | [RULE-CASES.md](java-agent/docs/RULE-CASES.md), [ordinary.txt](java-agent/core/src/test/resources/ordinary.txt) |
 | Supported JVMs | One JAR for JDK 8 and later (`javax.servlet` & `jakarta.servlet`); probes run it on JDK 8, 11, 17, 21, and 25 | [docs/agent.md](docs/agent.md) |
 <!-- END GENERATED metrics -->
 

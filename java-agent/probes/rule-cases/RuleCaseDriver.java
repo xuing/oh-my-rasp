@@ -97,6 +97,8 @@ public class RuleCaseDriver extends HttpServlet {
     if (!SPEC.containsKey("request.method")) {
       perform();
     } else {
+      // The filters of a login load it before any servlet is asked. That is how the agent learns of it.
+      if (SPEC.containsKey("login")) Class.forName(spec("login"));
       RuleCaseDriver servlet = new RuleCaseDriver();
       RESULT.put("handler", "no");
       try {
@@ -295,7 +297,17 @@ public class RuleCaseDriver extends HttpServlet {
       return "evaluated to \"" + javax.xml.xpath.XPathFactory.newInstance().newXPath().evaluate(spec("expression"),
           new org.xml.sax.InputSource(new StringReader("<r><item>weekly</item></r>"))) + "\"";
     }
+    if ("token.check".equals(op)) return tokenCheck(spec("secret"));
     throw new IllegalArgumentException("unknown op " + op);
+  }
+
+  private static String tokenCheck(String secret) throws Exception {
+    String token = current.getHeader("Authorization").substring("Bearer ".length());
+    int end = token.lastIndexOf('.');
+    javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+    mac.init(new javax.crypto.spec.SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+    byte[] signature = mac.doFinal(token.substring(0, end).getBytes(StandardCharsets.UTF_8));
+    return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(signature).equals(token.substring(end + 1)) ? "accepted" : "refused";
   }
 
   private static String processExec() throws Exception {

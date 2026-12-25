@@ -225,25 +225,22 @@ Agent 从不把 `X-Forwarded-For` 里的内容当作地址，因为客户端可�
 
 ## 对比靶场与验收验证
 
-在 `java-agent/` 目录下，[`docker-compose.yml`](../java-agent/docker-compose.yml) 在 JDK 25 上启动三组基线/受保护 Tomcat 对比实例（Tomcat 10/11 使用 Jakarta 靶场 `playground`，Tomcat 9 使用 Javax 靶场 `playgrounds/javax`）：
+在 `java-agent/` 目录下，[`docker-compose.yml`](../java-agent/docker-compose.yml) 在 JDK 25 上启动三组 Tomcat 运行靶场，每组一个不带 Agent，一个带 Agent：
 
 - Tomcat 9：`http://localhost:18080/rasp/ui`（基线），`http://localhost:18081/rasp/ui`（受保护）
 - Tomcat 10：`http://localhost:18082/rasp/ui`（基线），`http://localhost:18083/rasp/ui`（受保护）
 - Tomcat 11：`http://localhost:18084/rasp/ui`（基线），`http://localhost:18085/rasp/ui`（受保护）
 
-`/rasp/labs` 视图从 [`archived-java-ranges.json`](../java-agent/playgrounds/jakarta/src/main/resources/ohmyrasp/labs/archived-java-ranges.json) 加载归档 Java 靶场场景。受保护容器把事件写入 `logs/tomcat{9,10,11}-protected/events.jsonl`。[`docker-compose.daemon.yml`](../java-agent/docker-compose.daemon.yml) 将 Tomcat 11（`18090`）与宿主机守护进程控制台（`7070`）通过共享 spool/控制卷组合运行。
+靶场是一个 Servlet，每个地址都直接拿请求带来的内容做一件危险的事：打开文件、启动程序、发送查询。`/rasp/ui` 为每个地址列出一个攻击和一个正常请求，内容来自 [`cases.json`](../java-agent/playgrounds/javax/src/main/webapp/cases.json)。攻击文本不能写在 Servlet 的代码里，因为 Agent 会把程序里的文本当成程序自己的。源码在 `playgrounds/javax`，`playgrounds/jakarta` 把同一份源码编译给 Tomcat 10 及以后的版本。
 
-`java-agent/acceptance/` 中的端到端验证脚本如下。`runtime/java*.sh` 套件还在事件里查找旧版 Agent 的规则名，所以配合现在的 Agent 会失败；Vulhub 脚本用的已经是现在的规则名。
+受保护容器把事件写入 `logs/tomcat{9,10,11}-protected/events.jsonl`。[`docker-compose.daemon.yml`](../java-agent/docker-compose.daemon.yml) 将 Tomcat 11（`18090`）与宿主机守护进程控制台（`7070`）通过共享 spool/控制卷组合运行。
+
+`java-agent/acceptance/` 中的端到端验证脚本：
 
 ```bash
-# Tomcat 11 -> 10 -> 9 基线/受保护套件（JDK 25）
-bash java-agent/acceptance/runtime/java25.sh
-
-# 较旧 JDK 上的 Tomcat 兼容矩阵（基线 + 受保护）
-bash java-agent/acceptance/runtime/java8.sh     # Tomcat 10.0, 9, 8.5
-bash java-agent/acceptance/runtime/java11.sh    # Tomcat 10.1, 9
-bash java-agent/acceptance/runtime/java17.sh    # Tomcat 11, 10.1, 9
-bash java-agent/acceptance/runtime/java21.sh    # Tomcat 11, 10.1, 9
+# 在 Tomcat 8.5 到 11、Java 8、11、17、21 和 25 上运行靶场。cases.json 里的每个攻击在没有 Agent 时必须成功，
+# 有 Agent 时必须被对应的规则拦下；每个正常请求得到的回答必须相同。
+java-agent/acceptance/runtime/tomcat.sh         # 只运行指定的 Java 版本：tomcat.sh 8 25
 
 # Vulhub CVE 回放脚本（逐个 CVE 的独立脚本）
 ls java-agent/acceptance/vulhub/*/*.sh

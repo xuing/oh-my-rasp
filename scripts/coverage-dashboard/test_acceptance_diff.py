@@ -1,11 +1,7 @@
 import copy
-import json
-from pathlib import Path
-import tempfile
 import unittest
 
 import acceptance_diff as diff
-from cohort_audit import digest, encode
 
 
 def report():
@@ -43,17 +39,3 @@ class ComparisonTest(unittest.TestCase):
         for field in ("reader_sha256", "pack_sha256", "reference_sha256", "selection", "layers_schema"):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 diff.compare(report(), {**report(), field: "e"*64})
-
-    def test_pointer_does_not_allow_tampering(self):
-        with tempfile.TemporaryDirectory() as folder:
-            data = encode(report())
-            sha = digest(data)
-            path = Path(folder) / ("layers-" + sha + ".json")
-            path.write_bytes(data)
-            pointer = Path(folder) / "latest-layers.json"
-            pointer.write_text(json.dumps({"schema": 1, "report_sha256": sha}))
-            self.assertEqual((sha, report()), diff.previous(path))
-            self.assertEqual((sha, report()), diff.previous(pointer))
-            path.write_bytes(b"{}")
-            with self.assertRaises(ValueError):
-                diff.previous(pointer)

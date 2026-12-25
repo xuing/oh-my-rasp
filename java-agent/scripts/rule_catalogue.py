@@ -52,7 +52,7 @@ def names() -> dict[str, str]:
 
 def reported_ids() -> set[str]:
     """Every id that the agent's sources can put into an event: one for each Choice, and what the hooks name themselves."""
-    choices = re.findall(r"^  ([A-Z_]+)\(Content\.", CHOICES.read_text(encoding="utf-8"), re.M)
+    choices = re.findall(r"^  ([A-Z_]+)\(", CHOICES.read_text(encoding="utf-8"), re.M)
     hooks = "\n".join(path.read_text(encoding="utf-8") for path in sorted(AGENT_HOOKS.glob("*.java")))
     return {choice.lower() for choice in choices} | (set(re.findall(r'"(\w+)"', hooks)) & names().keys())
 

@@ -115,6 +115,7 @@ kind = "benign"
 op = "process.exec"
 args = { argv = ["/bin/echo", "weekly report"] }
 request = { params = { title = "weekly report" } }
+properties = { "app.print" = "/bin/echo" }
 
 [[case]]
 name = "benign-choice-among-the-programs-own-tools"
