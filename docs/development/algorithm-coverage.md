@@ -199,13 +199,13 @@ classes and methods.
     `acceptance/vulhub/nexus/4956-java8.sh` and
     `acceptance/vulhub/solr/remotestreaming-java8.sh`.
   - `readFile_argument_expansion`: `acceptance/vulhub/jenkins/23897-java17.sh`.
-  - `writeFile_script`: `acceptance/vulhub/elasticsearch/110216-java8.sh`,
-    `acceptance/vulhub/kkfileview/java8.sh`,
-    `acceptance/vulhub/rocketmq/37582-java8.sh` and
-    `acceptance/vulhub/weblogic/2894-java8.sh`. Required but
+  - `writeFile_script`: `acceptance/vulhub/elasticsearch/110216-java8.sh` and
+    `acceptance/vulhub/kkfileview/java8.sh`. Required but
     [not blocked yet](vulhub-coverage.md#not-blocked-yet):
-    `acceptance/vulhub/activemq/java11.sh` and
-    `acceptance/vulhub/flink/java8.sh`.
+    `acceptance/vulhub/activemq/java11.sh`,
+    `acceptance/vulhub/flink/java8.sh` and
+    `acceptance/vulhub/weblogic/2894-java8.sh`.
+  - `writeFile_config_path`: `acceptance/vulhub/rocketmq/37582-java8.sh`.
   - `writeFile_generated_script`: `acceptance/vulhub/opentsdb/java8.sh`.
 - **Archives.** `ZipInputStream.getNextEntry` and `ZipFile.getInputStream` give
   the name of the entry, and `archive_traversal` compares it with the file that
@@ -367,6 +367,8 @@ How some of these rules decide:
   This targets Tomcat AJP/Ghostcat-style arbitrary file read/include behavior
   tracked as CVE-2020-1938/CNVD-2020-10487, while suppressing normal
   `RequestDispatcher.include` stacks used by legitimate application rendering.
+  Liferay nests its includes deeper than the 48 frames that the agent reads, so
+  the rule [blocks them by mistake](vulhub-coverage.md#harmless-findings).
   The playground hands the detector the attributes of the Vulhub-shaped Tomcat
   CVE-2020-1938 request to `/asdf`, with
   `javax.servlet.include.path_info=WEB-INF/web.xml`.
@@ -1008,9 +1010,8 @@ How some of these rules decide:
   write to unsafe filesystem targets, such as RocketMQ NameServer
   CVE-2023-37582 `configStorePath` updates that redirect config persistence to
   `/tmp`, web roots, cron/systemd paths, or other attacker-meaningful
-  destinations. On the real NameServer `writeFile_script` stops the write of
-  the traversal `.sh` path before the marker content is created
-  (`acceptance/vulhub/rocketmq/37582-java8.sh`).
+  destinations. On the real NameServer this rule stops the write before the
+  marker content is created (`acceptance/vulhub/rocketmq/37582-java8.sh`).
 - `writeFile_generated_script` covers request-controlled generated interpreter
   scripts that contain execution primitives such as `system(...)` before the
   script is persisted. This targets OpenTSDB CVE-2020-35476 and CVE-2023-25826
@@ -1317,9 +1318,9 @@ How some of these rules decide:
   `Part`, Commons FileUpload, Jetty and Undertow multipart, and Spring
   `MultipartFile`. `acceptance/vulhub/struts2/upload-java17.sh` requires this
   rule for the uploads of S2-066 and S2-067. The Web Service Test Page of
-  WebLogic, CVE-2018-2894, reads the filename with Jersey, so there
-  `writeFile_script` stops the JSP when it is written to
-  `/ws_utc/resources/setting/keystore`
+  WebLogic, CVE-2018-2894, reads the filename with Jersey, which the agent does
+  not hook, so the JSP sent to `/ws_utc/resources/setting/keystore` is
+  [not blocked yet](vulhub-coverage.md#not-blocked-yet)
   (`acceptance/vulhub/weblogic/2894-java8.sh`).
 - `fileUpload_multipart_expression` covers multipart upload filenames whose
   filename value itself contains a dangerous expression payload, including

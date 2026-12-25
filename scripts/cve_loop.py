@@ -32,6 +32,9 @@ ROOT = Path(__file__).resolve().parent.parent
 RULES_DIR = ROOT / "java-agent" / "rules"
 VULHUB_ACCEPTANCE_DIR = ROOT / "java-agent" / "acceptance" / "vulhub"
 
+# How the checks begin the line that names a failure; its details follow, indented.
+FAILURE_MARKS = ("FAIL ", "FAIL: ", "ERROR: ", "LATE ", "HIDDEN ")
+
 HOOK_KEYWORDS: dict[str, tuple[str, ...]] = {
     "sql": ("sql", "jdbc", "mybatis", "hibernate", "h2", "derby", "select", "union", "query"),
     "command": ("rce", "command", "processbuilder", "runtime.exec", "shell", "bash", "cmd", "exec"),
@@ -212,6 +215,22 @@ def mutate_brief(brief: dict) -> dict:
     }
 
 
+def report_lines(output: str, last: int) -> list[str]:
+    """The last lines of a check's output, after every failure it named further up with that failure's details.
+
+    A check prints which case failed and why, then its totals. The totals alone say that something failed, not what.
+    """
+    lines = output.splitlines()
+    start = max(0, len(lines) - last)
+    named: list[str] = []
+    in_failure = False
+    for line in lines[:start]:
+        in_failure = line.startswith(FAILURE_MARKS) or (in_failure and line.startswith("  "))
+        if in_failure and len(named) < 60:
+            named.append(line)
+    return [line for line in named + lines[start:] if line.strip()]
+
+
 def run_gate(name: str, cmd: list[str]) -> dict:
     t0 = time.monotonic()
     proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -222,7 +241,7 @@ def run_gate(name: str, cmd: list[str]) -> dict:
         "ok": proc.returncode == 0,
         "returncode": proc.returncode,
         "seconds": elapsed,
-        "tail": [line for line in out.splitlines()[-8:] if line.strip()],
+        "tail": report_lines(out, 8),
     }
 
 

@@ -92,19 +92,29 @@ final class Code {
     Boolean known = script;
     if (known == null) {
       String name = type.getName();
-      boolean found = kind == Frame.Kind.GENERATED && isScript(type);
+      boolean found = language() != null;
       for (String interpreter : INTERPRETERS) found |= name.startsWith(interpreter);
       script = known = found;
     }
     return known;
   }
 
-  private static boolean isScript(Class<?> type) {
+  /** The type of its language that a compiled script extends or implements, or null when this class is no such script. */
+  private Class<?> language() {
+    return kind == Frame.Kind.GENERATED ? languageOf(type) : null;
+  }
+
+  private static Class<?> languageOf(Class<?> type) {
     for (Class<?> at = type; at != null; at = at.getSuperclass()) {
-      if (SCRIPTS.contains(at.getName())) return true;
-      for (Class<?> each : at.getInterfaces()) if (isScript(each)) return true;
+      if (SCRIPTS.contains(at.getName())) return at;
+      for (Class<?> each : at.getInterfaces()) if (languageOf(each) instanceof Class<?> found) return found;
     }
-    return false;
+    return null;
+  }
+
+  /** Whether this belongs to the library of the language that {@code script} is written in. */
+  boolean isLibraryOf(Code script) {
+    return type != null && script.language() instanceof Class<?> language && type.getProtectionDomain() == language.getProtectionDomain();
   }
 
   /**

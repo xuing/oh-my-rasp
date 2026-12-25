@@ -23,6 +23,24 @@ SAMPLE_BRIEF = {
 
 
 class CveLoopTest(unittest.TestCase):
+    def test_a_report_names_the_case_that_failed(self) -> None:
+        output = "\n".join([
+            "compiling",
+            "FAIL command_common/benign-echo (benign, via sink) on the backport",
+            "  declared: none",
+            "  ended:    driver exited 1",
+            *(f"    [Loaded java.lang.C{i} from rt.jar]" for i in range(200)),
+            "98/99 rule case(s) matched",
+            "1 rule case(s) differ from what their file declares",
+        ])
+        lines = cve_loop.report_lines(output, 2)
+        self.assertEqual(lines[0], "FAIL command_common/benign-echo (benign, via sink) on the backport")
+        self.assertIn("  ended:    driver exited 1", lines)
+        self.assertEqual(lines[-1], "1 rule case(s) differ from what their file declares")
+        self.assertNotIn("compiling", lines)
+        self.assertLess(len(lines), 70)
+        self.assertEqual(cve_loop.report_lines("a\nb\n\nc", 3), ["b", "c"])
+
     def test_triage_maps_hook_and_existing_rules(self) -> None:
         res = cve_loop.triage_brief(SAMPLE_BRIEF)
         self.assertEqual(res["cve_id"], "CVE-2026-42424")

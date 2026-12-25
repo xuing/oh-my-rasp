@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Check both exporters' serialized responses, TOML previews included, against the real importer.
 
+Run it as scripts/with-test-services.sh python3 scripts/check-case-export-contract.py: the API test needs PostgreSQL.
+
 The daemon scrubs its export, so the importer must find nothing in it. The API
 exports detector inputs as observed and reports in verbatim_findings what the
 importer will refuse, so the importer must find exactly that.
@@ -62,7 +64,9 @@ if __name__ == "__main__":
                  if line.startswith("FROM golang:"))
     cache = Path(os.environ.get("OHMYRASP_GO_MODCACHE", Path.home() / ".cache/ohmyrasp-go-modcache")).resolve()
     cache.mkdir(parents=True, exist_ok=True)
-    check_api(exported("Go", ["docker", "run", "--rm", "-u", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp",
+    # The services of scripts/with-test-services.sh listen on ports of the host.
+    check_api(exported("Go", ["docker", "run", "--rm", "--network", "host", "-e", "OHMYRASP_POSTGRES_TEST_DSN",
+                              "-e", "OHMYRASP_VALKEY_TEST_ADDR", "-u", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp",
                               "-e", "GOMODCACHE=/gomod", "-v", f"{cache}:/gomod", "-v", f"{ROOT / 'api'}:/src:ro",
                               "-w", "/src", image, "go", "test", "./internal/httpapi",
                               "-run", "^TestExportReportsWhatTheImporterRefuses$", "-count=1", "-v"], ROOT))
