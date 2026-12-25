@@ -320,7 +320,8 @@ ref = "b8773838490b76bd8540cc22ab99ff78374e35fe"
 image = "maven:3.9.11-eclipse-temurin-17"
 java = 17
 prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl jetty-core/jetty-server,jetty-core/jetty-http,jetty-ee10/jetty-ee10-servlet,jetty-ee10/jetty-ee10-webapp -am install"
-test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl jetty-core/jetty-server,jetty-core/jetty-http,jetty-ee10/jetty-ee10-servlet,jetty-ee10/jetty-ee10-webapp test; status=$?; rm -f jetty-ee10/jetty-ee10-webapp/target/tests/test-HugeResourceTest-static-base/*.dat; exit $status"
+# Its ExtendedServerTest.testHoldContent sometimes waits for ever, for a thread that itself waits. JUnit ends that.
+test = "mvn -B -ntp -Djunit.jupiter.execution.timeout.default=5m -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl jetty-core/jetty-server,jetty-core/jetty-http,jetty-ee10/jetty-ee10-servlet,jetty-ee10/jetty-ee10-webapp test; status=$?; rm -f jetty-ee10/jetty-ee10-webapp/target/tests/test-HugeResourceTest-static-base/*.dat; exit $status"
 timeout_minutes = 45
 min_tests = 300
 
