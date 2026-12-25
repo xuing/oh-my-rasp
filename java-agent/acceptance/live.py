@@ -32,6 +32,7 @@ The shares are cut from corpus/seconds.tsv: how long it took the last time someb
 ready, to run its chosen classes, and to run its complete suite. An application that is not in the file counts as
 ten minutes. One whose chosen classes take longer than LONGEST is cut into parts that run in different shares. What
 takes more than twice its seconds and some minutes is ended, so that it does not take the rest of its share with it.
+vulhub/seconds.tsv says the same of the attack scenarios.
 """
 from __future__ import annotations
 
@@ -52,6 +53,7 @@ RESULTS = HERE.parent / "logs" / "corpus"
 SECONDS = HERE / "corpus" / "seconds.tsv"
 CHOSEN = HERE / "corpus" / "classes"
 EXPECTED = HERE / "corpus" / "expected.toml"
+ATTACK_SECONDS = HERE / "vulhub" / "seconds.tsv"
 UNMEASURED = 600
 # An application that takes longer than this is cut into parts, which run in different shares. Each part gets the
 # application ready again and starts its build tool again, which takes START before the first test runs.
@@ -61,6 +63,9 @@ START = 30
 sys.path.insert(0, str(HERE / "corpus"))
 import prepared  # noqa: E402  (what earlier runs got ready)
 import run  # noqa: E402  (the runner of one application, beside this file's corpus directory)
+
+sys.path.insert(0, str(ROOT / "scripts"))
+import vulhub_runner  # noqa: E402  (the runner of the attack scenarios)
 
 
 def measured() -> dict[str, list[int]]:
@@ -79,6 +84,8 @@ def measure(number: str) -> None:
         row[column] = sum(tests for _, tests in times) - START * (len(times) - 1)
     header = [line for line in SECONDS.read_text().splitlines() if line.startswith("#")]
     SECONDS.write_text("\n".join(header + ["\t".join(map(str, [name, *row])) for name, row in sorted(seconds.items())]) + "\n")
+    if attacks := {**attack_seconds(), **{script: float(took) for script, took in re.findall(r"\] [A-Z]+ (\S+\.sh) in ([\d.]+)s", log)}}:
+        ATTACK_SECONDS.write_text("".join(f"{script}\t{took:.0f}\n" for script, took in sorted(attacks.items())))
 
 
 def table_seconds(log: str) -> dict[tuple[str, int], list[tuple[int, int]]]:
@@ -94,6 +101,12 @@ def table_seconds(log: str) -> dict[tuple[str, int], list[tuple[int, int]]]:
             found.setdefault((row.group(1), column), {})[row.group(2) or "1"] = (int(row.group(5)), int(row.group(6)))
             parts[row.group(1), column] = int(row.group(3) or 1)
     return {key: list(times.values()) for key, times in found.items() if len(times) == parts[key]}
+
+
+def attack_seconds() -> dict[str, float]:
+    """vulhub/seconds.tsv: what each attack scenario took."""
+    rows = [line.split("\t") for line in ATTACK_SECONDS.read_text().splitlines()] if ATTACK_SECONDS.is_file() else []
+    return {script: float(took) for script, took in rows}
 
 
 def units(names: list[str], complete: bool) -> dict[str, float]:
@@ -263,6 +276,9 @@ def applications_table(rows: list[dict]) -> list[str]:
 def attacks(spec: str, cache: Path, more: list[str]) -> tuple[list[str], bool]:
     """Runs one shard of the attack scenarios with scripts/vulhub_runner.py and reads its report."""
     started = time.time()
+    if not vulhub_runner.verified_state_path(cache).is_file():
+        # The runner cuts its shards from what the scenarios took before on this machine. A new machine has to be told.
+        vulhub_runner.save_verified_state(cache, {script: {"duration_sec": seconds} for script, seconds in attack_seconds().items()})
     subprocess.run([sys.executable, str(ROOT / "scripts" / "vulhub_runner.py"), "--shard", spec, "--skip-build", "--cache-dir", str(cache), *more],
                    cwd=ROOT, check=False)
     reports = sorted((cache / "runs").glob("*/summary.json"))
