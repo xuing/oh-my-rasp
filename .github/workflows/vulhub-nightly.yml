@@ -1,0 +1,103 @@
+name: vulhub-nightly
+
+# Once a week every application runs its complete test suite with the recording JAR. That is what the choice of
+# test classes for the daily live check is made from, so this run says when the complete suites show a kind of
+# operation that the chosen classes lack: the table of a share then names the classes to add, and the artifact
+# of the share holds the new list and the recording to make the corpus from. The attacks are recorded as well.
+# docs/development/regression.md says what to do with them.
+
+on:
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: "Only these applications of apps.toml, separated by spaces (default: all)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build-agent-jars:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the agent JAR and the recording JAR once
+        run: |
+          set -euo pipefail
+          cd java-agent
+          source acceptance/lib/agent-build.sh
+          ohmyrasp_build :agents:all:agentAllJar :agents:all:recordingAgentJar
+      - name: Upload both JARs for the shares
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: weekly-agent-jars
+          path: |
+            java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar
+            java-agent/agents/all/build/libs/ohmyrasp-agent-recording.jar
+          if-no-files-found: error
+          retention-days: 1
+
+  attacks:
+    if: ${{ !inputs.apps }}
+    permissions: # what the jobs of live.yml ask for, also those that a recording leaves out
+      contents: read
+      actions: read
+    uses: ./.github/workflows/live.yml
+    with:
+      recording: true
+
+  prepared:
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/live-prepare.yml
+    with:
+      apps: ${{ inputs.apps }}
+
+  complete-suites:
+    if: ${{ !cancelled() && needs.build-agent-jars.result == 'success' }}
+    needs: [build-agent-jars, prepared]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download both JARs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: weekly-agent-jars
+          path: java-agent/agents/all/build/libs
+      - name: Record the complete suites of share ${{ matrix.share }}/16 and choose their classes again
+        env:
+          SHARE: "${{ matrix.share }}/16"
+          APPS: ${{ inputs.apps }}
+          GH_TOKEN: ${{ github.token }}
+          OHMYRASP_CORPUS_CACHE: "${{ runner.temp }}/ohmyrasp-corpus"
+        run: |
+          set -euo pipefail
+          args=(--complete "$SHARE" --fetch --purge)
+          read -ra apps <<< "$APPS"
+          for app in "${apps[@]}"; do
+            args+=(--app "$app")
+          done
+          python3 java-agent/acceptance/live.py "${args[@]}"
+      - name: Upload the recordings and the lists of chosen classes
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: complete-suites-share-${{ matrix.share }}
+          path: |
+            java-agent/logs/corpus/*/record/operations-*.jsonl.gz
+            java-agent/logs/corpus/*/record/classes.tsv
+            java-agent/logs/corpus/*/record/summary.json
+            java-agent/acceptance/corpus/classes/
+          if-no-files-found: ignore
+          retention-days: 14
