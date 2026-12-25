@@ -1,31 +1,41 @@
 # The test classes of dolphinscheduler that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 28 of 60 classes, 127 of 384 seconds, 212 kinds.
+# 38 of 69 classes, 79 of 200 seconds, 217 kinds.
 org.apache.dolphinscheduler.api.controller.ClusterControllerTest
-org.apache.dolphinscheduler.api.controller.K8sNamespaceControllerTest
-org.apache.dolphinscheduler.api.controller.LoginControllerTest
+org.apache.dolphinscheduler.api.controller.DataSourceControllerTest
+org.apache.dolphinscheduler.api.controller.LoginControllerOidcTest
 org.apache.dolphinscheduler.api.controller.MonitorControllerTest
+org.apache.dolphinscheduler.api.controller.QueueControllerTest
 org.apache.dolphinscheduler.api.controller.ResourcesControllerTest
-org.apache.dolphinscheduler.api.controller.UsersControllerTest
 org.apache.dolphinscheduler.api.controller.WorkflowDefinitionControllerTest
 org.apache.dolphinscheduler.api.controller.WorkflowInstanceControllerTest
 org.apache.dolphinscheduler.api.controller.WorkflowInstanceExecuteFunctionControllerTest
+org.apache.dolphinscheduler.api.exceptions.ApiExceptionHandlerTest
 org.apache.dolphinscheduler.api.executor.logging.LocalLogClientTest
+org.apache.dolphinscheduler.api.executor.logging.LogClientDelegateTest
 org.apache.dolphinscheduler.api.executor.workflow.BackfillWorkflowExecutorDelegateTest
+org.apache.dolphinscheduler.api.interceptor.LoginHandlerInterceptorTest
+org.apache.dolphinscheduler.api.k8s.K8sManagerTest
+org.apache.dolphinscheduler.api.security.SecurityConfigEdgeCasesTest
+org.apache.dolphinscheduler.api.security.SecurityConfigOidcTest
 org.apache.dolphinscheduler.api.security.impl.oidc.OidcAuthenticatorTest
-org.apache.dolphinscheduler.api.security.impl.sso.CasdoorAuthenticatorTest
 org.apache.dolphinscheduler.api.service.AlertPluginInstanceServiceTest
+org.apache.dolphinscheduler.api.service.DataSourceServiceTest
 org.apache.dolphinscheduler.api.service.ExecutorServiceTest
-org.apache.dolphinscheduler.api.service.ProjectWorkerGroupRelationServiceTest
 org.apache.dolphinscheduler.api.service.SchedulerServiceTest
 org.apache.dolphinscheduler.api.service.TaskDefinitionServiceImplTest
+org.apache.dolphinscheduler.api.service.UsersServiceTest
+org.apache.dolphinscheduler.api.service.WorkflowDefinitionServiceTest
+org.apache.dolphinscheduler.api.service.impl.ClusterServiceTest
+org.apache.dolphinscheduler.api.validator.GlobalParamsValidatorTest
+org.apache.dolphinscheduler.api.validator.StartParamListValidatorTest
 org.apache.dolphinscheduler.api.validator.resource.CreateDirectoryDtoValidatorTest
 org.apache.dolphinscheduler.api.validator.resource.CreateFileFromContentDtoValidatorTest
 org.apache.dolphinscheduler.api.validator.resource.FetchFileContentDtoValidatorTest
 org.apache.dolphinscheduler.api.validator.resource.RenameDirectoryDtoValidatorTest
 org.apache.dolphinscheduler.api.validator.resource.RenameFileDtoValidatorTest
+org.apache.dolphinscheduler.plugin.task.shell.ShellParametersTest
 org.apache.dolphinscheduler.plugin.task.shell.ShellTaskChannelTest
-org.apache.dolphinscheduler.service.command.MessageServiceImplTest
 org.apache.dolphinscheduler.service.cron.CronUtilsTest
 org.apache.dolphinscheduler.service.expand.CuringParamsServiceImplTest
 org.apache.dolphinscheduler.service.process.ProcessServiceTest

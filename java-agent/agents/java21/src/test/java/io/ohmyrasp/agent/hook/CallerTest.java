@@ -13,6 +13,7 @@ import java.net.Socket;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import org.apache.shiro.util.ThreadContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -144,7 +145,7 @@ class CallerTest extends ProgramTest {
   void aServerInFrontSaysForWhomItAsks() {
     assertEquals(From.FAR, from(page().from("192.0.2.1", 1)));
     assertEquals(From.NEAR, from(page().from("10.1.2.3", 1)));
-    assertEquals(From.NEAR, from(page().from("127.0.0.1", 1)));
+    assertEquals(From.NEAR, from(page().from("127.0.0.1", 1).header("Host", "shop.example")));
     assertEquals(From.NEAR, from(page().from("10.1.2.3", 1).header("X-Forwarded-For", "10.9.9.9")));
     for (List<String> header : List.of(List.of("X-Forwarded-For", "10.9.9.9, 192.0.2.1"), List.of("X-Real-IP", "192.0.2.1:4711"),
         List.of("Forwarded", "proto=https;for=\"[2001:db8::1]:4711\";by=10.0.0.1"))) {
@@ -156,6 +157,7 @@ class CallerTest extends ProgramTest {
   void whoeverAsksOnThisMachineForThisMachineSeemsToBeOnIt() {
     assertEquals(From.SEEMS_HERE, from(page().from("127.0.0.1", 1).header("Host", "localhost:8080")));
     assertEquals(From.SEEMS_HERE, from(page().from("0:0:0:0:0:0:0:1", 1).header("Host", "[::1]:8080")));
+    assertEquals(From.SEEMS_HERE, from(page().from("127.0.0.1", 1)));
     assertEquals(From.NEAR, from(page().from("10.1.2.3", 1).header("Host", "localhost:8080")));
     // Any of these may be from a server in front of this one.
     for (List<String> header : List.of(List.of("Host", "shop.example"), List.of("Connection", "close"), List.of("X-Forwarded-Proto", "https"), List.of("Via", "1.1 edge"))) {
@@ -169,7 +171,7 @@ class CallerTest extends ProgramTest {
       OhMyRaspHooks.beforeConnect(client, new InetSocketAddress(server.getInetAddress(), server.getLocalPort()));
       client.connect(new InetSocketAddress("127.0.0.1", server.getLocalPort()));
       assertEquals(From.HERE, from(page().from("127.0.0.1", client.getLocalPort())));
-      assertEquals(From.NEAR, from(page().from("127.0.0.1", client.getLocalPort() ^ 1)));
+      assertEquals(From.SEEMS_HERE, from(page().from("127.0.0.1", client.getLocalPort() ^ 1)));
       assertEquals(From.FAR, from(page().from("192.0.2.7", client.getLocalPort())));
       // It writes the addresses of its own pages as it likes.
       serve(FakeRequest.get("/a/..;/b").from("127.0.0.1", client.getLocalPort()), () -> {});
@@ -184,6 +186,28 @@ class CallerTest extends ProgramTest {
       }
       assertEquals(From.HERE, from(page().from("127.0.0.1", client.getLocalPort())));
     }
+  }
+
+  /** The client of the platform connects in a thread of its own. */
+  @Test
+  void whoAsksIsKnownInAnotherThreadThatHelps() throws Exception {
+    try (var server = new ServerSocket(0); var client = new Socket()) {
+      OhMyRaspHooks.beforeConnect(client, new InetSocketAddress(server.getInetAddress(), server.getLocalPort()));
+      client.connect(new InetSocketAddress("127.0.0.1", server.getLocalPort()));
+      sends(FakeRequest.get("/forward?to=http://localhost:8099").from("127.0.0.1", client.getLocalPort()), "http://localhost:8099/hello", "127.0.0.1");
+      assertEquals(List.of(), events());
+    }
+    sends(FakeRequest.get("/fetch?from=http://10.0.0.5/a").user("alice"), "http://10.0.0.5/a", "10.0.0.5");
+    assertEquals(List.of("connect_private log"), events());
+  }
+
+  private void sends(FakeRequest request, String place, String address) {
+    var message = new Object();
+    URI uri = URI.create(place);
+    serve(request, () -> {
+      OhMyRaspHooks.beforeExchange(message, uri);
+      CompletableFuture.runAsync(() -> allowed(() -> OhMyRaspHooks.beforeExchangeConnect(message, uri, new InetSocketAddress(address, uri.getPort() < 0 ? 80 : uri.getPort())))).join();
+    });
   }
 
   private void fetches(FakeRequest request, String place) {

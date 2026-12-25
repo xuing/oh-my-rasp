@@ -115,7 +115,8 @@ abstract class Sent implements Request {
 
   /** Whether the client calls this machine by a name that only holds on it, and nothing looks as if another server passed that on. */
   private static boolean isAskedDirectly(Map<String, String> headers) {
-    if (!Address.isInside(Address.host("http://" + headers.getOrDefault("host", "none")))) return false;
+    // Only somebody who writes his requests by hand leaves the name out. A server in front of this one never does.
+    if (!Address.isInside(Address.host("http://" + headers.getOrDefault("host", "localhost")))) return false;
     for (String name : headers.keySet()) if (name.startsWith("x-forwarded") || name.equals("x-real-ip") || name.equals("forwarded") || name.equals("via")) return false;
     // A server that was told no more than where to pass requests on says nothing of all that, but closes the connection.
     return !"close".equalsIgnoreCase(headers.get("connection"));

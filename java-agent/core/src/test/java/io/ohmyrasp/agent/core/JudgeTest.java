@@ -1135,9 +1135,20 @@ class JudgeTest {
       read("../../conf/app.yml").serving().isRecorded(Choice.READ_ELSEWHERE);
     }
 
+    /** It often is one out of a database, and shares words with the code that runs it. */
+    @Test
+    void aWholeScriptIsNotWorthALook() {
+      start("sh", "-c", "id > /dev/null").serving().writes("sh", "-c").isAllowed();
+      start("sh", "-c", "id > /dev/null").serving().writes("sh", "-c", "null").isAllowed();
+      start("sh", "-c", "ping -c 1 8.8.8.8; id").serving().writes("sh", "-c", "ping -c 1 ").isRecorded(Choice.COMMAND_GRAMMAR);
+    }
+
     /** So that nobody hides behind very much else. */
     @Test
     void whoeverSentMoreThanIsKeptAnswersForIt() {
+      start("sh", "-c", "id > /dev/null").sends("body", "aaaaaaaa").isCut().writes("sh", "-c").isBlocked(Choice.RUN_SCRIPT);
+      start("sh", "-c", "id > /dev/null").sends("body", "aaaaaaaa").isCut().writes("sh", "-c", "null").isBlocked(Choice.RUN_SCRIPT);
+      start("sh", "-c", "df -h | sort").sends("body", "aaaaaaaa").isCut().writes("sh", "-c", "df -h | sort").isAllowed();
       start("/opt/tools/bin/render", "7.svg").sends("body", "aaaaaaaa").isCut().isBlocked(Choice.START_PROGRAM);
       load("ldap://10.0.0.5:1389/x").sends("body", "aaaaaaaa").isCut().isBlocked(Choice.LOAD_CODE);
       read("../../conf/app.yml").sends("body", "aaaaaaaa").isCut().isBlocked(Choice.READ_ELSEWHERE);

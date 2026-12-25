@@ -44,18 +44,12 @@ final class OwnConnections {
     return opened != null && endOf(opened.get()) != null;
   }
 
-  /** Whether the servlet request came in over one of them. */
-  static boolean brought(Object request) {
-    return Ask.of(request, "getRemoteAddr") instanceof String address && Ask.of(request, "getRemotePort") instanceof Integer port
-        && isOtherEnd(address, port);
-  }
-
   /** Whether {@code client} is the other end of one of them. */
   static boolean has(InetSocketAddress client) {
-    return client != null && client.getAddress() != null && isOtherEnd(client.getAddress().getHostAddress(), client.getPort());
+    return client != null && client.getAddress() != null && has(client.getAddress().getHostAddress(), client.getPort());
   }
 
-  private static boolean isOtherEnd(String address, int port) {
+  static boolean has(String address, int port) {
     if (port <= 0) return false;
     for (int i = 0; i < KEPT; i++) {
       WeakReference<Object> opened = OPENED.get(i);

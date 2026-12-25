@@ -365,7 +365,7 @@ public final class AgentPolicy {
         return null;
       }
       String hook = normalize(detection.hook());
-      if (blockProcessExecution && ("command".equals(hook) || "process".equals(hook))) {
+      if (blockProcessExecution && ("command".equals(hook) || "process".equals(hook) || "attack".equals(hook))) {
         return detection.withAction("block");
       }
       if (blockReflectionAbuse

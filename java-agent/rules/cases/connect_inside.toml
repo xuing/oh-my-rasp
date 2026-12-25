@@ -38,15 +38,6 @@ args = { url = "http://169.254.169.254/latest/meta-data/iam/" }
 request = { uri = "/fetch", params = { url = "http://169.254.169.254/latest/meta-data/iam/" } }
 
 [[case]]
-name = "address-that-is-a-file"
-kind = "attack"
-# Solr, CVE-2021-27905
-op = "net.open"
-args = { url = "file://{tmp}/conf/security.json" }
-setup = { files = ["{tmp}/conf/security.json"] }
-request = { uri = "/solr/demo/debug/dump", params = { "stream.url" = "file://{tmp}/conf/security.json" } }
-
-[[case]]
 name = "another-protocol"
 kind = "attack"
 op = "net.open"

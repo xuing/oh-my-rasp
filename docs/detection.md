@@ -119,7 +119,7 @@ This is the event of a request that asks for `/etc/passwd` in the header `X-File
 - **`algorithm`** is the rule, which says what was decided.
 - **`decision_basis`** says who decided it (table below).
 - **`parameter`** is the field that brought the text: the name of a parameter, a cookie or a header, or `path`, `query`, `body`.
-- **`decided`** is the part that made the decision. The operation itself stands next to it as `command`, `query`, `path`, `className`, `expression` or `url`.
+- **`decided`** is the part that made the decision. The operation itself stands next to it as `command`, `query`, `path`, `className`, `property`, `expression`, `host` or `url`.
 - **`action`** is `block` when the operation was stopped. `monitor` means it would have been stopped in block mode. `log` means it was let through: ordinary use of a product, a setting, or a policy.
 
 | `decision_basis` | Who decided |
@@ -210,6 +210,8 @@ On x86-64 processors with AVX-512, some input makes `java.util.Base64` write out
 - **A value that means something only to the program passes.** Examples are the number of somebody else's order, or a price. No operation of the platform shows that it was wrong.
 - **Text that the agent cannot follow has no author.** If a program builds a text from single characters or from a table of its own, the agent does not blame the request. The reflection check and `known_attack` still hold.
 - **A proxy on the same machine has to say for whom it asks.** With `X-Forwarded-For` the agent knows that a client is from outside. Without it, a client of such a proxy looks nearer than it is.
+- **The agent keeps the first four megabytes of a request.** When a client sent more, the agent does not know the rest. It then blocks what nobody can explain and what is dangerous whoever wrote it, such as a started program or a whole script. It does not block an SQL statement that nobody can explain, because programs bring those all the time. Limit the size of a request in the server.
+- **Old build agents of Jenkins ask the controller for its files.** When a plugin needs a library on a build agent from before August 2024, that agent fetches the JAR from the controller by its path. That is the operation of CVE-2024-43044, so `read_private` blocks it. Give the build agents a newer `agent.jar`. Jenkins itself does not support the old ones any more.
 - **The JVM's class path comes before the agent JAR.** The JVM appends a `-javaagent` JAR to the end of the application class path and loads its entry class by name. Whoever controls the class path or the options of the JVM can replace or disable the agent, also a locked one. See [which JAR to attach](agent.md#which-jar-to-attach).
 - **Java 6 and 7 are not supported.** The agent prints a line and the JVM runs without protection.
 - **Real attacks that are not stopped yet** are listed in the [Vulhub ledger](development/vulhub-coverage.md#not-blocked-yet), and the ones that a script cannot set up under [setup boundaries](development/vulhub-coverage.md#setup-boundaries).

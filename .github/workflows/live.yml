@@ -12,6 +12,7 @@ on:
       - "java-agent/**"
       - "scripts/vulhub_runner.py"
       - ".github/workflows/live.yml"
+      - ".github/workflows/live-prepare.yml"
   schedule:
     # Run nightly at 03:37 UTC
     - cron: "37 3 * * *"
@@ -56,6 +57,7 @@ concurrency:
 jobs:
   build-agent-jar:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build the agent JAR once
@@ -78,15 +80,29 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # The applications are cut into shares of about the same length from acceptance/corpus/seconds.tsv
-  # (`live.py --plan 16` prints them). A share that outgrows half an hour means: measure again, or add a share here
-  # and in the two lines below that name the number. With the attack shards this is more jobs than run at once on
-  # a free account, so more shares do not make the whole run shorter; fewer seconds per application do.
-  applications:
+  # The nightly run makes the archives again two weeks before they are gone, so that no pull request waits for that.
+  prepared:
     if: ${{ !inputs.recording }}
-    needs: build-agent-jar
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/live-prepare.yml
+    with:
+      days: ${{ github.event_name == 'schedule' && 14 || 0 }}
+
+  # The applications are cut into shares of about the same length from acceptance/corpus/seconds.tsv
+  # (`live.py --plan 16` prints them). When they no longer are, measure again, or add a share here and in the two lines
+  # below that name the number (docs/development/regression.md). These 16, the 8 of the attacks and up to 9 of the other
+  # checks of a pull request all run at once, because GitHub gives this account 40 jobs at a time.
+  applications:
+    # Also when an archive could not be made: the share then gets the application ready itself.
+    if: ${{ !cancelled() && !inputs.recording && needs.build-agent-jar.result == 'success' }}
+    needs: [build-agent-jar, prepared]
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -101,8 +117,9 @@ jobs:
       - name: Run the chosen test classes of share ${{ matrix.share }}/16 in block mode
         env:
           SHARE: "${{ matrix.share }}/16"
+          GH_TOKEN: ${{ github.token }}
           OHMYRASP_CORPUS_CACHE: "${{ runner.temp }}/ohmyrasp-corpus"
-        run: python3 java-agent/acceptance/live.py --applications "$SHARE" --purge
+        run: python3 java-agent/acceptance/live.py --applications "$SHARE" --fetch --purge
       - name: Upload what the agent wrote and what the tests said
         if: ${{ !success() }} # also when the time is up
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -114,6 +131,7 @@ jobs:
             java-agent/logs/corpus/*/*/classes.tsv
             java-agent/logs/corpus/*/*/tests.json
             java-agent/logs/corpus/*/*/*.console.log
+            java-agent/logs/corpus/*/*/threads.txt
           if-no-files-found: ignore
           retention-days: 7
 

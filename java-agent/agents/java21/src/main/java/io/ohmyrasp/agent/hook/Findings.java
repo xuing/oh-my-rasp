@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.hook;
 
 import io.ohmyrasp.agent.core.Action;
+import io.ohmyrasp.agent.core.Assign;
 import io.ohmyrasp.agent.core.Choice;
 import io.ohmyrasp.agent.core.Connect;
 import io.ohmyrasp.agent.core.Content;
@@ -10,6 +11,8 @@ import io.ohmyrasp.agent.core.Include;
 import io.ohmyrasp.agent.core.Load;
 import io.ohmyrasp.agent.core.Operation;
 import io.ohmyrasp.agent.core.Query;
+import io.ohmyrasp.agent.core.Resolve;
+import io.ohmyrasp.agent.core.Serve;
 import io.ohmyrasp.agent.core.Start;
 import io.ohmyrasp.agent.core.UseFile;
 import io.ohmyrasp.agent.core.Verdict;
@@ -96,8 +99,10 @@ public final class Findings {
   private static String operand(Operation operation) {
     if (operation instanceof Start) return "command";
     if (operation instanceof Query) return "query";
-    if (operation instanceof UseFile) return "path";
+    if (operation instanceof UseFile || operation instanceof Serve) return "path";
     if (operation instanceof Create) return "className";
+    if (operation instanceof Assign) return "property";
+    if (operation instanceof Resolve) return "host";
     if (operation instanceof Evaluate) return "expression";
     return "url";
   }

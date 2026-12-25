@@ -7,6 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.ohmyrasp.agent.fake.FakeRequest;
 import io.ohmyrasp.agent.runtime.Installation;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.net.URI;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -48,6 +52,22 @@ class EventsTest extends ProgramTest {
     told("\"path\":\"/etc/passwd\"");
     told("\"uri\":\"/show\"");
     told("The request (parameter file) decided");
+  }
+
+  /** Jenkins sends what stopped a call back to the JVM that asked for it, which waited ten minutes when that failed. */
+  @Test
+  void aRefusalCanBeSentToAJvmWithoutTheAgent() throws Exception {
+    var refusal = new OhMyRaspBlockException[1];
+    serve(asksFor(FILE), () -> refusal[0] = refused(this::read));
+    var sent = new ByteArrayOutputStream();
+    try (var out = new ObjectOutputStream(sent)) {
+      out.writeObject(refusal[0]);
+    }
+    try (var in = new ObjectInputStream(new ByteArrayInputStream(sent.toByteArray()))) {
+      var received = (Throwable) in.readObject();
+      assertEquals(SecurityException.class, received.getClass());
+      assertEquals(refusal[0].getMessage(), received.getMessage());
+    }
   }
 
   @Test

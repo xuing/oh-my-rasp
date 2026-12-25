@@ -256,7 +256,7 @@ limits = [
   "The same holds for this machine when the request says only which server and port, and the program says what it asks there (SonicWall SMA1000, CVE-2026-15409).",
 ]
 attacks = [
-  "connect_inside::address-of-this-machine", "connect_inside::credentials-that-the-hoster-keeps", "connect_inside::address-that-is-a-file", "connect_private::address-in-the-private-network",
+  "connect_inside::address-of-this-machine", "connect_inside::credentials-that-the-hoster-keeps", "read_elsewhere::address-that-is-a-file", "connect_private::address-in-the-private-network",
   "geoserver/40822-java17.sh", "JudgeTest.Connections.theRequestMayNotSendTheServerToItself",
 ]
 ordinary = [

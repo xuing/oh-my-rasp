@@ -1,0 +1,93 @@
+name: live-prepare
+
+# Clones and builds the applications of acceptance/corpus/apps.toml, which takes the same minutes for the same result
+# each time, and keeps what comes out as artifacts (acceptance/corpus/prepared.py). Only what has no archive is made.
+# live.yml and live-weekly.yml call it first. A share that finds no archive all the same prepares the application
+# itself, so nothing depends on this workflow but the time. docs/development/regression.md has the whole picture.
+
+on:
+  workflow_call:
+    inputs:
+      apps:
+        description: "Only these applications of apps.toml, separated by spaces (default: all)"
+        type: string
+        required: false
+        default: ""
+      days:
+        description: "Make an archive again that is gone in so many days"
+        type: number
+        required: false
+        default: 0
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: "Only these applications of apps.toml, separated by spaces (default: all)"
+        required: false
+        default: ""
+      days:
+        description: "Make an archive again that is gone in so many days (100: whatever is there)"
+        type: number
+        required: false
+        default: 0
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      missing: ${{ steps.look.outputs.missing }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: See which applications have no archive
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPS: ${{ inputs.apps }}
+          DAYS: ${{ inputs.days }}
+        run: |
+          set -euo pipefail
+          read -ra apps <<< "$APPS"
+          missing="$(python3 java-agent/acceptance/corpus/prepared.py missing --days "$DAYS" "${apps[@]}")"
+          echo "missing=$missing" | tee -a "$GITHUB_OUTPUT"
+
+  prepare:
+    needs: look
+    if: ${{ needs.look.outputs.missing != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.look.outputs.missing) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Clone and build ${{ matrix.app }}, and pack it
+        env:
+          APP: ${{ matrix.app }}
+          OHMYRASP_CORPUS_CACHE: "${{ runner.temp }}/ohmyrasp-corpus"
+        run: |
+          set -euo pipefail
+          python3 java-agent/acceptance/corpus/run.py --no-archive --prepare-only --app "$APP"
+          python3 java-agent/acceptance/corpus/prepared.py pack "$APP" "$RUNNER_TEMP/prepared"
+      # The artifact has the name of the file.
+      - name: Keep the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/prepared/*
+          archive: false
+          if-no-files-found: error
+          retention-days: 90
+      - name: Upload what the build said
+        if: ${{ !success() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prepare-log-${{ matrix.app }}
+          path: java-agent/logs/corpus/*/prepare/*.console.log
+          if-no-files-found: ignore
+          retention-days: 7

@@ -48,7 +48,10 @@ public record Part(Author author, int from, int to, String known, String place) 
           ? new Part(rest, from, to, null, null)
           : new Part(whole.author, from, to, whole.known, whole.place));
     }
-    return parts;
+    // A script that nobody wrote shares words with every program. That does not make it partly the program's.
+    boolean isNobodys = rest == Author.UNKNOWN && operation.isCode(index) && parts.stream().anyMatch(part -> part.author == Author.UNKNOWN)
+        && parts.stream().allMatch(part -> part.author == Author.UNKNOWN || part.author == Author.PROGRAM && part.isWordOf(text));
+    return isNobodys ? List.of(new Part(rest, 0, text.length(), null, null)) : parts;
   }
 
   /**

@@ -1,0 +1,38 @@
+# The test classes of spring-data-relational that together show every kind of operation its complete suite shows.
+# Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
+# 35 of 75 classes, 16 of 23 seconds, 207 kinds.
+org.springframework.data.jdbc.core.convert.CascadingDataAccessStrategyUnitTests
+org.springframework.data.jdbc.core.convert.DefaultDataAccessStrategyUnitTests
+org.springframework.data.jdbc.core.convert.QueryMapperUnitTests
+org.springframework.data.jdbc.core.convert.RowDocumentResultSetExtractorUnitTests
+org.springframework.data.jdbc.core.convert.SqlGeneratorUnitTests
+org.springframework.data.jdbc.core.dialect.JdbcDb2DialectUnitTests
+org.springframework.data.jdbc.core.dialect.JdbcMySqlDialectUnitTests
+org.springframework.data.jdbc.core.mapping.schema.LiquibaseChangeSetWriterUnitTests
+org.springframework.data.jdbc.core.mapping.schema.SchemaDiffUnitTests
+org.springframework.data.jdbc.core.sql.render.UpsertRendererUnitTests
+org.springframework.data.jdbc.mybatis.MyBatisContextUnitTests
+org.springframework.data.jdbc.mybatis.MyBatisDataAccessStrategyUnitTests
+org.springframework.data.jdbc.repository.JdbcRepositoryCreateIfNotFoundLookUpStrategyTests
+org.springframework.data.jdbc.repository.SimpleJdbcRepositoryEventsUnitTests
+org.springframework.data.jdbc.repository.config.JdbcRepositoryConfigExtensionUnitTests
+org.springframework.data.jdbc.repository.query.PartTreeJdbcQueryUnitTests
+org.springframework.data.jdbc.repository.query.StatementFactoryUnitTests
+org.springframework.data.jdbc.support.JdbcUtilTests
+org.springframework.data.relational.DependencyTests
+org.springframework.data.relational.core.conversion.MappingRelationalConverterUnitTests
+org.springframework.data.relational.core.conversion.RelationalEntityUpdateWriterUnitTests
+org.springframework.data.relational.core.dialect.MySqlDialectRenderingUnitTests
+org.springframework.data.relational.core.dialect.PostgresDialectUnitTests
+org.springframework.data.relational.core.dialect.SqlServerDialectRenderingUnitTests
+org.springframework.data.relational.core.mapping.DefaultAggregatePathUnitTests
+org.springframework.data.relational.core.query.CriteriaKtUnitTests
+org.springframework.data.relational.core.query.CriteriaStepExtensionsTests
+org.springframework.data.relational.core.sql.render.ConditionRendererUnitTests
+org.springframework.data.relational.core.sql.render.SelectRendererUnitTests
+org.springframework.data.relational.core.sql.render.UpdateRendererUnitTests
+org.springframework.data.relational.core.sqlgeneration.AliasFactoryUnitTests
+org.springframework.data.relational.core.sqlgeneration.SingleQuerySqlGeneratorUnitTests
+org.springframework.data.relational.core.sqlgeneration.SqlAssertUnitTests
+org.springframework.data.relational.repository.query.ParameterMetadataProviderUnitTests
+org.springframework.data.relational.repository.query.RelationalExampleMapperTests

@@ -40,7 +40,7 @@ CASES = {
     "ask a server on this machine": ("fetch", "http://localhost:{number}/stop", "connect_inside"),
     "name a server on this machine": ("connect", "localhost:{open}", "connect_inside"),
 }
-# A program on this machine can go there itself, so this counts only for a request over HTTP. A server in front may have sent that.
+# A program on this machine can go there itself, so this counts only for a request over HTTP, which a server in front passed on.
 ONLY_HTTP = {"ask a server on this machine", "name a server on this machine"}
 # Products are told where their mail server is. The program says there what it says to every server. That works, and is noted under the rule.
 NOTED = {"name a server on this machine"}
@@ -51,6 +51,9 @@ NOTED_AMONG_SERVERS = {"send a script"}
 # Each message has a number of its own, by which a finding shows that it is about this one and not about one before it. It is
 # in the values of most attacks too, because a protocol of its own has no headers.
 NUMBER = "X-Number"
+# What a server in front says, for a client that is somewhere else.
+FROM = "X-Forwarded-For"
+ELSEWHERE = "192.0.2.7"
 
 TRUSTING = ssl.create_default_context()
 TRUSTING.check_hostname = False
@@ -58,11 +61,11 @@ TRUSTING.verify_mode = ssl.CERT_NONE
 
 
 def in_query(port: int, scheme: str, what: str, value: str, number: str) -> str:
-    return get(Request(f"{scheme}://127.0.0.1:{port}/{quote(what)}?value={quote(value, safe='')}", headers={NUMBER: number}))
+    return get(Request(f"{scheme}://127.0.0.1:{port}/{quote(what)}?value={quote(value, safe='')}", headers={NUMBER: number, FROM: ELSEWHERE}))
 
 
 def in_document(port: int, scheme: str, what: str, value: str, number: str) -> str:
-    return get(Request(f"{scheme}://127.0.0.1:{port}/{quote(what)}", document(value).encode(), {"Content-Type": "application/json", NUMBER: number}))
+    return get(Request(f"{scheme}://127.0.0.1:{port}/{quote(what)}", document(value).encode(), {"Content-Type": "application/json", NUMBER: number, FROM: ELSEWHERE}))
 
 
 def document(value: str) -> str:
@@ -85,7 +88,7 @@ def in_document_2(port: int, scheme: str, what: str, value: str, number: str) ->
 def curl(scheme: str, address: str, *more: str) -> str:
     """Over HTTP/2."""
     how = "--http2" if scheme == "https" else "--http2-prior-knowledge"
-    said = subprocess.run(["curl", "-sSk", how, "-w", "\n%{http_version}", *more, f"{scheme}://127.0.0.1:{address}"], check=True, capture_output=True, text=True, timeout=SECONDS)
+    said = subprocess.run(["curl", "-sSk", how, "-H", f"{FROM}: {ELSEWHERE}", "-w", "\n%{http_version}", *more, f"{scheme}://127.0.0.1:{address}"], check=True, capture_output=True, text=True, timeout=SECONDS)
     answer, version = said.stdout.rsplit("\n", 1)
     if version != "2":
         raise SystemExit(f"curl spoke HTTP {version} with {scheme}://127.0.0.1:{address}")
@@ -118,7 +121,7 @@ def over_socket(port: int, scheme: str, what: str, number: str, *frames: bytes, 
     """Opens a WebSocket, and says the frames one by one."""
     with socket.create_connection(("127.0.0.1", port), timeout=SECONDS) as plain, (TRUSTING.wrap_socket(plain) if scheme == "https" else plain) as server:
         server.sendall((f"GET /{quote(what)} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                        f"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n{NUMBER}: {number}\r\n{extension}\r\n").encode())
+                        f"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n{NUMBER}: {number}\r\n{FROM}: {ELSEWHERE}\r\n{extension}\r\n").encode())
         with server.makefile("rb") as answers:
             status = answers.readline()
             headers = b"".join(iter(answers.readline, b"\r\n")).lower()

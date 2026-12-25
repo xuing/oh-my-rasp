@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -19,7 +20,8 @@ import java.util.TreeSet;
  * <p>{@code RECORDING} is what a complete run with the recorder left: the operations, each with the test class that did
  * it, and {@code classes.tsv} with the seconds of every class. {@code CHOSEN} is the list, one class a line. A class that
  * is on the list stays on it, so a new recording can only add: the next class is always the one that shows the most new
- * kinds for its time. What is printed says what was added, and that is what the weekly run reports.
+ * kinds for its time, and an added class that the later ones made needless is dropped again. What is printed says what
+ * was added, and that is what the weekly run reports.
  *
  * <p>{@code Classes RECORDING CHOSEN RERUN} changes nothing and checks the choice instead: {@code RERUN} is what a run
  * of only the chosen classes left, and the kinds that it did not show are printed.
@@ -45,6 +47,13 @@ final class Classes {
     var seconds = new HashMap<String, Double>();
     for (String row : Files.readAllLines(recording.resolve("classes.tsv"))) seconds.put(row.split("\t")[0], Double.parseDouble(row.split("\t")[1]));
     double all = seconds.values().stream().mapToDouble(Double::doubleValue).sum();
+    String name = recording.toAbsolutePath().getParent().getFileName().toString();
+    // A build tool selects a class by the name in its reports. The tests of some classes are all in the nested classes of
+    // their parent and stand there under the parent's name. Hibernate reports "Enhanced:" and the name without the package.
+    var unknown = new TreeSet<>(kinds.keySet());
+    unknown.removeIf(each -> seconds.containsKey(each) || seconds.keySet().stream().anyMatch(other -> other.endsWith(":" + each.substring(each.lastIndexOf('.') + 1))));
+    if (!unknown.isEmpty()) System.out.printf("%s: the reports do not name %s, so the build tool cannot be told to run it%n", name, unknown);
+    kinds.keySet().removeAll(unknown);
 
     var chosen = new TreeSet<String>();
     if (Files.exists(list)) Files.readAllLines(list).stream().filter(line -> !line.startsWith("#") && kinds.containsKey(line)).forEach(chosen::add);
@@ -73,9 +82,17 @@ final class Classes {
       added.add(best);
       wanted.removeAll(kinds.get(best));
     }
+    var shownBy = new HashMap<String, Integer>();
+    for (String each : chosen) kinds.get(each).forEach(kind -> shownBy.merge(kind, 1, Integer::sum));
+    added.sort(Comparator.comparingDouble(each -> -seconds.getOrDefault(each, 1.0)));
+    for (String each : List.copyOf(added)) {
+      if (kinds.get(each).stream().anyMatch(kind -> shownBy.get(kind) == 1)) continue;
+      kinds.get(each).forEach(kind -> shownBy.merge(kind, -1, Integer::sum));
+      chosen.remove(each);
+      added.remove(each);
+    }
 
     double time = chosen.stream().mapToDouble(each -> seconds.getOrDefault(each, 1.0)).sum();
-    String name = recording.toAbsolutePath().getParent().getFileName().toString();
     var lines = new ArrayList<String>();
     lines.add("# The test classes of " + name + " that together show every kind of operation its complete suite shows.");
     lines.add("# Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).");

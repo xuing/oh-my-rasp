@@ -77,8 +77,12 @@ final class RequestScope {
     if (known != null && type != null && !type.toString().equals("REQUEST")) return known.withDispatcherType(type.toString());
     String query = Ask.text(request, "getQueryString");
     return new RequestContext(Ask.text(request, "getMethod"), Ask.text(request, "getRequestURI"), query, ServletQueryParameters.parse(query), headersOf(request))
-        .withRemoteAddr(Ask.text(request, "getRemoteAddr"))
+        .sentFrom(Ask.text(request, "getRemoteAddr"), port(request, "getRemotePort"), port(request, "getLocalPort"))
         .withDispatcherType(type == null ? null : type.toString());
+  }
+
+  private static int port(Object request, String call) {
+    return Ask.of(request, call) instanceof Integer port ? port : 0;
   }
 
   /** A header that came more than once is one list, as the standard says. */

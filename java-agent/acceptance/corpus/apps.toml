@@ -156,7 +156,7 @@ ref = "134a68096eb24391de1d12108606f268c7a95645"
 image = "maven:3.9.11-eclipse-temurin-21"
 java = 21
 prepare = "mvn -B -ntp -q spotless:apply && mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl test -am install"
-test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -Dsurefire.skipAfterFailureCount=0 -Dsurefire.failIfNoSpecifiedTests=false -pl test test -Dtest=AddJobToViewCommandTest,BuildCommandTest,CLIActionTest,CLIEnvVarTest,CLITest,CancelQuietDownCommandTest,ClearQueueCommandTest,ComputerStateTest,ConnectNodeCommandTest,ConsoleCommandTest,ArtifactArchiverTest,BatchFileTest,BuildTriggerTest,CommandInterpreterTest,EnvVarsInConfigTasksTest,FingerprinterTest,LogRotatorTest,MavenTest,ShellTest,UserAvatarResolverTest,AgentToControllerSecurityTest,ApiCrumbExclusionTest,ApiTokenPropertyTest,BasicHeaderApiTokenAuthenticatorTest,BasicHeaderProcessorTest,ClassFilterImplTest,CustomClassFilterTest,FilePathSecureTest,FrameOptionsPageDecoratorTest,Jenkins67105Test,JettySameSiteCookieSetupTest,LastGrantedAuthoritiesPropertyTest,RedactSecretJsonInErrorMessageSanitizerHtmlTest,ResourceDomainTest,Security1166Test,Security177Test,Security1809Test,Security218Test,Security2278Test,Security2458Test,Security2761Test,Security2776Test,Security2777Test,Security2779Test,Security2780Test,Security3030Test,Security3135Test,Security3188Test,Security3245Test,Security3314Test,Security3430Test,Security3448Test,Security3501Test,Security3512Test,Security3625Test,Security3657Test,Security3658Test,Security3669Test,Security3707Test,Security3712Test,Security380Test,Security3878Test,Security3924Test,Security3972QueueRestartTest,Security3972Test,Security4006Test,Security4025Test,Security4122Test,Security4125Test,Security4189Test,Security4226Test,Security4229Test,Security4243Test,Security637Test,Security857Test,SecurityContextExecutorServiceTest,StackTraceSuppressionTest,SuspiciousRequestFilterTest,UserDetailsCacheTest,ApiTokenPropertyConfigurationTest"
+test = "mvn -B -ntp -DforkCount=4 -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -Dsurefire.skipAfterFailureCount=0 -Dsurefire.failIfNoSpecifiedTests=false -pl test test -Dtest=AddJobToViewCommandTest,BuildCommandTest,CLIActionTest,CLIEnvVarTest,CLITest,CancelQuietDownCommandTest,ClearQueueCommandTest,ComputerStateTest,ConnectNodeCommandTest,ConsoleCommandTest,ArtifactArchiverTest,BatchFileTest,BuildTriggerTest,CommandInterpreterTest,EnvVarsInConfigTasksTest,FingerprinterTest,LogRotatorTest,MavenTest,ShellTest,UserAvatarResolverTest,AgentToControllerSecurityTest,ApiCrumbExclusionTest,ApiTokenPropertyTest,BasicHeaderApiTokenAuthenticatorTest,BasicHeaderProcessorTest,ClassFilterImplTest,CustomClassFilterTest,FilePathSecureTest,FrameOptionsPageDecoratorTest,Jenkins67105Test,JettySameSiteCookieSetupTest,LastGrantedAuthoritiesPropertyTest,RedactSecretJsonInErrorMessageSanitizerHtmlTest,ResourceDomainTest,Security1166Test,Security177Test,Security1809Test,Security218Test,Security2278Test,Security2458Test,Security2761Test,Security2776Test,Security2777Test,Security2779Test,Security2780Test,Security3030Test,Security3135Test,Security3188Test,Security3245Test,Security3314Test,Security3430Test,Security3448Test,Security3501Test,Security3512Test,Security3625Test,Security3657Test,Security3658Test,Security3669Test,Security3707Test,Security3712Test,Security380Test,Security3878Test,Security3924Test,Security3972QueueRestartTest,Security3972Test,Security4006Test,Security4025Test,Security4122Test,Security4125Test,Security4189Test,Security4226Test,Security4229Test,Security4243Test,Security637Test,Security857Test,SecurityContextExecutorServiceTest,StackTraceSuppressionTest,SuspiciousRequestFilterTest,UserDetailsCacheTest,ApiTokenPropertyConfigurationTest"
 timeout_minutes = 45
 min_tests = 300
 
@@ -210,7 +210,7 @@ ref = "7e8acf1bedb983ff8cb416ca58139d084407189a"
 image = "maven:3.9.11-eclipse-temurin-8"
 java = 8
 prepare = "curl -fsSL https://archive.apache.org/dist/ant/binaries/apache-ant-1.10.15-bin.tar.gz | tar xz -C /work/home && mkdir -p /work/home/jdk17 && curl -fsSL https://api.adoptium.net/v3/binary/latest/17/ga/linux/x64/jdk/hotspot/normal/eclipse | tar xz --strip-components=1 -C /work/home/jdk17 && JAVA_HOME=/work/home/jdk17 PATH=/work/home/jdk17/bin:$PATH /work/home/apache-ant-1.10.15/bin/ant deploy test-compile"
-test = "/work/home/apache-ant-1.10.15/bin/ant -Dskip.build.java.version=true -Dexecute.test.nio2=false -Dexecute.test.apr=false -Djunit.formatter.type=xml -Djunit.formatter.extension=.xml -Dtest.name=org/apache/catalina/servlets/Test*.java,org/apache/catalina/connector/Test*.java,org/apache/catalina/core/Test*.java,org/apache/catalina/startup/Test*.java,org/apache/coyote/http11/Test*.java test"
+test = "/work/home/apache-ant-1.10.15/bin/ant -Dskip.build.java.version=true -Dtest.threads=4 -Dexecute.test.nio2=false -Dexecute.test.apr=false -Djunit.formatter.type=xml -Djunit.formatter.extension=.xml -Dtest.name=org/apache/catalina/servlets/Test*.java,org/apache/catalina/connector/Test*.java,org/apache/catalina/core/Test*.java,org/apache/catalina/startup/Test*.java,org/apache/coyote/http11/Test*.java test"
 timeout_minutes = 45
 min_tests = 300
 reports = ["output/build/logs/TEST-*.xml"]
@@ -320,7 +320,8 @@ ref = "b8773838490b76bd8540cc22ab99ff78374e35fe"
 image = "maven:3.9.11-eclipse-temurin-17"
 java = 17
 prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl jetty-core/jetty-server,jetty-core/jetty-http,jetty-ee10/jetty-ee10-servlet,jetty-ee10/jetty-ee10-webapp -am install"
-test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl jetty-core/jetty-server,jetty-core/jetty-http,jetty-ee10/jetty-ee10-servlet,jetty-ee10/jetty-ee10-webapp test; status=$?; rm -f jetty-ee10/jetty-ee10-webapp/target/tests/test-HugeResourceTest-static-base/*.dat; exit $status"
+# Its ExtendedServerTest.testHoldContent sometimes waits for ever, for a thread that itself waits. JUnit ends that.
+test = "mvn -B -ntp -Djunit.jupiter.execution.timeout.default=5m -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl jetty-core/jetty-server,jetty-core/jetty-http,jetty-ee10/jetty-ee10-servlet,jetty-ee10/jetty-ee10-webapp test; status=$?; rm -f jetty-ee10/jetty-ee10-webapp/target/tests/test-HugeResourceTest-static-base/*.dat; exit $status"
 timeout_minutes = 45
 min_tests = 300
 
@@ -389,7 +390,8 @@ ref = "0ee45e669f48e20c14fdb3ac9592d37330932b32"
 image = "maven:3.9.11-eclipse-temurin-17"
 java = 17
 prepare = "./mvnw -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl spring-cloud-gateway-server-webflux,spring-cloud-gateway-server-webmvc -am install"
-test = "./mvnw -B -ntp -Djdk.httpclient.allowRestrictedHeaders=host -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl spring-cloud-gateway-server-webflux,spring-cloud-gateway-server-webmvc test"
+# Its style check downloads a list of exceptions each time, and without them it complains and no test runs.
+test = "./mvnw -B -ntp -Djdk.httpclient.allowRestrictedHeaders=host -Dmaven-checkstyle-plugin.failsOnError=false -Dmaven-checkstyle-plugin.failOnViolation=false -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl spring-cloud-gateway-server-webflux,spring-cloud-gateway-server-webmvc test"
 timeout_minutes = 45
 min_tests = 300
 docker_socket = true
@@ -402,7 +404,8 @@ ref = "5849bdc9edc45a1323eafba5ee022ffdb5f32d91"
 image = "maven:3.9.11-eclipse-temurin-17"
 java = 17
 prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl apollo-configservice,apollo-adminservice,apollo-portal,apollo-biz -am install"
-test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl apollo-configservice,apollo-adminservice,apollo-portal,apollo-biz test"
+# The generator reads its input from GitHub each time. What it made during prepare is still there.
+test = "mvn -B -ntp -Dcodegen.skip=true -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl apollo-configservice,apollo-adminservice,apollo-portal,apollo-biz test"
 timeout_minutes = 45
 min_tests = 300
 

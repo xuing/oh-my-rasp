@@ -1,6 +1,6 @@
 # The test classes of keycloak that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 73 of 113 classes, 24 of 29 seconds, 360 kinds.
+# 70 of 113 classes, 12 of 15 seconds, 360 kinds.
 org.keycloak.authentication.authenticators.browser.WebAuthnMetadataServiceTest
 org.keycloak.authentication.authenticators.x509.CertificateValidatorTest
 org.keycloak.authentication.authenticators.x509.X509AuthenticatorConfigModelTest
@@ -37,7 +37,6 @@ org.keycloak.protocol.oid4vc.issuance.credentialbuilder.MdocCredentialBuilderTes
 org.keycloak.protocol.oid4vc.issuance.credentialoffer.DefaultCredentialOfferStorageTest
 org.keycloak.protocol.oid4vc.issuance.keybinding.JwtProofValidatorTest
 org.keycloak.protocol.oid4vc.issuance.signing.vcdm.Ed255192018SuiteTest
-org.keycloak.protocol.oid4vc.model.ClaimsTest
 org.keycloak.protocol.oid4vc.model.ProofSerializationTest
 org.keycloak.protocol.oid4vc.model.SupportedCredentialConfigurationTest
 org.keycloak.protocol.oidc.OIDCProviderConfigTest
@@ -60,13 +59,11 @@ org.keycloak.services.x509.Rfc9440ClientCertificateLookupTest
 org.keycloak.storage.jpa.JpaHashUtilsTest
 org.keycloak.storage.jpa.KeyUtilsTest
 org.keycloak.test.broker.saml.XPathAttributeMapperTest
-org.keycloak.theme.FolderThemeTest
 org.keycloak.theme.KeycloakSanitizerTest
 org.keycloak.theme.ResourceLoaderTest
 org.keycloak.theme.ThemeResourcesMacrosTest
 org.keycloak.theme.ThemeResourcesParserTest
 org.keycloak.theme.beans.MessageFormatterMethodTest
-org.keycloak.truststore.FileTruststoreProviderFactoryTest
 org.keycloak.truststore.TruststoreBuilderTest
 org.keycloak.utils.SecureContextResolverTest
 org.keycloak.utils.StreamsUtilTest

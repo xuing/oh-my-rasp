@@ -298,6 +298,7 @@ dbms_java
 == database switch: this option of a driver lets the database server reach into the program
 autodeserialize
 allowloadlocalinfile
+allowlocalinfile
 allowurlinlocalinfile
 enable_load_extension
 startmaster
