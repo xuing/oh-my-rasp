@@ -4,13 +4,9 @@ import java.util.List;
 import java.util.Map;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Type;
-import org.objectweb.asm.commons.Method;
 
 /** Where bytes come in from others. Every server reads from one of these, whichever protocol it speaks. */
 final class ArrivalHookModule extends HookTable {
-  /** Where Netty goes past the platform to the operating system. Others carry copies of it under names of their own. */
-  static final List<String> NATIVE_CHANNELS = List.of("*io/netty/channel/epoll/AbstractEpollChannel", "*io/netty/channel/kqueue/AbstractKQueueChannel");
-
   private static final String BUFFERS = "[Ljava/nio/ByteBuffer;II";
   private static final String UNWRAP = "unwrap(Ljava/nio/ByteBuffer;" + BUFFERS + ")Ljavax/net/ssl/SSLEngineResult;";
   private static final String UNWRAP_SEVERAL = "unwrap(" + BUFFERS + BUFFERS + ")Ljavax/net/ssl/SSLEngineResult;";
@@ -49,26 +45,20 @@ final class ArrivalHookModule extends HookTable {
         "*org/bouncycastle/jsse/provider/ProvSSLSocketDirect$AppDataInput", "*org/conscrypt/ConscryptFileDescriptorSocket$SSLInputStream")) {
       after(stream + ".read([BII)I", bytes, RESULT, THIS, 0, 1);
     }
-    for (String channel : NATIVE_CHANNELS) {
-      after(channel + ".doReadBytes", "afterNativeReceive(ILjava/lang/Object;Ljava/nio/ByteBuffer;)V", RESULT, THIS, new Written());
-    }
+    // Some transports of Netty go past the platform to the operating system, but all of them hand on here what they read.
+    before("*io/netty/channel/DefaultChannelPipeline.fireChannelRead", "beforeNettyRead(Ljava/lang/Object;Ljava/lang/Object;)V", new Pipeline(), 0);
   }
 
-  /** A buffer of Netty, with what was just read at the end of it. */
-  private record Written() implements Operand {
+  /** The object, where the method is not the one that the compiler adds because the parent returns something else. */
+  private record Pipeline() implements Operand {
     @Override
     public boolean isIn(Target method) {
-      return method.descriptor().endsWith("/ByteBuf;)I");
+      return method.descriptor().endsWith("/ChannelPipeline;");
     }
 
     @Override
     public void push(Target method, EntryAdvice code) {
-      Type buffer = Type.getArgumentTypes(method.descriptor())[0];
-      code.loadArg(0);
-      code.push(0);
-      code.loadArg(0);
-      code.invokeVirtual(buffer, new Method("writerIndex", "()I"));
-      code.invokeVirtual(buffer, new Method("nioBuffer", "(II)Ljava/nio/ByteBuffer;"));
+      code.loadThis();
     }
   }
 

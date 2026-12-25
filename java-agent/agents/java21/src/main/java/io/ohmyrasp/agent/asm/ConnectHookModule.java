@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.asm;
 
 import java.util.List;
+import java.util.Map;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.commons.Method;
@@ -9,6 +10,15 @@ import org.objectweb.asm.commons.Method;
 final class ConnectHookModule extends HookTable {
   private static final String HTTP = "sun/net/www/protocol/http/HttpURLConnection";
   private static final String HTTP_CLIENT = "jdk/internal/net/http/";
+  /**
+   * Where Netty goes past the platform to the operating system. Others carry copies of it under names of their own. What
+   * connects a channel for io_uring is an object of its own.
+   */
+  private static final Map<String, String> NATIVE_CHANNELS = Map.of(
+      "*io/netty/channel/epoll/AbstractEpollChannel", "doConnect",
+      "*io/netty/channel/kqueue/AbstractKQueueChannel", "doConnect",
+      "*/channel/uring/AbstractIoUringChannel$AbstractUringUnsafe", "connect",
+      "*/channel/uring/AbstractIOUringChannel$AbstractUringUnsafe", "connect");
   private static final Type HTTP_REQUEST = Type.getObjectType(HTTP_CLIENT + "HttpRequestImpl");
 
   ConnectHookModule() {
@@ -19,9 +29,7 @@ final class ConnectHookModule extends HookTable {
     before("sun/nio/ch/SocketChannelImpl.connect(Ljava/net/SocketAddress;)Z", connect, THIS, 0);
     before("sun/nio/ch/UnixAsynchronousSocketChannelImpl.implConnect" + future, connect, THIS, 0);
     before("sun/nio/ch/WindowsAsynchronousSocketChannelImpl.implConnect" + future, connect, THIS, 0);
-    for (String channel : ArrivalHookModule.NATIVE_CHANNELS) {
-      before(channel + ".doConnect(Ljava/net/SocketAddress;Ljava/net/SocketAddress;)Z", connect, THIS, 0);
-    }
+    NATIVE_CHANNELS.forEach((channel, method) -> before(channel + '.' + method, connect, THIS, new Argument("SocketAddress", false)));
     String lookup = "java/net/InetAddress.getAllByName(Ljava/lang/String;)[Ljava/net/InetAddress;";
     before(lookup, "beforeDnsLookup(Ljava/lang/String;)V", 0);
     after(lookup, "afterDnsLookup([Ljava/net/InetAddress;Ljava/lang/String;)V", RESULT, 0);

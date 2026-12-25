@@ -20,6 +20,7 @@ import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReferenceArray;
@@ -138,6 +139,8 @@ public final class Arrivals {
     final boolean isHere;
     /** The port of this machine to which it leads, or 0 when it does not say. */
     final int port;
+    /** Whether Netty told us of it, because the platform did not. */
+    private final boolean isOfNetty;
     /** What it began with. */
     volatile boolean speaksHttp;
     private WeakReference<Arrival> last = new WeakReference<>(null);
@@ -151,19 +154,20 @@ public final class Arrivals {
     /** How much of the preface of HTTP/2 the client has said. */
     private int preface;
 
-    Connection(SocketAddress client, SocketAddress own) {
-      this(client instanceof InetSocketAddress known ? known : null, isHere(client, own), own instanceof InetSocketAddress here ? here.getPort() : 0);
+    Connection(SocketAddress client, SocketAddress own, boolean isOfNetty) {
+      this(client instanceof InetSocketAddress known ? known : null, isHere(client, own), own instanceof InetSocketAddress here ? here.getPort() : 0, isOfNetty);
     }
 
-    private Connection(InetSocketAddress client, boolean isHere, int port) {
+    private Connection(InetSocketAddress client, boolean isHere, int port, boolean isOfNetty) {
       this.client = client;
       this.isHere = isHere;
       this.port = port;
+      this.isOfNetty = isOfNetty;
     }
 
     /** The same connection as others see it who read it in another form. */
     Connection within() {
-      return new Connection(client, isHere, port);
+      return new Connection(client, isHere, port, isOfNetty);
     }
 
     synchronized void receive(ByteBuffer piece) {
@@ -242,8 +246,8 @@ public final class Arrivals {
     }
   }
 
-  /** Stands for all connections that this program opened itself, where we see only that something came back. */
-  private static final Connection OPENED_BY_THE_PROGRAM = new Connection(null, null);
+  /** Stands for the connections of Netty that the program opened itself, and for those where we see already what comes in. */
+  private static final Connection LEFT_OUT = new Connection(null, null, true);
 
   private static void keep(Room room) {
     Room before = LATELY.getAndSet((int) (COUNT.getAndIncrement() % KEPT), room);
@@ -266,7 +270,7 @@ public final class Arrivals {
     } catch (IOException gone) {
       // It is closed already, and nothing will be read from it.
     }
-    CONNECTIONS.put(connection, new Connection(client, own));
+    CONNECTIONS.put(connection, new Connection(client, own, false));
   }
 
   /** Whether both ends are on this machine. Who connects to an address of his own machine comes from that address. */
@@ -294,16 +298,31 @@ public final class Arrivals {
     if (connection != null) connection.receive(between(buffer, buffer.position() - count, buffer.position()));
   }
 
-  /** Netty read past the platform, and {@code count} bytes stand at the end of {@code buffer}. Nobody told us of the connection before. */
-  static void receivedByNetty(Object channel, ByteBuffer buffer, int count) {
-    if (count <= 0) return;
-    Connection connection = CONNECTIONS.get(channel);
-    if (connection == null) {
-      boolean accepted = Ask.of(channel, "parent") != null;
-      connection = CONNECTIONS.putIfAbsent(channel, !accepted ? OPENED_BY_THE_PROGRAM
-          : new Connection((SocketAddress) Ask.of(channel, "remoteAddress"), (SocketAddress) Ask.of(channel, "localAddress")));
+  /** A transport of Netty hands on {@code message}, which it just read. */
+  static void receivedByNetty(Object pipeline, Object message) {
+    Connection connection = CONNECTIONS.get(pipeline);
+    if (connection == LEFT_OUT || !(Ask.of(message, "nioBuffer") instanceof ByteBuffer piece)) return;
+    if (connection == null) connection = CONNECTIONS.putIfAbsent(pipeline, connectionOfNetty(Ask.of(pipeline, "channel")));
+    if (connection != LEFT_OUT) connection.receive(piece);
+  }
+
+  private static Connection connectionOfNetty(Object channel) {
+    Object parent = Ask.of(channel, "parent");
+    Object client = Ask.of(channel, "remoteAddress");
+    Object own = Ask.of(channel, "localAddress");
+    if (Ask.of(parent, "sslEngine") instanceof SSLEngine engine) {
+      // One of the streams of a connection over QUIC. Both sides may open one.
+      if (engine.getUseClientMode()) return LEFT_OUT;
+      client = Ask.of(parent, "remoteSocketAddress");
+      own = Ask.of(parent, "localSocketAddress");
     }
-    if (connection != OPENED_BY_THE_PROGRAM) connection.receive(between(buffer, buffer.limit() - count, buffer.limit()));
+    boolean isWithinTheProgram = client != null && client.getClass().getName().endsWith(".channel.local.LocalAddress");
+    if (parent == null || isWithinTheProgram) return LEFT_OUT;
+    var connection = new Connection((SocketAddress) client, (SocketAddress) own, true);
+    // When it came through a socket of the platform, this thread read it there a moment ago.
+    Arrival here = here();
+    boolean isKnown = here != null && !here.connection.isOfNetty && Objects.equals(here.connection.client, connection.client);
+    return isKnown ? LEFT_OUT : connection;
   }
 
   /** Where the buffers stand that somebody is about to read into, or null when it does not matter. */
@@ -328,7 +347,7 @@ public final class Arrivals {
     if (known != null || !(from instanceof SSLEngine engine) || engine.getUseClientMode()) return known;
     // The bytes that it decrypts were read by this thread just now.
     Arrival encrypted = here();
-    return CONNECTIONS.putIfAbsent(engine, encrypted == null || !encrypted.connection.secret ? new Connection(null, null) : encrypted.connection.within());
+    return CONNECTIONS.putIfAbsent(engine, encrypted == null || !encrypted.connection.secret ? new Connection(null, null, false) : encrypted.connection.within());
   }
 
   /** A stretch of {@code buffer}. The casts are for Java 8, where these methods return something else. */

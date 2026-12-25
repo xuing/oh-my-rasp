@@ -312,8 +312,8 @@ public final class Operations {
     if (!off()) quietly(() -> Arrivals.received(from, buffer, count));
   }
 
-  public static void receivedByNetty(Object channel, ByteBuffer buffer, int count) {
-    if (!off()) quietly(() -> Arrivals.receivedByNetty(channel, buffer, count));
+  public static void receivedByNetty(Object pipeline, Object message) {
+    if (!off()) quietly(() -> Arrivals.receivedByNetty(pipeline, message));
   }
 
   public static Object receiving(Object from, ByteBuffer[] buffers, int offset, int length) {

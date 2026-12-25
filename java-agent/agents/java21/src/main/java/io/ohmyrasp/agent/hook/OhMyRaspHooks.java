@@ -71,7 +71,7 @@ public final class OhMyRaspHooks {
   public static void afterStreamOpen(Object stream, Object socket) { if (!inactive()) Operations.openedStream(stream, socket); }
   public static void afterReceive(int count, Object from, byte[] buffer, int offset) { if (!inactive()) Operations.received(from, buffer, offset, count); }
   public static void afterReceive(int count, Object from, ByteBuffer buffer) { if (!inactive()) Operations.received(from, buffer, count); }
-  public static void afterNativeReceive(int count, Object channel, ByteBuffer buffer) { if (!inactive()) Operations.receivedByNetty(channel, buffer, count); }
+  public static void beforeNettyRead(Object pipeline, Object message) { if (!inactive()) Operations.receivedByNetty(pipeline, message); }
   public static Object beforeReceive(Object from, ByteBuffer[] buffers, int offset, int length) { return inactive() ? null : Operations.receiving(from, buffers, offset, length); }
   public static void afterReceive(Object from, ByteBuffer[] buffers, int offset, Object token) { if (token != null && !inactive()) Operations.received(from, buffers, offset, token); }
 
