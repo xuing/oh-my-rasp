@@ -142,9 +142,9 @@ public final class Contents {
   private static final String[] SHOWING_TEXT = {"getMainTemplate", "getTemplate", "getExpressionString", "getScriptText", "toStringAST"};
 
   static String textOf(Object source) {
-    if (source instanceof CharSequence text) return text.toString();
-    for (String question : SHOWING_TEXT) if (Ask.of(source, question) instanceof Object shown) return shown.toString();
-    return source.toString();
+    if (source instanceof CharSequence) return Ask.text(source);
+    for (String question : SHOWING_TEXT) if (Ask.of(source, question) instanceof Object shown) return Ask.text(shown);
+    return Ask.text(source);
   }
 
   private int positionOn(List<Frame> stack, int from) {

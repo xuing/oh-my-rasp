@@ -179,7 +179,7 @@ public final class Operations {
     // A path may belong to a file system of its own, inside an archive or in memory. That is not a file of this machine.
     if (off() || path == null || !HostFileSystem.contains(path)) return;
     String member = use == UseFile.Use.WRITE ? Unpacking.name() : null;
-    String name = path.toString();
+    String name = Ask.text(path);
     if (use == UseFile.Use.READ && sent() == null) Settings.opened(name);
     boolean served = use != UseFile.Use.WRITE || !UseFile.isRunnable(name) || WebRoots.serve(name, ServedRequest.object());
     judge(new UseFile(name, use, served), member == null ? null : new Content(Content.Kind.ARCHIVE, member, false));
@@ -325,7 +325,7 @@ public final class Operations {
   /** The program asks a directory for an object. A name may be an address of its own, and then that place answers. */
   public static void lookup(Object name) {
     if (off() || name == null) return;
-    String text = name.toString();
+    String text = Ask.text(name);
     int scheme = text.indexOf(':');
     int path = text.indexOf('/');
     if (path == 0 && text.startsWith("//")) judge(new Load("rmi:" + text, false));
@@ -342,7 +342,7 @@ public final class Operations {
   public static void loader(Object places) {
     if (off() || places == null) return;
     for (Object place : places instanceof Object[] all ? all : new Object[] {places}) {
-      String text = String.valueOf(place);
+      String text = place == null ? "" : Ask.text(place);
       if (text.startsWith("jar:")) text = text.substring(4);
       int host = text.indexOf("://") + 3;
       // Nearly all are files of this machine, and their addresses have no host.
@@ -366,7 +366,7 @@ public final class Operations {
   }
 
   public static void attachment(Object location) {
-    if (!off() && location != null) include(location.toString(), null, false);
+    if (!off() && location != null) include(Ask.text(location), null, false);
   }
 
   private static void include(String location, String base, boolean definition) {
@@ -415,7 +415,8 @@ public final class Operations {
 
   /** A compiler reads a text of Java. */
   public static void compile(CharSequence source) {
-    if (!off() && source != null && source.length() > 0) judge(new Evaluate(source.toString(), Language.EXPRESSION));
+    String text = off() || source == null ? "" : Ask.text(source);
+    if (!text.isEmpty()) judge(new Evaluate(text, Language.EXPRESSION));
   }
 
   /** {@code stream} is going to read objects from {@code input}. */

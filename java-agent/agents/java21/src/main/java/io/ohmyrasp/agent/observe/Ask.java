@@ -55,6 +55,16 @@ public final class Ask {
     return answer == null ? "" : answer.toString();
   }
 
+  /** What {@code object} says as text, or "" when it cannot. The program would not have asked it, and must not fail because we did. */
+  static String text(Object object) {
+    try {
+      String text = object.toString();
+      return text == null ? "" : text;
+    } catch (RuntimeException | Error broken) {
+      return "";
+    }
+  }
+
   /** Whether {@code type}, or something that it extends or implements, has one of these names. */
   static boolean isA(Class<?> type, String... names) {
     if (type == null) return false;
