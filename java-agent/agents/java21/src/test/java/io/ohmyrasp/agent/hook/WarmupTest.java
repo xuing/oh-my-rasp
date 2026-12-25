@@ -86,7 +86,7 @@ final class WarmupTest {
     OhMyRaspHooks.reportTo(logger(log));
     apply("{\"mode\":\"block\"}");
     OhMyRaspHooks.installPolicy(AgentPolicy.parse("""
-        {"rules":[{"algorithm":"xss_userinput","action":"block"},{"algorithm":"request_scanner","action":"block"},
+        {"rules":[{"algorithm":"page_grammar","action":"block"},{"algorithm":"request_scanner","action":"block"},
                   {"algorithm":"query_grammar","action":"block"},{"algorithm":"sql_regex","action":"block","expression":"query contains 'items'"}]}
         """), "agent-one");
 

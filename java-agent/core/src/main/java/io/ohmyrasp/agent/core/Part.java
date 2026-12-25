@@ -26,7 +26,7 @@ public record Part(Author author, int from, int to, String known, String place) 
   static List<Part> split(String text, int index, Observation seen, boolean readsCode) {
     Operation operation = seen.operation();
     Look look = operation.look(index);
-    boolean shared = look == Look.STRETCHES;
+    boolean shared = look == Look.STRETCHES || look == Look.WHOLE;
     var known = new Part[text.length()];
     if (seen.request() instanceof Request request) request.index().find(text, look, (input, from, to) -> mark(known, Author.OUTSIDE, input, from, to));
     var operand = new Operand(text);
@@ -61,8 +61,8 @@ public record Part(Author author, int from, int to, String known, String place) 
   static List<Part> each(String text, int index, Observation seen) {
     var parts = new ArrayList<Part>();
     if (!(seen.request() instanceof Request request)) return parts;
-    boolean shared = seen.operation().look(index) == Look.STRETCHES && !seen.operation().isCode(index);
-    request.index().findEach(text, shared, (input, from, to) -> parts.add(new Part(Author.OUTSIDE, from, to, input.text(), input.place())));
+    Look look = seen.operation().isCode(index) ? Look.VALUES : seen.operation().look(index);
+    request.index().findEach(text, look, (input, from, to) -> parts.add(new Part(Author.OUTSIDE, from, to, input.text(), input.place())));
     if (parts.isEmpty()) return parts;
     // Here too the program wrote what its own strings explain as well.
     var explained = new int[text.length()];

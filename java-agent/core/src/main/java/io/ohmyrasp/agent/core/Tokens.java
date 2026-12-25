@@ -3,6 +3,8 @@ package io.ohmyrasp.agent.core;
 import java.lang.ref.SoftReference;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** A text cut into the tokens of its language. White space separates tokens and is not one. */
 record Tokens(String text, Language language, List<Token> list) {
@@ -16,6 +18,8 @@ record Tokens(String text, Language language, List<Token> list) {
   /** @param closed whether a literal or comment ends inside the text */
   record Token(Kind kind, int from, int to, boolean closed) {}
 
+  /** What a browser compares a text with. It stands behind a sign that wants a value, and nothing in it is a text of its own. */
+  private static final Pattern PATTERN = Pattern.compile("(?<=[(,=:\\[!&|?{;*%~^<>]\\s{0,9})/(?:[^/\\\\\\[\n\r]|\\\\.|\\[(?:[^\\]\\\\\n\r]|\\\\.)*+\\])++/");
   /** What this thread cut last. Whoever looks at many parts of one text asks for it again and again. */
   private static final ThreadLocal<SoftReference<Tokens>> LAST = new ThreadLocal<>();
 
@@ -95,18 +99,24 @@ record Tokens(String text, Language language, List<Token> list) {
     char c = text.charAt(from);
     for (String opening : language.lineComments) {
       if (text.startsWith(opening, from)) {
-        int end = text.indexOf('\n', from);
-        return new Token(Kind.COMMENT, from, end < 0 ? text.length() : end, true);
+        int end = from;
+        while (end < text.length() && !language.endsLine(text.charAt(end))) end++;
+        return new Token(Kind.COMMENT, from, end, true);
       }
     }
     if (language.blockComments && text.startsWith("/*", from)) {
       int end = text.indexOf("*/", from + 2);
       return new Token(Kind.COMMENT, from, end < 0 ? text.length() : end + 2, end >= 0);
     }
+    if (language == Language.PAGE && c == '/') {
+      Matcher pattern = PATTERN.matcher(text).region(from, text.length()).useTransparentBounds(true);
+      if (pattern.lookingAt()) return new Token(Kind.TEXT, from, pattern.end(), true);
+    }
     if (language.quotes.indexOf(c) >= 0) return literal(text, from, language);
-    if (language.inWord(c) || language.backslash && language.isShell() && c == '\\') {
+    boolean escapes = language.backslash && (language.isShell() || language == Language.PAGE);
+    if (language.inWord(c) || escapes && c == '\\') {
       int to = from;
-      while (to < text.length() && (language.inWord(text.charAt(to)) || language.isShell() && language.backslash && text.charAt(to) == '\\')) {
+      while (to < text.length() && (language.inWord(text.charAt(to)) || escapes && text.charAt(to) == '\\')) {
         to += text.charAt(to) == '\\' && language.backslash ? 2 : 1;
       }
       return new Token(Character.isDigit(c) ? Kind.NUMBER : Kind.WORD, from, Math.min(to, text.length()), true);
@@ -125,9 +135,12 @@ record Tokens(String text, Language language, List<Token> list) {
       } else if (c == quote) {
         if (language.doubled && at + 1 < text.length() && text.charAt(at + 1) == quote) at++;
         else return new Token(Kind.LITERAL, from, at + 1, true);
+      } else if (language == Language.PAGE && (c == '\n' || c == '\r') && quote != '`') {
+        break;
       }
     }
-    return new Token(Kind.LITERAL, from, text.length(), false);
+    // In a page a text ends with its line. A quote without another one stands in a pattern.
+    return language == Language.PAGE ? new Token(Kind.SYMBOL, from, from + 1, true) : new Token(Kind.LITERAL, from, text.length(), false);
   }
 
   /** The number of the first token that goes on behind {@code place}. */

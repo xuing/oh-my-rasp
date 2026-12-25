@@ -56,11 +56,24 @@ public record Evaluate(String text, Language language) implements Operation {
   @Override
   public Choice decidedBy(int index, Part part) {
     Tokens tokens = Tokens.of(text, language);
-    if (tokens.insideOne(part.from(), part.to())) return null;
+    if (language == Language.PAGE ? isBroken(tokens, tokens.at(part.from() - 1), part) : tokens.insideOne(part.from(), part.to())) return null;
+    boolean divides = false;
     for (int i = tokens.at(part.from()); i < tokens.list().size() && tokens.list().get(i).from() < part.to(); i++) {
-      if (makesCode(tokens, i, part)) return Choice.WRITE_CODE;
+      // Nobody divides by a text. The slash begins a pattern, and what looks like a text in there may hide code.
+      divides |= language == Language.PAGE && tokens.is(i, '/');
+      if (divides && tokens.list().get(i).kind() == Kind.LITERAL || makesCode(tokens, i, part)) return Choice.WRITE_CODE;
     }
     return null;
+  }
+
+  /**
+   * Whether the part ends token number {@code i}, a text of the program, and goes on with a word as O'Neill does. A browser
+   * runs nothing of such a script.
+   */
+  private static boolean isBroken(Tokens tokens, int i, Part part) {
+    if (i + 1 >= tokens.list().size() || tokens.list().get(i).kind() != Kind.LITERAL || tokens.list().get(i).from() >= part.from()) return false;
+    Token next = tokens.list().get(i + 1);
+    return next.kind() == Kind.WORD && next.from() == tokens.list().get(i).to() && !tokens.isOneOf(i + 1, List.of("in", "instanceof"));
   }
 
   /**
@@ -72,9 +85,17 @@ public record Evaluate(String text, Language language) implements Operation {
     Token before = i == 0 ? token : tokens.list().get(i - 1);
     Token after = i + 1 == tokens.list().size() ? token : tokens.list().get(i + 1);
     boolean isCall = token.kind() == Kind.SYMBOL && text.charAt(token.from()) == '(' && before.kind() == Kind.WORD && part.covers(before.from(), token.to());
+    // People look for window.print(); and the page may call that itself. Whoever ends a text of the page looks for nothing.
+    boolean isSearch = language == Language.PAGE && tokens.list().get(tokens.at(part.from())).from() == part.from();
+    if (isSearch && isCall && text.charAt(after.from()) == ')') return false;
     // A path compares with one equals sign, and an at sign stands before an attribute.
     if (language == Language.XPATH) return isCall && !(tokens.isOneOf(i - 1, FUNCTIONS) && isPlain(tokens, i - 1));
     if (token.kind() == Kind.WORD) return tokens.is(token, "new") && part.covers(token.from(), after.to());
+    // A browser finds code in a text in backquotes, and calls a word before it.
+    if (language == Language.PAGE && text.charAt(token.from()) == '`') {
+      return before.kind() == Kind.WORD && part.covers(before.from(), token.from() + 1)
+          || text.substring(Math.max(token.from(), part.from()), Math.min(token.to(), part.to())).contains("${");
+    }
     if (token.kind() != Kind.SYMBOL) return false;
     return switch (text.charAt(token.from())) {
       case '(' -> isCall;

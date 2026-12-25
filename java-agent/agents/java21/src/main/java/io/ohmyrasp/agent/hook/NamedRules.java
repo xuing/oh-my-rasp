@@ -40,11 +40,6 @@ final class NamedRules {
   private static final List<String> SCANNERS = List.of("sqlmap", "nikto", "nessus", "arachni", "webinspect", "acunetix", "appscan",
       "w3af", "masscan", "nmap", "zgrab", "dirbuster");
 
-  private static final Pattern MARKUP = Pattern.compile("(?is)<\\s*script\\b|javascript\\s*:"
-      + "|\\bon(?:error|load|click|dblclick|mouse[a-z]*|key[a-z]*|focus[a-z]*|blur|change|submit|reset|select|input|toggle|scroll|wheel"
-      + "|contextmenu|copy|cut|paste|drag[a-z]*|drop|animation[a-z]*|transition[a-z]*|pointer[a-z]*|play[a-z]*|abort|unload|resize|show"
-      + "|begin|finish|pageshow|pagehide|hashchange|popstate|message|storage|beforescriptexecute)\\s*=");
-
   private NamedRules() {}
 
   /** Looks at how a request came in, before the program reads anything of it. */
@@ -66,7 +61,6 @@ final class NamedRules {
   /** Looks at the parameters {@code names}, which the program has just read. */
   static void read(RequestContext request, Set<String> names) {
     if (hasPassword(names)) reportDeliveredPassword(request, "form", firstOf(USER_FIELDS, request) + ':' + firstOf(PASSWORD_FIELDS, request));
-    if (isAskedFor("xss_userinput")) reportMarkup(request, names);
   }
 
   private static String decoded(String login) {
@@ -100,16 +94,6 @@ final class NamedRules {
       if (fields.contains(field(parameter.getKey())) && !parameter.getValue().isEmpty()) return parameter.getValue().get(0).trim();
     }
     return "";
-  }
-
-  private static void reportMarkup(RequestContext request, Set<String> names) {
-    for (String name : names) {
-      for (String value : request.inputParameters().getOrDefault(name, List.of())) {
-        if (!MARKUP.matcher(value).find()) continue;
-        String shown = value.length() <= 200 ? value : value.substring(0, 200);
-        report("xss_userinput", 70, "XSS-like request parameter detected", request, "parameter", name, "value", shown);
-      }
-    }
   }
 
   private static boolean isAskedFor(String rule) {

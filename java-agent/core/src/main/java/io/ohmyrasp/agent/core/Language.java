@@ -16,6 +16,8 @@ public enum Language {
   EXPRESSION("'\"`", false, true, new String[] {"//"}, true, "$"),
   /** Programming languages. Running code is what their engines are for. */
   SCRIPT("'\"`", false, true, new String[] {"//"}, true, "$"),
+  /** What a browser runs. A text in quotes ends with its line. */
+  PAGE("'\"`", false, true, new String[] {"//", "<!--"}, true, "$"),
   /** What a compiler makes a class of. It may have as many lines as the program itself. */
   JAVA("'\"", false, true, new String[] {"//"}, true, "$"),
   /** Text for a reader with expressions in it, each behind a dollar or a hash sign. */
@@ -42,6 +44,11 @@ public enum Language {
     this.lineComments = lineComments;
     this.blockComments = blockComments;
     this.wordExtras = wordExtras;
+  }
+
+  /** A browser knows more signs that end a line. */
+  boolean endsLine(char c) {
+    return c == '\n' || this == PAGE && "\r\u2028\u2029".indexOf(c) >= 0;
   }
 
   boolean isShell() {

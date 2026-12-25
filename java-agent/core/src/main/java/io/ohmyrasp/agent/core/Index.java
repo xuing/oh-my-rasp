@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 
 /**
  * Finds what was sent in the texts of operations. A program may do a thousand things for one request, and a request may
@@ -34,6 +35,8 @@ public final class Index {
   /** The number of texts and the characters in one of them for which there is room in the place of a value. */
   private static final int MOST = 1 << 20;
   private static final int LONGEST = (1 << 22) - 1;
+  /** Without one of these a text only says something, wherever in a page it ends up. */
+  private static final Pattern RUNS = Pattern.compile("[<\"'`(;]|t\\s*:|(?:\\bon|[.\\]])\\w*\\s*=");
   /** Each character in the one case in which everything is compared. */
   private static final char[] FOLDED = new char[128];
 
@@ -218,6 +221,19 @@ public final class Index {
   }
 
   /**
+   * Whether a link or a form may have brought something that a browser runs. If not, nobody has to look at the page. The names
+   * and values of a form have equals signs between them, and those run nothing.
+   */
+  public boolean mayRun() {
+    return texts.stream().anyMatch(input -> Input.isFromLink(input.place()) && RUNS.matcher(input.text()).find());
+  }
+
+  /** Whether {@code text} may have a stretch in common with something that was sent. */
+  public boolean mayShare(String text) {
+    return countStretches(fold(text), null) > 0;
+  }
+
+  /**
    * Whether {@code text} stands in one of the texts.
    *
    * @param chosen whether it counts only outside of what every request says
@@ -253,7 +269,7 @@ public final class Index {
     }
     // The longest one explains all that the others do.
     search(folded, (value, from, length) -> {
-      if (look == Look.VALUES && !own.get(value) && !guessed.get(value)) return false;
+      if (look == Look.VALUES && !own.get(value) && !guessed.get(value) || look == Look.WHOLE && isPiece(value)) return false;
       found.at(input(value, begin(value)), from, from + length);
       return sourceOf(value).weight() == Input.HEAVIEST;
     });
@@ -262,7 +278,7 @@ public final class Index {
     for (int weight = Input.HEAVIEST; weight >= 0; weight--) {
       for (Input input : texts) {
         if (input.weight() != weight) continue;
-        if (look == Look.STRETCHES) operand.findShared(input, found);
+        if (look != Look.VALUES) operand.findShared(input, found);
         else findMost(operand, input, folded.length(), found);
       }
     }
@@ -287,10 +303,11 @@ public final class Index {
    * <p>Several values may be the same bytes of a message, each read in another way. The longest one that is here was read
    * right. The others begin with it, or behind a letter or two that belong to its length.
    *
-   * @param shared whether to look for the stretches that each text has in common with this one, too
+   * @param look whether to look for the stretches that each text has in common with this one, too
    */
-  void findEach(String text, boolean shared, Found found) {
+  void findEach(String text, Look look, Found found) {
     if (text.length() < 2 || count == 0) return;
+    boolean shared = look == Look.STRETCHES || look == Look.WHOLE;
     String folded = fold(text);
     var known = new boolean[shared ? folded.length() : 0];
     int common = countStretches(folded, known);
@@ -309,13 +326,18 @@ public final class Index {
     search(folded, (value, from, length) -> {
       int end = from + length;
       int begin = climbs ? beginOfClimb(sourceOf(value).text(), begin(value)) : begin(value);
-      boolean isOwn = own.get(value) || guessed.get(value) && !isReadBetter(ends, from, end);
+      boolean isOwn = look == Look.WHOLE ? !isPiece(value) : own.get(value) || guessed.get(value) && !isReadBetter(ends, from, end);
       if (isOwn || guessed.get(value)) ends[from] = Math.max(ends[from], end);
       if (begin < begin(value) || isOwn && length < folded.length() && (inside == null || !inside.knows(folded.substring(from, end)))) {
         found.at(input(value, begin), from, end);
       }
       return false;
     });
+  }
+
+  /** Whether the value is only a part of what was sent. */
+  private boolean isPiece(int value) {
+    return 4 * length(value) <= 3 * sourceOf(value).text().length();
   }
 
   private static boolean isReadBetter(int[] ends, int from, int end) {

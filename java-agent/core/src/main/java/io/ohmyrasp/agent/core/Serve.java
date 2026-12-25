@@ -24,11 +24,6 @@ public record Serve(String path, By by) implements Operation {
   }
 
   @Override
-  public Choice whole() {
-    return null;
-  }
-
-  @Override
   public Choice decidedBy(int index, Part part) {
     String written = path.substring(part.from(), part.to());
     if (WebPath.isAmbiguous(written)) return Choice.MISLEAD_CHECK;

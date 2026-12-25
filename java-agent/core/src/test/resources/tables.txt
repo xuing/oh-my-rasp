@@ -371,6 +371,36 @@ x-real-ip
 x-original-host
 x-original-url
 
+== browser loads: what this attribute names becomes a part of the page or takes its place
+script src
+iframe src
+iframe srcdoc
+frame src
+object data
+embed src
+base href
+
+== browser runs: an address in this attribute that is a script runs
+a href
+iframe src
+iframe srcdoc
+object data
+form action
+button formaction
+animate from
+set to
+animate values
+
+== browser hides: between these tags a browser looks for nothing but the end
+title
+textarea
+style
+xmp
+iframe
+noembed
+noframes
+noscript
+
 == runs data: platform code of this type runs what the data it reads says
 java.beans.XMLDecoder
 com.sun.beans.decoder.DocumentHandler

@@ -5,6 +5,7 @@ import static io.ohmyrasp.agent.core.Seen.database;
 import static io.ohmyrasp.agent.core.Seen.read;
 import static io.ohmyrasp.agent.core.Seen.resolve;
 import static io.ohmyrasp.agent.core.Seen.serve;
+import static io.ohmyrasp.agent.core.Seen.show;
 import static io.ohmyrasp.agent.core.Seen.sql;
 import static io.ohmyrasp.agent.core.Seen.start;
 import static io.ohmyrasp.agent.core.Seen.write;
@@ -106,6 +107,21 @@ class TablesTest {
   @Test
   void theClientMayNotShowTheLoginAnotherPage() {
     for (String ending : examples("open")) serve("/app/rest/users;" + ending).isBlocked(Choice.MISLEAD_CHECK);
+  }
+
+  @Test
+  void theClientMayNotWriteATagThatLoadsOrRunsSomething() {
+    for (String line : examples("browser loads")) wholeTag("<" + line + "=//evil.example/x>").isBlocked(Choice.PAGE_GRAMMAR);
+    for (String line : examples("browser runs")) wholeTag("<" + line + "='javascript:document.title=1'>").isBlocked(Choice.PAGE_GRAMMAR);
+    for (String tag : examples("browser hides")) {
+      String sent = "<img src=x onerror=document.title=1>";
+      show("<" + tag + ">" + sent + "</" + tag + ">").sends("parameter q", sent).isAllowed();
+      show("<" + tag + "></" + tag + ">" + sent).sends("parameter q", sent).isBlocked(Choice.PAGE_GRAMMAR);
+    }
+  }
+
+  private static Seen wholeTag(String tag) {
+    return show("<p>" + tag + "</p>").sends("parameter q", tag);
   }
 
   @Test

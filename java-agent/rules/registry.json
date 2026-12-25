@@ -345,6 +345,20 @@
       "default_policy": true
     },
     {
+      "canonical_id": "page_grammar",
+      "hook": "xss",
+      "title": "Script in a page from outside",
+      "aliases": [
+        "xss_echo",
+        "xss_userinput"
+      ],
+      "former_hooks": [
+        "request",
+        "response"
+      ],
+      "default_policy": true
+    },
+    {
       "canonical_id": "query_grammar",
       "hook": "sql",
       "title": "Query changed from outside",
@@ -752,18 +766,6 @@
       "title": "File write judged by the decision model",
       "aliases": [],
       "default_policy": false
-    },
-    {
-      "canonical_id": "xss_userinput",
-      "hook": "request",
-      "title": "Script in request input",
-      "aliases": [
-        "xss_echo"
-      ],
-      "former_hooks": [
-        "response"
-      ],
-      "default_policy": true
     },
     {
       "canonical_id": "xxe_semantic_decision",

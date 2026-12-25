@@ -9,13 +9,17 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.Inflater;
 import java.util.zip.InflaterInputStream;
 
 /** Undoes, once, the ways in which people write a text so that it passes unchanged through something else. */
 final class Decoded {
-  private static final List<String> ENTITIES = List.of("lt", "gt", "amp", "quot", "apos", "sol", "bsol", "semi");
+  /** A sign by its name or number. A browser needs no semicolon behind a number. */
+  private static final Pattern ENTITY = Pattern.compile("(?i)&(?:([a-z]+);|#x0*([0-9a-f]{1,6});?|#0*([0-9]{1,7});?)");
+  private static final List<String> ENTITIES = List.of("lt", "gt", "amp", "quot", "apos", "sol", "bsol", "semi", "colon", "tab", "newline");
   private static final int MOST_UNPACKED = 1 << 20;
   /** Nobody packs less, but many numbers and names of sessions are as long as that. */
   private static final int LEAST_PACKED = 64;
@@ -99,26 +103,15 @@ final class Decoded {
   static String entities(String text) {
     var decoded = new StringBuilder(text.length());
     int from = 0;
-    for (int at = text.indexOf('&'); at >= 0; at = text.indexOf('&', at + 1)) {
-      int end = at + 1;
-      while (end < text.length() && end < at + 11 && text.charAt(end) != ';') end++;
-      int point = end < text.length() && text.charAt(end) == ';' ? entity(text.substring(at + 1, end).toLowerCase(Locale.ROOT)) : -1;
-      if (point <= 0) continue;
-      decoded.append(text, from, at).appendCodePoint(point);
-      from = end + 1;
-      at = end;
+    for (Matcher entity = ENTITY.matcher(text); entity.find(); ) {
+      String name = entity.group(1);
+      int known = name == null ? -1 : ENTITIES.indexOf(name.toLowerCase(Locale.ROOT));
+      int point = known >= 0 ? "<>&\"'/\\;:\t\n".charAt(known) : name != null ? 0 : entity.group(2) != null ? Integer.parseInt(entity.group(2), 16) : Integer.parseInt(entity.group(3));
+      if (point == 0 || !Character.isValidCodePoint(point)) continue;
+      decoded.append(text, from, entity.start()).appendCodePoint(point);
+      from = entity.end();
     }
     return decoded.append(text, from, text.length()).toString();
-  }
-
-  private static int entity(String name) {
-    if (!name.startsWith("#")) return ENTITIES.contains(name) ? "<>&\"'/\\;".charAt(ENTITIES.indexOf(name)) : -1;
-    try {
-      int point = name.startsWith("#x") ? Integer.parseInt(name.substring(2), 16) : Integer.parseInt(name.substring(1));
-      return Character.isValidCodePoint(point) ? point : -1;
-    } catch (NumberFormatException somethingElse) {
-      return -1;
-    }
   }
 
   /** What {@code text} says when it is text in Base64, or null. The padding may be missing, as it is in addresses. */
