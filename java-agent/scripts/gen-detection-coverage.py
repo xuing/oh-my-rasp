@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Generate docs/DETECTION-COVERAGE.md from the agent sources and test suite.
 
-This is the single source of truth for "what OhMyRASP can detect". It is
-derived, not written by hand. Re-run it after changing any of:
+This is the single source of truth for the hooks, the rules and their counts.
+It is derived, not written by hand. Re-run it after changing any of:
 
   * agents/java21/src/main/java/io/ohmyrasp/agent/asm/  (the hook modules and what each says it watches)
   * rules/*.json                 (the rules)
   * rules/cases/*.toml           (the attacks and look-alikes that show a rule at work)
   * probes/*/                    (rules a packaged-agent probe names)
-  * acceptance/                  (rules a script names, and the verified scenarios)
+  * acceptance/                  (rules a script names, and how many scripts there are)
   * probes/lines.toml            (the JDKs the probes run the JAR on)
 
 It also owns the "By the numbers" region of the root README.md and
@@ -55,8 +55,6 @@ REGION_BEGIN = (
 )
 REGION_END = f"<!-- END GENERATED {REGION_SLUG} -->"
 
-JDK_ORDER = ["java7-legacy", "java8", "java11", "java17", "java21"]
-
 
 def hook_modules() -> dict[str, str]:
     """Each module that HookRegistry installs -> what its class says it watches."""
@@ -90,23 +88,6 @@ def probe_checked_rules() -> dict[str, list[str]]:
             for name in set(re.findall(r'"(\w+)"', src.read_text(encoding="utf-8"))) & names.keys():
                 found.setdefault(names[name], set()).add(probe.name)
     return {name: sorted(probes) for name, probes in sorted(found.items())}
-
-
-def vulnerability_matrix() -> list[tuple[str, str]]:
-    """(target, jdk) for each end-to-end vulhub acceptance scenario."""
-    rows: list[tuple[str, str]] = []
-    for script in acceptance_scripts.vulhub_scripts(ACCEPTANCE):
-        stem = acceptance_scripts.legacy_stem(script)
-        jdk = next((j for j in JDK_ORDER if stem.endswith("-" + j)), None)
-        if jdk is None:
-            # Fall back to the trailing javeNN token.
-            m = re.search(r"-(java[0-9a-z\-]+)$", stem)
-            jdk = m.group(1) if m else "unknown"
-            target = stem[: -(len(jdk) + 1)] if m else stem
-        else:
-            target = stem[: -(len(jdk) + 1)]
-        rows.append((target, jdk))
-    return rows
 
 
 def probed_jdks() -> list[str]:
@@ -158,14 +139,9 @@ def rules_table() -> list[str]:
 def render() -> str:
     modules = hook_modules()
     covered = rule_cases.covered(rule_cases.load())
-    matrix = vulnerability_matrix()
-
-    by_jdk: dict[str, list[str]] = {}
-    by_app: dict[str, int] = {}
-    for target, jdk in matrix:
-        by_jdk.setdefault(jdk, []).append(target)
-        app = target.split("-")[0]
-        by_app[app] = by_app.get(app, 0) + 1
+    scripts = acceptance_scripts.vulhub_scripts(ACCEPTANCE)
+    boundary = [s for s in scripts if acceptance_scripts.is_boundary(s, ACCEPTANCE)]
+    legacy = [s for s in boundary if "legacy" in s.name.lower()]
 
     lines: list[str] = []
     w = lines.append
@@ -182,8 +158,7 @@ def render() -> str:
     w(f"| Hook modules (places where the agent watches) | {len(modules)} |")
     w(f"| Rules | {len(rule_catalogue.rule_ids())} |")
     w(f"| Rules that the rule cases show at work | {len(covered)} |")
-    w(f"| End-to-end vulnerability acceptance scenarios | {len(matrix)} |")
-    w(f"| JDK versions the scenarios run on | {len([j for j in by_jdk if j != 'unknown'])} |")
+    w(f"| End-to-end vulnerability acceptance scenarios | {len(scripts)} |")
     w("")
 
     w("## Where the agent watches")
@@ -206,45 +181,15 @@ def render() -> str:
     lines.extend(rules_table())
     w("")
 
-    w("## Tested vulnerability matrix")
+    w("## Real applications")
     w("")
-    w("End-to-end acceptance scenarios that run a real vulnerable application under")
-    w("the agent. Counts by JDK version:")
+    w(f"{len(scripts) - len(boundary)} of the {len(scripts)} acceptance scripts attack a real application on a JVM that the agent supports.")
+    w(f"The other {len(boundary)} show a boundary and no block: the {len(legacy)} for Java 6 and 7 show the agent skipping an old JVM,")
+    w("which then runs unprotected, and the setup or licence scripts show an attack that the application's own setup holds up.")
     w("")
-    w("| JDK | Scenarios |")
-    w("|-----|----------:|")
-    for jdk in JDK_ORDER + [j for j in sorted(by_jdk) if j not in JDK_ORDER]:
-        if jdk in by_jdk:
-            w(f"| {jdk} | {len(by_jdk[jdk])} |")
-    w(f"| **total** | **{len(matrix)}** |")
-    w("")
-    scripts = acceptance_scripts.vulhub_scripts(ACCEPTANCE)
-    boundary = [s for s in scripts if acceptance_scripts.is_boundary(s, ACCEPTANCE)]
-    legacy = [s for s in boundary if "legacy" in s.name.lower()]
-    w(f"{len(scripts) - len(boundary)} of the {len(matrix)} scripts run the exploit against a JVM the agent supports.")
-    w(f"The other {len(boundary)} show a boundary and no block: the {len(legacy)} `java6-legacy` and `java7-legacy`")
-    w("scripts show the agent skipping an old JVM, which then runs unprotected, and the setup or licence")
-    w("scripts show a payload held behind a setup state.")
-    w("")
-    w("Top application families by scenario count:")
-    w("")
-    w("| Application | Scenarios |")
-    w("|-------------|----------:|")
-    for app, count in sorted(by_app.items(), key=lambda kv: (-kv[1], kv[0]))[:20]:
-        w(f"| {app} | {count} |")
-    w("")
-    w("<details><summary>Full scenario list</summary>")
-    w("")
-    for jdk in JDK_ORDER + [j for j in sorted(by_jdk) if j not in JDK_ORDER]:
-        if jdk not in by_jdk:
-            continue
-        w(f"### {jdk} ({len(by_jdk[jdk])})")
-        w("")
-        for target in sorted(by_jdk[jdk]):
-            w(f"- {target}")
-        w("")
-    w("</details>")
-    w("")
+    w("The [Vulhub ledger](../../docs/development/vulhub-coverage.md) describes each script. [Known")
+    w("vulnerabilities](VULNERABILITIES.md) says for each kind of vulnerability, and for each one that is used in attacks,")
+    w("what stops it or why nothing does.")
     return "\n".join(lines) + "\n"
 
 
@@ -253,7 +198,7 @@ def render_metrics(lang: str) -> str:
     hooks = len(hook_modules())
     rules = len(rule_catalogue.rule_ids())
     covered = len(rule_cases.covered(rule_cases.load()))
-    scenarios = len(vulnerability_matrix())
+    scenarios = len(acceptance_scripts.vulhub_scripts(ACCEPTANCE))
     roots, cves = vulhub_scope()
     benign = sum(case.kind == "benign" for case in rule_cases.load())
     ordinary = ordinary_operations()
