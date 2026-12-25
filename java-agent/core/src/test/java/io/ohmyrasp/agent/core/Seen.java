@@ -256,7 +256,13 @@ final class Seen {
 
   Verdict judged() {
     Content interpreted = content == null || content.text() == null || content.outside() ? content : new Content(content.kind(), content.text(), isSent(content.text()));
-    return Judge.judge(new Observation.Known(operation, stack, silent, serving ? new Request.Known(new Index(inputs), caller, from, isAnswered, port) : null, interpreted, literals, running));
+    return Judge.judge(new Observation.Known(operation, stack, silent, serving ? new Request.Known(sent(), caller, from, isAnswered, port) : null, interpreted, literals, running));
+  }
+
+  private Index sent() {
+    var written = new Written();
+    for (Request.Input input : inputs) written.add(input.place(), input.text());
+    return written.all();
   }
 
   private boolean isSent(String text) {

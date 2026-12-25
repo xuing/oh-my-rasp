@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.observe;
 
 import io.ohmyrasp.agent.core.Index;
+import io.ohmyrasp.agent.core.Written;
 import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.model.RequestContext;
 import java.util.Locale;
@@ -38,7 +39,7 @@ final class Inputs extends Sent {
   @Override
   Index read() {
     var written = new Written();
-    written.addRequest(context, asked("request_uri", context.uri()), asked("query_string", context.query()));
+    add(written, context, asked("request_uri", context.uri()), asked("query_string", context.query()));
     Answers.addTo(written, context);
     return written.all();
   }

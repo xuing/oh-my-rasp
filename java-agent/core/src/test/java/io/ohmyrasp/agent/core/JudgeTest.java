@@ -366,6 +366,16 @@ class JudgeTest {
     }
 
     @Test
+    void nobodyHidesAValueBehindTheWholeStatement() {
+      String statement = "SELECT a, b FROM t WHERE id = 1 OR 1=1";
+      sql(statement).sends("query id", "1 OR 1=1").sends("query other", statement).isBlocked(Choice.QUERY_GRAMMAR);
+      sql(statement).sends("query other", statement).sends("query id", "1 OR 1=1").isBlocked(Choice.QUERY_GRAMMAR);
+      // The pieces of a statement that somebody typed into a console are no values of their own.
+      sql(statement).sends("body", "{\"sql\":\"" + statement + "\"}").isRecorded(Choice.QUERY_GRAMMAR);
+      sql(statement).sends("body", statement + "; SELECT c, b FROM t WHERE id = 1 OR 1=1").isRecorded(Choice.QUERY_GRAMMAR);
+    }
+
+    @Test
     void aStatementKeepsItsShapeWhenOnlyValuesChange() {
       assertEquals(shape("SELECT * FROM t WHERE id = 7 AND name = 'a'"), shape("SELECT * FROM t WHERE id = 12 AND name = 'O''Neil'"));
       assertEquals(shape("SELECT * FROM t WHERE id IN (?, ?)"), shape("SELECT * FROM t WHERE id IN (?, ?, ?, ?)"));

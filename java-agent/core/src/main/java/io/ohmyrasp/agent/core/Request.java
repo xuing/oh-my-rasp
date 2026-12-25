@@ -31,6 +31,7 @@ public interface Request {
   record Input(String place, String text) {
     private static final Set<String> RETURN_ADDRESSES = Set.of("host", ":authority", "origin", "referer", "forwarded", "x-forwarded-for",
         "x-forwarded-host", "x-forwarded-server", "x-real-ip", "x-original-host", "x-original-url");
+    static final int HEAVIEST = 2;
 
     /**
      * Whether the text stood where every request names the server it was sent to, the page it came from, or its own address.
@@ -38,6 +39,11 @@ public interface Request {
      */
     public boolean isReturnAddress() {
       return isReturnAddress(place);
+    }
+
+    /** How much it tells about the client. Every request has an address, and every page is asked for by one. */
+    int weight() {
+      return isReturnAddress() ? 0 : "path".equals(place) ? 1 : HEAVIEST;
     }
 
     static boolean isReturnAddress(String place) {

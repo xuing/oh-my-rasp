@@ -1,17 +1,10 @@
-package io.ohmyrasp.agent.observe;
+package io.ohmyrasp.agent.core;
 
-import io.ohmyrasp.agent.core.Address;
-import io.ohmyrasp.agent.core.Index;
-import io.ohmyrasp.agent.http.InputCorrelation;
-import io.ohmyrasp.agent.http.PercentEncodedText;
-import io.ohmyrasp.agent.http.RequestBodySnapshot;
-import io.ohmyrasp.agent.model.RequestContext;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Base64;
 import java.util.Deque;
 import java.util.List;
-import java.util.Map;
 
 /**
  * What the client wrote, each text in every form in which the program may take it up: as it is, decoded, changed as
@@ -21,7 +14,7 @@ import java.util.Map;
  * <p>Everything is there as it was sent before anything is decoded, and everything is decoded once before anything is
  * decoded twice. So nobody can hide one text behind many others.
  */
-final class Written {
+public final class Written {
   /** What was sent may be kept in other forms that take this many times the room. */
   private static final int FORMS = 8;
   private static final int ROOM = 1 << 16;
@@ -43,8 +36,9 @@ final class Written {
    * @param kinds what kinds of characters there are in it
    * @param depth how many texts it stood in
    * @param decoded how often it was decoded
+   * @param isOwn whether the client sent it as a value of its own, and we did not cut it out of a longer one
    */
-  private record Piece(String place, int number, String text, int from, int to, int kinds, int depth, int decoded) {
+  private record Piece(String place, int number, String text, int from, int to, int kinds, int depth, int decoded, boolean isOwn) {
 
     boolean has(int kind) {
       return (kinds & kind) != 0;
@@ -52,6 +46,11 @@ final class Written {
 
     String value() {
       return text.substring(from, to);
+    }
+
+    /** Whether it is written in a language for data, so that the values in it are values of their own. */
+    boolean isDocument() {
+      return "{[<\"".indexOf(text.charAt(from)) >= 0;
     }
 
     /** Where {@code c} stands next, or the end of the piece. */
@@ -62,41 +61,24 @@ final class Written {
   }
 
   /** Everything that was added so far, in all its forms. */
-  Index all() {
+  public Index all() {
     while (!waiting.isEmpty()) takeApart(waiting.remove());
     return index.ready();
   }
 
-  /**
-   * What a request says, the most telling place first.
-   *
-   * @param path the path and the query as the client wrote them, which may not be those that the request has by now
-   */
-  void addRequest(RequestContext request, String path, String query) {
-    for (Map.Entry<String, List<String>> parameter : request.inputParameters().entrySet()) addParameter(parameter.getKey(), parameter.getValue());
-    addHeader("cookie", request.headers().get("cookie"));
-    addPath(path);
-    add("query", query);
-    for (Map.Entry<String, String> header : request.headers().entrySet()) if (!header.getKey().equals("cookie")) addHeader(header.getKey(), header.getValue());
-    RequestBodySnapshot body = request.bodySnapshot();
-    if (body != null && body.isText()) add("body", body.text());
-  }
-
   /** Each step of a path may be a value of its own, as the number in {@code /user/7}. */
-  void addPath(String path) {
-    if (path == null) return;
+  public void addPath(String path) {
     add("path", path);
-    for (String form : InputCorrelation.representations(path)) for (String step : form.split("[/;]")) add("path", step);
   }
 
-  void addParameter(String name, List<String> values) {
+  public void addParameter(String name, List<String> values) {
     // Text without a name is a body that is neither a form nor a document with names in it.
     String place = name.isEmpty() ? "body" : "parameter " + name;
     add("name", name);
     for (String value : values) add(place, value);
   }
 
-  void addHeader(String name, String value) {
+  public void addHeader(String name, String value) {
     if (value == null) return;
     if (name.equalsIgnoreCase("cookie")) {
       for (String cookie : value.split(";")) {
@@ -125,16 +107,16 @@ final class Written {
     }
   }
 
-  void add(String place, String text) {
+  public void add(String place, String text) {
     if (text == null) return;
     room += (long) FORMS * text.length();
     int number = index.add(place, text);
-    if (number >= 0) lookInto(place, number, text, 0, text.length(), 0, 0);
+    if (number >= 0) lookInto(place, number, text, 0, text.length(), 0, 0, true);
   }
 
-  private void lookInto(String place, int number, String text, int from, int to, int depth, int decoded) {
+  private void lookInto(String place, int number, String text, int from, int to, int depth, int decoded, boolean isOwn) {
     int kinds = Kinds.in(text, from, to);
-    if (!Kinds.isPlain(kinds) || Kinds.mayBeBase64(kinds)) waiting.add(new Piece(place, number, text, from, to, kinds, depth, decoded));
+    if (!Kinds.isPlain(kinds) || Kinds.mayBeBase64(kinds)) waiting.add(new Piece(place, number, text, from, to, kinds, depth, decoded, isOwn));
   }
 
   // Taking it apart.
@@ -145,38 +127,40 @@ final class Written {
     while (from < to && sent.text.charAt(from) <= ' ') from++;
     while (from < to && sent.text.charAt(to - 1) <= ' ') to--;
     boolean isTrimmed = to - from == sent.to - sent.from;
-    if (from == to || !isTrimmed && !index.add(sent.number, from, to)) return;
-    Piece piece = isTrimmed ? sent : new Piece(sent.place, sent.number, sent.text, from, to, sent.kinds, sent.depth, sent.decoded);
+    if (from == to || !isTrimmed && !index.add(sent.number, from, to, sent.isOwn)) return;
+    Piece piece = isTrimmed ? sent : new Piece(sent.place, sent.number, sent.text, from, to, sent.kinds, sent.depth, sent.decoded, sent.isOwn);
 
     if (piece.decoded < DECODED) decode(piece);
     if (Kinds.isPlain(piece.kinds)) return;
     if (to - from <= CHANGED) change(piece);
+    if (piece.has(Kinds.CLIMB)) addClimbs(piece);
     if (piece.depth == DEEPEST) return;
+    if (piece.depth == 0 && piece.place.equals("path")) addSteps(piece);
     if (piece.text.charAt(from) == '<') addMarkup(piece);
     if (piece.has(Kinds.EQUALS)) addSettings(piece);
     if (piece.has(Kinds.QUOTE)) addQuoted(piece);
   }
 
   private void decode(Piece piece) {
-    if (piece.has(Kinds.PERCENT)) addDecoded(piece, PercentEncodedText.decode(piece.value(), true));
-    if (piece.has(Kinds.BACKSLASH)) addDecoded(piece, InputCorrelation.unescapeUnicode(piece.value()));
-    if (piece.has(Kinds.AMPERSAND)) addDecoded(piece, InputCorrelation.unescapeHtmlEntities(piece.value()));
-    if (Kinds.mayBeBase64(piece.kinds)) addDecoded(piece, InputCorrelation.decodeBase64(piece.value()));
+    if (piece.has(Kinds.PERCENT)) addDecoded(piece, Decoded.percent(piece.value()));
+    if (piece.has(Kinds.BACKSLASH)) addDecoded(piece, Decoded.unicode(piece.value()));
+    if (piece.has(Kinds.AMPERSAND)) addDecoded(piece, Decoded.entities(piece.value()));
+    if (Kinds.mayBeBase64(piece.kinds)) addDecoded(piece, Decoded.base64(piece.value()));
   }
 
   private void addDecoded(Piece piece, String text) {
-    if (text != null) addForm(piece, text, piece.depth, piece.decoded + 1);
+    if (text != null) addForm(piece, piece.from, piece.to, text, piece.depth, piece.decoded + 1, piece.isOwn);
   }
 
-  /** Adds a form of {@code piece} that does not stand anywhere in what was sent, and that has to be looked into again. */
-  private void addForm(Piece piece, String text, int depth, int decoded) {
-    int number = addForm(piece, text);
-    if (number >= 0) lookInto(piece.place, number, text, 0, text.length(), depth, decoded);
+  /** Adds a form of what stands in {@code piece} between two places, one that has to be looked into again. */
+  private void addForm(Piece piece, int from, int to, String text, int depth, int decoded, boolean isOwn) {
+    int number = addForm(piece, from, to, text, isOwn);
+    if (number >= 0) lookInto(piece.place, number, text, 0, text.length(), depth, decoded, isOwn);
   }
 
-  private int addForm(Piece piece, String text) {
+  private int addForm(Piece piece, int from, int to, String text, boolean isOwn) {
     if (text.length() > room) return -1;
-    int number = index.add(piece.place, text);
+    int number = index.add(piece.number, from, to, text, isOwn);
     if (number >= 0) room -= text.length();
     return number;
   }
@@ -184,9 +168,9 @@ final class Written {
   /** What programs do to a value before they use it: they take quotes out, write a host in another way, and split lists. */
   private void change(Piece piece) {
     String text = piece.value();
-    if (piece.has(Kinds.QUOTE)) addForm(piece, text.replace("'", "").replace("\"", ""));
-    if (piece.has(Kinds.RETURN)) addForm(piece, text.replace("\r\n", "\n"));
-    addForm(piece, withPlainHost(text));
+    if (piece.has(Kinds.QUOTE)) addForm(piece, piece.from, piece.to, text.replace("'", "").replace("\"", ""), piece.isOwn);
+    if (piece.has(Kinds.RETURN)) addForm(piece, piece.from, piece.to, text.replace("\r\n", "\n"), piece.isOwn);
+    addForm(piece, piece.from, piece.to, withPlainHost(text), piece.isOwn);
     if (piece.has(Kinds.LIST)) addPieces(piece, ",;|");
     if (piece.has(Kinds.SPACE)) addPieces(piece, " \t\r\n");
   }
@@ -198,7 +182,27 @@ final class Written {
       int end = at;
       while (from < end && piece.text.charAt(from) <= ' ') from++;
       while (from < end && piece.text.charAt(end - 1) <= ' ') end--;
-      if (!Kinds.isPlain(Kinds.in(piece.text, from, end))) index.add(piece.number, from, end);
+      if (!Kinds.isPlain(Kinds.in(piece.text, from, end))) index.add(piece.number, from, end, false);
+      from = at + 1;
+    }
+  }
+
+  /** What stands behind the steps up in {@code ../../conf/x.xml}. Nothing else is left when a program works out where that leads. */
+  private void addClimbs(Piece piece) {
+    for (int at = piece.text.indexOf("../", piece.from); at >= 0 && at + 3 < piece.to; at = piece.text.indexOf("../", at + 1)) {
+      int from = at + 3;
+      if (piece.text.startsWith("../", from)) continue;
+      int to = from;
+      while (to < piece.to && UseFile.inPath(piece.text.charAt(to))) to++;
+      index.add(piece.number, from, to, false);
+    }
+  }
+
+  private void addSteps(Piece piece) {
+    int from = piece.from;
+    for (int at = from; at <= piece.to; at++) {
+      if (at < piece.to && piece.text.charAt(at) != '/' && piece.text.charAt(at) != ';') continue;
+      addValue(piece, from, at, true);
       from = at + 1;
     }
   }
@@ -211,14 +215,14 @@ final class Written {
 
   // The values in a text that is itself written in some language.
 
-  private void addValue(Piece piece, int from, int to) {
-    if (index.add(piece.number, from, to)) lookInto(piece.place, piece.number, piece.text, from, to, piece.depth + 1, piece.decoded);
+  private void addValue(Piece piece, int from, int to, boolean isOwn) {
+    if (index.add(piece.number, from, to, isOwn)) lookInto(piece.place, piece.number, piece.text, from, to, piece.depth + 1, piece.decoded, isOwn);
   }
 
-  private void addTrimmed(Piece piece, int from, int to) {
+  private void addTrimmed(Piece piece, int from, int to, boolean isOwn) {
     while (from < to && piece.text.charAt(from) <= ' ') from++;
     while (from < to && piece.text.charAt(to - 1) <= ' ') to--;
-    addValue(piece, from, to);
+    addValue(piece, from, to, isOwn);
   }
 
   /** What stands behind the names in lines such as {@code home = /srv}. */
@@ -232,7 +236,7 @@ final class Written {
       int to = equals;
       while (from < to && piece.text.charAt(from) <= ' ') from++;
       while (from < to && piece.text.charAt(to - 1) <= ' ') to--;
-      if (equals < end && from < to && Kinds.isPlain(Kinds.in(piece.text, from, to))) addTrimmed(piece, equals + 1, end);
+      if (equals < end && from < to && Kinds.isPlain(Kinds.in(piece.text, from, to))) addTrimmed(piece, equals + 1, end, false);
       line = end + 1;
     }
   }
@@ -242,12 +246,12 @@ final class Written {
     for (int at = piece.from; at < piece.to; ) {
       int open = piece.next('<', at);
       if (open == piece.to) return;
-      addTrimmed(piece, at, open);
+      addTrimmed(piece, at, open, true);
       boolean isVerbatim = piece.text.startsWith("<![CDATA[", open);
       int close = piece.next('>', open);
       while (isVerbatim && close < piece.to && !piece.text.startsWith("]]", close - 2)) close = piece.next('>', close + 1);
       if (close == piece.to) return;
-      if (isVerbatim) addValue(piece, open + 9, close - 2);
+      if (isVerbatim) addValue(piece, open + 9, close - 2, true);
       at = close + 1;
     }
   }
@@ -279,8 +283,8 @@ final class Written {
         else single = false;
         continue;
       }
-      addValue(piece, at + 1, end);
-      if (!isPlain) addForm(piece, unquoted(text, at + 1, end, quote), piece.depth + 1, piece.decoded);
+      addValue(piece, at + 1, end, piece.isDocument());
+      if (!isPlain) addForm(piece, at + 1, end, unquoted(text, at + 1, end, quote), piece.depth + 1, piece.decoded, piece.isDocument());
       at = end;
     }
   }
@@ -296,7 +300,7 @@ final class Written {
         continue;
       }
       char escaped = text.charAt(++at);
-      int code = escaped == 'u' && at + 4 < to ? InputCorrelation.parseHex4(text, at + 1) : -1;
+      int code = escaped == 'u' && at + 4 < to ? Decoded.hex(text, at + 1) : -1;
       if (code >= 0) at += 4;
       int letter = "bfnrt".indexOf(escaped);
       value.append(code >= 0 ? (char) code : letter >= 0 ? "\b\f\n\r\t".charAt(letter) : escaped);
@@ -314,10 +318,12 @@ final class Written {
     static final int LIST = 1 << 5;
     static final int SPACE = 1 << 6;
     static final int EQUALS = 1 << 7;
+    /** Two dots, which may be a step up. */
+    static final int CLIMB = 1 << 8;
     /** Characters that a word, a number or a name does not have. */
-    private static final int OTHER = 1 << 8;
+    private static final int OTHER = 1 << 9;
     /** Characters that text in Base64 does not have. */
-    private static final int NOT_BASE64 = 1 << 9;
+    private static final int NOT_BASE64 = 1 << 10;
     private static final int[] OF = new int[128];
 
     static {
@@ -348,6 +354,7 @@ final class Written {
         kinds |= c < 128 ? OF[c] : Character.isLetterOrDigit(c) ? NOT_BASE64 : NOT_BASE64 | OTHER;
         // Two dashes begin a comment, or an option.
         if (c == '-' && i > from && text.charAt(i - 1) == '-') kinds |= OTHER;
+        if (c == '.' && i > from && text.charAt(i - 1) == '.') kinds |= CLIMB;
       }
       return kinds;
     }

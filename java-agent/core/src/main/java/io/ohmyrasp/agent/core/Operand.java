@@ -44,7 +44,7 @@ final class Operand {
     String other = source.text();
     if (other.length() < 2) return;
     if (other.length() >= text.length()) {
-      if (text.length() > 1 && standsIn(other, text)) {
+      if (text.length() > 1 && standsAt(other, text) >= 0) {
         found.at(source, 0, text.length());
         return;
       }
@@ -148,16 +148,16 @@ final class Operand {
     return false;
   }
 
-  /** Whether {@code text} occurs in {@code source} as something of its own, not as a piece of a longer word or path. */
-  static boolean standsIn(String source, String text) {
+  /** Where {@code text} occurs in {@code source} as something of its own, not as a piece of a longer word or path, or -1. */
+  static int standsAt(String source, String text) {
     // A server takes a.jsp/ for a.jsp, so a suffix may stand before a slash.
     boolean suffix = text.charAt(0) == '.';
     for (int at = source.indexOf(text); at >= 0; at = source.indexOf(text, at + 1)) {
       int end = at + text.length();
       if ((!Part.isWordCharacter(text.charAt(0)) || separate(source, at - 1))
-          && (!Part.isWordCharacter(text.charAt(text.length() - 1)) || separate(source, end) || suffix && source.charAt(end) == '/')) return true;
+          && (!Part.isWordCharacter(text.charAt(text.length() - 1)) || separate(source, end) || suffix && source.charAt(end) == '/')) return at;
     }
-    return false;
+    return -1;
   }
 
   static boolean separate(String source, int at) {

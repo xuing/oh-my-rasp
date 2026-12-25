@@ -3,6 +3,9 @@ package io.ohmyrasp.agent.observe;
 import io.ohmyrasp.agent.core.Address;
 import io.ohmyrasp.agent.core.Index;
 import io.ohmyrasp.agent.core.Request;
+import io.ohmyrasp.agent.core.Written;
+import io.ohmyrasp.agent.http.RequestBodySnapshot;
+import io.ohmyrasp.agent.model.RequestContext;
 import java.lang.ref.SoftReference;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +21,21 @@ abstract class Sent implements Request {
 
   private volatile SoftReference<Index> index = NOTHING;
   private volatile int changes;
+
+  /**
+   * Adds what a request says, the most telling place first.
+   *
+   * @param path the path and the query as the client wrote them, which may not be those that the request has by now
+   */
+  static void add(Written written, RequestContext request, String path, String query) {
+    for (Map.Entry<String, List<String>> parameter : request.inputParameters().entrySet()) written.addParameter(parameter.getKey(), parameter.getValue());
+    written.addHeader("cookie", request.headers().get("cookie"));
+    written.addPath(path);
+    written.add("query", query);
+    for (Map.Entry<String, String> header : request.headers().entrySet()) if (!header.getKey().equals("cookie")) written.addHeader(header.getKey(), header.getValue());
+    RequestBodySnapshot body = request.bodySnapshot();
+    if (body != null && body.isText()) written.add("body", body.text());
+  }
 
   /** Takes the message apart, as far as it has come in. */
   abstract Index read();

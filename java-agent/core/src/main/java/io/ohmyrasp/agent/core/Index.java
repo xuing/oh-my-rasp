@@ -2,7 +2,6 @@ package io.ohmyrasp.agent.core;
 
 import static io.ohmyrasp.agent.core.Operand.STRETCH;
 
-import io.ohmyrasp.agent.core.Operand.Found;
 import io.ohmyrasp.agent.core.Request.Input;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -21,15 +20,27 @@ import java.util.TreeMap;
  * as somebody cares to send. Texts are compared in one case, because programs change it and many languages do not mind.
  */
 public final class Index {
+  /** What of an operation's text stands in here. */
+  interface Found {
+    /** @param isBeside whether nothing longer speaks for this part, because it was sent somewhere else, or says more than that does */
+    void at(Part part, boolean isBeside);
+  }
+
   /** From this length on a value is looked for by its beginning first. Few are that long, and of many lengths. */
   private static final int LONG = 63;
   /** The number of texts and the characters in one of them for which there is room in the place of a value. */
   private static final int MOST = 1 << 20;
   private static final int LONGEST = (1 << 22) - 1;
-  /** The texts in one case, the most telling one first. */
+  /** What was sent, letter by letter. */
+  private final List<Input> sent = new ArrayList<>();
+  /** The texts in one case. */
   private final List<Input> texts = new ArrayList<>();
+  /** The place in another text from which each text was made, or 0 when it was sent like that. */
+  private long[] origins = new long[8];
   /** The place of each value: the number of its text, where it begins, and its length. */
   private long[] values = new long[32];
+  /** The place where the client sent the value as one of its own, or 0 when we only cut it out of longer ones. */
+  private long[] own = new long[32];
   private int[] marks = new int[32];
   private int count;
   /** The numbers of the values, each plus one and where its mark puts it, or in the next place that is free. */
@@ -57,16 +68,30 @@ public final class Index {
   // What was sent.
 
   /**
-   * Adds a text that was sent, or one that a program may make of it.
+   * Adds a text as it was sent.
    *
-   * @return its number, or -1 when it is there already
+   * @return its number, or -1 when it tells nothing new
    */
-  public int add(String place, String text) {
+  int add(String place, String text) {
+    int number = add(place, text, 0, true);
+    if (number >= 0) sent.add(new Input(place, text));
+    return number;
+  }
+
+  /** Adds a form of what stands in text {@code number} between {@code from} and {@code to}, as a program may make it. */
+  int add(int number, int from, int to, String form, boolean isOwn) {
+    return add(texts.get(number).place(), form, place(number, from, to - from), isOwn);
+  }
+
+  private int add(String place, String text, long origin, boolean isOwn) {
     int number = texts.size();
     if (number == MOST) return -1;
-    texts.add(new Input(place, fold(text.length() > LONGEST ? text.substring(0, LONGEST) : text)));
-    if (add(number, 0, texts.get(number).text().length())) {
-      characters += texts.get(number).text().length();
+    String folded = fold(text.length() > LONGEST ? text.substring(0, LONGEST) : text);
+    texts.add(new Input(place, folded));
+    if (number == origins.length) origins = Arrays.copyOf(origins, 2 * number);
+    origins[number] = origin;
+    if (add(number, 0, folded.length(), isOwn)) {
+      characters += folded.length();
       return number;
     }
     texts.remove(number);
@@ -77,9 +102,10 @@ public final class Index {
    * Adds what stands in text {@code number} between {@code from} and {@code to} as something that a program may take up by
    * itself.
    *
-   * @return whether that is new
+   * @param isOwn whether the client sent it as a value of its own, and we did not cut it out of a longer one
+   * @return whether that tells anything new
    */
-  public boolean add(int number, int from, int to) {
+  boolean add(int number, int from, int to, boolean isOwn) {
     Input source = texts.get(number);
     int length = to - from;
     if (length < 2) return false;
@@ -89,16 +115,17 @@ public final class Index {
       hash = Hash.next(hash, source.text().charAt(i));
       if (i - from == LONG - 1) begins = hash;
     }
-    long place = (long) number << 44 | (long) from << 22 | length;
+    long place = place(number, from, length);
     int known = valueIn(source.text(), from, length, hash);
     if (known >= 0) {
-      // Of two that are equal the first one tells more, unless every request says it.
-      if (!sourceOf(known).isReturnAddress() || source.isReturnAddress()) return false;
+      if (isOwn && (own[known] == 0 || source.weight() > sourceOf(own[known]).weight())) own[known] = place;
+      if (source.weight() <= sourceOf(values[known]).weight()) return false;
       values[known] = place;
       return true;
     }
     if (count == values.length) grow();
     values[count] = place;
+    own[count] = isOwn ? place : 0;
     marks[count] = Hash.mark(hash);
     enter(count++);
     if (length >= LONG) {
@@ -110,6 +137,7 @@ public final class Index {
 
   private void grow() {
     values = Arrays.copyOf(values, 2 * count);
+    own = Arrays.copyOf(own, 2 * count);
     marks = Arrays.copyOf(marks, 2 * count);
     table = new int[4 * count];
     lengths = new long[Math.min(table.length, 1 << 12)];
@@ -120,7 +148,8 @@ public final class Index {
     int at = marks[value] >>> 1 + Integer.numberOfLeadingZeros(table.length);
     while (table[at] != 0) at = at + 1 & table.length - 1;
     table[at] = value + 1;
-    lengths[Operand.pair(sourceOf(value).text(), begin(value)) & lengths.length - 1] |= 1L << Math.min(length(value), LONG);
+    long place = values[value];
+    lengths[Operand.pair(sourceOf(place).text(), begin(place)) & lengths.length - 1] |= 1L << Math.min(length(place), LONG);
   }
 
   /** What was added can be found from now on. While somebody searches, nothing may be added. */
@@ -146,27 +175,49 @@ public final class Index {
     return this;
   }
 
-  private Input sourceOf(int value) {
-    return texts.get((int) (values[value] >>> 44));
+  // Places.
+
+  private static long place(int number, int from, int length) {
+    return (long) number << 44 | (long) from << 22 | length;
   }
 
-  private int begin(int value) {
-    return (int) (values[value] >>> 22) & LONGEST;
+  private Input sourceOf(long place) {
+    return texts.get((int) (place >>> 44));
   }
 
-  private int length(int value) {
-    return (int) values[value] & LONGEST;
+  private static int begin(long place) {
+    return (int) (place >>> 22) & LONGEST;
   }
 
-  private Input input(int value) {
-    Input source = sourceOf(value);
-    return new Input(source.place(), source.text().substring(begin(value), begin(value) + length(value)));
+  private static int length(long place) {
+    return (int) place & LONGEST;
+  }
+
+  /** Whether the two were sent in different texts, or beside each other in one. */
+  private boolean areApart(long one, long two) {
+    while (one >>> 44 != two >>> 44) {
+      // What was made of a text has the higher number.
+      long origin = origins[(int) (Math.max(one >>> 44, two >>> 44))];
+      if (origin == 0) return true;
+      if (one >>> 44 > two >>> 44) one = origin;
+      else two = origin;
+    }
+    return begin(one) + length(one) <= begin(two) || begin(two) + length(two) <= begin(one);
+  }
+
+  /** What was sent, letter by letter, so that all of this can be made again. */
+  public List<Input> sent() {
+    return sent;
   }
 
   /** Every value, the texts themselves among them. */
   public List<Input> inputs() {
     var inputs = new ArrayList<Input>(count);
-    for (int value = 0; value < count; value++) inputs.add(input(value));
+    for (int value = 0; value < count; value++) {
+      Input source = sourceOf(values[value]);
+      int from = begin(values[value]);
+      inputs.add(new Input(source.place(), source.text().substring(from, from + length(values[value]))));
+    }
     return inputs;
   }
 
@@ -202,7 +253,9 @@ public final class Index {
   }
 
   /**
-   * Finds the values in {@code text}, or {@code text} in one of them.
+   * Finds the values in {@code text}, or {@code text} in one of them. When the client sent all of it, that speaks for every
+   * piece of it. Only what it sent once more as a value of its own is looked for then, because nobody can tell which of the
+   * two the program used.
    *
    * @param shared whether to look for stretches that both have in common, too
    */
@@ -212,44 +265,60 @@ public final class Index {
     long[] hashes = Hash.of(folded);
     var known = new boolean[shared ? folded.length() : 0];
     int common = countStretches(hashes, known);
-    if (common == folded.length() - STRETCH + 1 || folded.length() < STRETCH) {
-      Input whole = whole(folded);
-      if (whole != null) found.at(whole, 0, folded.length());
-      // No other explanation can be better.
-      if (whole != null && !whole.isReturnAddress()) return;
-    }
+    long whole = common == folded.length() - STRETCH + 1 || folded.length() < STRETCH ? findWhole(folded, found) : 0;
     for (int from = 0; from + 1 < folded.length(); from++) {
       long open = lengths[Operand.pair(folded, from) & lengths.length - 1];
       // The longest one explains all that the others do.
-      if (open < 0 && findLonger(folded, hashes, from, found)) continue;
+      if (open < 0 && findLonger(folded, hashes, from, whole, found)) continue;
       for (open &= Long.MAX_VALUE; open != 0; ) {
         int length = 63 - Long.numberOfLeadingZeros(open);
         open ^= 1L << length;
-        if (from + length <= folded.length() && explains(folded, from, length, Hash.between(hashes, from, length), found)) break;
+        if (from + length <= folded.length() && explains(folded, from, length, Hash.between(hashes, from, length), whole, found)) break;
       }
     }
-    if (!shared || common <= 0) return;
+    if (!shared || common <= 0 || whole != 0) return;
     var operand = new Operand(folded, known);
-    for (Input input : texts) if (!input.isReturnAddress()) operand.findShared(input, found);
-    for (Input input : texts) if (input.isReturnAddress()) operand.findShared(input, found);
+    for (int weight = Input.HEAVIEST; weight >= 0; weight--) {
+      for (Input input : texts) {
+        if (input.weight() == weight) operand.findShared(input, (source, from, to) -> found.at(new Part(Author.OUTSIDE, from, to, source.text(), source.place()), false));
+      }
+    }
   }
 
   /** Finds the longest of the long values that stand in {@code text} at {@code from}. */
-  private boolean findLonger(String text, long[] hashes, int from, Found found) {
+  private boolean findLonger(String text, long[] hashes, int from, long whole, Found found) {
     if (from + LONG > text.length() || !beginnings.contains(Hash.between(hashes, from, LONG))) return false;
     for (Map.Entry<Integer, Long> each : longer.headMap(text.length() - from, true).descendingMap().entrySet()) {
       int length = each.getKey();
-      if (explains(text, from, length, hashes[from + length] - hashes[from] * each.getValue(), found)) return true;
+      if (explains(text, from, length, hashes[from + length] - hashes[from] * each.getValue(), whole, found)) return true;
     }
     return false;
   }
 
   /** @return whether a value stands there and explains all that a shorter one could */
-  private boolean explains(String text, int from, int length, long hash, Found found) {
+  private boolean explains(String text, int from, int length, long hash, long whole, Found found) {
     int value = valueIn(text, from, length, hash);
-    if (value < 0 || !Operand.isWhole(text, from, length)) return false;
-    found.at(input(value), from, from + length);
-    return !sourceOf(value).isReturnAddress();
+    if (value < 0 || !Operand.isWhole(text, from, length) || whole != 0 && !isElsewhere(own[value], whole, text, from)) return false;
+    long place = whole == 0 ? values[value] : own[value];
+    Input source = sourceOf(place);
+    int begin = climbs ? beginOfClimb(source.text(), begin(place)) : begin(place);
+    boolean isBeside = whole != 0 || begin < begin(place);
+    found.at(new Part(Author.OUTSIDE, from, from + length, source.text().substring(begin, begin(place) + length), source.place()), isBeside);
+    return source.weight() == Input.HEAVIEST && !climbs;
+  }
+
+  /** Whoever writes {@code ../../conf/x.xml} says more than {@code conf/x.xml}. {@code a/../b.pdf} says no more than {@code b.pdf}. */
+  private static int beginOfClimb(String text, int at) {
+    if (!text.startsWith("../", at - 3)) return at;
+    int begin = at;
+    while (begin > 0 && UseFile.inPath(text.charAt(begin - 1))) begin--;
+    return Places.climbs(text.substring(begin, at)) ? begin : at;
+  }
+
+  /** Whether the value that stands in {@code text} at {@code from} was sent at {@code place}, and not as a piece of all that. */
+  private boolean isElsewhere(long place, long whole, String text, int from) {
+    if (place == 0 || !areApart(place, whole)) return false;
+    return begin(place) < from || !sourceOf(place).text().startsWith(text, begin(place) - from);
   }
 
   /** The value that the {@code length} characters of {@code text} at {@code from} are, or -1. */
@@ -257,20 +326,27 @@ public final class Index {
     int mark = Hash.mark(hash);
     for (int at = mark >>> 1 + Integer.numberOfLeadingZeros(table.length); table[at] != 0; at = at + 1 & table.length - 1) {
       int value = table[at] - 1;
-      if (marks[value] == mark && length(value) == length && text.regionMatches(from, sourceOf(value).text(), begin(value), length)) return value;
+      long place = values[value];
+      if (marks[value] == mark && length(place) == length && text.regionMatches(from, sourceOf(place).text(), begin(place), length)) return value;
     }
     return -1;
   }
 
-  /** A text that holds {@code text} as something of its own, or null. */
-  private Input whole(String text) {
-    Input weak = null;
-    for (Input input : texts) {
-      if (input.text().length() < text.length() || weak != null && input.isReturnAddress() || !Operand.standsIn(input.text(), text)) continue;
-      if (!input.isReturnAddress()) return input;
-      weak = input;
+  /**
+   * Finds a text that holds all of {@code text} as something of its own.
+   *
+   * @return where it stands there, or 0 when no client chose it
+   */
+  private long findWhole(String text, Found found) {
+    int best = -1;
+    for (int number = 0; number < texts.size() && (best < 0 || texts.get(best).weight() < Input.HEAVIEST); number++) {
+      Input input = texts.get(number);
+      if (input.text().length() >= text.length() && (best < 0 || input.weight() > texts.get(best).weight()) && Operand.standsAt(input.text(), text) >= 0) best = number;
     }
-    return weak;
+    if (best < 0) return 0;
+    Input source = texts.get(best);
+    found.at(new Part(Author.OUTSIDE, 0, text.length(), source.text(), source.place()), false);
+    return source.weight() < Input.HEAVIEST ? 0 : place(best, Operand.standsAt(source.text(), text), text.length());
   }
 
   /** {@code text} in one case, and with one kind of slash, because Windows takes both. Every character stays where it is. */

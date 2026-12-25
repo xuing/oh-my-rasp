@@ -4,6 +4,7 @@ import io.ohmyrasp.agent.core.Index;
 import io.ohmyrasp.agent.core.Judge;
 import io.ohmyrasp.agent.core.Operation;
 import io.ohmyrasp.agent.core.Request;
+import io.ohmyrasp.agent.core.Written;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Queue;

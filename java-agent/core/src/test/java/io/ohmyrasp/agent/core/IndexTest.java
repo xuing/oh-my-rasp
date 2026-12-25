@@ -17,7 +17,7 @@ class IndexTest {
   /** What of {@code text} was sent, each stretch after its place. */
   private List<String> found(String text, boolean shared) {
     var found = new ArrayList<String>();
-    index.ready().find(text, shared, (source, from, to) -> found.add(source.place() + ": " + text.substring(from, to)));
+    index.ready().find(text, shared, (part, isBeside) -> found.add(part.place() + ": " + text.substring(part.from(), part.to())));
     return found;
   }
 
@@ -46,7 +46,7 @@ class IndexTest {
   void aPieceIsAValueOnlyWhenSomebodySaysSo() {
     int number = index.add("body", "[7, 1 or 1=1, 9]");
     assertEquals(List.of(), found("where id = 1 or 1=1", false));
-    index.add(number, 4, 12);
+    index.add(number, 4, 12, false);
     assertEquals(List.of("body: 1 or 1=1"), found("where id = 1 or 1=1", false));
     // The program cut something off.
     assertEquals(List.of("body:  or 1=1"), found("where id = 2 or 1=1", true));
@@ -66,7 +66,7 @@ class IndexTest {
   void everythingIsThereOnce() {
     int number = index.add("a", "one, two");
     assertEquals(-1, index.add("b", "ONE, two"));
-    assertTrue(index.add(number, 5, 8));
+    assertTrue(index.add(number, 5, 8, false));
     assertEquals(-1, index.add("c", "two"));
     for (int i = 0; i < 1000; i++) index.add("n", "value " + i);
     assertEquals(List.of(new Input("a", "one, two"), new Input("a", "two")), index.inputs().subList(0, 2));

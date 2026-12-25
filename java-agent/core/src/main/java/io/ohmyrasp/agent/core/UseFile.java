@@ -184,7 +184,7 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
     return known.substring(from, to);
   }
 
-  private static boolean inPath(char c) {
+  static boolean inPath(char c) {
     return !Character.isWhitespace(c) && "\"'<>|,;&?=()#".indexOf(c) < 0;
   }
 }

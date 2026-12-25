@@ -19,25 +19,38 @@ public record Part(Author author, int from, int to, String known, String place) 
    * someone else explain a character equally well, the program wrote it: a request that says {@code sh} did not write the
    * {@code sh} in the program's own code.
    *
+   * <p>A client can send more than one explanation, and a long harmless one with the attack. So a part that was sent
+   * somewhere else is a part of its own, although a longer one covers it.
+   *
    * @param readsCode whether to look at the strings in the program's code
    */
   static List<Part> split(String text, int index, Observation seen, boolean readsCode) {
     Operation operation = seen.operation();
     boolean shared = operation.isRare();
     var known = new Part[text.length()];
-    if (seen.request() instanceof Request request) request.index().find(text, shared, (input, from, to) -> mark(known, Author.OUTSIDE, input, from, to));
+    var beside = new ArrayList<Part>();
+    if (seen.request() instanceof Request request) {
+      request.index().find(text, shared, (part, isBeside) -> {
+        mark(known, part);
+        if (isBeside) beside.add(part);
+      });
+    }
     var operand = new Operand(text);
     Author rest = Author.UNKNOWN;
     if (seen.content() instanceof Content content) {
       Author author = content.author();
-      if (content.text() != null) operand.find(new Input(null, content.text()), shared, (input, from, to) -> mark(known, author, input, from, to));
+      if (content.text() != null) operand.find(new Input(null, content.text()), shared, (input, from, to) -> mark(known, new Part(author, from, to, input.text(), null)));
       // Content that cannot be shown cannot be searched either. What nobody else wrote came out of it.
       else rest = author;
     }
+    var program = new int[text.length()]; // how long the longest of its texts is that explains a character
     Iterable<String> literals = !readsCode ? List.of() : operation.isWord(index) ? seen.runningLiterals() : seen.literals();
     for (String literal : literals) {
       if (operation.mayComeFrom(index, literal)) {
-        operand.find(new Input(null, literal), false, (input, from, to) -> mark(known, Author.PROGRAM, input, from, to));
+        operand.find(new Input(null, literal), false, (input, from, to) -> {
+          mark(known, new Part(Author.PROGRAM, from, to, literal, null));
+          for (int i = from; i < to; i++) program[i] = Math.max(program[i], to - from);
+        });
       }
     }
 
@@ -50,12 +63,17 @@ public record Part(Author author, int from, int to, String known, String place) 
           ? new Part(rest, from, to, null, null)
           : new Part(whole.author, from, to, whole.known, whole.place));
     }
+    for (Part part : beside) {
+      for (int from = part.from, to; from < part.to; from = to + 1) {
+        for (to = from; to < part.to && program[to] < part.size(); to++) {}
+        if (from < to) parts.add(new Part(part.author, from, to, part.known, part.place));
+      }
+    }
     return parts;
   }
 
   /** Return addresses explain only what nothing else does. Otherwise a client could hide its choice behind one. */
-  private static void mark(Part[] known, Author author, Input source, int from, int to) {
-    var part = new Part(author, from, to, source.text(), source.place());
+  private static void mark(Part[] known, Part part) {
     boolean weak = part.isReturnAddress();
     Part last = null;
     boolean better = false;

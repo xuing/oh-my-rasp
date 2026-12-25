@@ -17,7 +17,7 @@ import java.util.Map;
  *       {@code encode}, {@code 1024}), while still matching standalone tokens ({@code sh -c id},
  *       {@code WHERE id = 1}, {@code /tmp/id.sh}).</li>
  *   <li>Bounded multi-representation decoding (URL-decode up to 2 passes, JSON Unicode escapes,
- *       HTML entities, and Base64) preserves correlation when an application
+ *       HTML entities, and strict printable-ASCII Base64) preserves correlation when an application
  *       decodes an obfuscated request parameter before passing it to a sink.</li>
  * </ul>
  */
@@ -185,10 +185,10 @@ public final class InputCorrelation {
       addUnique(out, unescapeHtmlEntities(bounded));
     }
 
-    // 4. Base64 decoding (on raw and first URL-decoded form).
+    // 4. Strict printable-ASCII Base64 decoding (on raw and first URL-decoded form).
     int snapshotSize = out.size();
     for (int i = 0; i < snapshotSize && out.size() < MAX_VARIANTS; i++) {
-      String decodedB64 = decodeBase64(out.get(i));
+      String decodedB64 = tryDecodePrintableBase64(out.get(i));
       if (decodedB64 != null && addUnique(out, decodedB64)) {
         if (decodedB64.indexOf('%') >= 0) {
           addUnique(out, PercentEncodedText.decode(decodedB64, true));
@@ -306,8 +306,10 @@ public final class InputCorrelation {
       }
       nonWs++;
     }
-    // One character alone says less than a byte.
-    return hasPadding ? (nonWs & 3) == 0 : nonWs >= 8 && (nonWs & 3) != 1;
+    if ((nonWs & 3) != 0) {
+      return false;
+    }
+    return nonWs >= 8 || (nonWs == 4 && hasPadding);
   }
 
   private static boolean isBase64DataChar(char ch) {
@@ -320,27 +322,55 @@ public final class InputCorrelation {
         || ch == '_';
   }
 
-  /**
-   * What {@code value} says when it is text in Base64, or null. The dots of a padding may be missing, as they are in
-   * addresses. A few characters that no text has are no reason to look away: somebody may have put them there for that.
-   */
-  public static String decodeBase64(String value) {
-    if (value == null || !looksLikeBase64Candidate(value)) return null;
+  private static String tryDecodePrintableBase64(String value) {
+    if (value == null || !looksLikeBase64Candidate(value)) {
+      return null;
+    }
     StringBuilder compact = new StringBuilder(value.length());
+    boolean urlSafe = false;
+    boolean hasPadding = false;
     for (int i = 0; i < value.length(); i++) {
       char ch = value.charAt(i);
-      if (ch > ' ' && ch != '=') compact.append(ch == '-' ? '+' : ch == '_' ? '/' : ch);
+      if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
+        continue;
+      }
+      if (ch == '-' || ch == '_') {
+        urlSafe = true;
+      } else if (ch == '=') {
+        hasPadding = true;
+      }
+      compact.append(ch);
     }
-    String text = new String(Base64.getDecoder().decode(compact.toString()), StandardCharsets.UTF_8);
-    int strange = 0;
-    for (int i = 0; i < text.length(); i++) {
-      char ch = text.charAt(i);
-      if (ch == '\uFFFD' || ch < ' ' && ch != '\t' && ch != '\n' && ch != '\r') strange++;
+    int n = compact.length();
+    if (n < 4 || (n & 3) != 0 || (n < 8 && !hasPadding)) {
+      return null;
     }
-    return text.length() < 2 || 8 * strange > text.length() ? null : text;
+    byte[] decoded;
+    try {
+      decoded =
+          urlSafe
+              ? Base64.getUrlDecoder().decode(compact.toString())
+              : Base64.getDecoder().decode(compact.toString());
+    } catch (IllegalArgumentException e) {
+      return null;
+    }
+    int minDecoded = hasPadding ? 2 : 4;
+    if (decoded.length < minDecoded) {
+      return null;
+    }
+    for (int i = 0; i < decoded.length; i++) {
+      int b = decoded[i] & 0xFF;
+      if (b == '\t' || b == '\n' || b == '\r') {
+        continue;
+      }
+      if (b < 0x20 || b > 0x7E) {
+        return null;
+      }
+    }
+    return new String(decoded, StandardCharsets.US_ASCII);
   }
 
-  public static String unescapeUnicode(String value) {
+  private static String unescapeUnicode(String value) {
     int len = value.length();
     StringBuilder out = null;
     int i = 0;
@@ -367,7 +397,7 @@ public final class InputCorrelation {
     return out == null ? value : out.toString();
   }
 
-  public static int parseHex4(String s, int offset) {
+  private static int parseHex4(String s, int offset) {
     int acc = 0;
     for (int k = 0; k < 4; k++) {
       int d = Character.digit(s.charAt(offset + k), 16);
@@ -379,7 +409,7 @@ public final class InputCorrelation {
     return acc;
   }
 
-  public static String unescapeHtmlEntities(String value) {
+  private static String unescapeHtmlEntities(String value) {
     int len = value.length();
     StringBuilder out = null;
     int i = 0;

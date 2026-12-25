@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.observe;
 
 import io.ohmyrasp.agent.core.Index;
+import io.ohmyrasp.agent.core.Written;
 import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.http.RequestBodySnapshot;
 import io.ohmyrasp.agent.http.ServletQueryParameters;
@@ -242,7 +243,7 @@ final class Arrival extends Sent {
 
   private void writeInto(Written written) {
     if (http() instanceof Http request) {
-      written.addRequest(context(), request.path, request.query);
+      add(written, context(), request.path, request.query);
       if (request.isBinary()) for (String text : Strings.in(request.body, Math.min(request.body.length, MOST_UNKNOWN))) written.add("body", text);
     } else {
       for (String text : Strings.in(bytes, size)) written.add("message", text);
