@@ -1,5 +1,7 @@
 package io.ohmyrasp.agent.hookmiss;
 
+import io.ohmyrasp.agent.util.ThreadMark;
+
 /**
  * Where the hook-miss report writes its diagnostics: the agent's event writer. Called on the report's worker
  * thread, never on a class-loading thread.
@@ -11,9 +13,9 @@ public interface HookMissSink {
    */
   void write(String diagnostic, String fields);
 
-  /** Marks this thread as doing the agent's own I/O, as the event writer does; false when it already was. */
-  boolean enterOwnIo();
+  /** Marks this thread as doing the agent's own I/O, as the event writer does; null when it already was. */
+  ThreadMark enterOwnIo();
 
-  /** Clears what {@link #enterOwnIo} set when it returned true. */
-  void exitOwnIo(boolean entered);
+  /** Clears what {@link #enterOwnIo} returned. */
+  void exitOwnIo(ThreadMark entered);
 }

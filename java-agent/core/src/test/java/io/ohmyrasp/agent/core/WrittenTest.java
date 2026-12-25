@@ -124,6 +124,16 @@ class WrittenTest {
         new Input("body", "4 or 4=4"), new Input("header user-agent", "5 or 5=5"), new Input("header authorization", "6 or 6=6"), new Input("header authorization", "7 or 7=7"))));
   }
 
+  /** A client that nests something deeply uses up the stack of whoever reads it level by level. */
+  @Test
+  void aValueIsThereHoweverDeepItIs() {
+    int levels = 100_000;
+    for (String each : List.of("[", "{\"a\":", "<a>", "a[")) {
+      assertTrue(body(each.repeat(levels) + "\"../etc/passwd\"").contains("../etc/passwd"), each);
+      assertTrue(parameter(each.repeat(levels) + "'../etc/passwd'").contains("../etc/passwd"), each);
+    }
+  }
+
   @Test
   void textInBase64IsThereToo() {
     for (String text : List.of("id; ls", "x' or 1=1 --", "x' or 1=1 -- 日本", "x' or 1=1 -- and more \0")) {

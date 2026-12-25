@@ -62,7 +62,7 @@ class RequestBodyTest {
   }
 
   private static boolean read(byte[] bytes, int offset, int count) {
-    Object token = RequestBodyCapture.enter(SOURCE);
+    Object[] token = RequestBodyCapture.enter(SOURCE);
     assertNotNull(token, "the read is recorded");
     return RequestBodyCapture.exitBytes(count, token, bytes, offset);
   }
@@ -86,7 +86,7 @@ class RequestBodyTest {
         try {
           RequestBodyCapture.begin(new FakeRequest("application/json", "UTF-8", 10, null));
           seen[0] = bytes.get(RequestBodyCapture.current());
-          Object token = RequestBodyCapture.enter(SOURCE);
+          Object[] token = RequestBodyCapture.enter(SOURCE);
           RequestBodyCapture.exitBytes(-1, token, null, 0);
           seen[1] = bytes.get(RequestBodyCapture.current());
         } catch (Exception failure) {
@@ -263,7 +263,7 @@ class RequestBodyTest {
   @Test
   void aReadInsideARecordedReadIsNotRecordedAgain() {
     RequestBody body = request("text/plain", null, -1);
-    Object outer = RequestBodyCapture.enter(SOURCE);
+    Object[] outer = RequestBodyCapture.enter(SOURCE);
     assertNotNull(outer);
     assertNull(RequestBodyCapture.enter(SOURCE), "the wrapped stream's read, inside the wrapper's");
     RequestBodyCapture.exitBytes(2, null, "ab".getBytes(StandardCharsets.UTF_8), 0);
@@ -323,7 +323,7 @@ class RequestBodyTest {
   @Test
   void theReaderPathRecordsCharactersAndLines() {
     RequestBody body = request("application/json", "UTF-8", -1);
-    Object token = RequestBodyCapture.enter(SOURCE);
+    Object[] token = RequestBodyCapture.enter(SOURCE);
     RequestBodyCapture.exitChars(4, token, "{\"a\":".toCharArray(), 1);
     token = RequestBodyCapture.enter(SOURCE);
     RequestBodyCapture.exitChar('x', token);
@@ -338,7 +338,7 @@ class RequestBodyTest {
   void aReaderCompletesByContentLengthInUtf8ButKeepsRecording() {
     String text = "{\"q\":\"\u00e9\"}"; // 10 bytes in UTF-8, 9 chars
     RequestBody body = request("application/json", "UTF-8", text.getBytes(StandardCharsets.UTF_8).length);
-    Object token = RequestBodyCapture.enter(SOURCE);
+    Object[] token = RequestBodyCapture.enter(SOURCE);
     assertTrue(RequestBodyCapture.exitChars(text.length(), token, text.toCharArray(), 0));
     assertFalse(body.done());
     int estimated = body.snapshot().version();
@@ -352,7 +352,7 @@ class RequestBodyTest {
     RequestBody body = request("text/plain", null, -1);
     ByteBuffer buffer = ByteBuffer.allocate(16);
     buffer.put("xx".getBytes(StandardCharsets.UTF_8));
-    Object token = RequestBodyCapture.enter(SOURCE, buffer);
+    Object[] token = RequestBodyCapture.enter(SOURCE, buffer);
     buffer.put("ab".getBytes(StandardCharsets.UTF_8)); // a read that advances the position past its bytes
     RequestBodyCapture.exitBuffer(2, token, buffer);
     token = RequestBodyCapture.enter(SOURCE);
@@ -411,7 +411,7 @@ class RequestBodyTest {
           while (buffer.hasRemaining()) buffer.put((byte) 'x'); // bytes before the read's position are not the body
           buffer.clear();
           buffer.position(position);
-          Object token = RequestBodyCapture.enter(SOURCE, buffer);
+          Object[] token = RequestBodyCapture.enter(SOURCE, buffer);
           int count;
           if (tomcat) {
             count = tomcatRead(buffer, data);
@@ -441,7 +441,7 @@ class RequestBodyTest {
     assertNotNull(RequestBodyCapture.enter(SOURCE), "the request's own stream still records");
     RequestBodyCapture.end();
     request("text/plain", null, -1);
-    Object token = RequestBodyCapture.enter(mock);
+    Object[] token = RequestBodyCapture.enter(mock);
     assertNotNull(token, "the next request binds to the stream it reads first");
     RequestBodyCapture.exitBytes(1, token, new byte[] {'z'}, 0);
     assertNull(RequestBodyCapture.enter(SOURCE));
@@ -450,9 +450,9 @@ class RequestBodyTest {
   @Test
   void aReadThatThrowsReleasesTheRecorderForTheRetry() {
     RequestBody body = request("text/plain", null, -1);
-    Object failed = RequestBodyCapture.enter(SOURCE);
+    Object[] failed = RequestBodyCapture.enter(SOURCE);
     assertNotNull(failed);
-    RequestBodyCapture.abort(); // what the rewritten method's handler does when the read throws
+    failed[0] = null; // what the rewritten method does when the read throws
     read("ok".getBytes(StandardCharsets.UTF_8), 0, 2);
     assertEquals("ok", body.snapshot().text(), "the retry is recorded");
   }
@@ -460,10 +460,10 @@ class RequestBodyTest {
   @Test
   void anInnerReadThatThrowsDoesNotReleaseTheOuterReadsClaim() {
     RequestBody body = request("text/plain", null, -1);
-    Object outer = RequestBodyCapture.enter(SOURCE);
+    Object[] outer = RequestBodyCapture.enter(SOURCE);
     assertNotNull(outer);
+    // The inner read throws, and the outer read catches it. It was given nothing that it could empty.
     assertNull(RequestBodyCapture.enter(SOURCE), "the read the outer read makes");
-    RequestBodyCapture.abort(); // the inner read threw, and the outer read caught it
     assertNull(RequestBodyCapture.enter(SOURCE), "the outer read still holds the claim: its next inner read records nothing");
     RequestBodyCapture.exitByte('a', null);
     RequestBodyCapture.exitBytes(2, outer, "ab".getBytes(StandardCharsets.UTF_8), 0);
@@ -476,10 +476,10 @@ class RequestBodyTest {
     for (int way = 0; way < 4; way++) {
       RequestBody body = request("text/plain", null, 2);
       Object unrelated = new Object();
-      Object token = RequestBodyCapture.enter(unrelated);
+      Object[] token = RequestBodyCapture.enter(unrelated);
       assertNotNull(token, "a candidate while no read returned data");
       switch (way) {
-        case 0: RequestBodyCapture.abort(); break;                                        // it threw
+        case 0: token[0] = null; break;                                                   // it threw
         case 1: assertFalse(RequestBodyCapture.exitBytes(0, token, new byte[4], 0)); break; // it read nothing
         case 2: assertFalse(RequestBodyCapture.exitBytes(-1, token, new byte[4], 0)); break; // end of its stream
         default: assertFalse(RequestBodyCapture.exitAll(new byte[0], token, true)); break;  // readAllBytes, empty
@@ -499,7 +499,7 @@ class RequestBodyTest {
       RequestBody body = request("text/plain", null, -1);
       Object first = ownFirst ? SOURCE : other;
       Object second = ownFirst ? other : SOURCE;
-      Object token = RequestBodyCapture.enter(first);
+      Object[] token = RequestBodyCapture.enter(first);
       RequestBodyCapture.exitBytes(1, token, new byte[] {'1'}, 0);
       assertNull(RequestBodyCapture.enter(second), "the other stream records nothing");
       RequestBodyCapture.exitBytes(1, null, new byte[] {'2'}, 0);
@@ -542,16 +542,46 @@ class RequestBodyTest {
     java.lang.reflect.Field bytes = RequestBody.class.getDeclaredField("bytes");
     bytes.setAccessible(true);
     bytes.set(body, new byte[1]); // shorter than the two bytes recorded: growing it throws
-    Object token = RequestBodyCapture.enter(SOURCE);
+    Object[] token = RequestBodyCapture.enter(SOURCE);
     assertNotNull(token);
     assertTrue(RequestBodyCapture.exitBytes(2, token, "cd".getBytes(StandardCharsets.UTF_8), 0),
         "the failure ends the body: its last state is decided");
     assertTrue(body.done());
     assertNull(RequestBodyCapture.enter(SOURCE), "recording stopped");
     RequestBodyCapture.exitBytes(1, null, new byte[1], 0);
-    java.lang.reflect.Field claim = RequestBody.class.getDeclaredField("claimDepth");
-    claim.setAccessible(true);
-    assertEquals(0, claim.getInt(body), "the failed read released its claim");
+    assertNull(token[0], "the failed read released its claim");
+  }
+
+  /** A thread that has used up its stack leaves a record in the middle, and cannot call anything to say so. */
+  @Test
+  void aBodyCountsAsCutWhenARecordBrokeOff() {
+    for (boolean isReadOn : new boolean[] {false, true}) {
+      RequestBody body = request("text/plain", null, -1);
+      read("ab".getBytes(StandardCharsets.UTF_8), 0, 2);
+      assertFalse(body.next().truncated());
+      Object[] token = RequestBodyCapture.enter(SOURCE);
+      body.recording = true;
+      assertFalse(body.saysMore(), "the read goes on");
+      token[0] = null;
+      if (isReadOn) assertNull(RequestBodyCapture.enter(SOURCE), "nobody knows what the next bytes would follow");
+      assertTrue(body.saysMore());
+      RequestBodySnapshot known = body.next();
+      assertEquals("ab", known.text());
+      assertTrue(known.truncated());
+      assertNull(body.next(), "it is told once");
+      RequestBodyCapture.end();
+    }
+  }
+
+  @Test
+  void aBodyThatWasHandedOutAsAWholeIsHandedOutAgainWhenMoreComesThanIsKept() {
+    byte[] big = new byte[RequestBody.MAX_UNITS];
+    Arrays.fill(big, (byte) 'a');
+    RequestBody body = request("text/plain", null, -1);
+    read(big, 0, big.length);
+    assertFalse(body.next().truncated());
+    read(big, 0, 1);
+    assertTrue(body.next().truncated());
   }
 
   private static Object field(RequestBody body, String name) throws Exception {
@@ -571,7 +601,7 @@ class RequestBodyTest {
     assertSame(kept, field(body, "bytes"), "a small buffer is kept, zeroed, for the next request");
 
     request("text/plain", null, -1);
-    Object token = RequestBodyCapture.enter(SOURCE);
+    Object[] token = RequestBodyCapture.enter(SOURCE);
     RequestBodyCapture.exitChars(6, token, "secret".toCharArray(), 0);
     char[] chars = (char[]) field(body, "chars");
     RequestBodyCapture.end();
@@ -608,7 +638,7 @@ class RequestBodyTest {
     RequestBody body = request("application/json", null, -1);
     assertFalse(read(text, 0, text.length), "no Content-Length: the body may go on");
     RequestBodySnapshot prefix = body.snapshot();
-    Object token = RequestBodyCapture.enter(SOURCE);
+    Object[] token = RequestBodyCapture.enter(SOURCE);
     assertTrue(RequestBodyCapture.exitBytes(-1, token, null, 0), "end of stream: the complete body is decided");
     assertTrue(body.snapshot().version() > prefix.version(), "a prefix decided before end of stream is decided again");
     token = RequestBodyCapture.enter(SOURCE);
@@ -618,7 +648,7 @@ class RequestBodyTest {
   @Test
   void aLineIsFollowedByItsTerminatorOnlyWhenAnotherRecordFollows() {
     RequestBody body = request("text/plain", "UTF-8", -1);
-    Object token = RequestBodyCapture.enter(SOURCE);
+    Object[] token = RequestBodyCapture.enter(SOURCE);
     RequestBodyCapture.exitLine("a", token);
     token = RequestBodyCapture.enter(SOURCE);
     RequestBodyCapture.exitLine("b", token);

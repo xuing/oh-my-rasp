@@ -38,12 +38,12 @@ class LiveTest(unittest.TestCase):
     def test_each_build_tool_is_told_the_chosen_classes_and_not_what_the_command_names(self):
         chosen = ["org.shop.CartTest", "org.shop.PayTest"]
         with tempfile.TemporaryDirectory() as cache, mock.patch.object(live.run, "CACHE", Path(cache)):
-            app = {"name": "shop", "test": ["mvn -pl a test -Dtest='*Http*Test' -DforkCount=1", "ant -Dtest.name=org/**/Test*.java test"]}
+            app = {"name": "shop", "test": ["mvn -pl a test -Dtest='*Http*Test,!*#waits,!org.shop.CartTest#huge' -DforkCount=1", "ant -Dtest.name=org/**/Test*.java test"]}
             with live.run.only_classes(app, chosen, {"HOME": "/work/home"}) as (steps, env):
                 script = next(Path(cache).rglob("ohmyrasp-chosen.gradle"))
                 self.assertIn("def chosen = ['org.shop.CartTest', 'org.shop.PayTest']", script.read_text())
             self.assertEqual(["mvn -pl a test -DforkCount=1", "ant test"], steps)
-            self.assertIn("-Dtest=org.shop.CartTest,org.shop.PayTest ", env["MAVEN_OPTS"])
+            self.assertIn("-Dtest=org.shop.CartTest,org.shop.PayTest,!*#waits,!org.shop.CartTest#huge ", env["MAVEN_OPTS"])
             self.assertEqual("-Dtest.name=org/shop/CartTest.java,org/shop/PayTest.java", env["ANT_ARGS"])
             self.assertFalse(script.exists())
 

@@ -244,6 +244,7 @@ public final class BootstrapAgent {
     ClassFileTransformer transformer = new OhMyRaspTransformer(hookRegistry);
     started.transformer = transformer;
     instrumentation.addTransformer(transformer, true);
+    loadPlatformClasses(hookRegistry);
     retransformAlreadyLoadedTargets(instrumentation, hookRegistry, started.retransformed);
     if (!"none".equals(logger.logTarget())
         && bannerEnabled(agentArgs, System.getProperty("ohmyrasp.banner"), System.getenv("OHMYRASP_BANNER"))) {
@@ -275,6 +276,22 @@ public final class BootstrapAgent {
   private static String describeMode() {
     DetectionMode mode = AgentRuntime.get().mode();
     return mode == null ? "legacy" : mode.token();
+  }
+
+  /**
+   * Loads the classes of the platform with hooks in them. The JVM ignores a transformer that fails and takes the class as it
+   * is, and the transformer needs more of the stack than what loads a class. So a client could bring it about that one of
+   * them is never watched, when the program used it for the first time with hardly any of the stack left.
+   */
+  private static void loadPlatformClasses(HookRegistry hookRegistry) {
+    ClassLoader platform = ClassLoader.getSystemClassLoader().getParent();
+    for (String name : hookRegistry.ofThePlatform()) {
+      try {
+        Class.forName(name, false, platform);
+      } catch (ClassNotFoundException | LinkageError otherVersion) {
+        // This Java has no class of that name, or leaves out the module it is in.
+      }
+    }
   }
 
   private static void retransformAlreadyLoadedTargets(

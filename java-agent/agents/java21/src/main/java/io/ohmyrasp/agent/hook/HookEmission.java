@@ -305,7 +305,9 @@ final class HookEmission {
     for (int depth = 0; cause != null && depth < 32; depth++, cause = cause.getCause()) if (cause instanceof OhMyRaspBlockException refused) throw refused;
   }
 
+  /** Tells of a failure of ours. The program goes on as if the hook were not there, unless {@code throwable} is the program's. */
   static void quiet(String hook, Throwable throwable) {
+    NotOurs.passOn(throwable);
     try {
       JsonEventLogger events = events();
       if (events.discards()) {
@@ -319,14 +321,6 @@ final class HookEmission {
       }
     } catch (Throwable unreportable) {
       // Reporting a failure never fails the application's call.
-    }
-  }
-
-  static void quietBody(Throwable throwable) {
-    try {
-      quiet("requestBody", new IllegalStateException(throwable.getClass().getName()));
-    } catch (Throwable ignored) {
-      // Reporting a failure never fails the application's read.
     }
   }
 

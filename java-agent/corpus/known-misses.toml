@@ -1,5 +1,6 @@
 # What the judgement is known to get wrong on the corpus: an attack in which no operation is blocked, or ordinary work
-# that is blocked, recorded, or would be blocked for a word that a request happens to share with it.
+# that is blocked, recorded, or would be blocked for a word that a request happens to share with it ("by chance") or if
+# its client, who nearly always ran on the machine of the application, were somewhere else ("from afar").
 #
 # CorpusTest (java-agent/core) fails for a miss that is not listed here, and for an entry that is no miss any more.
 # scripts/ratchets.json holds how many entries there may be (known_misses), and CI refuses a pull request that raises
@@ -155,6 +156,11 @@ kind = "Create  in OBJECTS | BLOCK CREATE_TYPE CONTENT | com.thoughtworks.xstrea
 reason = "The block is right. ActiveMQ's own test testTransformationSendXMLObjectNotAllowed (StompNIOSSLTest) sends an XStream document that names java.lang.ProcessBuilder, to see that the broker refuses it. Here only the document was found."
 
 [[miss]]
+file = "ordinary/cxf"
+kind = "from afar: Connect http | CONNECT_INSIDE"
+reason = "The block is right from afar. CXF7990Test calls a service that loads whatever address its caller gives it, and gives it one on this machine."
+
+[[miss]]
 file = "ordinary/geoserver"
 kind = "Connect file for NOT_KNOWN SEEMS_HERE | BLOCK CONNECT_INSIDE OUTSIDE | org.geoserver.wms.legendgraphic.GetLegendGraphicKvpReader"
 reason = "The block is right. WMSServiceExceptionTest lets a stranger name a file as the style of a legend, with a script in its name, to see how the error page shows it."
@@ -185,9 +191,24 @@ kind = "Include  for NOT_KNOWN SEEMS_HERE in DOCUMENT | BLOCK READ_ELSEWHERE OUT
 reason = "The block is right. ExternalEntitiesTest sends a document that includes a file from the disk of the server, to see that it is not read."
 
 [[miss]]
+file = "ordinary/geoserver"
+kind = "from afar: Connect http | CONNECT_INSIDE"
+reason = "The block is right from afar. GetMapURLCheckersTest names a style by an address on this machine, to see that GeoServer has its own list of allowed addresses."
+
+[[miss]]
+file = "ordinary/geoserver"
+kind = "from afar: Connect tcp | CONNECT_INSIDE"
+reason = "The block is right from afar. GetMapURLCheckersTest names a style by an address on this machine, to see that GeoServer has its own list of allowed addresses."
+
+[[miss]]
 file = "ordinary/javalin"
 kind = "Serve CLIENT for NOT_KNOWN SEEMS_HERE | BLOCK MISLEAD_CHECK OUTSIDE | jakarta.servlet.http.HttpServlet"
 reason = "The block is right. TestStaticFilesPathTraversal asks for /%252e%252e/secret.txt, to see that no file outside the public directory is sent."
+
+[[miss]]
+file = "ordinary/javalin"
+kind = "from afar: Serve CLIENT | MISLEAD_CHECK"
+reason = "The block is right from afar. The test of the server asks for an address such as /foo/..%2fpath, which no browser sends, to see what the server makes of it."
 
 [[miss]]
 file = "ordinary/jenkins"
@@ -225,11 +246,56 @@ kind = "Serve PROGRAM for NOT_KNOWN NEAR | BLOCK MISLEAD_CHECK OUTSIDE | org.ecl
 reason = "The block is right. Jetty's own tests ask for addresses such as /context/%0a, /%2e/%2e/test.xml and /../roger/that, to see that Jetty is not misled."
 
 [[miss]]
+file = "ordinary/jetty"
+kind = "from afar: Serve CLIENT | MISLEAD_CHECK"
+reason = "The block is right from afar. The test of the server asks for an address such as /foo/..%2fpath, which no browser sends, to see what the server makes of it."
+
+[[miss]]
+file = "ordinary/solr"
+kind = "from afar: Connect http | CONNECT_INSIDE"
+reason = "The block is right from afar. TestRemoteStreaming names an address on this machine in stream.url, which Solr only reads when its configuration allows that."
+
+[[miss]]
+file = "ordinary/solr"
+kind = "from afar: Connect tcp | CONNECT_INSIDE"
+reason = "The block is right from afar. TestRemoteStreaming names an address on this machine in stream.url, which Solr only reads when its configuration allows that."
+
+[[miss]]
+file = "ordinary/spring-cloud-gateway"
+kind = "from afar: Connect http | CONNECT_INSIDE"
+reason = "The block is right from afar. The header X-CF-Forwarded-Url names the server to which the gateway sends the request, and only the router of Cloud Foundry is meant to send it."
+
+[[miss]]
 file = "ordinary/spring-security"
 kind = "Connect http for NOT_KNOWN SEEMS_HERE | RECORD CONNECT_INSIDE OUTSIDE | org.springframework.http.client.SimpleClientHttpRequestFactory"
 reason = "It is recorded and not blocked. The token of the request says that a server on this machine has signed it, and no configuration names that server here."
 
 [[miss]]
+file = "ordinary/spring-security"
+kind = "from afar: Connect http | CONNECT_INSIDE"
+reason = "The token of the request says that a server on this machine has signed it. The test starts that server at a random port, so no configuration names it, as that of a real program does."
+
+[[miss]]
+file = "ordinary/tomcat9"
+kind = "from afar: Serve CLIENT | MISLEAD_CHECK"
+reason = "The block is right from afar. The test of the server asks for an address such as /foo/..%2fpath, which no browser sends, to see what the server makes of it."
+
+[[miss]]
+file = "ordinary/tomcat9"
+kind = "from afar: Serve PROGRAM | MISLEAD_CHECK"
+reason = "The block is right from afar. The test of the server asks for an address such as /foo/..%2fpath, which no browser sends, to see what the server makes of it."
+
+[[miss]]
+file = "ordinary/undertow"
+kind = "from afar: Serve PROGRAM | MISLEAD_CHECK"
+reason = "The block is right from afar. DispatcherForwardTestCase names in a header of its own to which address the program forwards, with a climb in it."
+
+[[miss]]
 file = "ordinary/zeppelin"
 kind = "Start bash for PEER HERE | RECORD RUN_SCRIPT OUTSIDE | org.apache.commons.exec.launcher.Java13CommandLauncher"
 reason = "It is recorded and not blocked. A notebook runs the commands that its users type, and here ShellInterpreterTest types one."
+
+[[miss]]
+file = "ordinary/zeppelin"
+kind = "from afar: Start bash | RUN_SCRIPT"
+reason = "A notebook runs the commands that its users type. The message with the command comes from another process of Zeppelin on the same machine and not from afar."

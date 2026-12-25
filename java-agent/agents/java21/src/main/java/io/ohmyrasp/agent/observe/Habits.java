@@ -13,12 +13,12 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class Habits {
   /** For each kind of thing, the ones that came last. */
   private static final int KEPT = 1 << 10;
-  private static final Map<Class<?>, Map<Object, Boolean>> KNOWN = new ConcurrentHashMap<>();
+  private static final Map<Class<?>, Latest> KNOWN = new ConcurrentHashMap<>();
 
   private Habits() {}
 
   static void add(Operation operation) {
-    Map<Object, Boolean> known = of(operation.getClass());
+    Latest known = of(operation.getClass());
     Object shape = operation.shape();
     synchronized (known) {
       known.put(shape, true);
@@ -27,26 +27,39 @@ public final class Habits {
 
   /** Whether nobody was told of {@code what} before. */
   public static boolean isNews(Object what) {
-    Map<Object, Boolean> told = of(Verdict.class);
+    Latest told = of(Verdict.class);
     synchronized (told) {
       return told.put(what, true) == null;
     }
   }
 
   static boolean has(Operation operation) {
-    Map<Object, Boolean> known = of(operation.getClass());
+    Latest known = of(operation.getClass());
     Object shape = operation.shape();
     synchronized (known) {
       return known.get(shape) != null;
     }
   }
 
-  private static Map<Object, Boolean> of(Class<?> kind) {
-    return KNOWN.computeIfAbsent(kind, each -> new LinkedHashMap<Object, Boolean>(16, 0.75f, true) {
-      @Override
-      protected boolean removeEldestEntry(Map.Entry<Object, Boolean> eldest) {
-        return size() > KEPT;
-      }
-    });
+  private static Latest of(Class<?> kind) {
+    Latest known = KNOWN.get(kind);
+    if (known == null) {
+      KNOWN.putIfAbsent(kind, new Latest());
+      known = KNOWN.get(kind);
+    }
+    return known;
+  }
+
+  private static final class Latest extends LinkedHashMap<Object, Boolean> {
+    private static final long serialVersionUID = 1;
+
+    Latest() {
+      super(16, 0.75f, true);
+    }
+
+    @Override
+    protected boolean removeEldestEntry(Map.Entry<Object, Boolean> eldest) {
+      return size() > KEPT;
+    }
   }
 }

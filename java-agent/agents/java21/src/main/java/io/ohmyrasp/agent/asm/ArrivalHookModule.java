@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.asm;
 
+import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Map;
 import org.objectweb.asm.MethodVisitor;
@@ -84,7 +85,7 @@ final class ArrivalHookModule extends HookTable {
     if (!method.signature().equals(filling(method.type().name()))) return super.add(method, visitor);
     int first = Type.getArgumentTypes(method.descriptor()).length - 3;
     return new EntryAdvice(method, visitor) {
-      private int positions;
+      private int filling;
 
       @Override
       protected void onMethodEnter() {
@@ -93,18 +94,14 @@ final class ArrivalHookModule extends HookTable {
         loadArg(first + 1);
         loadArg(first + 2);
         invokeHook("beforeReceive(Ljava/lang/Object;" + BUFFERS + ")Ljava/lang/Object;");
-        positions = newLocal(Type.getType(Object.class));
-        storeLocal(positions);
+        filling = keep(Type.getType(Object.class));
       }
 
       @Override
-      protected void onMethodExit(int opcode) {
-        if (opcode == ATHROW) return;
+      protected void onReturn() {
         loadThis();
-        loadArg(first);
-        loadArg(first + 1);
-        loadLocal(positions);
-        invokeHook("afterReceive(Ljava/lang/Object;[Ljava/nio/ByteBuffer;ILjava/lang/Object;)V");
+        loadLocal(filling);
+        invokeHook("afterReceive(Ljava/lang/Object;Ljava/lang/Object;)V");
       }
     };
   }
@@ -115,9 +112,15 @@ final class ArrivalHookModule extends HookTable {
     int handler = Type.getArgumentTypes(method.descriptor()).length - 1;
     boolean isHandled = method.descriptor().startsWith("(ZLjava/nio/ByteBuffer;[Ljava/nio/ByteBuffer;J") && method.descriptor().contains(HANDLER + ")");
     return !isAnswered && !isHandled ? visitor : new EntryAdvice(method, visitor) {
+      private int buffer;
+
       @Override
       protected void onMethodEnter() {
-        if (!isHandled) return;
+        if (isAnswered) {
+          loadArg(0);
+          buffer = keep(Type.getType(ByteBuffer.class));
+          return;
+        }
         loadThis();
         loadArg(1);
         loadArg(2);
@@ -127,10 +130,10 @@ final class ArrivalHookModule extends HookTable {
       }
 
       @Override
-      protected void onMethodExit(int opcode) {
-        if (!isAnswered || opcode == ATHROW) return;
+      protected void onReturn() {
+        if (!isAnswered) return;
         loadThis();
-        loadArg(0);
+        loadLocal(buffer);
         invokeHook("afterReceive(Ljava/util/concurrent/Future;Ljava/lang/Object;Ljava/nio/ByteBuffer;)Ljava/util/concurrent/Future;");
       }
     };

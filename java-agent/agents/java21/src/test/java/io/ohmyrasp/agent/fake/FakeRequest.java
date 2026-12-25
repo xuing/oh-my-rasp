@@ -141,7 +141,7 @@ public class FakeRequest {
     if (stream == null) stream = new java.io.ByteArrayInputStream(body);
     var buffer = new byte[size];
     for (int count = 0; count >= 0; ) {
-      Object token = OhMyRaspHooks.enterBodyRead(stream);
+      Object[] token = OhMyRaspHooks.enterBodyRead(stream);
       count = stream.read(buffer, 0, size);
       OhMyRaspHooks.exitBodyRead(count, token, buffer, 0);
       if (count <= 0) continue;

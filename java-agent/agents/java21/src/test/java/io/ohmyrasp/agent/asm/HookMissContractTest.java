@@ -15,6 +15,7 @@ import io.ohmyrasp.agent.hookmiss.HookMissSink;
 import io.ohmyrasp.agent.hookmiss.HookMisses;
 import io.ohmyrasp.agent.log.HookMissLines;
 import io.ohmyrasp.agent.log.JsonEventLogger;
+import io.ohmyrasp.agent.util.ThreadMark;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.file.Path;
@@ -60,11 +61,11 @@ final class HookMissContractTest {
         }
       }
 
-      @Override public boolean enterOwnIo() {
+      @Override public ThreadMark enterOwnIo() {
         return real.enterOwnIo();
       }
 
-      @Override public void exitOwnIo(boolean entered) {
+      @Override public void exitOwnIo(ThreadMark entered) {
         real.exitOwnIo(entered);
       }
     }, true);

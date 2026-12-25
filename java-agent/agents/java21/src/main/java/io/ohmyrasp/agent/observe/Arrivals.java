@@ -352,21 +352,14 @@ public final class Arrivals {
     return isKnown ? LEFT_OUT : connection;
   }
 
-  /** Where the buffers stand that somebody is about to read into, or null when it does not matter. */
-  static int[] positions(Object from, ByteBuffer[] buffers, int offset, int length) {
-    if (buffers == null || offset < 0 || length < 0 || offset > buffers.length - length || connectionOf(from) == null) return null;
-    int[] positions = new int[length];
-    for (int i = 0; i < length; i++) positions[i] = buffers[offset + i] == null ? 0 : buffers[offset + i].position();
-    return positions;
+  /** Whether what comes out of {@code from} was sent by somebody who connected to the program. */
+  static boolean hears(Object from) {
+    return connectionOf(from) != null;
   }
 
-  static void received(Object from, ByteBuffer[] buffers, int offset, int[] positions) {
+  static void received(Object from, Filling filling) {
     Connection connection = connectionOf(from);
-    if (connection == null) return;
-    for (int i = 0; i < positions.length; i++) {
-      ByteBuffer buffer = buffers[offset + i];
-      if (buffer != null && buffer.position() > positions[i]) connection.receive(between(buffer, positions[i], buffer.position()));
-    }
+    if (connection != null) filling.each((buffer, start) -> connection.receive(between(buffer, start, buffer.position())));
   }
 
   private static Connection connectionOf(Object from) {
@@ -490,7 +483,7 @@ public final class Arrivals {
   static Arrival behind(Operation operation) {
     if (!any()) return null;
     Together all = together.get();
-    if (all == null || all.isFull()) together = new SoftReference<>(all = new Together());
+    if (all == null || all.isOver()) together = new SoftReference<>(all = new Together());
     // A program does thousands of things of which nobody outside knows, and this is much less work than to ask each message.
     if (!all.names(operation)) return null;
     Arrival served = served(ServedRequest.object());

@@ -49,6 +49,7 @@ import javax.naming.spi.NamingManager;
 import javax.script.ScriptContext;
 import javax.script.ScriptEngine;
 import javax.script.ScriptEngineManager;
+import javax.servlet.http.HttpServletRequest;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.SAXParserFactory;
@@ -78,7 +79,48 @@ public final class Platform {
         writes(all);
         changes(all);
         others(all);
+        all.put("at the end of the stack", request -> atTheEndOfTheStack(all.get(request.getParameter("what")), request));
         OperationServer.serve(all);
+    }
+
+    private static final int MANY = 1000000;
+    private static int most;
+    private static int left;
+    private static volatile long used;
+
+    /**
+     * Does something at the end of the stack, and then each time with a little more room, until it is done or was refused
+     * often enough. A client decides how much room there is by how deeply it nests what a program reads.
+     */
+    private static Object atTheEndOfTheStack(OperationServer.Operation operation, HttpServletRequest request) throws Throwable {
+        for (int i = most == 0 ? 400 : 20; i > 0; i--) {  // the JVM makes the calls smaller once it knows them well
+            try {
+                below(MANY, any -> null, request, 1, 2, 3, 4, 5, 6, 7, 8);
+            } catch (StackOverflowError end) {
+                most = Math.max(most, MANY - left);
+            }
+        }
+        Throwable refused = null;
+        for (int calls = most, refusals = 0; calls > 0 && refusals < 200; calls--) {
+            try {
+                return below(calls, operation, request, 1, 2, 3, 4, 5, 6, 7, 8);
+            } catch (StackOverflowError end) {
+                // It needs more room.
+            } catch (Throwable failure) {
+                refused = failure;
+                refusals++;
+            }
+        }
+        throw refused;
+    }
+
+    /** The numbers are needed after the call. So each call keeps them on the stack, and it takes fewer calls to get to its end. */
+    private static Object below(int calls, OperationServer.Operation operation, HttpServletRequest request,
+            long a, long b, long c, long d, long e, long f, long g, long h) throws Throwable {
+        left = calls;
+        Object done = calls == 0 ? operation.run(request) : below(calls - 1, operation, request, b, c, d, e, f, g, h, a);
+        used = a ^ b ^ c ^ d ^ e ^ f ^ g ^ h;
+        return done;
     }
 
     private static void reads(Map<String, OperationServer.Operation> all) {

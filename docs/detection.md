@@ -61,6 +61,15 @@ This is the whole policy. Each line is also the name of a rule, the one you see 
 
 The program may decide everything, and so may an author the agent cannot name: it blames nobody without evidence. When nobody can explain something grave, such as which program starts, the agent records it once for each place in the program. Content may do what documents and scripts are for, which is to read, to ask and to compute. It may not run programs or change the machine.
 
+The path of a request is read twice: first by the login, then by the server that looks for the page. `mislead_check` stops a path that the two may read differently, because an ordinary client does not write one:
+
+- a step `.` or `..`, encoded or not, and a control character
+- an encoded letter or digit, as in `/%61dmin`
+- a name that begins with two dots, as in `/..admin`
+- a parameter without a name, as in `/admin;.js`, and one that makes the path end like a file that everybody may read, as in `/admin;x.css`
+
+If a tool or a script of your own asks for such an address, write the path without them.
+
 Two checks do not need the author.
 
 - **Reflection.** Code that calls a method holds the method's name. If no code on the stack holds the name of the platform method that is about to run, some data chose it. The agent then treats the operation as decided by content. That is how it stops an engine or a gadget chain it has never heard of.
@@ -77,7 +86,7 @@ Some products exist to do what would be an attack elsewhere: a database console 
 | `write_runnable` | a logged-in user edits a page, and the program's own code knows how the names of pages end. |
 | `read_elsewhere`, `write_elsewhere` | the agent cannot tell whether the client is logged in, and it gives the **whole** path to an ordinary file. For a logged-in user that passes without a record, unless it puts code in place. Somebody who is known not to be logged in is blocked. A path with `../`, or a place of the operating system, is blocked for everybody. |
 | `read_private` | a logged-in user reads by its whole path what the program itself wrote and keeps for itself. |
-| `connect_private` | a user is logged in, or a client from outside gives only the *name* of a machine. Somebody from outside is blocked with an address such as `10.1.2.3`, and without a login also when the text says what to ask there, as `http://geo-db:18080/x` does. A client in the same network may go there. |
+| `connect_private` | a user is logged in. If the agent cannot tell, a client from outside may give the machine, as `geo-db` or `10.1.2.3`, and also a whole address with a name, as `http://geo-db:18080/x`. A whole address with a number, as `http://10.1.2.3/x`, is blocked. Somebody who is known not to be logged in may give only the *name* of a machine. A client in the same network may go there. |
 | `connect_inside` | the request says only which server, and the program says what it asks there. If the request also writes the protocol or the path, or names the metadata address of a hoster, it is blocked. So is a client that the agent knows not to be logged in. A client on the same machine may name another service there with the whole address, as services do that register with each other. If the request shows that a proxy passed it on, or may have, it is blocked. |
 | `start_program`, `load_code`, `read_private`, `connect_inside` | a logged-in user sent the value in an earlier request that was already answered. What administrators send and the program uses later is configuration. |
 
@@ -213,6 +222,7 @@ On x86-64 processors with AVX-512, some input makes `java.util.Base64` write out
 - **The agent keeps the first four megabytes of a request.** When a client sent more, the agent does not know the rest. It then blocks what nobody can explain and what is dangerous whoever wrote it, such as a started program or a whole script. It does not block an SQL statement that nobody can explain, because programs bring those all the time. Limit the size of a request in the server.
 - **Old build agents of Jenkins ask the controller for its files.** When a plugin needs a library on a build agent from before August 2024, that agent fetches the JAR from the controller by its path. That is the operation of CVE-2024-43044, so `read_private` blocks it. Give the build agents a newer `agent.jar`. Jenkins itself does not support the old ones any more.
 - **The JVM's class path comes before the agent JAR.** The JVM appends a `-javaagent` JAR to the end of the application class path and loads its entry class by name. Whoever controls the class path or the options of the JVM can replace or disable the agent, also a locked one. See [which JAR to attach](agent.md#which-jar-to-attach).
+- **What goes around Java's own methods is not seen.** A native library, the foreign function API and `sun.misc.Unsafe` reach the operating system by themselves. The agent knows three libraries that start programs that way: NuProcess, jnr-posix and pty4j. It does not judge connections over Unix domain sockets and SCTP.
 - **Java 6 and 7 are not supported.** The agent prints a line and the JVM runs without protection.
 - **Real attacks that are not stopped yet** are listed in [Known vulnerabilities](../java-agent/docs/VULNERABILITIES.md#what-should-be-stopped-and-is-not), each with its request. The same page says for every kind of vulnerability what the agent cannot do. The attacks that a script cannot set up stand in the Vulhub ledger under [setup boundaries](development/vulhub-coverage.md#setup-boundaries).
 

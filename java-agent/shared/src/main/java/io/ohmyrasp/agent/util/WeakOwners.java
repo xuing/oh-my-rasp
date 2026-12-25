@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.util;
 
+import io.ohmyrasp.agent.hook.NotOurs;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
 import java.util.concurrent.ConcurrentHashMap;
@@ -8,19 +9,18 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class WeakOwners<T> {
   private final ReferenceQueue<Object> collected = new ReferenceQueue<Object>();
   private final ConcurrentHashMap<Key, T> entries = new ConcurrentHashMap<Key, T>();
+
+  /** Whoever adds something takes away what is over. The queue has a lock in it, which in some Java is one that must be given back. */
   private void drain() {
+    NotOurs.needRoom();
     Key dead;
     while ((dead = (Key) collected.poll()) != null) entries.remove(dead);
   }
   public T get(Object owner) {
-    if (entries.isEmpty()) return null;
-    drain();
-    return entries.get(new Key(owner, null));
+    return entries.isEmpty() ? null : entries.get(new Key(owner, null));
   }
   public T remove(Object owner) {
-    if (entries.isEmpty()) return null;
-    drain();
-    return entries.remove(new Key(owner, null));
+    return entries.isEmpty() ? null : entries.remove(new Key(owner, null));
   }
   public T putIfAbsent(Object owner, T value) {
     drain();

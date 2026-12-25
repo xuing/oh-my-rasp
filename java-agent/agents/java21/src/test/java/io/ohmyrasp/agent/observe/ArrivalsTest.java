@@ -243,9 +243,10 @@ class ArrivalsTest {
 
   private static void decrypts(SSLEngine engine, String text) {
     var buffers = new ByteBuffer[] {ByteBuffer.allocate(256)};
-    int[] positions = Arrivals.positions(engine, buffers, 0, 1);
+    assertTrue(Arrivals.hears(engine));
+    Filling filling = Filling.of(buffers, 0, 1);
     buffers[0].put(text.getBytes(StandardCharsets.UTF_8));
-    Arrivals.received(engine, buffers, 0, positions);
+    Arrivals.received(engine, filling);
   }
 
   @Test

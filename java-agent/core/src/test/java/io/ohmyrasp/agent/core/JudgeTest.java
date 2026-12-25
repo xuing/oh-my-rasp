@@ -916,7 +916,7 @@ class JudgeTest {
     @Test
     void aStrangerMayNotReachIntoThePrivateNetwork() {
       connect("http://10.1.2.3:8080/internal").sends("query url", "http://10.1.2.3:8080/internal").isBlocked(Choice.CONNECT_PRIVATE);
-      connect("http://167838211:8080/internal").sends("query host", "167838211").isBlocked(Choice.CONNECT_PRIVATE);
+      connect("http://167838211:8080/internal").sends("query host", "167838211").byStranger().isBlocked(Choice.CONNECT_PRIVATE);
       redirect("http://evil.example/", "10.1.2.3").sends("query url", "http://evil.example/").isBlocked(Choice.CONNECT_PRIVATE);
       // The place where the whole company logs in has a name that everybody may send.
       connect("https://login.corp.example/token", "192.168.0.9").sends("query iss", "https://login.corp.example").isRecorded(Choice.CONNECT_PRIVATE);
@@ -927,6 +927,21 @@ class JudgeTest {
       connect("http://10.1.2.3:8080/job/build").sends("form webhook", "http://10.1.2.3:8080/job/build").fromNearby().isAllowed();
       connect("http://10.1.2.3:8080/job/build").sends("form webhook", "http://10.1.2.3:8080/job/build").byUser().isRecorded(Choice.CONNECT_PRIVATE);
       connect("http://127.0.0.1:8080/admin").sends("query url", "http://127.0.0.1:8080/admin").fromNearby().isBlocked(Choice.CONNECT_INSIDE);
+    }
+
+    /** They have a login of their own, and we cannot always tell whom it let in. */
+    @Test
+    void productsAreToldWhereTheMachinesAreThatTheyWorkWith() {
+      connect("tcp://10.1.2.3:5432").sends("json host", "10.1.2.3").sends("json port", "5432").isRecorded(Choice.CONNECT_PRIVATE);
+      connect("tcp://10.1.2.3:5432").sends("form url", "jdbc:postgresql://10.1.2.3:5432/shop").isRecorded(Choice.CONNECT_PRIVATE);
+      connect("http://10.1.2.3:8080/status").sends("json instance", "10.1.2.3:8080").isRecorded(Choice.CONNECT_PRIVATE);
+      connect("tcp://10.1.2.3:5432").sends("json host", "10.1.2.3").byStranger().isBlocked(Choice.CONNECT_PRIVATE);
+      // What is asked there, and how, is another matter.
+      connect("http://10.1.2.3:8080/status").sends("json host", "10.1.2.3:8080/status").isBlocked(Choice.CONNECT_PRIVATE);
+      connect("http://10.1.2.3:8080/").sends("json url", "http://10.1.2.3:8080/").isBlocked(Choice.CONNECT_PRIVATE);
+      // Whose server sends the program on there says that as well.
+      redirect("http://partner.example/status", "10.1.2.3").sends("json host", "partner.example").isBlocked(Choice.CONNECT_PRIVATE);
+      redirect("http://partner.example/status", "127.0.0.1").sends("json host", "partner.example").isBlocked(Choice.CONNECT_INSIDE);
     }
 
     @Test

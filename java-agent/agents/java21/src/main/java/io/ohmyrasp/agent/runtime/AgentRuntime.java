@@ -8,6 +8,7 @@ import io.ohmyrasp.agent.policy.AgentPolicy;
 import io.ohmyrasp.agent.rules.OutsideRequest;
 import io.ohmyrasp.agent.semantic.SemanticConfig;
 import io.ohmyrasp.agent.semantic.SemanticDecisionEngine;
+import io.ohmyrasp.agent.util.ThreadMark;
 import io.ohmyrasp.agent.util.TrustedControlFiles;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -608,7 +609,7 @@ public final class AgentRuntime {
     String text;
     SemanticConfig.BootstrapInfo liveBootstrap;
     String bootSig;
-    boolean ownIo = AgentOwnIo.enter();
+    ThreadMark ownIo = AgentOwnIo.enter();
     try {
       Path bootstrapPath = SemanticConfig.resolveBootstrapPath(startUpDecisionModel, path);
       liveBootstrap =

@@ -9,6 +9,7 @@ Checked here, with comments and string literals masked out so examples in prose 
   - OhMyRaspHooks methods do nothing while the agent is inactive, and otherwise only pass on;
   - every method of OhMyRaspHooks that a table or a module in asm/ calls exists with those types;
   - only a few classes have code of the program run or ask one of its class loaders;
+  - nothing stays wrong for good when a thread uses up its stack: marks, locks, maps and handlers;
   - core uses only Java, names products only in the classes made for it, and stays small;
   - acceptance scripts live in the directories the coverage tooling scans.
 
@@ -355,6 +356,39 @@ def check_questions(root: Path) -> list[Violation]:
     return found
 
 
+# What stays wrong for good when a thread uses up its stack in the middle of it.
+JDK_LOCK = re.compile(r"\bjava\.util\.concurrent\.locks\.|\b\w*Blocking(?:Queue|Deque)\b|\bReferenceQueue\b|\b(?:Semaphore|CountDownLatch)\b")
+UNSAFE_MAP = re.compile(r"\bConcurrent(?:Hash|SkipList)?Map\b")
+HOLDS_A_PLACE = re.compile(r"\.\s*(?:computeIfAbsent|computeIfPresent|compute|merge)\s*\(")
+MARK = re.compile(r"\bThreadLocal\s*<\s*(?:Boolean|Integer)\s*>")
+SWALLOWS = re.compile(r"\bcatch\s*\((?:final\s+)?[\w.| ]*\b(?:Throwable|Error|StackOverflowError|VirtualMachineError)\b[\w.| ]*\)\s*\{")
+PASSES_ON = re.compile(r"\bpassOn\w*\(|\bquiet\(|\bfailed\(|\bthrow\b")
+# Here the program has been refused already, or the thread is ours.
+MAY_SWALLOW = frozenset({"HookEmission", "Warmup"})
+
+
+def check_used_up(root: Path) -> list[Violation]:
+    """A client decides how much of the stack is left, and every call may be the one that fails, one that cleans up as well."""
+    found: list[Violation] = []
+    for path in preloaded_files(root):
+        rel, masked = path.relative_to(root), mask_java(path.read_text(encoding="utf-8"))
+        problems: list[tuple[int, str]] = []
+        lock = JDK_LOCK.search(masked)
+        if lock and "NotOurs.needRoom()" not in masked:
+            problems.append((lock.start(), "has a lock in it that a call gives back; call NotOurs.needRoom() before it is taken, or use `synchronized`"))
+        if UNSAFE_MAP.search(masked):
+            problems += [(match.start(), "keeps a place in the map while it works, and nobody frees it after a failure; work the value out and use putIfAbsent")
+                         for match in HOLDS_A_PLACE.finditer(masked)]
+        problems += [(match.start(), "is a mark that a call takes back; use ThreadMark, where that is a field") for match in MARK.finditer(masked)]
+        if any(rel.is_relative_to(start) for start in WATCHING) and path.stem not in MAY_SWALLOW:
+            for match in SWALLOWS.finditer(masked):
+                opening = match.end() - 1
+                if not PASSES_ON.search(masked, opening, matching_brace(masked, opening)):
+                    problems.append((match.start(), "lets the program go on without a check when its stack is used up; begin with NotOurs.passOn(...) or HookEmission.quiet(...)"))
+        found += [Violation(rel, line_of(masked, at), message) for at, message in problems]
+    return found
+
+
 # The name of a class or a package, or of a program or product that people install.
 PRODUCT = re.compile(
     r"\b(?:org|com|net|io|javax?|jakarta|sun|jdk)[./][a-z]\w*"
@@ -411,7 +445,7 @@ def check_acceptance_layout(root: Path) -> list[Violation]:
 
 def check_tree(root: Path = ROOT) -> list[Violation]:
     return (check_launcher(root) + check_static_initializers(root) + check_hooks_facade(root) +
-            check_table_hooks(root) + check_questions(root) + check_core(root) + check_acceptance_layout(root))
+            check_table_hooks(root) + check_questions(root) + check_used_up(root) + check_core(root) + check_acceptance_layout(root))
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.hookmiss;
 
+import io.ohmyrasp.agent.util.ThreadMark;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -495,12 +496,12 @@ public final class HookMisses {
     }
 
     @Override
-    public boolean enterOwnIo() {
+    public ThreadMark enterOwnIo() {
       return served.sink.enterOwnIo();
     }
 
     @Override
-    public void exitOwnIo(boolean entered) {
+    public void exitOwnIo(ThreadMark entered) {
       served.sink.exitOwnIo(entered);
     }
   }
@@ -675,7 +676,7 @@ public final class HookMisses {
       if (file == null || !file.getName().endsWith(".jar")) {
         return null;
       }
-      boolean ownIo = target.enterOwnIo();
+      ThreadMark ownIo = target.enterOwnIo();
       try {
         if (!file.isFile() || file.length() > MAX_JAR_BYTES) {
           return null;

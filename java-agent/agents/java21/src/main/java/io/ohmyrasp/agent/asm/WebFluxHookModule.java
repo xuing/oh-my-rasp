@@ -19,8 +19,7 @@ final class WebFluxHookModule implements HookModule {
     if (!method.signature().equals(HANDLE)) return visitor;
     return new EntryAdvice(method, visitor) {
       @Override
-      protected void onMethodExit(int opcode) {
-        if (opcode == ATHROW) return;
+      protected void onReturn() {
         invokeHook("afterHandle(Ljava/lang/Object;)Ljava/lang/Object;");
         checkCast(MONO);
       }

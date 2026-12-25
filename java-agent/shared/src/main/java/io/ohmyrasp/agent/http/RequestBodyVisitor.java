@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.http;
 
+import java.util.Arrays;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
@@ -37,12 +38,13 @@ import org.objectweb.asm.commons.Method;
  * <li>At each return: the returned value is duplicated and {@code exitBodyRead(value, token, ...)}, which
  *     returns nothing, is called, straight-line; the original return then returns the original value.</li>
  * <li>One handler, entered last in the exception table (after every original handler, which keep their order
- *     and priority) and covering the original code: its frame declares every local unset and one Throwable on
- *     the stack; it stores the throwable in a slot above every other local, calls {@code abortBodyRead()} and
- *     throws the same throwable again. It reads no other local, {@code this} included.</li>
+ *     and priority) and covering the original code: its frame declares the token, every other local unset and one
+ *     Throwable on the stack. It stores the throwable in a slot above every other local, sets {@code token[0] = null}
+ *     when there is a token, which says that the read is over, and throws the same throwable again. It calls nothing:
+ *     when the read has used up the stack, a call would fail as well. It reads no other local, {@code this} included.</li>
  * </ol>
  * The hooks are plain static methods whose Java bodies catch every throwable of the agent's own code and throw
- * only the agent's block (the entry and exit hooks) or nothing (the release hook). An application handler around
+ * only the agent's block. An application handler around
  * a return inside the read can catch that block; the block is latched (see {@link RequestBodyCapture#deny}) and
  * the next read of the same stream throws it again. The local sorter numbers a method's locals densely in the
  * order they are used, so the added ones stay far below the class format's limit of 65535 slots for any method
@@ -50,20 +52,19 @@ import org.objectweb.asm.commons.Method;
  */
 public final class RequestBodyVisitor {
   public static final String COYOTE_READER = "org/apache/catalina/connector/CoyoteReader";
-  private static final Type OBJECT = Type.getType(Object.class);
+  private static final Type TOKEN = Type.getType(Object[].class);
   private static final String THROWABLE = "java/lang/Throwable";
   private static final int MAX_LOCAL_SLOTS = 0xFFFF;
-  private static final Method ENTER = Method.getMethod("Object enterBodyRead(Object)");
-  private static final Method ENTER_BUFFER = Method.getMethod("Object enterBodyRead(Object, java.nio.Buffer)");
-  private static final Method ABORT = Method.getMethod("void abortBodyRead()");
-  private static final Method EXIT_BYTE = Method.getMethod("void exitBodyRead(int, Object)");
-  private static final Method EXIT_BYTES = Method.getMethod("void exitBodyRead(int, Object, byte[], int)");
-  private static final Method EXIT_BUFFER = Method.getMethod("void exitBodyRead(int, Object, java.nio.ByteBuffer)");
-  private static final Method EXIT_ALL = Method.getMethod("void exitBodyRead(byte[], Object, boolean)");
-  private static final Method EXIT_CHAR = Method.getMethod("void exitBodyChars(int, Object)");
-  private static final Method EXIT_CHARS = Method.getMethod("void exitBodyChars(int, Object, char[], int)");
-  private static final Method EXIT_CHAR_BUFFER = Method.getMethod("void exitBodyChars(int, Object, java.nio.CharBuffer)");
-  private static final Method EXIT_LINE = Method.getMethod("void exitBodyLine(String, Object)");
+  private static final Method ENTER = Method.getMethod("Object[] enterBodyRead(Object)");
+  private static final Method ENTER_BUFFER = Method.getMethod("Object[] enterBodyRead(Object, java.nio.Buffer)");
+  private static final Method EXIT_BYTE = Method.getMethod("void exitBodyRead(int, Object[])");
+  private static final Method EXIT_BYTES = Method.getMethod("void exitBodyRead(int, Object[], byte[], int)");
+  private static final Method EXIT_BUFFER = Method.getMethod("void exitBodyRead(int, Object[], java.nio.ByteBuffer)");
+  private static final Method EXIT_ALL = Method.getMethod("void exitBodyRead(byte[], Object[], boolean)");
+  private static final Method EXIT_CHAR = Method.getMethod("void exitBodyChars(int, Object[])");
+  private static final Method EXIT_CHARS = Method.getMethod("void exitBodyChars(int, Object[], char[], int)");
+  private static final Method EXIT_CHAR_BUFFER = Method.getMethod("void exitBodyChars(int, Object[], java.nio.CharBuffer)");
+  private static final Method EXIT_LINE = Method.getMethod("void exitBodyLine(String, Object[])");
 
   private RequestBodyVisitor() {}
 
@@ -83,7 +84,7 @@ public final class RequestBodyVisitor {
 
   /**
    * The method visitor that records what this method returns, or {@code visitor} itself for a method that is
-   * not a read method of this kind of source. {@code hooks} is the agent's hooks class, which has the enterBodyRead, abortBodyRead, exitBodyRead,
+   * not a read method of this kind of source. {@code hooks} is the agent's hooks class, which has the enterBodyRead, exitBodyRead,
    * exitBodyChars and exitBodyLine methods named above. The class reader must expand frames
    * ({@code ClassReader.EXPAND_FRAMES}): the local variable sorter renumbers the method's locals in its frames.
    */
@@ -127,7 +128,7 @@ public final class RequestBodyVisitor {
         offset = newLocal(Type.INT_TYPE);
         storeLocal(offset);
       }
-      token = newLocal(OBJECT);
+      token = newLocal(TOKEN);
       loadThis();
       if (shape.buffer) {
         loadArg(0);
@@ -152,22 +153,35 @@ public final class RequestBodyVisitor {
     }
 
     @Override public void visitMaxs(int maxStack, int maxLocals) {
-      // Every exception the method lets out: release the recorder, then the same throwable goes on. Written
-      // to the next visitor directly, past the local sorter, so that the frame stays as written (every local
-      // unset) and the slot is the first one above every local the method has after sorting.
+      // Every exception the method lets out: the read is over, then the same throwable goes on. Written to the
+      // next visitor directly, past the local sorter, so that the frames stay as written and the slot is the
+      // first one above every local the method has after sorting.
       int thrown = nextLocal;
       if (thrown + 1 > MAX_LOCAL_SLOTS) {
         throw new IllegalStateException("too many locals to rewrite " + getName());
       }
+      Object[] locals = new Object[thrown + 1];
+      Arrays.fill(locals, Opcodes.TOP);
+      locals[token] = TOKEN.getInternalName();
+      locals[thrown] = THROWABLE;
       Label end = new Label();
+      Label over = new Label();
       mv.visitLabel(end);
-      mv.visitFrame(Opcodes.F_NEW, 0, new Object[0], 1, new Object[] {THROWABLE});
+      mv.visitFrame(Opcodes.F_NEW, token + 1, locals, 1, new Object[] {THROWABLE});
       mv.visitVarInsn(Opcodes.ASTORE, thrown);
-      mv.visitMethodInsn(Opcodes.INVOKESTATIC, hooks.getInternalName(), ABORT.getName(), ABORT.getDescriptor(), false);
+      mv.visitVarInsn(Opcodes.ALOAD, token);
+      mv.visitJumpInsn(Opcodes.IFNULL, over);
+      mv.visitVarInsn(Opcodes.ALOAD, token);
+      mv.visitInsn(Opcodes.ICONST_0);
+      mv.visitInsn(Opcodes.ACONST_NULL);
+      mv.visitInsn(Opcodes.AASTORE);
+      mv.visitLabel(over);
+      mv.visitFrame(Opcodes.F_NEW, thrown + 1, locals, 0, new Object[0]);
       mv.visitVarInsn(Opcodes.ALOAD, thrown);
       mv.visitInsn(Opcodes.ATHROW);
       mv.visitTryCatchBlock(start, end, end, null);
-      super.visitMaxs(maxStack, Math.max(maxLocals, thrown + 1));
+      nextLocal = thrown + 1;
+      super.visitMaxs(Math.max(maxStack, 3), maxLocals);
     }
   }
 

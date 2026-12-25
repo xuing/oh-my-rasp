@@ -1,5 +1,7 @@
 package io.ohmyrasp.agent.http;
 
+import io.ohmyrasp.agent.hook.NotOurs;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
@@ -55,12 +57,12 @@ public final class RequestBody {
   // Thread confinement: every field is read and written by the thread that serves the request.
   private boolean active;
   private boolean done;
-  boolean open;
 
-  // Rewritten reads in progress on the thread (entered and not yet returned or thrown out of), and the depth of
-  // the one that holds the claim (0: none). The claim is released by the read at that depth only.
-  private int depth;
-  private int claimDepth;
+  // Holds this object while the read goes on that is recorded. The read carries it along, and the code around the read empties
+  // it when the read throws. That takes no call, because a thread that has used up its stack cannot make one.
+  private final Object[] reading = new Object[1];
+  // Whether a record has begun and not ended. When it has not and the read is over, it broke off.
+  boolean recording;
 
   private Object servletRequest;
   // The stream or reader the request's body is read from: the first whose read returned data inside the request.
@@ -115,21 +117,19 @@ public final class RequestBody {
     reset();
     servletRequest = request;
     active = true;
-    recompute();
   }
 
   void end() {
     reset();
     servletRequest = null;
-    recompute();
   }
 
   private void reset() {
     wipe();
     source = null;
     candidate = null;
-    depth = 0;
-    claimDepth = 0;
+    reading[0] = null;
+    recording = false;
     bufferStart = -1;
     denial = null;
     lineOpen = false;
@@ -177,51 +177,48 @@ public final class RequestBody {
     return active;
   }
 
-  private void recompute() {
-    open = active && !done && claimDepth == 0;
-  }
-
   /** Whether {@code from} is the stream or reader whose data this request recorded. */
   boolean owns(Object from) {
     return from != null && source == from;
   }
 
   /**
-   * A rewritten read of {@code from} starts; true when it holds the claim, as the outermost read of the
-   * request's source (or of a candidate for it while no read returned data yet): reads it makes on this or a
-   * wrapped stream are not recorded again, and a read of any other object than the source is not recorded.
-   * Every call is matched by one {@link #leave} or {@link #abort}.
+   * A rewritten read of {@code from} starts. It holds the claim when it is the outermost read of the request's source (or of a
+   * candidate for it while no read returned data yet): reads it makes on this or a wrapped stream are not recorded again, and a
+   * read of any other object than the source is not recorded.
+   *
+   * @return what the read carries to its end, or null when it does not hold the claim
    */
-  boolean claim(Object from) {
-    depth++;
-    if (!open || from == null || (source != null && source != from)) return false;
+  Object[] claim(Object from) {
+    if (hasBrokenOff()) breakOff();
+    if (!active || done || reading[0] != null || from == null || (source != null && source != from)) return null;
     candidate = from;
-    claimDepth = depth;
-    recompute();
-    return true;
+    reading[0] = this;
+    return reading;
   }
 
-  /** The read that holds the claim returned: whatever it recorded, the next read may claim. */
-  void release() {
-    if (claimDepth > 0) depth = claimDepth;
-    claimDepth = 0;
+  /** The read that holds the claim returned, and all of it is recorded: the next read may claim. */
+  boolean release(boolean isDue) {
+    recording = false;
     candidate = null;
-    leave();
+    reading[0] = null;
+    return isDue;
   }
 
-  /** A read that does not hold the claim returned. */
-  void leave() {
-    if (depth > 0) depth--;
-    recompute();
+  private boolean hasBrokenOff() {
+    return recording && reading[0] == null;
   }
 
-  /** A read threw: when it is the one that holds the claim, the next read may claim. */
-  void abort() {
-    if (claimDepth > 0 && claimDepth == depth) {
-      claimDepth = 0;
-      candidate = null;
-    }
-    leave();
+  /** Nobody knows what is missing. What was recorded stays, and nothing more is. */
+  void breakOff() {
+    truncated = true;
+    done = true;
+    lineOpen = false;
+    if (bytes == null) bytes = new byte[FIRST_CAPACITY];
+    if (chars == null) chars = new char[FIRST_CAPACITY];
+    version++;
+    reading[0] = null;
+    recording = false;
   }
 
   /**
@@ -394,6 +391,12 @@ public final class RequestBody {
     return version;
   }
 
+  /** Whether something is new since the last call of {@link #next}. */
+  public boolean saysMore() {
+    if (hasBrokenOff()) breakOff();
+    return version != givenVersion;
+  }
+
   public boolean truncated() {
     return truncated;
   }
@@ -413,27 +416,33 @@ public final class RequestBody {
   /**
    * What is new since the last call, or null when nothing is. The first call hands out all that is there. What comes later
    * begins with the value that was the last one then. When the body ends after several pieces, all of it is handed out once
-   * more, because a program may take all of it for one value.
+   * more, because a program may take all of it for one value, and so it is when the end is missing here.
    */
   public RequestBodySnapshot next() {
-    if (version == givenVersion) return null;
+    if (!saysMore()) return null;
     int size = charMode ? charCount : byteCount;
-    if (size == given && !(done && inPieces)) return null;
+    if (size == given && !(done && (inPieces || truncated))) return null;
     int from = 0;
+    int begin = 0;
+    int finished = 0;
     if (!done) {
       if (last == null) last = new LastValue(kind);
       if (parts == null && goesOn(size)) last.read(bytes, charMode ? chars : null, size);
       int now = parts == null ? last.finished() : parts.begin();
       // A value is handed out from its beginning each time. So wait until it is finished or there is much more of it.
-      if (now == finished && size - given < (given - begin) / 4) return null;
-      from = begin;
+      if (now == this.finished && size - given < (given - this.begin) / 4) return null;
+      from = this.begin;
       begin = parts == null ? last.begin() : parts.begin();
       finished = now;
     }
+    RequestBodySnapshot next = from == 0 ? snapshot() : from(from);
+    // It counts as handed out only now that nothing can go wrong any more.
+    this.begin = begin;
+    this.finished = finished;
     inPieces |= from > 0;
     given = size;
     givenVersion = version;
-    return from == 0 ? snapshot() : from(from);
+    return next;
   }
 
   /** Whether the end of the body tells something without its beginning. */
@@ -477,17 +486,11 @@ public final class RequestBody {
     return finish();
   }
 
-  /** Recording failed: record nothing more; true when that makes a state no decision has seen. */
-  boolean stop() {
-    return finish();
-  }
-
   /** The body is complete (or recording stopped): a new state, the complete one, when there is a body. */
   private boolean finish() {
     if (done) return false;
     done = true;
     lineOpen = false;
-    recompute();
     if (version == 0) return false;
     version++;
     return true;
@@ -565,6 +568,7 @@ public final class RequestBody {
       if (encoding == null) encoding = charsetParameter(contentType);
       bytesPerChar = BodyText.bytesPerCharKind(encoding);
     } catch (Throwable unreadable) {
+      NotOurs.passOnFromAsked(unreadable instanceof InvocationTargetException ? unreadable.getCause() : unreadable);
       kind = AUTO;
     }
   }
@@ -583,7 +587,7 @@ public final class RequestBody {
   private static Method method(Class<?> type, String name, Class<?>... parameters) {
     try {
       return type.getMethod(name, parameters);
-    } catch (Throwable missing) {
+    } catch (ReflectiveOperationException | RuntimeException | LinkageError missing) {
       return null;
     }
   }

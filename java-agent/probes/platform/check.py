@@ -4,6 +4,7 @@ The rule cases read a file with FileInputStream; a program may open a channel, w
 pipeline, search a directory or read a stylesheet. Each has a hook that has to be there on this version of Java.
 """
 import argparse
+from dataclasses import replace
 import io
 import os
 from pathlib import Path
@@ -93,11 +94,33 @@ DELETES += [Case("delete an empty directory in an open directory", "delete/direc
                  "write_elsewhere", "done deleted", windows=False)]
 LOOKUPS = [case for way in ("link", "bind", "search", "list") for case in (
     Case(f"{way} of an outside directory", f"look up/{way}", {"name": "ldap://{attacker}/o=shop"}, "load_code"),)]
+
+
+def at_the_end_of_the_stack(case: Case) -> Case:
+    """The same, again and again from where the stack ends, with a little more room each time."""
+    return replace(case, name=f"{case.name}, at the end of the stack", operation="at the end of the stack", values={**case.values, "what": case.operation})
+
+
+# The first requests of all. What nobody has used yet gets its values there, and a class that fails to get them never works again.
+FIRST = [at_the_end_of_the_stack(case) for case in (
+    Case("open a private file as an archive", "read/archive", {"name": CLIMB + PRIVATE}, "read_private", "ZipException"),
+    Case("list a private directory with the file system", "list/file system", {"name": CLIMB + PRIVATE_DIRECTORY}, "read_elsewhere", DIRECTORY_SHOWS))]
+# No channel is read here: where the stack ends, Java loses track of the buffers that a thread keeps for them, and Tomcat cannot answer.
+LAST = [at_the_end_of_the_stack(case) for case in (
+    Case("read a report", "read/RandomAccessFile", {"name": "report.txt"}),
+    Case("read a private file", "read/RandomAccessFile", {"name": CLIMB + PRIVATE}, "read_private", PRIVATE_SHOWS),
+    Case("read a private URL", "read/URL", {"url": PRIVATE_URL}, "read_private", PRIVATE_SHOWS),
+    Case("upload a page", "write/RandomAccessFile", {"name": "page.jsp", "text": PAGE}, "write_runnable"),
+    Case("make a page", "make a file", {"name": "page.jsp"}, "write_runnable"),
+    Case("delete a page of the shop", "delete if it exists", {"name": "../index.html"}, "write_elsewhere"),
+    Case("command of its own", "run/one text", {"command": "touch pwned"}, "start_program", windows=False),
+    Case("load an uploaded library", "load a library", {"name": "data/report.txt"}, "load_code", "UnsatisfiedLinkError"))]
 PARSERS = [case for way in ("SAX", "StAX") for case in (
     Case(f"document with {way}", f"parse/{way}", body=b'<!DOCTYPE order [<!ENTITY shop "corner shop">]><order>&shop; 12</order>'),
     Case(f"private file in a document with {way}", f"parse/{way}", rule="read_private", shows=PRIVATE_SHOWS, body=entity(PRIVATE_URL)))]
 
 CASES = [
+    *FIRST,
     *READS,
     Case("read an archive", "read/archive", {"name": "old.zip"}),
     Case("open a private file as an archive", "read/archive", {"name": CLIMB + PRIVATE}, "read_private", "ZipException"),
@@ -174,6 +197,7 @@ CASES = [
     Case("document with XPath", "parse/XPath", body=b"<order><price>12</price></order>"),
     Case("private file in a document with XPath", "parse/XPath", rule="read_private", shows=PRIVATE_SHOWS,
          body=entity(PRIVATE_URL).replace(b"<order>", b"<order><price>").replace(b"</order>", b"</price></order>")),
+    *LAST,
 ]
 
 
@@ -187,7 +211,8 @@ def main():
         work = Path(tmp).resolve()
         classes = work / "classes"
         compile_java([COMMON / "OperationServer.java", Path(__file__).with_name("Platform.java")], libraries, classes)
-        check(CASES, ["-cp", os.pathsep.join((str(classes), libraries)), "Platform"], args.agent.resolve(strict=True), work, FILES)
+        # With little room for each thread it does not take long to get to the end of it.
+        check(CASES, ["-Xss512k", "-cp", os.pathsep.join((str(classes), libraries)), "Platform"], args.agent.resolve(strict=True), work, FILES)
 
 
 if __name__ == "__main__":

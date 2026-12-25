@@ -15,10 +15,10 @@ final class AsynchronousRead {
   private AsynchronousRead() {}
 
   /** Is called in place of the {@code own} handler of the program. */
-  record Handler<A>(Object channel, ByteBuffer[] buffers, int[] positions, CompletionHandler<Number, A> own) implements CompletionHandler<Number, A> {
+  record Handler<A>(Object channel, Object token, CompletionHandler<Number, A> own) implements CompletionHandler<Number, A> {
     @Override
     public void completed(Number count, A attachment) {
-      Operations.received(channel, buffers, 0, positions);
+      Operations.received(channel, token);
       own.completed(count, attachment);
     }
 

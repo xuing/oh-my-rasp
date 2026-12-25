@@ -4,6 +4,7 @@ import io.ohmyrasp.agent.hookmiss.HookExpectations;
 import io.ohmyrasp.agent.hookmiss.HookMissSink;
 import io.ohmyrasp.agent.hookmiss.HookMisses;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
+import io.ohmyrasp.agent.util.ThreadMark;
 
 /**
  * The agent's hook-miss writer: each diagnostic is one {@code "kind":"diagnostic"} line through
@@ -42,12 +43,12 @@ public final class HookMissLines implements HookMissSink {
   }
 
   @Override
-  public boolean enterOwnIo() {
+  public ThreadMark enterOwnIo() {
     return AgentOwnIo.enter();
   }
 
   @Override
-  public void exitOwnIo(boolean entered) {
+  public void exitOwnIo(ThreadMark entered) {
     AgentOwnIo.exit(entered);
   }
 }

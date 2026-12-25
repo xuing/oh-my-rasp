@@ -4,6 +4,7 @@ import io.ohmyrasp.agent.core.Content;
 import io.ohmyrasp.agent.core.Frame;
 import io.ohmyrasp.agent.platform.Platform;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
+import io.ohmyrasp.agent.util.ThreadMark;
 import java.io.BufferedInputStream;
 import java.io.DataInputStream;
 import java.io.File;
@@ -63,7 +64,7 @@ final class Code {
   private static Class<?> writerOf(Class<?> type) {
     int made = type.getName().indexOf("$$Lambda");
     if (made <= 0 || !isUnnamed(type)) return null;
-    boolean entered = AgentOwnIo.enter();
+    ThreadMark entered = AgentOwnIo.enter();
     try {
       return Class.forName(type.getName().substring(0, made), false, type.getClassLoader());
     } catch (ClassNotFoundException | LinkageError unnamed) {
@@ -169,7 +170,7 @@ final class Code {
 
   /** What {@code reader} makes of the class file, or null when nobody can read it. */
   private <T> T tried(Reader<T> reader) {
-    boolean entered = AgentOwnIo.enter();
+    ThreadMark entered = AgentOwnIo.enter();
     try {
       return read(reader);
     } catch (IOException | RuntimeException | LinkageError unreadable) {
@@ -223,7 +224,7 @@ final class Code {
     // A class fetched from another machine is not the program's, and asking its loader would fetch it again.
     URL source = sourceOf(type);
     if (source != null && source.getProtocol().startsWith("http")) return Frame.Kind.GENERATED;
-    boolean entered = AgentOwnIo.enter();
+    ThreadMark entered = AgentOwnIo.enter();
     try {
       ClassLoader loader = type.getClassLoader();
       boolean held = loader != null && loader.getResource(fileOf(type)) != null || isInPlace(type);
