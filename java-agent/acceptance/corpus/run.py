@@ -1164,6 +1164,7 @@ def main() -> None:
                         help="after an agent arm in which test classes failed, run just those in the baseline arm")
     preparation = parser.add_mutually_exclusive_group()
     preparation.add_argument("--skip-prepare", action="store_true", help="use the existing prepared checkout")
+    preparation.add_argument("--prepare-only", action="store_true", help="clone and build a new checkout, and stop there (for prepared.py pack)")
     preparation.add_argument("--fresh-prepare", action="store_true",
                              help="prepare a temporary clean checkout at the pinned commit using the existing dependency cache")
     parser.add_argument("--purge", action="store_true", help="remove the app's checkout and home afterwards")
@@ -1192,7 +1193,7 @@ def main() -> None:
         return
     if not options.app:
         fail("name an app with --app, or use --list or --report")
-    arms = options.arm or ["baseline", "block"]
+    arms = [] if options.prepare_only else options.arm or ["baseline", "block"]
     agent = (options.agent or DEFAULT_AGENT).resolve()
     recorder = (options.recorder or agent.with_name("ohmyrasp-agent-recording.jar")).resolve()
     if any(arm in AGENT_ARMS and arm != "record" for arm in arms) and not agent.is_file():
@@ -1257,9 +1258,13 @@ def main() -> None:
         for name in options.app:
             with lock_app(name, RESULTS, CACHE), measurement_slot(CACHE, host_budget().get("corpusMaxApps")), contextlib.ExitStack() as temporary:
                 app = {**apps[name], "only": chosen_classes(apps[name], options.part) if options.chosen else None}
+                new = not (CACHE / "src" / name).exists()
+                if options.prepare_only and not new:
+                    fail(f"{name}: --prepare-only makes a new checkout; remove {CACHE / 'src' / name}")
                 cached = checkout(app)
                 src = cached
-                if options.fresh_prepare or (app["fresh_prepare"] and not options.skip_prepare):
+                # What was cloned just now is as clean as a clone of it.
+                if not new and (options.fresh_prepare or (app["fresh_prepare"] and not options.skip_prepare)):
                     folder = temporary.enter_context(tempfile.TemporaryDirectory(prefix=name + "-prepare-", dir=CACHE))
                     src = clean_template(cached, Path(folder) / "src", app)
                 if app["prepare"] and not options.skip_prepare:

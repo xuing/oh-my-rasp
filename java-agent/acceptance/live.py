@@ -10,6 +10,7 @@ and leaves the application's tests as they are. docs/development/regression.md h
   python3 java-agent/acceptance/live.py --applications 3/16 --agent ohmyrasp-agent-all.jar
   python3 java-agent/acceptance/live.py --applications 1/1 --app flink --app nacos     # these two, here
                                                          # (--skip-prepare when they are prepared already)
+                                                         # (--fetch: with what an earlier run on GitHub prepared)
   python3 java-agent/acceptance/live.py --attacks 2/8
   python3 java-agent/acceptance/live.py --plan 16        # which application runs in which share, and the seconds
                                                          # (with --complete 1/1: the shares of the weekly run)
@@ -56,6 +57,7 @@ LONGEST = 1200
 READY = 200
 
 sys.path.insert(0, str(HERE / "corpus"))
+import prepared  # noqa: E402  (what earlier runs got ready)
 import run  # noqa: E402  (the runner of one application, beside this file's corpus directory)
 
 
@@ -96,11 +98,17 @@ def share_of(spec: str, names: list[str], complete: bool = False) -> list[str]:
     return shares(names, total, complete)[index - 1]
 
 
-def complete_suite(name: str, agent: Path, more: list[str]) -> dict:
+def runner(name: str, options: argparse.Namespace, *more: str) -> list[str]:
+    """The command that runs one application. What an earlier run got ready is unpacked here."""
+    ready = options.skip_prepare or (options.fetch and prepared.fetch(run.load_apps()[name]))
+    return [sys.executable, str(HERE / "corpus" / "run.py"), "--no-archive", "--app", name, "--agent", str(options.agent.resolve()),
+            *more, *(["--skip-prepare"] if ready else []), *(["--purge"] if options.purge else [])]
+
+
+def complete_suite(name: str, options: argparse.Namespace) -> dict:
     """Records the complete suite of one application and chooses its test classes again."""
     started = time.time()
-    command = [sys.executable, str(HERE / "corpus" / "run.py"), "--no-archive", "--app", name, "--arm", "record",
-               "--agent", str(agent), *more]
+    command = runner(name, options, "--arm", "record")
     record = RESULTS / name / "record"
     (record / "summary.json").unlink(missing_ok=True)
     exit_code = subprocess.run(command, cwd=ROOT, check=False).returncode
@@ -164,12 +172,11 @@ def said(name: str, block: Path, ran: set[str]) -> tuple[list[str], set[str]]:
     return problems, {test for each in expected for test in each.get("tests", [])}
 
 
-def application(unit: str, agent: Path, more: list[str]) -> dict:
+def application(unit: str, options: argparse.Namespace) -> dict:
     """Runs the chosen classes of one application, or one part of them, in block mode and says what happened."""
     started = time.time()
     name, _, part = unit.partition(" ")
-    command = [sys.executable, str(HERE / "corpus" / "run.py"), "--no-archive", "--app", name, "--arm", "block", "--chosen",
-               "--part", part or "1/1", "--recheck", "--agent", str(agent), *more]
+    command = runner(name, options, "--arm", "block", "--chosen", "--part", part or "1/1", "--recheck")
     for stale in ("block", "baseline", "again"):
         for file in ("summary.json", "tests.json"):
             (RESULTS / name / stale / file).unlink(missing_ok=True)
@@ -241,11 +248,12 @@ def main() -> None:
     parser.add_argument("--app", action="append", default=[], help="with --applications: only these (default: all of apps.toml)")
     parser.add_argument("--agent", type=Path, default=HERE.parent / "agents" / "all" / "build" / "libs" / "ohmyrasp-agent-all.jar")
     parser.add_argument("--purge", action="store_true", help="remove each application's checkout and home after it (a runner's disk is small)")
-    parser.add_argument("--skip-prepare", action="store_true", help="use the checkouts that an earlier run prepared here")
+    preparation = parser.add_mutually_exclusive_group()
+    preparation.add_argument("--skip-prepare", action="store_true", help="use the checkouts that an earlier run prepared here")
+    preparation.add_argument("--fetch", action="store_true", help="use what an earlier run on GitHub prepared (corpus/prepared.py), where it is kept")
     parser.add_argument("--cache-dir", type=Path, default=Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "ohmyrasp-vulhub")
     options, more = parser.parse_known_args()
     names = options.app or list(run.load_apps())
-    to_runner = [flag for flag, given in (("--purge", options.purge), ("--skip-prepare", options.skip_prepare)) if given]
     if options.plan:
         seconds = units(names, bool(options.complete))
         for index, share in enumerate(shares(names, options.plan, bool(options.complete)), 1):
@@ -254,10 +262,10 @@ def main() -> None:
     if options.attacks:
         lines, good = attacks(options.attacks, options.cache_dir, more)
     elif options.complete:
-        rows = [complete_suite(name, options.agent.resolve(), to_runner) for name in share_of(options.complete, names, True)]
+        rows = [complete_suite(name, options) for name in share_of(options.complete, names, True)]
         lines, good = complete_table(rows), not any(row["problems"] for row in rows)
     elif options.applications:
-        rows = [application(name, options.agent.resolve(), to_runner) for name in share_of(options.applications, names)]
+        rows = [application(name, options) for name in share_of(options.applications, names)]
         lines, good = applications_table(rows), not any(row["problems"] for row in rows)
     else:
         parser.error("one of --applications, --attacks, --complete or --plan")

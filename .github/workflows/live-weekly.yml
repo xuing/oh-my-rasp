@@ -43,14 +43,29 @@ jobs:
 
   attacks:
     if: ${{ !inputs.apps }}
+    permissions: # what the jobs of live.yml ask for, also those that a recording leaves out
+      contents: read
+      actions: read
     uses: ./.github/workflows/live.yml
     with:
       recording: true
 
+  prepared:
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/live-prepare.yml
+    with:
+      apps: ${{ inputs.apps }}
+
   complete-suites:
-    needs: build-agent-jars
+    if: ${{ !cancelled() && needs.build-agent-jars.result == 'success' }}
+    needs: [build-agent-jars, prepared]
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -66,10 +81,11 @@ jobs:
         env:
           SHARE: "${{ matrix.share }}/16"
           APPS: ${{ inputs.apps }}
+          GH_TOKEN: ${{ github.token }}
           OHMYRASP_CORPUS_CACHE: "${{ runner.temp }}/ohmyrasp-corpus"
         run: |
           set -euo pipefail
-          args=(--complete "$SHARE" --purge)
+          args=(--complete "$SHARE" --fetch --purge)
           read -ra apps <<< "$APPS"
           for app in "${apps[@]}"; do
             args+=(--app "$app")
