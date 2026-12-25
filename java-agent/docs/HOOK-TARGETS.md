@@ -207,8 +207,8 @@ before the hooked code existed). `never`: not reported.
 | `org.jruby:jruby-core` | 1.7.27 | 7 |
 | `org.jruby:jruby-core` | 9.4.16.1 | 11 |
 | `org.jruby:jruby-core` | 10.1.3.1 | 11 |
-| `org.openjdk.nashorn:nashorn-core` | 15.0 | 6 |
-| `org.openjdk.nashorn:nashorn-core` | 15.7 | 6 |
+| `org.openjdk.nashorn:nashorn-core` | 15.0 | 8 |
+| `org.openjdk.nashorn:nashorn-core` | 15.7 | 8 |
 | `org.mozilla:rhino-engine` | 1.7.14 | 4 |
 | `org.mozilla:rhino-engine` | 1.9.3 | 4 |
 | `org.graalvm.js:js-scriptengine` | 20.3.9 | 4 |
