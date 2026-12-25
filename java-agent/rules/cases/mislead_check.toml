@@ -31,6 +31,14 @@ args = { path = "/app/rest/users;.jsp" }
 request = { uri = "/hax", params = { jsp = "/app/rest/users;.jsp" } }
 
 [[case]]
+name = "hidden-file-behind-a-semicolon"
+kind = "attack"
+# Jira, CVE-2021-26086: a filter cuts the beginning off and asks for the rest
+op = "request.forward"
+args = { path = "/;/WEB-INF/web.xml" }
+request = { uri = "/s/x/_/;/WEB-INF/web.xml" }
+
+[[case]]
 name = "hidden-file-that-is-encoded-twice"
 kind = "attack"
 # Jetty, CVE-2021-28169: a servlet that joins files decodes the names in the query
