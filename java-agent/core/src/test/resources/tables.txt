@@ -42,6 +42,9 @@ pwsh -c
 pwsh -command
 pwsh -ec
 pwsh -encodedcommand
+cmd /c
+cmd /k
+cmd /r
 
 == option: the request sent an argument that the program takes for this option, which runs code or writes a file
 git --upload-pack
@@ -107,6 +110,7 @@ wget -i
 wget --input-file
 wget -e
 wget --execute
+perl -E
 java -javaagent
 java -agentpath
 java -agentlib
