@@ -298,7 +298,7 @@ its script ran again after it. The unticked ones are under
   `vulhub/elasticsearch:1.4.4` plus `elasticsearch-head` plugin image and
   starts isolated baseline/protected clusters on OpenJDK 8u181. The baseline
   README-shaped `/_plugin/head/../../.../etc/passwd` request returns passwd
-  content. With the agent, `read_elsewhere` stops the read outside the plugin,
+  content. With the agent, `read_private` stops the read outside the plugin,
   and passwd content is not returned.
 - [x] **Elasticsearch CVE-2015-5531, Java 8.**
   `acceptance/vulhub/elasticsearch/5531-java8.sh` builds the Vulhub
@@ -643,7 +643,7 @@ its script ran again after it. The unticked ones are under
   baseline/protected containers for CVE-2023-33246 on OpenJDK 8. The baseline
   `rocketmq-attack` `AttackBroker` flow mutates broker filter-server
   configuration and creates `/tmp/ohmyrasp-rocketmq33246-success`. With the
-  agent, `run_script` stops the filter-server command, which the broker starts
+  agent, `command_grammar` stops the filter-server command, which the broker starts
   on a timer, and the marker is absent.
 - [x] **Apache Shiro CVE-2016-4437, Java 8.**
   `acceptance/vulhub/shiro/4437-java8.sh` starts `vulhub/shiro:1.2.4` on
@@ -1419,7 +1419,7 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 
 - [x] Elasticsearch - CVE-2014-3120 MVEL `_search` script RCE (`request_elasticsearch_cve_2014_3120_mvel_search_script`; real Java8 acceptance: `acceptance/vulhub/elasticsearch/3120-java8.sh` blocks `start_program`)
 - [x] Elasticsearch - CVE-2015-1427 Groovy `_search` script sandbox bypass (`request_elasticsearch_cve_2015_1427_groovy_search_script`; real Java8 acceptance: `acceptance/vulhub/elasticsearch/1427-java8.sh` blocks `start_program`)
-- [x] Elasticsearch - CVE-2015-3337 plugin directory traversal (`request_elasticsearch_cve_2015_3337_plugin_traversal`; real Java8 acceptance: `acceptance/vulhub/elasticsearch/3337-java8.sh` blocks `read_elsewhere`)
+- [x] Elasticsearch - CVE-2015-3337 plugin directory traversal (`request_elasticsearch_cve_2015_3337_plugin_traversal`; real Java8 acceptance: `acceptance/vulhub/elasticsearch/3337-java8.sh` blocks `read_private`)
 - [x] Elasticsearch - CVE-2015-5531 snapshot directory traversal (`request_elasticsearch_cve_2015_5531_snapshot_traversal`; real Java8 acceptance: `acceptance/vulhub/elasticsearch/5531-java8.sh` blocks `read_private`)
 - [x] Elasticsearch - WooYun-2015-110216 snapshot repository webroot write (`request_elasticsearch_wooyun_2015_110216_snapshot_webroot_write`; real Java8 acceptance: `acceptance/vulhub/elasticsearch/110216-java8.sh` blocks `write_runnable`)
 - [x] Apache Log4j - CVE-2021-44228 Solr admin JNDI lookup (`request_log4j_cve_2021_44228_solr_admin_cores`; real Java8 acceptance: `acceptance/vulhub/log4j/solr-java8.sh` blocks `load_code`)
@@ -1513,7 +1513,7 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 - [x] OFBiz - CVE-2024-45507 remote decorator template source (`request_ofbiz_cve_2024_45507_remote_decorator_source`; real Java8 acceptance: `acceptance/vulhub/ofbiz/45507-java8.sh` blocks `start_program`)
 - [x] OpenTSDB - CVE-2020-35476 generated yrange script (`writeFile_opentsdb_cve_2020_35476_generated_yrange_script`, `request_opentsdb_cve_2020_35476_yrange_plot_command`; real Java8 acceptance: `acceptance/vulhub/opentsdb/java8.sh` blocks `write_code`)
 - [x] OpenTSDB - CVE-2023-25826 generated key script (`writeFile_opentsdb_cve_2023_25826_generated_key_script`, `request_opentsdb_cve_2023_25826_key_plot_command`; real Java8 acceptance: `acceptance/vulhub/opentsdb/java8.sh` blocks `write_code`)
-- [x] RocketMQ - CVE-2023-33246 filterserver command config (`command_rocketmq_cve_2023_33246_filterserver`; real Java8 acceptance: `acceptance/vulhub/rocketmq/java8.sh` blocks `run_script`)
+- [x] RocketMQ - CVE-2023-33246 filterserver command config (`command_rocketmq_cve_2023_33246_filterserver`; real Java8 acceptance: `acceptance/vulhub/rocketmq/java8.sh` blocks `command_grammar`)
 - [x] RocketMQ - CVE-2023-37582 nameserver config path write (`writeFile_rocketmq_cve_2023_37582_namesrv_config_path`; real Java8 acceptance: `acceptance/vulhub/rocketmq/37582-java8.sh` blocks `write_elsewhere`)
 
 ### Spring / SkyWalking / Unomi
