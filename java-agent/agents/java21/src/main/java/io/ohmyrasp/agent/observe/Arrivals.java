@@ -192,8 +192,8 @@ public final class Arrivals {
       }
       if (own || secret) {
         received++;
-        if (own) HERE.remove();
-        else HERE.set(marker().here);
+        if (secret) HERE.set(marker().here);
+        else HERE.remove();
         return;
       }
       while (piece.hasRemaining()) {
@@ -206,7 +206,7 @@ public final class Arrivals {
       }
     }
 
-    /** Stands for what is encrypted, which is not kept. */
+    /** Stands for what is encrypted, which is not kept. Whatever this thread decrypts next came over this connection. */
     private Arrival marker() {
       Arrival known = last.get();
       if (known == null) last = new WeakReference<>(known = new Room(this, null).message);
@@ -371,8 +371,9 @@ public final class Arrivals {
 
   private static Connection connectionOf(Object from) {
     Connection known = CONNECTIONS.get(from);
-    if (known != null && known.hasReceived() || !(from instanceof SSLEngine engine) || engine.getUseClientMode()) return known;
-    // The bytes that it decrypts were read by this thread just now. While both sides still greet each other, another one may do that.
+    if (known != null && (known.client != null || known.hasReceived())) return known;
+    if (!(from instanceof SSLEngine engine) || engine.getUseClientMode()) return known;
+    // This thread read just now what it decrypts first. Another one may go on with that, and does not know from where it came.
     Arrival encrypted = here();
     Connection found = encrypted == null || !encrypted.connection.secret ? new Connection(null, null, false) : encrypted.connection.within();
     CONNECTIONS.put(engine, found);
