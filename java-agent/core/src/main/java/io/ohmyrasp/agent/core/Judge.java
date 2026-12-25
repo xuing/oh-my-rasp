@@ -107,7 +107,8 @@ public final class Judge {
       // a programming language, as others are in SQL. What a script then does is judged by itself.
       case QUERY_GRAMMAR, WRITE_CODE, RUN_SCRIPT, DEPLOY -> {
         boolean isQuestion = choice == Choice.QUERY_GRAMMAR || seen.operation() instanceof Evaluate code && code.language() == Language.SCRIPT;
-        if (!part.covers(0, text.length())) yield Action.BLOCK;
+        // A script may be whole and still stand below lines of the program.
+        if (choice != Choice.RUN_SCRIPT && !part.covers(0, text.length())) yield Action.BLOCK;
         // Whoever speaks the protocol of a database does nothing else.
         if (isQuestion && caller == Request.Caller.PEER) yield Action.ALLOW;
         yield letIn || isQuestion && caller != Request.Caller.STRANGER ? Action.RECORD : Action.BLOCK;
