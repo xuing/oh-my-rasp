@@ -169,6 +169,12 @@ final class Seen {
     return this;
   }
 
+  /** The client connected from this machine, and nothing says that it asks for somebody else. */
+  Seen seemsFromHere() {
+    from = Request.From.SEEMS_HERE;
+    return this;
+  }
+
   /** The client is on the same machine as this server, and nobody can hide behind it. */
   Seen fromHere() {
     from = Request.From.HERE;

@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.observe;
 
 import io.ohmyrasp.agent.core.Action;
+import io.ohmyrasp.agent.core.Author;
 import io.ohmyrasp.agent.core.Connect;
 import io.ohmyrasp.agent.core.Content;
 import io.ohmyrasp.agent.core.Frame;
@@ -25,6 +26,7 @@ final class Live implements Observation {
   private boolean asked;
   /** The program did not do it before, and nobody who sent something lately named it. */
   private boolean isNew;
+  private boolean isLate;
   private List<String> literals;
 
   /**
@@ -93,7 +95,8 @@ final class Live implements Observation {
     if (!late || Habits.has(operation)) return request;
     Arrival earlier = Arrivals.behind(operation);
     isNew = earlier == null;
-    if (earlier != null && (!serves || Judge.asked(earlier, operation).action() != Action.ALLOW)) request = earlier;
+    isLate = earlier != null && (!serves || Judge.asked(earlier, operation).action() != Action.ALLOW);
+    if (isLate) request = earlier;
     return request;
   }
 
@@ -127,10 +130,12 @@ final class Live implements Observation {
   }
 
   /**
-   * Whether a person should hear of it that nobody can explain {@code found}. One finding for each place in the program is
-   * enough, and none when its settings mention the first word.
+   * Whether a person should hear of {@code found}, which is only noted. Of what nobody can explain, one finding for each
+   * place in the program is enough, and none when its settings mention the first word. A timer goes again and again where
+   * somebody once sent it.
    */
   boolean isNews(Verdict found) {
+    if (found.author() != Author.UNKNOWN) return !isLate || Habits.isNews(List.of(found.choice(), operation.shape()));
     var place = new ArrayList<Object>(4);
     place.add(found.choice());
     for (Frame frame : stack()) if (frame.kind() != Frame.Kind.PLATFORM && place.size() < 4) place.add(frame);

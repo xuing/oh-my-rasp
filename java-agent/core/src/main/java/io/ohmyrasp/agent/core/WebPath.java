@@ -56,43 +56,16 @@ final class WebPath {
     if (path.indexOf('%') < 0) return path;
     var decoded = new StringBuilder(path.length());
     for (int at = 0; at < path.length(); ) {
-      int wide = path.startsWith("%u", at) || path.startsWith("%U", at) ? hex(path, at + 2, 4) : -1;
-      int value = path.charAt(at) == '%' ? hex(path, at + 1, 2) : -1;
-      if (wide >= 0) {
-        decoded.append((char) wide);
-        at += 6;
-      } else if ((value == 0xC0 || value == 0xC1) && path.startsWith("%", at + 3) && hex(path, at + 4, 2) >= 0x80) {
-        // A character that fits in one byte, written in two. That is not allowed, and some servers decode it.
-        decoded.append((char) ((value & 0x1F) << 6 | hex(path, at + 4, 2) & 0x3F));
-        at += 6;
-      } else if (value >= 0) {
-        decoded.append((char) value);
-        at += 3;
-      } else if (path.charAt(at) == '%' && at + 2 < path.length() && ("./\\;".indexOf(careless(path, at + 1)) >= 0)) {
-        decoded.append((char) careless(path, at + 1));
-        at += 3;
-      } else {
-        decoded.append(path.charAt(at++));
-      }
+      int wide = path.regionMatches(true, at, "%u", 0, 2) ? Decoded.hex(path, at + 2, 4) : -1;
+      int octet = Decoded.octet(path, at);
+      // To somebody who does not look whether they are digits, any two characters mean something.
+      if (Decoded.hex(path, at + 1, 2) < 0 && "./\\;".indexOf(octet) < 0) octet = -1;
+      // A character that fits in one byte, written in two. That is not allowed, and some servers decode it.
+      int second = octet == 0xC0 || octet == 0xC1 ? Decoded.octet(path, at + 3) : -1;
+      if (second >= 0x80) wide = (octet & 0x1F) << 6 | second & 0x3F;
+      decoded.append(wide >= 0 ? (char) wide : octet >= 0 ? (char) octet : path.charAt(at));
+      at += wide >= 0 ? 6 : octet >= 0 ? 3 : 1;
     }
     return decoded.toString();
-  }
-
-  /** What two characters stand for when nobody checks that they are digits. Jetty took {@code %2>} for a dot for years. */
-  private static int careless(String text, int from) {
-    int high = text.charAt(from);
-    int low = text.charAt(from + 1);
-    return ((high & 31) + (high >> 6) * 25 - 16) * 16 + (low & 31) + (low >> 6) * 25 - 16 & 255;
-  }
-
-  private static int hex(String text, int from, int digits) {
-    if (from + digits > text.length()) return -1;
-    int value = 0;
-    for (int at = from; at < from + digits; at++) {
-      int digit = Character.digit(text.charAt(at), 16);
-      if (digit < 0) return -1;
-      value = value << 4 | digit;
-    }
-    return value;
   }
 }

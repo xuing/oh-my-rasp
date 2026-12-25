@@ -25,7 +25,17 @@ final class KnownAttack {
    */
   private static final Pattern GLUE = Pattern.compile("\\$[@*]\\s*\\|\\s*\\w*sh\\b|\\{(?:echo|base64),[^}]*}\\s*\\|\\s*\\{");
 
+  /**
+   * The way from a page of Confluence to the switch that opens its installation again, CVE-2023-22515. Many programs fill
+   * their objects by such paths, and nothing but the name tells this one from theirs.
+   */
+  private static final String SETUP = "bootstrapStatusProvider.";
+
   private KnownAttack() {}
+
+  static boolean opensSetup(String property) {
+    return property.startsWith(SETUP);
+  }
 
   static boolean isGlue(String script) {
     return GLUE.matcher(script).find();

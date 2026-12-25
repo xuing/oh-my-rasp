@@ -308,7 +308,7 @@ final class Arrival extends Sent {
   public synchronized From from() {
     // A server in front of this one, on the same machine, speaks HTTP and does not always say for whom.
     if (connection.isHere && !connection.speaksHttp) return From.HERE;
-    return isDistant(address(), http() instanceof Http request ? request.headers : Map.of()) ? From.FAR : From.NEAR;
+    return from(address(), http() instanceof Http request ? request.headers : Map.of());
   }
 
   /** Of a file or of what no language is written in nobody expects to see all. */

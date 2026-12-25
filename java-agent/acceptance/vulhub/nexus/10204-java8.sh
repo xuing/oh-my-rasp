@@ -147,7 +147,7 @@ docker run -d \
   -v "${agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "${protected_logs}:/opt/ohmyrasp/logs" \
   -v "${admin_password_file}:/nexus-data/admin.password:ro" \
-  -e "INSTALL4J_ADD_VM_PARAMS=-Xms1200m -Xmx1200m -XX:MaxDirectMemorySize=2g -Djava.util.prefs.userRoot=/nexus-data/javaprefs -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
+  -e "INSTALL4J_ADD_VM_PARAMS=-Xms1200m -Xmx1200m -XX:MaxDirectMemorySize=2g -Djava.util.prefs.userRoot=/nexus-data/javaprefs -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true -XX:ErrorFile=/opt/ohmyrasp/logs/hs_err.log" \
   "${image}" >/dev/null
 
 wait_for_http "${baseline_port}" "${baseline_name}"

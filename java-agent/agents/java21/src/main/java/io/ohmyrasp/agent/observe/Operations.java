@@ -101,7 +101,7 @@ public final class Operations {
           RequestContext asking = seen.request() instanceof Arrival arrival ? arrival.context() : request;
           boolean isUnexplained = verdict.author() == Author.UNKNOWN && verdict.action() == Action.RECORD;
           if (isUnexplained || verdict.choice() == null) seen.isTheProgramsOwn();
-          if (isUnexplained && !seen.isNews(verdict)) verdict = Verdict.NOTHING;
+          if (verdict.action() == Action.RECORD && !seen.isNews(verdict)) verdict = Verdict.NOTHING;
           Findings.report(operation, verdict, verdict.author() == Author.CONTENT ? seen.content() : null, asking, started);
           return seen.request();
         } catch (Throwable failure) {
@@ -411,10 +411,30 @@ public final class Operations {
     else if (scheme > 0 && (path < 0 || scheme < path) && !text.startsWith("java:")) judge(new Load(text, false));
   }
 
-  /** The program connects to a directory. Its environment may give more than one place. */
+  /** The same for a name that means an object in the directory to which {@code context} is connected. */
+  public static void lookup(Object context, Object name) {
+    if (off() || context == null || name == null) return;
+    String text = Ask.text(name);
+    if (text.startsWith("java:") || !(Ask.of(context, "getEnvironment") instanceof Map<?, ?> environment)) return;
+    for (String place : placesOf(environment)) if (isLdap(place)) judge(new Load(place + '/' + text, false));
+  }
+
+  /**
+   * The program connects to a directory. With LDAP that brings nothing yet. Products are told where the people of a company
+   * are kept, and connect to see whether it is right.
+   */
   public static void directory(Map<?, ?> environment) {
-    if (off() || environment == null || !(environment.get("java.naming.provider.url") instanceof String places)) return;
-    for (String place : places.trim().split("\\s+")) judge(new Load(place, false));
+    if (off() || environment == null) return;
+    for (String place : placesOf(environment)) if (!isLdap(place)) judge(new Load(place, false));
+  }
+
+  /** The places of a directory, of which the program takes the first that answers. */
+  private static String[] placesOf(Map<?, ?> environment) {
+    return environment.get("java.naming.provider.url") instanceof String places ? places.trim().split("\\s+") : new String[0];
+  }
+
+  private static boolean isLdap(String place) {
+    return place.regionMatches(true, 0, "ldap://", 0, 7) || place.regionMatches(true, 0, "ldaps://", 0, 8);
   }
 
   /** A class loader is going to look for classes in {@code places}, one address or more. */

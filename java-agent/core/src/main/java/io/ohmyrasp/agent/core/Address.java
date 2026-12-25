@@ -96,7 +96,7 @@ public final class Address {
     return url.regionMatches(true, 0, "http:", 0, 5) ? 80 : url.regionMatches(true, 0, "https:", 0, 6) ? 443 : -1;
   }
 
-  static String host(String url) {
+  public static String host(String url) {
     int from = hostStart(url);
     if (from < url.length() && url.charAt(from) == '[') {
       int end = url.indexOf(']', from);

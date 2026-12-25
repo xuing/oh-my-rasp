@@ -89,7 +89,9 @@ public interface Request {
   enum From {
     /** This machine, for certain. The client can reach everything here without our help. */
     HERE,
-    /** The same private network. A server in front of this one looks like that too when it does not say for whom it asks. */
+    /** This machine, as far as we can see. A server in front of this one may hide that it asks for others. */
+    SEEMS_HERE,
+    /** The same private network, or a server in front of this one that does not say for whom it asks. */
     NEAR,
     /** Anywhere else. */
     FAR

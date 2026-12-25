@@ -86,6 +86,7 @@ public final class OhMyRaspHooks {
   public static void beforeStart(String[] command) { if (!inactive()) Operations.start(command); }
   public static void beforeStart(Map<?, ?> environment) { if (!inactive()) Operations.environment(environment); }
   public static void beforeLookup(Object name) { if (!inactive()) Operations.lookup(name); }
+  public static void beforeLookup(Object context, Object name) { if (!inactive()) Operations.lookup(context, name); }
   public static void beforeDirectory(Map<?, ?> environment) { if (!inactive()) Operations.directory(environment); }
   public static void beforeClassLoader(Object places) { if (!inactive()) Operations.loader(places); }
   public static void beforeLibrary(String path) { if (!inactive()) Operations.library(path); }

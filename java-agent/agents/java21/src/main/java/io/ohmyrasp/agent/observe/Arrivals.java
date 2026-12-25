@@ -1,6 +1,8 @@
 package io.ohmyrasp.agent.observe;
 
 import io.ohmyrasp.agent.core.Action;
+import io.ohmyrasp.agent.core.Address;
+import io.ohmyrasp.agent.core.Choice;
 import io.ohmyrasp.agent.core.Judge;
 import io.ohmyrasp.agent.core.Operation;
 import io.ohmyrasp.agent.core.Verdict;
@@ -491,6 +493,8 @@ public final class Arrivals {
     for (Arrival message : lately()) {
       if (message == served || message.age(now) > LATELY_ENDS) continue;
       Verdict asked = Judge.asked(message, operation);
+      // Every machine calls itself localhost. A message that has the name too, and no more of the address, asked for nothing.
+      if (asked.action() == Action.RECORD && asked.choice() == Choice.CONNECT_INSIDE && Address.isInside(asked.part())) continue;
       if (asked.action() != Action.ALLOW) return message;
       if (asked.choice() != null && allowed == null) allowed = message;
     }
