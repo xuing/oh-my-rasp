@@ -726,6 +726,7 @@ def run_single_target(
                     stdout=lf,
                     stderr=subprocess.STDOUT,
                     start_new_session=True,
+                    umask=0,  # An application writes into the directories of the script, as the user of its image.
                 )
                 try:
                     rc = proc.wait(timeout=timeout_sec)

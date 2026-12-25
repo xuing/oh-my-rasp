@@ -125,7 +125,9 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
    */
   @Override
   public boolean mayComeFrom(int index, String literal) {
-    return index != 1 || Places.name(path).endsWith(Places.name(literal));
+    if (index != 1) return true;
+    String name = Places.name(literal);
+    return !name.isEmpty() && Places.name(path).endsWith(name);
   }
 
   /**

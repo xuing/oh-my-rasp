@@ -1165,7 +1165,9 @@ with it in the JVM options, and the application keeps serving unprotected.
   stay behind setup/license state: 3396 returns `503 Setup in progress`, 26084,
   26134, and 22527 redirect to setup with no `X-Cmd-Response`, and 22515's
   setup reset redirects while administrator creation returns the uninitialized
-  Spring-context HTTP 500.
+  Spring-context HTTP 500. The script then runs 8.5.1 with the agent: `known_attack`
+  stops the request that opens the setup again (CVE-2023-22515), nothing is
+  detected while Confluence starts, and an ordinary page still answers.
 - [x] **Jira CVE-2019-11581, Java 8.**
   `acceptance/vulhub/jira/11581-setup-boundary-java8.sh` starts
   `vulhub/jira:8.1.0`, verifies OpenJDK 8u212 and an empty Jira home, then
@@ -1404,7 +1406,7 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 - [x] Confluence - CVE-2019-3396 macro preview template source (`request_confluence_cve_2019_3396_macro_template_source`; real Java8 setup/license boundary: `acceptance/vulhub/confluence/setup-boundaries.sh`)
 - [x] Confluence - CVE-2021-26084 WebWork queryString OGNL (`request_confluence_cve_2021_26084_doenterpagevariables`; real Java11 setup/license boundary: `acceptance/vulhub/confluence/setup-boundaries.sh`)
 - [x] Confluence - CVE-2022-26134 URL path OGNL (`request_confluence_cve_2022_26134_direct_path_ognl`; real Java11 setup/license boundary: `acceptance/vulhub/confluence/setup-boundaries.sh`)
-- [x] Confluence - CVE-2023-22515 setup state reset (`request_confluence_cve_2023_22515_setup_reset`; real Java11 setup/license boundary: `acceptance/vulhub/confluence/setup-boundaries.sh`)
+- [x] Confluence - CVE-2023-22515 setup state reset (`known_attack`; on an installation without a license, Java 11: `acceptance/vulhub/confluence/setup-boundaries.sh`)
 - [x] Confluence - CVE-2023-22527 text-inline delegated OGNL (`request_confluence_cve_2023_22527_text_inline_delegated_expression`; real Java11 setup/license boundary: `acceptance/vulhub/confluence/setup-boundaries.sh`)
 - [x] Jira - CVE-2019-11581 ContactAdministrators template injection (`request_jira_cve_2019_11581_contact_template`; real Java8 setup/license/SMTP/sample-project boundary: `acceptance/vulhub/jira/11581-setup-boundary-java8.sh`)
 
