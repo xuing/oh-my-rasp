@@ -90,8 +90,8 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
     if (isWhole && part.author() == Author.OUTSIDE && kept != Kept.FOR_CLIENTS && Places.isAbsolute(path) && Places.hasDirectories(path)) {
       return changes() ? Choice.WRITE_ELSEWHERE : kept == Kept.FOR_ITSELF ? Choice.READ_PRIVATE : Choice.READ_ELSEWHERE;
     }
-    String piece = path.substring(part.from(), part.to());
-    if (!Places.climbs(piece) && (part.known() == null || !part.isAnywhere(path, end -> Places.climbs(around(part.known(), end - piece.length(), end))))) return null;
+    int length = part.to() - part.from();
+    if (!Places.climbs(path, part.from(), part.to()) && (part.known() == null || !part.isAnywhere(path, end -> climbsTo(part.known(), end - length)))) return null;
     return changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_ELSEWHERE;
   }
 
@@ -180,11 +180,11 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
     return use == Use.WRITE || use == Use.DELETE;
   }
 
-  /** The whole path that goes on around a piece of {@code text}. */
-  private static String around(String text, int from, int to) {
+  /** Whether the path that goes on at {@code at} has climbed before. */
+  private static boolean climbsTo(String text, int at) {
+    int from = at;
     while (from > 0 && inPath(text.charAt(from - 1))) from--;
-    while (to < text.length() && inPath(text.charAt(to))) to++;
-    return text.substring(from, to);
+    return Places.climbs(text.substring(from, at));
   }
 
   static boolean inPath(char c) {

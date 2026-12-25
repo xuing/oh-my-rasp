@@ -230,6 +230,10 @@ class JudgeTest {
       query(Language.XPATH, "//If/(Access|Expression)/self::BlockStatement").sends("message", ":Bloc").byPeer().isAllowed();
       sql("INSERT INTO t (id, name) VALUES (1, 'a')").sends("message", "(i").sends("message", "x)").sends("message", "ab, ").sends("message", "k('").byPeer().isAllowed();
       start("sh", "-c", "echo 1; id").sends("message", "1; id").writes("sh", "-c", "echo ").byPeer().isBlocked(Choice.COMMAND_GRAMMAR);
+      // Two test runners say ::ready:: to each other, and no word shows that this is only a piece of it.
+      query(Language.XPATH, "ancestor::Block[//If]").sends("message", "::").sends("message", "[//").byPeer().isAllowed();
+      start("sh", "-c", "du -s /srv; id").sends("message", "; id").writes("sh", "-c", "du -s /srv").byPeer().isBlocked(Choice.COMMAND_GRAMMAR);
+      read("/srv/files/../../etc/app.conf").sends("message", "../../").writes("/srv/files/", "etc/app.conf").byPeer().isBlocked(Choice.READ_ELSEWHERE);
     }
 
     @Test
@@ -650,6 +654,10 @@ class JudgeTest {
       list("/etc").sends("query dir", "/etc").isBlocked(Choice.READ_PRIVATE);
       write("/srv/out/../../home/app/.profile2").interprets(Content.Kind.ARCHIVE, "../../home/app/.profile2").writes("/srv/out/")
           .isBlocked(Choice.WRITE_ELSEWHERE);
+      read("/srv/files/letter-/../../conf/app.xml").sends("query name", "/../../conf/app.xml").writes("/srv/files/letter-").isBlocked(Choice.READ_ELSEWHERE);
+      // A cache that has a directory for each address, and a file of which the name goes on.
+      write("/srv/cache/%2Fshop%2F..%2Fnews/page.html").sends("path", "/shop/../news").writes("/srv/cache/", "/page.html").isAllowed();
+      read("/srv/files/1..2/a.txt").sends("query from", "..").sends("query name", "a.txt").writes("/srv/files/").isAllowed();
     }
 
     @Test
