@@ -88,7 +88,13 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
       Object source = described;
       if (!described.getClass().getName().equals("org.junit.runner.Description")) {
         Class<?> descriptor = Class.forName("org.junit.platform.engine.TestDescriptor", false, described.getClass().getClassLoader());
-        source = ((Optional<?>) descriptor.getMethod("getSource").invoke(described)).orElse(null);
+        // The class that a build tool can choose stands right below the engine. What is run inside it may be of another
+        // class: a nested one, or a class of rules that the test class includes.
+        Object chosen = described;
+        for (Object parent = parentOf(descriptor, chosen); parent != null && parentOf(descriptor, parent) != null; parent = parentOf(descriptor, chosen)) {
+          chosen = parent;
+        }
+        source = ((Optional<?>) descriptor.getMethod("getSource").invoke(chosen)).orElse(null);
         if (source == null) return;
       }
       // A description, a class source and a method source all say which class the test is of.
@@ -97,6 +103,10 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
     } catch (ReflectiveOperationException | RuntimeException | LinkageError notATest) {
       // A container that is no class, or a JUnit we do not know: the last test class stays.
     }
+  }
+
+  private static Object parentOf(Class<?> descriptor, Object described) throws ReflectiveOperationException {
+    return ((Optional<?>) descriptor.getMethod("getParent").invoke(described)).orElse(null);
   }
 
   @Override
