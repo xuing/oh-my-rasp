@@ -1,4 +1,5 @@
-"""What the live check reads from a run on GitHub, and how it cuts the shares."""
+"""What the live check reads from a run on GitHub, how it cuts the shares, and what it runs again."""
+import json
 import sys
 import tempfile
 import unittest
@@ -15,6 +16,7 @@ applications (1)\tRun\t2026-12-25T09:00:00.3Z | half 1/2 | 5 | 50 | none | 30 + 
 applications (2)\tRun\t2026-12-25T09:00:00.4Z | long 2/2 | 5 | 50 | none | 35 + 410 |
 applications (2)\tRun\t2026-12-25T09:00:00.5Z | half 2/2 | 5 | 50 | timed out | 30 + 900 |
 applications (2)\tRun\t2026-12-25T09:00:00.6Z | gone |  |  | did not run (run.py exit 1) | 12 + 0 |
+applications (2)\tRun\t2026-12-25T09:00:00.6Z | empty | 0 | 0 | no test ran | 12 + 14 |
 complete-suites (1)\tRun\t2026-12-25T09:00:00.7Z | application | classes | tests | what the choice says | to look at | seconds: ready + tests |
 complete-suites (1)\tRun\t2026-12-25T09:00:00.8Z | shop | 20 | 200 | all | nothing | 25 + 300 |
 """
@@ -44,6 +46,24 @@ class LiveTest(unittest.TestCase):
             self.assertIn("-Dtest=org.shop.CartTest,org.shop.PayTest ", env["MAVEN_OPTS"])
             self.assertEqual("-Dtest.name=org/shop/CartTest.java,org/shop/PayTest.java", env["ANT_ARGS"])
             self.assertFalse(script.exists())
+
+    def test_only_what_failed_for_no_known_reason_runs_again(self):
+        tests = {"org.shop.CartTest#adds": "failed", "org.shop.CartTest$Empty#adds()": "failed",  # the class may fail
+                 "org.shop.PayTest#huge(String, long)[4]": "failed", "org.shop.PayTest#hugeRefund": "failed",  # one method may
+                 "org.shop.ShipTest#huge": "failed", "org.shop.OpenTest#opens": "passed"}
+        classes = {"org.shop.CartTest": 2, "org.shop.PayTest": 2, "org.shop.ShipTest": 1, "org.shop.OpenTest": 0, "org.shop.DeadTest": 1}
+        with tempfile.TemporaryDirectory() as folder:
+            block = Path(folder) / "shop" / "block"
+            block.mkdir(parents=True)
+            (block / "tests.json").write_text(json.dumps(tests))
+            (block / "classes.tsv").write_text("".join(f"{name}\t1.0\t3\t{failed}\n" for name, failed in classes.items()))
+            expected = Path(folder) / "expected.toml"
+            with mock.patch.object(live.run, "RESULTS", Path(folder)), mock.patch.object(live.run, "EXPECTED", expected):
+                expected.write_text('expected = [{app = "shop", tests = ["org.shop.CartTest", "org.shop.PayTest#huge"]}]')
+                # PayTest for hugeRefund, and DeadTest, which failed without naming a test.
+                self.assertEqual(["org.shop.PayTest", "org.shop.ShipTest", "org.shop.DeadTest"], live.run.failed_classes("shop", "block"))
+                expected.write_text('expected = [{app = "shop", tests = ["org.shop.CartTest", "org.shop.PayTest#huge", "org.shop.PayTest#hugeRefund"]}]')
+                self.assertEqual(["org.shop.ShipTest", "org.shop.DeadTest"], live.run.failed_classes("shop", "block"))
 
 
 if __name__ == "__main__":

@@ -75,6 +75,7 @@ import uuid
 import tomllib
 import xml.etree.ElementTree as ET
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -89,6 +90,7 @@ AGENT_ARMS = ("block", "monitor", "record")
 # The test classes that together show every kind of operation the complete suite shows, one file per app.
 # `gradle :core:chooseClasses` writes them from a record arm; an app without a file runs its complete suite.
 CHOSEN = HERE / "classes"
+EXPECTED = HERE / "expected.toml"
 REPORT_GLOBS = (
     "**/surefire-reports/TEST-*.xml",
     "**/failsafe-reports/TEST-*.xml",
@@ -731,16 +733,34 @@ def chosen_classes(app: dict, part: str = "1/1") -> list[str] | None:
     return [line.strip() for line in path.read_text().splitlines() if line.strip() and not line.startswith("#")][index - 1::parts]
 
 
+def may_fail(name: str) -> Callable[[str], bool]:
+    """Whether expected.toml lets a test of this app fail, by its class or by `class#method`."""
+    listed = {test for each in tomllib.loads(EXPECTED.read_text())["expected"] if each["app"] == name for test in each.get("tests", [])}
+
+    def listed_test(test: str) -> bool:
+        owner, _, method = test.partition("#")
+        owner = owner.split("$")[0]
+        return owner in listed or owner + "#" + re.match(r"\w*", method)[0] in listed
+    return listed_test
+
+
 def failed_classes(name: str, arm: str) -> list[str]:
-    """The test classes that classes.tsv of an arm marks as failed."""
+    """The test classes that classes.tsv of an arm marks as failed, but for those in which only failed what may."""
     rows = [line.split("\t") for line in (RESULTS / name / arm / "classes.tsv").read_text().splitlines()]
-    return [row[0] for row in rows if int(row[3])]
+    results, listed = json.loads((RESULTS / name / arm / "tests.json").read_text()), may_fail(name)
+    failed: dict[str, list[bool]] = {}
+    for test, status in results.items():
+        if status == "failed":
+            failed.setdefault(test.split("#")[0].split("$")[0], []).append(listed(test))
+    return [row[0] for row in rows if int(row[3]) and not all(failed.get(row[0], [False]))]
 
 
 def failed_only_in(name: str, arm: str) -> list[str]:
-    """The classes with a test that failed in `arm` and not in the baseline of the same classes."""
+    """The classes with a test that failed in `arm`, not in the baseline of the same classes, and for no known reason."""
     results, baseline = (json.loads((RESULTS / name / each / "tests.json").read_text()) for each in (arm, "baseline"))
-    return sorted({test.split("#")[0].split("$")[0] for test, status in results.items() if status == "failed" and baseline.get(test) != "failed"})
+    listed = may_fail(name)
+    return sorted({test.split("#")[0].split("$")[0] for test, status in results.items()
+                   if status == "failed" and baseline.get(test) != "failed" and not listed(test)})
 
 
 @contextlib.contextmanager

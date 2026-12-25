@@ -52,7 +52,6 @@ ROOT = HERE.parents[1]
 RESULTS = HERE.parent / "logs" / "corpus"
 SECONDS = HERE / "corpus" / "seconds.tsv"
 CHOSEN = HERE / "corpus" / "classes"
-EXPECTED = HERE / "corpus" / "expected.toml"
 ATTACK_SECONDS = HERE / "vulhub" / "seconds.tsv"
 UNMEASURED = 600
 # An application that takes longer than this is cut into parts, which run in different shares. Each part gets the
@@ -97,7 +96,7 @@ def table_seconds(log: str) -> dict[tuple[str, int], list[tuple[int, int]]]:
         if header := re.search(r"\| application \| (chosen )?classes", line):
             column = 1 if header.group(1) else 2
         row = re.search(r"\| ([\w.-]+)(?: (\d+)/(\d+))? \|(.*)\| (\d+) \+ (\d+)[^|]*\|$", line)
-        if row and "did not run (" not in row.group(4) and "timed out" not in row.group(4):
+        if row and not re.search(r"did not run \(|timed out|no test ran", row.group(4)):
             found.setdefault((row.group(1), column), {})[row.group(2) or "1"] = (int(row.group(5)), int(row.group(6)))
             parts[row.group(1), column] = int(row.group(3) or 1)
     return {key: list(times.values()) for key, times in found.items() if len(times) == parts[key]}
@@ -198,9 +197,9 @@ def is_event(line: str) -> bool:
     return line.startswith("{") and '"kind":"detection"' in line
 
 
-def said(name: str, block: Path, ran: set[str]) -> tuple[list[str], set[str]]:
-    """What the agent said that it should not have, or did not say although it should. And the classes that it may break."""
-    expected = [each for each in tomllib.loads(EXPECTED.read_text())["expected"] if each["app"] == name]
+def said(name: str, block: Path, ran: set[str]) -> list[str]:
+    """What the agent said that it should not have, or did not say although it should."""
+    expected = [each for each in tomllib.loads(run.EXPECTED.read_text())["expected"] if each["app"] == name]
     events = [json.loads(line) for line in (block / "events.jsonl").read_text(errors="replace").splitlines() if is_event(line)] \
         if (block / "events.jsonl").is_file() else []
     heard: set[int] = set()
@@ -216,9 +215,9 @@ def said(name: str, block: Path, ran: set[str]) -> tuple[list[str], set[str]]:
         samples.setdefault((event["action"], event["algorithm"]), details[:200])
     problems = [f"{action} {rule} x{count}: {samples[action, rule]}" for (action, rule), count in others.items()]
     for at, each in enumerate(expected):
-        if "rule" in each and at not in heard and ran & set(each.get("tests", [])):
+        if "rule" in each and at not in heard and ran & {test.split("#")[0] for test in each.get("tests", [])}:
             problems.append(f"the agent no longer says {each['rule']} here: {each['why']}")
-    return problems, {test for each in expected for test in each.get("tests", [])}
+    return problems
 
 
 def application(unit: str, options: argparse.Namespace) -> dict:
@@ -252,13 +251,13 @@ def application(unit: str, options: argparse.Namespace) -> dict:
         row["problems"].append("no JVM started the agent")
     if summary["tests"]["total"] == 0:
         row["problems"].append("no test ran")
-    problems, attacked = said(name, block, ran)
-    row["problems"] += problems
+    row["problems"] += said(name, block, ran)
     results = {arm: json.loads(file.read_text()) if (file := RESULTS / name / arm / "tests.json").is_file() else {} for arm in ("block", "baseline", "again")}
     failed = {test for test, status in results["block"].items() if status == "failed"}
     # What passes without the agent has to fail with it twice: some tests fetch something from the Internet.
+    known = run.may_fail(name)
     only_with_agent = sorted(test for test in failed if results["baseline"].get(test) != "failed"
-                             and results["again"].get(test, "failed") == "failed" and test.split("#")[0].split("$")[0] not in attacked)
+                             and results["again"].get(test, "failed") == "failed" and not known(test))
     row["failed_anyway"] = len(failed) - len(only_with_agent)
     if only_with_agent:
         row["problems"].append(f"{len(only_with_agent)} tests fail only with the agent: " + ", ".join(only_with_agent[:3]))
