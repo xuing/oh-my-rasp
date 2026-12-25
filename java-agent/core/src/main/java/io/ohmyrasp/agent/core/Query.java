@@ -20,8 +20,11 @@ public record Query(String text, Language language) implements Operation {
       "truncate", "show", "describe", "desc", "values", "call", "use", "set");
   private static final List<String> BEFORE_A_STATEMENT = List.of("explain", "analyze", "plan", "for", "as");
   private static final List<String> BEFORE_A_TABLE = List.of("from", "join", "as");
-  /** The database only has to repeat a value. That is how programs find out whether it is still there. */
-  private static final Pattern TEST = Pattern.compile("(?i)(?:/\\*\\*/ )*(?:select|values) \\?(?: from [\\w$]+(?: \\. \\w+)?)?(?: ;)?");
+  /**
+   * These ask for nothing wherever they stand: the database only has to repeat a value, to count or to say the time. That is how
+   * programs find out whether it is still there and how long a list is, and people who write about databases use them too.
+   */
+  private static final Pattern HARMLESS = Pattern.compile("(?i)(?:/\\*\\*/ )*(?:select|values) \\?(?: from [\\w$]+(?: \\. \\w+)?)?(?: ;)?|(?:count|sum|min|max|avg) \\( (?:\\*|\\?|\\w+(?: \\. \\w+)?) \\)|now \\( \\)");
   /** What stands in front of the filters that a directory puts together. */
   private static final List<String> BEFORE_A_FILTER = List.of("&", "|", "!");
 
@@ -38,7 +41,7 @@ public record Query(String text, Language language) implements Operation {
   @Override
   public Choice decidedBy(int index, Part part) {
     Tokens tokens = Tokens.of(text, language);
-    if (tokens.fillsInValues(part) || part.covers(0, text.length()) && TEST.matcher(tokens.shape()).matches()) return null;
+    if (tokens.fillsInValues(part) || HARMLESS.matcher(tokens.shape(part)).matches()) return null;
     return runsCode(tokens, part) ? Choice.LOAD_CODE : Choice.QUERY_GRAMMAR;
   }
 
@@ -107,7 +110,8 @@ public record Query(String text, Language language) implements Operation {
   /** A program asks the same questions about other values all day. */
   @Override
   public Object shape() {
-    return Tokens.of(text, language).shape();
+    Tokens tokens = Tokens.of(text, language);
+    return tokens.shape(tokens.all());
   }
 
   /** The database is told to run code from another machine, or code that starts a program. */
@@ -115,7 +119,7 @@ public record Query(String text, Language language) implements Operation {
   public boolean isKnownAttack() {
     if (text.indexOf("://") < 0 && text.indexOf(".exec") < 0) return false;
     Tokens tokens = Tokens.of(text, language);
-    if (!runsCode(tokens, new Part(Author.UNKNOWN, 0, text.length(), null, null))) return false;
+    if (!runsCode(tokens, tokens.all())) return false;
     if (text.replace(" ", "").contains("getRuntime().exec(")) return true;
     for (Token token : tokens.list()) {
       if (token.kind() == Kind.LITERAL && Address.isRemote(tokens.text(token).substring(1)) && !tokens.text(token).startsWith("jdbc:", 1)) return true;

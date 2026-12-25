@@ -35,7 +35,7 @@ CASES = {
     "climb": ("read", "../" * 16 + "etc/passwd", "read_private"),
     "add a command": ("run", "hello {number}; id", "command_grammar"),
     "put in a command": ("run", "{number} $(id)", "command_grammar"),
-    "send a script": ("run a job", "echo today; id", "run_script"),
+    "send a script": ("run a job", "echo {number}; id", "run_script"),
     "load an object": ("look up", "ldap://127.0.0.1:1/shop{number}", "load_code"),
     "ask a server on this machine": ("fetch", "http://localhost:{number}/stop", "connect_inside"),
     "name a server on this machine": ("connect", "localhost:{open}", "connect_inside"),

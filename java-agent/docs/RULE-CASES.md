@@ -22,7 +22,7 @@ probe runs every case on every Java version that the agent is tested on. How to 
 | [load_code](../rules/cases/load_code.toml) | 11 | 11 | 0 | 7 |
 | [mislead_check](../rules/cases/mislead_check.toml) | 10 | 10 | 0 | 8 |
 | [page_grammar](../rules/cases/page_grammar.toml) | 20 | 18 | 2 | 20 |
-| [query_grammar](../rules/cases/query_grammar.toml) | 15 | 10 | 5 | 12 |
+| [query_grammar](../rules/cases/query_grammar.toml) | 16 | 11 | 5 | 14 |
 | [read_elsewhere](../rules/cases/read_elsewhere.toml) | 6 | 6 | 0 | 6 |
 | [read_private](../rules/cases/read_private.toml) | 10 | 10 | 0 | 5 |
 | [request_default_credential](../rules/cases/request_default_credential.toml) | 2 | 0 | 2 | 2 |
@@ -32,7 +32,7 @@ probe runs every case on every Java version that the agent is tested on. How to 
 | [run_script](../rules/cases/run_script.toml) | 7 | 5 | 2 | 4 |
 | [sql_regex](../rules/cases/sql_regex.toml) | 1 | 1 | 0 | 1 |
 | [start_program](../rules/cases/start_program.toml) | 11 | 9 | 2 | 6 |
-| [write_code](../rules/cases/write_code.toml) | 20 | 18 | 2 | 12 |
+| [write_code](../rules/cases/write_code.toml) | 21 | 18 | 3 | 12 |
 | [write_elsewhere](../rules/cases/write_elsewhere.toml) | 9 | 8 | 1 | 5 |
 | [write_runnable](../rules/cases/write_runnable.toml) | 17 | 15 | 2 | 6 |
 
@@ -59,6 +59,7 @@ probe runs every case on every Java version that the agent is tested on. How to 
 - `start_program::document-from-elsewhere-when-that-is-only-recorded`: The customer asked to record what happens outside a request and not to stop it.
 - `start_program::script-console-for-somebody-who-logged-in`: A product with a script console runs the programs that its administrators ask for.
 - `write_code::script-console-for-somebody-who-logged-in`: A product with a script console runs what its administrators write. What the script then does is judged by itself.
+- `write_code::script-behind-the-imports-of-the-program`: A product with a script console runs what its administrators write. Its own imports in front of the script run nothing.
 - `write_code::script-for-a-program-without-a-login`: Some servers are asked in a programming language, as others are in SQL. Nothing says that this client may not. A program that the script starts is stopped.
 - `write_elsewhere::library-at-a-path-of-somebody-who-logged-in`: Administrators tell a product where to put its plug-ins. The file is neither the operating system's nor does the path climb.
 - `write_runnable::name-in-a-form-that-the-agent-cannot-read`: Nothing shows who chose the name, only that the program's code knows nothing about pages. A program that decrypts the names of its own pages looks the same.

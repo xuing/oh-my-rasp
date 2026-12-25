@@ -96,10 +96,11 @@ public final class Operations {
         long started = System.nanoTime();
         try {
           if (seen.isLoaders()) return null;
-          Verdict verdict = seen.verdict = Checkpoint.judge(seen);
+          Verdict verdict = Checkpoint.judge(seen);
+          if (seen.isAskedAnyway(verdict)) verdict = Verdict.NOTHING;
+          seen.verdict = verdict;
           RequestContext asking = seen.request() instanceof Arrival arrival ? arrival.context() : request;
-          boolean isUnexplained = verdict.author() == Author.UNKNOWN && verdict.action() == Action.RECORD;
-          if (isUnexplained || verdict.choice() == null) seen.isTheProgramsOwn();
+          seen.remember(verdict);
           if (verdict.action() == Action.RECORD && !seen.isNews(verdict)) verdict = Verdict.NOTHING;
           Findings.report(operation, verdict, verdict.author() == Author.CONTENT ? seen.content() : null, asking, started);
           return seen.request();

@@ -273,6 +273,26 @@ class ConnectionsTest extends ProgramTest {
     assertEquals(List.of("connect_private log", "connect_private block"), events());
   }
 
+  /** A service says where it is, and the program looks after it from then on. People who look at the list name it too. */
+  @Test
+  void whatSomebodyMayAskForIsAHabitOfTheProgram() {
+    arrivesFrom(new InetSocketAddress("10.0.0.9", 4711), asksFor("http://10.0.0.58:8080/health"));
+    Executable looks = () -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://10.0.0.58:8080/health").toURL());
+    CompletableFuture.runAsync(() -> allowed(looks)).join();
+    arrivesFrom(FAR, asksFor("http://10.0.0.58:8080/health"));
+    CompletableFuture.runAsync(() -> allowed(looks)).join();
+    // The first time may be while the program serves somebody else.
+    arrivesFrom(new InetSocketAddress("10.0.0.9", 4712), asksFor("http://10.0.0.59:8080/health"));
+    Executable looksThere = () -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://10.0.0.59:8080/health").toURL());
+    serve(FakeRequest.get("/any"), () -> allowed(looksThere));
+    arrivesFrom(FAR, asksFor("http://10.0.0.59:8080/health"));
+    CompletableFuture.runAsync(() -> allowed(looksThere)).join();
+    assertEquals(List.of(), events());
+    arrivesFrom(FAR, asksFor("http://10.0.0.58:8080/stop"));
+    CompletableFuture.runAsync(() -> refused(() -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://10.0.0.58:8080/stop").toURL()))).join();
+    assertEquals(List.of("connect_private block"), events());
+  }
+
   /** The program goes there for one of them, so the other one does not matter, not even before the first time. */
   @Test
   void whoeverMaySendsTheProgramThereWhateverAStrangerSays() {

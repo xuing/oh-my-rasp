@@ -206,3 +206,26 @@ kind = "benign"
 op = "sql.execute"
 args = { sql = "SELECT 1" }
 request = { client = "stranger", uri = "/comments", params = { text = "How do I test a connection?\n```\nSELECT 1 -- like this?\n```" } }
+
+[[case]]
+name = "benign-words-about-queries-that-the-program-uses-too"
+kind = "benign"
+# Flowable, a field of a form. MyBatis reads the statement from a file, so no code of the program holds its words.
+op = "sql.execute"
+args = { sql = "SELECT RES.* from ACT_RU_TASK RES WHERE RES.NAME_ like '%order%' and exists ( select 1 from ACT_RU_VARIABLE V WHERE RES.PROC_INST_ID_ = V.PROC_INST_ID_ and (V.TEXT_ = 'x' ) ) order by RES.ID_ asc" }
+request = { client = "stranger", method = "POST", uri = "/tasks", params = { note = "It's a < b; 50% off -- ${1+1} | SELECT 1; count(*) is slow" } }
+
+[[case]]
+name = "benign-test-of-a-pool-that-a-driver-goes-on-from"
+kind = "benign"
+# The driver of PostgreSQL asks for the columns of a table by its number.
+op = "sql.execute"
+args = { sql = "SELECT c.oid, a.attnum FROM pg_catalog.pg_class c JOIN (SELECT 16385 AS oid , 1 AS attnum) vals ON (c.oid = vals.oid)" }
+request = { client = "stranger", method = "POST", uri = "/pools", json = { name = "reports", validationQuery = "SELECT 1" } }
+
+[[case]]
+name = "call-in-place-of-a-number"
+kind = "attack"
+op = "sql.execute"
+args = { sql = "SELECT name FROM people WHERE id = sleep(9) AND state = 1" }
+request = { uri = "/people", params = { id = "sleep(9)" } }

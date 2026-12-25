@@ -150,6 +150,16 @@ args = { text = "def names = ['b', 'a']; names.sort().join(', ')" }
 request = { client = "let-in", method = "POST", uri = "/script", headers = { Sec-Fetch-Site = "cross-site" }, params = { script = "def names = ['b', 'a']; names.sort().join(', ')" } }
 
 [[case]]
+name = "script-behind-the-imports-of-the-program"
+kind = "attack"
+expect = "log"
+why = "A product with a script console runs what its administrators write. Its own imports in front of the script run nothing."
+# NiFi, the processor ExecuteScript. The request names a type from the package of the imports.
+op = "groovy.evaluate"
+args = { text = "import java.util.*\nimport java.util.concurrent.*\ndef file = [name: 'a']\nif (file == null) return\nfile.greeting = \"it's open\"\nfile.size()" }
+request = { client = "let-in", method = "PUT", uri = "/processors/7", headers = { "Content-Type" = "application/json" }, body = "{\"component\": {\"type\": \"java.util.List\", \"properties\": {\"Script Body\": \"def file = [name: 'a']\\nif (file == null) return\\nfile.greeting = \\\"it's open\\\"\\nfile.size()\"}}}" }
+
+[[case]]
 name = "script-for-a-program-without-a-login"
 kind = "attack"
 expect = "log"

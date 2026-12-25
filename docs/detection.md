@@ -64,6 +64,8 @@ The program may decide everything, and so may an author the agent cannot name: i
 
 Filling in a value decides nothing, and neither does choosing how to compare, as in `>=` or `is not null`. The same holds when the program has a language for questions of its own and writes the query itself, as GeoServer does with `CQL_FILTER`: the agent then finds the client's comparisons behind the program's names.
 
+People write about databases, too, and the program may use the same words. Words that ask for nothing, such as `select 1` or `count(*)`, decide nothing. And a statement that the program asks anyway is not refused because somebody's text holds a piece of it.
+
 The path of a request is read twice: first by the login, then by the server that looks for the page. `mislead_check` stops a path that the two may read differently, because an ordinary client does not write one:
 
 - a step `.` or `..`, encoded or not, and a control character
@@ -118,7 +120,7 @@ The agent reads the page as a browser does, while the program writes it.
 
 Programs work without being asked: they start, run jobs and read queues. Three things hold there.
 
-**Work that somebody asked for is still found.** Many servers hand a request to other threads, and many do not use servlets at all. The agent keeps the last messages that arrived at the sockets of the process, for up to ten minutes and within a fixed amount of memory. When a thread starts a program, opens a connection, asks a database, loads code or uses an unusual file, the agent compares the operation with these messages. If one of them decided it, the finding belongs to that request, with its address and its login. What the program had done before anybody asked is its own habit and is not blamed on a client that names it later.
+**Work that somebody asked for is still found.** Many servers hand a request to other threads, and many do not use servlets at all. The agent keeps the last messages that arrived at the sockets of the process, for up to ten minutes and within a fixed amount of memory. When a thread starts a program, opens a connection, asks a database, loads code or uses an unusual file, the agent compares the operation with these messages. If one of them decided it, the finding belongs to that request, with its address and its login. What the program had done before anybody asked, or for somebody who may ask for it, is its own habit and is not blamed on a client that names it later.
 
 **Content is judged as always.** An object stream from a queue may not start a program either.
 
@@ -243,6 +245,7 @@ On x86-64 processors with AVX-512, some input makes `java.util.Base64` write out
 - **Text that the agent cannot follow has no author.** If a program builds a text from single characters or from a table of its own, the agent does not blame the request. The reflection check and `known_attack` still hold.
 - **A proxy on the same machine has to say for whom it asks.** With `X-Forwarded-For` the agent knows that a client is from outside. Without it, a client of such a proxy looks nearer than it is.
 - **The agent keeps the first four megabytes of a request.** When a client sent more, the agent does not know the rest. It then blocks what nobody can explain and what is dangerous whoever wrote it, such as a started program or a whole script. It does not block an SQL statement that nobody can explain, because programs bring those all the time. Limit the size of a request in the server.
+- **After a start, a text about SQL can stop a query of the program.** The agent has to see a statement once before it knows that the program asks it anyway. If somebody sends a text with `where 1=1` before that, and the program takes the same words from a mapper file, the agent blocks the query. It works again as soon as the program has asked it for somebody else. Words from the program's own code never cause this.
 - **Old build agents of Jenkins ask the controller for its files.** When a plugin needs a library on a build agent from before August 2024, that agent fetches the JAR from the controller by its path. That is the operation of CVE-2024-43044, so `read_private` blocks it. Give the build agents a newer `agent.jar`. Jenkins itself does not support the old ones any more.
 - **The JVM's class path comes before the agent JAR.** The JVM appends a `-javaagent` JAR to the end of the application class path and loads its entry class by name. Whoever controls the class path or the options of the JVM can replace or disable the agent, also a locked one. See [which JAR to attach](agent.md#which-jar-to-attach).
 - **What goes around Java's own methods is not seen.** A native library, the foreign function API and `sun.misc.Unsafe` reach the operating system by themselves. The agent knows three libraries that start programs that way: NuProcess, jnr-posix and pty4j. It does not judge connections over Unix domain sockets and SCTP.

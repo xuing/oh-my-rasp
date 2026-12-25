@@ -28,7 +28,7 @@ public record Part(Author author, int from, int to, String known, String place) 
     Look look = operation.look(index);
     boolean shared = look == Look.STRETCHES || look == Look.WHOLE;
     var known = new Part[text.length()];
-    if (seen.request() instanceof Request request) request.index().find(text, look, (input, from, to) -> mark(known, new Part(Author.OUTSIDE, from, to, input.text(), input.place())));
+    if (seen.request() instanceof Request request) request.index().find(text, look, (input, from, to) -> mark(known, sent(operation, text, input, from, to)));
     var operand = new Operand(text);
     Author rest = Author.UNKNOWN;
     if (seen.content() instanceof Content content) {
@@ -45,6 +45,13 @@ public record Part(Author author, int from, int to, String known, String place) 
     boolean isNobodys = rest == Author.UNKNOWN && operation.isCode(index) && parts.stream().anyMatch(part -> part.author == Author.UNKNOWN)
         && parts.stream().allMatch(part -> part.author == Author.UNKNOWN || part.author == Author.PROGRAM && part.isWordOf(text));
     return isNobodys ? List.of(new Part(rest, 0, text.length(), null, null)) : parts;
+  }
+
+  /** What stands in {@code text} and was sent. Whoever wrote only the beginning of a word in a query did not write that word. */
+  private static Part sent(Operation operation, String text, Input input, int from, int to) {
+    boolean isCut = operation instanceof Query && to < text.length() && isWordCharacter(text.charAt(to));
+    while (isCut && to > from && isWordCharacter(text.charAt(to - 1))) to--;
+    return new Part(Author.OUTSIDE, from, to, input.text(), input.place());
   }
 
   private static List<Part> parts(Part[] known, Author rest) {
@@ -97,7 +104,7 @@ public record Part(Author author, int from, int to, String known, String place) 
   static List<Part> each(String text, int index, Observation seen) {
     var parts = new ArrayList<Part>();
     Look look = seen.operation().isCode(index) ? Look.VALUES : seen.operation().look(index);
-    seen.request().index().findEach(text, look, (input, from, to) -> parts.add(new Part(Author.OUTSIDE, from, to, input.text(), input.place())));
+    seen.request().index().findEach(text, look, (input, from, to) -> parts.add(sent(seen.operation(), text, input, from, to)));
     if (parts.isEmpty()) return parts;
     // Here too the program wrote what its own strings explain as well.
     var explained = new int[text.length()];
@@ -197,9 +204,10 @@ public record Part(Author author, int from, int to, String known, String place) 
     return isWordOf(text) && inKnown(next, 0) < 0;
   }
 
-  /** Whether this is one or more whole lines of {@code text}. */
+  /** Whether nothing but space stands beside this on its lines of {@code text}. */
   boolean isLinesOf(String text) {
-    return (from == 0 || text.charAt(from - 1) == '\n') && (to == text.length() || text.charAt(to) == '\n');
+    int end = to > from && text.charAt(to - 1) == '\n' ? to : text.indexOf('\n', to);
+    return text.substring(text.lastIndexOf('\n', from - 1) + 1, from).isBlank() && text.substring(to, end < 0 ? text.length() : end).isBlank();
   }
 
   /** What is left of this part in the stretch from {@code from} to {@code to}, which begins at zero then. */

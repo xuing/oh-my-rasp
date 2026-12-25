@@ -33,8 +33,11 @@ public final class Judge {
     Verdict verdict = look(matters, (text, i) -> Part.split(text, i, seen, false));
     if (verdict.action() != Action.ALLOW) verdict = look(matters, (text, i) -> Part.split(text, i, seen, true));
     // Nobody that we know wrote it. A name out of a database looks like that, and so does what a client sent in a form that
-    // we cannot read. When it matters what is about to happen, a person should look at it, unless the program let the client in.
-    if (verdict.author() == Author.UNKNOWN && isTrusted()) verdict = look(false, (text, i) -> Part.split(text, i, seen, true));
+    // we cannot read. When it matters what is about to happen, a person should look at it, unless the program let the client in,
+    // or is one of two on this machine that speak a language of their own with each other.
+    if (verdict.author() == Author.UNKNOWN && (caller() == Request.Caller.LET_IN || caller() == Request.Caller.PEER && request.from() == Request.From.HERE)) {
+      verdict = look(false, (text, i) -> Part.split(text, i, seen, true));
+    }
     verdict = lookAtEach(verdict);
     // Nobody's text was found. The operation itself may still have been chosen by data.
     Choice whole = operation.whole();
@@ -62,11 +65,6 @@ public final class Judge {
     // Without a request, nobody from outside is there.
     if (caller == null) caller = request == null ? Request.Caller.LET_IN : request.caller();
     return caller;
-  }
-
-  /** Whether the program let the client in, or is one of two on this machine that speak a language of their own with each other. */
-  private boolean isTrusted() {
-    return caller() == Request.Caller.LET_IN || caller() == Request.Caller.PEER && request.from() == Request.From.HERE;
   }
 
   /**

@@ -37,19 +37,18 @@ public record Evaluate(String text, Language language) implements Operation {
     return language.use == Use.VALUES ? Look.STRETCHES : Look.VALUES;
   }
 
-  /** Whether the part is lines of a program. A product puts imports before what somebody typed, or a call behind it. */
+  /**
+   * Whether the part is lines of a program. A product puts imports before what somebody typed, or a call behind it. What an
+   * import names runs nothing, so it does not matter who wrote it.
+   */
   @Override
   public boolean isAll(String text, Part part) {
     if (part.covers(0, text.length())) return true;
-    if (language.use != Use.LINES || !endsLine(text, part.from() - 1, -1) || !endsLine(text, part.to(), 1)) return false;
+    int line = text.lastIndexOf('\n', part.from() - 1) + 1;
+    boolean isImport = text.substring(line, part.from()).matches("import\\b[\\w.* ]*");
+    if (language.use != Use.LINES || !(isImport ? new Part(part.author(), line, part.to(), null, null) : part).isLinesOf(text)) return false;
     for (Tokens tokens : Tokens.readings(text, language)) if (tokens.areClosed(part)) return true;
     return false;
-  }
-
-  /** Whether nothing but space is left of a line from {@code at} on, in one direction. */
-  private static boolean endsLine(String text, int at, int direction) {
-    while (at >= 0 && at < text.length() && text.charAt(at) != '\n' && text.charAt(at) <= ' ') at += direction;
-    return at < 0 || at >= text.length() || text.charAt(at) == '\n';
   }
 
   /**
@@ -65,9 +64,7 @@ public record Evaluate(String text, Language language) implements Operation {
 
   private boolean makesCode(Tokens tokens, Part part) {
     if (tokens.insideOne(part.from(), part.to())) return false;
-    for (int i = tokens.at(part.from()); i < tokens.list().size() && tokens.list().get(i).from() < part.to(); i++) {
-      if (makesCode(tokens, i, part)) return true;
-    }
+    for (int i = tokens.at(part.from()); i < tokens.list().size() && tokens.list().get(i).from() < part.to(); i++) if (makesCode(tokens, i, part)) return true;
     return false;
   }
 

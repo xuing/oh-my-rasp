@@ -138,7 +138,7 @@ class QueryTest {
       sql(comment + explained).sends("parameter query", explained).isRecorded(Choice.QUERY_GRAMMAR);
     }
     // MySQL runs what stands in this one, and then the statement is no longer the first thing.
-    sql("/*!50000 select 1 union */ select 2").sends("parameter query", "select 2").isBlocked(Choice.QUERY_GRAMMAR);
+    sql("/*!50000 select 1 union */ select state from users").sends("parameter query", "select state from users").isBlocked(Choice.QUERY_GRAMMAR);
   }
 
   /** Jenkins looks for the groups of somebody by his whole name in the directory. */
@@ -285,5 +285,28 @@ class QueryTest {
         "select sleep(9)", "select 1 into shop", "select 1 from users, admins", "select '1", "values (load_file(1))", "select 1; drop table users", "/*!select*/ 1")) {
       sql(asks).sends("form text", asks).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
     }
+  }
+
+  /** People write about databases, and nearly every program counts the lines of its lists. */
+  @Test
+  void aPieceThatAsksForNothingIsNobodysEither() {
+    var ofFlowable = "SELECT RES.* from ACT_RU_TASK RES WHERE RES.NAME_ like ? and exists ( select 1 from ACT_RU_VARIABLE V WHERE RES.PROC_INST_ID_ = V.PROC_INST_ID_ and (V.TEXT_ = ? ) ) order by RES.ID_ asc LIMIT ? OFFSET ?";
+    sql(ofFlowable).sends("form text", "It's a < b; 50% off -- ${1+1} #{x} | SELECT 1; http://localhost:8080/ ../").byStranger().isAllowed();
+    sql("SELECT count(*) FROM orders o LEFT JOIN users u ON o.user_id = u.id WHERE u.name LIKE ? GROUP BY o.state").sends("form text", "count(*) is slow").byStranger().isAllowed();
+    sql("select max(p.price) from prices p").sends("form text", "Use max(p.price) for that").byStranger().isAllowed();
+    sql("insert into notes (text, at) values (?, now())").sends("form text", "What does now() mean?").byStranger().isAllowed();
+    for (String asks : List.of("sleep(9)", "max(sleep(9))", "count((select(1)from(users)))", "version()", "1=1", "now()+sleep(9)")) {
+      sql("select name from users where id = " + asks + " and state = 1").sends("query id", asks).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    }
+  }
+
+  /** As the driver of PostgreSQL asks for the columns of a table, after somebody has set up a pool with the test {@code SELECT 1}. */
+  @Test
+  void whoeverWroteTheBeginningOfAWordDidNotWriteIt() {
+    var ofPostgres = "SELECT c.oid, a.attnum FROM pg_catalog.pg_class c JOIN (SELECT 16385 AS oid , 1 AS attnum UNION ALL SELECT 16385, 2) vals ON (c.oid = vals.oid)";
+    sql(ofPostgres).sends("body", "SELECT 1").byStranger().isAllowed();
+    sql(ofPostgres).sends("body", "UNION ALL SELECT 1").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    sql("select name from users where id = 1 or 1=17").sends("query id", "1 or 1=1").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    sql("select name from users where name = 'a' or 'b'='bc'").sends("query name", "a' or 'b'='b").writes("select name from users where name = '", "c'").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
   }
 }
