@@ -4,23 +4,19 @@ The Java agent and the Rust daemon share two local files and no code: the agent 
 
 The directory is under `java-agent/` because the Gradle container the project uses mounts only `java-agent/` (see `scripts/check-agent.sh` and `.github/workflows/agent.yml`). The daemon tests read it as `../java-agent/contracts/agent-daemon`. There is one copy.
 
-Agents up to 0.5 wrote the optional top-level detection field `"evidence_scope":"background"`, which records a decision by
-the agent on the originating thread. The daemon checks the event format, action, rule and
-evidence before adjusting severity. Absence of request fields alone has no effect. The marker
-is preserved in upload attributes for both single events and batches. See
-[background activity](../../../docs/detection.md#upload-names-and-background-activity).
+## What changed after agent 0.5
 
-The example `backport/observation-html.json` describes a plain HTML upload name under default
-rules. Agents up to 0.5 wrote `action=observe` with the basis `html_filename_only`. The daemon
-counts it under `observations`, persists it in the WAL and uploads it as a `hook` event.
-Contradictory detection fields keep the attack route. Upgrade the daemon first so it
-recognizes the new observation format. An explicit upload rule keeps the detection format.
+An event has the same members as before. What it says in them is new:
 
-The example `backport/observation-module-cache.json` carries `action=observe` and
-`decision_basis=module_cache_class`. Those agents checked the live archive, loader and destination.
-The daemon requires the matching class member, target path and absence of request evidence
-before using the hook route. It does not access the JVM's files. Policy decisions and
-independent writes keep their normal routing.
+- `algorithm` is one of the present [rules](../../docs/DETECTION-COVERAGE.md#rule-scope), such as `read_private`. The daemon passes on whatever name it reads; the control plane and the present agent know the older names as aliases.
+- `details` says who decided the operation (`decision_basis`), which text did (`decided`), and in which input it stood (`parameter`). The operation itself is one more member, named after its kind: `path`, `command`, `query`, `url`. [Reading an event](../../../docs/detection.md#reading-an-event) explains them.
+- The top-level member `evidence_scope` is gone. Its one value, `background`, marked a decision outside a request. An event outside a request now has an empty `request`, and that is all.
+- `"action":"observe"` is gone for detections. The agent records with `log` or blocks with `block`.
+
+Daemon and API take both forms, so upgrade in any order. For the events that only older agents send, the daemon does this:
+
+- `evidence_scope` (`backport/detection-background.json`): it lowers the severity when format, action, rule and evidence agree, and keeps the member in the uploaded attributes. Missing request members alone change nothing.
+- `action=observe` with `html_filename_only` (`backport/observation-html.json`: the name of a plain HTML upload) or `module_cache_class` (`backport/observation-module-cache.json`: a class loader fills its cache): it counts the event under `observations` and uploads it as a `hook` event. When any member contradicts that, the event stays an attack.
 
 ## Files
 
