@@ -102,7 +102,7 @@ final class Live implements Observation {
 
   /** Nobody decided anything here. What the program does by itself, nobody can ask for later. */
   void isTheProgramsOwn() {
-    if (isNew) Habits.add(operation);
+    if (isNew || isLate) Habits.add(operation);
     if (request != null && operation instanceof UseFile file && file.use() == UseFile.Use.WRITE) Keeping.put(file.path());
   }
 
@@ -132,9 +132,10 @@ final class Live implements Observation {
   /**
    * Whether a person should hear of {@code found}, which is only noted. Of what nobody can explain, one finding for each
    * place in the program is enough, and none when its settings mention the first word. A timer goes again and again where
-   * somebody once sent it.
+   * somebody once sent it. That is the program's own from then on.
    */
   boolean isNews(Verdict found) {
+    if (isLate) Habits.add(operation);
     if (found.author() != Author.UNKNOWN) return !isLate || Habits.isNews(List.of(found.choice(), operation.shape()));
     var place = new ArrayList<Object>(4);
     place.add(found.choice());

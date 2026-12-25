@@ -7,8 +7,9 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * What this program has done without anybody asking. A pool opens connections to its database, a timer runs its command.
- * Somebody who names these things later does not ask for them. Without this, he could have them stopped.
+ * What this program has done without anybody asking, or because somebody who may had asked for it. A pool opens connections to
+ * its database, a timer runs its command. Somebody who names these things later does not ask for them. Without this, he could
+ * have them stopped.
  */
 public final class Habits {
   /** For each kind of thing, the ones that came last. */

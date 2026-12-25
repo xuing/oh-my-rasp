@@ -162,6 +162,22 @@ class ConnectionsTest extends ProgramTest {
     assertEquals(List.of("connect_inside log"), events());
   }
 
+  /** As in XXL-JOB, where the page for the login takes parameters, too. */
+  @Test
+  void aStrangerCannotStopWhatSomebodySetUp() {
+    Executable starts = () -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://10.0.0.41/run").toURL());
+    String sets = "/jobs?machine=http://10.0.0.41/";
+    arrives("netty", "POST " + sets + " HTTP/1.1\r\nHost: shop\r\n\r\n");
+    serve(FakeRequest.form(sets).from("192.0.2.1", 4711).user("alice"), () -> {});
+    CompletableFuture.runAsync(() -> allowed(starts)).join();
+    for (String machine : List.of("http://10.0.0.41/run", "http://10.0.0.42/run")) arrives("netty", asksFor(machine));
+    CompletableFuture.runAsync(() -> {
+      allowed(starts);
+      refused(() -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://10.0.0.42/run").toURL()));
+    }).join();
+    assertEquals(List.of("connect_private log", "connect_private block"), events());
+  }
+
   private String address() {
     return log().replaceFirst("(?s).*\"uri\":\"([^\"]*)\".*", "$1");
   }
