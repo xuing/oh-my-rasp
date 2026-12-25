@@ -291,6 +291,8 @@ def spec_lines(case: rule_cases.Case, tmp: Path, classes: Path) -> str:
             pairs.append(("request.chunk", str(case.request["body_chunk"])))
         if case.request.get("client") == "let-in":
             pairs.append(("request.let-in", ""))
+        if case.request.get("client") == "stranger":
+            pairs.append(("login", "org.springframework.security.core.context.SecurityContextHolder"))
         attributes = list(case.request.get("attributes", {}).items())
         for prefix, entries in (("param", sent.params), ("header", sent.headers), ("attribute", attributes)):
             for i, (name, value) in enumerate(entries):

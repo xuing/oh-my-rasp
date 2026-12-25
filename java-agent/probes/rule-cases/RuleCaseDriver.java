@@ -97,6 +97,8 @@ public class RuleCaseDriver extends HttpServlet {
     if (!SPEC.containsKey("request.method")) {
       perform();
     } else {
+      // The filters of a login load it before any servlet is asked. That is how the agent learns of it.
+      if (SPEC.containsKey("login")) Class.forName(spec("login"));
       RuleCaseDriver servlet = new RuleCaseDriver();
       RESULT.put("handler", "no");
       try {
