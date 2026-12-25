@@ -76,7 +76,7 @@ Some products exist to do what would be an attack elsewhere: a database console 
 | `query_grammar`, and scripts in a programming language | the agent cannot tell whether the client is logged in, and it sends the whole question. If the agent knows that nobody is logged in, it blocks. |
 | `write_runnable` | a logged-in user edits a page, and the program's own code knows how the names of pages end. |
 | `write_elsewhere` | a logged-in user gives a whole path. A path with `../`, or a place of the operating system, is blocked for everybody. |
-| `connect_private` | a user is logged in, or a client from outside gives the *name* of a machine. An address such as `10.1.2.3` from outside is blocked. A client in the same network may go there. |
+| `connect_private` | a user is logged in, or a client from outside gives only the *name* of a machine. Somebody from outside is blocked with an address such as `10.1.2.3`, and without a login also when the text says what to ask there, as `http://geo-db:18080/x` does. A client in the same network may go there. |
 | `connect_inside` | the request says only which server, and the program says what it asks there. If the request also writes the protocol or the path, or names the metadata address of a hoster, it is blocked. So is a client that the agent knows not to be logged in. |
 | `start_program`, `load_code`, `read_private`, `connect_inside` | a logged-in user sent the value in an earlier request that was already answered. What administrators send and the program uses later is configuration. |
 

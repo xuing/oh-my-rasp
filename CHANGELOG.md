@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **What the program does by itself.** Reading `/etc/passwd`, asking the cloud's metadata address, a query with `1=1`, an LDAP lookup, compiling a class or writing a JSP is no finding when no text from outside decided it. Servers and libraries do all of this. The same operation is blocked when a request decides it.
 - **A page written with nothing in the request that shows who chose its name** is recorded and no longer blocked.
 - **What fails by itself:** a shell command with an unclosed quote, and calls in an `XMLDecoder` document that the JDK refuses.
-- **Three known attacks.** Confluence CVE-2023-22515 (`setupComplete=false`) changes a setting and carries out no operation that the agent watches. TeamCity CVE-2023-42793 gets through with the bare command `id`; with `/usr/bin/id` it is blocked. GeoServer CVE-2021-40822 gets through when the client sits in the same private network as the server it asks for. If you rely on the agent against one of them, close the hole in the application first.
+- **Two known attacks.** Confluence CVE-2023-22515 (`setupComplete=false`) changes a setting and carries out no operation that the agent watches. TeamCity CVE-2023-42793 gets through with the bare command `id`; with `/usr/bin/id` it is blocked. If you rely on the agent against one of them, close the hole in the application first.
 
 ### Now blocked
 

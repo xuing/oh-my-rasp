@@ -127,9 +127,7 @@ rules accepts either.
 
 - **`connect_private`.** A client from outside makes the program connect into
   the private network.
-  - Required, but the script fails now
-    ([why](vulhub-coverage.md#not-blocked-yet)):
-    `acceptance/vulhub/geoserver/40822-java17.sh`.
+  - `acceptance/vulhub/geoserver/40822-java17.sh`.
 
 - **`write_code`.** The request becomes part of what a piece of code does: an
   expression, a template, a generated script.

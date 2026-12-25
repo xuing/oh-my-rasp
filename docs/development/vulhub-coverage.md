@@ -339,6 +339,12 @@ its script ran again after it. The unticked ones are under
   REST `/jars/upload` multipart request uses a traversal `.jar` filename and
   writes attacker content under `/tmp`. With the agent, `write_elsewhere` stops
   the move to the traversal path, and nothing is written there.
+- [x] **GeoServer CVE-2021-40822, Java 17.**
+  `acceptance/vulhub/geoserver/40822-java17.sh` starts
+  `vulhub/geoserver:2.19.1` baseline/protected containers. The baseline
+  `/geoserver/TestWfsPost` form post relays a request-parameter-controlled
+  `url` to an isolated listener. With the agent, `connect_private` stops the
+  connection, and the listener receives no request.
 - [x] **GeoServer CVE-2022-24816 and CVE-2023-35042, Java 17.**
   `acceptance/vulhub/geoserver/24816-java17.sh` starts
   `vulhub/geoserver:2.17.2` and sends the Vulhub `ras:Jiffle` WPS XML request.
@@ -988,16 +994,8 @@ its script ran again after it. The unticked ones are under
 
 ### Not blocked yet
 
-The agent does not stop these attacks. Their scripts require a block and fail.
+The agent does not stop this attack. Its script requires a block and fails.
 
-- [ ] **GeoServer CVE-2021-40822, Java 17.**
-  `acceptance/vulhub/geoserver/40822-java17.sh` starts
-  `vulhub/geoserver:2.19.1` baseline/protected containers. The baseline
-  `/geoserver/TestWfsPost` form post relays a request-parameter-controlled
-  `url` to an isolated listener. The script requires `connect_private`, and the
-  listener receives the request. The rule is for clients from outside, who
-  cannot reach the private network themselves. Here the client sits in the same
-  private network as the listener.
 - [ ] **JetBrains TeamCity CVE-2023-42793, Java 17.**
   `acceptance/vulhub/teamcity/42793-java17.sh` starts
   `vulhub/teamcity:2023.05.3`. The baseline creates the `/RPC2` token, sets
@@ -1463,7 +1461,7 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 
 ### GeoServer / GlassFish / Jetty / Openfire
 
-- [x] GeoServer - CVE-2021-40822 TestWfsPost SSRF (`ssrf_geoserver_cve_2021_40822_testwfspost`; real Java17 acceptance: `acceptance/vulhub/geoserver/40822-java17.sh` requires `connect_private`, see [not blocked yet](#not-blocked-yet))
+- [x] GeoServer - CVE-2021-40822 TestWfsPost SSRF (`ssrf_geoserver_cve_2021_40822_testwfspost`; real Java17 acceptance: `acceptance/vulhub/geoserver/40822-java17.sh` blocks `connect_private`)
 - [x] GeoServer - CVE-2022-24816 / CVE-2023-35042 Jiffle WPS runtime script (`jiffle_runtime_geoserver_cve_2022_24816_wms`, `jiffle_runtime_geoserver_cve_2023_35042_jai_ext_wms`; real Java17 acceptance: `acceptance/vulhub/geoserver/24816-java17.sh` blocks `write_code`)
 - [x] GeoServer - CVE-2022-41852 WFS valueReference XPath reference (`request_geoserver_cve_2022_41852_wfs_valuereference_get`; covered by the same real Java17 acceptance as CVE-2024-36401: `acceptance/vulhub/geoserver/java17.sh` blocks `start_program`)
 - [x] GeoServer - CVE-2023-25157 CQL filter SQL injection (`request_geoserver_cve_2023_25157_cql_filter_sqli`; real Java17 acceptance: `acceptance/vulhub/geoserver/25157-java17.sh` blocks `query_grammar`)
