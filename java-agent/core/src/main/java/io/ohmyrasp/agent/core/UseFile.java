@@ -99,6 +99,11 @@ public record UseFile(String path, Use use, boolean served, String content) impl
     return Places.isMachines(path) || Places.climbs(path);
   }
 
+  @Override
+  public boolean isTelling() {
+    return isRare() || isPage() || changes() && (Places.isPrivate(path) || Places.isSystemScript(path));
+  }
+
   /** Whether the server runs something in this stretch of a page instead of sending it to the client. */
   private static boolean isCode(String page) {
     return page.contains("<%") || page.contains("<jsp:") || page.contains("${") || page.contains("#{");

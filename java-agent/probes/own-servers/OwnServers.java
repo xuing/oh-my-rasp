@@ -1,0 +1,139 @@
+import com.sun.net.httpserver.HttpServer;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsServer;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.security.KeyStore;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.LinkedBlockingQueue;
+import javax.naming.InitialContext;
+import javax.naming.NamingException;
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+
+/**
+ * Servers without servlets: those of the platform, and one that speaks a protocol of its own. A message says what to do
+ * and with which value. The work is done in another thread, which gets it through a queue.
+ */
+public final class OwnServers {
+    private static final BlockingQueue<FutureTask<String>> QUEUE = new LinkedBlockingQueue<>();
+
+    public static void main(String[] args) throws Exception {
+        Thread worker = new Thread(() -> {
+            try {
+                while (true) QUEUE.take().run();
+            } catch (InterruptedException end) {
+                // The program ends.
+            }
+        });
+        worker.setDaemon(true);
+        worker.start();
+        int port = args[0].equals("own protocol") ? listen() : serve(args[0].equals("https") ? secure(args[1]) : HttpServer.create());
+        System.out.println("port " + port);
+        while (System.in.read() >= 0) {}
+        System.exit(0);
+    }
+
+    private static int serve(HttpServer server) throws IOException {
+        server.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.setExecutor(Executors.newFixedThreadPool(4));
+        server.createContext("/", exchange -> {
+            String query = exchange.getRequestURI().getQuery();
+            String value = query != null ? query.substring(query.indexOf('=') + 1) : unquoted(text(exchange.getRequestBody()));
+            byte[] answer = answer(exchange.getRequestURI().getPath().substring(1), value).getBytes("UTF-8");
+            exchange.sendResponseHeaders(200, answer.length);
+            exchange.getResponseBody().write(answer);
+            exchange.close();
+        });
+        server.start();
+        return server.getAddress().getPort();
+    }
+
+    private static HttpServer secure(String keys) throws Exception {
+        KeyStore store = KeyStore.getInstance("PKCS12");
+        try (InputStream in = Files.newInputStream(Paths.get(keys))) {
+            store.load(in, "changeit".toCharArray());
+        }
+        KeyManagerFactory factory = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        factory.init(store, "changeit".toCharArray());
+        SSLContext context = SSLContext.getInstance("TLS");
+        context.init(factory.getKeyManagers(), null, null);
+        HttpsServer server = HttpsServer.create();
+        server.setHttpsConfigurator(new HttpsConfigurator(context));
+        return server;
+    }
+
+    private static int listen() throws IOException {
+        ServerSocket listening = new ServerSocket(0, 0, InetAddress.getLoopbackAddress());
+        Thread thread = new Thread(() -> {
+            while (true) {
+                try (Socket client = listening.accept()) {
+                    DataInputStream in = new DataInputStream(client.getInputStream());
+                    new DataOutputStream(client.getOutputStream()).writeUTF(answer(in.readUTF(), in.readUTF()));
+                } catch (IOException gone) {
+                    // The next client may do better.
+                }
+            }
+        });
+        thread.setDaemon(true);
+        thread.start();
+        return listening.getLocalPort();
+    }
+
+    private static String answer(String what, String value) {
+        Callable<String> work = () -> work(what, value);
+        FutureTask<String> task = new FutureTask<>(work);
+        QUEUE.add(task);
+        try {
+            return "done " + task.get();
+        } catch (ExecutionException failure) {
+            return "failed " + failure.getCause();
+        } catch (InterruptedException end) {
+            return "failed";
+        }
+    }
+
+    private static String work(String what, String value) throws Exception {
+        switch (what) {
+            case "read":
+                return "read " + (Files.readAllBytes(Paths.get("files/" + value)).length > 0);
+            case "run":
+                Process process = new ProcessBuilder("sh", "-c", "echo " + value).start();
+                String said = text(process.getInputStream());
+                process.waitFor();
+                return said.trim();
+            case "look up":
+                try {
+                    return "found " + new InitialContext().lookup(value);
+                } catch (NamingException nothing) {
+                    return "nothing there";
+                }
+            default:
+                throw new IllegalArgumentException(what);
+        }
+    }
+
+    private static String text(InputStream in) throws IOException {
+        ByteArrayOutputStream text = new ByteArrayOutputStream();
+        for (int next; (next = in.read()) >= 0; ) text.write(next);
+        return text.toString("UTF-8");
+    }
+
+    /** The value in {@code {"value": "..."}}. */
+    private static String unquoted(String document) {
+        return document.substring(document.indexOf(':') + 1, document.lastIndexOf('}')).trim().replaceAll("^\"|\"$", "").replace("\\/", "/").replace("\\\"", "\"");
+    }
+}

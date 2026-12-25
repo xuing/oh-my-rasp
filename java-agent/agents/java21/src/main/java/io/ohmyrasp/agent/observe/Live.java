@@ -16,10 +16,14 @@ final class Live implements Observation {
   private final RequestContext context;
   private final Content given;
   private CallStack stack;
-  private Inputs request;
+  private Sent request;
+  private boolean asked;
   private List<String> literals;
 
-  /** @param given the content that asked for the operation when the caller knows it, or null */
+  /**
+   * @param context the request that a servlet container serves in this thread, or an empty one
+   * @param given the content that asked for the operation when the caller knows it, or null
+   */
   Live(Operation operation, RequestContext context, Content given) {
     this.operation = operation;
     this.context = context;
@@ -47,8 +51,9 @@ final class Live implements Observation {
   }
 
   @Override
-  public Inputs request() {
-    if (request == null && context.active()) request = Inputs.of(context);
+  public Sent request() {
+    if (!asked) request = context.active() ? Inputs.of(context) : Arrivals.behind(operation);
+    asked = true;
     return request;
   }
 

@@ -30,6 +30,7 @@ import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.net.URL;
 import java.net.URLConnection;
+import java.nio.ByteBuffer;
 import java.security.PrivilegedAction;
 import java.util.List;
 import java.util.Map;
@@ -68,13 +69,20 @@ public final class Operations {
         try {
           Live seen = new Live(operation, request, content);
           Verdict verdict = Checkpoint.judge(seen);
-          Findings.report(operation, verdict, verdict.author() == Author.CONTENT ? seen.content() : null, request, started);
+          RequestContext asking = seen.request() instanceof Arrival arrival ? arrival.context() : request;
+          Findings.report(operation, verdict, verdict.author() == Author.CONTENT ? seen.content() : null, asking, started);
         } catch (Throwable failure) {
           Findings.failed(operation.getClass().getSimpleName(), failure);
         }
         return null;
       }
     });
+  }
+
+  /** What this thread is busy with, or null. */
+  private static Sent sent() {
+    RequestContext request = OhMyRaspHooks.currentRequest();
+    return request.active() ? Inputs.of(request) : Arrivals.here();
   }
 
   public static void start(String[] argv) {
@@ -121,7 +129,7 @@ public final class Operations {
     if (off() || path == null || !HostFileSystem.contains(path)) return;
     String member = use == UseFile.Use.WRITE ? HookSupport.ARCHIVE_ENTRY.pending() : null;
     String name = path.toString();
-    if (use == UseFile.Use.READ && !OhMyRaspHooks.currentRequest().active()) Settings.opened(name);
+    if (use == UseFile.Use.READ && sent() == null) Settings.opened(name);
     boolean served = use != UseFile.Use.WRITE || !UseFile.isRunnable(name) || WebRoots.serve(name, ServedRequest.object());
     judge(new UseFile(name, use, served), member == null ? null : new Content(Content.Kind.ARCHIVE, member, false));
   }
@@ -150,7 +158,7 @@ public final class Operations {
     OwnConnections.opened(socket, target.getAddress());
     // Nobody from outside is there, or an HTTP client told us the whole URL just before.
     RequestContext request = OhMyRaspHooks.currentRequest();
-    if (Lookups.wasJudged(target) || !request.active()) return;
+    if (Lookups.wasJudged(target) || !request.active() && !Arrivals.any()) return;
     String host = Lookups.nameOf(target);
     String found = target.getAddress() == null ? null : target.getAddress().getHostAddress();
     judge(new Connect("tcp://" + inUrl(host) + ':' + target.getPort(), found), null, request);
@@ -185,6 +193,37 @@ public final class Operations {
 
   public static void answerRead(Object stream, byte[] buffer, int from, int count) {
     if (!off()) quietly(() -> Answers.read(stream, buffer, from, count));
+  }
+
+  /** Somebody connected to this program. */
+  public static void accepted(Object connection) {
+    if (!off()) quietly(() -> Arrivals.accepted(connection));
+  }
+
+  public static void openedStream(Object stream, Object socket) {
+    if (!off()) quietly(() -> Arrivals.openedStream(stream, socket));
+  }
+
+  public static void received(Object from, byte[] buffer, int offset, int count) {
+    if (!off()) quietly(() -> Arrivals.received(from, buffer, offset, count));
+  }
+
+  public static void received(Object from, ByteBuffer buffer, int count) {
+    if (!off()) quietly(() -> Arrivals.received(from, buffer, count));
+  }
+
+  public static Object receiving(Object from, ByteBuffer[] buffers, int offset, int length) {
+    if (off()) return null;
+    try {
+      return Arrivals.positions(from, buffers, offset, length);
+    } catch (RuntimeException | Error failure) {
+      Findings.failed("note", failure);
+      return null;
+    }
+  }
+
+  public static void received(Object from, ByteBuffer[] buffers, int offset, Object positions) {
+    if (!off()) quietly(() -> Arrivals.received(from, buffers, offset, (int[]) positions));
   }
 
   private static void quietly(Runnable note) {
@@ -224,8 +263,8 @@ public final class Operations {
   }
 
   private static void include(String location, String base, boolean definition) {
-    RequestContext request = OhMyRaspHooks.currentRequest();
-    judge(new Include(location, base, definition), new Content(Content.Kind.DOCUMENT, null, Inputs.sentReferences(request)));
+    Sent sent = sent();
+    judge(new Include(location, base, definition), new Content(Content.Kind.DOCUMENT, null, sent != null && sent.hasReferences()));
   }
 
   public static void evaluate(String engine, Object text) {
@@ -247,8 +286,8 @@ public final class Operations {
 
   /** A file that the request brought as a whole is an upload. Only text that ends up inside the program's own script can change what it does. */
   private static boolean isUpload(String text) {
-    RequestContext request = OhMyRaspHooks.currentRequest();
-    return request.active() && Inputs.of(request).brought(text.trim());
+    Sent sent = sent();
+    return sent != null && sent.brought(text.trim());
   }
 
   public static void compile(Object source) {

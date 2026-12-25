@@ -618,7 +618,7 @@ public final class RequestBody {
     return BINARY;
   }
 
-  private static String charsetParameter(String contentType) {
+  static String charsetParameter(String contentType) {
     if (contentType == null) return null;
     String lower = contentType.toLowerCase(Locale.ROOT);
     int at = lower.indexOf("charset=");

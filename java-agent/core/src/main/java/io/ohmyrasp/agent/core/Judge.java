@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.core;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * The detection algorithm. Every operation is cut into parts by who wrote them; each part decided something;
@@ -36,6 +37,14 @@ public final class Judge {
       return new Verdict(Action.RECORD, whole, Author.UNKNOWN, path, 0, path.length(), null);
     }
     return verdict;
+  }
+
+  /**
+   * Whether the client that sent {@code request} decides something in {@code operation}. When a server hands its work
+   * from thread to thread, what was sent is all that tells whose work it is.
+   */
+  public static boolean isBehind(Request request, Operation operation) {
+    return look(new Observation.Known(operation, List.of(), Set.of(), request, null, List.of()), List.of()).action() != Action.ALLOW;
   }
 
   /** Whether the program's own code holds what makes the file run: its suffix, or the whole path. */

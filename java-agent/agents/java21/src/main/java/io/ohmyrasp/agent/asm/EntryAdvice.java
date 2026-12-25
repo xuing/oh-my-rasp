@@ -7,6 +7,7 @@ import org.objectweb.asm.commons.Method;
 
 abstract class EntryAdvice extends AdviceAdapter {
   private static final Type HOOKS = Type.getObjectType("io/ohmyrasp/agent/hook/OhMyRaspHooks");
+  protected static final Type OBJECT = Type.getObjectType("java/lang/Object");
 
   EntryAdvice(MethodVisitor methodVisitor, int access, String name, String descriptor) {
     super(OhMyRaspTransformer.api(), methodVisitor, access, name, descriptor);

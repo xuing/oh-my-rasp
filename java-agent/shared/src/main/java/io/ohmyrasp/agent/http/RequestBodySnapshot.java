@@ -1,5 +1,7 @@
 package io.ohmyrasp.agent.http;
 
+import java.nio.charset.StandardCharsets;
+
 /**
  * What a request's body showed the agent at one moment: the text recorded so far (at most
  * {@link RequestBody#MAX_UNITS} characters), the values extracted from it, and whether the cap cut it.
@@ -23,6 +25,21 @@ public final class RequestBodySnapshot {
   public static RequestBodySnapshot of(String text, String contentType) {
     int kind = RequestBody.kindOf(contentType);
     return new RequestBodySnapshot(text, kind == RequestBody.NONE ? RequestBody.AUTO : kind, 1, false);
+  }
+
+  /** A snapshot of a body that is there as bytes, or of as much of it as there is. */
+  public static RequestBodySnapshot of(byte[] bytes, String contentType) {
+    String encoding = RequestBody.charsetParameter(contentType);
+    int kind = RequestBody.kindOf(contentType);
+    if (kind == RequestBody.MULTIPART) {
+      byte[] kept = new byte[bytes.length];
+      int size = new PartsFilter().read(bytes, 0, bytes.length, kept, 0);
+      return new RequestBodySnapshot(new String(kept, 0, size, BodyText.charset(encoding)), kind, 1, false);
+    }
+    if (kind == RequestBody.BINARY) {
+      return new RequestBodySnapshot(new String(bytes, 0, Math.min(bytes.length, RequestBody.MAX_BINARY), StandardCharsets.ISO_8859_1), kind, 1, false);
+    }
+    return new RequestBodySnapshot(BodyText.decode(bytes, bytes.length, encoding, false), kind, 1, false);
   }
 
   public String text() { return text; }

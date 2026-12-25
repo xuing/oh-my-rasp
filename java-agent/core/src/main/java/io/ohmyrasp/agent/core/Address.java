@@ -25,10 +25,11 @@ public final class Address {
   /**
    * Where the connection goes: the address that the host resolved to, or the host itself while that is not known. A single
    * word stays a word, because only the network's own list of names knows it, so it says no more than which service is meant.
+   * That is no excuse for a word that means this machine.
    */
   static String destination(String url, String resolved) {
     String host = host(url);
-    return resolved != null && host.indexOf('.') > 0 ? resolved : host;
+    return resolved != null && (host.indexOf('.') > 0 || isInside(resolved)) ? resolved : host;
   }
 
   /** Whether the location is fetched the way documents are. */
