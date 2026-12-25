@@ -135,9 +135,9 @@ before the hooked code existed). `never`: not reported.
 | `commons-lang:commons-lang` | 2.6 | 1 |
 | `org.glassfish.expressly:expressly` | 5.0.0 | 4 |
 | `org.glassfish.expressly:expressly` | 6.0.0 | 4 |
-| `com.googlecode.aviator:aviator` | 2.3.3 | 7 |
-| `com.googlecode.aviator:aviator` | 4.2.10 | 12 |
-| `com.googlecode.aviator:aviator` | 5.4.4 | 17 |
+| `com.googlecode.aviator:aviator` | 2.3.3 | 8 |
+| `com.googlecode.aviator:aviator` | 4.2.10 | 13 |
+| `com.googlecode.aviator:aviator` | 5.4.4 | 18 |
 | `com.alibaba:QLExpress` | 3.1.7 | 3 |
 | `com.alibaba:QLExpress` | 3.3.4 | 2 |
 | `com.alibaba:qlexpress4` | 4.0.0 | 4 |
@@ -300,7 +300,8 @@ signature); each is a place to check that the hook still covers what it did.
 | `com.alibaba:QLExpress` | 3.1.7 | 3.3.4 | `com/ql/util/express/ExpressClassLoader.loadClass` |
 | `com.alibaba:fastjson` | 1.2.47 1.2.68 1.2.83 | 1.2.24 | `com/alibaba/fastjson/parser/ParserConfig.checkAutoType` |
 | `com.alibaba:qlexpress4` | 4.1.4 | 4.0.0 | `com/alibaba/qlexpress4/Express4Runner.addFunctionsDefinedInScript`<br>`com/alibaba/qlexpress4/Express4Runner.executeTemplate` |
-| `com.googlecode.aviator:aviator` | 4.2.10 5.4.4 | 2.3.3 | `com/googlecode/aviator/AviatorEvaluatorInstance.compile`<br>`com/googlecode/aviator/AviatorEvaluatorInstance.execute` |
+| `com.googlecode.aviator:aviator` | 2.3.3 | 4.2.10 5.4.4 | `com/googlecode/aviator/AviatorEvaluator.innerCompile` |
+| `com.googlecode.aviator:aviator` | 4.2.10 5.4.4 | 2.3.3 | `com/googlecode/aviator/AviatorEvaluatorInstance.compile`<br>`com/googlecode/aviator/AviatorEvaluatorInstance.execute`<br>`com/googlecode/aviator/AviatorEvaluatorInstance.innerCompile` |
 | `com.h2database:h2` | 1.4.197 1.4.200 | 2.1.214 2.3.232 | `org/h2/jdbc/JdbcPreparedStatement.execute`<br>`org/h2/jdbc/JdbcPreparedStatement.executeLargeUpdate`<br>`org/h2/jdbc/JdbcPreparedStatement.executeUpdate` |
 | `com.oracle.database.jdbc:ojdbc8` | 12.2.0.1 | 23.26.4.0.0 | `oracle/jdbc/driver/T2CConnection.prepareCall` |
 | `com.oracle.database.jdbc:ojdbc8` | 23.26.4.0.0 | 12.2.0.1 | `oracle/jdbc/driver/AbstractShardingConnection.prepareCall`<br>`oracle/jdbc/driver/AbstractShardingConnection.prepareStatement`<br>`oracle/jdbc/driver/AbstractTrueCacheConnection.prepareCall`<br>`oracle/jdbc/driver/AbstractTrueCacheConnection.prepareStatement`<br>and 29 more |
