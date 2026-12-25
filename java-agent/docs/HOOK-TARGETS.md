@@ -251,6 +251,10 @@ before the hooked code existed). `never`: not reported.
 | `org.springframework:spring-test` | 4.3.30.RELEASE | 9 |
 | `org.springframework:spring-test` | 5.3.39 | 9 |
 | `org.springframework:spring-test` | 6.2.19 | 9 |
+| `org.springframework.security:spring-security-web` | 5.0.19.RELEASE | 28 |
+| `org.springframework.security:spring-security-web` | 5.8.16 | 33 |
+| `org.springframework.security:spring-security-web` | 6.5.11 | 36 |
+| `org.springframework.security:spring-security-web` | 7.1.2 | 34 |
 | `com.caucho:hessian` | 4.0.51 | 4 |
 | `com.caucho:hessian` | 4.0.63 | 4 |
 | `com.caucho:hessian` | 4.0.66 | 4 |
@@ -525,6 +529,9 @@ signature); each is a place to check that the hook still covers what it did.
 | `org.openjdk.nashorn:nashorn-core` | 15.7 | 15.0 | `org/openjdk/nashorn/internal/runtime/linker/JavaAdapterClassLoader$1.loadClass` |
 | `org.python:jython-slim` | 2.7.2 | 2.7.5 | `org/python/util/PyFilter.doFilter`<br>`org/python/util/PyServlet.service` |
 | `org.python:jython-slim` | 2.7.5 | 2.7.2 | `org/python/servlet/PyFilter.doFilter`<br>`org/python/servlet/PyServlet.service` |
+| `org.springframework.security:spring-security-web` | 5.0.19.RELEASE 5.8.16 6.5.11 | 7.1.2 | `org/springframework/security/web/access/channel/ChannelProcessingFilter.doFilter`<br>`org/springframework/security/web/access/intercept/FilterSecurityInterceptor.doFilter` |
+| `org.springframework.security:spring-security-web` | 5.8.16 6.5.11 7.1.2 | 5.0.19.RELEASE | `org/springframework/security/web/FilterInvocation$DummyRequest.getParameter`<br>`org/springframework/security/web/FilterInvocation$DummyRequest.getParameterMap`<br>`org/springframework/security/web/FilterInvocation$DummyRequest.getParameterValues`<br>`org/springframework/security/web/access/intercept/AuthorizationFilter.doFilter`<br>and 1 more |
+| `org.springframework.security:spring-security-web` | 6.5.11 7.1.2 | 5.0.19.RELEASE 5.8.16 | `org/springframework/security/web/FilterChainProxy$FirewallFilter.doFilter`<br>`org/springframework/security/web/ObservationFilterChainDecorator$ObservationFilter.doFilter`<br>`org/springframework/security/web/authentication/ui/DefaultResourcesFilter.doFilter` |
 | `org.springframework:spring-core` | 6.2.19 7.1.0 | 3.2.18.RELEASE 4.3.30.RELEASE 5.3.39 | `org/springframework/aot/hint/annotation/RegisterReflectionReflectiveProcessor.loadClass`<br>`org/springframework/aot/nativex/feature/ThrowawayClassLoader.loadClass` |
 | `org.springframework:spring-test` | 4.3.30.RELEASE 5.3.39 | 6.2.19 | `org/springframework/test/web/servlet/setup/PatternMappingFilterProxy.doFilter` |
 | `org.springframework:spring-test` | 6.2.19 | 4.3.30.RELEASE 5.3.39 | `org/springframework/test/web/servlet/setup/MockMvcFilterDecorator.doFilter` |

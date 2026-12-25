@@ -582,6 +582,12 @@ artifact = "spring-test"
 versions = ["4.3.30.RELEASE", "5.3.39", "6.2.19"]
 why = "MockHttpServletRequest and DelegatingServletInputStream, hooked as a container's request and body stream are; same generations as spring-beans."
 
+[[library]]
+group = "org.springframework.security"
+artifact = "spring-security-web"
+versions = ["5.0.19.RELEASE", "5.8.16", "6.5.11", "7.1.2"]
+why = "The login of Spring without servlets came with 5.0; the last 5.x, 6.x and the newest."
+
 # --- Hessian -------------------------------------------------------------------------------------
 
 [[library]]
@@ -1187,6 +1193,13 @@ group = "io.micrometer"
 artifact = "micrometer-observation"
 versions = ["1.15.2"]
 why = "For Spring without servlets."
+links = true
+
+[[library]]
+group = "org.springframework.security"
+artifact = "spring-security-core"
+versions = ["5.0.19.RELEASE", "5.8.16", "6.5.11", "7.1.2"]
+why = "For the login of Spring without servlets."
 links = true
 
 [[library]]

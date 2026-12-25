@@ -420,7 +420,7 @@ public final class Operations {
     quietly(() -> Redirects.read(from, (Filling) token));
   }
 
-  private static void quietly(Runnable note) {
+  static void quietly(Runnable note) {
     try {
       note.run();
     } catch (RuntimeException | Error failure) {
