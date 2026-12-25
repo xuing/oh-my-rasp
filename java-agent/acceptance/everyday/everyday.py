@@ -21,16 +21,19 @@ import base64
 import http.client
 import http.cookiejar
 import importlib.util
+import io
 import json
 import re
 import ssl
 import subprocess
 import sys
+import tarfile
 import time
 import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from collections.abc import Container
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -193,6 +196,25 @@ class Product:
     def fetch(self, path: str) -> bytes:
         """The content of a file on the product's own machine."""
         return subprocess.run(["docker", "exec", self.container, "cat", path], capture_output=True, check=True).stdout
+
+    def compiled(self, sources: dict[str, str], against: str, compiler: str = "javac") -> dict[str, bytes]:
+        """The classes of these Java files, made on the product's own machine with the libraries there that a pattern names."""
+        for name, source in sources.items():
+            self.within("", "sh", "-c", f"mkdir -p /tmp/made && cat > /tmp/made/{name}", stdin=source.encode())
+        self.within("", "sh", "-c", f"cd /tmp/made && env -u JAVA_TOOL_OPTIONS {compiler} -d out -cp \"$(echo {against} | tr ' ' :)\" *.java && tar cf ../made.tar -C out .", seconds=1)
+        with tarfile.open(fileobj=io.BytesIO(self.fetch("/tmp/made.tar"))) as made:
+            return {part.name.removeprefix("./"): made.extractfile(part).read() for part in made if part.isfile()}
+
+    @staticmethod
+    def packed(files: dict[str, str | bytes], below: str = "") -> bytes:
+        """An archive with these files, as a build makes it: a line for every folder, too."""
+        whole = io.BytesIO()
+        with zipfile.ZipFile(whole, "w", zipfile.ZIP_DEFLATED) as out:
+            for folder in sorted({"/".join(parts[:n]) for name in files for parts in [(below + name).split("/")] for n in range(1, len(parts))}):
+                out.mkdir(folder)
+            for name, content in files.items():
+                out.writestr(below + name, content)
+        return whole.getvalue()
 
     def pause(self, seconds: float) -> None:
         """Lets the product finish what it does behind its user's back."""

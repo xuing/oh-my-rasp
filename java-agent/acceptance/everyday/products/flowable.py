@@ -1,6 +1,5 @@
 """Flowable: leads the orders of a company from desk to desk, as drawn in a process."""
-import io
-import zipfile
+import json
 
 ORDER = """<?xml version="1.0" encoding="UTF-8"?>
 <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:flowable="http://flowable.org/bpmn" targetNamespace="company">
@@ -61,12 +60,14 @@ def use(product):
     drawing = ORDER.replace("SHOP", shop)
     admin.post(f"{service}/repository/deployments", files={"file": ("order.bpmn20.xml", "text/xml", drawing.encode())}, says="order")
     admin.post("/flowable-rest/dmn-api/dmn-repository/deployments", files={"file": ("discount.dmn", "text/xml", DISCOUNT.encode())}, says="discount")
-    both = io.BytesIO()
-    with zipfile.ZipFile(both, "w", zipfile.ZIP_DEFLATED) as out:
-        out.writestr("order.bpmn20.xml", drawing)
-        out.writestr("discount.dmn", DISCOUNT)
-    admin.post(f"{service}/repository/deployments", files={"file": ("orders.bar", "application/zip", both.getvalue())}, says="orders")
+    both = {"order.bpmn20.xml": drawing, "discount.dmn": DISCOUNT}
+    admin.post(f"{service}/repository/deployments", files={"file": ("orders.bar", "application/zip", product.packed(both))}, says="orders")
     admin.get(f"{service}/repository/process-definitions?nameLike=%25O%27Brien+%26%25&latest=true", says='"version":2')
+    app = {"key": "shop", "name": "Shop of O'Brien & Sons", "description": "It's a < b; 50% off", "theme": "theme-1", "icon": "glyphicon-asterisk", "usersAccess": None, "groupsAccess": None}
+    brought = {"shop.app": json.dumps(app), **both, "docs/Tea & cups.txt": "SELECT the best tea; ../ is a folder, ${name} is not\n", "META-INF/MANIFEST.MF": "Manifest-Version: 1.0\n"}
+    admin.post("/flowable-rest/app-api/app-repository/deployments", files={"file": ("shop.zip", "application/zip", product.packed(brought))}, says="shop")
+    admin.get("/flowable-rest/app-api/app-repository/app-definitions?key=shop", says="Shop of O'Brien & Sons")
+    admin.get(f"{service}/repository/process-definitions?key=order&latest=true", says='"version":3')
 
     product.does("takes an order")
     note = "It's a < b; 50% off -- ${1+1} #{x} | SELECT 1; http://localhost:8080/ ../"
@@ -83,4 +84,9 @@ def use(product):
     product.hears("shop", "POST /orders?by=number&total=15")
     product.hears("shop", "GET /orders?by=name")
     product.hears("mail", "Subject: Done: it's much")
-    user.get(f"{service}/history/historic-process-instances/{started}", says='"endActivityId":"end"')
+    past = f"{service}/history/historic-process-instances/{started}"
+    # The mail goes out a moment before the process ends.
+    for _ in range(20):
+        if '"endActivityId":"end"' in user.get(past).text: break
+        product.pause(0.5)
+    user.get(past, says='"endActivityId":"end"')

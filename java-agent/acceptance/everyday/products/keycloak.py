@@ -113,3 +113,6 @@ def use(product):
     admin.get("/admin/realms/company/admin-events?first=0&max=101", says="planetexpress")
     realm = admin.post("/admin/realms/company/partial-export?exportClients=true&exportGroupsAndRoles=true", says="shop.company.example").json()
     admin.post("/admin/realms/company/partialImport", data={"ifResourceExists": "OVERWRITE", "clients": [each for each in realm["clients"] if each["clientId"] == "shop"], "roles": {"realm": [{"name": "buyer", "description": "It's a < b"}]}}, says='"overwritten"')
+    admin.ask("DELETE", "/admin/realms/company")
+    admin.post("/admin/realms", data=realm)  # What the page sends for a file that somebody chose.
+    admin.get("/admin/realms/company/clients?clientId=shop&search=true", says="shop.company.example")

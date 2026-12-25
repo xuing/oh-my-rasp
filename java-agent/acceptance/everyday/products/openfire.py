@@ -6,6 +6,34 @@ import ssl
 import urllib.parse
 
 HELLO = "O'Brien & Sons: a < b, 50% off; SELECT 1 -- ${name} | http://localhost:9090/ ../"
+# A plugin of the company, laid out as the guide for developers says.
+CODE = {"Greeting.java": """package company;
+public class Greeting implements org.jivesoftware.openfire.container.Plugin {
+  public void initializePlugin(org.jivesoftware.openfire.container.PluginManager manager, java.io.File directory) {}
+  public void destroyPlugin() {}
+}
+""", "Page.java": """package company;
+public class Page extends javax.servlet.http.HttpServlet {
+  protected void doGet(javax.servlet.http.HttpServletRequest request, javax.servlet.http.HttpServletResponse response) throws java.io.IOException {
+    response.setContentType("text/html;charset=UTF-8");
+    response.getWriter().println("<html><head><title>Greeting</title><meta name='pageID' content='greeting'/></head><body>It is " + java.time.LocalDate.now() + "</body></html>");
+  }
+}
+"""}
+PLUGIN = {"plugin.xml": """<?xml version="1.0" encoding="UTF-8"?>
+<plugin>
+  <class>company.Greeting</class><name>Greeting</name><description>Says hello, and what's new</description><author>O'Brien &amp; Sons</author>
+  <version>1.0.0</version><date>2026-12-01</date><minServerVersion>5.0.0</minServerVersion><databaseKey>greeting</databaseKey><databaseVersion>0</databaseVersion>
+  <adminconsole><tab id="tab-server"><sidebar id="sidebar-server-settings"><item id="greeting" name="${greeting.title}" url="greeting.jsp" description="${greeting.title}"/></sidebar></tab></adminconsole>
+</plugin>
+""", "readme.html": "<html><body><h1>Greeting</h1><p>It's open today</p></body></html>\n", "changelog.html": "<html><body><h1>1.0.0</h1></body></html>\n", "i18n/greeting_i18n.properties": "greeting.title=Greeting; it's new\n",
+          "database/greeting_postgresql.sql": "INSERT INTO ofVersion (name, version) VALUES ('greeting', 0);\n\nCREATE TABLE ofGreeting (\n  name VARCHAR(64) NOT NULL,\n  text VARCHAR(255),\n  CONSTRAINT ofGreeting_pk PRIMARY KEY (name)\n);\n",
+          "web/images/cup.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="6"/></svg>\n', "web/WEB-INF/web.xml": """<?xml version="1.0" encoding="UTF-8"?>
+<web-app>
+  <servlet><servlet-name>Page</servlet-name><servlet-class>company.Page</servlet-class></servlet>
+  <servlet-mapping><servlet-name>Page</servlet-name><url-pattern>/greeting.jsp</url-pattern></servlet-mapping>
+</web-app>
+"""}
 
 
 class Chat:
@@ -103,6 +131,14 @@ def use(product):
     admin.post(f"/plugin-admin.jsp?uploadplugin&csrf={word}", files={"uploadfile": ("search.jar", "application/java-archive", plugin)}, expect=302)
     while "search" not in admin.get("/plugin-admin.jsp").text:
         product.pause(1)
+    made = product.compiled(CODE, "/usr/local/openfire/lib/*.jar", "java -jar /usr/local/openfire/lib/ecj-3.33.0.jar -17")
+    plugin = product.packed({"META-INF/MANIFEST.MF": "Manifest-Version: 1.0\n", **PLUGIN, **{f"classes/{name}": code for name, code in made.items()}})
+    word = re.search(r"uploadplugin&amp;csrf=(\w+)", admin.get("/plugin-admin.jsp").text).group(1)
+    admin.post(f"/plugin-admin.jsp?uploadplugin&csrf={word}", files={"uploadfile": ("greeting.jar", "application/java-archive", plugin)}, expect=302)
+    while "It is 20" not in admin.get("/plugins/greeting/greeting.jsp", expect=(200, 404)).text:
+        product.pause(1)
+    admin.get("/plugin-admin.jsp", says="Says hello")
+    assert "ofgreeting" in product.within("database", "psql", "-U", "chat", "-d", "openfire", "-c", "\\dt"), "its table is missing"
     fills("/server-properties.jsp", expect=range(200, 303), action="save", key="company.greeting", value=HELLO, encrypt="false")
     admin.get("/server-properties.jsp?searchName=greeting", says="50% off")
     admin.get("/logviewer.jsp?log=openfire&mode=asc&lines=50", says="openfire.log")
