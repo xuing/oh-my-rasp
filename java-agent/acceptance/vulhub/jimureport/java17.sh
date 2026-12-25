@@ -123,8 +123,7 @@ if grep -q 'root:.*:0:0:' "${protected_dir}/ssti.response"; then
   echo "protected JimuReport leaked /etc/passwd despite the agent; status=${protected_status}" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "JimuReport CVE-2023-4450" \
-  request_template_parameter template_runtime
+ohmyrasp_expect_block "$protected_log" "JimuReport CVE-2023-4450" start_program
 wait_for "$protected_name" "$protected_port"  # and the application still serves
 
 echo "vulhub JimuReport 1.6.0 CVE-2023-4450 Java17 acceptance passed"

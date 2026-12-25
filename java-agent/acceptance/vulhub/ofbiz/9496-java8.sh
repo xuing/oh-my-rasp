@@ -179,7 +179,7 @@ run_protected() {
   local status
   status="$(post_xmlrpc "$protected_port" "${protected_dir}/xmlrpc.response")"
   printf 'protected_xmlrpc_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
-  ohmyrasp_expect_block "$protected_log" "OFBiz CVE-2020-9496" deserialization_gadget
+  ohmyrasp_expect_block "$protected_log" "OFBiz CVE-2020-9496" create_type
   if container_has_marker "$protected_name"; then
     cat "$protected_log" >&2 || true
     echo "protected OFBiz CVE-2020-9496 created ${marker} despite RASP" >&2

@@ -162,7 +162,6 @@ if docker exec "$protected_name" test -f "$marker"; then
   echo "protected DataEase created ${marker} despite the agent" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "DataEase CVE-2025-32966" \
-  request_jwt_verification_failure request_dynamic_script_config jdbc_h2_init
+ohmyrasp_expect_block "$protected_log" "DataEase CVE-2025-32966" request_jwt_verification_failure
 
 echo "vulhub DataEase 2.10.7 CVE-2025-32966 Java21 runtime acceptance passed"

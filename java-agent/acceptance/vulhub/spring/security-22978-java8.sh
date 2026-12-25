@@ -139,8 +139,8 @@ assert_protected_block "$protected_port" "%0a" "${protected_dir}/admin-lf.respon
 assert_protected_block "$protected_port" "%0d" "${protected_dir}/admin-cr.response"
 
 OHMYRASP_EVENT_TEXT=/admin/%0atest ohmyrasp_expect_block "$protected_log" \
-  "Spring Security CVE-2022-22978, line feed" request_path_confusion
+  "Spring Security CVE-2022-22978, line feed" mislead_check
 OHMYRASP_EVENT_TEXT=/admin/%0dtest ohmyrasp_expect_block "$protected_log" \
-  "Spring Security CVE-2022-22978, carriage return" request_path_confusion
+  "Spring Security CVE-2022-22978, carriage return" mislead_check
 
 echo "vulhub Spring Security CVE-2022-22978 Java8 acceptance passed"

@@ -198,7 +198,6 @@ if docker exec "$protected_name" sh -c "test -e '${success_file}'"; then
   echo "protected Spring Messaging created ${success_file} despite the agent" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Spring Messaging CVE-2018-1270" \
-  request_message_selector_expression spel_runtime
+ohmyrasp_expect_block "$protected_log" "Spring Messaging CVE-2018-1270" write_code
 
 echo "vulhub Spring Messaging CVE-2018-1270 Java8 acceptance passed"

@@ -181,10 +181,10 @@ if grep -q 'PostgreSQL' "${protected_dir}/malicious.response"; then
   echo "protected GeoServer CVE-2023-25157 response still leaked PostGIS SQL execution evidence" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "GeoServer CVE-2023-25157" request_ogc_filter_sql_injection
-if grep -q 'SELECT version\|PostgreSQL' "$protected_log"; then
+ohmyrasp_expect_block "$protected_log" "GeoServer CVE-2023-25157" query_grammar
+if grep -q 'PostgreSQL' "$protected_log"; then
   cat "$protected_log" >&2
-  echo "GeoServer CVE-2023-25157 protected log leaked raw SQL payload details" >&2
+  echo "GeoServer CVE-2023-25157 protected log holds what the injected query returned" >&2
   exit 1
 fi
 

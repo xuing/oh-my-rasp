@@ -164,6 +164,6 @@ if docker exec "$protected_name" test -f "$marker"; then
   echo "protected Metabase created ${marker} despite the agent" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Metabase CVE-2023-38646" javascript_runtime jdbc_h2_init
+ohmyrasp_expect_block "$protected_log" "Metabase CVE-2023-38646" load_code
 
 echo "vulhub Metabase CVE-2023-38646 Java11 acceptance passed"

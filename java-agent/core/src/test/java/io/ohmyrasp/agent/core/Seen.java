@@ -18,6 +18,8 @@ final class Seen {
   private boolean serving;
   private Request.From from = Request.From.FAR;
   private Request.Caller caller = Request.Caller.NOT_KNOWN;
+  private boolean isAnswered;
+  private int port;
 
   private Seen(Operation operation) {
     this.operation = operation;
@@ -101,6 +103,11 @@ final class Seen {
     return new Seen(new Load(from, true));
   }
 
+  /** The program loads classes from an archive that somebody sent. It is in {@code file} now. */
+  static Seen loadSent(String file) {
+    return new Seen(new Load(file, false, true)).sends("body", file);
+  }
+
   static Seen include(String location, String base) {
     return new Seen(new Include(location, base, false));
   }
@@ -153,6 +160,12 @@ final class Seen {
     return this;
   }
 
+  /** The program got the request at {@code port} of this machine. */
+  Seen at(int port) {
+    this.port = port;
+    return this;
+  }
+
   /** The client is a program that speaks this server's own protocol. */
   Seen byPeer() {
     caller = Request.Caller.PEER;
@@ -162,6 +175,12 @@ final class Seen {
   /** The program's login let the client in. */
   Seen byUser() {
     caller = Request.Caller.LET_IN;
+    return this;
+  }
+
+  /** The program answered the request some time ago, and does this for somebody else or by itself. */
+  Seen before() {
+    isAnswered = true;
     return this;
   }
 
@@ -225,7 +244,7 @@ final class Seen {
 
   Verdict judged() {
     Content interpreted = content == null || content.text() == null || content.outside() ? content : new Content(content.kind(), content.text(), isSent(content.text()));
-    return Judge.judge(new Observation.Known(operation, stack, silent, serving ? new Request.Known(inputs, caller, from) : null, interpreted, literals));
+    return Judge.judge(new Observation.Known(operation, stack, silent, serving ? new Request.Known(inputs, caller, from, isAnswered, port) : null, interpreted, literals));
   }
 
   private boolean isSent(String text) {

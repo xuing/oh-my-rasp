@@ -82,15 +82,19 @@ public final class Operations {
 
   /** @return the request that the operation was compared with, or null */
   private static Sent judge(Operation operation, Content content, RequestContext request) {
+    return judge(new Live(operation, request, content), request);
+  }
+
+  private static Sent judge(Live seen, RequestContext request) {
+    Operation operation = seen.operation();
     return OwnRights.run(new PrivilegedAction<Sent>() {
       @Override
       public Sent run() {
         long started = System.nanoTime();
         try {
-          Live seen = new Live(operation, request, content);
           Verdict verdict = Checkpoint.judge(seen);
           RequestContext asking = seen.request() instanceof Arrival arrival ? arrival.context() : request;
-          if (verdict.choice() == null && request.active()) Habits.whileServing(operation);
+          if (verdict.choice() == null) seen.isTheProgramsOwn();
           Findings.report(operation, verdict, verdict.author() == Author.CONTENT ? seen.content() : null, asking, started);
           return seen.request();
         } catch (Throwable failure) {
@@ -102,9 +106,25 @@ public final class Operations {
   }
 
   /** What this thread is busy with, or null. */
-  private static Sent sent() {
+  static Sent sent() {
     RequestContext request = OhMyRaspHooks.currentRequest();
     return request.active() ? Inputs.of(request) : Arrivals.here();
+  }
+
+  /** The same as the rest of the agent writes a request down. */
+  public static RequestContext request() {
+    return written(sent());
+  }
+
+  private static RequestContext written(Sent request) {
+    return request instanceof Arrival message ? message.context() : OhMyRaspHooks.currentRequest();
+  }
+
+  /** The request that brought {@code text}, which another thread may have read, or null. */
+  static RequestContext bringing(String text) {
+    Sent request = sent();
+    if (request == null || !request.brought(text)) request = Arrivals.holding(text.getBytes(StandardCharsets.ISO_8859_1));
+    return request == null ? null : written(request);
   }
 
   public static void start(String[] argv) {
@@ -221,7 +241,9 @@ public final class Operations {
   }
 
   public static void resolve(String host) {
-    if (!off() && host != null) judge(new Resolve(host));
+    if (off() || host == null) return;
+    judge(new Resolve(host));
+    if (Contents.hashesUrl()) judge(new Create("java.net.URL"), new Content(Content.Kind.OBJECTS, null, false));
   }
 
   /** The server at {@code from} told the program to go on to {@code host}. Who chose the first chose the second. */
@@ -347,6 +369,9 @@ public final class Operations {
       int host = text.indexOf("://") + 3;
       // Nearly all are files of this machine, and their addresses have no host.
       if (host > 2 && host < text.length() && text.charAt(host) != '/') judge(new Load(text, false));
+      else if (place instanceof URL file && SentFile.at(file) instanceof SentFile sent) {
+        judge(new Live(new Load(sent.path, false, true), sent), written(sent.message));
+      }
     }
   }
 
@@ -474,14 +499,22 @@ public final class Operations {
     if (!off() && page != null && OhMyRaspHooks.currentRequest().active()) judge(new Serve(page, Serve.By.PROGRAM));
   }
 
-  /** The names of a form's fields may be paths into the program's objects. */
-  public static void request(RequestContext request) {
+  /** The program read parameters. Their {@code names} may be paths into its objects. */
+  public static void request(RequestContext request, Set<String> names) {
     if (off() || !request.active()) return;
-    for (String name : request.inputParameters().keySet()) {
+    for (String name : names) {
       if (name.indexOf('.') < 0 && name.indexOf('[') < 0) continue;
       var assign = new Assign(name);
       if (request.isNew(assign)) judge(assign, null, request);
     }
+  }
+
+  /** The innermost of the program's methods has answered the request. Its login may forget the client from here on. */
+  public static void answered() {
+    if (!off()) quietly(() -> OwnRights.run((PrivilegedAction<Void>) () -> {
+      Arrivals.answered(ServedRequest.object());
+      return null;
+    }));
   }
 
   /** The request is answered. This thread will serve others. */
@@ -490,5 +523,7 @@ public final class Operations {
     Answers.forget();
     Contents.forget();
     Unpacking.forget();
+    Lookups.forget();
+    Arrivals.goOn(null);
   }
 }

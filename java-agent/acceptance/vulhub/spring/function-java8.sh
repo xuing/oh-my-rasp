@@ -117,6 +117,6 @@ if docker exec "$protected_name" sh -c "test -e '${success_file}'"; then
   echo "protected Spring Cloud Function created ${success_file} despite the agent" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Spring Cloud Function CVE-2022-22963" request_expression_header spel_runtime
+ohmyrasp_expect_block "$protected_log" "Spring Cloud Function CVE-2022-22963" write_code
 
 echo "vulhub Spring Cloud Function CVE-2022-22963 Java8 acceptance passed"

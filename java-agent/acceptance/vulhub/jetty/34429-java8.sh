@@ -134,7 +134,7 @@ for entry in "${variants[@]}"; do
     exit 1
   fi
   OHMYRASP_EVENT_TEXT="$path" ohmyrasp_expect_block "$protected_log" "Jetty CVE-2021-34429 (${tag}: ${path})" \
-    request_internal_resource request_path_confusion
+    mislead_check
 done
 
 # Post-attack benign request stays healthy with zero extra detections

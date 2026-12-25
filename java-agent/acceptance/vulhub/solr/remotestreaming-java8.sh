@@ -130,6 +130,6 @@ if [[ "$protected_status" == "000" ]] \
   echo "protected Solr RemoteStreaming request was not blocked before passwd disclosure" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Solr RemoteStreaming file read" readFile_unwanted
+ohmyrasp_expect_block "$protected_log" "Solr RemoteStreaming file read" read_private
 
 echo "vulhub Solr RemoteStreaming file read Java8 acceptance passed"

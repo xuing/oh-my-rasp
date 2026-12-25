@@ -139,6 +139,6 @@ if docker exec "$protected_name" test -e "$marker"; then
   echo "protected Struts2 S2-009 created ${marker} despite the agent; status=${protected_status}" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Struts2 S2-009" ognl_blacklist request_expression_parameter
+ohmyrasp_expect_block "$protected_log" "Struts2 S2-009" write_code
 
 echo "vulhub Struts2 S2-009 Java8 acceptance passed"

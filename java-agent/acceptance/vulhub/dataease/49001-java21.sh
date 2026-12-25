@@ -172,9 +172,9 @@ if grep -q '"kind":"detection"' "$protected_log"; then
 fi
 
 protected_wrong_status="$(get_user_info "$protected_port" "$wrong_jwt" "${protected_dir}/wrong-signature")"
-if [[ ! "$protected_wrong_status" =~ ^[45][0-9]{2}$ ]]; then
+if [[ ! "$protected_wrong_status" =~ ^(302|[45][0-9]{2})$ ]]; then
   cat "${protected_dir}/wrong-signature.body" >&2 || true
-  echo "protected DataEase wrong-signature JWT returned ${protected_wrong_status}, expected an HTTP rejection" >&2
+  echo "protected DataEase wrong-signature JWT returned ${protected_wrong_status}, expected an HTTP rejection or the page for blocked requests" >&2
   exit 1
 fi
 OHMYRASP_EVENT_TEXT='"decision_basis":"rejected_token_dispatch"' \

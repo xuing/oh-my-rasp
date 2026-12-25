@@ -7,10 +7,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.ohmyrasp.agent.core.Language;
 import io.ohmyrasp.agent.core.Load;
+import io.ohmyrasp.agent.core.Operation;
 import io.ohmyrasp.agent.core.Query;
 import io.ohmyrasp.agent.core.Request.Input;
 import io.ohmyrasp.agent.core.Request;
 import io.ohmyrasp.agent.core.Start;
+import io.ohmyrasp.agent.model.RequestContext;
 import java.io.ByteArrayOutputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -50,6 +52,14 @@ class ArrivalsTest {
 
   private static Load load(String from) {
     return new Load(from, false);
+  }
+
+  /** The message that {@code operation} is compared with when this thread does it, and no servlet container says for whom. */
+  private static Arrival behind(Operation operation) {
+    var seen = new Live(operation, RequestContext.empty(), null);
+    Sent request = seen.request();
+    if (request == null) seen.isTheProgramsOwn();
+    return (Arrival) request;
   }
 
   @Test
@@ -96,25 +106,25 @@ class ArrivalsTest {
   void workInAnotherThreadIsFoundByWhatItDoes() {
     new Client().sends("GET /lookup?name=ldap://one.example/a HTTP/1.1\r\n\r\n");
     new Client().sends("GET /news HTTP/1.1\r\n\r\n");
-    Arrival behind = CompletableFuture.supplyAsync(() -> Arrivals.behind(load("ldap://one.example/a"))).join();
+    Arrival behind = CompletableFuture.supplyAsync(() -> behind(load("ldap://one.example/a"))).join();
     assertNotNull(behind);
     assertEquals("/lookup", behind.context().uri());
-    assertNull(Arrivals.behind(load("ldap://of.the.program.itself/a")));
-    assertNull(Arrivals.behind(new Start(List.of("uptime"), List.of())));
+    assertNull(behind(load("ldap://of.the.program.itself/a")));
+    assertNull(behind(new Start(List.of("uptime"), List.of())));
   }
 
   @Test
   void whatTheProgramDoesAnywayNobodyCanAskFor() {
     new Client().sends("GET /lookup?name=ldap://asked.example/a HTTP/1.1\r\n\r\n");
-    for (int i = 0; i < 2; i++) assertNotNull(CompletableFuture.supplyAsync(() -> Arrivals.behind(load("ldap://asked.example/a"))).join());
+    for (int i = 0; i < 2; i++) assertNotNull(CompletableFuture.supplyAsync(() -> behind(load("ldap://asked.example/a"))).join());
 
     Load own = load("ldap://directory.corp.example/users");
-    assertNull(Arrivals.behind(own));
+    assertNull(behind(own));
     CompletableFuture.runAsync(() -> new Client().sends("GET /lookup?name=ldap://directory.corp.example/users HTTP/1.1\r\n\r\n")).join();
-    assertNull(Arrivals.behind(own));
+    assertNull(behind(own));
     // The thread that serves the message does what it asks for.
     new Client().sends("GET /lookup?name=ldap://directory.corp.example/users HTTP/1.1\r\n\r\n");
-    assertNotNull(Arrivals.behind(own));
+    assertNotNull(behind(own));
   }
 
   @Test
@@ -126,7 +136,7 @@ class ArrivalsTest {
   }
 
   private static Arrival elsewhere(String statement) {
-    return CompletableFuture.supplyAsync(() -> Arrivals.behind(new Query(statement, Language.SQL))).join();
+    return CompletableFuture.supplyAsync(() -> behind(new Query(statement, Language.SQL))).join();
   }
 
   @Test
@@ -139,7 +149,7 @@ class ArrivalsTest {
 
     new Client().sends("GET /lookup?name=ldap://old.example/a HTTP/1.1\r\n\r\n");
     for (int i = 0; i < 1100; i++) new Client().sends("GET /news/" + i + " HTTP/1.1\r\n\r\n");
-    assertNull(Arrivals.behind(load("ldap://old.example/a")));
+    assertNull(behind(load("ldap://old.example/a")));
   }
 
   @Test
@@ -170,6 +180,6 @@ class ArrivalsTest {
     ByteBuffer answer = ByteBuffer.allocate(64).put("GET /lookup?name=ldap://mine.example/a HTTP/1.1\r\n\r\n".getBytes(StandardCharsets.UTF_8));
     Arrivals.received(connection, answer, answer.position());
     assertEquals(before, Arrivals.here());
-    assertNull(Arrivals.behind(load("ldap://mine.example/a")));
+    assertNull(behind(load("ldap://mine.example/a")));
   }
 }

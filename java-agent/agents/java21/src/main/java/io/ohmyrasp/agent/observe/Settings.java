@@ -4,6 +4,7 @@ import io.ohmyrasp.agent.platform.Platform;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import java.io.File;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.LinkedHashSet;
@@ -31,12 +32,12 @@ final class Settings {
   private static final Set<String> READ = ConcurrentHashMap.newKeySet();
   private static volatile Settings last;
 
-  private final Object application;
+  private final WeakReference<Object> application;
   private final long at = System.currentTimeMillis();
   private final Set<String> places = new LinkedHashSet<>();
 
   private Settings(Object application) {
-    this.application = application;
+    this.application = new WeakReference<>(application);
     for (String value : System.getenv().values()) addPlaces(value, places);
     for (String name : Platform.propertyNames()) addPlaces(System.getProperty(name), places);
     for (String file : READ) addPlaces(textOf(file), places);
@@ -52,7 +53,7 @@ final class Settings {
   static Set<String> places(Object request) {
     Object application = Ask.of(request, "getServletContext");
     Settings known = last;
-    if (known == null || known.application != application || System.currentTimeMillis() - known.at > FRESH) last = known = new Settings(application);
+    if (known == null || known.application.get() != application || System.currentTimeMillis() - known.at > FRESH) last = known = new Settings(application);
     return known.places;
   }
 
@@ -75,10 +76,14 @@ final class Settings {
   static String newScript(String name) {
     if (name == null) return null;
     File file = new File(name);
-    // Some disks only keep the second.
-    if (file.length() > LARGEST || file.lastModified() < STARTED - 1000) return null;
+    if (file.length() > LARGEST || !isNew(file)) return null;
     String text = contentOf(file).trim();
     return text.isEmpty() || text.indexOf('\0') >= 0 ? null : text;
+  }
+
+  /** Whether somebody wrote the file after this program started. Some disks only keep the second. */
+  static boolean isNew(File file) {
+    return file.lastModified() >= STARTED - 1000;
   }
 
   private static String contentOf(File file) {

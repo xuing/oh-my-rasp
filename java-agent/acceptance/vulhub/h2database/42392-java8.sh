@@ -193,6 +193,6 @@ if ! grep -q '^TIMEOUT ' "$protected_listener"; then
   echo "protected H2 CVE-2021-42392 login still reached the outbound LDAP listener" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "H2 CVE-2021-42392" request_jndi_lookup jndi_disable_all
+ohmyrasp_expect_block "$protected_log" "H2 CVE-2021-42392" load_code
 
 echo "vulhub H2 CVE-2021-42392 Java8 acceptance passed"

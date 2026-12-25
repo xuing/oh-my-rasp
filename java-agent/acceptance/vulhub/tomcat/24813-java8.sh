@@ -259,7 +259,7 @@ run_protected() {
   fi
   status="$(trigger_session_load "$protected_port" "${protected_dir}/session-load.response")"
   printf 'protected_session_load_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
-  ohmyrasp_expect_block "$protected_log" "Tomcat CVE-2025-24813" deserialization_session_file
+  ohmyrasp_expect_block "$protected_log" "Tomcat CVE-2025-24813" create_type
   sleep 2
   assert_no_dns_query "$protected_domain"
 }

@@ -112,7 +112,7 @@ public record UseFile(String path, Use use, boolean served, String content) impl
   @Override
   public boolean isHarmless(Request request) {
     if (changes() || Places.isPrivate(path) || Places.climbs(path)) return false;
-    return request == null || !request.climbs();
+    return request == null || !request.index().climbs();
   }
 
   @Override
@@ -123,6 +123,11 @@ public record UseFile(String path, Use use, boolean served, String content) impl
   @Override
   public boolean isRare() {
     return content != null || Places.isMachines(path) || Places.climbs(path);
+  }
+
+  @Override
+  public boolean isKept() {
+    return isRare();
   }
 
   @Override

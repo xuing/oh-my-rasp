@@ -236,7 +236,7 @@ run_protected() {
     exit 1
   fi
   OHMYRASP_EVENT_TEXT="http://127.0.0.1:${codebase_port}/" \
-    ohmyrasp_expect_block "$protected_log" "Java RMI codebase" classloader_remote
+    ohmyrasp_expect_block "$protected_log" "Java RMI codebase" load_code
 }
 
 rm -rf "$baseline_dir" "$protected_dir"

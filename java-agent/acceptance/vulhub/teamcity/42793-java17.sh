@@ -215,7 +215,13 @@ run_protected() {
     exit 1
   fi
 
-  status="$(run_debug_id "$protected_port" "$protected_dir")"
+  # TeamCity reads the setting that the exploit wrote only after a while, and nothing starts before.
+  for attempt in $(seq 1 30); do
+    status="$(run_debug_id "$protected_port" "$protected_dir")"
+    printf 'debug_id_attempt=%s status=%s\n' "$attempt" "$status" >> "${protected_dir}/attempts.log"
+    grep -Fq 'rest.debug.processes.enable' "${protected_dir}/debug-id.response" || break
+    sleep 1
+  done
   if [[ "$status" == "200" ]] && grep -Fq 'StdOut:uid=' "${protected_dir}/debug-id.response"; then
     cat "${protected_dir}/debug-id.response" >&2 || true
     echo "protected TeamCity CVE-2023-42793 still executed id through debug processes" >&2
@@ -226,7 +232,7 @@ run_protected() {
     echo "protected TeamCity CVE-2023-42793 response leaked command output" >&2
     exit 1
   fi
-  ohmyrasp_expect_block "$protected_log" "TeamCity CVE-2023-42793" request_debug_process_launch
+  ohmyrasp_expect_block "$protected_log" "TeamCity CVE-2023-42793" start_program
   # The event keeps the scheme of the Authorization header and hides the token: "Bearer [redacted]".
   if grep -Fq -- "$(cat "${protected_dir}/token.txt")" "$protected_log" \
       || grep -Eq 'Bearer [^[]|eyJ|exePath=id' "$protected_log"; then

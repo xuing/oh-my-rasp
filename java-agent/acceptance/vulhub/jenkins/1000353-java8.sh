@@ -252,8 +252,7 @@ run_protected() {
 
   docker exec "$protected_name" rm -f "$marker"
   send_cli_payload "$protected_port" "${protected_dir}/cli-exploit.response"
-  ohmyrasp_expect_block "$protected_log" "Jenkins CVE-2017-1000353" \
-    deserialization_blacklist deserialization_signed_object
+  ohmyrasp_expect_block "$protected_log" "Jenkins CVE-2017-1000353" create_type
   if container_has_marker "$protected_name"; then
     cat "$protected_log" >&2 || true
     echo "Jenkins CVE-2017-1000353 protected marker was created despite block" >&2

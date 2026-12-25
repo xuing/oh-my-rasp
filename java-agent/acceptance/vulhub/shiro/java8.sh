@@ -166,7 +166,7 @@ run_case() {
     echo "protected Shiro ${version} exploit path was not blocked" >&2
     exit 1
   fi
-  ohmyrasp_expect_block "$protected_log" "Shiro ${version}" request_path_confusion
+  ohmyrasp_expect_block "$protected_log" "Shiro ${version}" mislead_check
 }
 
 run_case \

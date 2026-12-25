@@ -142,7 +142,7 @@ wait_for_marker() {
 
 wait_for_block_without_marker() {
   # The broker starts its filter servers on a 30 second timer, so the block comes later than the attack.
-  OHMYRASP_BLOCK_WAIT=120 ohmyrasp_expect_block "$protected_log" "RocketMQ CVE-2023-33246" command_config_injection
+  OHMYRASP_BLOCK_WAIT=120 ohmyrasp_expect_block "$protected_log" "RocketMQ CVE-2023-33246" run_script
   if docker exec "$protected_name" test -f "$marker"; then
     cat "$protected_log" >&2 || true
     echo "protected RocketMQ created ${marker} after the block event" >&2

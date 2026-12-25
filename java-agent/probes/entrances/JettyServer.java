@@ -18,6 +18,7 @@ public final class JettyServer {
         context.addServlet(new ServletHolder(new App.Page()), "/");
         context.addServlet(new ServletHolder(new App.Raw()), "/raw");
         context.addServlet(new ServletHolder(new App.Forward()), "/forward");
+        context.addServlet(new ServletHolder(new App.Settings()), "/settings");
         server.setHandler(context);
         server.start();
         App.serve(((ServerConnector) server.getConnectors()[0]).getLocalPort());

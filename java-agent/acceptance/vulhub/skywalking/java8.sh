@@ -237,7 +237,7 @@ run_protected() {
   status="$(post_graphql "$protected_port" "${protected_dir}/malicious-query.json" "${protected_dir}/malicious.response")"
   printf 'malicious status=%s\n' "$status" >> "${protected_dir}/attempts.log"
   OHMYRASP_EVENT_TEXT='"input_field":"metricName"' \
-    ohmyrasp_expect_block "$protected_log" "SkyWalking 8.3.0 metricName" sql_userinput
+    ohmyrasp_expect_block "$protected_log" "SkyWalking 8.3.0 metricName" query_grammar
   if grep -Fq 'select count(1) total from' "${protected_dir}/malicious.response"; then
     cat "${protected_dir}/malicious.response" >&2 || true
     echo "protected SkyWalking 8.3.0 still answered with the injected SQL statement" >&2

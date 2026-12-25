@@ -185,7 +185,7 @@ run_protected() {
     echo "XXL-JOB protected executor still created ${marker}" >&2
     exit 1
   fi
-  ohmyrasp_expect_block "$protected_log" "XXL-JOB /run" command_userinput
+  ohmyrasp_expect_block "$protected_log" "XXL-JOB /run" run_script
   copy_artifacts "$protected_project" "$protected_dir"
   cleanup_project "$protected_project"
 }

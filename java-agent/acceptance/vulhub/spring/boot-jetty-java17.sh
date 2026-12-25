@@ -144,7 +144,7 @@ if grep -q '^root:.*:0:0:' "${protected_dir}/ghostbits-passwd.body"; then
   echo "protected Spring Boot Jetty CVE-2025-41242 request still read /etc/passwd" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Spring Boot Jetty CVE-2025-41242" request_path_confusion readFile_unwanted
+ohmyrasp_expect_block "$protected_log" "Spring Boot Jetty CVE-2025-41242" read_private
 if [[ "$protected_status" == "200" ]]; then
   cat "${protected_dir}/ghostbits-passwd.headers" >&2 || true
   cat "${protected_dir}/ghostbits-passwd.body" >&2 || true

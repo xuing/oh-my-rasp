@@ -140,8 +140,7 @@ run_protected() {
   status="$(post_programexport "$protected_port" "${protected_dir}/programexport-id.response")"
   printf 'protected_programexport_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
   # The empty login with requirePasswordChange=Y is this CVE, in the request with the Groovy command.
-  ohmyrasp_expect_block "$protected_log" "OFBiz CVE-2023-51467" \
-    request_empty_credential_bypass script_runtime
+  ohmyrasp_expect_block "$protected_log" "OFBiz CVE-2023-51467" start_program
   if grep -Fq "java.lang.Exception: uid=0(root)" "${protected_dir}/programexport-id.response"; then
     cat "${protected_dir}/programexport-id.response" >&2 || true
     echo "protected OFBiz still returned command output from ProgramExport Groovy" >&2

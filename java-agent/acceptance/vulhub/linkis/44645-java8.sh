@@ -289,7 +289,7 @@ run_protected() {
   local status
   status="$(connect_datasource "$protected_port" "$malicious_body" "${protected_dir}/malicious-connect.json")"
   printf 'malicious_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
-  ohmyrasp_expect_block "$protected_log" "Linkis CVE-2022-44645" jdbc_mysql_deserialization
+  ohmyrasp_expect_block "$protected_log" "Linkis CVE-2022-44645" change_settings
   wait_for_rogue_no_connection "$protected_dir"
   copy_logs "$protected_name" "$protected_dir"
   docker rm -f "$protected_name" "$rogue_name" >/dev/null 2>&1 || true

@@ -103,6 +103,7 @@ final class Places {
 
   /** Whether a path goes above the place it starts from. */
   static boolean climbs(String path) {
+    if (path.indexOf("..") < 0) return false;
     int depth = 0;
     int from = 0;
     for (int at = 0; at <= path.length(); at++) {

@@ -126,6 +126,6 @@ if [[ "$protected_status" == "000" ]] \
   echo "protected Solr XML parser payload was not blocked before passwd disclosure" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Solr XML parser XXE" xxe_protocol
+ohmyrasp_expect_block "$protected_log" "Solr XML parser XXE" read_private
 
 echo "vulhub Solr CVE-2017-12629 XML parser XXE Java8 acceptance passed"

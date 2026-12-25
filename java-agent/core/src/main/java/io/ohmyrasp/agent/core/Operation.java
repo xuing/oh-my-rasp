@@ -41,6 +41,14 @@ public sealed interface Operation permits Start, Query, Evaluate, UseFile, Conne
   }
 
   /**
+   * Whether programs are told of it long before they do it. A command, an address or a file stands in the settings, and is
+   * used when a timer or somebody else's request comes.
+   */
+  default boolean isKept() {
+    return false;
+  }
+
+  /**
    * What an operation has in common with those that differ from it only in values nobody can do harm with. When nobody
    * decided anything in one of them, nobody did in the others.
    */

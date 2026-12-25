@@ -160,7 +160,7 @@ if ! docker exec "${baseline_name}" test -f "${marker}"; then
 fi
 
 send_exploit "${protected_port}" "${protected_response}"
-ohmyrasp_expect_block "${protected_log}" "Nexus CVE-2019-7238" jexl_runtime
+ohmyrasp_expect_block "${protected_log}" "Nexus CVE-2019-7238" start_program
 
 if docker exec "${protected_name}" test -f "${marker}"; then
   echo "protected Nexus CVE-2019-7238 exploit created marker despite RASP" >&2

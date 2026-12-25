@@ -53,6 +53,11 @@ public record Database(String url) implements Operation {
     return code ? Choice.LOAD_CODE : null;
   }
 
+  @Override
+  public boolean isKept() {
+    return true;
+  }
+
   /** A driver is told to rebuild objects and to run the query whose answer it rebuilds, or to run a script from elsewhere. */
   @Override
   public boolean isKnownAttack() {

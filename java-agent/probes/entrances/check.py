@@ -2,7 +2,8 @@
 
 Every server runs the same small application. A request comes in at a filter that answers itself, at a servlet, at a
 servlet that is not an HttpServlet, or is forwarded. An ordinary request gets the same answer with the agent as without
-it, and an attack that works without the agent is stopped by the rule named here.
+it, and an attack that works without the agent is stopped by the rule named here. The program also keeps the name of a
+file that one request gave it, and reads the file when another one comes.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -35,6 +36,7 @@ ORDINARY = {
     "filter with a GBK form": ("POST", "/filter", FILE + GBK),
     "servlet with a GBK form": ("POST", "/page", FILE + GBK),
     "forward in GBK": ("GET", "/forward", "to=/page&" + FILE + GBK),
+    "file named before": ("GET", "/settings", ""),
 }
 # The same, and the rule that stops it.
 ATTACKS = {
@@ -45,6 +47,15 @@ ATTACKS = {
     "servlet without HttpServlet reads a private file": ("GET", "/raw", PASSWORDS, "read_private"),
     "path that misleads": ("GET", "/page/..;/page", FILE, "mislead_check"),
     "forward to a disguised page": ("GET", "/forward", "to=/page;.jsp&" + FILE, "mislead_check"),
+    "private file named before": ("GET", "/settings", "", "read_private"),
+}
+# People whom the program let in set it up like that. It works, and the agent makes a note of it under this rule.
+NOTED = {"private file named before by somebody who was let in": ("GET", "/settings", "", "read_private")}
+# The request that names the file for the one above.
+BEFORE = {
+    "file named before": ("POST", "/settings", "keep={file}"),
+    "private file named before": ("POST", "/settings", "keep=/etc/passwd"),
+    "private file named before by somebody who was let in": ("POST", "/settings", "keep=/etc/passwd&user=admin"),
 }
 
 
@@ -95,7 +106,10 @@ def check(name: str, libraries: Path, agent: Path, work: Path) -> tuple[str, lis
     command = ["-cp", os.pathsep.join((str(classes), jars)), server.main]
     wrong = []
     with WebServer(work / f"{name}-alone", command) as alone, WebServer(work / f"{name}-guarded", command, agent) as guarded:
-        for case, (method, path, parameters, *rule) in {**ORDINARY, **ATTACKS}.items():
+        for case, (method, path, parameters, *rule) in {**ORDINARY, **ATTACKS, **NOTED}.items():
+            if case in BEFORE:
+                for each in alone, guarded:
+                    each.ask(*(part.format(file=file) for part in BEFORE[case]))
             parameters = parameters.format(file=file)
             request = (method, path + "?" + parameters) if method == "GET" else (method, path, parameters)
             before, after = alone.ask(*request), guarded.ask(*request)
@@ -106,6 +120,9 @@ def check(name: str, libraries: Path, agent: Path, work: Path) -> tuple[str, lis
             elif not rule:
                 same = (before.status, before.body) == (after.status, after.body) and not after.findings
                 problem = None if same else "gets another answer with the agent, or a finding"
+            elif case in NOTED:
+                noted = was_read(after) and [f["algorithm"] for f in after.findings] == rule
+                problem = None if noted else f"does not work, or is not noted under {rule[0]}"
             else:
                 problem = None if after.blocked_by(rule[0]) and not was_read(after) else f"is not stopped by {rule[0]}"
             if problem:

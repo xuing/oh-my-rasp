@@ -193,7 +193,7 @@ if ! grep -Fq "AJP_STATUS=200" "${baseline_response}" \
 fi
 
 send_ajp_webxml_read "${protected_ajp_port}" "${protected_response}"
-ohmyrasp_expect_block "${protected_log}" "Tomcat CVE-2020-1938" request_forged_include_attribute
+ohmyrasp_expect_block "${protected_log}" "Tomcat CVE-2020-1938" known_attack
 
 if grep -Fq "<web-app" "${protected_response}" || grep -Fq "Welcome to Tomcat" "${protected_response}"; then
   echo "protected Tomcat CVE-2020-1938 disclosed WEB-INF/web.xml despite RASP" >&2

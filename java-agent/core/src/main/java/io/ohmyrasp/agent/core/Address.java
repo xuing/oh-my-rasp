@@ -62,12 +62,34 @@ public final class Address {
     return port.isEmpty() || port.equals(port(url, to));
   }
 
+  /**
+   * Whether the author of the part wrote more than the name of the server that the URL leads to: a protocol, or a path. The
+   * address of a database has both, and what is said there is still up to the program.
+   */
+  static boolean isMoreThanHost(String url, Part part) {
+    String known = part.known();
+    if (known == null) return true;
+    if (known.regionMatches(true, 0, "jdbc:", 0, 5)) return false;
+    int from = known.indexOf(url.substring(part.from(), part.to())) + hostStart(url) - part.from();
+    int to = from + host(url).length();
+    String port = port(known, to);
+    if (!port.isEmpty()) to += 1 + port.length();
+    return known.lastIndexOf("://", from) >= 0 || to + 1 < known.length() && known.charAt(to) == '/';
+  }
+
   /** The port that follows a host which ends at {@code end}, or nothing. */
   private static String port(String text, int end) {
     if (end >= text.length() || text.charAt(end) != ':') return "";
     int to = end + 1;
     while (to < text.length() && Character.isDigit(text.charAt(to))) to++;
     return text.substring(end + 1, to);
+  }
+
+  /** The port that the URL leads to, or -1 when it does not say. */
+  static int port(String url) {
+    String port = port(url, hostStart(url) + host(url).length());
+    if (!port.isEmpty()) return port.length() > 5 ? -1 : Integer.parseInt(port);
+    return url.regionMatches(true, 0, "http:", 0, 5) ? 80 : url.regionMatches(true, 0, "https:", 0, 6) ? 443 : -1;
   }
 
   static String host(String url) {

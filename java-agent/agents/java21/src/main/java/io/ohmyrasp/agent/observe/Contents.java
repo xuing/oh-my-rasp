@@ -51,10 +51,12 @@ public final class Contents {
     BEGUN.set(new Contents(kind, source, request, stack.get(caller), outer));
   }
 
-  /** The request that this thread served is answered, and with it everything that was interpreted for it. */
+  /** The request that this thread served is answered. What was interpreted for it is over. */
   static void forget() {
     Contents begun = BEGUN.get();
-    while (begun != null && begun.request instanceof Inputs) begun = begun.outer;
+    if (begun == null) return;
+    List<Frame> stack = CallStack.walk().frames();
+    while (begun != null && begun.positionOn(stack, 0) < 0) begun = begun.outer;
     if (begun == null) BEGUN.remove();
     else BEGUN.set(begun);
   }
@@ -152,6 +154,19 @@ public final class Contents {
       if (stack.get(i).type().equals(type) && stack.get(i).method().equals(method)) return i;
     }
     return -1;
+  }
+
+  /**
+   * Whether a host is looked up only because an object stream holds a map of URLs. Nobody keeps such a map, but it needs
+   * nothing except the platform, so attackers send one to learn whether their stream is read.
+   */
+  static boolean hashesUrl() {
+    boolean[] hashes = {false};
+    Platform.get().callers((type, name, method) -> {
+      hashes[0] = name.equals("java.net.URL") && method.equals("hashCode");
+      return !hashes[0] && (name.startsWith("java.net.") || name.startsWith("io.ohmyrasp.agent."));
+    });
+    return hashes[0] && on(CallStack.walk(), null) instanceof Content content && content.kind() == Content.Kind.OBJECTS;
   }
 
   private static boolean rebuildsObjects(Frame frame) {

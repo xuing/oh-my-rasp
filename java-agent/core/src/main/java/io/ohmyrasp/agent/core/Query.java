@@ -35,7 +35,7 @@ public record Query(String text, Language language) implements Operation {
   /** Whether {@code part} contains an instruction to the database to run code. */
   private static boolean runsCode(Tokens tokens, Part part) {
     List<Token> list = tokens.list();
-    for (int i = 0; i < list.size(); i++) {
+    for (int i = tokens.at(part.from()); i < list.size() && list.get(i).from() < part.to(); i++) {
       if (!part.covers(list.get(i).from(), list.get(i).to())) continue;
       if (list.get(i).kind() == Kind.LITERAL && tokens.text(list.get(i)).regionMatches(true, 1, "derby.database.classpath", 0, 24)) return true;
       for (List<String> words : CODE) if (tokens.has(words, i)) return true;

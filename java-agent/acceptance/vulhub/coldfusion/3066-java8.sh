@@ -186,7 +186,7 @@ run_protected() {
   local status
   status="$(send_amf_payload "$protected_port" "${protected_dir}/amf.response")"
   printf 'protected_amf_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
-  ohmyrasp_expect_block "$protected_log" "ColdFusion CVE-2017-3066" deserialization_gadget
+  ohmyrasp_expect_block "$protected_log" "ColdFusion CVE-2017-3066" create_type
   if docker exec "$protected_name" test -f "$marker"; then
     docker exec "$protected_name" ls -l "$marker" >&2 || true
     echo "protected ColdFusion CVE-2017-3066 marker was created despite block" >&2
