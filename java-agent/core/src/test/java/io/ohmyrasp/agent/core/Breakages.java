@@ -66,6 +66,8 @@ final class Breakages {
 
   /** Methods that only word a sentence for a person. Nothing there can change a verdict. */
   private static final Set<String> SENTENCES = Set.of("Verdict.explain", "Frame.toString");
+  /** Methods that only an initializer calls. They have done their work when their class is loaded, and breaking them later breaks nothing. */
+  private static final Set<String> INITIALIZERS = Set.of("CommandLine.table", "Written.Kinds.mark");
   /** The class whose texts say what a choice means, also for a person. */
   private static final String MEANINGS = "Choice";
 
@@ -184,7 +186,7 @@ final class Breakages {
       // An enumeration makes its rows when it is loaded, and never again.
       Element type = trees.getElement(getCurrentPath()).getEnclosingElement();
       int first = found.size();
-      atStart = method.getReturnType() == null && type.getKind() == ElementKind.ENUM;
+      atStart = method.getReturnType() == null && type.getKind() == ElementKind.ENUM || INITIALIZERS.contains(where());
       super.visitMethod(method, nothing);
       if (atStart) fillsAtStart(type, first);
       atStart = false;
@@ -416,11 +418,11 @@ final class Breakages {
         TypeMirror declared = ((ExecutableElement) trees.getElement(method)).getReturnType();
         Element kind = declared.getKind() == TypeKind.DECLARED ? ((javax.lang.model.type.DeclaredType) declared).asElement() : null;
         if (kind == null || kind.getKind() != ElementKind.ENUM) return;
-        wrap(expression, "Broken.some(" + add("returns a " + kind.getSimpleName() + " for nothing", false) + ", " + kind + ".class, ", ")");
+        wrap(expression, "Broken.some(" + add("returns a " + kind.getSimpleName() + " for nothing", atStart) + ", " + kind + ".class, ", ")");
       } else if (type.getKind().isPrimitive()) {
-        if (type.getKind() == TypeKind.INT || type.getKind() == TypeKind.LONG) wrap(expression, "Broken.number(" + add("returns 0 for " + text(expression), false) + ", ", ")");
+        if (type.getKind() == TypeKind.INT || type.getKind() == TypeKind.LONG) wrap(expression, "Broken.number(" + add("returns 0 for " + text(expression), atStart) + ", ", ")");
       } else if (!(expression instanceof LiteralTree)) {
-        wrap(expression, "Broken.nothing(" + add("returns nothing for " + text(expression), false) + ", ", ")");
+        wrap(expression, "Broken.nothing(" + add("returns nothing for " + text(expression), atStart) + ", ", ")");
       }
     }
 
