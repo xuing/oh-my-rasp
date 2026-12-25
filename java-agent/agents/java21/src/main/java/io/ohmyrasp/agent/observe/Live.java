@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.observe;
 
 import io.ohmyrasp.agent.core.Action;
+import io.ohmyrasp.agent.core.Connect;
 import io.ohmyrasp.agent.core.Content;
 import io.ohmyrasp.agent.core.Frame;
 import io.ohmyrasp.agent.core.Judge;
@@ -46,6 +47,17 @@ final class Live implements Observation {
   @Override
   public Operation operation() {
     return operation;
+  }
+
+  /**
+   * Whether a class loader looks somewhere for a class. Where it looks was decided when it was made. And it holds locks. To
+   * answer a question of ours, the program may need a class that another thread is loading, and that one may wait for us. So
+   * nobody is asked anything here, not even who the client is.
+   */
+  boolean isLoaders() {
+    boolean looks = operation instanceof Connect || operation instanceof UseFile file && (file.use() == UseFile.Use.READ || file.use() == UseFile.Use.LIST);
+    if (!looks || Checkpoint.witness == null && operation.isHarmless(context.active() ? Inputs.of(context) : Arrivals.here())) return false;
+    return CallStack.isLoading();
   }
 
   private CallStack callStack() {

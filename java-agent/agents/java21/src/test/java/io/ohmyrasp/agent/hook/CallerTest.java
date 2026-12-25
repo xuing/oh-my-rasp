@@ -11,11 +11,13 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.List;
 import org.apache.shiro.util.ThreadContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 /** Who the client is, by the program's own login, and where he is. What he may do hangs on both. */
@@ -97,6 +99,45 @@ class CallerTest extends ProgramTest {
     // Anybody can have made the cookie, as CVE-2016-4437 showed.
     ThreadContext.subject = new ThreadContext.Subject(false, true);
     assertEquals(Caller.NOT_KNOWN, caller(page()));
+  }
+
+  /** A session that tells what it was asked for. */
+  public record Curious(List<String> questions) {
+    public Object getAttribute(String asked) {
+      questions.add(asked);
+      return null;
+    }
+  }
+
+  /**
+   * While a loader loads a class, it holds locks. To answer us, the program may need a class that another thread is loading,
+   * and that thread may wait for one of these locks. MeterSphere stood still like that, one time in four.
+   */
+  @Test
+  void aClassLoaderAtWorkIsLeftAlone() {
+    var questions = new ArrayList<String>();
+    FakeRequest request = FakeRequest.get("/show").with("name", "/etc/shadow").session(new Curious(questions));
+    Executable looks = () -> {
+      OhMyRaspHooks.beforeRead(request.getParameter("name"));
+      OhMyRaspHooks.afterList(new String[0], request.getParameter("name"));
+      OhMyRaspHooks.beforeUrlOpen(URI.create("file:" + request.getParameter("name")).toURL());
+    };
+    var loader = new ClassLoader(null) {
+      @Override
+      protected Class<?> loadClass(String name, boolean resolve) {
+        allowed(looks);
+        return Object.class;
+      }
+    };
+    serve(request, () -> {
+      questions.clear();
+      loader.loadClass("shop.Order");
+      assertEquals(List.of(), questions);
+      assertEquals(List.of(), events());
+      refused(looks);
+      assertEquals("userLogin", questions.get(0));
+      assertEquals(List.of("read_private block"), events());
+    });
   }
 
   @Test

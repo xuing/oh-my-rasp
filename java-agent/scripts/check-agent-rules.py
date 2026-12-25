@@ -8,6 +8,7 @@ Checked here, with comments and string literals masked out so examples in prose 
   - preloaded static initialisers do not construct JDK objects that freeze runtime settings;
   - OhMyRaspHooks methods do nothing while the agent is inactive, and otherwise only pass on;
   - every method of OhMyRaspHooks that a table or a module in asm/ calls exists with those types;
+  - only a few classes have code of the program run or ask one of its class loaders;
   - core uses only Java, names products only in the classes made for it, and stays small;
   - acceptance scripts live in the directories the coverage tooling scans.
 
@@ -333,6 +334,27 @@ def check_table_hooks(root: Path) -> list[Violation]:
     return found
 
 
+# How the agent has code of the program run, or asks one of its class loaders.
+QUESTION = re.compile(r"\.\s*(?:invoke|newInstance|loadClass|getResource|getResources|getResourceAsStream)\s*\(|\bClass\s*\.\s*forName\s*\(")
+MAY_ASK = frozenset({"Ask", "Code", "HookEmission", "Login", "ReactorWork"})
+WATCHING = ("agents/java21/src/main/java/io/ohmyrasp/agent/hook", "agents/java21/src/main/java/io/ohmyrasp/agent/observe")
+
+
+def check_questions(root: Path) -> list[Violation]:
+    """A thread that loads a class holds locks, and the answer may need a class that another thread is loading and that waits
+    for them. Operations.judge leaves a class loader at work alone for that reason. A new place that asks has to be seen."""
+    found: list[Violation] = []
+    for path in sorted(path for start in WATCHING for path in (root / start).rglob("*.java")):
+        if path.stem in MAY_ASK:
+            continue
+        masked = mask_java(path.read_text(encoding="utf-8"))
+        for match in QUESTION.finditer(masked):
+            found.append(Violation(path.relative_to(root), line_of(masked, match.start()),
+                                   f"asks the program or a class loader; use {', '.join(sorted(MAY_ASK))}, or add the class to that list when no "
+                                   "thread can get there that is loading a class"))
+    return found
+
+
 # The name of a class or a package, or of a program or product that people install.
 PRODUCT = re.compile(
     r"\b(?:org|com|net|io|javax?|jakarta|sun|jdk)[./][a-z]\w*"
@@ -389,7 +411,7 @@ def check_acceptance_layout(root: Path) -> list[Violation]:
 
 def check_tree(root: Path = ROOT) -> list[Violation]:
     return (check_launcher(root) + check_static_initializers(root) + check_hooks_facade(root) +
-            check_table_hooks(root) + check_core(root) + check_acceptance_layout(root))
+            check_table_hooks(root) + check_questions(root) + check_core(root) + check_acceptance_layout(root))
 
 
 def main(argv: list[str] | None = None) -> int:

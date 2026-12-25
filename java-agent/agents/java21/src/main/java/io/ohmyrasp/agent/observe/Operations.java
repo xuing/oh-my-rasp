@@ -96,6 +96,7 @@ public final class Operations {
       public Sent run() {
         long started = System.nanoTime();
         try {
+          if (seen.isLoaders()) return null;
           Verdict verdict = Checkpoint.judge(seen);
           RequestContext asking = seen.request() instanceof Arrival arrival ? arrival.context() : request;
           boolean isUnexplained = verdict.author() == Author.UNKNOWN && verdict.action() == Action.RECORD;
