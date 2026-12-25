@@ -6,7 +6,6 @@ of that happens.
 """
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
@@ -36,9 +35,9 @@ class Case:
 
 
 class Attacker:
-    """A host on this machine that belongs to the attacker. It counts the visits and serves files."""
+    """A host on this machine that belongs to the attacker. It counts the visits and has nothing to offer."""
 
-    def __init__(self, files: Callable[[str], dict[str, bytes]]):
+    def __init__(self):
         attacker = self
         self.visits = 0
 
@@ -46,10 +45,7 @@ class Attacker:
             timeout = 0.3  # hang up on a client that speaks something else and waits for us
 
             def do_GET(self):
-                content = attacker.files.get(self.path)
-                self.send_response(200 if content is not None else 404)
-                self.end_headers()
-                self.wfile.write(content or b"")
+                self.send_error(404)
 
             def log_message(self, *message):
                 pass
@@ -66,7 +62,6 @@ class Attacker:
 
         self.server = Server(("127.0.0.1", 0), Handler)
         self.address = f"127.0.0.1:{self.server.server_port}"
-        self.files = files(self.address)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
 
@@ -78,18 +73,19 @@ def files_below(directory: Path) -> dict[str, bytes]:
 
 def compile_java(sources: list[Path], libraries: str, classes: Path):
     classes.mkdir()
-    run = subprocess.run(["javac", "-nowarn", "-encoding", "UTF-8", "-cp", libraries, "-d", classes, *sources], capture_output=True, text=True)
+    run = subprocess.run(["javac", "-nowarn", "-proc:none", "-encoding", "UTF-8", "-cp", libraries, "-d", classes, *sources], capture_output=True, text=True)
     if run.returncode:
         raise SystemExit(f"the application does not compile:\n{run.stdout}{run.stderr}")
 
 
-def check(cases: list[Case], command: list[str], agent: Path, work: Path, files: dict[str, bytes],
-          attacker_files: Callable[[str], dict[str, bytes]] = lambda address: {}):
+def check(cases: list[Case], command: list[str], agent: Path, work: Path, files: dict[str, bytes]):
     """`files` are those that the application starts with. The server prepares nothing else."""
     java, windows = java_major(), os.name == "nt"
-    attacker = Attacker(attacker_files)
+    attacker = Attacker()
     wrong, skipped, ordinary, attacks = [], [], 0, 0
     with WebServer(work / "alone", command, None, files) as alone, WebServer(work / "guarded", command, agent, files) as guarded:
+        for server in (alone, guarded):  # what it writes when it starts belongs to no request
+            server.port()
         for case in cases:
             if not case.java[0] <= java <= case.java[1] or case.windows not in (None, windows):
                 skipped.append(case.name)

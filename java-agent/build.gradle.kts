@@ -124,6 +124,31 @@ tasks.register<Sync>("stageConnectionsProbe") {
     into(layout.buildDirectory.dir("connections-probe"))
 }
 
+// Expression languages, object builders and databases as applications have them, some at a version with a known hole. They
+// run beside the Tomcat 9 of stageEntrancesProbe.
+tasks.register<Sync>("stageLibrariesProbe") {
+    val libraries = listOf(
+        "org.springframework:spring-context:5.3.39", "ognl:ognl:3.1.12",
+        "org.apache.commons:commons-jexl:2.1.1", "org.apache.commons:commons-jexl3:3.2.1", "org.apache.groovy:groovy:4.0.31",
+        "org.mozilla:rhino:1.7.14", "org.apache-extras.beanshell:bsh:2.0b6", "com.googlecode.aviator:aviator:5.4.4",
+        "com.alibaba:QLExpress:3.3.4", "com.alibaba:qlexpress4:4.1.4", "org.apache.tomcat:tomcat-jasper-el:9.0.124",
+        "org.apache.velocity:velocity-engine-core:2.4.1", "org.freemarker:freemarker:2.3.33", "org.apache.commons:commons-text:1.9",
+        "commons-jxpath:commons-jxpath:1.3", "org.dom4j:dom4j:2.1.4", "jaxen:jaxen:1.2.0", "xerces:xercesImpl:2.12.2",
+        "org.codehaus.janino:janino:3.1.12", "org.apache.logging.log4j:log4j-core:2.14.1",
+        "com.alibaba:fastjson:1.2.24", "com.alibaba.fastjson2:fastjson2:2.0.40", "com.fasterxml.jackson.core:jackson-databind:2.13.5",
+        "com.thoughtworks.xstream:xstream:1.4.17", "org.yaml:snakeyaml:1.33", "com.caucho:hessian:4.0.66", "com.alibaba:hessian-lite:3.2.5",
+        "commons-collections:commons-collections:3.2.1!!", "org.apache.commons:commons-collections4:4.0", "com.mchange:c3p0:0.9.5.2",
+        "org.apache.activemq:activemq-client:5.16.5", "org.apache.activemq:activemq-openwire-legacy:5.16.5",
+        "com.h2database:h2:2.2.224", "org.xerial:sqlite-jdbc:3.55.0.0", "org.mybatis:mybatis:3.5.19",
+    ).map { rootProject.dependencies.create(it) }
+    into("all") { from(rootProject.configurations.detachedConfiguration(*libraries.toTypedArray())) }
+    // The last MVEL for Java 8 needs a class that Java 21 took away.
+    for ((java, version) in mapOf("java8" to "2.4.15.Final", "java11" to "2.6.0.Final")) {
+        into(java) { from(rootProject.configurations.detachedConfiguration(rootProject.dependencies.create("org.mvel:mvel2:$version"))) }
+    }
+    into(layout.buildDirectory.dir("libraries-probe"))
+}
+
 // Netty, with the native code that goes past the platform, for the servers without servlets.
 val nettyVersions = listOf("4.1.138.Final", "4.2.20.Final")
 tasks.register<Sync>("stageNettyProbe") {

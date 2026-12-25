@@ -41,7 +41,9 @@ public final class OperationServer extends HttpServlet {
         server.setBaseDir(new File("tomcat").getAbsolutePath());
         server.setPort(0);
         server.getConnector().setProperty("address", "127.0.0.1");
-        Context context = server.addContext("", new File("app").getAbsolutePath());
+        File pages = new File("app").getAbsoluteFile();
+        pages.mkdir();
+        Context context = server.addContext("", pages.getPath());
         Tomcat.addServlet(context, "operations", new OperationServer(operations));
         context.addServletMappingDecoded("/", "operations");
         server.start();
