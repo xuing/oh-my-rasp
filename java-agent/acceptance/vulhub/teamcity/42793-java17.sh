@@ -55,7 +55,8 @@ wait_for_teamcity() {
   for attempt in $(seq 1 180); do
     status="$(curl_status "${dir}/ready-${attempt}.response" "http://127.0.0.1:${port}/login.html")"
     printf 'ready_attempt=%s status=%s\n' "$attempt" "$status" >> "${dir}/attempts.log"
-    if [[ "$status" == "200" ]]; then
+    # The image makes its administrator, whom the attack needs, only some time after the first page is there.
+    if [[ "$status" == "200" ]] && docker logs "$name" 2>&1 | grep -F 'Admin user created' >/dev/null; then
       return
     fi
     if ! docker ps --filter "name=${name}" --filter status=running --format '{{.Names}}' \
