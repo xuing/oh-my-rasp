@@ -175,12 +175,22 @@ jobs:
           name: java-agent
           path: java-agent
       - name: Install JDK 25
+        id: latest-jdk
+        continue-on-error: true
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "25"
           # The weekly run looks for a newer patch release. The others take the one the runner has.
           check-latest: ${{ github.event_name == 'schedule' }}
+      # The runner image carries every JDK we test, a few weeks old at most. An outage of the download service must
+      # not turn the Windows probes red.
+      - name: Use the runner's own Temurin 25 instead
+        if: steps.latest-jdk.outcome == 'failure'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
       - name: Run the probes that also apply on Windows
         run: python java-agent/probes/run.py run --line java25 --windows --keep-going
 
@@ -224,12 +234,22 @@ jobs:
           name: java-agent
           path: java-agent
       - name: Install latest Temurin ${{ matrix.java }}
+        id: latest-jdk
+        continue-on-error: true
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
           # The weekly run looks for a newer patch release. The others take the one the runner has.
           check-latest: ${{ github.event_name == 'schedule' }}
+      # An outage of Temurin's download service must not turn a compatibility job red. Azul builds the same
+      # versions and serves them from elsewhere; the runner image itself has no JDK 8.
+      - name: Install Zulu ${{ matrix.java }} instead
+        if: steps.latest-jdk.outcome == 'failure'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: zulu
+          java-version: ${{ matrix.java }}
       - name: Start the agent on JDK ${{ matrix.java }}
         run: java -javaagent:"java-agent/${{ matrix.jar }}" -version
       - name: Download YARN fixture libraries
