@@ -18,12 +18,14 @@ import io.ohmyrasp.agent.core.UseFile;
 import io.ohmyrasp.agent.core.Verdict;
 import io.ohmyrasp.agent.observe.Checkpoint;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
+import io.ohmyrasp.agent.runtime.OwnRights;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.lang.instrument.Instrumentation;
 import java.nio.charset.StandardCharsets;
+import java.security.PrivilegedAction;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -60,15 +62,14 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
    * @param file where to write. {@code %p} becomes the number of the process, for programs that start others
    */
   public static void start(String file, Instrumentation instrumentation) {
-    Recorder recorder;
-    try {
-      String process = new File("/proc/self").getCanonicalFile().getName();
-      // Flushing keeps what a process that is killed has written so far.
-      recorder = new Recorder(new GZIPOutputStream(new FileOutputStream(file.replace("%p", process), true), 1 << 16, true));
-    } catch (IOException | RuntimeException refused) {
-      System.err.println("[OHMYRASP] no recording: " + refused);
-      return;
-    }
+    // With our own rights: Solr's tests run under a security manager that lets nobody write where the recording goes.
+    Recorder recorder = OwnRights.run(new PrivilegedAction<Recorder>() {
+      @Override
+      public Recorder run() {
+        return open(file);
+      }
+    });
+    if (recorder == null) return;
     // Run every path once before it matters: classes that load inside a hook would be hooked themselves.
     Observation.Known once = new Observation.Known(new Load("x", false), Collections.singletonList(new Frame("a", "b", Frame.Kind.PROGRAM)), Collections.emptySet(),
         new Request.Known(Collections.singletonList(new Request.Input("a", "b")), Request.Caller.NOT_KNOWN, Request.From.FAR),
@@ -76,6 +77,17 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
     for (boolean again : new boolean[] {false, true}) recorder.line(once, new Verdict(Action.ALLOW, null, null, "", 0, 0, null), "f", again);
     instrumentation.addTransformer(new TestNames());
     Checkpoint.witness = recorder;
+  }
+
+  private static Recorder open(String file) {
+    try {
+      String process = new File("/proc/self").getCanonicalFile().getName();
+      // Flushing keeps what a process that is killed has written so far.
+      return new Recorder(new GZIPOutputStream(new FileOutputStream(file.replace("%p", process), true), 1 << 16, true));
+    } catch (IOException | RuntimeException refused) {
+      System.err.println("[OHMYRASP] no recording: " + refused);
+      return null;
+    }
   }
 
   /**
