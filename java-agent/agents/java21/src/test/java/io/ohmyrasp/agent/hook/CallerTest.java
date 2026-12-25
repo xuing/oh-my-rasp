@@ -22,6 +22,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 /** Who the client is, by the program's own login, and where he is. What he may do hangs on both. */
@@ -77,12 +79,13 @@ class CallerTest extends ProgramTest {
     assertEquals(Caller.NOT_KNOWN, caller(page().session(new Session("theme"))));
   }
 
-  /** XXL-JOB puts him there after it compared the cookie of the same name with its database. A client can only send the cookie. */
-  @Test
-  void theRequestMayKnowHim() {
-    assertEquals(Caller.LET_IN, caller(page().attribute("XXL_JOB_LOGIN_IDENTITY", "alice")));
+  /** XXL-JOB puts him there after it compared his cookie with its database. A client can only send the cookie, or a parameter. */
+  @ParameterizedTest
+  @ValueSource(strings = {"XXL_JOB_LOGIN_IDENTITY", "xxl_sso_user"})
+  void theRequestMayKnowHim(String name) {
+    assertEquals(Caller.LET_IN, caller(page().attribute(name, "alice")));
     assertEquals(Caller.NOT_KNOWN, caller(page().attribute("theme", "alice")));
-    assertEquals(Caller.NOT_KNOWN, caller(page().header("Cookie", "XXL_JOB_LOGIN_IDENTITY=7b7d").with("XXL_JOB_LOGIN_IDENTITY", "alice")));
+    assertEquals(Caller.NOT_KNOWN, caller(page().header("Cookie", name + "=7b7d").with(name, "alice")));
   }
 
   /** As in Struts, which evaluates the name of an attribute that it does not have. */
