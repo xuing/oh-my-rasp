@@ -33,6 +33,9 @@ class ShapesTest {
   /** A class of some program or library: its name, what it extends and implements, one method, and what the agent is told there. */
   @ParameterizedTest
   @CsvSource(delimiter = '|', nullValues = "-", textBlock = """
+      shop/Entities | java/lang/Object | -                    | createQuery(Ljava/lang/String;)Ljavax/persistence/Query;                                                | beforeQuery
+      shop/Entities | java/lang/Object | -                    | createQuery(Ljava/lang/String;)Ljakarta/persistence/Query;                                              | beforeQuery
+      shop/Entities | java/lang/Object | -                    | createQuery(Ljava/lang/String;)Lshop/Query;                                                             | -
       shop/Page     | java/lang/Object | -                    | service(Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V                                 | enterRequest isRefused exitRequest exitRequest
       shop/Page     | java/lang/Object | -                    | service(Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V                             | enterRequest isRefused exitRequest exitRequest
       shop/Page     | java/lang/Object | -                    | service(Ljava/lang/Object;Ljava/lang/Object;)V                                                          | -

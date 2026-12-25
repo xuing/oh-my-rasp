@@ -44,6 +44,92 @@ artifact = "snakeyaml"
 versions = ["1.17", "1.33", "2.0", "2.7"]
 why = "1.17 is old Spring Boot 1.x, 1.33 is the last 1.x, 2.0 changed Constructor to require LoaderOptions, 2.7 is the newest."
 
+# --- More formats that name types ---------------------------------------------------------------
+
+[[library]]
+group = "com.esotericsoftware"
+artifact = "kryo"
+versions = ["3.0.3", "4.0.3", "5.6.2"]
+why = "Every major version still in use looks a name up in the same method."
+
+[[library]]
+group = "com.alipay.sofa"
+artifact = "hessian"
+versions = ["3.5.6", "4.0.4"]
+why = "SOFA's copy has the package of the original."
+
+[[library]]
+group = "com.alibaba"
+artifact = "dubbo"
+versions = ["2.6.12"]
+why = "The last before Apache."
+
+[[library]]
+group = "org.apache.dubbo"
+artifact = "dubbo-common"
+versions = ["2.7.23", "3.3.8"]
+why = "3.x asks a class of its own whether a type may be used."
+
+[[library]]
+group = "de.ruedigermoeller"
+artifact = "fst"
+versions = ["2.57"]
+why = "The last for Java 8."
+
+[[library]]
+group = "org.codehaus.castor"
+artifact = "castor-xml"
+versions = ["1.3.3", "1.4.1"]
+why = "The last two lines."
+
+[[library]]
+group = "com.cedarsoftware"
+artifact = "json-io"
+versions = ["4.14.0", "4.24.0", "4.119.0"]
+why = "Up to 4.19 MetaUtils looks a name up, then JsonParser asks java-util."
+
+[[library]]
+group = "com.esotericsoftware.yamlbeans"
+artifact = "yamlbeans"
+versions = ["1.17"]
+why = "The newest."
+
+[[library]]
+group = "org.jboss.marshalling"
+artifact = "jboss-marshalling"
+versions = ["1.3.19.GA", "2.0.16.Final"]
+why = "The oldest line in use and that of WildFly."
+
+[[library]]
+group = "org.apache.fury"
+artifact = "fury-core"
+versions = ["0.5.1", "0.10.3"]
+why = "Fory under its first name."
+
+[[library]]
+group = "org.apache.fory"
+artifact = "fory-core"
+versions = ["0.12.3", "1.7.8"]
+why = "1.x moved the lookup to the parent class."
+
+[[library]]
+group = "com.dyuproject.protostuff"
+artifact = "protostuff-runtime"
+versions = ["1.0.8"]
+why = "Protostuff under its first name."
+
+[[library]]
+group = "io.protostuff"
+artifact = "protostuff-runtime"
+versions = ["1.8.0"]
+why = "The newest."
+
+[[library]]
+group = "com.owlike"
+artifact = "genson"
+versions = ["1.6"]
+why = "The newest."
+
 # --- Expression, script and template engines ----------------------------------------------------
 
 [[library]]
