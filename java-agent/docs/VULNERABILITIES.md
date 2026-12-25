@@ -10,12 +10,12 @@ The agent asks one question: who wrote the part of the text that decided what ha
 
 ## Overview
 
-13 cards rest on that principle and hold 14,766 of the 37,416 vulnerabilities. For the others no principle is known that would tell the attack from ordinary work, and the card says why. That a card has a principle does not mean that each of its vulnerabilities is stopped: every card also says what it cannot do.
+13 cards rest on that principle and hold 14,748 of the 37,416 vulnerabilities. For the others no principle is known that would tell the attack from ordinary work, and the card says why. That a card has a principle does not mean that each of its vulnerabilities is stopped: every card also says what it cannot do.
 
 | Card | Rests on the principle | Known | Public exploit | Exploited |
 |---|---|---:|---:|---:|
 | [Text from a request runs as a script in somebody's browser](#script) | yes | 4,411 | 381 | 6 |
-| [Text runs as code in the JVM](#code) | yes | 1,931 | 333 | 53 |
+| [Text runs as code in the JVM](#code) | yes | 1,918 | 333 | 53 |
 | [A file is read](#read) | yes | 1,675 | 344 | 33 |
 | [A query asks for something else](#query) | yes | 1,651 | 383 | 5 |
 | [A file is written, uploaded or deleted](#write) | yes | 1,248 | 240 | 34 |
@@ -24,16 +24,16 @@ The agent asks one question: who wrote the part of the text that decided what ha
 | [An XML document loads something](#document) | yes | 793 | 80 | 10 |
 | [The server connects where a client sends it](#address) | yes | 764 | 63 | 9 |
 | [The login and the program read one path in two ways](#misread) | yes | 235 | 21 | 18 |
-| [Another site sends a request in somebody's name](#forged) | yes | 67 | 11 | 1 |
 | [Data reaches a setting](#settings) | yes | 63 | 7 | 3 |
+| [Another site sends a request in somebody's name](#forged) | yes | 62 | 11 | 1 |
 | [A look-up fetches code](#lookup) | yes | 53 | 15 | 7 |
 | [The source does not say what is wrong](#undisclosed) | no | 6,074 | 143 | 0 |
-| [Nobody checks who asks, or what he may do](#who) | no | 6,030 | 292 | 39 |
+| [Nobody checks who asks, or what he may do](#who) | no | 6,042 | 292 | 39 |
 | [A secret lies open](#secret) | no | 3,109 | 177 | 7 |
 | [A stored text, or the page itself, brings a script into somebody's browser](#stored-script) | no | 2,356 | 51 | 6 |
 | [Work without end](#work) | no | 2,184 | 69 | 1 |
-| [Another site uses somebody's browser](#led-elsewhere) | no | 1,428 | 84 | 2 |
-| [A secret can be guessed or computed](#cryptography) | no | 446 | 10 | 0 |
+| [Another site uses somebody's browser](#led-elsewhere) | no | 1,433 | 84 | 2 |
+| [A secret can be guessed or computed](#cryptography) | no | 447 | 10 | 0 |
 | [Not in a server](#outside) | no | 423 | 48 | 12 |
 | [A memory error below Java](#native) | no | 230 | 23 | 0 |
 | [Text breaks out of a log, a header, a mail or a table](#format) | no | 211 | 11 | 0 |
@@ -77,7 +77,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### Text runs as code in the JVM
 
-1,931 known, 53 exploited. Causes: text run as code (986), not disclosed (575), permission not checked (221), identity not proven (85), data changes a setting (24), check and use disagree (24), weak cryptography (10), not sorted (6).
+1,918 known, 53 exploited. Causes: text run as code (986), not disclosed (575), permission not checked (212), identity not proven (82), data changes a setting (24), check and use disagree (24), weak cryptography (9), not sorted (6).
 
 **Why it happens.** The program hands text to an engine for expressions, templates or scripts, or to a compiler, and a piece of that text comes from a request: a header, the name of a parameter, a step of the path, an error message that is evaluated once more. The engine does what the text says, and most engines reach every class of the JVM.
 
@@ -328,7 +328,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### Nobody checks who asks, or what he may do
 
-6,030 known, 39 exploited. Causes: permission not checked (3,347), identity not proven (2,683).
+6,042 known, 39 exploited. Causes: permission not checked (3,356), identity not proven (2,686).
 
 **Why it happens.** A page asks for no login. Or it believes a header or a token that anybody can make, or a password that every copy is delivered with. Or it knows who asks and forgets to look whether he may.
 
@@ -393,7 +393,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### Another site sends a request in somebody's name
 
-67 known, 1 exploited. Causes: request forged through a browser (67).
+62 known, 1 exploited. Causes: request forged through a browser (62).
 
 **Why it happens.** A browser sends the cookies of a site along, whoever caused the request. So a page of an attacker can have the browser of a logged-in person send a form to a console, and the program runs the script in it as if that person had written it.
 
@@ -418,7 +418,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### Another site uses somebody's browser
 
-1,428 known, 2 exploited. Causes: request forged through a browser (1,428).
+1,433 known, 2 exploited. Causes: request forged through a browser (1,433).
 
 **Why it happens.** A page of an attacker has the browser of a logged-in person change a password without his knowing it, or has a plugin of Jenkins log in at the attacker's own server with a password that Jenkins keeps. Or it shows the program in a frame and lets him click on what he does not see. Or the program sends a browser on to an address that stands in a link.
 
@@ -454,7 +454,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### A secret can be guessed or computed
 
-446 known, 0 exploited. Causes: weak cryptography (446).
+447 known, 0 exploited. Causes: weak cryptography (447).
 
 **Why it happens.** A token is made from numbers that can be foretold, a password is kept with an old method that can be undone, or a comparison takes longer the more characters are right.
 

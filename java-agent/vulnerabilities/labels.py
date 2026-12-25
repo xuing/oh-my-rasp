@@ -104,7 +104,7 @@ OPERATIONS = {
     'SQL query': r'\bSQL|\bHQL',
     'file uploaded': r'(unrestricted|arbitrary|malicious|unauthenticated|dangerous).{0,20}upload|upload\w* .{0,40}(arbitrary|malicious|dangerous|executable|crafted|JSP|WAR|webshell|files?)|file[- ]?upload|上传',
     'program started': r'command[- ]?injection|(OS|operating system|shell|system|arbitrary|root) commands?|execut\w+ (arbitrary |any )?(commands?|programs?|executables?)|command execution|命令(执行|注入)|执行命令',
-    'code run in the JVM': r'(arbitrary|remote|malicious|injected|own) (java |groovy )?(code|scripts?)|code execution|\bRCE\b|script(ing)? console|execut\w+ .{0,30}(scripts?|code)|template injection|expression|sandbox|代码执行|远程执行|表达式|模板注入|getshell',
+    'code run in the JVM': r'\b(arbitrary|remote|malicious|injected|own) (java |groovy )?(code|scripts?)|code execution|\bRCE\b|script(ing)? console|execut\w+ .{0,30}(scripts?|code)|template injection|expression|sandbox|代码执行|远程执行|表达式|模板注入|getshell',
     'file deleted': r'(delet|remov)\w* .{0,30}(files?|director)|file deletion|文件删除',
     'file written': r'\b(writ|overwrit|replac|plant)\w* .{0,30}files?\b|creat\w* (arbitrary |new |malicious |any )?files|file (write|overwrite|creation)|zip[- ]?slip|文件写入',
     'file read': r'\b(read|access|obtain|view|download|disclos|retriev)\w* .{0,30}(files?\b|director|WEB-INF|source code)|file (read|download|access|disclosure|inclusion)|文件(读取|下载|包含)',

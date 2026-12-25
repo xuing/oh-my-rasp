@@ -50,6 +50,9 @@ class LabelsTest(unittest.TestCase):
         }.items():
             self.assertEqual(f'request forged through a browser > {expected}', label(text, 352), text)
 
+    def test_unknown_code_is_not_the_own_code_of_somebody(self):
+        self.assertEqual('permission not checked > forbidden action', label('This vulnerability affects unknown code of the file /geoserver/gwc/rest.html.', 862))
+
     def test_the_number_goes_before_the_words(self):
         self.assertEqual('object rebuilt from data > object built from data', label('Allows a remote attacker to execute an OS command.', 502))
 
