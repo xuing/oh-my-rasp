@@ -59,7 +59,7 @@ final class EventRedactionTest {
         new Detection(
             Instant.parse("2026-01-01T00:00:00Z"),
             "sql",
-            "sql_policy",
+            "query_grammar",
             "block",
             95,
             "Blocked access via https://msg_user:msg_pass@example.com/ with PASSWORD 'msg_sql_pw'",
@@ -116,7 +116,6 @@ final class EventRedactionTest {
             new PrintStream(stdout, true, StandardCharsets.UTF_8),
             new PrintStream(stderr, true, StandardCharsets.UTF_8));
 
-    // SQL whose IDENTIFIED BY password literal straddles JdbcDetector's 240-char abbreviation cutoff.
     String pad = "a".repeat(215);
     String longSql =
         "SELECT '" + pad + "' FROM dual WHERE 1=1 OR 1=1; ALTER USER u IDENTIFIED BY 'long_sql_secret_tail_999'";
@@ -130,14 +129,14 @@ final class EventRedactionTest {
             "");
 
     Detection sqlFinding =
-        io.ohmyrasp.agent.detect.JdbcDetector.detectSql(longSql, request).orElseThrow();
+        Detection.log("sql", "query_grammar", 95, "The request decided what a query means, with \"" + longSql + "\".", request, Map.of("query", longSql));
     logger.log(sqlFinding);
 
     Detection pathFinding =
         new Detection(
             Instant.parse("2026-01-01T00:00:00Z"),
-            "file",
-            "file_sensitive_read",
+            "readfile",
+            "read_private",
             "log",
             80,
             "Read /srv/reports/Quarterly -preview final.txt",

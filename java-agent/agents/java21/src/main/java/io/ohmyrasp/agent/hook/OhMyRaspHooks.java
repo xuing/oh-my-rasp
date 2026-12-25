@@ -11,7 +11,6 @@ import io.ohmyrasp.agent.observe.Signatures;
 import io.ohmyrasp.agent.observe.Unpacking;
 import io.ohmyrasp.agent.policy.AgentPolicy;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
-import java.io.ObjectInputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
@@ -125,13 +124,13 @@ public final class OhMyRaspHooks {
 
   public static void beforeCreate(String type) { if (!inactive()) Operations.create(type); }
   public static void beforeClassFile(String resource) { if (!inactive()) Operations.find(resource); }
-  public static void afterObjectStreamOpen(ObjectInputStream stream, Object input) { if (!inactive()) Operations.objects(stream, input); }
-  public static void beforeObjectRead(ObjectInputStream stream) { if (!inactive()) Operations.readObject(stream); }
   public static void beforeOpenWireThrowable(Class<?> type) { if (!inactive()) Operations.createInsteadOf(Throwable.class, type); }
 
   public static void rethrowIfOhMyRaspBlock(Object thrown) {
     if (inactive()) return;
-    for (Throwable cause = (Throwable) thrown; cause != null; cause = cause.getCause()) if (cause instanceof OhMyRaspBlockException refused) throw refused;
+    Throwable cause = (Throwable) thrown;
+    // Two exceptions may name each other as the cause.
+    for (int depth = 0; cause != null && depth < 32; depth++, cause = cause.getCause()) if (cause instanceof OhMyRaspBlockException refused) throw refused;
   }
 
   public static void beforeSql(Object receiver, String query) { if (!inactive()) Operations.sql(receiver, query); }

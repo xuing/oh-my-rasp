@@ -55,8 +55,4 @@ final class ClassShape {
   boolean declares(String member) {
     return members.contains(member);
   }
-
-  Set<String> members() {
-    return members;
-  }
 }

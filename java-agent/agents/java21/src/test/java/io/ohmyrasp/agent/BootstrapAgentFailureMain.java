@@ -40,16 +40,16 @@ public final class BootstrapAgentFailureMain {
     }
   }
 
-  /** A MyBatis class whose {@code prepare} no recorded version has: SqlHookModule adds no call, a hook miss. */
-  static final String HANDLER = "org/apache/ibatis/executor/statement/BaseStatementHandler";
+  /** A stream that Spring puts around a body. No recorded version has this {@code read}, and the agent adds no call to it: a hook miss. */
+  static final String STREAM = "org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream";
 
   private BootstrapAgentFailureMain() {}
 
-  static byte[] changedHandler() {
+  static byte[] changedStream() {
     ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS | ClassWriter.COMPUTE_FRAMES);
-    writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, HANDLER, null, "java/lang/Object", null);
-    MethodVisitor method = writer.visitMethod(Opcodes.ACC_PUBLIC, "prepare",
-        "(Ljava/sql/Connection;Ljava/time/Duration;)Ljava/sql/Statement;", null, null);
+    writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, STREAM, null, "java/lang/Object", null);
+    MethodVisitor method = writer.visitMethod(Opcodes.ACC_PUBLIC, "read",
+        "(Ljava/time/Duration;)Ljava/lang/Object;", null, null);
     method.visitCode();
     method.visitInsn(Opcodes.ACONST_NULL);
     method.visitInsn(Opcodes.ARETURN);
@@ -90,7 +90,7 @@ public final class BootstrapAgentFailureMain {
                     if (loadsAMiss) {
                       for (ClassFileTransformer transformer : List.copyOf(registered)) {
                         try {
-                          transformer.transform(application, HANDLER, null, null, changedHandler());
+                          transformer.transform(application, STREAM, null, null, changedStream());
                         } catch (Exception e) {
                           throw new IllegalStateException(e);
                         }
@@ -100,7 +100,7 @@ public final class BootstrapAgentFailureMain {
                       throw new UnsupportedOperationException("the JVM refuses to list its classes");
                     }
                     return retransformThenFails
-                        ? new Class<?>[] {java.io.FileOutputStream.class, Object.class}
+                        ? new Class<?>[] {java.io.FileOutputStream.class, java.io.FileInputStream.class}
                         : new Class<?>[0];
                   }
                   case "isModifiableClass" -> {

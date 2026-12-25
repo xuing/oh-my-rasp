@@ -48,14 +48,14 @@ public final class Address {
   }
 
   /**
-   * Whether the part decides which machine a URL leads to: it writes all of the host. A word may be a host's name by chance,
-   * and a request that says {@code localhost:3000} did not ask for {@code localhost:9200}.
+   * Whether the part decides which machine a URL leads to: it writes all of the host. A word may be a host's name by chance, but
+   * not {@code 167772165}, which is an address, and a request that says {@code localhost:3000} did not ask for {@code localhost:9200}.
    */
   static boolean choosesHost(String url, Part part) {
     String host = host(url);
     int from = hostStart(url);
     int to = from + host.length();
-    if (host.isEmpty() || !part.covers(from, to) || part.isWordOf(url) && !isInside(host)) return false;
+    if (host.isEmpty() || !part.covers(from, to) || part.isWordOf(url) && !isInside(host) && !isNumeric(host)) return false;
     if (part.known() == null) return true;
     int at = part.known().indexOf(url.substring(part.from(), part.to()));
     String port = at < 0 ? "" : port(part.known(), at + to - part.from());

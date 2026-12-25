@@ -60,9 +60,6 @@ public final class Operations {
   /** Who asked for the requests that an HTTP client sends from threads of its own. */
   private static final WeakOwners<RequestContext> ASKED_BY = new WeakOwners<>();
 
-  /** Streams that read objects straight from a request. */
-  private static final WeakOwners<Boolean> OBJECTS_SENT = new WeakOwners<>();
-
   /** The file that turned out last to hold no code. A log writes the same file all day. */
   private static volatile String plainFile;
 
@@ -199,7 +196,7 @@ public final class Operations {
     // A path may belong to a file system of its own, inside an archive or in memory. That is not a file of this machine.
     if (off() || path == null || !HostFileSystem.contains(path)) return;
     String member = use == UseFile.Use.WRITE ? Unpacking.name() : null;
-    String name = path.toString();
+    String name = Ask.text(path);
     if (use == UseFile.Use.READ && sent() == null) Settings.opened(name);
     boolean served = use != UseFile.Use.WRITE || !UseFile.isRunnable(name) || WebRoots.serve(name, ServedRequest.object());
     judge(new UseFile(name, use, served), member == null ? null : new Content(Content.Kind.ARCHIVE, member, false));
@@ -224,9 +221,9 @@ public final class Operations {
   public static void open(Object socket, SocketAddress address) {
     if (off() || !(address instanceof InetSocketAddress target)) return;
     OwnConnections.opened(socket, target.getAddress());
-    // Nobody from outside is there, or an HTTP client told us the whole URL just before.
+    // Nobody from outside is there.
     RequestContext request = OhMyRaspHooks.currentRequest();
-    if (Lookups.wasJudged(target) || !request.active() && !Arrivals.any()) return;
+    if (!request.active() && !Arrivals.any()) return;
     String host = Lookups.nameOf(target);
     String found = target.getAddress() == null ? null : target.getAddress().getHostAddress();
     judge(new Connect("tcp://" + inUrl(host) + ':' + target.getPort(), found), null, request);
@@ -347,7 +344,7 @@ public final class Operations {
   /** The program asks a directory for an object. A name may be an address of its own, and then that place answers. */
   public static void lookup(Object name) {
     if (off() || name == null) return;
-    String text = name.toString();
+    String text = Ask.text(name);
     int scheme = text.indexOf(':');
     int path = text.indexOf('/');
     if (path == 0 && text.startsWith("//")) judge(new Load("rmi:" + text, false));
@@ -364,7 +361,7 @@ public final class Operations {
   public static void loader(Object places) {
     if (off() || places == null) return;
     for (Object place : places instanceof Object[] all ? all : new Object[] {places}) {
-      String text = String.valueOf(place);
+      String text = place == null ? "" : Ask.text(place);
       if (text.startsWith("jar:")) text = text.substring(4);
       int host = text.indexOf("://") + 3;
       // Nearly all are files of this machine, and their addresses have no host.
@@ -391,7 +388,7 @@ public final class Operations {
   }
 
   public static void attachment(Object location) {
-    if (!off() && location != null) include(location.toString(), null, false);
+    if (!off() && location != null) include(Ask.text(location), null, false);
   }
 
   private static void include(String location, String base, boolean definition) {
@@ -440,17 +437,8 @@ public final class Operations {
 
   /** A compiler reads a text of Java. */
   public static void compile(CharSequence source) {
-    if (!off() && source != null && source.length() > 0) judge(new Evaluate(source.toString(), Language.EXPRESSION));
-  }
-
-  /** {@code stream} is going to read objects from {@code input}. */
-  public static void objects(Object stream, Object input) {
-    if (!off() && input != null && Ask.isA(input.getClass(), "javax.servlet.ServletInputStream", "jakarta.servlet.ServletInputStream")) OBJECTS_SENT.put(stream, true);
-  }
-
-  /** The program reads the next object from {@code stream}. */
-  public static void readObject(Object stream) {
-    if (!off() && OBJECTS_SENT.get(stream) != null) Contents.begin(Content.Kind.OBJECTS, null, null);
+    String text = off() || source == null ? "" : Ask.text(source);
+    if (!text.isEmpty()) judge(new Evaluate(text, Language.EXPRESSION));
   }
 
   /** Data named a type, and a library looks for the class file of that name. */

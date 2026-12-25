@@ -15,7 +15,6 @@ import org.objectweb.asm.ClassReader;
  */
 public final class Contents {
   private static final Content OBJECTS = new Content(Content.Kind.OBJECTS, null, false);
-  private static final Content OBJECTS_SENT = new Content(Content.Kind.OBJECTS, null, true);
   private static final Content SCRIPT = new Content(Content.Kind.SCRIPT, null, false);
   private static final ThreadLocal<Contents> BEGUN = new ThreadLocal<>();
   /** The scripts that somebody outside sent, by the class loader that holds their classes. */
@@ -40,7 +39,7 @@ public final class Contents {
 
   /**
    * The interpreter whose method calls this starts to interpret {@code source}: a text, or an object that shows its text.
-   * Objects are reported only when the request brought them; others show on the stack by themselves.
+   * An object stream is not reported, because it shows on the stack by itself.
    */
   static void begin(Content.Kind kind, Object source, Sent request) {
     List<Frame> stack = CallStack.walk().frames();
@@ -88,13 +87,12 @@ public final class Contents {
     int end = begun == null ? frames.size() : begun.positionOn(frames, 0);
     boolean script = false;
     for (int i = 0; i < end; i++) {
-      if (rebuildsObjects(frames.get(i))) return begun != null && begun.kind == Content.Kind.OBJECTS ? OBJECTS_SENT : OBJECTS;
+      if (rebuildsObjects(frames.get(i))) return OBJECTS;
       Code code = stack.code().get(i);
       if (!code.isScript()) continue;
       if (code.compiled != null) return code.compiled;
       script = true;
     }
-    if (begun != null && begun.kind == Content.Kind.OBJECTS) return OBJECTS_SENT;
     if (begun == null || script && begun.kind != Content.Kind.SCRIPT) return script ? SCRIPT : null;
     return begun.content(request);
   }
@@ -144,9 +142,9 @@ public final class Contents {
   private static final String[] SHOWING_TEXT = {"getMainTemplate", "getTemplate", "getExpressionString", "getScriptText", "toStringAST"};
 
   static String textOf(Object source) {
-    if (source instanceof CharSequence text) return text.toString();
-    for (String question : SHOWING_TEXT) if (Ask.of(source, question) instanceof Object shown) return shown.toString();
-    return source.toString();
+    if (source instanceof CharSequence) return Ask.text(source);
+    for (String question : SHOWING_TEXT) if (Ask.of(source, question) instanceof Object shown) return Ask.text(shown);
+    return Ask.text(source);
   }
 
   private int positionOn(List<Frame> stack, int from) {

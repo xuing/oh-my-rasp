@@ -3,7 +3,6 @@ package io.ohmyrasp.agent.observe;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.SocketAddress;
 
 /**
  * The hosts that this thread looked up last for the request it serves. An address does not show the name it was found by, and
@@ -16,7 +15,6 @@ public final class Lookups {
   private final String[] hosts = new String[KEPT];
   private final InetAddress[][] addresses = new InetAddress[KEPT][];
   private int next;
-  private SocketAddress judged;
 
   private Lookups() {}
 
@@ -50,17 +48,5 @@ public final class Lookups {
       for (InetAddress address : own.addresses[at]) if (address.equals(target.getAddress())) return own.hosts[at];
     }
     return host;
-  }
-
-  /** The connection to {@code target} that this thread is about to open was judged with everything known about it. */
-  public static void judged(SocketAddress target) {
-    own().judged = target;
-  }
-
-  static boolean wasJudged(SocketAddress target) {
-    Lookups own = LAST.get();
-    if (own == null || own.judged != target) return false;
-    own.judged = null;
-    return true;
   }
 }

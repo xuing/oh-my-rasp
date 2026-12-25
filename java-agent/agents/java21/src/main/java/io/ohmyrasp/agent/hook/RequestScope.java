@@ -74,7 +74,7 @@ final class RequestScope {
     // The same request once more, and we know what the program has read of it already. Or it is another request, and the
     // server uses an old object for it.
     RequestContext known = LATER.remove(request);
-    if (known != null && type != null && !type.toString().equals("REQUEST")) return known;
+    if (known != null && type != null && !type.toString().equals("REQUEST")) return known.withDispatcherType(type.toString());
     String query = Ask.text(request, "getQueryString");
     return new RequestContext(Ask.text(request, "getMethod"), Ask.text(request, "getRequestURI"), query, ServletQueryParameters.parse(query), headersOf(request))
         .withRemoteAddr(Ask.text(request, "getRemoteAddr"))

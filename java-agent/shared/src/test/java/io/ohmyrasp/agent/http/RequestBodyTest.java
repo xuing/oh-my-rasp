@@ -15,7 +15,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 class RequestBodyTest {
@@ -44,7 +43,7 @@ class RequestBodyTest {
 
   @AfterEach
   void leaveRequest() {
-    RequestBodyCapture.dispatchExited(true);
+    RequestBodyCapture.end();
   }
 
   private static RequestBody request(String contentType, String encoding, long length) {
@@ -52,8 +51,7 @@ class RequestBodyTest {
   }
 
   private static RequestBody request(Object servletRequest) {
-    RequestBodyCapture.dispatchEntered();
-    RequestBodyCapture.applicationEntered(true, servletRequest, true);
+    RequestBodyCapture.begin(servletRequest);
     RequestBody body = RequestBodyCapture.current();
     assertNotNull(body);
     return body;
@@ -67,7 +65,7 @@ class RequestBodyTest {
 
   @Test
   void nothingIsRecordedOnAThreadThatServesNoRequest() {
-    RequestBodyCapture.dispatchExited(true);
+    RequestBodyCapture.end();
     assertNull(RequestBodyCapture.enter(SOURCE));
     assertFalse(RequestBodyCapture.exitBytes(3, null, new byte[3], 0));
   }
@@ -82,8 +80,7 @@ class RequestBodyTest {
     Thread fresh = new Thread(new Runnable() {
       @Override public void run() {
         try {
-          RequestBodyCapture.dispatchEntered();
-          RequestBodyCapture.applicationEntered(true, new FakeRequest("application/json", "UTF-8", 10, null), true);
+          RequestBodyCapture.begin(new FakeRequest("application/json", "UTF-8", 10, null));
           seen[0] = bytes.get(RequestBodyCapture.current());
           Object token = RequestBodyCapture.enter(SOURCE);
           RequestBodyCapture.exitBytes(-1, token, null, 0);
@@ -263,22 +260,6 @@ class RequestBodyTest {
   }
 
   @Test
-  void readsDuringTheAgentsOwnInspectionAreNotRecorded() {
-    request("application/x-www-form-urlencoded", null, -1);
-    RequestBodyCapture.dispatchEntered(); // a nested dispatch is being inspected
-    assertNull(RequestBodyCapture.enter(SOURCE));
-    RequestBodyCapture.applicationEntered(false, null, true);
-    assertNotNull(RequestBodyCapture.enter(SOURCE));
-  }
-
-  @Test
-  void detectionOffRecordsNothing() {
-    RequestBodyCapture.dispatchEntered();
-    RequestBodyCapture.applicationEntered(true, new FakeRequest("application/json", null, 3, null), false);
-    assertNull(RequestBodyCapture.enter(SOURCE));
-  }
-
-  @Test
   void theReaderPathRecordsCharactersAndLines() {
     RequestBody body = request("application/json", "UTF-8", -1);
     Object token = RequestBodyCapture.enter(SOURCE);
@@ -316,7 +297,7 @@ class RequestBodyTest {
     token = RequestBodyCapture.enter(SOURCE);
     assertTrue(RequestBodyCapture.exitAll("cd".getBytes(StandardCharsets.UTF_8), token, true));
     assertEquals("abcd", body.snapshot().text());
-    RequestBodyCapture.dispatchExited(true);
+    RequestBodyCapture.end();
     RequestBody chars = request("text/plain", null, -1);
     CharBuffer read = CharBuffer.allocate(8);
     token = RequestBodyCapture.enter(SOURCE, read);
@@ -340,7 +321,7 @@ class RequestBodyTest {
   void theNextRequestStartsEmpty() {
     RequestBody body = request("text/plain", null, -1);
     read("ab".getBytes(StandardCharsets.UTF_8), 0, 2);
-    RequestBodyCapture.dispatchExited(true);
+    RequestBodyCapture.end();
     assertNull(RequestBodyCapture.enter(SOURCE));
     RequestBody next = request("text/plain", null, -1);
     assertSame(body, next, "one recorder per thread");
@@ -384,7 +365,7 @@ class RequestBodyTest {
           assertEquals("{\"cmd\":\"id\"}", body.snapshot().text(), label);
           assertEquals(positionAfter, buffer.position(), "the recorder leaves the position: " + label);
           assertEquals(limitAfter, buffer.limit(), "the recorder leaves the limit: " + label);
-          RequestBodyCapture.dispatchExited(true);
+          RequestBodyCapture.end();
         }
       }
     }
@@ -397,7 +378,7 @@ class RequestBodyTest {
     Object mock = new Object();
     assertNull(RequestBodyCapture.enter(mock), "another stream read on the thread: a mock, a replay, another request's");
     assertNotNull(RequestBodyCapture.enter(SOURCE), "the request's own stream still records");
-    RequestBodyCapture.dispatchExited(true);
+    RequestBodyCapture.end();
     request("text/plain", null, -1);
     Object token = RequestBodyCapture.enter(mock);
     assertNotNull(token, "the next request binds to the stream it reads first");
@@ -446,7 +427,7 @@ class RequestBodyTest {
       assertTrue(read("ok".getBytes(StandardCharsets.UTF_8), 0, 2), "way " + way + ": the request's own stream records");
       assertEquals("ok", body.snapshot().text());
       assertNull(RequestBodyCapture.enter(unrelated), "way " + way + ": the stream that returned data owns the body");
-      RequestBodyCapture.dispatchExited(true);
+      RequestBodyCapture.end();
     }
   }
 
@@ -464,104 +445,8 @@ class RequestBodyTest {
       token = RequestBodyCapture.enter(first);
       RequestBodyCapture.exitBytes(1, token, new byte[] {'3'}, 0);
       assertEquals("13", body.snapshot().text());
-      RequestBodyCapture.dispatchExited(true);
+      RequestBodyCapture.end();
     }
-  }
-
-  /**
-   * An include or forward of the same request: the container hands the servlet a wrapper around the request (here
-   * the servlet API's own HttpServletRequestWrapper, from Tomcat's embedded JAR) and the recorder stays the same.
-   */
-  @Test
-  void anIncludeOfTheSameRequestSharesItsRecorder() throws Exception {
-    String path = System.getProperty("ohmyrasp.test.tomcat10");
-    Assumptions.assumeTrue(path != null && !path.isEmpty(), "the build passes no Tomcat classpath");
-    java.util.List<java.net.URL> urls = new java.util.ArrayList<java.net.URL>();
-    for (String part : path.split(java.io.File.pathSeparator)) urls.add(new java.io.File(part).toURI().toURL());
-    ClassLoader loader = new java.net.URLClassLoader(urls.toArray(new java.net.URL[0]), RequestBodyTest.class.getClassLoader());
-    Class<?> api = loader.loadClass("jakarta.servlet.http.HttpServletRequest");
-    Object outer = java.lang.reflect.Proxy.newProxyInstance(loader, new Class<?>[] {api},
-        new java.lang.reflect.InvocationHandler() {
-          @Override public Object invoke(Object proxy, java.lang.reflect.Method method, Object[] arguments) {
-            Class<?> type = method.getReturnType();
-            if (type == long.class) return -1L;
-            if (type == int.class) return -1;
-            if (type == boolean.class) return false;
-            if ("getContentType".equals(method.getName())) return "text/plain";
-            return null;
-          }
-        });
-    Object wrapper = loader.loadClass("jakarta.servlet.http.HttpServletRequestWrapper").getConstructor(api)
-        .newInstance(outer);
-    Object wrapperOfWrapper = loader.loadClass("jakarta.servlet.http.HttpServletRequestWrapper").getConstructor(api)
-        .newInstance(wrapper);
-    assertTrue(RequestBodyCapture.sameRequest(outer, wrapperOfWrapper), "a wrapper chain reaches the request");
-    assertTrue(RequestBodyCapture.sameRequest(wrapper, outer), "and the request is reached from its wrapper");
-    assertFalse(RequestBodyCapture.sameRequest(outer, new FakeRequest("text/plain", null, -1, null)));
-
-    RequestBody body = request(outer);
-    read("ab".getBytes(StandardCharsets.UTF_8), 0, 2);
-    RequestBodyCapture.dispatchEntered();
-    RequestBodyCapture.applicationEntered(false, wrapperOfWrapper, true);
-    assertSame(body, RequestBodyCapture.current(), "the include's wrapped request is the same request");
-    read("cd".getBytes(StandardCharsets.UTF_8), 0, 2);
-    RequestBodyCapture.dispatchExited(false);
-    assertSame(body, RequestBodyCapture.current());
-    assertEquals("abcd", body.snapshot().text(), "one body, read across the include");
-  }
-
-  @Test
-  void nestedDenialsBelongToIndependentRequestsAndExpireWithTheirFrames() {
-    ServletDispatchScope<Object, Object> scope =
-        new ServletDispatchScope<Object, Object>(new ThreadLocal<Object>(), new ThreadLocal<Object>(), new ThreadLocal<Object>());
-    Object outer = new Object(), inner = new Object();
-    RuntimeException outerDenial = new IllegalStateException("outer report");
-    RuntimeException innerDenial = new IllegalStateException("inner report");
-    scope.enter(outer);
-    scope.rememberParameterDenial(outerDenial);
-    scope.enter(inner);
-    assertNull(scope.currentParameterDenial());
-    scope.rememberParameterDenial(innerDenial);
-    assertSame(innerDenial, scope.currentParameterDenial());
-    assertSame(outerDenial, scope.parameterDenial(outer));
-    scope.exit();
-    assertSame(outerDenial, scope.currentParameterDenial());
-    assertNull(scope.parameterDenial(inner));
-    scope.enter(inner);
-    assertNull(scope.currentParameterDenial());
-    scope.exit();
-    scope.exit();
-    assertNull(scope.parameterDenial(outer));
-  }
-
-  @Test
-  void aDistinctRequestInsideAnotherGetsARecorderOfItsOwnUntilItsDispatchLeaves() {
-    RequestBody outer = request("text/plain", null, -1);
-    read("ab".getBytes(StandardCharsets.UTF_8), 0, 2);
-    RequestBodySnapshot outerState = outer.snapshot();
-    // A request object that is not the outer one and wraps nothing of it.
-    RequestBodyCapture.dispatchEntered();
-    RequestBodyCapture.applicationEntered(false, new FakeRequest("application/json", null, -1, null), true);
-    RequestBody inner = RequestBodyCapture.current();
-    assertNotNull(inner);
-    assertTrue(inner != outer, "a recorder of its own");
-    assertNull(inner.snapshot(), "the inner request has read nothing");
-    Object other = new Object();
-    Object token = RequestBodyCapture.enter(other);
-    assertNotNull(token, "the inner request binds to its own stream");
-    RequestBodyCapture.exitBytes(4, token, "{\"x\"".getBytes(StandardCharsets.UTF_8), 0);
-    assertEquals("{\"x\"", inner.snapshot().text());
-    // An include of the inner request (its own object) stays on the inner recorder.
-    RequestBodyCapture.dispatchEntered();
-    RequestBodyCapture.applicationEntered(false, null, true);
-    assertSame(inner, RequestBodyCapture.current());
-    RequestBodyCapture.dispatchExited(false);
-    assertSame(inner, RequestBodyCapture.current());
-    RequestBodyCapture.dispatchExited(false);
-    assertSame(outer, RequestBodyCapture.current(), "the outer request's recorder is current again");
-    assertSame(outerState, outer.snapshot(), "and unchanged");
-    assertNull(inner.snapshot(), "the inner request's record is dropped when its dispatch leaves");
-    assertNotNull(RequestBodyCapture.enter(SOURCE), "the outer request's stream records again");
   }
 
   @Test
@@ -580,11 +465,7 @@ class RequestBodyTest {
     }
     assertNull(RequestBodyCapture.enter(new Object()), "a read of another stream is not interrupted");
     RequestBodyCapture.exitBytes(1, null, new byte[] {'x'}, 0);
-    RequestBodyCapture.dispatchEntered(); // a nested dispatch: the agent's own parameter lookup reads the stream
-    assertNull(RequestBodyCapture.enter(SOURCE), "the agent's own inspection is not interrupted");
-    RequestBodyCapture.exitBytes(-1, null, new byte[1], 0);
-    RequestBodyCapture.dispatchExited(false);
-    RequestBodyCapture.dispatchExited(true);
+    RequestBodyCapture.end();
     request("application/json", null, -1);
     assertNotNull(RequestBodyCapture.enter(SOURCE), "the next request is not denied");
   }
@@ -624,7 +505,7 @@ class RequestBodyTest {
     RequestBody body = request("application/json", null, -1);
     read(secret, 0, secret.length);
     byte[] kept = (byte[]) field(body, "bytes");
-    RequestBodyCapture.dispatchExited(true);
+    RequestBodyCapture.end();
     for (byte b : kept) assertEquals(0, b, "a byte of the last request is left on the idle thread");
     assertSame(kept, field(body, "bytes"), "a small buffer is kept, zeroed, for the next request");
 
@@ -632,7 +513,7 @@ class RequestBodyTest {
     Object token = RequestBodyCapture.enter(SOURCE);
     RequestBodyCapture.exitChars(6, token, "secret".toCharArray(), 0);
     char[] chars = (char[]) field(body, "chars");
-    RequestBodyCapture.dispatchExited(true);
+    RequestBodyCapture.end();
     for (char c : chars) assertEquals('\0', c);
 
     byte[] large = new byte[5000];
@@ -643,12 +524,11 @@ class RequestBodyTest {
     read(large, 1000, 4000); // grows the buffer: the old copy is overwritten
     for (byte b : small) assertEquals(0, b, "the buffer the recorder grew out of keeps nothing");
     byte[] grown = (byte[]) field(body, "bytes");
-    RequestBodyCapture.dispatchExited(true);
+    RequestBodyCapture.end();
     for (byte b : grown) assertEquals(0, b);
     assertNull(field(body, "bytes"), "a buffer larger than the kept size is dropped");
     assertNull(field(body, "source"));
     assertNull(field(body, "snapshot"));
-    assertNull(body.servletRequest());
   }
 
   @Test
@@ -657,8 +537,7 @@ class RequestBodyTest {
     read("secret".getBytes(StandardCharsets.UTF_8), 0, 6);
     byte[] kept = (byte[]) field(body, "bytes");
     // The next request starts on the thread without the last one having ended (an exit hook that did not run).
-    RequestBodyCapture.dispatchEntered();
-    RequestBodyCapture.applicationEntered(true, new FakeRequest("text/plain", null, -1, null), true);
+    RequestBodyCapture.begin(new FakeRequest("text/plain", null, -1, null));
     for (byte b : kept) assertEquals(0, b);
   }
 

@@ -68,7 +68,7 @@ class ArrivalsTest {
         .sends("{\"job\":{\"file\":\"/srv/a.txt\"}}");
     assertTrue(textsAt("path").contains("/a b"));
     assertTrue(textsAt("parameter y").contains("two"));
-    assertTrue(textsAt("header Host").contains("shop"));
+    assertTrue(textsAt("header host").contains("shop"));
     assertTrue(Arrivals.here().inputs().stream().anyMatch(input -> input.text().equals("/srv/a.txt")));
     assertEquals("/a%20b", Arrivals.here().context().uri());
   }
@@ -141,7 +141,7 @@ class ArrivalsTest {
 
   @Test
   void whatIsEncryptedIsNotKeptAndOldMessagesMakeRoom() {
-    var hello = new byte[64];
+    byte[] hello = "  the-name-of-a-server.example".getBytes(StandardCharsets.UTF_8);
     hello[0] = 0x16;
     hello[1] = 3;
     new Client().sends(hello);

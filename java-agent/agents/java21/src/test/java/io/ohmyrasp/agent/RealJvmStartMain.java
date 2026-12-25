@@ -31,7 +31,7 @@ import java.util.TreeSet;
  *       what it does without the agent: the JDK's own naming failure (nothing listens on the port).
  *   <li>{@code during-shutdown}: the start runs from a shutdown hook, while the JVM exits. It must fail and leave
  *       nothing running, and the event logger must still be usable.
- *   <li>{@code hosts-file-after-start}: after a start that preloaded {@code NetworkHost}, the application points
+ *   <li>{@code hosts-file-after-start}: after a start that preloaded what deals with addresses, the application points
  *       {@code jdk.net.hosts.file} at a file of its own and resolves a name only that file holds; the lookup field
  *       is the address it got. The JDK reads the property when {@code InetAddress} initialises, so this shows
  *       whether the start initialised it.
@@ -39,7 +39,8 @@ import java.util.TreeSet;
  */
 public final class RealJvmStartMain {
   private static volatile Instrumentation real;
-  private static final String REMOTE = "ldap://127.0.0.1:1/Exploit";
+  /** Nobody listens there, and no program looks up a name of such a service. */
+  private static final String REMOTE = "ldap://127.0.0.1:1/a1.dnslog.cn";
   private static final PrintStream OUT = System.out;
   private static final PrintStream ERR = System.err;
 

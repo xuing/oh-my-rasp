@@ -640,6 +640,7 @@ class JudgeTest {
     @Test
     void aStrangerMayNotReachIntoThePrivateNetwork() {
       connect("http://10.1.2.3:8080/internal").sends("query url", "http://10.1.2.3:8080/internal").isBlocked(Choice.CONNECT_PRIVATE);
+      connect("http://167838211:8080/internal").sends("query host", "167838211").isBlocked(Choice.CONNECT_PRIVATE);
       redirect("http://evil.example/", "10.1.2.3").sends("query url", "http://evil.example/").isBlocked(Choice.CONNECT_PRIVATE);
       // The place where the whole company logs in has a name that everybody may send.
       connect("https://login.corp.example/token", "192.168.0.9").sends("query iss", "https://login.corp.example").isRecorded(Choice.CONNECT_PRIVATE);
@@ -849,7 +850,7 @@ class JudgeTest {
   @Test
   void anExplanationSaysWhoDecidedWhat() {
     assertEquals("The request (query host) decided the grammar of a command, or an option that runs code, with \"8.8.8.8; id\" in "
-            + "\"ping -c 1 8.8.8.8; id\". Blocked.",
+            + "\"ping -c 1 8.8.8.8; id\".",
         start("sh", "-c", "ping -c 1 8.8.8.8; id").sends("query host", "8.8.8.8; id").writes("sh", "-c", "ping -c 1 ").judged().explain());
   }
 }

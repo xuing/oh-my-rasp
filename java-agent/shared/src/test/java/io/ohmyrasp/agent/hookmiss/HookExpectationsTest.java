@@ -21,7 +21,7 @@ import org.junit.jupiter.api.io.TempDir;
  * from the agent's own JAR; anything else leaves the report off.
  */
 final class HookExpectationsTest {
-  private static final String ROW = "SqlHookModule a/B report m(I)V=hook,other n()Ljava/lang/String;=hook\n";
+  private static final String ROW = "QueryHookModule a/B report m(I)V=hook,other n()Ljava/lang/String;=hook\n";
 
   /** The text of a generated table named {@code family} with these rows. */
   private static String generated(String family, String rows) {
@@ -63,14 +63,14 @@ final class HookExpectationsTest {
     assertThrows(IllegalArgumentException.class, () -> HookExpectations.parseVerified(generated("other", ROW), "primary"),
         "another table where primary was asked for");
     assertThrows(IllegalArgumentException.class,
-        () -> HookExpectations.parseVerified("SqlHookModule a/B report m()V=hook\n#! family primary\n#! end rows=1 sha256=x\n", "primary"));
+        () -> HookExpectations.parseVerified("QueryHookModule a/B report m()V=hook\n#! family primary\n#! end rows=1 sha256=x\n", "primary"));
   }
 
   @Test
   void aGeneratedMethodWithNoCalleeIsRejectedButAHandWrittenOneIsNot() {
     assertThrows(IllegalArgumentException.class,
-        () -> HookExpectations.parseVerified(generated("primary", "SqlHookModule a/B report m()V\n"), "primary"));
-    assertEquals(1, HookExpectations.parse("SqlHookModule a/B report m()V\n").size());
+        () -> HookExpectations.parseVerified(generated("primary", "QueryHookModule a/B report m()V\n"), "primary"));
+    assertEquals(1, HookExpectations.parse("QueryHookModule a/B report m()V\n").size());
   }
 
   @Test

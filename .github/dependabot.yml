@@ -94,12 +94,6 @@ updates:
     labels: [dependencies, java]
     ignore:
       - dependency-name: com.alibaba:fastjson
-      # 4.2.1 is the last 4.x, whose dialects a hook test reads; later lines are in the hook-target probe.
-      - dependency-name: com.github.pagehelper:pagehelper
-      # The two Connector/J oracles of MysqlDeserializationUrlDriverTest: the last
-      # release of each line that still deserializes.
-      - dependency-name: com.mysql:mysql-connector-j
-      - dependency-name: mysql:mysql-connector-java
       # agents/all pins this build tool's SHA-256 next to its version; the two change together, by hand.
       - dependency-name: xyz.wagyourtail.jvmdowngrader:jvmdowngrader
     groups:

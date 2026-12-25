@@ -244,12 +244,11 @@ class RequestBodyVisitorTest {
     Hooks.exitBlock = null;
     Hooks.completed.clear();
     Hooks.aborts.set(0);
-    RequestBodyCapture.dispatchExited(true);
+    RequestBodyCapture.end();
   }
 
   private static RequestBody request(String contentType, long length) {
-    RequestBodyCapture.dispatchEntered();
-    RequestBodyCapture.applicationEntered(true, new Request(contentType, length), true);
+    RequestBodyCapture.begin(new Request(contentType, length));
     return RequestBodyCapture.current();
   }
 
@@ -443,7 +442,7 @@ class RequestBodyVisitorTest {
       }
       assertEquals(1, Hooks.aborts.get());
       Hooks.aborts.set(0);
-      RequestBodyCapture.dispatchExited(true);
+      RequestBodyCapture.end();
     }
   }
 
@@ -683,7 +682,7 @@ class RequestBodyVisitorTest {
     byte[] buffer = new byte[64];
     assertEquals(data.length, in.read(buffer, 0, 64));
     assertEquals(new String(data, StandardCharsets.UTF_8), body.snapshot().text());
-    RequestBodyCapture.dispatchExited(true);
+    RequestBodyCapture.end();
     // A block at that return: the read's own handler catches it (it covers the return), the read returns, and the
     // block is latched: the next read of the stream throws the same block.
     request("application/json", data.length);
@@ -700,7 +699,7 @@ class RequestBodyVisitorTest {
     } catch (Block thrown) {
       assertSame(block, thrown);
     }
-    RequestBodyCapture.dispatchExited(true);
+    RequestBodyCapture.end();
 
     name = "io/ohmyrasp/test/TableSwitch";
     original = readWithATableSwitch(name);
@@ -710,7 +709,7 @@ class RequestBodyVisitorTest {
     in.data = data;
     for (int i = 0; i < data.length; i++) assertEquals(data[i], (byte) in.read());
     assertEquals(new String(data, StandardCharsets.UTF_8), body.snapshot().text());
-    RequestBodyCapture.dispatchExited(true);
+    RequestBodyCapture.end();
 
     name = "io/ohmyrasp/test/Nested";
     original = readsThatCallRewrittenReads(name);
@@ -720,7 +719,7 @@ class RequestBodyVisitorTest {
     in.data = data;
     assertEquals(data.length, in.read(new byte[data.length]));
     assertEquals(new String(data, StandardCharsets.UTF_8), body.snapshot().text(), "recorded once, by the outermost read");
-    RequestBodyCapture.dispatchExited(true);
+    RequestBodyCapture.end();
 
     name = "io/ohmyrasp/test/Reassigned";
     original = readThatReassignsItsParameterSlots(name);
@@ -730,7 +729,7 @@ class RequestBodyVisitorTest {
     in.data = data;
     assertEquals(data.length, in.read(new byte[64], 0, 64));
     assertEquals(new String(data, StandardCharsets.UTF_8), body.snapshot().text(), "the array and offset as the read got them");
-    RequestBodyCapture.dispatchExited(true);
+    RequestBodyCapture.end();
 
     // The local sorter numbers the method's locals in the order they are used: slot 65534 becomes a low one, and
     // the rewritten method needs few slots. (No method within the 65535-byte code limit uses enough distinct
@@ -791,7 +790,7 @@ class RequestBodyVisitorTest {
         assertNotNull(body.snapshot(), label);
         assertEquals(new String(data, StandardCharsets.UTF_8), body.snapshot().text(), label);
         assertTrue(body.done(), label);
-        RequestBodyCapture.dispatchExited(true);
+        RequestBodyCapture.end();
       }
     }
     // The array read of the same class, and a read on a thread that serves no request.
@@ -800,7 +799,7 @@ class RequestBodyVisitorTest {
     byte[] all = new byte[128];
     assertEquals(data.length, in.read(all, 0, all.length));
     assertEquals(new String(data, StandardCharsets.UTF_8), body.snapshot().text(), "Tomcat " + line + " read(byte[])");
-    RequestBodyCapture.dispatchExited(true);
+    RequestBodyCapture.end();
     InputStream outside = tomcatStream(loader, data, data.length);
     assertEquals(data.length, outside.read(all, 0, all.length), "outside a request the read is the container's own");
     assertNull(RequestBodyCapture.current() == null ? null : RequestBodyCapture.current().snapshot());

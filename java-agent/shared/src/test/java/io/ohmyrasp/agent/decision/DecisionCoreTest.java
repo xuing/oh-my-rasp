@@ -7,47 +7,85 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.ohmyrasp.agent.config.StartupSettings;
-import io.ohmyrasp.agent.rules.OutsideRequest;
 import org.junit.jupiter.api.Test;
 
+/** What a mode, a switch, a policy and the setting for work outside a request make of a finding. */
 final class DecisionCoreTest {
+  private static final ControlSnapshot BLOCK = ControlSnapshot.startup(StartupSettings.Mode.BLOCK);
+  private static final ControlSnapshot MONITOR = ControlSnapshot.startup(StartupSettings.Mode.MONITOR);
+  private static final ControlSnapshot NO_MODE = ControlSnapshot.startup(null);
+  private static final DecisionCore.PolicyAction NONE = DecisionCore.PolicyAction.UNCONTROLLED;
+
+  /** What becomes of a finding of {@code rule}: {@code block}, {@code log}, {@code monitor}, or null when nobody hears of it. */
+  private static String decided(ControlSnapshot control, String rule, DecisionCore.PolicyAction policy, boolean inRequest) {
+    Decision decision = DecisionCore.decide(new DecisionCore.Finding(rule, false, policy, false), control,
+        DecisionCore.RequestEvidence.forPrimary(inRequest, false, false, false));
+    assertEquals(decision.blocks(), "block".equals(decision.action));
+    return decision.suppressed() ? null : decision.action;
+  }
 
   @Test
-  void controlDocumentParsesModeOutsideRequestCanonicalAlgorithmsAndPolicy() {
-    ControlDocument.Parsed parsed =
-        ControlDocument.parse(
-            "{\"mode\":\"block\",\"outside_request\":\"log\",\"revision\":9,"
-                + "\"algorithms\":{\"JAVA8_COMMAND_EXECUTION_SHELL_META\":false,"
-                + "\"sql_userinput\":true,\"deletefile_userinput\":false},"
-                + "\"policy\":\"{\\\"version\\\":3}\","
-                + "\"agent_id\":\"agent-1\"}");
+  void theModeDecidesWhatNoPolicyNames() {
+    assertEquals("block", decided(BLOCK, "start_program", NONE, true));
+    assertEquals("log", decided(NO_MODE, "start_program", NONE, true));
+    assertEquals("log", decided(MONITOR, "start_program", NONE, true));
+    assertNull(decided(ControlSnapshot.startup(StartupSettings.Mode.OFF), "start_program", DecisionCore.PolicyAction.BLOCK, true));
+  }
 
+  @Test
+  void aPolicyDecidesOverTheMode() {
+    assertEquals("log", decided(BLOCK, "start_program", DecisionCore.PolicyAction.LOG, true));
+    assertNull(decided(BLOCK, "start_program", DecisionCore.PolicyAction.IGNORE, true));
+    assertEquals("block", decided(NO_MODE, "start_program", DecisionCore.PolicyAction.BLOCK, true));
+    assertEquals("monitor", decided(MONITOR, "start_program", DecisionCore.PolicyAction.BLOCK, true));
+  }
+
+  @Test
+  void outsideARequestTheSettingDecidesExceptAboutWhatOnlyAttackersDo() {
+    ControlSnapshot log = ControlSnapshot.startup(StartupSettings.Mode.BLOCK, false);
+    assertEquals("block", decided(BLOCK, "start_program", NONE, false));
+    assertEquals("log", decided(log, "start_program", NONE, false));
+    assertEquals("block", decided(log, "start_program", NONE, true));
+    for (String rule : new String[] {"known_attack", "create_type", "base64_avx512_tail_underflow"}) assertEquals("block", decided(log, rule, NONE, false), rule);
+  }
+
+  @Test
+  void aDeliveredPasswordStopsNobodyUnlessAPolicySaysSo() {
+    assertEquals("log", decided(BLOCK, "request_default_credential", NONE, true));
+    assertEquals("block", decided(BLOCK, "request_default_credential", DecisionCore.PolicyAction.BLOCK, true));
+  }
+
+  @Test
+  void theFlagsBlockWithoutAModeAndTheAgentsOwnWorkIsNeverJudged() {
+    DecisionCore.Finding finding = new DecisionCore.Finding("start_program", false, DecisionCore.PolicyAction.LOG, false);
+    assertFalse(DecisionCore.decide(finding, NO_MODE, DecisionCore.RequestEvidence.forPrimary(true, false, true, false)).blocks());
+    assertTrue(DecisionCore.decide(finding, NO_MODE, DecisionCore.RequestEvidence.forPrimary(true, false, false, true)).blocks());
+    assertTrue(DecisionCore.decide(finding, BLOCK, DecisionCore.RequestEvidence.forPrimary(true, true, true, true)).suppressed());
+  }
+
+  @Test
+  void aRuleIsSwitchedOffByItsNameOrAnOldOne() {
+    ControlDocument.Parsed parsed = ControlDocument.parse("{\"mode\":\"block\",\"outside_request\":\"log\",\"revision\":9,"
+        + "\"algorithms\":{\"JAVA8_COMMAND_EXECUTION_SHELL_META\":false,\"query_grammar\":true,\"deletefile_userinput\":false},"
+        + "\"policy\":\"{\\\"version\\\":3}\",\"agent_id\":\"agent-1\"}");
     assertEquals(StartupSettings.Mode.BLOCK, parsed.mode);
     assertEquals(ControlDocument.OUTSIDE_LOG, parsed.outsideRequestState);
-    assertTrue(parsed.hasAlgorithms);
     assertEquals(Long.valueOf(9L), parsed.revision);
     assertEquals(ControlDocument.POLICY_PRESENT, parsed.policyState);
     assertEquals("{\"version\":3}", parsed.rawPolicyJson);
     assertEquals("agent-1", parsed.agentId);
 
-    ControlSnapshot applied = withSwitches(parsed);
-    assertFalse(applied.isAlgorithmEnabled("command_userinput"));
-    assertFalse(applied.isAlgorithmEnabled("java8_command_execution_shell_meta"));
-    assertFalse(applied.isAlgorithmEnabled("java17_command_execution_shell_meta"));
-    assertTrue(applied.isAlgorithmEnabled("sql_userinput"));
-    assertFalse(applied.isAlgorithmEnabled("deleteFile_userinput"));
+    ControlSnapshot control = withSwitches(parsed);
+    assertNull(decided(control, "command_grammar", DecisionCore.PolicyAction.BLOCK, true));
+    assertNull(decided(control, "write_elsewhere", NONE, true));
+    assertEquals("block", decided(control, "query_grammar", NONE, true));
   }
 
   @Test
-  void conflictingAliasSwitchesInSameDocumentFailSafeToDisabled() {
-    ControlDocument.Parsed parsed =
-        ControlDocument.parse(
-            "{\"mode\":\"block\",\"algorithms\":{"
-                + "\"command_userinput\":false,"
-                + "\"java8_command_execution_shell_meta\":true}}");
-    ControlSnapshot snap = withSwitches(parsed);
-    assertFalse(snap.isAlgorithmEnabled("command_userinput"));
-    assertFalse(snap.isAlgorithmEnabled("java8_command_execution_shell_meta"));
+  void aRuleThatIsSwitchedOnAndOffIsOff() {
+    ControlDocument.Parsed parsed = ControlDocument.parse(
+        "{\"mode\":\"block\",\"algorithms\":{\"command_grammar\":false,\"java8_command_execution_shell_meta\":true}}");
+    assertNull(decided(withSwitches(parsed), "command_grammar", NONE, true));
   }
 
   @Test
@@ -62,137 +100,6 @@ final class DecisionCoreTest {
     assertNull(empty.mode);
     assertFalse(empty.hasAlgorithms);
     assertEquals(ControlDocument.OUTSIDE_ABSENT, empty.outsideRequestState);
-  }
-
-  @Test
-  void theModeThenTheRulesSwitchThenTheScopeDecide() {
-    // 1. OFF mode suppresses.
-    assertTrue(
-        DecisionCore.decide(
-                DecisionCore.Finding.uncontrolled("command_common", null),
-                ControlSnapshot.startup(StartupSettings.Mode.OFF),
-                DecisionCore.RequestEvidence.forPrimary(true, false, false, false))
-            .suppressed());
-
-    // 2. A rule switched off by one of its aliases is suppressed BEFORE enforcement, whatever the block flags say.
-    ControlSnapshot cmdDisabled =
-        withSwitches(
-            ControlDocument.parse(
-                "{\"mode\":\"block\",\"algorithms\":{\"java11_command_execution_shell_meta\":false}}"));
-    assertTrue(
-        DecisionCore.decide(
-                DecisionCore.Finding.uncontrolled("command_userinput", "request_shell_syntax"),
-                cmdDisabled,
-                DecisionCore.RequestEvidence.forPrimary(true, false, true, true))
-            .suppressed());
-
-    // 3. outside_request=log lets context-dependent findings log, while intrinsic exploit signatures STILL block.
-    ControlSnapshot outsideLog = ControlSnapshot.startup(StartupSettings.Mode.BLOCK, false);
-    Decision intrinsic =
-        DecisionCore.decide(
-            DecisionCore.Finding.uncontrolled("command_common", null),
-            outsideLog,
-            DecisionCore.RequestEvidence.forPrimary(false, false, false, false));
-    assertTrue(intrinsic.blocks());
-    assertEquals(OutsideRequest.INTRINSIC, intrinsic.scope);
-    Decision context =
-        DecisionCore.decide(
-            DecisionCore.Finding.uncontrolled("command_config_listener", null),
-            outsideLog,
-            DecisionCore.RequestEvidence.forPrimary(false, false, false, false));
-    assertFalse(context.blocks());
-    assertEquals("log", context.action);
-
-    // 4. MONITOR mode never blocks: "monitor" for a block the policy asked for, "log" without one.
-    ControlSnapshot monitor = ControlSnapshot.startup(StartupSettings.Mode.MONITOR);
-    Decision policyBlock =
-        DecisionCore.decide(
-            new DecisionCore.Finding("command_common", null, false, DecisionCore.PolicyAction.BLOCK),
-            monitor,
-            DecisionCore.RequestEvidence.forPrimary(true, false, false, false));
-    assertFalse(policyBlock.blocks());
-    assertEquals("monitor", policyBlock.action);
-    Decision uncontrolled =
-        DecisionCore.decide(
-            DecisionCore.Finding.uncontrolled("command_common", null),
-            monitor,
-            DecisionCore.RequestEvidence.forPrimary(true, false, false, false));
-    assertFalse(uncontrolled.blocks());
-    assertEquals("log", uncontrolled.action);
-  }
-
-  @Test
-  void preservesDetectorBlockActionForUncontrolledFindings() {
-    ControlSnapshot unsetMode = ControlSnapshot.startup(null, true);
-    DecisionCore.Finding detectorBlock =
-        new DecisionCore.Finding(
-            "deserialization_fastjson_resource",
-            null,
-            false,
-            DecisionCore.PolicyAction.UNCONTROLLED,
-            true);
-
-    // Unset mode + no policy + no legacy block flag -> honors detector's block in request scope.
-    Decision inRequest =
-        DecisionCore.decide(
-            detectorBlock,
-            unsetMode,
-            DecisionCore.RequestEvidence.forPrimary(true, false, false, false));
-    assertTrue(inRequest.blocks());
-    assertEquals("block", inRequest.action);
-
-    // Outside request when outside_request=log -> context-dependent finding is still scoped down to log,
-    // while intrinsic deserialization findings still block.
-    ControlSnapshot unsetOutsideLog = ControlSnapshot.startup(null, false);
-    Decision outsideContext =
-        DecisionCore.decide(
-            new DecisionCore.Finding(
-                "file_sensitive_read",
-                null,
-                false,
-                DecisionCore.PolicyAction.UNCONTROLLED,
-                true),
-            unsetOutsideLog,
-            DecisionCore.RequestEvidence.forPrimary(false, false, false, false));
-    assertFalse(outsideContext.blocks());
-    assertEquals("log", outsideContext.action);
-
-    Decision outsideIntrinsic =
-        DecisionCore.decide(
-            new DecisionCore.Finding(
-                "deserialization_fastjson_resource_url",
-                null,
-                false,
-                DecisionCore.PolicyAction.UNCONTROLLED,
-                true),
-            unsetOutsideLog,
-            DecisionCore.RequestEvidence.forPrimary(false, false, false, false));
-    assertTrue(outsideIntrinsic.blocks());
-    assertEquals("block", outsideIntrinsic.action);
-
-    // Explicit MONITOR mode downgrades detector block to monitor.
-    ControlSnapshot monitor = ControlSnapshot.startup(StartupSettings.Mode.MONITOR);
-    Decision monitored =
-        DecisionCore.decide(
-            detectorBlock,
-            monitor,
-            DecisionCore.RequestEvidence.forPrimary(true, false, false, false));
-    assertFalse(monitored.blocks());
-    assertEquals("monitor", monitored.action);
-
-    // Explicit policy LOG overrides detector block.
-    Decision policyLog =
-        DecisionCore.decide(
-            new DecisionCore.Finding(
-                "deserialization_fastjson_resource",
-                null,
-                false,
-                DecisionCore.PolicyAction.LOG,
-                true),
-            unsetMode,
-            DecisionCore.RequestEvidence.forPrimary(true, false, false, false));
-    assertFalse(policyLog.blocks());
-    assertEquals("log", policyLog.action);
   }
 
   private static ControlSnapshot withSwitches(ControlDocument.Parsed parsed) {
