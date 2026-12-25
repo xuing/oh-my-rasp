@@ -1,0 +1,611 @@
+# What the agent does about each kind of vulnerability. cards.py checks this file and writes java-agent/docs/VULNERABILITIES.md from it.
+#
+# id           name of the card, for links
+# title        what happens
+# operations   what the attacker's input ends up doing
+# causes       which mistakes led there. Without this line: every one that no other card names together with the operation
+# why          why the vulnerability happens
+# facts        what the agent has to know
+# principle    by which principle it stops the attack, and
+# elsewhere    why that holds for a product that nobody has heard of. Or, when no principle holds:
+# none         why not, and
+# instead      what is done instead
+# alike        what ordinary programs do that looks the same
+# limits       what the agent cannot do because of how it works
+# open         what it should stop and does not: the request, the operation, the answer
+# attacks      tests in which an attack is stopped, if possible from unrelated products
+# ordinary     tests in which the look-alike passes, or
+# no_ordinary  why there is none
+#
+# How a test is named stands in README.md.
+
+[[card]]
+id = "program"
+title = "A program is started"
+operations = ["program started"]
+why = """
+The application runs a command of the operating system and puts text from a request into it. Or an expression, a template or a stream of
+objects calls the method that starts programs. A shell reads `;`, `|` and `$(...)` in that text as grammar, and many programs take
+options that run another program, as `git --upload-pack` does."""
+facts = """
+The finished list of arguments right before the program starts, the variables that are set for it, and the text of a script that was
+written a moment ago. What the client sent. Which methods are running, and which names of methods they hold."""
+principle = """
+The application itself says which command runs and how it is put together. Everybody else may fill in values. The agent reads the
+command as the shell or the interpreter reads it. It refuses the command when a part from outside names the program to start, ends the
+command and begins another, adds an option that runs code, or sets a variable that loads a library. There is a second check that needs no text: code that
+calls a method holds the name of that method. When none of the running code holds the name of the method that starts programs, data
+chose it, be it an expression, a template or a stream of objects. That is refused, too."""
+elsewhere = """
+Whichever library a program uses, the platform starts programs in one method, and the agent stands there. Who wrote which part of a
+command can be told without knowing the product."""
+alike = """
+A page that checks a connection and runs `ping -c 1` with the address from a form. A tool that a request picks from the program's own
+list. A text about commands that becomes an argument. A server for jobs that runs the script an administrator has stored."""
+limits = [
+  "People whom the program let in may run whole scripts where the product offers that. The agent records it and does not stop it.",
+  "A program that is uploaded like any other file and that the product later starts by itself, in its own words, was not chosen by anybody else (Zoho ServiceDesk Plus, CVE-2021-44077).",
+]
+open = [
+  "A library that starts programs with native code of its own passes by the method that the agent watches. Bitbucket runs git through such a library, NuProcess (CVE-2022-36804). Bitbucket was not tried, only the judgement. It lets the argument that a request spoils there pass, `--prefix=x\\0--exec=touch /tmp/x\\0--remote=/`, because it does not know that a zero byte ends an argument.",
+  "TeamCity runs the program that `GET /app/rest/debug/processes?exePath=id` names (CVE-2023-42793). `id` passes, because the word also stands in the running code and then counts as the program's own. `exePath=whoami` and `exePath=/usr/bin/id` are stopped.",
+]
+attacks = [
+  "command_grammar::address-goes-on-with-a-command", "command_grammar::value-is-an-option-that-starts-a-program", "start_program::parameter-names-the-program",
+  "run_script::parameter-is-the-script", "rocketmq/java8.sh", "jimureport/java17.sh", "JudgeTest.Named.anExpressionLanguageThatStartsAProgramIsStopped",
+]
+ordinary = [
+  "command_grammar::benign-address", "command_grammar::benign-semicolon-that-stays-in-quotes", "start_program::benign-choice-among-the-programs-own-tools",
+  "run_script::the-same-from-somebody-who-logged-in", "JudgeTest.Named.codeThatNamesTheCallMayMakeIt", "corpus/ordinary/hadoop-common Start",
+]
+
+[[card]]
+id = "code"
+title = "Text runs as code in the JVM"
+operations = ["code run in the JVM"]
+why = """
+The program hands text to an engine for expressions, templates or scripts, or to a compiler, and a piece of that text comes from a
+request: a header, the name of a parameter, a step of the path, an error message that is evaluated once more. The engine does what
+the text says, and most engines reach every class of the JVM."""
+facts = """
+The text right before the engine gets it, and the kind of its language. Which parts of it the client wrote, and whether the program let
+him in. For what the code does afterwards: the operation itself, and that an expression or a script is running."""
+principle = """
+To name a property, to compare it or to fill in a text is data. A call, a new object, a type or an assignment is a program, and only the
+program may write one. The agent cuts the text into the words and signs of its language, and refuses it when a part from outside writes
+one of these. What it overlooks here is judged a second time when the code does something. An expression that starts a program, loads a
+class or writes a file has chosen that operation, and the cards about these operations hold for it."""
+elsewhere = """
+The languages differ in little that matters here: calls, objects and assignments look alike in almost all of them. The agent has a line
+for each engine that it knows. It does not see how an unknown engine reads its text. What the text then does ends in the same methods of
+the platform as always, and no running code holds their names."""
+alike = """
+A table that is sorted by `user.address.city`. A filter such as `age > 18`. A comment that a template shows. A console for scripts in
+which a logged-in administrator types."""
+limits = [
+  "Some servers are asked in a programming language, and many products have a login that the agent cannot read. A whole script from such a client is recorded and not stopped. ServiceNow was attacked in this way (CVE-2024-4879, CVE-2024-5217).",
+  "A small language that only one product speaks is not read. In CrushFTP the text `<INCLUDE>users/MainUsers/groups.XML</INCLUDE>` puts one of the product's own files into the answer (CVE-2024-4040).",
+]
+open = [
+  "Expressions may write a quote as `\\u0027`, and the agent does not take it for one. The request `POST /pages/doenterpagevariables.action` with the field `queryString=aaa\\u0027+@java.lang.System@getProperty(\\u0027user.name\\u0027)+\\u0027` puts a call into the OGNL expression, and nothing is stopped or recorded. With plain quotes it is stopped. A program that is started in this way is stopped, too (Confluence, CVE-2021-26084 and CVE-2023-22527).",
+  "In JXPath two slashes begin a search, and the agent takes them for the beginning of a comment. The request `?valueReference=//city[java.lang.System.getProperty('user.name') != 'x']` passes, and with one slash it is stopped. A program that is started in this way is stopped, too. GeoServer hands the names of properties to this library (CVE-2024-36401).",
+]
+attacks = [
+  "write_code::expression-in-a-header", "write_code::path-of-a-change-in-json", "write_code::text-that-becomes-part-of-a-template", "write_code::source-of-a-class",
+  "struts2/s2045-java8.sh", "spring/gateway-java8.sh", "nexus/10199-java8.sh", "JudgeTest.Named.codeMadeWhileTheProgramRanIsStopped",
+]
+ordinary = [
+  "write_code::benign-name-of-a-property", "write_code::benign-value-in-quotes", "write_code::benign-text-in-a-template", "write_code::benign-class-that-the-program-compiles",
+  "write_code::script-console-for-somebody-who-logged-in", "JudgeTest.Code.theRequestMayNameAPropertyOrCompareOne", "corpus/ordinary/halo Evaluate",
+]
+
+[[card]]
+id = "objects"
+title = "Objects are built from data"
+operations = ["object built from data"]
+why = """
+A reader for objects builds whatever types the data names: Java's own serialization, XStream, fastjson, SnakeYAML, Hessian and many more.
+Some types of the platform and of common libraries do something while they are built, compared or put into a table. An attacker lines
+them up so that the last one starts a program or loads code."""
+facts = """
+The name of the type before an object of it is built. That a stream of objects is being read, and who sent it. For what follows: the
+operation itself, and the names of methods that the running code holds."""
+principle = """
+Two checks stand behind each other. The first is a list of types that attacks are made of and that no ordinary message contains, such as
+`TemplatesImpl`. Data may not name them. The second needs no list. Whatever the chain of objects does in the end, no code asked for it:
+none of the running methods holds the name of the method that is called. So the data chose the operation, and data may not start a
+program, load code or change a file."""
+elsewhere = """
+The list helps against chains of known types, and it grows old. The second check looks at how a call came about. It holds for a chain
+and for a product that nobody has seen."""
+alike = """
+Sessions, messages in a cluster, caches and remote calls are streams of objects, too. Documents in JSON, YAML and XML name types of the
+program itself. Exceptions travel in such streams with all that hangs on them."""
+limits = [
+  "A chain of unknown types that does its harm without such an operation is not seen, for example one that changes a login or fills the memory.",
+  "Some readers are not watched when they look for a type: Axis, Flash messages (AMF) and WDDX. There only the second check holds.",
+]
+attacks = [
+  "create_type::object-stream-with-compiled-templates", "create_type::json-with-a-row-set", "create_type::yaml-with-a-script-engine", "tomcat/24813-java8.sh", "xstream/21351-java8.sh",
+  "activemq/46604-java11.sh", "JudgeTest.Named.anObjectStreamThatStartsAProgramIsStopped",
+]
+ordinary = [
+  "create_type::benign-object-stream-with-a-number", "create_type::benign-json-with-a-type", "create_type::benign-remote-calls-of-the-program",
+  "create_type::benign-object-stream-with-an-exception-that-chains-begin-with", "JudgeTest.Named.aFrameworkMayFindTheProgramsMethodByReflection",
+]
+
+[[card]]
+id = "lookup"
+title = "A look-up fetches code"
+operations = ["JNDI lookup"]
+why = """
+The program looks something up in a directory, and the name comes from a request or from a text that is only logged. A name such as
+`ldap://...` or `rmi://...` leads to another machine, and what that one answers may be an object that brings its own code."""
+facts = "The name right before the look-up, and who wrote which part of it."
+principle = """
+Only the program says where code and whole objects come from. A name within the program's own directory is a value, and anybody may
+choose one. A name that leads to a machine somebody else named is refused, also for people who are logged in. The same holds for class
+loaders, native libraries and configurations of beans that are loaded from an address."""
+elsewhere = """
+The look-up is a service of the platform, and every library that offers one uses it. The agent sees the name at the moment of its use.
+Whatever was written around it to hide it, as in `${lower:j}ndi`, has been resolved by then."""
+alike = """
+`java:comp/env/jdbc/shop` with the name of the database from a form. A text with an address in it that is logged. The address of the
+company's directory that an administrator has set."""
+limits = [
+  "What a logged-in person has set in an earlier request counts as the setting of the program. A look-up that uses it is recorded and not stopped.",
+  "The agent remembers messages for ten minutes. An address that the program has kept for longer has no author any more. A look-up that uses it is recorded when a client is served whom the program did not let in, and otherwise passes.",
+]
+attacks = [
+  "load_code::parameter-names-a-directory", "load_code::header-that-is-logged", "load_code::header-that-hides-the-word", "load_code::class-loader-for-an-address-of-the-request",
+  "log4j/solr-java8.sh", "weblogic/21839-java8.sh",
+]
+ordinary = [
+  "load_code::benign-name-in-the-programs-directory", "load_code::benign-text-with-an-address-that-is-logged", "load_code::benign-class-loader-of-the-program",
+  "corpus/ordinary/camel Load",
+]
+
+[[card]]
+id = "query"
+title = "A query asks for something else"
+operations = ["SQL query", "NoSQL query", "LDAP or XPath query"]
+why = """
+The program puts text from a request between the quotes of a query. A quote, a bracket or the beginning of a comment in that text ends the
+value, and the database reads the rest as a part of the question."""
+facts = "The finished query right before the database gets it, the language it is written in, and which part of it the client sent."
+principle = """
+Whoever asks may fill in a value and nothing else. The agent cuts the query into the words and signs of its language, and looks whether
+the part from outside stays within one value. `Ann` stays there, and `Ann' OR '1'='1` does not. It does not look for dangerous words. When
+the added part tells the database to run or to load code, the event is called `load_code`."""
+elsewhere = """
+The drivers of all databases have the same interfaces, which the platform asks for, so the agent also watches a driver that nobody has
+heard of. The same is true for directories and for XPath. A database with an interface of its own needs a line in the agent. Cassandra,
+Neo4j and the scripts of MongoDB have one."""
+alike = """
+`O'Brien` with the quote doubled. A text about SQL in a comment. The name of the column to sort by. A console in which a logged-in
+administrator types whole queries, which the agent records."""
+limits = [
+  "A filter for MongoDB that is built from a JSON document of the client, with `$ne` in it, is not a text. The agent does not look at it.",
+  "A whole query from a client whose login the agent cannot read is recorded and not stopped, because many products have a console for queries.",
+  "A value may name something that the client should not see, such as another column or another table. The question keeps its form then.",
+]
+open = [
+  "A statement of Derby writes a class to where the program will load it: `CALL SYSCS_UTIL.SYSCS_EXPORT_QUERY('SELECT A FROM T','/opt/papercut/server/classes/X.class',NULL,NULL,'ISO-8859-1')`. Sent whole by a client whose login the agent cannot read, it is only recorded, as `query_grammar`. `CALL SQLJ.INSTALL_JAR(...)` is stopped, because the list of statements that bring code holds it (PaperCut, CVE-2026-82078).",
+]
+attacks = [
+  "query_grammar::name-that-closes-its-quote", "query_grammar::filter-that-closes-a-literal", "query_grammar::name-in-an-xml-query", "skywalking/java8.sh", "geoserver/25157-java17.sh",
+  "JudgeTest.Queries.otherQueryLanguagesFollowTheSameRule",
+]
+ordinary = [
+  "query_grammar::benign-name-with-a-quote-that-the-program-doubles", "query_grammar::benign-text-about-queries", "query_grammar::benign-column-to-sort-by",
+  "query_grammar::query-console-for-somebody-who-logged-in", "JudgeTest.Queries.ordinaryValuesAreValues", "corpus/ordinary/geoserver Query", "corpus/ordinary/dolphinscheduler Query",
+]
+
+[[card]]
+id = "document"
+title = "An XML document loads something"
+operations = ["XML entity loaded"]
+why = """
+XML lets a document name a file or an address, and the parser puts what it finds there into the text. Parsers do so unless the program
+forbids it."""
+facts = "What the reference names, where the document itself lies, and who sent the document."
+principle = """
+A document from outside may describe itself and nothing else. The agent refuses every reference in it that leads to a file or to another
+machine. A document of the program's own may be split into files that lie beside each other. It may not reach for files of the operating
+system."""
+elsewhere = """
+Almost every Java program reads XML with the parser of the platform or with Xerces, from which that parser was made. Both open what a
+document names at the same place, and the agent stands there."""
+alike = """
+A page that names its type definition at `www.w3.org`. An entity that stands for a text inside the document. A configuration that is split
+into files."""
+limits = [
+  "A type definition at an ordinary public address is fetched, because many documents name one. An attacker learns from it that the server read his document. The files that the definition names are refused.",
+  "The agent remembers for ten minutes who sent a document. When a stored one is read later, only files of the operating system are refused (GeoServer, CVE-2026-120705).",
+]
+attacks = [
+  "read_private::entity-of-a-document-in-the-body", "read_private::entity-of-a-document-from-elsewhere", "read_elsewhere::entity-on-another-server", "apache-cxf/java8.sh", "solr/xxe-java8.sh",
+  "JudgeTest.Documents.aDocumentTheRequestSentMayNotReachForAnything",
+]
+ordinary = [
+  "read_private::benign-entity-inside-the-document", "read_elsewhere::benign-definition-at-its-public-address", "read_private::benign-definition-of-the-programs-own-document",
+  "JudgeTest.Documents.theProgramsOwnDocumentsMayBeSplitIntoFiles",
+]
+
+[[card]]
+id = "address"
+title = "The server connects where a client sends it"
+operations = ["request to another server"]
+why = """
+The program fetches something from an address in a request: a picture, a feed, the answer of a web hook. The server stands inside the
+network. So a client from outside reaches machines through it that he cannot reach himself."""
+facts = """
+The address right before the connection opens, and the number that its name leads to. Which part of the address the client wrote. Where
+the client is, and whether the program let him in."""
+principle = """
+Nobody may get further through the server than he gets without it. A client from outside may not send it to this machine, to the address
+where a hoster keeps the keys of the machine, to a number in the private network, or over a protocol that is not meant for documents. A
+client in the same network may name a machine there, because he can go there himself."""
+elsewhere = "The answer follows from the two ends of the connection. Programs open connections in a few methods of the platform and of Netty."
+alike = """
+A feed, a picture or a web hook at any address on the internet. Members of a cluster that tell each other where they are. An administrator
+who enters the address of a database."""
+limits = [
+  "A connection to a public address is never stopped. If the program sends its own password along, the attacker gets it (VMware vRealize Operations, CVE-2021-21975).",
+  "A machine of the private network that a request gives by its name is recorded and not stopped, unless the agent knows that nobody is logged in. Many products ask for the name of a server (Oracle E-Business Suite, CVE-2025-61884).",
+  "The same holds for this machine when the request says only which server and port, and the program says what it asks there (SonicWall SMA1000, CVE-2026-15409).",
+]
+attacks = [
+  "connect_inside::address-of-this-machine", "connect_inside::credentials-that-the-hoster-keeps", "connect_inside::address-that-is-a-file", "connect_private::address-in-the-private-network",
+  "geoserver/40822-java17.sh", "JudgeTest.Connections.theRequestMayNotSendTheServerToItself",
+]
+ordinary = [
+  "connect_inside::benign-address-of-somebody-else", "connect_inside::benign-value-in-the-path", "connect_private::benign-client-in-the-same-network",
+  "JudgeTest.Connections.membersOfAClusterTellEachOtherWhereTheyAre", "corpus/ordinary/zookeeper Connect", "corpus/ordinary/flink Connect",
+]
+
+[[card]]
+id = "read"
+title = "A file is read"
+operations = ["file read"]
+why = """
+A request says which file to show, and the program puts the name behind a directory of its own. `../` leads out of that directory. Or the
+program takes a whole path and opens whatever it names."""
+facts = """
+The path as the program passes it on, before anything cleans it. Which part of it the client wrote. Which files the program has read for
+itself, and which directories a server hides from its clients."""
+principle = """
+A client may name a file within the directory that the program chose. He may not leave that directory. And he may not name a place where no
+file for a client can be: the directories of the operating system, keys below somebody's home, `WEB-INF`, or by its whole path a file that
+the program has read for itself."""
+elsewhere = """
+Files are opened in a few methods of the platform. Where a path leads, and what belongs to the operating system, does not depend on the
+product."""
+alike = """
+The download of `report.pdf`. A path with `..` in it that stays inside. A program that reads `/etc/localtime` or its own configuration while
+it serves somebody."""
+limits = [
+  "A whole path to an ordinary file is refused only to a client who the agent knows is not logged in. If the agent cannot read the login, it records the path. For people who are logged in the path passes. Many programs pass whole paths back and forth.",
+  "A file of the product itself that lies below the right directory can be named like any other (CrushFTP, CVE-2024-4040).",
+]
+attacks = [
+  "read_private::parameter-is-a-file-of-the-machine", "read_private::configuration-that-an-application-hides", "read_elsewhere::name-that-climbs-out-of-the-files",
+  "read_elsewhere::steps-that-are-encoded-twice", "flink/17519-java8.sh", "metabase/41277-java11.sh", "jenkins/23897-java17.sh", "JudgeTest.Files.theRequestMayNotLeaveTheDirectory",
+]
+ordinary = [
+  "read_elsewhere::benign-file", "read_elsewhere::benign-steps-that-stay-inside", "read_private::benign-file-of-the-machine-that-the-program-reads",
+  "JudgeTest.Files.theRequestMayNameAFileInTheDirectory", "corpus/ordinary/geoserver UseFile", "corpus/ordinary/camel UseFile",
+]
+
+[[card]]
+id = "write"
+title = "A file is written, uploaded or deleted"
+operations = ["file uploaded", "file written", "file deleted"]
+why = """
+An upload keeps the name that the client gave it, an archive is unpacked under the names that stand in it, or a path comes from a request. A
+file that lands where the server looks for pages becomes a program of the attacker. So does a file that lands where the operating system
+looks for scripts."""
+facts = """
+The path, and what is written. Which part of the path the client or the archive wrote. Whether the server runs what lies at that place, and
+whether the program's own code speaks of such files. Whether the program let the client in."""
+principle = """
+A client may name a file in the directory that the program chose. He may not leave that directory. He may not give a file the ending with
+which this server runs it, such as `.jsp`, at a place where the server looks for such files. And he may not choose a place from which the
+operating system runs scripts or lets people in. What stands in an archive is the word of whoever packed it, so the same holds for it."""
+elsewhere = """
+Files are written in a few methods of the platform. Which files a Java server runs is said by the standards for such servers. Products that
+run other files as well are the gap in this (see below)."""
+alike = """
+A picture or a report that is uploaded. A file called `page.jsp.txt`. An archive with directories in it. An editor who changes a page of his
+web site, and an administrator who installs an application: these two are recorded and not stopped."""
+limits = [
+  "A page that only the browser runs is an ordinary upload: HTML, or a picture with a script in it (Atlassian Jira, CVE-2019-8394; Versa Director, CVE-2024-39717).",
+  "A program for the operating system is an ordinary upload as well, even when the product later starts what lies there (Zoho ServiceDesk Plus, CVE-2021-44077).",
+]
+open = [
+  "Some products run files with other endings than the standards say. The upload `filename=x.cfm` that is written to `.../wwwroot/uploads/x.cfm` passes, and so do `x.cfc` (ColdFusion, CVE-2018-15961), `x.jspws` (TeamCity, CVE-2026-63077) and `x.php`. With `x.jsp` it is stopped.",
+]
+attacks = [
+  "write_runnable::upload-with-the-name-of-a-page", "write_elsewhere::archive-entry-that-climbs-out", "write_elsewhere::delete-outside-the-directory", "deploy::upload-with-the-name-of-an-application",
+  "tomcat/12615-java8.sh", "ofbiz/45195-java8.sh", "flink/java8.sh", "kkfileview/java8.sh", "JudgeTest.Files.theRequestMayNotWriteAFileThatTheServerRuns",
+]
+ordinary = [
+  "write_runnable::benign-upload-that-only-looks-like-a-page", "write_elsewhere::benign-archive-entry", "write_elsewhere::benign-delete-of-ones-own-file", "deploy::benign-archive-of-files",
+  "write_runnable::page-editor-for-somebody-who-logged-in", "deploy::manager-for-somebody-who-logged-in", "corpus/ordinary/nacos UseFile",
+]
+
+[[card]]
+id = "settings"
+title = "Data reaches a setting"
+causes = ["data changes a setting"]
+operations = ["setting changed", "resources used up"]
+why = """
+A framework copies the fields of a form into an object by their names: `user.city` calls `getUser().setCity(...)`. Nothing ends such a path.
+So a field called `class.module.classLoader...` leads from any object to the class loader and to the settings of the server. The drivers of
+databases read options out of the address of a database in a similar way."""
+facts = "The path of the property before it is set, or the address before the driver reads it, and who wrote which part."
+principle = """
+A form is about the program's own objects. A path that goes on behind `class`, `classLoader` or `protectionDomain` leaves them for the
+framework behind them, and no form means to go there. In the address of a database a client may write a name. He may not write an option that
+lets the driver rebuild objects, hand over local files or load a class."""
+elsewhere = "Every Java object has a class. So this way out exists in every framework that sets properties by their names, and it is called the same in each."
+alike = """
+Fields that are called `className`, `order.class` or `connector.class`. The address of a database that an administrator types in."""
+limits = [
+  "A path that stays within the program's own objects passes, whatever it means to the product: `bootstrapStatusProvider.applicationConfig.setupComplete` in Confluence (CVE-2023-22515), `multipartRequestHandler...` in Struts 1 (CVE-2006-1547, CVE-2026-86218). No operation of the platform shows that it was wrong.",
+]
+attacks = [
+  "change_settings::form-field-that-leads-to-the-class-loader", "change_settings::the-same-in-brackets-and-in-a-form", "change_settings::database-name-that-goes-on-with-an-option", "spring/java11.sh",
+  "JudgeTest.Databases.theRequestMayNotNameAnOption",
+]
+ordinary = [
+  "change_settings::benign-field-names-about-classes", "change_settings::benign-database-address", "corpus/ordinary/kafka Assign", "corpus/ordinary/geoserver Assign",
+]
+
+[[card]]
+id = "misread"
+title = "The login and the program read one path in two ways"
+causes = ["check and use disagree"]
+operations = ["login passed", "forbidden action", "secret shown", "setting changed"]
+why = """
+A filter looks at the text of the path to see whether a login is needed. The server then decodes the path, drops what follows a semicolon,
+resolves `..`, and opens another page. `/public/..;/admin/` looks open to the one and is the page for administrators to the other."""
+facts = "The path as it arrived, before the server has changed it. And the path by which the program hands a request on to another of its pages."
+principle = """
+No ordinary client writes a path in this way: the standard for web addresses tells him to resolve `..` himself before he asks. So the agent
+refuses a path with a step that is encoded or that a semicolon follows, a path with a control character, and one that ends in a parameter
+which makes it look like an open file, as in `/admin;.js`. It need not know which filter would have been fooled. And a request may not name a
+hidden page, such as one in `WEB-INF`, for the program to go on to."""
+elsewhere = "All this is said about the path alone."
+alike = """
+A session in the path, as in `/shop;jsessionid=1A2B`. Encoded blanks, and letters of other languages. A second slash that a proxy has added. A
+program that asks itself for a page."""
+limits = [
+  "The two may disagree about something else than the path: a header, the method, or where one request ends and the next begins. The agent does not see that.",
+  "The end of a path that is open by mistake looks ordinary, as in `/pentaho/api/ldap/config/ldapTreeNodeChildren/require.js` (Pentaho, CVE-2022-43939).",
+]
+open = [
+  "`POST /iam/governance/applicationmanagement/api/v1/applications/groovyscriptstatus;.wadl` passes, and with `;.js` it is stopped. The list of open endings does not hold `.wadl` (Oracle Identity Manager, CVE-2025-61757).",
+  "`GET //CFIDE/adminapi/accessmanager.cfc?method=foo` and `GET /hax/..CFIDE/wizards/common/utils.cfc?method=wizardHash` pass. A second slash is ordinary, and a name that begins with two dots is not (ColdFusion, CVE-2023-29298 and CVE-2023-38205).",
+  "`POST /j_security_%63heck` passes. No ordinary client encodes a plain letter, so it could be refused like an encoded dot (Cisco Catalyst SD-WAN Manager, CVE-2026-76504).",
+]
+attacks = [
+  "mislead_check::steps-behind-a-semicolon", "mislead_check::encoded-step-before-a-hidden-directory", "mislead_check::parameter-names-the-page-to-go-on-to", "shiro/java8.sh", "jetty/28164-java8.sh",
+  "openfire/java17.sh", "JudgeTest.Paths.theClientMayNotShowTheLoginAnotherPage",
+]
+ordinary = [
+  "mislead_check::benign-session-in-the-address", "mislead_check::benign-file-that-is-encoded-twice", "mislead_check::benign-page-to-go-on-to", "JudgeTest.Paths.ordinaryPathsMayBeAsked",
+  "corpus/ordinary/nacos Serve", "corpus/ordinary/geoserver Serve",
+]
+
+[[card]]
+id = "who"
+title = "Nobody checks who asks, or what he may do"
+causes = ["identity not proven", "permission not checked"]
+operations = ["login passed", "forbidden action", "secret shown", "setting changed"]
+why = """
+A page asks for no login. Or it believes a header or a token that anybody can make, or a password that every copy is delivered with. Or it
+knows who asks and forgets to look whether he may."""
+facts = "Which page needs which right, and who this client really is."
+none = """
+Only the product knows which of its pages are for whom, and here it is wrong about that itself. A page that forgot to ask for a login looks
+the same to the platform as a page that needs none. No text leaves its place and no file lies where it should not, so no operation shows the
+mistake."""
+instead = """
+What the attacker does behind the missing check is judged by the other cards, and more strictly when the agent knows that nobody is logged
+in. Many of these attacks end there. If the product takes the attacker for an administrator, the agent believes it: what is only recorded for
+administrators is only recorded for him. Some holes have a rule of their own, which knows the product. These are a token signed with a
+published secret (`request_default_jwt_secret`), a request that goes on after its token was refused (`request_jwt_verification_failure`), a client
+that calls itself a server of Nacos (`request_internal_identity`), and a job from somebody without the role that the operator has named
+(`request_remote_job_submission`). A login with a password that the product was delivered with is recorded (`request_default_credential`)."""
+alike = "The login page, the start page and every interface for other servers answer without a login, too."
+attacks = [
+  "hugegraph/43441-java11.sh", "dataease/49001-java21.sh", "nacos/29441-java8.sh", "hadoop/yarn-java8.sh", "request_default_credential::password-that-tomcat-was-delivered-with",
+]
+ordinary = [
+  "request_default_jwt_secret::benign-token-with-another-signature", "request_internal_identity::benign-server-that-asks-for-what-servers-ask", "request_default_credential::benign-password-of-ones-own",
+]
+
+[[card]]
+id = "script"
+title = "Text runs as a script in somebody's browser"
+operations = ["script in the browser"]
+why = """
+The program puts text from one client into a page for another and does not write `<` as `&lt;`. The browser takes the text for a part of the
+page and runs the script in it."""
+facts = """
+The finished page and the place of the text in it, how the browser of the reader will read it, and whether the program meant to allow markup
+there."""
+none = """
+The server only sends text. Whether it runs is decided later, by a browser on another machine, and depends on the place: between two tags, in
+an attribute, in a script. Many programs take markup on purpose, such as mail, wikis and editors for web sites. And when a stored text is
+shown, the client who sent it is long gone."""
+instead = """
+There is an optional rule, `xss_userinput`, that looks for markup in parameters. It is off unless a policy names it, and it does not know
+whether any page shows the text. What somebody then does on the server with a stolen login is judged like everything that a logged-in
+person does."""
+alike = "A comment that says `a < b`, a mail with pictures, an article that is written in HTML."
+attacks = ["xss_userinput::parameter-with-a-script"]
+ordinary = ["xss_userinput::benign-text-with-signs"]
+
+[[card]]
+id = "forged"
+title = "Another site uses somebody's browser"
+operations = ["browser sent elsewhere"]
+why = """
+A browser sends the cookies of a site along, whoever caused the request. So a page of an attacker can have a logged-in person change a
+password without knowing it. Or the program sends a browser on to an address that stands in a link."""
+facts = "Whether the person wanted this request, and which requests of this program change something."
+none = """
+The request is real. It comes from the right browser with the right login, and only the person knows that he did not mean it. Links from one
+site to another are what the web is made of, also those that go on to a third, as every login at another site does."""
+instead = "Nothing. What the request makes the server do is judged as the work of the logged-in person."
+alike = "Every link and every form that leads from one site to another."
+no_ordinary = "The agent refuses nothing here, so it cannot refuse anything ordinary."
+
+[[card]]
+id = "secret"
+title = "A secret lies open"
+causes = ["secret in the open"]
+operations = ["secret shown", "login passed"]
+why = """
+The program writes a password into a log, shows an error with details of its inside, keeps a key in a file that everybody can read, or
+answers with more than was asked for."""
+facts = "Which text is a secret, and who may see it."
+none = """
+A secret looks like any other text, and the program itself writes it down or sends it. To show data to clients is what programs are for, and
+only the product knows which data is for whom."""
+instead = """
+Nothing by itself. If the secret lies in a file that a request names, the card about reading files holds. The optional rule
+`response_dataLeak` finds numbers of identity cards, mobile phones and payment cards in answers."""
+alike = "Every answer with data in it."
+no_ordinary = "The agent refuses nothing here unless a policy asks for it."
+
+[[card]]
+id = "cryptography"
+title = "A secret can be guessed or computed"
+causes = ["weak cryptography"]
+operations = ["secret shown", "login passed"]
+why = """
+A token is made from numbers that can be foretold, a password is kept with an old method that can be undone, or a comparison takes longer the
+more characters are right."""
+facts = "What a number, a hash or a key is used for."
+none = """
+The agent could see that a program uses MD5 or a simple random number. Both are ordinary for check sums, for caches and for tests, and nothing
+shows what the result is for. And whoever has guessed a token sends a right one."""
+instead = """
+Two things follow from keys that are known. A token that is signed with a secret from the published source of a product is recognised
+(`request_default_jwt_secret`). And what a client has encrypted, and the program decrypts, counts as the client's own words, so everything that
+these words decide is judged."""
+alike = "A check sum for a download, a key for a cache, a list in random order."
+attacks = ["shiro/4437-java8.sh", "request_default_jwt_secret::token-signed-with-the-secret-of-hugegraph", "RequestTest.whatAClientEncryptedIsTheClientsToo"]
+ordinary = ["request_default_jwt_secret::benign-token-with-another-signature", "request_default_jwt_secret::benign-token-of-a-product-with-its-own-secret"]
+
+[[card]]
+id = "work"
+title = "Work without end"
+operations = ["resources used up"]
+why = """
+A small message makes the program do very much: a document that unpacks to gigabytes, a pattern that is tried in every way, a length that is
+believed without a look, thousands of requests that are begun and given up. Or an error that nobody caught ends a thread."""
+facts = "How much work is too much for this request on this machine."
+none = """
+Every step is ordinary, and only their number does harm. A large upload and an attack differ in nothing but a number, and the operator knows
+the right one, not the agent."""
+instead = "Nothing. Limits belong into the server, into the proxy in front of it and into the settings of the libraries."
+alike = "A large upload, a report over ten years, a busy day."
+no_ordinary = "The agent refuses nothing here, so it cannot refuse anything ordinary."
+
+[[card]]
+id = "native"
+title = "A memory error below Java"
+operations = ["memory corrupted"]
+why = "Native code of the JVM or of a library reads or writes outside its memory, because it believes a length or counts wrongly."
+facts = "The numbers that the native code is given, and what it does with them."
+none = """
+Java cannot see the memory of native code. Each of these flaws is one mistake in one version of one library, and what stops one does not stop
+the next."""
+instead = """
+Two such mistakes are repaired by name, because their input comes over the network: Base64 text that makes the decoder of the JVM write too far
+(`base64_avx512_tail_underflow`, CVE-2026-114938), and compressed blocks between the nodes of Elasticsearch (CVE-2026-82303)."""
+alike = "Any long text in Base64, and any compressed block."
+attacks = ["base64_avx512_tail_underflow::text-that-ends-so", "probes/elastic-lz4"]
+ordinary = ["base64_avx512_tail_underflow::benign-long-text", "probes/elastic-lz4"]
+
+[[card]]
+id = "format"
+title = "Text breaks out of a log, a header, a mail or a table"
+operations = ["text in another format"]
+why = """
+The program writes text from a client into something that is read line by line or field by field. A line break in the text begins an entry of
+its own: a second header, a false line in a log, a formula in a table."""
+facts = "What is being written, be it a log, a mail, a table or a header, and where one entry ends."
+none = """
+The reasoning of the card about queries would fit: the text leaves its place. But no method of the platform says that a text is going to be a
+log or a table. It becomes one when somebody else reads it. And line breaks are ordinary in most of what people write."""
+instead = "Nothing."
+alike = "An address of several lines, a comment with paragraphs."
+no_ordinary = "The agent refuses nothing here, so it cannot refuse anything ordinary."
+
+[[card]]
+id = "race"
+title = "Something changes between the check and the use"
+causes = ["race"]
+operations = ["race won", "login passed", "secret shown"]
+why = """
+The program looks at something and uses it a moment later, and in between somebody else changes it. Or it puts a temporary file where others
+can read or replace it."""
+facts = "Which two steps belong together, and what may not happen between them."
+none = """
+The agent sees every operation, and not the promise that connects two of them. In every server the operations of many threads are mixed."""
+instead = """
+The operation at the end is judged as always. A page that is uploaded or a program that is started gets no better by being quick."""
+alike = "Every server that serves two clients at the same time."
+no_ordinary = "The agent refuses nothing here, so it cannot refuse anything ordinary."
+
+[[card]]
+id = "hostile"
+title = "The program itself is hostile"
+operations = ["hostile code at work"]
+why = """
+Somebody changed a library before it was published, or published one with a name that is easy to mistake. The operator installs it like any
+other."""
+facts = "What the library was meant to do."
+none = """
+The agent takes the word of the program: what stands in its code is its own will. Code that was changed before the start looks the same as code
+that was not. It also runs in the same process as the agent and could switch it off."""
+instead = """
+The rule `known_attack` refuses a few things whoever wants them, such as a shell that is handed to another machine. That is no protection
+against a library that wants to do harm. Check what you install."""
+alike = "Every library that starts a program or opens a connection."
+attacks = ["known_attack::shell-for-another-machine"]
+ordinary = ["known_attack::benign-check-whether-a-port-answers"]
+
+[[card]]
+id = "undisclosed"
+title = "The source does not say what is wrong"
+causes = ["not disclosed", "not sorted"]
+operations = ["not disclosed", "login passed", "secret shown", "setting changed"]
+why = """
+The advisory says what an attacker gains and keeps the mistake to itself, as the quarterly lists of Oracle do. Or the script that sorts the
+descriptions did not understand this one."""
+facts = "What the mistake is."
+none = "Nobody can say which principle holds for a mistake that is not described."
+instead = """
+The agent judges operations and does not need to know the mistake. When such an attack starts a program, reads a file or asks a database, the
+card about that operation holds. Whether it does so cannot be shown from the description."""
+alike = "Unknown, as the attack is."
+no_ordinary = "There is nothing to compare."
+
+[[card]]
+id = "outside"
+title = "Not in a server"
+operations = ["outside a server"]
+why = """
+The flaw is in the part of Java that ran programs from web pages in the browser, or in a program on somebody's desk: an editor, a tool, a
+game."""
+facts = "The agent would have to run there."
+none = "The agent protects servers. In a browser and on a desk it is not there, and what runs there is a program that the person has started himself."
+instead = "Nothing."
+alike = "Every program that a person starts."
+no_ordinary = "The agent is not there."
