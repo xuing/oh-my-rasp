@@ -3,7 +3,7 @@
 
 def use(product):
     database = product.machine("database", "postgres:18-alpine", env={"POSTGRES_PASSWORD": "company"})
-    product.start("metabase/metabase:latest", 3000, ready="/api/health")
+    product.start("metabase/metabase:v0.66.3.3", 3000, ready="/api/health")
     admin = product.user()
 
     product.does("is set up")

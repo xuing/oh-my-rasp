@@ -10,7 +10,9 @@ private addresses. Nothing of what they do may be refused, and what they ask for
   python3 java-agent/acceptance/everyday/everyday.py --agent ohmyrasp-agent-all.jar metabase    # this one
   python3 java-agent/acceptance/everyday/everyday.py metabase                                   # without the agent
 
-Each file in products/ is one product: how it starts, and a function `use` that does the work.
+Each file in products/ is one product: how it starts, and a function `use` that does the work. A step that fails without
+the agent is a mistake in that file. With `--watch` the agent refuses nothing and only says what it would refuse, so that
+one refusal does not hide the next.
 """
 from __future__ import annotations
 
@@ -120,32 +122,51 @@ class User:
 class Product:
     """One product and the machines around it. Everything it starts is gone when it ends."""
 
-    def __init__(self, name: str, agent: Path | None, recorder: bool) -> None:
-        self.name, self.agent = name, agent
+    def __init__(self, name: str, agent: Path | None, blocks: bool) -> None:
+        self.name, self.agent, self.blocks = name, agent, blocks
         self.out = RESULTS / name
         self.containers: list[str] = []
         self.steps: list[tuple[float, str]] = [(0.0, "starts")]
-        self.base = ""
-        self.recorder = recorder
+        self.base = self.container = ""
 
     def machine(self, name: str, image: str, *args: str, env: dict[str, str] | None = None, options: tuple[str, ...] = ()) -> str:
-        """Starts something else that the product needs, inside, and returns its private address."""
+        """Starts something else that the product needs, inside, and returns its private address. Its name is `name`.`product`.example."""
         container = f"ohmyrasp-everyday-{self.name}-{name}"
         docker("rm", "-f", container, check=False)
         self.containers.append(container)
-        docker("run", "-d", "--name", container, "--network", INSIDE[0], *(f"--env={key}={value}" for key, value in (env or {}).items()), *options, image, *args)
+        docker("run", "-d", "--name", container, "--network", INSIDE[0], "--network-alias", f"{name}.{self.name}.example",
+               *(f"--env={key}={value}" for key, value in (env or {}).items()), *options, image, *args)
         return docker("inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", container)
 
+    def site(self, name: str, answers: str | dict[str, str] = '{"status":"ok"}') -> str:
+        """A machine inside with a web server that gives everybody the same answer, or one for each path that `answers` names."""
+        pages = answers if isinstance(answers, dict) else {"/": answers}
+        places = "".join(f"location {path} {{ default_type {'text/html' if says.startswith('<') else 'application/json'}; return 200 '{says}'; }} " for path, says in pages.items())
+        return self.machine(name, "nginx:1.31.11-alpine-slim", "sh", "-c", 'printf %s "$1" > /etc/nginx/conf.d/default.conf && exec nginx -g "daemon off;"', "sh", f"server {{ listen 80; {places}}}")
+
+    def hears(self, name: str, says: str, seconds: int = 60) -> None:
+        """Waits until the machine `name` says `says` on its console, as a web server does for each request it gets."""
+        end = time.time() + seconds
+        while says not in (heard := subprocess.run(["docker", "logs", f"ohmyrasp-everyday-{self.name}-{name}"], capture_output=True, check=False).stdout.decode(errors="replace")):
+            if time.time() > end:
+                raise Refused(f"{name} did not hear {says}: {heard[-300:]}")
+            time.sleep(1)
+
     def within(self, name: str, *command: str, stdin: bytes = b"", seconds: int = 120) -> str:
-        """Runs a command in the machine `name`, again and again until it succeeds."""
+        """Runs a command in the machine `name`, or in the one of the product when that is empty, again and again until it succeeds."""
+        container = f"ohmyrasp-everyday-{self.name}-{name}" if name else self.container
         end = time.time() + seconds
         while True:
-            done = subprocess.run(["docker", "exec", "-i", f"ohmyrasp-everyday-{self.name}-{name}", *command], input=stdin, capture_output=True, check=False)
+            done = subprocess.run(["docker", "exec", "-i", container, *command], input=stdin, capture_output=True, check=False)
             if done.returncode == 0:
                 return done.stdout.decode(errors="replace")
             if time.time() > end:
                 raise Refused(f"{command[0]} in {name}: {done.stderr.decode(errors='replace')[:300]}")
             time.sleep(1)
+
+    def fetch(self, path: str) -> bytes:
+        """The content of a file on the product's own machine."""
+        return subprocess.run(["docker", "exec", self.container, "cat", path], capture_output=True, check=True).stdout
 
     def pause(self, seconds: float) -> None:
         """Lets the product finish what it does behind its user's back."""
@@ -166,7 +187,7 @@ class Product:
         settings = dict(env or {})
         mounts: list[str] = []
         if self.agent:
-            words = "-javaagent:/ohmyrasp/agent.jar -Dohmyrasp.log=/ohmyrasp/log/events.jsonl -Dohmyrasp.block=true"
+            words = f"-javaagent:/ohmyrasp/agent.jar -Dohmyrasp.log=/ohmyrasp/log/events.jsonl -Dohmyrasp.block=true{'' if self.blocks else ' -Dohmyrasp.mode=monitor'}"
             settings[java] = f"{settings[java]} {words}" if java in settings else words
             mounts = ["-v", f"{self.agent}:/ohmyrasp/agent.jar:ro", "-v", f"{self.out}:/ohmyrasp/log"]
         docker("create", "--name", self.container, "--network", OUTSIDE[0], *mounts, *(f"--env={key}={value}" for key, value in settings.items()), *options, image, *args)
@@ -204,10 +225,14 @@ class Product:
     def step_at(self, moment: float) -> str:
         return [what for started, what in self.steps if started <= moment][-1]
 
+    def log(self) -> str:
+        """What the product said on its console, which is kept beside the events."""
+        text = subprocess.run(["docker", "logs", self.container], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", check=False).stdout
+        (self.out / "container.log").write_text(text)
+        return text
+
     def close(self) -> None:
         for container in reversed(self.containers):
-            if container == self.container:
-                (self.out / "container.log").write_text(subprocess.run(["docker", "logs", container], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", check=False).stdout)
             docker("rm", "-f", "-v", container, check=False)
 
 
@@ -226,18 +251,18 @@ def networks() -> None:
             docker("network", "create", "--subnet", f"{addresses}.0/24", name)
 
 
-def run(name: str, agent: Path | None, keep: bool) -> bool:
+def run(name: str, agent: Path | None, blocks: bool, keep: bool) -> bool:
     spec = importlib.util.spec_from_file_location(name, HERE / "products" / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    product = Product(name, agent, False)
-    product.container = ""
+    product = Product(name, agent, blocks)
     problems: list[str] = []
     began = time.time()
     try:
         module.use(product)
     except Exception as no:  # noqa: BLE001 (whatever goes wrong is what this run is for)
         problems.append(f"while it {product.steps[-1][1]}: {no}" if isinstance(no, Refused) else traceback.format_exc())
+    said = product.log() if product.container else ""
     if agent:
         time.sleep(2)  # The agent writes its log on a thread of its own.
         events = product.events()
@@ -247,11 +272,15 @@ def run(name: str, agent: Path | None, keep: bool) -> bool:
             if event.get("diagnostic") == "hook_failure":
                 problems.append(f"the agent failed: {json.dumps(event)[:400]}")
             elif event.get("kind") == "detection":
-                said = f"{event.get('action')} {event.get('algorithm')} while it {product.step_at(moment(event))}: {event.get('message', '')} {json.dumps(event.get('details', {}))[:700]}"
-                if event.get("action") == "block":
-                    problems.append(said)
+                found = f"{event.get('action')} {event.get('algorithm')} while it {product.step_at(moment(event))}: {event.get('message', '')} {json.dumps(event.get('details', {}))[:700]}"
+                if event.get("action") == "log":
+                    print(f"  recorded: {found}")
                 else:
-                    print(f"  recorded: {said}")
+                    problems.append(found)
+        # What was refused shows up in there, too. But when nothing was, no line may speak of a class of the agent.
+        ours = [line for line in said.splitlines() if re.search(r"io[./]ohmyrasp", line) and not line.startswith("[OHMYRASP]")]
+        if ours and not any(event.get("kind") == "detection" and event.get("action") == "block" for event in events):
+            problems.append(f"the agent shows up in the log of the product: {ours[0][:400]}")
     for problem in problems:
         print(f"  PROBLEM {problem}")
     print(f"{'FAILED' if problems else 'OK'} {name} in {time.time() - began:.0f} s, {len(product.steps) - 1} kinds of work", flush=True)
@@ -263,12 +292,13 @@ def run(name: str, agent: Path | None, keep: bool) -> bool:
 def main() -> int:
     options = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     options.add_argument("--agent", type=Path)
+    options.add_argument("--watch", action="store_true", help="refuse nothing, and say what would be refused")
     options.add_argument("--keep", action="store_true", help="leave the containers for a look")
     options.add_argument("product", nargs="*")
     options = options.parse_args()
     names = options.product or sorted(file.stem for file in (HERE / "products").glob("*.py"))
     networks()
-    good = [run(name, options.agent and options.agent.resolve(), options.keep) for name in names]
+    good = [run(name, options.agent and options.agent.resolve(), not options.watch, options.keep) for name in names]
     return 0 if all(good) else 1
 
 
