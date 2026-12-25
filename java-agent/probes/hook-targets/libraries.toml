@@ -370,7 +370,55 @@ artifact = "hadoop-yarn-server-resourcemanager"
 versions = ["2.7.7", "2.8.1", "3.3.6", "3.4.3"]
 why = "2.8.1 is the vulnerable ResourceManager the probe uses, 2.7.7 the older 2.7, 3.3 and 3.4 are the Hadoop 3 lines."
 
-# --- Netty past the platform --------------------------------------------------------------------
+# --- What comes in: Netty, and engines for TLS ---------------------------------------------------
+
+[[library]]
+group = "io.netty"
+artifact = "netty-transport"
+versions = ["4.0.56.Final", "4.1.16.Final", "4.1.139.Final", "4.2.22.Final"]
+why = "The last 4.0, an early 4.1, whose pipeline has a bridge method beside each of its own, the last 4.1 and the newest."
+
+[[library]]
+group = "io.netty"
+artifact = "netty-handler"
+versions = ["4.0.56.Final", "4.1.16.Final", "4.1.139.Final", "4.2.22.Final"]
+why = "As with the transport. Its engine for OpenSSL is one class in all of them."
+
+[[library]]
+group = "org.apache.tomcat"
+artifact = "tomcat-coyote"
+versions = ["8.5.100", "9.0.125", "11.0.30"]
+why = "The last 8.5 and 9 on javax.servlet, and the newest. The engine for OpenSSL through JNI."
+
+[[library]]
+group = "org.apache.tomcat"
+artifact = "tomcat-coyote-ffm"
+versions = ["9.0.125", "11.0.30"]
+why = "The engine for OpenSSL without JNI, from Java 22 on."
+
+[[library]]
+group = "org.wildfly.openssl"
+artifact = "wildfly-openssl-java"
+versions = ["1.0.12.Final", "2.3.0.Final"]
+why = "The last 1.0, which runs on Java 8, and the newest."
+
+[[library]]
+group = "org.conscrypt"
+artifact = "conscrypt-openjdk-uber"
+versions = ["1.0.0", "2.5.2", "2.10.0"]
+why = "The first one, the one that most still use, and the newest, whose sockets are all made of an engine."
+
+[[library]]
+group = "org.bouncycastle"
+artifact = "bctls-jdk15on"
+versions = ["1.60"]
+why = "An early one with an engine, under the name for old versions of Java."
+
+[[library]]
+group = "org.bouncycastle"
+artifact = "bctls-jdk18on"
+versions = ["1.87"]
+why = "The newest."
 
 [[library]]
 group = "io.netty"
@@ -401,7 +449,12 @@ group = "io.netty"
 artifact = "netty-transport-classes-io_uring"
 versions = ["4.2.22.Final"]
 why = "The third way past the platform, since 4.2."
-none = { "4.2.22.Final" = "FINDING: no hook knows this channel, so what it receives and where it connects to is not seen" }
+
+[[library]]
+group = "io.netty.incubator"
+artifact = "netty-incubator-transport-classes-io_uring"
+versions = ["0.0.26.Final"]
+why = "The same for 4.1, under another package."
 
 # --- Web containers, servlet API, multipart ----------------------------------------------------
 
@@ -585,13 +638,6 @@ links = true
 [[library]]
 group = "io.netty"
 artifact = "netty-common"
-versions = ["4.0.56.Final", "4.1.16.Final", "4.1.139.Final", "4.2.22.Final"]
-why = "For the channels of Netty."
-links = true
-
-[[library]]
-group = "io.netty"
-artifact = "netty-transport"
 versions = ["4.0.56.Final", "4.1.16.Final", "4.1.139.Final", "4.2.22.Final"]
 why = "For the channels of Netty."
 links = true
