@@ -1,15 +1,17 @@
 package io.ohmyrasp.agent.core;
 
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
-import static org.junit.platform.engine.discovery.DiscoverySelectors.selectUniqueId;
 
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.platform.engine.DiscoverySelector;
 import org.junit.platform.engine.TestExecutionResult;
+import org.junit.platform.engine.discovery.DiscoverySelectors;
+import org.junit.platform.engine.discovery.UniqueIdSelector;
 import org.junit.platform.launcher.Launcher;
 import org.junit.platform.launcher.TestExecutionListener;
 import org.junit.platform.launcher.TestIdentifier;
@@ -30,9 +32,11 @@ public final class Trial {
   private static Launcher launcher;
   /** More places than any judgement asks about, for a copy that has never seen the line unbroken. */
   private static final long ANY = 2_500_000;
-  /** For every unit test: the places it goes through, and how many it asked. */
+  /** A test that asks about more places takes longer than all those together that ask about fewer. */
+  private static final long QUICK = 10_000_000;
+  /** For every unit test: the places it goes through, and what it takes ({@link Broken#taken}). */
   private static final Map<String, BitSet> tests = new LinkedHashMap<>();
-  private static final Map<String, Long> askedByTest = new LinkedHashMap<>();
+  private static final Map<String, long[]> takenByTest = new LinkedHashMap<>();
 
   private Trial() {}
 
@@ -67,25 +71,47 @@ public final class Trial {
   /**
    * Breaks one place and asks the tests and the lines that go through it.
    *
-   * @return the first unit test that fails, or null; then the first line that is judged differently, or -1
+   * @return a unit test that fails, or null; then the first line that is judged differently, or -1
    */
   public static Object[] notices(int place) {
-    var asking = new ArrayList<DiscoverySelector>();
-    tests.forEach((test, reached) -> { if (reached.get(place)) asking.add(selectUniqueId(test)); });
+    forget();
     Broken.on = place;
     try {
-      List<String> failed = asking.isEmpty() ? List.of() : run(asking, false);
+      String failed = failing(tests.entrySet().stream().filter(each -> each.getValue().get(place)).map(Map.Entry::getKey).toList());
       int noticed = -1;
       for (int i = 0; i < linesAt[place].length && noticed < 0; i++) {
         int line = linesAt[place][i];
         Broken.begin(askedByLine[line]);
         if (!judge(seen.get(line)).equals(verdicts[line])) noticed = line;
       }
-      return new Object[] {failed.isEmpty() ? null : failed.get(0), noticed};
+      return new Object[] {failed, noticed};
     } finally {
       Broken.on = -1;
       Broken.begin();
     }
+  }
+
+  /** The first of these tests that fails, or null. Nearly every breakage makes a quick one fail, so the few long ones are only asked about the others. */
+  private static String failing(Collection<String> asking) {
+    for (boolean isLong : new boolean[] {false, true}) {
+      List<UniqueIdSelector> some = asking.stream().filter(test -> takenByTest.get(test)[0] > QUICK == isLong).map(DiscoverySelectors::selectUniqueId).toList();
+      List<String> failed = some.isEmpty() ? List.of() : run(some, false);
+      if (!failed.isEmpty()) return failed.get(0);
+    }
+    return null;
+  }
+
+  /**
+   * The judgement keeps the last text that it cut into tokens. What it made of a text before a place was broken, or while
+   * another one was, would count for this one.
+   */
+  private static void forget() {
+    Tokens.of("", Language.SQL);
+  }
+
+  /** All unit tests, and what each takes when nothing is broken, as {@link #start} found it. */
+  public static Map<String, long[]> takenByTest() {
+    return takenByTest;
   }
 
   /** The lines whose judgement goes through a place, as {@link #start} found them. */
@@ -99,16 +125,18 @@ public final class Trial {
    *
    * @param lines the lines that another copy found to go through the place
    * @param unbroken the verdict of each of them as {@link #start} gave it there
+   * @param taken all tests, and what each took there
    */
-  public static Object[] noticesFromStart(int place, List<Map<String, Object>> lines, List<String> unbroken, List<String> testClasses) throws ClassNotFoundException {
+  public static Object[] noticesFromStart(int place, List<Map<String, Object>> lines, List<String> unbroken, Map<String, long[]> taken) {
+    takenByTest.putAll(taken);
     Broken.on = place;
-    List<String> failed = run(classes(testClasses), false);
+    String failed = failing(takenByTest.keySet());
     int noticed = -1;
     for (int line = 0; line < lines.size() && noticed < 0; line++) {
       Broken.begin(ANY);
       if (!judge(Recording.observation(lines.get(line))).equals(unbroken.get(line))) noticed = line;
     }
-    return new Object[] {failed.isEmpty() ? null : failed.get(0), noticed};
+    return new Object[] {failed, noticed};
   }
 
   /**
@@ -133,6 +161,8 @@ public final class Trial {
     asking.andNot(atStart);
     var noticed = new BitSet();
     for (int place = asking.nextSetBit(0); place >= 0; place = asking.nextSetBit(place + 1)) {
+      Broken.on = -1;
+      forget();
       Broken.on = place;
       Broken.begin(asked);
       if (!judge(observation).equals(verdict)) noticed.set(place);
@@ -168,7 +198,7 @@ public final class Trial {
   }
 
   /** Runs tests and returns the names of those that fail. */
-  private static List<String> run(List<DiscoverySelector> selected, boolean noting) {
+  private static List<String> run(List<? extends DiscoverySelector> selected, boolean noting) {
     if (launcher == null) launcher = LauncherFactory.create();
     var failed = new ArrayList<String>();
     launcher.execute(LauncherDiscoveryRequestBuilder.request().selectors(selected).build(), new TestExecutionListener() {
@@ -176,10 +206,12 @@ public final class Trial {
       public void executionStarted(TestIdentifier test) {
         if (!test.isTest()) return;
         if (noting) {
+          Broken.reached = null;
+          forget();
           Broken.reached = new BitSet();
           Broken.begin();
         } else {
-          Broken.begin(askedByTest.getOrDefault(test.getUniqueId(), 1_000_000L));
+          Broken.begin(takenByTest.get(test.getUniqueId()));
         }
       }
 
@@ -188,7 +220,7 @@ public final class Trial {
         if (!test.isTest()) return;
         if (noting) {
           tests.put(test.getUniqueId(), Broken.reached);
-          askedByTest.put(test.getUniqueId(), Broken.asked);
+          takenByTest.put(test.getUniqueId(), Broken.taken());
         }
         if (result.getStatus() != TestExecutionResult.Status.SUCCESSFUL) failed.add(test.getLegacyReportingName());
       }

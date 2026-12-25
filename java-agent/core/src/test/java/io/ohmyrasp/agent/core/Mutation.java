@@ -64,13 +64,19 @@ final class Mutation {
     var workers = new ArrayList<Thread>();
     var failures = new ConcurrentLinkedQueue<String>();
     for (int i = 0; i < Math.min(8, Runtime.getRuntime().availableProcessors()); i++) {
+      boolean isFirst = i == 0;
       var worker = new Thread(null, () -> {
         try {
           var copy = new Copy(work.resolve("classes"));
           List<?> unbroken = (List<?>) copy.call("start", lines, tests, all.size());
           if (unbroken.size() > lines.size()) failures.add("unit tests fail before anything is broken: " + unbroken.subList(lines.size(), unbroken.size()));
-          for (Breakage place; (place = places.poll()) != null; ) note(place, (Object[]) copy.call("notices", place.id()), byTest, byLine);
-          for (Breakage place; (place = atStart.poll()) != null; ) {
+          if (isFirst) {
+            // A test that runs into a limit by itself would seem to notice everything.
+            Object seems = ((Object[]) new Copy(work.resolve("classes")).call("noticesFromStart", -1, List.of(), List.of(), copy.call("takenByTest")))[0];
+            if (seems != null) failures.add("a unit test notices something when nothing is broken: " + seems);
+          }
+          for (Breakage place; failures.isEmpty() && (place = places.poll()) != null; ) note(place, (Object[]) copy.call("notices", place.id()), byTest, byLine);
+          for (Breakage place; failures.isEmpty() && (place = atStart.poll()) != null; ) {
             int[] through = (int[]) copy.call("linesAt", place.id());
             var asked = new ArrayList<Map<String, Object>>();
             var verdicts = new ArrayList<Object>();
@@ -78,7 +84,7 @@ final class Mutation {
               asked.add(lines.get(line));
               verdicts.add(unbroken.get(line));
             }
-            Object[] noticed = (Object[]) new Copy(work.resolve("classes")).call("noticesFromStart", place.id(), asked, verdicts, tests);
+            Object[] noticed = (Object[]) new Copy(work.resolve("classes")).call("noticesFromStart", place.id(), asked, verdicts, copy.call("takenByTest"));
             if ((Integer) noticed[1] >= 0) noticed[1] = through[(Integer) noticed[1]];
             note(place, noticed, byTest, byLine);
           }
@@ -111,7 +117,7 @@ final class Mutation {
     List<String> stale = known.keySet().stream().filter(name -> !missed.contains(name)).toList();
     added.forEach(name -> System.out.println("not noticed, and not listed: " + name));
     stale.forEach(name -> System.out.println("listed, but noticed now or gone: " + name));
-    if (!added.isEmpty()) System.out.println("Write a test in JudgeTest that fails for each new one, or list it in " + unnoticed + " under its reason.");
+    if (!added.isEmpty()) System.out.println("Write a test that fails for each new one, or list it in " + unnoticed + " under the reason why no verdict depends on it.");
     if (!stale.isEmpty()) System.out.println("Remove the stale lines from " + unnoticed + ".");
     if (!added.isEmpty() || !stale.isEmpty()) System.exit(1);
   }

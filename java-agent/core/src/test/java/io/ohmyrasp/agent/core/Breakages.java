@@ -369,7 +369,8 @@ final class Breakages {
       List<String> alternatives = pattern ? alternatives(source.substring(start(literal), end(literal))) : List.of();
       if (searched) {
         int first = found.size();
-        for (int i = 0; i < string.length(); i++) add("without '" + string.charAt(i) + "' in " + text(literal), atStart);
+        // The list of known breakages has one name in each line.
+        for (int i = 0; i < string.length(); i++) add("without '" + string.substring(i, i + 1).replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r") + "' in " + text(literal), atStart);
         wrap(literal, "Broken.without(" + first + ", ", ")");
       } else if (alternatives.size() > 1) {
         int first = found.size();

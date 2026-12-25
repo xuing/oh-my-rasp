@@ -32,7 +32,9 @@ public final class Broken {
   private static long until;
   private static long work;
   private static long most;
-  private static final long TIME = 10_000_000_000L;
+  /** The memory that this thread had allocated when the last thing began, and how long it had worked. */
+  private static long bytesBefore;
+  private static long workBefore;
   private static final com.sun.management.ThreadMXBean THREAD = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
 
   /** A text that stands in for one that is gone. Nothing in a program or a request holds it. */
@@ -45,19 +47,32 @@ public final class Broken {
 
   private Broken() {}
 
-  /** Begins something that asks about {@code usual} places when nothing is broken. */
+  /** Begins something short that asks about {@code usual} places when nothing is broken. */
   static void begin(long usual) {
-    asked = 0;
-    limit = 20 * usual + 100_000;
-    until = System.nanoTime() + TIME;
-    work = THREAD.getCurrentThreadCpuTime() + TIME;
-    most = THREAD.getCurrentThreadAllocatedBytes() + (1L << 29);
+    begin(new long[] {usual, 0, 0});
+  }
+
+  /** Begins something that takes {@code usual} when nothing is broken, in the words of {@link #taken}. What takes many times as much does not end. */
+  static void begin(long[] usual) {
+    begin();
+    long time = 10 * usual[2] + 10_000_000_000L;
+    limit = 20 * usual[0] + 100_000;
+    most = bytesBefore + 2 * usual[1] + (1L << 29);
+    work = workBefore + time;
+    until = System.nanoTime() + time;
   }
 
   /** The same without any limit, for a judgement that is not broken. */
   static void begin() {
     asked = 0;
     limit = Long.MAX_VALUE;
+    bytesBefore = THREAD.getCurrentThreadAllocatedBytes();
+    workBefore = THREAD.getCurrentThreadCpuTime();
+  }
+
+  /** What was taken since then: how many places were asked, how much was allocated, and how many nanoseconds the thread worked. */
+  static long[] taken() {
+    return new long[] {asked, THREAD.getCurrentThreadAllocatedBytes() - bytesBefore, THREAD.getCurrentThreadCpuTime() - workBefore};
   }
 
   private static void ask() {
