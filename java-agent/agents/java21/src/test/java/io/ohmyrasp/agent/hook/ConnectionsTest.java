@@ -16,11 +16,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** What comes in on a connection that somebody else opened counts as sent, whatever the server is. */
@@ -110,6 +113,30 @@ class ConnectionsTest extends ProgramTest {
       }).join();
     });
     assertEquals(List.of("connect_private " + (isLetIn ? "log" : "block")), events().stream().distinct().toList());
+  }
+
+  /** As XXL-JOB starts a job: a pool goes there while the thread that serves him still writes the answer. */
+  @ParameterizedTest
+  @CsvSource({"GET, true, http://10.0.0.31/run", "POST, true, http://10.0.0.32/run", "GET, false, http://10.0.0.33/run", "POST, false, http://10.0.0.34/run"})
+  void aThreadThatIsFasterThanTheAnswerWaitsForTheLogin(String method, boolean isLetIn, String machine) {
+    String page = "/start?on=" + machine;
+    arrives("netty", method + " " + page + " HTTP/1.1\r\nHost: shop\r\n\r\n");
+    var asks = new AtomicBoolean();
+    var pool = new AtomicReference<CompletableFuture<Void>>();
+    var request = (method.equals("GET") ? FakeRequest.get(page) : FakeRequest.form(page)).from("192.0.2.1", 4711);
+    serve(request, () -> {
+      pool.set(CompletableFuture.runAsync(() -> {
+        asks.set(true);
+        Executable starts = () -> OhMyRaspHooks.beforeUrlOpen(URI.create(machine).toURL());
+        if (isLetIn) allowed(starts);
+        else refused(starts);
+      }));
+      for (long end = System.nanoTime() + 30_000_000L; !asks.get() || System.nanoTime() < end; ) Thread.onSpinWait();
+      // Its login looks him up as late as this.
+      if (isLetIn) request.user("alice");
+    });
+    pool.get().join();
+    assertEquals(List.of("connect_private " + (isLetIn ? "log" : "block")), events());
   }
 
   /** As in STOMP, where a client says which host it speaks to. */

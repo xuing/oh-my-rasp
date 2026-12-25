@@ -452,9 +452,13 @@ public final class Arrivals {
   }
 
   /** The program has answered {@code request}, and its login still knows the client. */
-  static void answered(Object request) {
+  static void answered(Object request, boolean isAwaited) {
     // Nobody sets anything up by looking at a page.
-    if (any() && !Ask.text(request, "getMethod").equals("GET") && served(request) instanceof Arrival message) message.answered(Login.caller(request));
+    boolean looks = Ask.text(request, "getMethod").equals("GET");
+    if (!any() || looks && !isAwaited || !(served(request) instanceof Arrival message)) return;
+    Caller client = Login.caller(request);
+    if (looks) message.known(client);
+    else message.answered(client);
   }
 
   /** What this thread read last, or null. */

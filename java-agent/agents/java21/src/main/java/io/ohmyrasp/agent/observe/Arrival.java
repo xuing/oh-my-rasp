@@ -27,6 +27,9 @@ final class Arrival extends Sent {
   private static final long PAUSE = 1_000_000_000L;
 
   private static final SoftReference<?> NOTHING = new SoftReference<>(null);
+  /** How long to wait for the thread that serves this, and for one that does nothing meanwhile. It may wait for us. */
+  private static final long PATIENCE = 1_000_000_000L;
+  private static final long LITTLE_PATIENCE = 50_000_000L;
   /** No method has a longer name. */
   private static final int LONGEST_NAME = 16;
 
@@ -304,10 +307,29 @@ final class Arrival extends Sent {
   @Override
   public Caller caller() {
     if (answered == null && !connection.speaksHttp && from() != From.FAR) return Caller.PEER;
-    if (answered != null) return orBySecret(answered);
     // Where this thread serves a request, the login speaks of the one who sent that.
-    Caller here = ServedRequest.object() == null ? Login.caller(null) : Caller.NOT_KNOWN;
-    return orBySecret(here == Caller.NOT_KNOWN && known != null ? known : here);
+    Caller here = answered != null || ServedRequest.object() != null ? Caller.NOT_KNOWN : Login.caller(null);
+    if (here != Caller.NOT_KNOWN) return orBySecret(here);
+    awaitLogin();
+    return orBySecret(answered != null ? answered : known != null ? known : here);
+  }
+
+  /** Only the thread that serves this can ask the login, and one that helps it may be faster. */
+  private void awaitLogin() {
+    if (connection.client == null) return;
+    long started = System.nanoTime();
+    long worked = started;
+    for (long now = started; answered == null && known != Caller.LET_IN && now - started < PATIENCE && now - worked < LITTLE_PATIENCE; now = System.nanoTime()) {
+      Thread serving = ServedRequest.awaited(connection.client.getPort(), this::asksFor);
+      if (serving == null || serving == Thread.currentThread()) return;
+      if (serving.getState() == Thread.State.RUNNABLE) worked = now;
+      try {
+        Thread.sleep(1);
+      } catch (InterruptedException stop) {
+        Thread.currentThread().interrupt();
+        return;
+      }
+    }
   }
 
   @Override
