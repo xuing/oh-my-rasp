@@ -179,7 +179,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-          check-latest: true
+          # The weekly run looks for a newer patch release. The others take the one the runner has.
+          check-latest: ${{ github.event_name == 'schedule' }}
       - name: Run the probes that also apply on Windows
         run: python java-agent/probes/run.py run --line java25 --windows --keep-going
 
@@ -227,7 +228,8 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
-          check-latest: true
+          # The weekly run looks for a newer patch release. The others take the one the runner has.
+          check-latest: ${{ github.event_name == 'schedule' }}
       - name: Start the agent on JDK ${{ matrix.java }}
         run: java -javaagent:"java-agent/${{ matrix.jar }}" -version
       - name: Download YARN fixture libraries
