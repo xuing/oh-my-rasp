@@ -5,6 +5,7 @@ import io.ohmyrasp.agent.core.Judge;
 import io.ohmyrasp.agent.core.Operation;
 import io.ohmyrasp.agent.core.Request;
 import io.ohmyrasp.agent.core.Written;
+import io.ohmyrasp.agent.hook.NotOurs;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Queue;
@@ -36,14 +37,17 @@ final class Together implements Request {
   /** Those to which more may come. To read them again and again would be a waste, so they are asked one by one. */
   private volatile List<Arrival> growing = List.of();
   private volatile long updated;
+  /** Set while something is added. When that fails, nobody can rely on what is in here. */
+  private volatile boolean isBroken;
 
   /** Whether one of the messages says something that matters for {@code operation}. */
   boolean names(Operation operation) {
     long now = System.nanoTime();
+    NotOurs.needRoom();
     if (next < Arrivals.count() || !changed.isEmpty() || !growing.isEmpty() && now - updated > SOON) update(now);
     lock.readLock().lock();
     try {
-      if (Judge.asked(this, operation).choice() != null) return true;
+      if (isBroken || Judge.asked(this, operation).choice() != null) return true;
     } finally {
       lock.readLock().unlock();
     }
@@ -54,6 +58,7 @@ final class Together implements Request {
   private void update(long now) {
     lock.writeLock().lock();
     try {
+      isBroken = true;
       var open = new ArrayList<Arrival>(growing);
       for (Arrival message = changed.poll(); message != null; message = changed.poll()) open.add(message);
       long count = Arrivals.count();
@@ -65,6 +70,7 @@ final class Together implements Request {
       growing = open;
       next = count;
       updated = now;
+      isBroken = false;
     } finally {
       lock.writeLock().unlock();
     }
@@ -74,9 +80,9 @@ final class Together implements Request {
     changed.add(message);
   }
 
-  /** Whether most of what it holds is not of lately any more. */
-  boolean isFull() {
-    return added > 2 * Arrivals.KEPT;
+  /** Whether another one has to begin: most of what this one holds is not of lately any more, or something went wrong. */
+  boolean isOver() {
+    return added > 2 * Arrivals.KEPT || isBroken;
   }
 
   @Override

@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.observe;
 
 import io.ohmyrasp.agent.core.Written;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
+import io.ohmyrasp.agent.util.ThreadMark;
 import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -39,7 +40,7 @@ final class SentFile extends Sent {
 
   private static byte[] beginningOf(File file) {
     byte[] beginning = new byte[(int) Math.min(BEGINNING, file.length())];
-    boolean entered = AgentOwnIo.enter();
+    ThreadMark entered = AgentOwnIo.enter();
     try (var in = new DataInputStream(new FileInputStream(file))) {
       in.readFully(beginning);
     } catch (IOException unreadable) {

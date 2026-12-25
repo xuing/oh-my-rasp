@@ -233,6 +233,8 @@ A failure inside a hook never reaches the application: the call goes on as if th
 
 It never holds the message of the exception, which may quote what a client sent. Please report such a line: `exception` and `at` are what we need. The daemon counts it in `diagnostics` of `/api/stats`. In the project's own tests one such line fails the run.
 
+One failure does reach the application. A document with many thousand brackets inside each other can use up the stack of the thread that reads it, and an attack may need less room than the check before it. Where the check does not fit, the application gets the `StackOverflowError`, as it would without the agent a few calls further down, and the operation does not happen. One gap is left: a library class that the JVM loads for the first time in such a moment stays without its hooks. What the library then asks the JDK for is checked as always.
+
 ## Comparative playground and acceptance verification
 
 From `java-agent/`, [`docker-compose.yml`](../java-agent/docker-compose.yml) runs the playground on pairs of Tomcats on JDK 25, one without the agent and one with it:

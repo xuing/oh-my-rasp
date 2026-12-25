@@ -1,15 +1,36 @@
 package io.ohmyrasp.agent.hook;
 
+import io.ohmyrasp.agent.core.Assign;
+import io.ohmyrasp.agent.core.Connect;
+import io.ohmyrasp.agent.core.Create;
+import io.ohmyrasp.agent.core.Database;
+import io.ohmyrasp.agent.core.Evaluate;
+import io.ohmyrasp.agent.core.Include;
+import io.ohmyrasp.agent.core.Judge;
+import io.ohmyrasp.agent.core.Language;
+import io.ohmyrasp.agent.core.Load;
+import io.ohmyrasp.agent.core.Observation;
+import io.ohmyrasp.agent.core.Operation;
+import io.ohmyrasp.agent.core.Query;
+import io.ohmyrasp.agent.core.Request.Caller;
+import io.ohmyrasp.agent.core.Request.From;
+import io.ohmyrasp.agent.core.Resolve;
+import io.ohmyrasp.agent.core.Serve;
+import io.ohmyrasp.agent.core.Start;
+import io.ohmyrasp.agent.core.UseFile;
+import io.ohmyrasp.agent.core.Written;
 import io.ohmyrasp.agent.log.JsonEventLogger;
 import io.ohmyrasp.agent.platform.Platform;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
 import io.ohmyrasp.agent.runtime.DetectionMode;
+import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * One pass, at start, of the entries the hook modules inject on the paths every request takes, on harmless input.
@@ -18,7 +39,10 @@ import java.util.Map;
  * Doing that here keeps it off the first request's thread.
  *
  * <p>It calls what the changed classes call: two requests come in, one is asked for its parameters and the other for its
- * body, both run queries, one query runs without any request, and a stream of objects asks about its classes.
+ * body, both run queries, one query runs without any request, and a stream of objects asks about its classes. Then one
+ * operation of each kind is judged. The judgement uses classes of the platform that few programs use, such as the one
+ * that knows the wide forms of digits. One that is set up for the first time where hardly any of the stack is left fails,
+ * and stays broken for as long as the program runs. A client decides how much is left, by what the program has to read.
  *
  * <p>No side effect on the application or anything outside the agent: it runs on a thread of its own, which ends
  * with it, so no thread-local the hooks set survives it; the hooks act for that thread alone before the start
@@ -36,7 +60,7 @@ public final class Warmup {
   /** How long the start waits for the warm-up thread. */
   private static final long JOIN_MILLIS = 10_000;
 
-  static final int STEPS = 4;
+  static final int STEPS = 5;
 
   /** One step of the pass; a test substitutes its own to stall or fail one. */
   interface Steps {
@@ -160,11 +184,9 @@ public final class Warmup {
         try {
           // The recorder follows the first object that reads inside a request. This one is ours, and nothing else reads from it.
           BodyStream stream = new BodyStream();
-          Object token = OhMyRaspHooks.enterBodyRead(stream);
+          Object[] token = OhMyRaspHooks.enterBodyRead(stream);
           if (token == null && AgentRuntime.get().mode() != DetectionMode.OFF) throw new IllegalStateException("the warm-up's body read was not recorded");
           OhMyRaspHooks.exitBodyRead(body.length, token, body, 0);
-          OhMyRaspHooks.enterBodyRead(stream);
-          OhMyRaspHooks.abortBodyRead();
           ByteBuffer buffer = ByteBuffer.allocate(16);
           OhMyRaspHooks.exitBodyRead(-1, OhMyRaspHooks.enterBodyRead(stream, buffer), buffer);
           OhMyRaspHooks.beforeSql(Statement.INSTANCE, "INSERT INTO items (name, count) VALUES (?, ?)");
@@ -177,8 +199,34 @@ public final class Warmup {
         DeserializationGuard.INSTANCE.rejects(String.class, null);
         DeserializationGuard.INSTANCE.rejects(Integer.class, null);
       }
+      case 4 -> judgeOneOfEach();
       default -> { }
     }
+  }
+
+  private static void judgeOneOfEach() {
+    var written = new Written();
+    written.addPath("/a;b/%2e%2e/%u002e%u002e/etc/passwd");
+    written.addHeader("authorization", "Basic bmFtZTpwYXNzd29yZA==");
+    written.addParameter("value", List.of("http://\uff11\uff12\uff17.0.0.1:80/", "{\"a\": [\"\\u0069d; ls\"]}", "<a b=\"&#105;d\">${1 + 1}</a>", "' or '1'='1",
+        "H4sIAAAAAAACA8tMUbBWyCkGAPRlE4YGAAAA"));
+    var request = new io.ohmyrasp.agent.core.Request.Known(written.all(), Caller.STRANGER, From.FAR, false, false, 80);
+    List<Operation> operations = List.of(
+        new Start(List.of("sh", "-c", "id; ls"), List.of("PATH=/bin"), null),
+        new Query("SELECT a FROM b WHERE c = '' or '1'='1'", Language.SQL),
+        new Evaluate("${1 + 1}", Language.EXPRESSION),
+        new UseFile("/srv/../etc/passwd", UseFile.Use.READ, UseFile.Kept.NOT_KNOWN, null),
+        new UseFile("/srv/a.jsp", UseFile.Use.WRITE, UseFile.Kept.TO_RUN, "<% id %>"),
+        new Connect("http://\uff11\uff12\uff17.0.0.1:80/", "127.0.0.1", false),
+        new Load("http://127.0.0.1/a.jar", false),
+        new Include("file:///etc/passwd", null, false),
+        new Database("jdbc:mysql://127.0.0.1/a?autoDeserialize=true"),
+        new Create("java.util.HashMap"),
+        new Assign("class.classLoader"),
+        new Serve("/a;b/../WEB-INF/web.xml", Serve.By.CLIENT),
+        new Resolve("a.example"));
+    for (Operation operation : operations) Judge.judge(new Observation.Known(operation, List.of(), Set.of(), request, null, List.of(), List.of()));
+    URLEncoder.encode("/a b", StandardCharsets.UTF_8);
   }
 
   /** The stream the warm-up's request reads its body from: only its identity matters to the recorder. */

@@ -490,7 +490,7 @@ public final class Arrivals {
   static Arrival behind(Operation operation) {
     if (!any()) return null;
     Together all = together.get();
-    if (all == null || all.isFull()) together = new SoftReference<>(all = new Together());
+    if (all == null || all.isOver()) together = new SoftReference<>(all = new Together());
     // A program does thousands of things of which nobody outside knows, and this is much less work than to ask each message.
     if (!all.names(operation)) return null;
     Arrival served = served(ServedRequest.object());

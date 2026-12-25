@@ -231,6 +231,28 @@ final class Preloaded {
             self.tree.write(observe + "Answers.java", source % ("Answers", question))
             self.assertEqual(["Answers.java:4"], [f"{each.path.name}:{each.line}" for each in rules.check_questions(self.root)], question)
 
+    def test_nothing_stays_wrong_when_the_stack_is_used_up(self):
+        observe = "agents/java21/src/main/java/io/ohmyrasp/agent/observe/"
+        source = "package io.ohmyrasp.agent.observe;\nimport java.util.concurrent.%s;\n/** ThreadLocal<Boolean> in a comment. */\nfinal class A {\n  void a() { %s }\n}\n"
+        for imported, code, line in (
+                ("locks.ReentrantLock", "lock.lock();", 2),
+                ("ArrayBlockingQueue", "queue.offer(it);", 2),
+                ("ConcurrentHashMap", "known.computeIfAbsent(it, each -> it);", 5),
+                ("ConcurrentHashMap", "ThreadLocal<Boolean> busy = null;", 5),
+                ("ConcurrentHashMap", "try { b(); } catch (Throwable ignored) { c(); }", 5),
+                ("ConcurrentHashMap", "try { b(); } catch (RuntimeException | Error ignored) { }", 5)):
+            with self.subTest(code=code):
+                self.tree.write(observe + "A.java", source % (imported, code))
+                self.assertEqual(["A.java:%d" % line], [f"{each.path.name}:{each.line}" for each in rules.check_used_up(self.root)])
+        for imported, code in (
+                ("locks.ReentrantLock", "NotOurs.needRoom(); lock.lock();"),
+                ("ConcurrentHashMap", "known.putIfAbsent(it, made);"),
+                ("ConcurrentHashMap", "try { b(); } catch (Throwable failure) { NotOurs.passOn(failure); }"),
+                ("ConcurrentHashMap", "try { b(); } catch (RuntimeException ignored) { }")):
+            with self.subTest(code=code):
+                self.tree.write(observe + "A.java", source % (imported, code))
+                self.assertEqual([], rules.check_used_up(self.root))
+
     def test_core_names_products_only_where_that_belongs(self):
         self.tree.write(CORE + "Judge.java", """package io.ohmyrasp.agent.core;
 /** Tomcat does "org.apache.catalina" in a comment. */

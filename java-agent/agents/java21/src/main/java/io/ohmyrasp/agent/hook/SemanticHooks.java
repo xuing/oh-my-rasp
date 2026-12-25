@@ -17,6 +17,7 @@ import io.ohmyrasp.agent.semantic.SemanticContext;
 import io.ohmyrasp.agent.semantic.SemanticDecisionEngine;
 import io.ohmyrasp.agent.semantic.SemanticHookSupport;
 import io.ohmyrasp.agent.semantic.SemanticRequestTrace;
+import io.ohmyrasp.agent.util.ThreadMark;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,12 +31,12 @@ final class SemanticHooks {
   private static final SemanticBrokerClient.OwnIoGuard OWN_IO_GUARD =
       new SemanticBrokerClient.OwnIoGuard() {
         @Override
-        public boolean enter() {
+        public ThreadMark enter() {
           return AgentOwnIo.enter();
         }
 
         @Override
-        public void exit(boolean entered) {
+        public void exit(ThreadMark entered) {
           AgentOwnIo.exit(entered);
         }
       };

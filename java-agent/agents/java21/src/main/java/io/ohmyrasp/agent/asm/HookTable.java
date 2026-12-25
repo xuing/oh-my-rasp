@@ -178,6 +178,11 @@ abstract class HookTable implements HookModule {
   }
 
   @Override
+  public Set<String> types() {
+    return lines.keySet();
+  }
+
+  @Override
   public boolean names(String className) {
     if (lines.containsKey(className)) return true;
     for (Line line : starred) if (matches(line.type, className)) return true;

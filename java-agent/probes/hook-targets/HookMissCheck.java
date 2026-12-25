@@ -6,6 +6,7 @@ import io.ohmyrasp.agent.shaded.asm.ClassReader;
 import io.ohmyrasp.agent.shaded.asm.ClassVisitor;
 import io.ohmyrasp.agent.shaded.asm.MethodVisitor;
 import io.ohmyrasp.agent.shaded.asm.Opcodes;
+import io.ohmyrasp.agent.util.ThreadMark;
 import java.io.File;
 import java.lang.instrument.ClassFileTransformer;
 import java.util.ArrayList;
@@ -52,11 +53,11 @@ public final class HookMissCheck {
         written.add(fields);
       }
 
-      @Override public boolean enterOwnIo() {
-        return false;
+      @Override public ThreadMark enterOwnIo() {
+        return null;
       }
 
-      @Override public void exitOwnIo(boolean entered) {}
+      @Override public void exitOwnIo(ThreadMark entered) {}
     }, true);
 
     Class<?> registryType = Class.forName("io.ohmyrasp.agent.asm.HookRegistry");

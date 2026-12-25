@@ -48,6 +48,16 @@ class WrittenTest {
     assertTrue(parameter("[::ffff:7f00:1]").contains("127.0.0.1"));
   }
 
+  /** A client that nests something deeply uses up the stack of whoever reads it level by level. */
+  @Test
+  void aValueIsThereHoweverDeepItIs() {
+    int levels = 100_000;
+    for (String each : List.of("[", "{\"a\":", "<a>", "a[")) {
+      assertTrue(body(each.repeat(levels) + "\"../etc/passwd\"").contains("../etc/passwd"), each);
+      assertTrue(parameter(each.repeat(levels) + "'../etc/passwd'").contains("../etc/passwd"), each);
+    }
+  }
+
   @Test
   void textInBase64IsThereToo() {
     for (String text : List.of("id; ls", "x' or 1=1 --", "x' or 1=1 -- 日本", "x' or 1=1 -- and more \0")) {

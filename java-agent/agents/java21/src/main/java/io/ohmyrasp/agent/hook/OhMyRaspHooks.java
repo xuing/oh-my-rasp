@@ -52,17 +52,16 @@ public final class OhMyRaspHooks {
   public static void afterCipher(byte[] after, byte[] before) { if (!inactive()) Operations.turned(before, 0, before == null ? 0 : before.length, after); }
   public static void afterCipher(byte[] after, byte[] before, int from, int count) { if (!inactive()) Operations.turned(before, from, count, after); }
 
-  public static Object enterBodyRead(Object source) { return inactive() ? null : RequestBodyCapture.enter(source); }
-  public static Object enterBodyRead(Object source, Buffer buffer) { return inactive() ? null : RequestBodyCapture.enter(source, buffer); }
-  public static void abortBodyRead() { if (!inactive()) RequestBodyCapture.abort(); }
-  public static void exitBodyRead(int result, Object token) { if (!inactive() && RequestBodyCapture.exitByte(result, token)) RequestHooks.bodyRead(); }
-  public static void exitBodyRead(int result, Object token, byte[] buffer, int offset) { if (!inactive() && RequestBodyCapture.exitBytes(result, token, buffer, offset)) RequestHooks.bodyRead(); }
-  public static void exitBodyRead(int result, Object token, ByteBuffer buffer) { if (!inactive() && RequestBodyCapture.exitBuffer(result, token, buffer)) RequestHooks.bodyRead(); }
-  public static void exitBodyRead(byte[] result, Object token, boolean toEnd) { if (!inactive() && RequestBodyCapture.exitAll(result, token, toEnd)) RequestHooks.bodyRead(); }
-  public static void exitBodyChars(int result, Object token) { if (!inactive() && RequestBodyCapture.exitChar(result, token)) RequestHooks.bodyRead(); }
-  public static void exitBodyChars(int result, Object token, char[] buffer, int offset) { if (!inactive() && RequestBodyCapture.exitChars(result, token, buffer, offset)) RequestHooks.bodyRead(); }
-  public static void exitBodyChars(int result, Object token, CharBuffer buffer) { if (!inactive() && RequestBodyCapture.exitCharBuffer(result, token, buffer)) RequestHooks.bodyRead(); }
-  public static void exitBodyLine(String result, Object token) { if (!inactive() && RequestBodyCapture.exitLine(result, token)) RequestHooks.bodyRead(); }
+  public static Object[] enterBodyRead(Object source) { return inactive() ? null : RequestBodyCapture.enter(source); }
+  public static Object[] enterBodyRead(Object source, Buffer buffer) { return inactive() ? null : RequestBodyCapture.enter(source, buffer); }
+  public static void exitBodyRead(int result, Object[] token) { if (!inactive() && RequestBodyCapture.exitByte(result, token)) RequestHooks.bodyRead(); }
+  public static void exitBodyRead(int result, Object[] token, byte[] buffer, int offset) { if (!inactive() && RequestBodyCapture.exitBytes(result, token, buffer, offset)) RequestHooks.bodyRead(); }
+  public static void exitBodyRead(int result, Object[] token, ByteBuffer buffer) { if (!inactive() && RequestBodyCapture.exitBuffer(result, token, buffer)) RequestHooks.bodyRead(); }
+  public static void exitBodyRead(byte[] result, Object[] token, boolean toEnd) { if (!inactive() && RequestBodyCapture.exitAll(result, token, toEnd)) RequestHooks.bodyRead(); }
+  public static void exitBodyChars(int result, Object[] token) { if (!inactive() && RequestBodyCapture.exitChar(result, token)) RequestHooks.bodyRead(); }
+  public static void exitBodyChars(int result, Object[] token, char[] buffer, int offset) { if (!inactive() && RequestBodyCapture.exitChars(result, token, buffer, offset)) RequestHooks.bodyRead(); }
+  public static void exitBodyChars(int result, Object[] token, CharBuffer buffer) { if (!inactive() && RequestBodyCapture.exitCharBuffer(result, token, buffer)) RequestHooks.bodyRead(); }
+  public static void exitBodyLine(String result, Object[] token) { if (!inactive() && RequestBodyCapture.exitLine(result, token)) RequestHooks.bodyRead(); }
 
   private static boolean ignoresAnswers() { return inactive() || !AgentRuntime.get().isResponseInspectionEnabled(); }
   public static void observeResponseBytes(byte[] bytes, int from, int count) { if (!ignoresAnswers()) ResponseHooks.bytes(bytes, from, count); }

@@ -19,13 +19,14 @@ import java.util.TreeSet;
  * {@code Premain-Class} of a JAR that holds no class, so the JVM hands it over), with every class of the agent on the
  * bootstrap search as the entry's append puts them. Prints one RESULT line on the real standard output: how the
  * start ended, what a JNDI lookup of a remote name did after it, the threads of ours still alive, whether the hooks
- * are on, and whether {@code javax.naming.InitialContext} was loaded before the transformer could rewrite it on load.
+ * are on, and whether {@code javax.naming.InitialContext} was loaded before the transformer was registered, which then
+ * could not rewrite it on load.
  * Arguments: the scenario, the agent JAR to start from.
  *
  * <ul>
- *   <li>{@code starts}: while the start prints its banner (after the transformer is registered and the loaded
- *       targets retransformed), the application thread runs a JNDI lookup, which loads the JNDI classes and so gets
- *       them rewritten on load. The start then commits; the lookup after it is blocked.
+ *   <li>{@code starts}: the start loads the JNDI classes, as every class of the platform with hooks, and so gets them
+ *       rewritten on load. While it prints its banner, the application thread runs a JNDI lookup. The start then
+ *       commits; the lookup after it is blocked.
  *   <li>{@code fails-after-rewrite}: the same, and the application's standard error then refuses the banner, so the
  *       start fails after those classes were rewritten. The lookup after it reaches the rewritten code and must do
  *       what it does without the agent: the JDK's own naming failure (nothing listens on the port).
@@ -39,6 +40,7 @@ import java.util.TreeSet;
  */
 public final class RealJvmStartMain {
   private static volatile Instrumentation real;
+  private static volatile boolean loadedBefore;
   /** Nobody listens there, and no program looks up a name of such a service. */
   private static final String REMOTE = "ldap://127.0.0.1:1/a1.dnslog.cn";
   private static final PrintStream OUT = System.out;
@@ -94,12 +96,12 @@ public final class RealJvmStartMain {
       Runtime.getRuntime().halt(0);
     }
     boolean fail = scenario.equals("fails-after-rewrite");
-    String[] loadedBefore = {"-"};
+    String[] before = {"-"};
     System.setErr(new PrintStream(new ByteArrayOutputStream()) {
       @Override
       public void println(String line) {
         if (line != null && line.startsWith("[OHMYRASP] agent started")) {
-          loadedBefore[0] = Boolean.toString(loaded("javax.naming.InitialContext"));
+          before[0] = Boolean.toString(loadedBefore);
           lookup();
           if (fail) {
             throw new IllegalStateException("the application's standard error refuses the banner");
@@ -114,7 +116,7 @@ public final class RealJvmStartMain {
     } finally {
       System.setErr(ERR);
     }
-    report(ended, lookup(), registered, loadedBefore[0]);
+    report(ended, lookup(), registered, before[0]);
     OUT.flush();
     Runtime.getRuntime().halt(0);
   }
@@ -174,6 +176,7 @@ public final class RealJvmStartMain {
           @Override
           public Object invoke(Object proxy, Method method, Object[] arguments) throws Throwable {
             if (method.getName().equals("addTransformer")) {
+              loadedBefore = loaded("javax.naming.InitialContext");
               registered.add((ClassFileTransformer) arguments[0]);
             } else if (method.getName().equals("removeTransformer")) {
               registered.remove((ClassFileTransformer) arguments[0]);

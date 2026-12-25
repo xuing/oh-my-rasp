@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.observe;
 import io.ohmyrasp.agent.core.Index;
 import io.ohmyrasp.agent.platform.Platform;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
+import io.ohmyrasp.agent.util.ThreadMark;
 import java.io.File;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
@@ -169,7 +170,7 @@ final class Settings {
   }
 
   private static String contentOf(File file) {
-    boolean entered = AgentOwnIo.enter();
+    ThreadMark entered = AgentOwnIo.enter();
     try {
       return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
     } catch (IOException | RuntimeException unreadable) {

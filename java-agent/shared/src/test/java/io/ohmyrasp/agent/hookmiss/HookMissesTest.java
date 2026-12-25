@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.ohmyrasp.agent.util.ThreadMark;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -178,11 +179,11 @@ final class HookMissesTest {
         written.add(fields);
       }
 
-      @Override public boolean enterOwnIo() {
-        return false;
+      @Override public ThreadMark enterOwnIo() {
+        return null;
       }
 
-      @Override public void exitOwnIo(boolean entered) {}
+      @Override public void exitOwnIo(ThreadMark entered) {}
     }, true);
 
     HookMisses.miss(HookMisses.table().forClass("a/B")[0], classCalling("a/B", null), null, HookMisses.NO_AGENT_CALL, null);
@@ -297,11 +298,11 @@ final class HookMissesTest {
         throw new IllegalStateException("sink down");
       }
 
-      @Override public boolean enterOwnIo() {
-        return false;
+      @Override public ThreadMark enterOwnIo() {
+        return null;
       }
 
-      @Override public void exitOwnIo(boolean entered) {}
+      @Override public void exitOwnIo(ThreadMark entered) {}
     });
 
     HookMisses.miss(HookMisses.table().forClass("a/B")[0], classCalling("a/B", null), null, HookMisses.NO_AGENT_CALL, null);
@@ -342,21 +343,22 @@ final class HookMissesTest {
     java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("hook-miss-origin");
     try {
       final List<String> marks = new ArrayList<String>();
+      final ThreadMark mark = ThreadMark.of(new ThreadLocal<ThreadMark>());
       HookMissSink sink = new HookMissSink() {
         @Override public void write(String diagnostic, String fields) {}
 
-        @Override public boolean enterOwnIo() {
+        @Override public ThreadMark enterOwnIo() {
           marks.add("enter");
-          return true;
+          return mark;
         }
 
-        @Override public void exitOwnIo(boolean entered) {
-          marks.add("exit " + entered);
+        @Override public void exitOwnIo(ThreadMark entered) {
+          marks.add(entered == mark ? "exit" : "exit without the mark");
         }
       };
       java.io.File small = jarWithManifest(dir.resolve("small-1.2.3.jar"), "Implementation-Version: 1.2.3\n");
       assertEquals("1.2.3", originOf(small).version(sink));
-      assertEquals(Arrays.asList("enter", "exit true"), marks, "the mark is set before the first file call and cleared after");
+      assertEquals(Arrays.asList("enter", "exit"), marks, "the mark is set before the first file call and cleared after");
 
       marks.clear();
       StringBuilder padding = new StringBuilder("Implementation-Version: 9.9.9\n");
@@ -368,7 +370,7 @@ final class HookMissesTest {
 
       marks.clear();
       assertNull(originOf(new java.io.File(dir.toFile(), "missing.jar")).version(sink), "no such file");
-      assertEquals(Arrays.asList("enter", "exit true"), marks, "the mark covers the check that the file exists too");
+      assertEquals(Arrays.asList("enter", "exit"), marks, "the mark covers the check that the file exists too");
 
       marks.clear();
       HookMisses.Origin directory = HookMisses.Origin.of(new ProtectionDomain(
@@ -412,11 +414,11 @@ final class HookMissesTest {
         written.add(fields);
       }
 
-      @Override public boolean enterOwnIo() {
-        return false;
+      @Override public ThreadMark enterOwnIo() {
+        return null;
       }
 
-      @Override public void exitOwnIo(boolean entered) {}
+      @Override public void exitOwnIo(ThreadMark entered) {}
     };
   }
 

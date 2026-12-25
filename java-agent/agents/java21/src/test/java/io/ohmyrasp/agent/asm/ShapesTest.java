@@ -45,7 +45,7 @@ class ShapesTest {
       shop/Request  | java/lang/Object | javax/servlet/http/HttpServletRequest | getParameter(Ljava/lang/String;)Ljava/lang/String;                                     | afterParameterAccess
       shop/Request  | jakarta/servlet/http/HttpServletRequestWrapper | -  | getParameterMap()Lshop/Parameters;                                                          | afterParameterAccess
       shop/Request  | java/lang/Object | -                    | getParameter(Ljava/lang/String;)Ljava/lang/String;                                                      | -
-      shop/Body     | javax/servlet/ServletInputStream | -    | read()I                                                                                                 | enterBodyRead exitBodyRead abortBodyRead
+      shop/Body     | javax/servlet/ServletInputStream | -    | read()I                                                                                                 | enterBodyRead exitBodyRead
       shop/Body     | java/io/InputStream | -                 | read()I                                                                                                 | -
       shop/Context  | java/lang/Object | -                    | getRequestDispatcher(Ljava/lang/String;)Ljavax/servlet/RequestDispatcher;                               | beforeForward
       shop/Context  | java/lang/Object | -                    | getRequestDispatcher(Ljava/lang/String;)Ljava/lang/Object;                                              | -
