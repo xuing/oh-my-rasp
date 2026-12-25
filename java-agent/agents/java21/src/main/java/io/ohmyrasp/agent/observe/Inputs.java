@@ -105,8 +105,12 @@ final class Inputs extends Sent {
   public Caller caller() {
     boolean serves = ServedRequest.is(context);
     Caller caller = Login.caller(serves ? ServedRequest.object() : null);
-    if (serves) context.setCaller(caller);
-    else if (caller == Caller.NOT_KNOWN) caller = context.caller();
+    if (serves) {
+      context.setCaller(caller);
+      Arrivals.known(ServedRequest.object(), caller);
+    } else if (caller == Caller.NOT_KNOWN) {
+      caller = context.caller();
+    }
     return orBySecret(caller);
   }
 

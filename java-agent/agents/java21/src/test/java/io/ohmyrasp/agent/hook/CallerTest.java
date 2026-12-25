@@ -1,7 +1,9 @@
 package io.ohmyrasp.agent.hook;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.fail;
 
+import com.usthe.sureness.util.SurenessContextHolder;
 import io.ohmyrasp.agent.core.Request;
 import io.ohmyrasp.agent.core.Request.Caller;
 import io.ohmyrasp.agent.core.Request.From;
@@ -12,6 +14,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.Enumeration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import org.apache.shiro.util.ThreadContext;
@@ -32,7 +35,7 @@ class CallerTest extends ProgramTest {
 
   @BeforeAll
   static void theProgramLoadedThem() {
-    for (Class<?> login : List.of(SecurityContextHolder.class, ThreadContext.class)) {
+    for (Class<?> login : List.of(SecurityContextHolder.class, ThreadContext.class, SurenessContextHolder.class)) {
       Login.defined(login.getClassLoader(), login.getName().replace('.', '/'));
     }
   }
@@ -41,6 +44,7 @@ class CallerTest extends ProgramTest {
   void nobody() {
     SecurityContextHolder.login = null;
     ThreadContext.subject = null;
+    SurenessContextHolder.subject = null;
   }
 
   private Caller caller(FakeRequest request) {
@@ -71,6 +75,43 @@ class CallerTest extends ProgramTest {
     assertEquals(Caller.LET_IN, caller(page().user("alice")));
     assertEquals(Caller.LET_IN, caller(page().session(new Session("userLogin"))));
     assertEquals(Caller.NOT_KNOWN, caller(page().session(new Session("theme"))));
+  }
+
+  /** XXL-JOB puts him there after it compared the cookie of the same name with its database. A client can only send the cookie. */
+  @Test
+  void theRequestMayKnowHim() {
+    assertEquals(Caller.LET_IN, caller(page().attribute("XXL_JOB_LOGIN_IDENTITY", "alice")));
+    assertEquals(Caller.NOT_KNOWN, caller(page().attribute("theme", "alice")));
+    assertEquals(Caller.NOT_KNOWN, caller(page().header("Cookie", "XXL_JOB_LOGIN_IDENTITY=7b7d").with("XXL_JOB_LOGIN_IDENTITY", "alice")));
+  }
+
+  /** As in Struts, which evaluates the name of an attribute that it does not have. */
+  public record Evaluating(FakeRequest getRequest) {
+    public Enumeration<String> getAttributeNames() {
+      return getRequest.getAttributeNames();
+    }
+
+    public Object getAttribute(String name) {
+      Object value = getRequest.getAttribute(name);
+      return value != null ? value : fail("evaluated " + name);
+    }
+  }
+
+  @Test
+  void nobodyIsAskedForAnAttributeThatIsNotThere() {
+    var request = page().attribute("theme", "dark");
+    serve(request, () -> serve(new Evaluating(request), () -> assertEquals(Caller.NOT_KNOWN, client().caller())));
+  }
+
+  @Test
+  void surenessKnowsWhoAskedForThisPage() {
+    SurenessContextHolder.subject = new SurenessContextHolder.Subject("/page===get");
+    assertEquals(Caller.LET_IN, caller(page()));
+    // Somebody spoke WebSocket in this thread before, and nobody has to log in for the page that it serves now.
+    SurenessContextHolder.subject = new SurenessContextHolder.Subject("/socket===get");
+    assertEquals(Caller.NOT_KNOWN, caller(page()));
+    SurenessContextHolder.subject = null;
+    assertEquals(Caller.NOT_KNOWN, caller(page()));
   }
 
   @Test

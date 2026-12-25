@@ -92,6 +92,26 @@ class ConnectionsTest extends ProgramTest {
     assertEquals("/find", address());
   }
 
+  /** The login knows him only in the thread that serves him, and an HTTP client connects in one of its own. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aThreadThatHelpsKnowsWhatTheLoginSaid(boolean isLetIn) {
+    String page = "/tell?chat=http://10.0.0." + (isLetIn ? 21 : 22) + "/hook";
+    arrives("netty", "GET " + page + " HTTP/1.1\r\nHost: shop\r\n\r\n");
+    URI chat = URI.create(page.substring(page.indexOf('=') + 1));
+    Executable tells = () -> OhMyRaspHooks.beforeUrlOpen(chat.toURL());
+    Executable connects = () -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(chat.getHost(), 80));
+    serve(FakeRequest.get(page).from("192.0.2.1", 4711).user(isLetIn ? "alice" : null), () -> {
+      if (isLetIn) allowed(tells);
+      else refused(tells);
+      CompletableFuture.runAsync(() -> {
+        if (isLetIn) allowed(connects);
+        else refused(connects);
+      }).join();
+    });
+    assertEquals(List.of("connect_private " + (isLetIn ? "log" : "block")), events().stream().distinct().toList());
+  }
+
   /** As in STOMP, where a client says which host it speaks to. */
   @Test
   void everyMachineCallsItselfLocalhost() {

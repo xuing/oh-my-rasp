@@ -5,6 +5,7 @@ import io.ohmyrasp.agent.core.Address;
 import io.ohmyrasp.agent.core.Choice;
 import io.ohmyrasp.agent.core.Judge;
 import io.ohmyrasp.agent.core.Operation;
+import io.ohmyrasp.agent.core.Request.Caller;
 import io.ohmyrasp.agent.core.Verdict;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import io.ohmyrasp.agent.hook.ServedRequest;
@@ -443,6 +444,11 @@ public final class Arrivals {
       if (other == null) other = message;
     }
     return other;
+  }
+
+  /** The program's login said who sent {@code request}. Threads that help with it may not be able to ask. */
+  static void known(Object request, Caller client) {
+    if (any() && served(request) instanceof Arrival message) message.known(client);
   }
 
   /** The program has answered {@code request}, and its login still knows the client. */

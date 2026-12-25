@@ -167,6 +167,10 @@ public class FakeRequest {
   public Enumeration<String> getHeaders(String name) { return Collections.enumeration(headers.getOrDefault(name, List.of())); }
   public Enumeration<String> getHeaderNames() { return Collections.enumeration(headers.keySet()); }
   public Object getAttribute(String name) { return attributes.get(name); }
+  public Enumeration<String> getAttributeNames() { return Collections.enumeration(attributes.keySet()); }
+  public String getContextPath() { return ""; }
+  public String getServletPath() { return path; }
+  public String getPathInfo() { return null; }
   public boolean isAsyncStarted() { return later; }
   public Object getUserPrincipal() { return user; }
   public Object getSession(boolean create) { return session; }

@@ -44,7 +44,9 @@ final class Arrival extends Sent {
   private int joined;
   /** Where the request ends, or null when it does not say, or when the server has to know better. */
   private RequestEnd end;
-  /** What the program's login said of the client when the program had answered, or null while it had not. */
+  /** What the program's login said of the client while the program was at work on this, or null when nobody asked it. */
+  private volatile Caller known;
+  /** The same when the program had answered, or null while it had not. */
   private volatile Caller answered;
   /** What the program found when it decrypted something in here. */
   private final Queue<String> opened = new ConcurrentLinkedQueue<>();
@@ -109,6 +111,10 @@ final class Arrival extends Sent {
   /** Whether this may be the request for {@code page}. Over HTTP/2 a client sends many at the same time. */
   synchronized boolean asksFor(String page) {
     return opening == null || !(http() instanceof Http request) || request.path.equals(page);
+  }
+
+  void known(Caller client) {
+    known = client;
   }
 
   void answered(Caller client) {
@@ -298,8 +304,10 @@ final class Arrival extends Sent {
   @Override
   public Caller caller() {
     if (answered == null && !connection.speaksHttp && from() != From.FAR) return Caller.PEER;
+    if (answered != null) return orBySecret(answered);
     // Where this thread serves a request, the login speaks of the one who sent that.
-    return orBySecret(answered != null ? answered : ServedRequest.object() == null ? Login.caller(null) : Caller.NOT_KNOWN);
+    Caller here = ServedRequest.object() == null ? Login.caller(null) : Caller.NOT_KNOWN;
+    return orBySecret(here == Caller.NOT_KNOWN && known != null ? known : here);
   }
 
   @Override
