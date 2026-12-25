@@ -100,9 +100,7 @@ class GatesTest(unittest.TestCase):
         self.assertEqual(ids(["daemon/src/main.rs"]), ["docs", "daemon"])
         for module in ("agents/java21", "core", "shared"):
             self.assertEqual(ids([f"java-agent/{module}/src/main/java/X.java"]),
-                             ["docs", "agent", "packaged-readers", "agent-tooling"])
-        self.assertIn("packaged-readers", ids(["scripts/coverage-dashboard/ArchivedClassifiers.java"]))
-        self.assertNotIn("packaged-readers", ids(["scripts/coverage-dashboard/dashboard.css"]))
+                             ["docs", "agent", "agent-tooling"])
         self.assertIn("agent-probes", ids(["java-agent/shared/src/main/java/X.java"], slow=True))
         # The agent-daemon contract examples are read by the agent's tests and by the daemon's tests.
         self.assertEqual(ids(["java-agent/contracts/agent-daemon/control/mode-block.json"]), ["docs", "agent", "daemon"])

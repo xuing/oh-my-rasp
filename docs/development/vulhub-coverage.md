@@ -43,11 +43,9 @@ README aliases missing from that manifest. Its `--evidence-report` output
 identifies which catalog entries fall within the Java roots used by this
 checklist. A script reference or ledger entry establishes inventory coverage.
 The evidence for a runtime block depends on the application, agent build and
-observed outcome. The [offline decision check](../../java-agent/scripts/check-vulhub-event-decisions.py)
-can compare retained hook arguments with what the agent decides now. For servlet path-confusion events it checks both the decision and the recorded normalization of the original URI. A classifier match leaves the original dispatch and authorization unverified. For internal-identity events it compares the normalized User-Agent and URI with the fields emitted by the current classifier. Caller identity and actual authorization remain unknown. A plot-script pathname without the original bytes cannot verify a content-based write decision. For SQL identifiers, a retained reason and length cannot reconstruct the original value. MyBatis order summaries also lack the substitution offsets and final JDBC handoff. Older JMX events combine the bean name, operation and a display string. This field cannot establish successful target lookup or the type of the supplied argument. Historical host-file
-reads with parent segments also depend on the original filesystem layout. The offline
-check excludes those arguments from execution when the layout is missing. A retained
-filename alone cannot identify the originating HTTP input or attachment data source.
+observed outcome. A recorded operand
+alone cannot be judged again, because the agent decides by what the request of the
+operation brought. The [rule cases](../../java-agent/docs/RULE-CASES.md) send whole requests.
 
 Java/JVM source scope currently covers 53 Vulhub roots and 149 README
 environment or alias paths. The upstream catalogue lists 148 environments within these roots.

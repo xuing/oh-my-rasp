@@ -14,7 +14,6 @@ import progress
 import progress_store
 import protection_result
 import rule_sources
-from application_measurements import worker_options
 from test_progress_store import ADVISORY, APP, BUILD, RUN, SCENARIO, SID, pair, view
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -97,16 +96,6 @@ class NavigationTest(unittest.TestCase):
         data["builds"][BUILD][APP] = [pair(raw=False)]
         with closing(progress_store.build_database(data)) as db:
             self.assertEqual([],progress_store.project(db)["hookUses"])
-
-    def test_worker_samples_belong_to_the_protected_jvm(self):
-        method = "beforeStreamFileRead"
-        identity = "456\t12000\tgradle-test\ttrue\tfalse\ttrue"
-        row = identity + "\t" + method + "=2"
-        self.assertEqual({method: 2}, worker_options.summarize("block", [row])["hook_samples"])
-        self.assertEqual({}, worker_options.summarize("baseline", [row])["hook_samples"])
-        self.assertEqual({}, worker_options.summarize("block", [row.replace("true","false")])["hook_samples"])
-        with self.assertRaises(ValueError):
-            worker_options.summarize("block", [identity+"\tbogus/path=1"])
 
     def test_multi_rule_events_keep_each_actual_action(self):
         from hashlib import sha256
