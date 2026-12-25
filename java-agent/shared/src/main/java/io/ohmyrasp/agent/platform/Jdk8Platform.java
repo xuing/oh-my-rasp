@@ -79,11 +79,19 @@ final class Jdk8Platform extends Platform {
       String name = frame.getClassName();
       if (own && SELF.equals(name)) continue;
       own = false;
-      // The VM leaves native methods and what reflection is made of out of the list of classes.
-      Class<?> type = next < known.length && known[next].getName().equals(name) ? known[next] : null;
-      if (type != null && !frame.isNativeMethod()) next++;
+      // The VM leaves native methods and what reflection is made of out of the list of classes. What it made for a lambda
+      // is in the list, and a trace does not show it.
+      int at = next;
+      while (at < known.length && !known[at].getName().equals(name) && isUnnamed(known[at])) at++;
+      Class<?> type = at < known.length && known[at].getName().equals(name) ? known[at] : null;
+      if (type != null && !frame.isNativeMethod()) next = at + 1;
       if (!visitor.frame(type, name, frame.getMethodName())) return;
     }
+  }
+
+  /** Whether other code cannot name this class. */
+  private static boolean isUnnamed(Class<?> type) {
+    return type.getName().indexOf('/') >= 0;
   }
 
   @Override public boolean platformClass(Class<?> type) {

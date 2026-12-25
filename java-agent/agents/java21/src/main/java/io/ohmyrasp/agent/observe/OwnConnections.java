@@ -16,10 +16,10 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
  * The connections that this program opened to its own machine. Some programs ask themselves for their own pages, for
- * example to have them compiled, and write the addresses as they like.
+ * example to have them compiled, and write the addresses as they like. Others talk to a database that runs inside them.
  */
 final class OwnConnections {
-  private static final int KEPT = 64;
+  private static final int KEPT = 256;
   private static final AtomicReferenceArray<WeakReference<Object>> OPENED = new AtomicReferenceArray<>(KEPT);
   private static final AtomicInteger NEXT = new AtomicInteger();
   private static final long MINUTE = 60_000_000_000L;
@@ -61,7 +61,9 @@ final class OwnConnections {
       return plain.isConnected() && !plain.isClosed() ? new InetSocketAddress(plain.getLocalAddress(), plain.getLocalPort()) : null;
     }
     try {
-      return socket instanceof NetworkChannel channel && channel.getLocalAddress() instanceof InetSocketAddress end && end.getAddress() != null ? end : null;
+      // Netty has channels of its own.
+      Object own = socket instanceof NetworkChannel channel ? channel.getLocalAddress() : Ask.of(socket, "localAddress");
+      return own instanceof InetSocketAddress end && end.getAddress() != null ? end : null;
     } catch (IOException closed) {
       return null;
     }

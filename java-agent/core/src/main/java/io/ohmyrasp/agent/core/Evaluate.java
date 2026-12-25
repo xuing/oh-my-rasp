@@ -25,7 +25,9 @@ public record Evaluate(String text, Language language) implements Operation {
   public Choice decidedBy(int index, Part part) {
     Tokens tokens = Tokens.of(text, language);
     if (tokens.insideOne(part.from(), part.to())) return null;
-    for (int i = 0; i < tokens.list().size(); i++) if (makesCode(tokens, i, part)) return Choice.WRITE_CODE;
+    for (int i = tokens.at(part.from()); i < tokens.list().size() && tokens.list().get(i).from() < part.to(); i++) {
+      if (makesCode(tokens, i, part)) return Choice.WRITE_CODE;
+    }
     return null;
   }
 

@@ -14,7 +14,6 @@ final class Inputs extends Sent {
   /** What the program had read of the request by the time we made this. */
   private final Object state;
   private final int answers;
-  private List<Input> inputs;
 
   private Inputs(RequestContext context) {
     this.context = context;
@@ -37,14 +36,11 @@ final class Inputs extends Sent {
 
   /** Everything a client can write in a request, each text in every form in which the program may take it up. The most telling place comes first. */
   @Override
-  public List<Input> inputs() {
-    if (inputs == null) {
-      var written = new Written();
-      written.addRequest(context, asked("request_uri", context.uri()), asked("query_string", context.query()));
-      Answers.addTo(written, context);
-      inputs = written.all();
-    }
-    return inputs;
+  List<Input> read() {
+    var written = new Written();
+    written.addRequest(context, asked("request_uri", context.uri()), asked("query_string", context.query()));
+    Answers.addTo(written, context);
+    return written.all();
   }
 
   /** What the client asked for, when another thread takes the request up again under an address that the program chose. */

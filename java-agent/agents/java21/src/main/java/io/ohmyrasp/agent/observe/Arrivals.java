@@ -86,6 +86,8 @@ public final class Arrivals {
     private boolean begun;
     /** What comes in is encrypted. It comes a second time when it was decrypted. */
     private boolean secret;
+    /** This program is the client too. When it passes on what others told it, we heard that from them. */
+    private boolean own;
 
     Connection(InetSocketAddress client, boolean isHere) {
       this.client = client;
@@ -103,6 +105,11 @@ public final class Arrivals {
         int at = piece.position();
         secret = piece.remaining() > 2 && piece.get(at) == 0x16 && piece.get(at + 1) == 3;
         speaksHttp = Arrival.startsRequest(piece);
+        own = OwnConnections.has(client);
+      }
+      if (own) {
+        HERE.remove();
+        return;
       }
       Arrival message = last.get();
       if (message == null || !secret && !message.goesOn(piece)) {

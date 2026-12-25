@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.core;
 
+import java.lang.ref.SoftReference;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -15,7 +16,19 @@ record Tokens(String text, Language language, List<Token> list) {
   /** @param closed whether a literal or comment ends inside the text */
   record Token(Kind kind, int from, int to, boolean closed) {}
 
+  /** What this thread cut last. Whoever looks at many parts of one text asks for it again and again. */
+  private static final ThreadLocal<SoftReference<Tokens>> LAST = new ThreadLocal<>();
+
   static Tokens of(String text, Language language) {
+    SoftReference<Tokens> last = LAST.get();
+    Tokens known = last == null ? null : last.get();
+    if (known != null && known.text == text && known.language == language) return known;
+    known = cut(text, language);
+    LAST.set(new SoftReference<>(known));
+    return known;
+  }
+
+  private static Tokens cut(String text, Language language) {
     var list = new ArrayList<Token>();
     if (language == Language.TEMPLATE) {
       template(text, list);
@@ -117,18 +130,29 @@ record Tokens(String text, Language language, List<Token> list) {
     return new Token(Kind.LITERAL, from, text.length(), false);
   }
 
+  /** The number of the first token that goes on behind {@code place}. */
+  int at(int place) {
+    int low = 0;
+    int high = list.size();
+    while (low < high) {
+      int middle = (low + high) >>> 1;
+      if (list.get(middle).to <= place) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  }
+
   /** Whether the characters from {@code from} to {@code to} are all inside the content of one word, number or literal. */
   boolean insideOne(int from, int to) {
-    for (Token token : list) {
-      if (token.to <= from) continue;
-      return switch (token.kind) {
-        case WORD, NUMBER, TEXT -> token.from <= from && to <= token.to;
-        case LITERAL -> token.from < from && to < token.to + (token.closed ? 0 : 1);
-        case COMMENT -> isInsideComment(token, from, to);
-        case SYMBOL -> false;
-      };
-    }
-    return false;
+    int at = at(from);
+    if (at == list.size()) return false;
+    Token token = list.get(at);
+    return switch (token.kind) {
+      case WORD, NUMBER, TEXT -> token.from <= from && to <= token.to;
+      case LITERAL -> token.from < from && to < token.to + (token.closed ? 0 : 1);
+      case COMMENT -> isInsideComment(token, from, to);
+      case SYMBOL -> false;
+    };
   }
 
   /** Whether the stretch only adds to what a comment says. MySQL runs a comment that starts with an exclamation mark. */
@@ -142,9 +166,8 @@ record Tokens(String text, Language language, List<Token> list) {
     if (insideOne(part.from(), part.to())) return true;
     int depth = 0;
     Token before = null;
-    for (Token token : list) {
-      if (token.to <= part.from()) continue;
-      if (token.from >= part.to()) break;
+    for (int i = at(part.from()); i < list.size() && list.get(i).from < part.to(); i++) {
+      Token token = list.get(i);
       // A path such as /insert may begin where the program's comment ends.
       if (token.kind == Kind.COMMENT && token.closed && part.from() == token.to - 1) continue;
       // The program may go on with a name or a number that the part began.

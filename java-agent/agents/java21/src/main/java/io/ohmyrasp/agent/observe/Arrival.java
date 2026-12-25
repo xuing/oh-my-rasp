@@ -33,7 +33,6 @@ final class Arrival extends Sent {
   private int size;
   private long touched = System.nanoTime();
   private boolean isRequest;
-  private SoftReference<List<Input>> inputs = new SoftReference<>(null);
   private SoftReference<Http> http = new SoftReference<>(null);
   private SoftReference<RequestContext> context = new SoftReference<>(null);
 
@@ -65,7 +64,7 @@ final class Arrival extends Sent {
     }
     piece.get(bytes, size, more);
     size += more;
-    inputs.clear();
+    changed();
     http.clear();
     context.clear();
   }
@@ -89,15 +88,11 @@ final class Arrival extends Sent {
   }
 
   @Override
-  public synchronized List<Input> inputs() {
-    List<Input> known = inputs.get();
-    if (known != null) return known;
+  synchronized List<Input> read() {
     var written = new Written();
     if (http() instanceof Http request) written.addRequest(context(), request.path, request.query);
     else for (String text : Strings.in(bytes, size)) written.add("message", text);
-    known = written.all();
-    inputs = new SoftReference<>(known);
-    return known;
+    return written.all();
   }
 
   private Http http() {
@@ -114,7 +109,7 @@ final class Arrival extends Sent {
   @Override
   public synchronized From from() {
     // A server in front of this one, on the same machine, speaks HTTP and does not always say for whom.
-    if (connection.isHere && !connection.speaksHttp || OwnConnections.has(connection.client)) return From.HERE;
+    if (connection.isHere && !connection.speaksHttp) return From.HERE;
     return isDistant(address(), http() instanceof Http request ? request.headers : Map.of()) ? From.FAR : From.NEAR;
   }
 
