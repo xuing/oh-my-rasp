@@ -14,6 +14,13 @@ spec.loader.exec_module(rules)
 LAUNCHER = "shared/src/main/java/io/ohmyrasp/agent/launch/AgentLauncher.java"
 HOOKS = "agents/java21/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java"
 
+TABLE = "agents/java21/src/main/java/io/ohmyrasp/agent/asm/QueryHookModule.java"
+CORE = "core/src/main/java/io/ohmyrasp/agent/core/"
+
+
+def table(*lines: str) -> str:
+    return "\n".join(["package io.ohmyrasp.agent.asm;", "final class QueryHookModule extends HookTable {", *lines, "}", ""])
+
 
 def valid_launcher() -> str:
     return """package io.ohmyrasp.agent.launch;
@@ -62,14 +69,18 @@ class Tree:
     def valid(self) -> None:
         self.write(LAUNCHER, valid_launcher())
         self.write(HOOKS, VALID_HOOKS)
-        self.write("shared/src/main/java/io/ohmyrasp/agent/net/NetworkHost.java", """package io.ohmyrasp.agent.net;
-final class NetworkHost {
+        self.write("shared/src/main/java/io/ohmyrasp/agent/net/Addresses.java", """package io.ohmyrasp.agent.net;
+final class Addresses {
   static final byte[] LOCALHOST = {127, 0, 0, 1};
   static String lookup(String host) {
     return java.net.InetAddress.getLoopbackAddress().getHostAddress();
   }
 }
 """)
+        self.write(TABLE, table(
+            'private static final String SQL = "beforeSql(Ljava/lang/Object;Ljava/lang/String;)V";',
+            'QueryHookModule() { before("a/B.query(Ljava/lang/String;)V", SQL, THIS, 0); }'))
+        self.write(CORE + "Judge.java", "package io.ohmyrasp.agent.core;\nimport java.util.List;\nfinal class Judge {}\n")
         self.write("acceptance/runtime/java8.sh", "#!/bin/sh\n")
 
 
@@ -192,6 +203,47 @@ final class Preloaded {
     def test_the_question_of_the_answer_hooks_has_to_ask_whether_the_agent_is_active(self):
         self.tree.write(HOOKS, VALID_HOOKS.replace("return inactive() || ", "return "))
         self.assertIn("ignoresAnswers", self.messages(rules.check_hooks_facade(self.root)))
+
+    def test_a_table_may_only_name_a_hook_that_exists_with_these_types(self):
+        for line, missing in (
+                ('after("a/B.c", "afterSql(I)V", RESULT);', "afterSql(I)V"),
+                ('before("a/B.c", "beforeSql(Ljava/lang/String;)V", 0);', "beforeSql(Ljava/lang/String;)V"),
+                ('given("beforeGone(Ljava/lang/String;)V", """\n a/B FIRST c\n""");', "beforeGone(Ljava/lang/String;)V"),
+                ('invokeHook(last ? "beforeSql(Ljava/lang/Object;Ljava/lang/String;)V" : "beforeGone()V");', "beforeGone()V"),
+                ('invokeStatic(HOOKS, new Method("isGone", "(Ljava/lang/Object;)Z"));', "isGone(Ljava/lang/Object;)Z")):
+            with self.subTest(line=line):
+                self.tree.write(TABLE, table("QueryHookModule() {", line, "}"))
+                [found] = rules.check_table_hooks(self.root)
+                self.assertIn(f"calls OhMyRaspHooks.{missing}, which does not exist", found.message)
+                self.assertEqual(4, found.line)
+
+    def test_a_hook_that_the_check_cannot_read_is_a_problem_of_its_own(self):
+        self.tree.write(TABLE, table('QueryHookModule() { before("a/B.c", name(), 0); }'))
+        self.assertIn("cannot read", self.messages(rules.check_table_hooks(self.root)))
+
+    def test_core_names_products_only_where_that_belongs(self):
+        self.tree.write(CORE + "Judge.java", """package io.ohmyrasp.agent.core;
+/** Tomcat does "org.apache.catalina" in a comment. */
+final class Judge {
+  static final String ONE = "org/apache/catalina/Host";
+  static final String TWO = \"\"\"
+      gnuplot -e
+      \"\"\";
+}
+""")
+        found = rules.check_core(self.root)
+        self.assertEqual([4, 6], sorted({each.line for each in found}))
+        self.tree.write(CORE + "CommandLine.java", (self.root / CORE / "Judge.java").read_text(encoding="utf-8"))
+        self.assertEqual({"Judge.java"}, {each.path.name for each in rules.check_core(self.root)})
+
+    def test_core_needs_nothing_but_java_and_stays_small(self):
+        self.tree.write(CORE + "Judge.java", "package io.ohmyrasp.agent.core;\nimport org.objectweb.asm.Type;\nfinal class Judge {}\n")
+        self.assertIn("core imports org.objectweb.asm.Type", self.messages(rules.check_core(self.root)))
+        full = "\n".join(["package io.ohmyrasp.agent.core;"] + ["class A {}"] * (rules.CORE_MAX_LINES - 1))
+        self.tree.write(CORE + "Judge.java", full + "\n// a comment is no code\n\n")
+        self.assertEqual([], rules.check_core(self.root))
+        self.tree.write(CORE + "Judge.java", full + "\nclass B {}\n")
+        self.assertIn("make it simpler", self.messages(rules.check_core(self.root)))
 
     def test_acceptance_layout_accepts_the_scan_directories_and_rejects_strays(self):
         for rel in ("runtime/x.sh", "vulhub/component/x.sh", "benign/x.sh", "lib/x.sh", "corpus/deep/x.sh"):
