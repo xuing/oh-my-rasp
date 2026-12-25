@@ -42,11 +42,10 @@ final class Settings {
   private static final Pattern SECRET = Pattern.compile("(?i)(?:token|secret|passw(?:or)?d|(?:api|access|private|secret)[-_.]?key|credentials?|identity[-_.]value)$");
   /** The same in a file, whatever its language: {@code accessToken=x}, {@code "accessToken": "x"}, {@code name="accessToken" value="x"}. */
   private static final Pattern SECRET_IN_FILE = Pattern.compile(SECRET.pattern().replace("$", "")
-      + "(?:[\"']?\\s{0,9}[:=>]|[\"']\\s{1,9}value\\s{0,9}=)\\s{0,9}[\"']?([^\\s\"'<>,;]{8,})");
-  private static final int SHORTEST_SECRET = 8;
-  /** Those that stand in the documents of a product until somebody sets others, and what people try first. They show nothing. */
-  private static final Set<String> KNOWN_TO_ALL = Set.of("default_token", "security", "password", "changeme", "changeit", "admin123", "password123", "12345678",
-      "123456789", "1234567890", "powerjob123");
+      + "(?:[\"']?\\s{0,9}[:=>]|[\"']\\s{1,9}value\\s{0,9}=)\\s{0,9}[\"']?([^\\s\"'<>,;]{16,})");
+  private static final int SHORTEST_SECRET = 16;
+  /** So often letters and digits follow each other in what a machine made. */
+  private static final int LEAST_CHANGES = 4;
 
   /** Configuration files that the program opened by itself, not for a request. */
   private static final Set<Path> READ = ConcurrentHashMap.newKeySet();
@@ -112,10 +111,27 @@ final class Settings {
   static void addSecrets(String name, String value, Set<String> secrets) {
     if (name == null) {
       for (Matcher secret = SECRET_IN_FILE.matcher(value); secret.find(); ) addSecrets("secret", secret.group(1), secrets);
-    } else if (value.length() >= SHORTEST_SECRET && SECRET.matcher(name).find() && !value.contains("${") // stands for the value
-        && !KNOWN_TO_ALL.contains(value.toLowerCase(Locale.ROOT)) && !Signatures.isPublished(value)) {
+    } else if (SECRET.matcher(name).find() && isMadeByAMachine(value) && !value.contains("${") // stands for the value
+        && !Signatures.isPublished(value)) {
       secrets.add(value);
     }
+  }
+
+  /**
+   * Whether nobody can guess {@code value}. There is room for a hundred thousand guesses in one request, and nobody would
+   * notice them. So neither the password that a product is delivered with, nor a placeholder, nor a word that somebody
+   * thought of shows who the client is.
+   */
+  private static boolean isMadeByAMachine(String value) {
+    int changes = 0;
+    char last = 0;
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      if (!Character.isLetterOrDigit(c)) continue;
+      if (last != 0 && Character.isDigit(c) != Character.isDigit(last)) changes++;
+      last = c;
+    }
+    return value.length() >= SHORTEST_SECRET && changes >= LEAST_CHANGES;
   }
 
   /**

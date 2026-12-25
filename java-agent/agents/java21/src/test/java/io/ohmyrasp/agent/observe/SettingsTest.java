@@ -43,19 +43,31 @@ class SettingsTest {
 
   @Test
   void aSecretIsKnownByItsName() {
-    assertEquals(Set.of("Zx81-shop-7731"), secrets("xxl.job.accessToken", "Zx81-shop-7731"));
-    assertEquals(Set.of("Zx81-shop-7731"), secrets("SHOP_API_KEY", "Zx81-shop-7731"));
+    assertEquals(Set.of("4f9c1e7a-8b02-4d6e-93a5"), secrets("xxl.job.accessToken", "4f9c1e7a-8b02-4d6e-93a5"));
+    assertEquals(Set.of("4f9c1e7a-8b02-4d6e-93a5"), secrets("SHOP_API_KEY", "4f9c1e7a-8b02-4d6e-93a5"));
     assertEquals(Set.of(), secrets("shop.token.header", "X-Shop-Token"));
-    assertEquals(Set.of(), secrets("shop.name", "Zx81-shop-7731"));
-    for (String file : List.of("xxl.job.accessToken=Zx81-shop-7731\nport=8080", "job:\n  access-token: 'Zx81-shop-7731' # for the scheduler\n",
-        "{\"accessToken\" : \"Zx81-shop-7731\", \"port\": 1}", "<property name=\"accessToken\" value=\"Zx81-shop-7731\"/>", "<token>Zx81-shop-7731</token>")) {
-      assertEquals(Set.of("Zx81-shop-7731"), secrets(null, file), file);
+    assertEquals(Set.of(), secrets("shop.name", "4f9c1e7a-8b02-4d6e-93a5"));
+    for (String file : List.of("xxl.job.accessToken=4f9c1e7a-8b02-4d6e-93a5\nport=8080", "job:\n  access-token: '4f9c1e7a-8b02-4d6e-93a5' # for the scheduler\n",
+        "{\"accessToken\" : \"4f9c1e7a-8b02-4d6e-93a5\", \"port\": 1}", "<property name=\"accessToken\" value=\"4f9c1e7a-8b02-4d6e-93a5\"/>", "<token>4f9c1e7a-8b02-4d6e-93a5</token>")) {
+      assertEquals(Set.of("4f9c1e7a-8b02-4d6e-93a5"), secrets(null, file), file);
+    }
+  }
+
+  /** The first line is what the settings of HertzBeat hold. Whoever wrote the name of the product in a header was let in. */
+  @Test
+  void whatSomebodyCanGuessIsNoSecret() {
+    for (String value : List.of("hertzbeat", "your-password", "YOUR_API_KEY_HERE", "taosdata", "sign-name:", "table-config:", "==get===[admin]", "^_^password^_^",
+        "default_token", "changeit", "powerjob123", "Zx81-shop-7731", "MySecretPassword123456", "my-scheduler-token-2024", "http://10.0.0.5:8080")) {
+      assertEquals(Set.of(), secrets("shop.password", value), value);
+      assertEquals(Set.of(), secrets(null, "password: " + value), value);
+    }
+    for (String value : List.of("550e8400-e29b-41d4-a716-446655440000", "9c1185a5c5e9fc54612808977ee8f548", "q3Zt7Kp0Vx2LmW9sR4uB1cYe", "7Yh3kLq9Zp2+Vd8/xW5tR1nB6mC0sJ4gF7uE3aQ9iK0=")) {
+      assertEquals(Set.of(value), secrets("shop.token", value), value);
     }
   }
 
   @Test
   void whatEverybodyKnowsIsNoSecret() {
-    assertEquals(Set.of(), secrets("xxl.job.accessToken", "default_token"));
     assertEquals(Set.of(), secrets("nacos.core.auth.plugin.nacos.token.secret.key", "SecretKey012345678901234567890123456789012345678901234567890123456789"));
     assertEquals(Set.of(), secrets("spring.datasource.password", "root"));
     assertEquals(Set.of(), secrets("xxl.job.accessToken", "${XXL_JOB_TOKEN}"));

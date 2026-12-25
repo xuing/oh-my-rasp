@@ -199,7 +199,7 @@ class SurroundingsTest extends ProgramTest {
   public static final class Environment {
     public Object getPropertySources() { return List.of(this); }
     public String[] getPropertyNames() { return new String[] {"issuer", "xxl.job.accessToken"}; }
-    public String getProperty(String name) { return name.equals("issuer") ? "http://10.0.0.8/issuer" : "Zx81-shop-7731"; }
+    public String getProperty(String name) { return name.equals("issuer") ? "http://10.0.0.8/issuer" : "4f9c1e7a-8b02-4d6e-93a5"; }
   }
 
   @Test
@@ -226,7 +226,7 @@ class SurroundingsTest extends ProgramTest {
   void whoeverShowsASecretOfTheConfigurationIsLetIn() {
     var environment = new Environment();
     OhMyRaspHooks.afterSettings(environment);
-    allowed(runs("Zx81-shop-7731", "tar -czf /backup/orders.tgz /srv/orders"));
+    allowed(runs("4f9c1e7a-8b02-4d6e-93a5", "tar -czf /backup/orders.tgz /srv/orders"));
     assertEquals(List.of("run_script log"), events());
     refused(runs("default_token", "tar -czf /backup/orders.tgz /srv/orders"));
     Reference.reachabilityFence(environment);
