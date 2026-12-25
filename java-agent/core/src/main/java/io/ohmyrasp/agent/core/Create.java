@@ -15,8 +15,9 @@ public record Create(String type) implements Operation {
     return Choice.CREATE_TYPE;
   }
 
+  /** Whoever names a package alone has named no type. */
   @Override
   public Choice decidedBy(int index, Part part) {
-    return Choice.CREATE_TYPE;
+    return part.to() > type.lastIndexOf('.') + 1 ? Choice.CREATE_TYPE : null;
   }
 }

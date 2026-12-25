@@ -73,12 +73,9 @@ final class CorpusTest {
           }
           if (!verdict.startsWith("ALLOW")) miss(name + " | " + Kind.of(line, verdict), String.valueOf(seen.operation()));
           // What a request can be blamed for by chance says something about the judgement and little about the
-          // application, so such a miss has no file and no caller: there would be one for every class that connects.
+          // application or whom it served then, so such a miss names only what is done.
           Chance.Blame blamed = Chance.blames(seen);
-          if (blamed != null) {
-            String kind = Kind.of(line, Recording.verdict(blamed.verdict()));
-            miss("ordinary | by chance, a " + blamed.shape() + ": " + kind.substring(0, kind.lastIndexOf(" |")), "a request that holds \"" + blamed.sent() + "\" and " + seen.operation());
-          }
+          if (blamed != null) miss("ordinary | by chance: " + Kind.done(line) + " | " + blamed.verdict().choice(), "a request that holds \"" + blamed.sent() + "\" and " + seen.operation());
         });
       } catch (IOException failure) {
         throw new UncheckedIOException(failure);

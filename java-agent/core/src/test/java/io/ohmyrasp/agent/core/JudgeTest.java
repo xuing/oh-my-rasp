@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.core;
 
 import static io.ohmyrasp.agent.core.Seen.assign;
 import static io.ohmyrasp.agent.core.Seen.connect;
+import static io.ohmyrasp.agent.core.Seen.create;
 import static io.ohmyrasp.agent.core.Seen.database;
 import static io.ohmyrasp.agent.core.Seen.definition;
 import static io.ohmyrasp.agent.core.Seen.evaluate;
@@ -714,6 +715,18 @@ class JudgeTest {
   }
 
   @Nested
+  @DisplayName("Types")
+  class Types {
+
+    @Test
+    void whoeverNamesAPackageHasNotNamedAType() {
+      create("java.lang.ProcessBuilder").sends("message", "java.lang.ProcessBuilder").isBlocked(Choice.CREATE_TYPE);
+      create("com.shop.Order$Item").sends("body", "<com.shop.Order_-Item>").isBlocked(Choice.CREATE_TYPE);
+      create("java.lang.ProcessBuilder").sends("query language", "java").isRecorded(Choice.CREATE_TYPE);
+    }
+  }
+
+  @Nested
   @DisplayName("Documents")
   class Documents {
 
@@ -733,6 +746,15 @@ class JudgeTest {
       include("http://www.w3.org/TR/xhtml1/DTD/xhtml-lat1.ent", "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd").readsWhatItSent().isAllowed();
       definition("file:///usr/share/xml/x.dtd").readsWhatItSent().isBlocked(Choice.READ_ELSEWHERE);
       definition("http://127.0.0.1:8500/v1/x").readsWhatItSent().isBlocked(Choice.READ_ELSEWHERE);
+    }
+
+    @Test
+    void theProgramMayHaveACopyOfWhatADocumentNames() {
+      String form = "<!DOCTYPE form SYSTEM \"http://forms.example/dtd/form-1.0.dtd\"><form/>";
+      definition("jar:file:/srv/app/lib/forms.jar!/dtd/form-1.0.dtd").sends("body", form).isAllowed();
+      definition("jar:file:/srv/app/lib/forms.jar!/dtd/form-1.0.dtd").sends("body", form).readsWhatItSent().isAllowed();
+      String inside = "jar:file:/srv/app/lib/shop.jar!/orders.xml";
+      include(inside, null).sends("body", "<!DOCTYPE r [<!ENTITY x SYSTEM \"" + inside + "\">]><r>&x;</r>").isBlocked(Choice.READ_ELSEWHERE);
     }
 
     @Test

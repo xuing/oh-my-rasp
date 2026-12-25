@@ -113,6 +113,10 @@ final class Seen {
     return new Seen(new Load(file, false, true)).sends("body", file);
   }
 
+  static Seen create(String type) {
+    return new Seen(new Create(type));
+  }
+
   static Seen include(String location, String base) {
     return new Seen(new Include(location, base, false));
   }

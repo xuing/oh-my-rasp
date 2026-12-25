@@ -22,7 +22,7 @@ final class Kind {
    */
   static String of(Recording.Line line, String verdict) {
     Map<String, Object> json = line.json();
-    var kind = new StringBuilder((String) json.get("operation")).append(' ').append(detail(json));
+    var kind = new StringBuilder(done(line));
     if (json.get("request") instanceof Map<?, ?> request) {
       kind.append(" for ").append(request.get("caller")).append(' ').append(request.containsKey("from") ? request.get("from") : request.get("distant"));
     }
@@ -40,6 +40,11 @@ final class Kind {
       break;
     }
     return kind.toString();
+  }
+
+  /** The operation and its detail alone. */
+  static String done(Recording.Line line) {
+    return line.json().get("operation") + " " + detail(line.json());
   }
 
   /** What an operation has besides its texts, without what changes from run to run. */
