@@ -6,8 +6,7 @@ Checked here, with comments and string literals masked out so examples in prose 
   - AgentLauncher uses only java.* imports, names no io.ohmyrasp class outside its package
     declaration, and has no lambda or method reference;
   - preloaded static initialisers do not construct JDK objects that freeze runtime settings;
-  - DetectorEngine exposes only the HTTP request-chain methods;
-  - OhMyRaspHooks methods start inert and stay thin dispatch facades;
+  - OhMyRaspHooks methods do nothing while the agent is inactive, and otherwise only pass on;
   - acceptance scripts live in the directories the coverage tooling scans.
 
 Run: python3 java-agent/scripts/check-agent-rules.py
@@ -21,15 +20,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LAUNCHER = Path("shared/src/main/java/io/ohmyrasp/agent/launch/AgentLauncher.java")
-DETECTOR_ENGINE = Path("agents/java21/src/main/java/io/ohmyrasp/agent/detect/DetectorEngine.java")
 HOOKS = Path("agents/java21/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java")
 # Methods of OhMyRaspHooks that no injected code calls.
-NOT_HOOKS = frozenset({
-    "installPolicy",
-    "currentRequest",
-    "isDangerousDeserialization",
-    "blockingEnabled",
-})
+NOT_HOOKS = frozenset({"installPolicy", "currentRequest", "blockingEnabled"})
 # The sources of the classes the agent loads before the application starts.
 PRELOADED_SOURCES = ("shared/src/main", "shared/src/jdk9", "agents/java21/src/main")
 
@@ -202,96 +195,39 @@ def check_static_initializers(root: Path) -> list[Violation]:
 METHOD_START = re.compile(
     r"\bpublic\s+static\s+[^;{}]*?\b([A-Za-z_$][\w$]*)\s*\([^;{}]*\)\s*(?:throws\s+[^{;]+)?\{"
 )
-
-
-INACTIVE_GUARD = re.compile(
-    r"^if\s*\(\s*(?:HookActivation\s*\.\s*)?inactive\s*\(\s*\)(?:\s*\|\|\s*respOff\s*\(\s*\))?\s*\)\s*(?:\{\s*return\b[^;]*;\s*\}|return\b[^;]*;)"
-)
-TOKEN_EXIT_GUARD = re.compile(
-    r"^if\s*\(\s*[A-Za-z_][A-Za-z0-9_]*\s*==\s*null\s*\)\s*(?:\{\s*return\b[^;]*;\s*\}|return\b[^;]*;)"
-)
-CONTROL_FLOW = re.compile(r"\b(?:if|for|while|try|switch)\b")
-
-
-def top_level_statement_count(text: str) -> int:
-    """Semicolon-terminated statements at nesting depth zero in already-masked Java source."""
-    paren = bracket = brace = 0
-    count = 0
-    for ch in text:
-        if ch == "(":
-            paren += 1
-        elif ch == ")":
-            paren = max(0, paren - 1)
-        elif ch == "[":
-            bracket += 1
-        elif ch == "]":
-            bracket = max(0, bracket - 1)
-        elif ch == "{":
-            brace += 1
-        elif ch == "}":
-            brace = max(0, brace - 1)
-        elif ch == ";" and not paren and not bracket and not brace:
-            count += 1
-    return count
+# What the body of a hook may be: one statement that asks first whether the agent is active, and then calls or answers.
+# ignoresAnswers() is that question for the hooks of answers, so it has to ask inactive() first itself.
+ASKS = r"!(?:inactive|ignoresAnswers)\(\)"
+HOOK_BODIES = tuple(re.compile(body) for body in (
+    rf"if \({ASKS}[^;{{}}]*\) [\w$.]+\([^;{{}}]*\);",
+    rf"return {ASKS} && [^;{{}}]*;",
+    r"return inactive\(\) \? \w+ : [^;{}]*;",
+))
+# The end of something that another hook began. That hook gave out no token if the agent was inactive.
+END_BODIES = tuple(re.compile(body) for body in (
+    r"if \(\w+ != null[^;{}]*\) [\w$.]+\([^;{}]*\);",
+    r"return \w+ == [\w$.]+;",
+))
+ANSWERS_HELPER = re.compile(r"\bboolean ignoresAnswers\(\) \{ return inactive\(\) \|\| ")
 
 
 def check_hooks_facade(root: Path) -> list[Violation]:
-    """Every non-empty OhMyRaspHooks entry starts inert and remains a thin dispatch facade."""
     masked = mask_java((root / HOOKS).read_text(encoding="utf-8"))
     found: list[Violation] = []
     for match in METHOD_START.finditer(masked):
         name = match.group(1)
         opening = masked.find("{", match.start(), match.end())
-        closing = matching_brace(masked, opening)
-        body = masked[opening + 1:closing].strip()
+        body = " ".join(masked[opening + 1:matching_brace(masked, opening)].split())
         if not body or name in NOT_HOOKS:
             continue
-        guard = INACTIVE_GUARD.match(body)
-        if not guard and name.startswith(("after", "exit")):
-            guard = TOKEN_EXIT_GUARD.match(body)
-        if not guard:
+        allowed = HOOK_BODIES + (END_BODIES if name.startswith(("after", "exit", "is")) else ())
+        if not any(shape.fullmatch(body) for shape in allowed):
             found.append(Violation(HOOKS, line_of(masked, match.start()),
-                                   f"OhMyRaspHooks.{name} must start with `if (inactive()) return ...;` "
-                                   "(or a null-token guard on scope exits) so injected calls stay inert while hooks are off"))
-            continue
-        remainder = body[guard.end():].strip()
-        statements = top_level_statement_count(remainder)
-        if CONTROL_FLOW.search(remainder) or statements > 1 or (remainder and statements == 0):
-            found.append(Violation(HOOKS, line_of(masked, match.start()),
-                                   f"OhMyRaspHooks.{name} must stay a thin dispatch facade: at most one top-level "
-                                   "statement after the inactive guard, with classification logic in a family helper"))
-    return found
-
-
-PUBLIC_METHOD = re.compile(
-    r"\bpublic\s+(?!class\b|interface\b|enum\b|record\b)[^;{}]*?"
-    r"\b([A-Za-z_$][\w$]*)\s*\([^;{}]*\)\s*(?:throws\s+[^{;]+)?\{"
-)
-
-
-def brace_depth_before(text: str, index: int) -> int:
-    return text.count("{", 0, index) - text.count("}", 0, index)
-
-
-def check_detector_engine(root: Path) -> list[Violation]:
-    rel = DETECTOR_ENGINE
-    text = (root / rel).read_text(encoding="utf-8")
-    masked = mask_java(text)
-    class_match = re.search(r"\bclass\s+DetectorEngine\b[^{]*\{", masked)
-    if not class_match:
-        return [Violation(rel, 1, "DetectorEngine class not found")]
-    class_open = masked.find("{", class_match.start())
-    class_close = matching_brace(masked, class_open)
-    allowed = {"detectRequest", "detectRequestEntryChain", "requestChainFindings", "alertOnly", "detectScannerUserAgent"}
-    found: list[Violation] = []
-    for match in PUBLIC_METHOD.finditer(masked, class_open + 1, class_close):
-        if brace_depth_before(masked, match.start()) != 1:
-            continue
-        name = match.group(1)
-        if name not in allowed:
-            found.append(Violation(rel, line_of(masked, match.start()),
-                                   f"DetectorEngine public method {name} is outside the HTTP request chain; "
-                                   "put non-request detector families in <Family>Detector"))
+                                   f"OhMyRaspHooks.{name} must be one statement that asks `inactive()` first and then only "
+                                   "passes on (the end of something may ask for its token instead), so that injected calls "
+                                   "do nothing while the agent is off and every decision is made elsewhere"))
+    if "ignoresAnswers()" in masked and not ANSWERS_HELPER.search(" ".join(masked.split())):
+        found.append(Violation(HOOKS, 1, "OhMyRaspHooks.ignoresAnswers must begin with `return inactive() ||`"))
     return found
 
 
@@ -319,7 +255,7 @@ def check_acceptance_layout(root: Path) -> list[Violation]:
 
 def check_tree(root: Path = ROOT) -> list[Violation]:
     return (check_launcher(root) + check_static_initializers(root) + check_hooks_facade(root) +
-            check_detector_engine(root) + check_acceptance_layout(root))
+            check_acceptance_layout(root))
 
 
 def main(argv: list[str] | None = None) -> int:

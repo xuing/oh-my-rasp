@@ -127,10 +127,7 @@ public final class OhMyRaspHooks {
   public static void beforeObjectRead(ObjectInputStream stream) { if (!inactive()) Operations.readObject(stream); }
   public static void beforeOpenWireThrowable(Class<?> type) { if (!inactive()) Operations.createInsteadOf(Throwable.class, type); }
 
-  public static void rethrowIfOhMyRaspBlock(Object thrown) {
-    if (inactive()) return;
-    for (Throwable cause = (Throwable) thrown; cause != null; cause = cause.getCause()) if (cause instanceof OhMyRaspBlockException refused) throw refused;
-  }
+  public static void rethrowIfOhMyRaspBlock(Object thrown) { if (!inactive()) HookEmission.rethrowIfBlocked((Throwable) thrown); }
 
   public static void beforeSql(Object receiver, String query) { if (!inactive()) Operations.sql(receiver, query); }
   public static void beforeDatabase(String url, Properties properties) { if (!inactive()) Operations.database(url, properties); }
