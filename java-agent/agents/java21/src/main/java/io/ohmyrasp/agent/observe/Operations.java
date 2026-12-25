@@ -345,7 +345,7 @@ public final class Operations {
 
   /** A library replaces the variable called {@code name}, which stood in a text, by what the name says to look up. */
   public static void substitute(String name) {
-    if (!off() && name != null && name.indexOf(':') > 0) Contents.begin(Content.Kind.EXPRESSION, name, sent());
+    if (!off() && name != null && name.indexOf(':') > 0 && Contents.given(Content.Kind.EXPRESSION, name) instanceof Contents given) given.begin(sent());
   }
 
   /** The program asks a directory for an object. A name may be an address of its own, and then that place answers. */
@@ -407,11 +407,12 @@ public final class Operations {
     if (off() || source == null) return;
     // FreeMarker reads its templates long before it runs them. We ask for the text of one when it does something.
     Object text = engine.equals("freemarker") ? source : Contents.textOf(source);
-    if (text instanceof String expression && Contents.isHandedOn(expression)) return;
     boolean script = SCRIPTS.contains(engine);
+    Contents given = Contents.given(script ? Content.Kind.SCRIPT : Content.Kind.EXPRESSION, text);
+    if (given == null) return;
     Language language = script ? Language.SCRIPT : TEMPLATES.contains(engine) ? Language.TEMPLATE : Language.EXPRESSION;
     Sent request = text instanceof String expression ? judge(new Evaluate(expression, language)) : sent();
-    Contents.begin(script ? Content.Kind.SCRIPT : Content.Kind.EXPRESSION, text, request);
+    given.begin(request);
   }
 
   /** The program writes something into an open file. What it is matters when this server or another program runs the file. */

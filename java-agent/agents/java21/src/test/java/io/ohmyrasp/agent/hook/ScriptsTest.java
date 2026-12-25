@@ -3,7 +3,11 @@ package io.ohmyrasp.agent.hook;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import example.Engine;
+import io.ohmyrasp.agent.core.Content;
 import io.ohmyrasp.agent.fake.FakeRequest;
+import io.ohmyrasp.agent.observe.Checkpoint;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -51,6 +55,15 @@ class ScriptsTest extends ProgramTest {
       allowed(ScriptsTest::uptime);
     });
     assertEquals(1, events().size());
+  }
+
+  @Test
+  void whatAnEngineWorkedOnBeforeIsOver() throws Throwable {
+    var askedFor = new ArrayList<Content>();
+    Checkpoint.witness = (seen, verdict) -> askedFor.add(seen.content());
+    // A method that works on one text after the other is on the stack each time.
+    for (String expression : List.of("user.name", "order.price")) runs("ognl", expression, () -> {});
+    assertEquals(Arrays.asList(null, null), askedFor);
   }
 
   @Test

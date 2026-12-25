@@ -80,7 +80,7 @@ public class ContentsTest {
 
   private static Class<?> compiled(Sent request) {
     return Engine.compile(() -> {
-      Contents.begin(Content.Kind.SCRIPT, TEXT, request);
+      Contents.given(Content.Kind.SCRIPT, TEXT).begin(request);
       return new ScriptLoader().make("Script1", "groovy/lang/Script");
     });
   }
@@ -102,15 +102,15 @@ public class ContentsTest {
     var request = request(Request.Caller.STRANGER, "source=" + TEXT);
     // The script is at work, and the program makes a class for itself, in a loader of its own.
     Class<?> helper = Engine.evaluate(() -> {
-      Contents.begin(Content.Kind.SCRIPT, TEXT, request);
+      Contents.given(Content.Kind.SCRIPT, TEXT).begin(request);
       return new ScriptLoader().make("Helper", "java/lang/Object");
     });
     assertNull(run(helper));
     // The program's own script, which an outside script made it compile.
     Class<?> own = Engine.evaluate(() -> {
-      Contents.begin(Content.Kind.SCRIPT, TEXT, request);
+      Contents.given(Content.Kind.SCRIPT, TEXT).begin(request);
       return Engine.compile(() -> {
-        Contents.begin(Content.Kind.SCRIPT, "report.title", request);
+        Contents.given(Content.Kind.SCRIPT, "report.title").begin(request);
         return new ScriptLoader().make("Report", "groovy/lang/Script");
       });
     });
@@ -121,7 +121,7 @@ public class ContentsTest {
   void theContentIsWhatTheInnermostInterpreterWorksOn() {
     var request = request(Request.Caller.NOT_KNOWN, "source=" + TEXT);
     Supplier<Object> look = () -> {
-      Contents.begin(Content.Kind.SCRIPT, TEXT, request);
+      Contents.given(Content.Kind.SCRIPT, TEXT).begin(request);
       return look();
     };
     var content = (Content) Engine.evaluate(look);
@@ -137,9 +137,9 @@ public class ContentsTest {
     for (int round = 0; round < 2; round++) {
       int at = round;
       Engine.evaluate(() -> {
-        handedOn[at] = Contents.isHandedOn(TEXT);
-        Contents.begin(Content.Kind.SCRIPT, TEXT, null);
-        if (at == 0) handedOn[2] = Engine.compile(() -> Contents.isHandedOn(TEXT));
+        handedOn[at] = Contents.given(Content.Kind.SCRIPT, TEXT) == null;
+        Contents.given(Content.Kind.SCRIPT, TEXT).begin(null);
+        if (at == 0) handedOn[2] = Engine.compile(() -> Contents.given(Content.Kind.SCRIPT, TEXT) == null);
         return null;
       });
     }
