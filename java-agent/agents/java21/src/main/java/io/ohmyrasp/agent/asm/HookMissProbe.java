@@ -11,12 +11,11 @@ import java.util.Set;
 
 /**
  * The hook-miss check of one class in {@link OhMyRaspTransformer}. It exists only for a class of the
- * {@link HookExpectations} table that one of the expected modules claims ({@link HookModule#expectedFor}); for any
+ * {@link HookExpectations} table when one of the modules named there is still in the {@link HookRegistry}; for any
  * other class the transformer pays one hash lookup on its name.
  *
- * <p>It is not part of the transform. The production visitor chain ({@link HookClassVisitor}, the modules, the
- * writer) knows nothing of it, so nothing here can turn a transform that succeeded into one that is discarded. After
- * the class is written, {@link #finish} reads the finished class file once, for the methods the expected modules are
+ * <p>It is not part of the transform. The modules and the class writer know nothing of it, so nothing here can turn a
+ * transform that succeeded into one that is discarded. After the class is written, {@link #finish} reads the finished class file once, for the methods the expected modules are
  * recorded instrumenting, and asks for each module whether one of them calls an agent method that module is recorded
  * adding ({@link AgentCalls#applied}); a module for which none does missed the class. Every method here catches
  * {@link Throwable}, and the transformer calls {@link #finish} after the transform's own {@code try}, so a failure
