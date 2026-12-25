@@ -3,3 +3,8 @@
 flag = "--api-dir"
 path = "build/servlet-probe"
 gradle = ":stageServletProbe"
+
+[[fixture]]
+flag = "--libraries"
+path = "build/rule-cases-probe"
+gradle = ":stageRuleCasesProbe"
