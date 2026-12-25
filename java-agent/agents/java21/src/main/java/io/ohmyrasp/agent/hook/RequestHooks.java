@@ -150,10 +150,9 @@ final class RequestHooks {
   private static void takeOverBody(RequestScope scope) {
     RequestBody body = RequestBodyCapture.current();
     if (body == null || body.version() == 0 || HookEmission.detectionDisabled()) return;
-    RequestBodySnapshot read = body.snapshot();
-    if (read == null || read == scope.context.bodySnapshot()) return;
+    RequestBodySnapshot read = body.next();
+    if (read == null) return;
     scope.context.observeBody(read);
-    if (!body.evaluate()) return;
     try {
       inspect(scope.context, scope.context.inputParameters().keySet());
       SemanticHooks.probeRequest("HttpServlet.service", scope.context, false);

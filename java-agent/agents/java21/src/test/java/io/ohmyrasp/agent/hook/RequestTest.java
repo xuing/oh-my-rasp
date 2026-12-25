@@ -10,8 +10,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.ohmyrasp.agent.core.Serve;
 import io.ohmyrasp.agent.fake.FakeRequest;
 import io.ohmyrasp.agent.runtime.Installation;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.zip.GZIPOutputStream;
+import javax.crypto.Cipher;
+import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.Test;
 
 /** What the agent makes of a request, from where the server hands it to the program until it is answered. */
@@ -119,6 +128,100 @@ class RequestTest extends ProgramTest {
     serve(text, () -> {
       text.readBody(4096);
       refused(() -> read(FILE));
+    });
+  }
+
+  @Test
+  void aBodyCountsAlsoWhenItIsPacked() throws Exception {
+    var packed = new ByteArrayOutputStream();
+    try (var out = new GZIPOutputStream(packed)) {
+      out.write("{\"file\":\"/etc/passwd\"}".getBytes(StandardCharsets.UTF_8));
+    }
+    for (int size : new int[] {7, 4096}) {
+      var request = FakeRequest.post("/show", "application/json", packed.toByteArray()).header("Content-Encoding", "gzip");
+      serve(request, () -> {
+        request.readBody(size);
+        refused(() -> read(FILE));
+      });
+    }
+    // A server that unpacks a body does not change what the client said of it, and gives the program more than came in.
+    String long_ = "{\"name\":\"" + "x".repeat(5000) + "\",\"file\":\"/etc/passwd\"}";
+    var request = FakeRequest.post("/show", "application/json", long_).header("Content-Encoding", "gzip").header("Content-Length", "90");
+    serve(request, () -> {
+      request.readBody(1000);
+      refused(() -> read(FILE));
+    });
+  }
+
+  /** A program may import a long list and store each line when it has read it. */
+  @Test
+  void aLongBodyIsReadPieceByPiece() {
+    var lines = new StringBuilder();
+    for (int i = 0; i < 60_000; i++) lines.append(i == 40_000 ? "{\"id\":40000,\"name\":\"x' or '1'='1\"}\n" : "{\"id\":" + i + ",\"name\":\"somebody or other\"}\n");
+    var request = FakeRequest.post("/import", "application/x-ndjson+json", lines.toString());
+    long started = System.nanoTime();
+    serve(request, () -> {
+      var refusals = new ArrayList<Integer>();
+      request.readBody(8192, piece -> {
+        for (int line : new int[] {0, 39_999, 40_000, 40_001}) {
+          if (!piece.contains("{\"id\":" + line + ",")) continue;
+          String name = line == 40_000 ? "x' or '1'='1" : "somebody or other";
+          try {
+            OhMyRaspHooks.beforeSql(null, "insert into t values (" + line + ", '" + name + "')");
+          } catch (OhMyRaspBlockException refused) {
+            refusals.add(line);
+          }
+        }
+        // It looks up something each time, too.
+        OhMyRaspHooks.beforeSql(null, "select 1 from t where id = 17");
+      });
+      assertEquals(List.of(40_000), refusals);
+    });
+    assertTrue(System.nanoTime() - started < 20_000_000_000L, "looking at each piece must not mean to look at all of it again");
+  }
+
+  /** Where a browser encrypts what somebody types, everybody has the key. */
+  @Test
+  void whatAClientEncryptedIsTheClientsToo() throws Exception {
+    var key = new SecretKeySpec("0123456789abcdef".getBytes(StandardCharsets.UTF_8), "AES");
+    var encrypt = Cipher.getInstance("AES/CBC/PKCS5Padding");
+    encrypt.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(new byte[16]));
+    byte[] sealed = encrypt.doFinal("{\"file\":\"/etc/passwd\"}".getBytes(StandardCharsets.UTF_8));
+    byte[] behindIv = new byte[16 + sealed.length];
+    System.arraycopy(sealed, 0, behindIv, 16, sealed.length);
+    var digits = new StringBuilder();
+    for (byte each : sealed) digits.append(String.format("%02X", each));
+
+    var requests = Map.of(
+        "Base64", FakeRequest.form("/show").with("data", Base64.getEncoder().encodeToString(sealed)),
+        "Base64 for addresses", FakeRequest.form("/show").with("data", Base64.getUrlEncoder().encodeToString(sealed)),
+        "behind something else", FakeRequest.form("/show").with("data", Base64.getEncoder().encodeToString(behindIv)),
+        "digits", FakeRequest.form("/show").with("data", digits.toString()),
+        "bytes", FakeRequest.post("/show", "application/octet-stream", sealed));
+    for (Map.Entry<String, FakeRequest> each : requests.entrySet()) {
+      FakeRequest request = each.getValue();
+      serve(request, () -> {
+        request.getParameterMap();
+        request.readBody(4096);
+        allowed(() -> read(FILE));
+        var decrypt = Cipher.getInstance("AES/CBC/PKCS5Padding");
+        decrypt.init(Cipher.DECRYPT_MODE, key, new IvParameterSpec(new byte[16]));
+        OhMyRaspHooks.afterCipher(decrypt.doFinal(sealed), sealed);
+        refused(() -> read(FILE));
+        assertEquals("decrypted", place(), each.getKey());
+      });
+    }
+    // What is in a database does not become the client's because it is encrypted there.
+    serve(FakeRequest.get("/show"), () -> {
+      OhMyRaspHooks.afterCipher("/etc/passwd".getBytes(StandardCharsets.UTF_8), sealed);
+      allowed(() -> read(FILE));
+    });
+    // A link to a file that only this program could have written.
+    OhMyRaspHooks.afterCipher(sealed, "{\"file\":\"/etc/passwd\"}".getBytes(StandardCharsets.UTF_8));
+    var link = FakeRequest.get("/show?data=" + Base64.getUrlEncoder().encodeToString(sealed));
+    serve(link, () -> {
+      OhMyRaspHooks.afterCipher("{\"file\":\"/etc/passwd\"}".getBytes(StandardCharsets.UTF_8), sealed);
+      allowed(() -> read(FILE));
     });
   }
 

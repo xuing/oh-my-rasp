@@ -44,6 +44,8 @@ CASES = {
 ONLY_HTTP = {"ask a server on this machine", "name a server on this machine"}
 # Products are told where their mail server is. The program says there what it says to every server. That works, and is noted under the rule.
 NOTED = {"name a server on this machine"}
+# The members of a cluster hand each other whole scripts over a protocol of their own. That works, too, and is noted.
+NOTED_AMONG_SERVERS = {"send a script"}
 
 
 # Each message has a number of its own, by which a finding shows that it is about this one and not about one before it. It is
@@ -168,7 +170,7 @@ def problem_of(case: str, way, number: str, before: str, after: str, findings: l
         return f"is taken for another message than {number}"
     if not rule or case in ONLY_HTTP and way is in_own_protocol:
         return None if before == after and not findings else "gets another answer with the agent, or a finding"
-    if case in NOTED:
+    if case in NOTED or case in NOTED_AMONG_SERVERS and way is in_own_protocol:
         return None if before == after and noted == rule and not blocked else f"does not work, or is not noted under {rule}"
     return None if blocked == rule and after.startswith("failed") else f"is not stopped by {rule}"
 

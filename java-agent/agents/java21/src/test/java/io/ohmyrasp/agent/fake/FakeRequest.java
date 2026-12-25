@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Consumer;
 
 /**
  * A request as a servlet container hands it out, which the agent reads by reflection. Each test says only what matters to
@@ -44,9 +45,13 @@ public class FakeRequest {
   }
 
   public static FakeRequest post(String address, String type, String body) {
+    return post(address, type, body.getBytes(StandardCharsets.UTF_8));
+  }
+
+  public static FakeRequest post(String address, String type, byte[] body) {
     FakeRequest request = new FakeRequest("POST", address).header("Content-Type", type);
-    request.body = body.getBytes(StandardCharsets.UTF_8);
-    return request.header("Content-Length", String.valueOf(request.body.length));
+    request.body = body;
+    return request.header("Content-Length", String.valueOf(body.length));
   }
 
   /** A form. The container reads the body when the program asks for a parameter, so {@link #with} says what is in it. */
@@ -120,6 +125,11 @@ public class FakeRequest {
 
   /** Reads the body to its end, in pieces of {@code size} bytes. */
   public String readBody(int size) throws java.io.IOException {
+    return readBody(size, piece -> {});
+  }
+
+  /** Reads the body to its end, and works on each piece before it reads the next. */
+  public String readBody(int size, Consumer<String> work) throws java.io.IOException {
     var read = new java.io.ByteArrayOutputStream();
     if (stream == null) stream = new java.io.ByteArrayInputStream(body);
     var buffer = new byte[size];
@@ -127,7 +137,9 @@ public class FakeRequest {
       Object token = OhMyRaspHooks.enterBodyRead(stream);
       count = stream.read(buffer, 0, size);
       OhMyRaspHooks.exitBodyRead(count, token, buffer, 0);
-      if (count > 0) read.write(buffer, 0, count);
+      if (count <= 0) continue;
+      read.write(buffer, 0, count);
+      work.accept(new String(buffer, 0, count, StandardCharsets.UTF_8));
     }
     return read.toString(StandardCharsets.UTF_8);
   }

@@ -17,46 +17,66 @@ import java.util.Map;
 abstract class Sent implements Request {
   /** What a program was sent is kept up to a limit. A text of this length that turns up again was sent. */
   private static final int LONG = 1024;
-  private static final SoftReference<Index> NOTHING = new SoftReference<>(null);
+  private static final SoftReference<Written> NOTHING = new SoftReference<>(null);
 
-  private volatile SoftReference<Index> index = NOTHING;
+  private volatile SoftReference<Written> written = NOTHING;
   private volatile int changes;
 
   /**
-   * Adds what a request says, the most telling place first.
+   * Adds what a request says before its body, the most telling place first.
    *
    * @param path the path and the query as the client wrote them, which may not be those that the request has by now
    */
-  static void add(Written written, RequestContext request, String path, String query) {
-    for (Map.Entry<String, List<String>> parameter : request.inputParameters().entrySet()) written.addParameter(parameter.getKey(), parameter.getValue());
+  static void addHead(Written written, RequestContext request, String path, String query) {
     written.addHeader("cookie", request.headers().get("cookie"));
     written.addPath(path);
     written.add("query", query);
     for (Map.Entry<String, String> header : request.headers().entrySet()) if (!header.getKey().equals("cookie")) written.addHeader(header.getKey(), header.getValue());
-    RequestBodySnapshot body = request.bodySnapshot();
-    if (body != null && body.isText()) written.add("body", body.text());
+  }
+
+  static void addParameters(Written written, Map<String, List<String>> parameters) {
+    for (Map.Entry<String, List<String>> each : parameters.entrySet()) written.addParameter(each.getKey(), each.getValue());
+  }
+
+  static void addBody(Written written, RequestBodySnapshot body) {
+    addParameters(written, body.values().parameters());
+    if (body.isText()) written.add("body", body.text());
   }
 
   /** Takes the message apart, as far as it has come in. */
-  abstract Index read();
+  abstract Written read();
 
-  @Override
-  public final Index index() {
-    Index known = index.get();
+  /** The message taken apart, as it was when somebody asked first. */
+  final Written written() {
+    Written known = written.get();
     if (known != null) return known;
     // The program may have to answer questions for this. No lock of ours may be held meanwhile, because it has its own.
     int before = changes;
     known = read();
+    known.all();
     synchronized (this) {
-      if (before == changes) index = new SoftReference<>(known);
+      if (before == changes) written = new SoftReference<>(known);
     }
     return known;
+  }
+
+  @Override
+  public Index index() {
+    return written().all();
   }
 
   /** More came in. */
   final synchronized void changed() {
     changes++;
-    index = NOTHING;
+    written = NOTHING;
+  }
+
+  /** The program decrypted something that is in here, and it says {@code text}. */
+  void opened(String text) {}
+
+  /** Whether {@code bytes} that are no text are in it as they are. */
+  boolean holds(byte[] bytes) {
+    return false;
   }
 
   /** Whether the client sent {@code text}, alone or inside something longer. */

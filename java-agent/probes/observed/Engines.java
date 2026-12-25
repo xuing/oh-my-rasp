@@ -191,7 +191,7 @@ public final class Engines {
       gg.jte.output.StringOutput out = new gg.jte.output.StringOutput();
       gg.jte.TemplateEngine.create(pages, new File(here, "classes").toPath(), gg.jte.ContentType.Plain, Engines.class.getClassLoader()).render("letter.jte", "Anna", out);
       same("Hello Anna", out.toString().trim());
-      evaluates("EXPRESSION", text(new File(here, "classes/gg/jte/generated/ondemand/JteletterGenerated.java")));
+      evaluates("JAVA", text(new File(here, "classes/gg/jte/generated/ondemand/JteletterGenerated.java")));
     }
   }
 
@@ -344,7 +344,7 @@ public final class Engines {
       evaluator.setExpressionType(String.class);
       evaluator.cook("name.toUpperCase()");
       same("ANNA", evaluator.evaluate(new Object[] {"Anna"}));
-      evaluates("EXPRESSION", "name.toUpperCase()");
+      evaluates("JAVA", "name.toUpperCase()");
     }
   }
 

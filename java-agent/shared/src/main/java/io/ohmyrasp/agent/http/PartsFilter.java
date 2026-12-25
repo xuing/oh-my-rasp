@@ -1,15 +1,17 @@
 package io.ohmyrasp.agent.http;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+
 /**
- * Goes through a multipart body while the program reads it, and keeps the headers of every part and the beginning of
- * its content. The rest of a large file is left out, so that the parts behind it are still seen. What is kept reads like
- * a multipart body again.
+ * Goes through a multipart body while the program reads it, and keeps everything but the end of large files. So the parts
+ * behind one are still seen. What is kept reads like a multipart body again.
  *
  * <p>Servers disagree about the boundary when a request names several. So a part starts wherever a line starts with two
  * dashes and the next line is a header, which is what every server has to see.
  */
 final class PartsFilter {
-  /** Bytes kept of the content of one part, and of its headers. */
+  /** Bytes kept of the content of one file, and of the headers of a part. */
   static final int CONTENT_KEPT = 1 << 14;
   static final int HEADERS_KEPT = 1 << 13;
   /** The line between two parts is shorter than this, and so is the name of a header. */
@@ -27,6 +29,9 @@ final class PartsFilter {
   private int line;
   /** How many bytes may have been kept before the next part starts. */
   private int limit = CONTENT_KEPT;
+  /** Where the last part begins in what is kept, and where the next one may. */
+  private int begin;
+  private int next;
 
   /**
    * Copies what is to be kept of {@code count} bytes to {@code target}, which holds {@code size} bytes and has room for
@@ -38,34 +43,49 @@ final class PartsFilter {
     int to = from + count;
     for (int at = from; at < to; at++) {
       if (place == CONTENT && size >= limit && line > 0) while (at + 1 < to && source[at] != '\n') at++;
-      byte next = source[at];
+      byte c = source[at];
       int before = place;
-      place = after(next);
+      place = after(c);
       if (place <= DASH) size = Math.min(size, limit);
+      if (place == DASH) next = size;
       // What was cut ended somewhere in a line, and a part starts on a new one.
       if (place == DASH && size == limit) target[size - 1] = '\n';
-      if (place == HEADERS && before == NAME) limit = size + HEADERS_KEPT;
-      if (size < limit || place >= DASH && place <= NAME) target[size++] = next;
+      if (place == HEADERS && before == NAME) {
+        begin = next;
+        limit = size + HEADERS_KEPT;
+      }
+      if (size < limit || place >= DASH && place <= NAME) target[size++] = c;
       if (place == CONTENT && before == HEADERS) {
         if (size == limit) target[size - 2] = target[size - 1] = '\n';
-        limit = size + CONTENT_KEPT;
+        limit = isFile(target, size) ? size + CONTENT_KEPT : Integer.MAX_VALUE;
       }
-      if (next == '\n') line = 0;
-      else if (next != '\r') line++;
+      if (c == '\n') line = 0;
+      else if (c != '\r') line++;
     }
     return size;
   }
 
-  private int after(byte next) {
+  /** Where the last part begins in what is kept. */
+  int begin() {
+    return begin;
+  }
+
+  /** Whether the headers of the last part name a file. */
+  private boolean isFile(byte[] kept, int size) {
+    String headers = new String(kept, begin, size - begin, StandardCharsets.ISO_8859_1).toLowerCase(Locale.ROOT);
+    return headers.contains("filename=") || headers.contains("filename*");
+  }
+
+  private int after(byte c) {
     switch (place) {
-      case DASH: return next == '-' ? LINE : CONTENT;
-      case LINE: return next == '\n' ? NAME : line < SHORT ? LINE : CONTENT;
+      case DASH: return c == '-' ? LINE : CONTENT;
+      case LINE: return c == '\n' ? NAME : line < SHORT ? LINE : CONTENT;
       case NAME:
-        if (line == 0 && next == '-') return DASH;
-        if (line > 0 && next == ':') return HEADERS;
-        return line < SHORT && isInName(next) ? NAME : CONTENT;
-      case HEADERS: return line == 0 && next == '\n' ? CONTENT : HEADERS;
-      default: return line == 0 && next == '-' ? DASH : CONTENT;
+        if (line == 0 && c == '-') return DASH;
+        if (line > 0 && c == ':') return HEADERS;
+        return line < SHORT && isInName(c) ? NAME : CONTENT;
+      case HEADERS: return line == 0 && c == '\n' ? CONTENT : HEADERS;
+      default: return line == 0 && c == '-' ? DASH : CONTENT;
     }
   }
 

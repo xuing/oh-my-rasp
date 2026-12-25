@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.observe;
 import io.ohmyrasp.agent.observe.Arrivals.Connection;
 import io.ohmyrasp.agent.observe.Arrivals.Envelope;
 import io.ohmyrasp.agent.observe.Arrivals.Growing;
+import io.ohmyrasp.agent.http.Packed;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
@@ -57,7 +58,7 @@ final class Grpc implements Envelope {
     var texts = new ByteArrayOutputStream();
     for (int at = START, length; at <= body.length; at += length + START) {
       length = (int) Math.min(ByteBuffer.wrap(body).getInt(at - 4) & 0xFFFFFFFFL, body.length - at);
-      byte[] text = Arrival.unzipped(Arrays.copyOfRange(body, at, at + length));
+      byte[] text = Packed.open(Arrays.copyOfRange(body, at, at + length), length, Arrival.MOST);
       texts.write(text, 0, text.length);
       texts.write(0);
     }

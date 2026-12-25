@@ -205,11 +205,11 @@ final class Recording {
     Index index = LAST.get().getValue();
     var caller = (String) json.get("caller");
     if (json.get("distant") instanceof Boolean distant) { // recorded before anybody asked for more
-      return caller.equals("ITSELF") ? new Request.Known(index, Request.Caller.NOT_KNOWN, Request.From.HERE, false, 0)
-          : new Request.Known(index, Request.Caller.valueOf(caller), distant ? Request.From.FAR : Request.From.NEAR, false, 0);
+      return caller.equals("ITSELF") ? new Request.Known(index, Request.Caller.NOT_KNOWN, Request.From.HERE, false, false, 0)
+          : new Request.Known(index, Request.Caller.valueOf(caller), distant ? Request.From.FAR : Request.From.NEAR, false, false, 0);
     }
     return new Request.Known(index, Request.Caller.valueOf(caller), Request.From.valueOf((String) json.get("from")), json.get("answered") != null,
-        json.get("port") instanceof Number port ? port.intValue() : 0);
+        json.get("cut") != null, json.get("port") instanceof Number port ? port.intValue() : 0);
   }
 
   private static Content content(Map<?, ?> json) {

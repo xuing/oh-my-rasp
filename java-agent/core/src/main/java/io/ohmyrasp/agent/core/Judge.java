@@ -89,6 +89,8 @@ public final class Judge {
     // A program does not write itself a way out of its directory.
     if (part.author() == Author.UNKNOWN && Places.climbs(text.substring(part.from(), part.to()))) action = Action.RECORD;
     if (action == Action.ALLOW) return before;
+    // Only behind very much else can a client hide what it wrote. So that much makes it answer for what nobody can explain.
+    if (part.author() == Author.UNKNOWN && seen.request().isCut()) action = Action.BLOCK;
     if (action == Action.BLOCK) action = asUsual(choice, part, text, seen);
     // What somebody else decided is kept, also when he may. Of two parts that weigh the same, the longer one says more: in
     // files/../../etc/passwd the first slash is in the request too.

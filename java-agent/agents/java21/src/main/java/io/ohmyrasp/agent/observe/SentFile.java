@@ -1,6 +1,6 @@
 package io.ohmyrasp.agent.observe;
 
-import io.ohmyrasp.agent.core.Index;
+import io.ohmyrasp.agent.core.Written;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import java.io.DataInputStream;
 import java.io.File;
@@ -8,7 +8,6 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.net.URISyntaxException;
 import java.net.URL;
-import java.util.List;
 
 /** A file that holds what somebody sent, as the message of the one who sent it. Its name was up to the program. */
 final class SentFile extends Sent {
@@ -52,8 +51,10 @@ final class SentFile extends Sent {
   }
 
   @Override
-  Index read() {
-    return new Index(List.of(new Input("body", path)));
+  Written read() {
+    var written = new Written();
+    written.add("body", path);
+    return written;
   }
 
   @Override

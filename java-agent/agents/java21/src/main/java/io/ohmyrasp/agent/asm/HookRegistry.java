@@ -13,6 +13,7 @@ public final class HookRegistry {
       // Where a request comes in, and what the program learns from it.
       new EntranceHookModule(),
       new ParameterHookModule(),
+      new CipherHookModule(),
       new RequestBodyHookModule(),
       new WebFluxHookModule(),
       new ArrivalHookModule(),

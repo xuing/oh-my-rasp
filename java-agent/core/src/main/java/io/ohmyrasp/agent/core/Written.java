@@ -1,9 +1,7 @@
 package io.ohmyrasp.agent.core;
 
 import io.ohmyrasp.agent.core.Request.Input;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
-import java.util.Base64;
 import java.util.Deque;
 import java.util.List;
 
@@ -105,16 +103,13 @@ public final class Written {
       }
       return;
     }
-    if (name.equalsIgnoreCase("authorization")) {
-      // A name and a password, or the pieces of a token.
-      for (String piece : value.substring(value.indexOf(' ') + 1).split("\\.")) {
-        String decoded = decoded(piece);
-        if (decoded == null) continue;
-        add("header " + name, decoded);
-        for (String each : decoded.split(":", 2)) add("header " + name, each);
-      }
-    }
     add("header " + name, value);
+    if (!name.equalsIgnoreCase("authorization")) return;
+    String credentials = value.substring(value.indexOf(' ') + 1);
+    add("header " + name, credentials);
+    // They may be a name and a password.
+    String login = Decoded.base64(credentials);
+    if (login != null) for (String each : login.split(":", 2)) add("header " + name, each);
   }
 
   /** Adds a text that was found among bytes that mean something else. */
@@ -122,25 +117,23 @@ public final class Written {
     add(Input.MESSAGE, text);
   }
 
-  private static String decoded(String piece) {
-    try {
-      return new String(Base64.getUrlDecoder().decode(piece.replace('+', '-').replace('/', '_')), StandardCharsets.UTF_8);
-    } catch (IllegalArgumentException somethingElse) {
-      return null;
-    }
+  /** The text that {@code bytes} are, or null when they are something else. */
+  public static String textIn(byte[] bytes) {
+    return Decoded.text(bytes);
   }
 
   public void add(String place, String text) {
     if (text == null) return;
     if (place.equals(Input.MESSAGE) && isByChance(text, 0, text.length())) return;
-    room += (long) FORMS * text.length();
     int number = index.add(place, text);
-    if (number >= 0) lookInto(place, number, text, 0, text.length(), 0, 0, true);
+    if (number < 0) return;
+    room += (long) FORMS * text.length();
+    lookInto(place, number, text, 0, text.length(), 0, 0, true);
   }
 
   private void lookInto(String place, int number, String text, int from, int to, int depth, int decoded, boolean isOwn) {
     int kinds = Kinds.in(text, from, to);
-    if (!Kinds.isPlain(kinds) || Kinds.mayBeBase64(kinds)) waiting.add(new Piece(place, number, text, from, to, kinds, depth, decoded, isOwn));
+    if (!Kinds.isPlain(kinds) || Kinds.mayBeBase64(kinds) || isToken(text, from)) waiting.add(new Piece(place, number, text, from, to, kinds, depth, decoded, isOwn));
   }
 
   // Taking it apart.
@@ -171,6 +164,12 @@ public final class Written {
     if (piece.has(Kinds.BACKSLASH)) addDecoded(piece, Decoded.unicode(piece.value()));
     if (piece.has(Kinds.AMPERSAND)) addDecoded(piece, Decoded.entities(piece.value()));
     if (Kinds.mayBeBase64(piece.kinds)) addDecoded(piece, Decoded.base64(piece.value()));
+    if (isToken(piece.text, piece.from)) for (String part : piece.value().split("\\.")) addDecoded(piece, Decoded.base64(part));
+  }
+
+  /** Whether documents in Base64 begin here, with a dot between them. The first one begins with a brace and a quote. */
+  private static boolean isToken(String text, int from) {
+    return text.startsWith("eyJ", from) && text.indexOf('.', from) > 0;
   }
 
   private void addDecoded(Piece piece, String text) {

@@ -174,6 +174,7 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
       json.append(",\"from\":");
       text(json, request.from().name());
       if (request.isAnswered()) json.append(",\"answered\":true");
+      if (request.isCut()) json.append(",\"cut\":true");
       if (request.port() > 0) json.append(",\"port\":").append(request.port());
       json.append(",\"sent\":[");
       for (Request.Input input : again ? Collections.<Request.Input>emptyList() : request.index().sent()) {

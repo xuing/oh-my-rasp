@@ -27,11 +27,11 @@ public record Evaluate(String text, Language language) implements Operation {
     return language == Language.EXPRESSION ? Look.STRETCHES : Look.VALUES;
   }
 
-  /** Whether the part is lines of a script. A product puts imports before what somebody typed, or a call behind it. */
+  /** Whether the part is lines of a program. A product puts imports before what somebody typed, or a call behind it. */
   @Override
   public boolean isAll(String text, Part part) {
     return part.covers(0, text.length())
-        || language == Language.SCRIPT && endsLine(text, part.from() - 1, -1) && endsLine(text, part.to(), 1) && Tokens.of(text, language).areClosed(part);
+        || (language == Language.SCRIPT || language == Language.JAVA) && endsLine(text, part.from() - 1, -1) && endsLine(text, part.to(), 1) && Tokens.of(text, language).areClosed(part);
   }
 
   /** Whether nothing but space is left of a line from {@code at} on, in one direction. */

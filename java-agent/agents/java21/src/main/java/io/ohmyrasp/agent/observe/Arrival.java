@@ -1,15 +1,12 @@
 package io.ohmyrasp.agent.observe;
 
-import io.ohmyrasp.agent.core.Index;
 import io.ohmyrasp.agent.core.Written;
 import io.ohmyrasp.agent.hook.ServedRequest;
+import io.ohmyrasp.agent.http.Packed;
 import io.ohmyrasp.agent.http.RequestBodySnapshot;
 import io.ohmyrasp.agent.http.ServletQueryParameters;
 import io.ohmyrasp.agent.model.RequestContext;
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
 import java.lang.ref.SoftReference;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
@@ -18,13 +15,15 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.zip.GZIPInputStream;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 
 /** A message as it came in over a connection, or as much of it as there is so far. */
 final class Arrival extends Sent {
   /** Bytes kept of a request, and of a message whose end we do not know. */
-  private static final int MOST = 1 << 20;
+  static final int MOST = 1 << 20;
   private static final int MOST_UNKNOWN = 1 << 16;
+  private static final int MOST_OPENED = 64;
   /** What follows after such a pause is another message, unless the first one is a request that says how long it is. */
   private static final long PAUSE = 1_000_000_000L;
 
@@ -41,12 +40,15 @@ final class Arrival extends Sent {
   /** The head of the request to which this belongs when it does not hold that itself, or null when nobody took it out of anything. */
   private final byte[] opening;
   private boolean isRequest;
+  private boolean isCut;
   /** The number of what holds all that this says by now, or 0. */
   private int joined;
   /** Where the request ends, or null when it does not say, or when the server has to know better. */
   private RequestEnd end;
   /** What the program's login said of the client when the program had answered, or null while it had not. */
   private volatile Caller answered;
+  /** What the program found when it decrypted something in here. */
+  private final Queue<String> opened = new ConcurrentLinkedQueue<>();
   private SoftReference<Http> http = nothing();
   private SoftReference<RequestContext> context = nothing();
 
@@ -130,14 +132,13 @@ final class Arrival extends Sent {
     int before = size;
     if (before == 0 && isRequest(piece)) begin();
     int more = Math.min(piece.remaining(), makeRoom(piece.remaining()));
+    isCut |= more < piece.remaining();
     piece.get(bytes, size, more);
     size += more;
     touched = System.nanoTime();
-    changed();
     http = nothing();
     context = nothing();
-    if (joined != 0) Arrivals.changed(this);
-    joined = 0;
+    saysMore();
     Arrivals.move(piece, piece.limit());
     if (before > 0 && before < LONGEST_NAME && !isRequest && isRequest(ByteBuffer.wrap(bytes, 0, size))) begin();
     if (end != null) leaveWhatFollows(piece, from, before);
@@ -197,6 +198,7 @@ final class Arrival extends Sent {
     add(ByteBuffer.wrap(rest));
   }
 
+  @Override
   synchronized boolean holds(byte[] piece) {
     for (int from = 0; from <= size - piece.length; from++) {
       int at = 0;
@@ -235,19 +237,36 @@ final class Arrival extends Sent {
   }
 
   @Override
-  synchronized Index read() {
+  synchronized Written read() {
     var written = new Written();
     writeInto(written);
-    return written.all();
+    return written;
   }
 
   private void writeInto(Written written) {
     if (http() instanceof Http request) {
-      add(written, context(), request.path, request.query);
+      addParameters(written, context().parameters());
+      addHead(written, context(), request.path, request.query);
+      for (RequestBodySnapshot body : context().bodyPieces()) addBody(written, body);
       if (request.isBinary()) for (String text : Strings.in(request.body, Math.min(request.body.length, MOST_UNKNOWN))) written.addMessage(text);
     } else {
       for (String text : Strings.in(bytes, size)) written.addMessage(text);
     }
+    for (String text : opened) written.add("decrypted", text);
+  }
+
+  /** Only what was decrypted last is kept, because everything is taken apart again each time. */
+  @Override
+  void opened(String text) {
+    opened.add(text);
+    if (opened.size() > MOST_OPENED) opened.remove();
+    saysMore();
+  }
+
+  private synchronized void saysMore() {
+    changed();
+    if (joined != 0) Arrivals.changed(this);
+    joined = 0;
   }
 
   /**
@@ -290,6 +309,12 @@ final class Arrival extends Sent {
     // A server in front of this one, on the same machine, speaks HTTP and does not always say for whom.
     if (connection.isHere && !connection.speaksHttp) return From.HERE;
     return isDistant(address(), http() instanceof Http request ? request.headers : Map.of()) ? From.FAR : From.NEAR;
+  }
+
+  /** Of a file or of what no language is written in nobody expects to see all. */
+  @Override
+  public synchronized boolean isCut() {
+    return isCut && http() instanceof Http request && !request.isBinary();
   }
 
   @Override
@@ -349,7 +374,7 @@ final class Arrival extends Sent {
       if (from < size && bytes[from] == '\n') from++;
       byte[] sent = from >= size ? new byte[0] : Arrays.copyOfRange(bytes, from, size);
       if (headers.getOrDefault("transfer-encoding", "").toLowerCase(Locale.ROOT).contains("chunked")) sent = joined(sent);
-      if (headers.getOrDefault("content-encoding", "").toLowerCase(Locale.ROOT).contains("gzip")) sent = unzipped(sent);
+      if (headers.containsKey("content-encoding")) sent = Packed.open(sent, sent.length, MOST);
       if (headers.getOrDefault("content-type", "").startsWith(Grpc.TYPE)) sent = Grpc.unpacked(sent);
       return new Http(first[0], path, query, headers, sent);
     }
@@ -378,18 +403,5 @@ final class Arrival extends Sent {
       }
       return whole.toByteArray();
     }
-  }
-
-  /** A client may say that a body is packed when it is not, and few servers care. */
-  static byte[] unzipped(byte[] packed) {
-    if (packed.length < 2 || packed[0] != 0x1F || packed[1] != (byte) 0x8B) return packed;
-    var whole = new ByteArrayOutputStream();
-    try (InputStream in = new GZIPInputStream(new ByteArrayInputStream(packed))) {
-      byte[] some = new byte[8192];
-      for (int count; whole.size() < MOST && (count = in.read(some)) > 0; ) whole.write(some, 0, count);
-    } catch (IOException notThereYet) {
-      // What could be read so far has to do.
-    }
-    return whole.toByteArray();
   }
 }
