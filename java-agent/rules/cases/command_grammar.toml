@@ -52,6 +52,13 @@ args = { argv = ["sh", "-c", "echo \"Report for $(id)\""] }
 request = { params = { name = "$(id)" } }
 
 [[case]]
+name = "name-that-closes-its-quote"
+kind = "attack"
+op = "process.exec"
+args = { argv = ["sh", "-c", "echo 'Tom'; id; ''"] }
+request = { client = "let-in", params = { name = "Tom'; id; '" } }
+
+[[case]]
 name = "value-is-an-option-that-starts-a-program"
 kind = "attack"
 # Gogs, CVE-2024-39930, and many other fronts for Git

@@ -12,7 +12,7 @@ probe runs every case on every Java version that the agent is tested on. How to 
 |---|---:|---:|---:|---:|
 | [base64_avx512_tail_underflow](../rules/cases/base64_avx512_tail_underflow.toml) | 2 | 2 | 0 | 1 |
 | [change_settings](../rules/cases/change_settings.toml) | 4 | 4 | 0 | 3 |
-| [command_grammar](../rules/cases/command_grammar.toml) | 10 | 10 | 0 | 5 |
+| [command_grammar](../rules/cases/command_grammar.toml) | 11 | 11 | 0 | 5 |
 | [connect_inside](../rules/cases/connect_inside.toml) | 7 | 7 | 0 | 5 |
 | [connect_private](../rules/cases/connect_private.toml) | 3 | 2 | 1 | 2 |
 | [create_type](../rules/cases/create_type.toml) | 7 | 7 | 0 | 7 |
