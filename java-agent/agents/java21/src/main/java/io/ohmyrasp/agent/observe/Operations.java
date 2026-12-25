@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.observe;
 
+import io.ohmyrasp.agent.core.Action;
 import io.ohmyrasp.agent.core.Address;
 import io.ohmyrasp.agent.core.Assign;
 import io.ohmyrasp.agent.core.Author;
@@ -92,7 +93,9 @@ public final class Operations {
         try {
           Verdict verdict = Checkpoint.judge(seen);
           RequestContext asking = seen.request() instanceof Arrival arrival ? arrival.context() : request;
-          if (verdict.choice() == null) seen.isTheProgramsOwn();
+          boolean isUnexplained = verdict.author() == Author.UNKNOWN && verdict.action() == Action.RECORD;
+          if (isUnexplained || verdict.choice() == null) seen.isTheProgramsOwn();
+          if (isUnexplained && !seen.isNews(verdict)) verdict = Verdict.NOTHING;
           Findings.report(operation, verdict, verdict.author() == Author.CONTENT ? seen.content() : null, asking, started);
           return seen.request();
         } catch (Throwable failure) {
@@ -199,9 +202,15 @@ public final class Operations {
     if (off() || path == null || !HostFileSystem.contains(path)) return;
     String member = use == UseFile.Use.WRITE ? Unpacking.name() : null;
     String name = Ask.text(path);
-    if (use == UseFile.Use.READ && sent() == null) Settings.opened(name);
-    boolean served = use != UseFile.Use.WRITE || !UseFile.isRunnable(name) || WebRoots.serve(name, ServedRequest.object());
-    judge(new UseFile(name, use, served), member == null ? null : new Content(Content.Kind.ARCHIVE, member, false));
+    Sent request = sent();
+    if (use == UseFile.Use.READ && request == null) Settings.opened(name);
+    UseFile.Kept kept = use == UseFile.Use.WRITE && isRun(name) ? UseFile.Kept.TO_RUN
+        : request != null && request.index().namesFiles() ? OwnRights.run((PrivilegedAction<UseFile.Kept>) () -> Keeping.at(name)) : UseFile.Kept.NOT_KNOWN;
+    judge(new UseFile(name, use, kept), member == null ? null : new Content(Content.Kind.ARCHIVE, member, false));
+  }
+
+  private static boolean isRun(String file) {
+    return UseFile.isRunnable(file) && WebRoots.serve(file, ServedRequest.object());
   }
 
   public static void connect(URL url) {
@@ -418,8 +427,7 @@ public final class Operations {
     if (isPlain(path) || off() || bytes == null || from < 0 || count <= 0 || count > bytes.length - from) return;
     String text = new String(bytes, from, count, StandardCharsets.UTF_8).trim();
     if (text.isEmpty()) return;
-    boolean served = UseFile.isRunnable(path) && WebRoots.serve(path, ServedRequest.object());
-    judge(new UseFile(path, UseFile.Use.WRITE, served, text));
+    judge(new UseFile(path, UseFile.Use.WRITE, isRun(path) ? UseFile.Kept.TO_RUN : UseFile.Kept.NOT_KNOWN, text));
   }
 
   public static void fill(String path, ByteBuffer buffer) {
@@ -468,7 +476,7 @@ public final class Operations {
       for (String word : text.split("[\\s,]+")) {
         String value = word.substring(word.indexOf('=') + 1);
         if (value.startsWith("http://") || value.startsWith("https://") || value.startsWith("ldap") || value.startsWith("rmi://")) judge(new Load(value, false));
-        else if (value.indexOf('/') >= 0 || value.indexOf('\\') >= 0) judge(new UseFile(value, UseFile.Use.WRITE, true));
+        else if (value.indexOf('/') >= 0 || value.indexOf('\\') >= 0) judge(new UseFile(value, UseFile.Use.WRITE, UseFile.Kept.TO_RUN));
       }
     }
   }

@@ -34,6 +34,10 @@ import org.junit.jupiter.api.function.Executable;
  * {@link #refused}.
  */
 public abstract class ProgramTest {
+  static {
+    System.setProperty("demo.commands", "printf, uptime");
+  }
+
   private static final Pattern EVENT = Pattern.compile("\"algorithm\":\"([^\"]*)\",\"action\":\"([^\"]*)\"");
 
   /** What was judged and what became of it, in order. */

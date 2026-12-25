@@ -1,13 +1,21 @@
 package io.ohmyrasp.agent.observe;
 
+import io.ohmyrasp.agent.asm.OhMyRaspTransformer;
 import java.io.DataInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.Handle;
+import org.objectweb.asm.MethodVisitor;
 
 /**
  * What a class file holds as text.
@@ -47,6 +55,29 @@ record Constants(List<String> strings, Set<String> types) {
     var pieces = new ArrayList<String>();
     for (int at : strings) addPieces(text[at], pieces);
     return new Constants(pieces, named);
+  }
+
+  /** The strings in the code of each method. Methods with the same name count as one. */
+  static Map<String, List<String>> byMethod(InputStream file) throws IOException {
+    var strings = new HashMap<String, List<String>>();
+    new ClassReader(file).accept(new ClassVisitor(OhMyRaspTransformer.api()) {
+      @Override
+      public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
+        var pieces = strings.computeIfAbsent(name, each -> new ArrayList<>());
+        return new MethodVisitor(OhMyRaspTransformer.api()) {
+          @Override
+          public void visitLdcInsn(Object value) {
+            if (value instanceof String text) addPieces(text, pieces);
+          }
+
+          @Override
+          public void visitInvokeDynamicInsn(String called, String type, Handle bootstrap, Object... arguments) {
+            for (Object argument : arguments) if (argument instanceof String text) addPieces(text, pieces);
+          }
+        };
+      }
+    }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+    return strings;
   }
 
   /**

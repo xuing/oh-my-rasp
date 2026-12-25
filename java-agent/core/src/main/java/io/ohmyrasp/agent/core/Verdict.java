@@ -11,7 +11,7 @@ package io.ohmyrasp.agent.core;
  */
 public record Verdict(Action action, Choice choice, Author author, String text, int from, int to, String place) {
 
-  static final Verdict NOTHING = new Verdict(Action.ALLOW, null, null, "", 0, 0, null);
+  public static final Verdict NOTHING = new Verdict(Action.ALLOW, null, null, "", 0, 0, null);
 
   /** The part of the operation that made the decision. */
   public String part() {

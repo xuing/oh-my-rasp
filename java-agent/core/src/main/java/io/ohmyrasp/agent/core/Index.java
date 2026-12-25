@@ -30,6 +30,7 @@ public final class Index {
   /** One bit for every stretch that is in one of the inputs. */
   private final long[] stretches;
   private final boolean climbs;
+  private final boolean namesFiles;
 
   /** @param inputs the most telling one first */
   public Index(List<Input> inputs) {
@@ -40,11 +41,15 @@ public final class Index {
     lengths = new long[Math.min(places.length, 1 << 12)];
     stretches = new long[powerOfTwo(characters / 16)];
     boolean climbs = false;
+    boolean namesFiles = false;
     for (Input input : inputs) {
       if (input.text().length() > 1) add(input);
       climbs |= Places.climbs(input.text());
+      // Every page has a path, and it does not mean this disk.
+      namesFiles |= !"path".equals(input.place()) && Places.holdsPath(input.text());
     }
     this.climbs = climbs;
+    this.namesFiles = namesFiles;
   }
 
   public List<Input> inputs() {
@@ -54,6 +59,11 @@ public final class Index {
   /** Whether a path among the inputs climbs out of its directory. */
   boolean climbs() {
     return climbs;
+  }
+
+  /** Whether one of the inputs may be the whole path of a file. */
+  public boolean namesFiles() {
+    return namesFiles;
   }
 
   /** Whether one of the inputs holds {@code text}. */

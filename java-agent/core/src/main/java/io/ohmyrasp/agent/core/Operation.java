@@ -22,6 +22,14 @@ public sealed interface Operation permits Start, Query, Evaluate, UseFile, Conne
     return true;
   }
 
+  /**
+   * Whether text number {@code index} is one word that says by itself what happens. A word such as {@code id} is in the code
+   * of most programs, so it counts as the program's own only when a method that is running holds it.
+   */
+  default boolean isWord(int index) {
+    return false;
+  }
+
   /** Whether it can be seen at once, without looking at who wrote what, that nobody decided anything here. */
   default boolean isHarmless(Request request) {
     return false;
@@ -30,6 +38,12 @@ public sealed interface Operation permits Start, Query, Evaluate, UseFile, Conne
   /** Whether nobody but an attacker does this, whoever seems to have written it. */
   default boolean isKnownAttack() {
     return false;
+  }
+
+  /** Whether it matters so much that a person should look at it when nobody can say who chose it. */
+  default boolean isGrave() {
+    Choice whole = whole();
+    return whole != null && whole.when(Author.UNKNOWN) != Action.ALLOW;
   }
 
   /**

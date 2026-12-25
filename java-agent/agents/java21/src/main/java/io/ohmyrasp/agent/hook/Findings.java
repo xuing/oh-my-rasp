@@ -78,11 +78,11 @@ public final class Findings {
     if (SemanticHooks.isActive()) ask(operation, request.active() ? request : Operations.request());
   }
 
-  /** Who decided: the request, a known attack, or the kind of content. */
+  /** Who decided: the request, a known attack, the kind of content, or nobody that we know. */
   private static String basis(Verdict verdict, Content content) {
     return switch (verdict.author()) {
       case OUTSIDE -> "request";
-      case UNKNOWN, PROGRAM -> "known_attack";
+      case UNKNOWN, PROGRAM -> verdict.choice() == Choice.KNOWN_ATTACK ? "known_attack" : "unexplained";
       case CONTENT -> content == null ? "reflection" : content.kind().name().toLowerCase(Locale.ROOT);
     };
   }

@@ -27,6 +27,8 @@ public record Load(String from, boolean library, boolean isSent) implements Oper
   @Override
   public Choice decidedBy(int index, Part part) {
     if (isSent) return part.covers(0, from.length()) ? Choice.RUN_SCRIPT : null;
+    // A program unpacks its libraries into directories with names that it makes up.
+    if (library && part.author() == Author.UNKNOWN) return null;
     return (library ? Places.choosesFile(from, part) : Address.isRemote(from) && Address.choosesHost(from, part)) ? Choice.LOAD_CODE : null;
   }
 

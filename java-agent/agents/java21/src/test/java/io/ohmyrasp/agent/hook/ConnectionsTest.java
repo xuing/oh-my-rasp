@@ -101,7 +101,8 @@ class ConnectionsTest extends ProgramTest {
       arrives("array", asksFor(own));
       CompletableFuture.runAsync(() -> allowed(() -> OhMyRaspHooks.beforeLookup(own))).join();
     }
-    assertEquals(List.of(), events());
+    // Nothing that we know tells where the second one is from.
+    assertEquals(List.of("load_code log"), events());
   }
 
   @Test

@@ -65,6 +65,15 @@ public record Start(List<String> argv, List<String> settings, String script) imp
     return part.from() == 0 && index > line.program() && line.runsCode(argument) ? Choice.COMMAND_GRAMMAR : null;
   }
 
+  /** Whether the argument is a word that is the whole command, for this machine or for a shell. */
+  @Override
+  public boolean isWord(int index) {
+    if (index >= argv.size() || argv.size() > 1 && !CommandLine.of(argv).isScript(index)) return false;
+    String argument = argv.get(index);
+    for (int i = 0; i < argument.length(); i++) if (!Part.isWordCharacter(argument.charAt(i))) return false;
+    return true;
+  }
+
   @Override
   public boolean isKept() {
     return true;

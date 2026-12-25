@@ -43,6 +43,7 @@ final class Code {
   final Content compiled;
   private final Map<String, Boolean> spells = new ConcurrentHashMap<>(4);
   private volatile SoftReference<Constants> constants;
+  private volatile SoftReference<Map<String, List<String>>> byMethod;
   private volatile Boolean script;
 
   private Code(Class<?> type, Frame.Kind kind) {
@@ -140,37 +141,58 @@ final class Code {
     return held == null ? List.of() : held.strings();
   }
 
+  /** Those of them that stand in {@code method}. */
+  List<String> literals(String method) {
+    if (type == null) return List.of();
+    Map<String, List<String>> known = byMethod == null ? null : byMethod.get();
+    if (known == null) {
+      known = tried(Constants::byMethod);
+      if (known == null) return literals();
+      byMethod = new SoftReference<>(known);
+    }
+    return known.getOrDefault(method, List.of());
+  }
+
   private Constants constants() {
     if (type == null) return null;
     Constants known = constants == null ? null : constants.get();
     if (known == null) {
-      boolean entered = AgentOwnIo.enter();
-      try {
-        known = read();
-      } catch (IOException | RuntimeException | LinkageError unreadable) {
-        return null;
-      } finally {
-        AgentOwnIo.exit(entered);
-      }
-      constants = new SoftReference<>(known);
+      known = tried(Constants::read);
+      if (known != null) constants = new SoftReference<>(known);
     }
     return known;
   }
 
-  private Constants read() throws IOException {
+  private interface Reader<T> {
+    T read(DataInputStream file) throws IOException;
+  }
+
+  /** What {@code reader} makes of the class file, or null when nobody can read it. */
+  private <T> T tried(Reader<T> reader) {
+    boolean entered = AgentOwnIo.enter();
+    try {
+      return read(reader);
+    } catch (IOException | RuntimeException | LinkageError unreadable) {
+      return null;
+    } finally {
+      AgentOwnIo.exit(entered);
+    }
+  }
+
+  private <T> T read(Reader<T> reader) throws IOException {
     String file = fileOf(type);
     ClassLoader loader = type.getClassLoader();
     InputStream found = loader == null ? ClassLoader.getSystemResourceAsStream(file) : loader.getResourceAsStream(file);
     if (found != null) {
       try (var data = new DataInputStream(new BufferedInputStream(found))) {
-        return Constants.read(data);
+        return reader.read(data);
       }
     }
     File place = placeOf(type);
     if (place == null) return null;
     try (var archive = new ZipFile(place)) {
       ZipEntry entry = archive.getEntry(file);
-      return entry == null ? null : Constants.read(new DataInputStream(new BufferedInputStream(archive.getInputStream(entry))));
+      return entry == null ? null : reader.read(new DataInputStream(new BufferedInputStream(archive.getInputStream(entry))));
     }
   }
 
