@@ -180,7 +180,8 @@ public final class RequestBodyVisitor {
       mv.visitVarInsn(Opcodes.ALOAD, thrown);
       mv.visitInsn(Opcodes.ATHROW);
       mv.visitTryCatchBlock(start, end, end, null);
-      super.visitMaxs(Math.max(maxStack, 3), Math.max(maxLocals, thrown + 1));
+      nextLocal = thrown + 1;
+      super.visitMaxs(Math.max(maxStack, 3), maxLocals);
     }
   }
 
