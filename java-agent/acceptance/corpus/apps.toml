@@ -389,7 +389,8 @@ ref = "0ee45e669f48e20c14fdb3ac9592d37330932b32"
 image = "maven:3.9.11-eclipse-temurin-17"
 java = 17
 prepare = "./mvnw -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl spring-cloud-gateway-server-webflux,spring-cloud-gateway-server-webmvc -am install"
-test = "./mvnw -B -ntp -Djdk.httpclient.allowRestrictedHeaders=host -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl spring-cloud-gateway-server-webflux,spring-cloud-gateway-server-webmvc test"
+# Its style check downloads a list of exceptions each time, and without them it complains and no test runs.
+test = "./mvnw -B -ntp -Djdk.httpclient.allowRestrictedHeaders=host -Dmaven-checkstyle-plugin.failsOnError=false -Dmaven-checkstyle-plugin.failOnViolation=false -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl spring-cloud-gateway-server-webflux,spring-cloud-gateway-server-webmvc test"
 timeout_minutes = 45
 min_tests = 300
 docker_socket = true
