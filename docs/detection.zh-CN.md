@@ -214,10 +214,11 @@ Agent 从被拦下的那个调用里抛出异常，所以操作不会发生。�
 - **Jenkins 的旧构建节点会向控制器要文件。** 如果节点用的是 2024 年 8 月之前的版本，插件需要某个库时，节点会按路径到控制器上取这个 JAR。这和 CVE-2024-43044 是同一个操作，所以 `read_private` 会阻断。请给节点换上新的 `agent.jar`；Jenkins 自己也不再支持这些旧节点了。
 - **JVM 的类路径排在 Agent JAR 前面。** JVM 把 `-javaagent` 的 JAR 加在应用类路径的末尾，再按名字加载入口类。能控制 JVM 类路径或启动参数的人，可以替换或停用 Agent，锁定的 JAR 也一样。见[选择要挂载的 JAR](agent.zh-CN.md#选择要挂载的-jar)。
 - **不支持 Java 6 和 7。** Agent 打印一行提示，JVM 在没有防护的情况下继续运行。
-- **目前还拦不下的真实攻击**列在 [Vulhub 账本](development/vulhub-coverage.md#not-blocked-yet)里；脚本搭不起环境的列在[搭建边界](development/vulhub-coverage.md#setup-boundaries)里。
+- **目前还拦不下的真实攻击**列在[已知漏洞](../java-agent/docs/VULNERABILITIES.md#what-should-be-stopped-and-is-not)里，每一条都写着对应的请求。同一页还写明，对每一类漏洞，Agent 做不到什么。脚本搭不起环境的攻击，列在 Vulhub 账本的[搭建边界](development/vulhub-coverage.md#setup-boundaries)里。
 
 ## 这些是怎么验证的
 
+- [`VULNERABILITIES.md`](../java-agent/docs/VULNERABILITIES.md) 从 Java 程序的全部已知漏洞出发。对每一类，它写明靠什么拦下，并给出一个攻击和一个与之相似的正常操作，两者都由测试执行。对每一个已被用于真实攻击的漏洞，它写明 Agent 会怎么做。
 - [`RULE-CASES.md`](../java-agent/docs/RULE-CASES.md) 为每条规则列出攻击和与之相似的正常操作。有一个探针用打包好的 Agent，在真实的 JVM 里逐个执行。
 - [Vulhub 账本](development/vulhub-coverage.md)列出真实的应用，每个都攻击两次：一次不挂 Agent，一次挂上。
 - [`DETECTION-COVERAGE.md`](../java-agent/docs/DETECTION-COVERAGE.md) 统计 hook 和脚本，[`HOOK-TARGETS.md`](../java-agent/docs/HOOK-TARGETS.md) 列出 Agent 在每个库里盯着哪些类和方法。

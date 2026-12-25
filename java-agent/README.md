@@ -17,7 +17,9 @@ Coverage is generated from source into [`docs/DETECTION-COVERAGE.md`](docs/DETEC
 
 - hook families (`HookRegistry` modules in `agents/java21`)
 - the rules, each with the cases, probes and acceptance scripts that show it
-- vulnerability acceptance scenarios, grouped by JDK
+- how many acceptance scripts attack a real application
+
+[`docs/VULNERABILITIES.md`](docs/VULNERABILITIES.md) goes the other way. It starts from all known vulnerabilities in Java programs and says for each kind what stops it, or why nothing does. [`vulnerabilities/README.md`](vulnerabilities/README.md) says how that list is made.
 
 Regenerate or check ledgers after changing hooks, rules, or acceptance scripts:
 
@@ -86,9 +88,10 @@ java-agent/
 ├── rules/                            rule scope descriptions (general.json, product.json)
 ├── playgrounds/                     a servlet with a hole at every address, for Tomcat 8.5 to 11
 ├── acceptance/                       runtime/ the playground on every Tomcat, vulhub/<component>/ scenarios, lib/
+├── vulnerabilities/                  makes the list of all known vulnerabilities, and holds the cards that answer them
 ├── verification/                     TLA+ model of serialization-filter composition
 ├── scripts/                          generators and ledger checks
-└── docs/                             generated DETECTION-COVERAGE.md, RULE-CASES.md and HOOK-TARGETS.md
+└── docs/                             generated DETECTION-COVERAGE.md, RULE-CASES.md, HOOK-TARGETS.md and VULNERABILITIES.md
 ```
 
 [AGENTS.md](AGENTS.md) holds the Java agent domain rules and probe commands. [docs/detection.md](../docs/detection.md) explains how the agent decides.

@@ -214,10 +214,11 @@ On x86-64 processors with AVX-512, some input makes `java.util.Base64` write out
 - **Old build agents of Jenkins ask the controller for its files.** When a plugin needs a library on a build agent from before August 2024, that agent fetches the JAR from the controller by its path. That is the operation of CVE-2024-43044, so `read_private` blocks it. Give the build agents a newer `agent.jar`. Jenkins itself does not support the old ones any more.
 - **The JVM's class path comes before the agent JAR.** The JVM appends a `-javaagent` JAR to the end of the application class path and loads its entry class by name. Whoever controls the class path or the options of the JVM can replace or disable the agent, also a locked one. See [which JAR to attach](agent.md#which-jar-to-attach).
 - **Java 6 and 7 are not supported.** The agent prints a line and the JVM runs without protection.
-- **Real attacks that are not stopped yet** are listed in the [Vulhub ledger](development/vulhub-coverage.md#not-blocked-yet), and the ones that a script cannot set up under [setup boundaries](development/vulhub-coverage.md#setup-boundaries).
+- **Real attacks that are not stopped yet** are listed in [Known vulnerabilities](../java-agent/docs/VULNERABILITIES.md#what-should-be-stopped-and-is-not), each with its request. The same page says for every kind of vulnerability what the agent cannot do. The attacks that a script cannot set up stand in the Vulhub ledger under [setup boundaries](development/vulhub-coverage.md#setup-boundaries).
 
 ## How this is checked
 
+- [`VULNERABILITIES.md`](../java-agent/docs/VULNERABILITIES.md) starts from all known vulnerabilities in Java programs. For each kind it says what stops it, and names an attack and an ordinary look-alike that a test runs. For each one that is used in real attacks it says what the agent does.
 - [`RULE-CASES.md`](../java-agent/docs/RULE-CASES.md) lists attacks and harmless twins for every rule. A probe runs each of them in a real JVM with the packaged agent.
 - The [Vulhub ledger](development/vulhub-coverage.md) lists real applications that are attacked twice, without the agent and with it.
 - [`DETECTION-COVERAGE.md`](../java-agent/docs/DETECTION-COVERAGE.md) counts hooks and scripts, and [`HOOK-TARGETS.md`](../java-agent/docs/HOOK-TARGETS.md) names the classes and methods the agent watches in each library.

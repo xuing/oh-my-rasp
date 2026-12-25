@@ -7,8 +7,8 @@ The scripts here list every publicly known vulnerability that is about Java, and
 You need Python 3.11 or newer, git and a connection to the internet. No package has to be installed.
 
 ```sh
-python3 java-agent/vulnerabilities/download.py /tmp/known          # some minutes, about 300 MB
-python3 java-agent/vulnerabilities/build.py /tmp/known list.csv    # about a minute; also rewrites cells.tsv
+python3 java-agent/vulnerabilities/download.py /tmp/known          # about 300 MB
+python3 java-agent/vulnerabilities/build.py /tmp/known list.csv    # takes a minute or two; also rewrites cells.tsv
 python3 java-agent/vulnerabilities/cards.py                        # rewrites VULNERABILITIES.md
 ```
 
