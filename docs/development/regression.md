@@ -14,8 +14,8 @@ only the observation, so what real programs did is recorded once and judged agai
 | Unit tests of the judgement: `JudgeTest`, `TablesTest` | every build (`gradle check`, `agent.yml`) | under a second | The rules as stated cases, and one example for every entry of the judgement's tables (`core/src/test/resources/tables.txt`). | That real programs look like the cases. |
 | Recorded corpus: `CorpusTest` | every build (`gradle check`, `agent.yml`) | about 3 seconds | Every recorded operation is judged as when the corpus was made. No operation of ordinary work is blocked or recorded. Every attack has an operation that is blocked. The same holds for ordinary work when a stranger's request holds a word of the operation by chance. | Whether the agent still captures these operations: a change of a hook does not change a recording. Applications, versions and attacks that nobody recorded. That blocking one operation of an attack stops the attack; the live check shows that. |
 | Mutation check: `gradle :core:mutation` | every pull request (`agent.yml`) | about a minute and a half | Which breakages of the judgement no test and no recorded operation would notice. Each condition, returned value, constant and table entry of core is switched to a wrong one in turn. | Faults that are more than one wrong place. That a noticed place is judged rightly: a test that expects the wrong verdict notices a breakage too. |
-| Live check: `live.yml` | pull requests that touch `java-agent/`, and every night | aims at half an hour; 16 jobs for the applications and 8 for the attacks | On the one agent JAR in block mode: every attack scenario of `acceptance/vulhub` is stopped, and the chosen test classes of every application of `acceptance/corpus/apps.toml` pass as they do without the agent, with nothing blocked. | What the test classes that were not chosen do. They run in the weekly step. |
-| Complete suites: `live-weekly.yml` | once a week | hours, in 16 jobs | Every application's complete suite and every attack with the recording JAR. It chooses the test classes again and says which kinds of operation the choice lacked. Its recordings are what the corpus is made from. | It blocks nothing, so it does not show what block mode breaks. |
+| Live check: `live.yml` | pull requests that touch `java-agent/`, and every night | about a quarter of an hour; 16 jobs for the applications and 8 for the attacks | On the one agent JAR in block mode: every attack scenario of `acceptance/vulhub` is stopped, and the chosen test classes of every application of `acceptance/corpus/apps.toml` pass as they do without the agent, with nothing blocked. | What the test classes that were not chosen do. They run in the weekly step. |
+| Complete suites: `live-weekly.yml` | once a week | about half an hour; 16 jobs for the applications and 8 for the attacks | Every application's complete suite and every attack with the recording JAR. It chooses the test classes again and says which kinds of operation the choice lacked. Its recordings are what the corpus is made from. | It blocks nothing, so it does not show what block mode breaks. |
 
 `scripts/gates.py` knows the first three as the gate `judgement` and the live check as the slow gate `live`.
 
@@ -33,7 +33,9 @@ only the observation, so what real programs did is recorded once and judged agai
   `unnoticed_breakages`.
 - `java-agent/acceptance/corpus/classes/<application>.txt`: the test classes the live check runs. An application
   without such a file runs its complete suite.
-- `java-agent/acceptance/corpus/seconds.tsv`: what each application took, which the shares are cut from.
+- `java-agent/acceptance/corpus/seconds.tsv`: how long each application took to get ready, to run its chosen classes
+  and to run its complete suite. `acceptance/vulhub/seconds.tsv` says the same of each attack. The shares are cut from
+  them.
 
 ## A kind of operation
 
@@ -110,14 +112,57 @@ job fails only when the choice lacked a kind with a request, with content or wit
 The recorder names the class that stands right below the test engine, because that is the class a build tool can
 select. The live check fails for a chosen class that did not run.
 
-The choice saves time where the tests are the time. Where most of a run is the build tool starting and compiling,
-it saves little, and the fixed cost of an application in the live check is getting it ready: cloning and building
-it. `python3 java-agent/acceptance/live.py --plan 16` prints the shares and their seconds.
+ofbiz has no list, because it hands its test classes to JUnit in a way that the recorder does not see. Its complete
+suite runs.
+
+## What the live check keeps
+
+Cloning an application, downloading what it needs and compiling it gives the same result every time and took a third
+of the live check. So the result is kept: the checkout and the home directory of each application, as `prepare` in
+`apps.toml` left them, are one archive, an artifact of the workflow run that made it. Its name is
+`prepared-<application>-<key>`. The key is a hash of what decides the content (the commit, the image, the commands of
+`prepare`), so a change of one of these asks for an archive that does not exist yet. A changed `test` command does not.
+`java-agent/acceptance/corpus/prepared.py` packs, finds and unpacks them.
+
+- **For how long:** 90 days, the longest that GitHub keeps an artifact.
+- **How it is made again:** `live.yml` and `live-weekly.yml` first call `live-prepare.yml`, which looks which archives
+  are missing and makes each of these in a job of its own. The nightly run also makes those again that are gone in
+  two weeks, so a pull request waits for an archive only when it changes the entry in `apps.toml`.
+- **What to do when one is gone or damaged:** nothing. The next run makes it. A share that finds none gets the
+  application ready itself, as if nothing had ever been kept, and only takes longer.
+- **How to throw away what is kept,** because it holds something wrong: start `live-prepare.yml` by hand with
+  `days: 100` (and `apps`), and it makes them again, whatever is there. After a change of `run.py` or `prepared.py`
+  that changes what an archive holds, raise `FORMAT` in `prepared.py`.
+
+A run takes archives only from runs of this repository's own branches, and from itself. Anybody can open a pull
+request from a fork, and its run could upload something else under the same name.
+
+## The shares
+
+An application runs in one job with others, a share. `python3 java-agent/acceptance/live.py --plan 16` prints which
+runs where, and how long it should take. An application that takes longer than `LONGEST` in `live.py` is cut into
+parts, each with some of its chosen classes. One class of jetty alone takes ten minutes, so more shares would hardly
+make the whole run shorter.
+
+The table at the end of a job says for each application how long it took to get ready and to run its tests. When the
+shares are no longer of about the same length, take the numbers of a run over with
+`python3 java-agent/acceptance/live.py --measured <run>` and commit both `seconds.tsv`. To change the number of shares,
+change it in the matrix of `live.yml` and in the two lines below that name it. GitHub runs up to 40 jobs of this account
+at once. One pull request needs up to 33: these 16, the 8 of the attacks, and up to 9 of `PR verification`. When two run
+at the same time, some jobs wait.
+
+A class with a failed test runs again without the agent, and when it passes there, once more with it. Only a test that
+fails both times with the agent counts against it. What `acceptance/corpus/expected.toml` lets fail is not repeated.
+
+An application that takes one and a half times its seconds and five more minutes is ended. Its share then fails with
+`timed out`, and `threads.txt` in the artifact of that share says where every thread of its JVMs stood.
 
 ## Running the live check here
 
-    python3 java-agent/acceptance/live.py --applications 1/1 --app flink --app keycloak
+    python3 java-agent/acceptance/live.py --applications 1/1 --app flink --app keycloak --fetch
     python3 java-agent/acceptance/live.py --attacks 1/8
 
-Each prints the table that the workflow shows at the end of a job: what ran, what was blocked in ordinary work,
-which attacks got through, and how long it took.
+`--fetch` downloads what a run on GitHub got ready (it asks with the token of `gh`); without it, or when there is
+none, the application is cloned and built here. `--skip-prepare` uses what is here already. Each prints the table that
+the workflow shows at the end of a job: what ran, what was blocked in ordinary work, which attacks got through, and how
+long it took.
