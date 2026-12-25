@@ -59,8 +59,6 @@ class FacadeTest extends ProgramTest {
 
   public record Resource(URL getURL) {}
 
-  public record Source(String getBaseSystemId) {}
-
   /** Each call, and the operation that is judged. */
   private static Map<String, Executable> calls() {
     var calls = new LinkedHashMap<String, Executable>();
@@ -108,7 +106,8 @@ class FacadeTest extends ProgramTest {
       properties.setProperty("password", "secret");
       OhMyRaspHooks.beforeDatabase("jdbc:h2:mem:a", properties);
     });
-    calls.put("Include file:/srv/a.ent", () -> OhMyRaspHooks.beforeEntity(url("file:/srv/a.ent"), "a", new Source("file:/srv/a.xml")));
+    calls.put("Include file:/srv/a.ent", () -> OhMyRaspHooks.beforeEntity(url("file:/srv/a.ent"), "a", "file:/srv/a.xml"));
+    calls.put("Include file:/srv/b.xsl", () -> OhMyRaspHooks.beforeReference("b.xsl", "file:/srv/a.xsl"));
     calls.put("Include file:/srv/b.txt", () -> OhMyRaspHooks.beforeAttachment("file:/srv/b.txt"));
     calls.put("Load http://192.0.2.9/log4j.xml", () -> OhMyRaspHooks.beforeManage(new Object[] {7, new String[] {"setConfig=http://192.0.2.9/log4j.xml"}}));
     calls.put("UseFile WRITE /srv/dump", () -> OhMyRaspHooks.beforeManage(new Object[] {"/srv/dump"}));

@@ -79,6 +79,11 @@ abstract class HookTable implements HookModule {
       code.loadArg(place(method));
     }
 
+    /** The whole name of the type. */
+    String typeIn(Target method) {
+      return Type.getArgumentTypes(method.descriptor())[place(method)].getInternalName();
+    }
+
     private int place(Target method) {
       Type[] arguments = Type.getArgumentTypes(method.descriptor());
       int found = -1;

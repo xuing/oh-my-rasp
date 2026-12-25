@@ -174,4 +174,24 @@ class ScriptsTest extends ProgramTest {
     assertEquals("document", refusal.detection().details().get("decision_basis"));
     allowed(() -> OhMyRaspHooks.beforeEntity(file, "[xml]", null));
   }
+
+  @Test
+  void aPageMayShowPicturesFromAnywhereButHere() {
+    var request = FakeRequest.form("/print").with("page",
+        "<img src='https://cdn.example.com/logo.png'><img src='http://localhost:8080/status'><img src='file:/home/shop/orders.png'><img src='img/tea.png'>");
+    serve(request, () -> {
+      request.getParameter("page");
+      allowed(() -> OhMyRaspHooks.beforeReference("https://cdn.example.com/logo.png", null));
+      allowed(() -> OhMyRaspHooks.beforeReference("img/tea.png", "file:///srv/pages/"));
+      allowed(() -> OhMyRaspHooks.beforeReference("data:image/png;base64,AAAA", null));
+      refused(() -> OhMyRaspHooks.beforeReference("http://localhost:8080/status", null));
+      refused(() -> OhMyRaspHooks.beforeReference("file:/home/shop/orders.png", "file:/srv/pages/"));
+    });
+  }
+
+  @Test
+  void aStylesheetOfTheProgramMayBeInPieces() {
+    allowed(() -> OhMyRaspHooks.beforeReference("../common/base.xsl", "file:/srv/app/xsl/sheet.xsl"));
+    refused(() -> OhMyRaspHooks.beforeReference("/etc/passwd", "file:/srv/app/xsl/sheet.xsl"));
+  }
 }

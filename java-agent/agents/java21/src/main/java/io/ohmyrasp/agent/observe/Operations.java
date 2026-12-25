@@ -26,6 +26,7 @@ import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.runtime.OwnRights;
 import io.ohmyrasp.agent.util.WeakOwners;
 import java.net.InetSocketAddress;
+import java.net.MalformedURLException;
 import java.net.SocketAddress;
 import java.net.URI;
 import java.net.URL;
@@ -388,10 +389,42 @@ public final class Operations {
     if (!off() && Ask.of(resource, "getURL") instanceof URL place) judge(new Load(place.toString(), false));
   }
 
-  /** An XML parser is about to open {@code target}, which a document names. The document itself is called {@code [xml]}. */
-  public static void entity(URL target, String name, Object source) {
-    if (off() || target == null || "[xml]".equals(name)) return;
-    include(target.toExternalForm(), Ask.of(source, "getBaseSystemId") instanceof String base ? base : null, "[dtd]".equals(name));
+  /**
+   * An XML parser is about to open {@code target}. A document itself is called {@code [xml]}, and it has the address of
+   * another one only when that one names it.
+   */
+  public static void entity(URL target, String name, String base) {
+    boolean isDocument = "[xml]".equals(name);
+    if (off() || target == null || isDocument && base == null) return;
+    include(target.toExternalForm(), base, "[dtd]".equals(name) || isDocument && CallStack.has("xerces.", ".impl.xs."));
+  }
+
+  /** How the readers of documents tell the address of the one at work. */
+  private static final String[] BASES = {"getBaseURL", "getBaseUri", "getBaseURI", "getDocumentBaseURI"};
+
+  /**
+   * Something is about to be opened because {@code document} names it. Ordinary documents name schemas, pictures and
+   * stylesheets by their public address, as they do type definitions.
+   */
+  public static void reference(Object target, Object document) {
+    if (off() || target == null) return;
+    String location = Ask.text(target);
+    // What stands in the document itself is not opened.
+    if (location.isEmpty() || location.startsWith("#") || location.startsWith("data:")) return;
+    Object base = document;
+    for (String question : BASES) if (base == document && Ask.of(document, question) instanceof Object address) base = address;
+    URL from = base == null ? null : address(null, Ask.text(base));
+    // Some only give the answer, not what it is made of.
+    URL at = Ask.with(document, "resolveAgainstBaseUri", location) instanceof URL full ? full : address(from, location);
+    include(at == null ? location : at.toExternalForm(), from == null ? null : from.toExternalForm(), true);
+  }
+
+  private static URL address(URL from, String text) {
+    try {
+      return new URL(from, text);
+    } catch (MalformedURLException noAddress) {
+      return null;
+    }
   }
 
   public static void attachment(Object location) {

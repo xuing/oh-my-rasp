@@ -94,7 +94,8 @@ def recorded(file: Path) -> dict[str, list[dict]]:
 
 def is_it(seen: dict, operation: str, detail: str | None, text: str, by: str | None, content: str | None) -> bool:
     asked = seen["content"] or {"kind": None, "text": None}
-    return (seen["operation"] == operation and (seen["detail"] or "").startswith(detail or "") and seen["texts"][0] == text
+    # The address of a file has one slash or three.
+    return (seen["operation"] == operation and (seen["detail"] or "").startswith(detail or "") and seen["texts"][0].replace("file:///", "file:/") == text
             and asked["kind"] == by and (content is None or asked["text"] == content))
 
 

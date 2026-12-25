@@ -130,6 +130,128 @@ artifact = "genson"
 versions = ["1.6"]
 why = "The newest."
 
+# --- Documents that name others ---------------------------------------------------------------
+
+[[library]]
+group = "wsdl4j"
+artifact = "wsdl4j"
+versions = ["1.5.3", "1.6.3"]
+why = "The last two lines."
+
+[[library]]
+group = "org.apache.cxf"
+artifact = "cxf-rt-wsdl"
+versions = ["3.5.11", "4.2.5"]
+why = "The last for Java 8 and the newest."
+
+[[library]]
+group = "org.apache.ws.commons.schema"
+artifact = "XmlSchema"
+versions = ["1.4.7"]
+why = "XmlSchema under its first name."
+
+[[library]]
+group = "org.apache.ws.xmlschema"
+artifact = "xmlschema-core"
+versions = ["2.3.3"]
+why = "The newest."
+
+[[library]]
+group = "com.sun.xml.ws"
+artifact = "rt"
+versions = ["2.3.7", "4.0.5"]
+why = "The last with javax and the newest."
+
+[[library]]
+group = "org.apache.xmlgraphics"
+artifact = "batik-bridge"
+versions = ["1.7", "1.20"]
+why = "The oldest that others still bring along and the newest."
+
+[[library]]
+group = "org.apache.xmlgraphics"
+artifact = "fop"
+versions = ["1.1"]
+why = "The last that asks a URIResolver."
+
+[[library]]
+group = "org.apache.xmlgraphics"
+artifact = "fop-core"
+versions = ["2.12"]
+why = "The newest."
+
+[[library]]
+group = "org.xhtmlrenderer"
+artifact = "core-renderer"
+versions = ["R8"]
+why = "Flying Saucer in one JAR."
+
+[[library]]
+group = "org.xhtmlrenderer"
+artifact = "flying-saucer-core"
+versions = ["9.1.22", "10.9.0"]
+why = "The last for Java 8 and the newest."
+
+[[library]]
+group = "org.xhtmlrenderer"
+artifact = "flying-saucer-pdf"
+versions = ["9.1.22", "10.9.0"]
+why = "It loads pictures itself."
+
+[[library]]
+group = "com.openhtmltopdf"
+artifact = "openhtmltopdf-core"
+versions = ["1.0.10"]
+why = "The last of the first project."
+
+[[library]]
+group = "com.openhtmltopdf"
+artifact = "openhtmltopdf-pdfbox"
+versions = ["1.0.10"]
+why = "It loads pictures itself."
+
+[[library]]
+group = "io.github.openhtmltopdf"
+artifact = "openhtmltopdf-core"
+versions = ["1.4.1"]
+why = "The project that goes on with it."
+
+[[library]]
+group = "io.github.openhtmltopdf"
+artifact = "openhtmltopdf-pdfbox"
+versions = ["1.4.1"]
+why = "It loads pictures itself."
+
+[[library]]
+group = "com.github.librepdf"
+artifact = "openpdf"
+versions = ["1.3.45"]
+why = "The last line for Java 8."
+
+[[library]]
+group = "com.lowagie"
+artifact = "itext"
+versions = ["2.1.7"]
+why = "The last free iText."
+
+[[library]]
+group = "com.itextpdf"
+artifact = "itextpdf"
+versions = ["5.5.13"]
+why = "The last iText 5."
+
+[[library]]
+group = "com.itextpdf.tool"
+artifact = "xmlworker"
+versions = ["5.5.13"]
+why = "The last iText 5."
+
+[[library]]
+group = "com.itextpdf"
+artifact = "styled-xml-parser"
+versions = ["7.1.10", "9.8.0"]
+why = "It finds the files of a page for html2pdf: 2.1.7 and the newest."
+
 # --- Expression, script and template engines ----------------------------------------------------
 
 [[library]]
@@ -644,7 +766,7 @@ why = "2.x speaks LDAP by itself; 1.x asks the JDK."
 [[library]]
 group = "net.sf.saxon"
 artifact = "Saxon-HE"
-versions = ["9.9.1-8", "12.9"]
+versions = ["9.9.1-8", "12.9", "13.1"]
 why = "9.9 is the last line of the 9s, 12 the newest that runs on Java 8."
 
 [[library]]

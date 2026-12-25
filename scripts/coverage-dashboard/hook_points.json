@@ -366,6 +366,7 @@
     "limit": "记录外部引用和确认实际打开资源需要区分。",
     "methods": [
       "beforeEntity",
+      "beforeReference",
       "beforeAttachment"
     ],
     "older_methods": [
