@@ -1,6 +1,6 @@
 # The test classes of spring-framework that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 79 of 179 classes, 40 of 48 seconds, 236 kinds.
+# 78 of 178 classes, 39 of 48 seconds, 235 kinds.
 org.springframework.aot.generate.AccessControlTests
 org.springframework.aot.generate.DefaultGenerationContextTests
 org.springframework.aot.generate.FileSystemGeneratedFilesTests
@@ -56,7 +56,6 @@ org.springframework.core.style.ToStringCreatorTests
 org.springframework.core.task.SimpleAsyncTaskExecutorTests
 org.springframework.core.type.AnnotationMetadataTests
 org.springframework.core.type.AspectJTypeFilterTests
-org.springframework.core.type.StandardAnnotationMetadataTests
 org.springframework.core.type.StandardClassMetadataMemberClassTests
 org.springframework.core.type.StandardMethodMetadataTests
 org.springframework.core.type.classreading.DefaultAnnotationMetadataTests
