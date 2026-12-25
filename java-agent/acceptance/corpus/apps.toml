@@ -819,12 +819,12 @@ min_tests = 300
 
 [[app]]
 name = "shardingsphere"
-what = "Apache ShardingSphere 5.5.3, the parser and infra module test suites, substituted for mybatis-pagehelper whose whole suite is 139 testcases"
+what = "Apache ShardingSphere 5.5.3, the parser and infra module test suites, substituted for mybatis-pagehelper whose whole suite is 139 testcases. On JDK 8 its build takes the parsers that a build on a later JDK made"
 repo = "https://github.com/apache/shardingsphere.git"
 ref = "8d35894433416ef249ebb6ea21f8a8749648e9b6"
-image = "maven:3.9.11-eclipse-temurin-8"
-java = 8
-prepare = "mvn -B -ntp -T 1C -Dmaven.build.cache.enabled=false -DskipTests -Dcheckstyle.skip=true -Drat.skip=true -Dspotless.check.skip=true -Dmaven.javadoc.skip=true -pl $(find infra parser -name pom.xml -not -path '*/target/*' -printf '%h,' | sed 's/,$//') -am install"
+image = "maven:3.9.11-eclipse-temurin-17"
+java = 17
+prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -Dcheckstyle.skip=true -Drat.skip=true -Dspotless.check.skip=true -Dmaven.javadoc.skip=true -pl $(find infra parser -name pom.xml -not -path '*/target/*' -printf '%h,' | sed 's/,$//') -am install"
 test = [
     "cd parser && mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -Dcheckstyle.skip=true -Drat.skip=true -Dspotless.check.skip=true test",
     "cd infra && mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -Dcheckstyle.skip=true -Drat.skip=true -Dspotless.check.skip=true test",
