@@ -221,8 +221,8 @@ def is_event(line: str) -> bool:
 def said(name: str, arm: Path, ran: set[str]) -> list[str]:
     """What the agent said in one arm that it should not have, or did not say although it should."""
     expected = [each for each in tomllib.loads(run.EXPECTED.read_text())["expected"] if each["app"] == name]
-    events = [json.loads(line) for line in (arm / "events.jsonl").read_text(errors="replace").splitlines() if is_event(line)] \
-        if (arm / "events.jsonl").is_file() else []
+    lines = (arm / "events.jsonl").read_text(errors="replace").splitlines() if (arm / "events.jsonl").is_file() else []
+    events = [json.loads(line) for line in lines if is_event(line)]
     heard: set[int] = set()
     others: Counter = Counter()
     samples: dict[tuple[str, str], str] = {}
@@ -235,6 +235,9 @@ def said(name: str, arm: Path, ran: set[str]) -> list[str]:
         others[event["action"], event["algorithm"]] += 1
         samples.setdefault((event["action"], event["algorithm"]), details[:200])
     problems = [f"{action} {rule} x{count}: {samples[action, rule]}" for (action, rule), count in others.items()]
+    # What the program did there went on, and nobody checked it.
+    failures = {(event["hook"], event["exception"], event["at"]) for line in lines if '"diagnostic":"hook_failure"' in line and (event := json.loads(line))}
+    problems += [f"the agent itself failed in {hook}: {exception} at {at}" for hook, exception, at in sorted(failures)]
     for at, each in enumerate(expected):
         if "rule" in each and at not in heard and ran & {test.split("#")[0] for test in each.get("tests", [])}:
             problems.append(f"the agent no longer says {each['rule']} here: {each['why']}")

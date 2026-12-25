@@ -223,6 +223,16 @@ Each list holds at most 16 entries and each text at most 512 characters, cut on 
 
 **The daemon** reads these lines as agent diagnostics: one warning in its log per new hook miss, and the `hook_misses` list of `/api/stats`. A miss is told apart by its unit, class and the identity of the code it came from (`code_source`, `code_source_path`, `implementation_version`), so two JARs of one file name, or two versions, are two entries; the list is bounded, and `hook_misses_dropped` counts the **lines** (not distinct misses) that arrived once it was full, repeats of a dropped miss included. The line that says an agent stopped reporting sets `hook_misses_suppressed` and logs one warning, the first time, whichever JVM wrote it. A record shaped like a detection (an `algorithm` with an `action`, or `"kind":"detection"`) is always a detection, whatever diagnostic marker it also carries; a diagnostic is a line an agent wrote as one. The daemon never records a diagnostic as an attack and never uploads it; the cloud has no channel for agent health ([how the daemon reads a line](../java-agent/contracts/agent-daemon/README.md#how-the-daemon-reads-a-line)). A JVM writes each line once, when the class loads, usually while the application starts. The daemon follows the spool from its end unless it runs with `--from-start`, so one that starts after the line was written does not see it in `/api/stats`: start the daemon before the application, or replay the spool. The line stays in the spool file either way.
 
+### When the agent itself fails
+
+A failure inside a hook never reaches the application: the call goes on as if there were no agent, and nobody checked it. The agent says so with a line of the same kind, `"diagnostic":"hook_failure"`, once for each place in its own code where that happens and at most 32 times in a JVM:
+
+```json
+{"timestamp":"2026-01-01T00:00:00Z","kind":"diagnostic","diagnostic":"hook_failure","hook":"UseFile","exception":"java.lang.IllegalStateException","at":"io.ohmyrasp.agent.observe.Keeping.at:88","message":"The agent failed inside this hook. The program went on, and the call was not checked. Report this line."}
+```
+
+It never holds the message of the exception, which may quote what a client sent. Please report such a line: `exception` and `at` are what we need. The daemon counts it in `diagnostics` of `/api/stats`. In the project's own tests one such line fails the run.
+
 ## Comparative playground and acceptance verification
 
 From `java-agent/`, [`docker-compose.yml`](../java-agent/docker-compose.yml) runs the playground on pairs of Tomcats on JDK 25, one without the agent and one with it:

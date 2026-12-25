@@ -36,7 +36,7 @@ ohmyrasp_blocked_by() {
   printf '%s\n' "${event%%\"*}"
 }
 
-# End the script, with the log on stderr, unless one of the named rules blocked the attack. The agent writes its
+# End the script, with the log on stderr, unless one of the named rules blocked the attack and the agent never failed. The agent writes its
 # log on a thread of its own, so wait for the event: up to OHMYRASP_BLOCK_WAIT seconds (default 30).
 #   ohmyrasp_expect_block <event log> <attack> <rule id>...
 ohmyrasp_expect_block() {
@@ -44,6 +44,10 @@ ohmyrasp_expect_block() {
   shift 2
   for (( waited = 0; ; waited++ )); do
     if rule=$(ohmyrasp_blocked_by "$log" "$@"); then
+      if grep -F '"diagnostic":"hook_failure"' "$log" >&2; then
+        echo "${attack}: the agent itself failed, so nobody checked what the application did there" >&2
+        exit 1
+      fi
       echo "${attack}: blocked by ${rule}"
       return 0
     fi

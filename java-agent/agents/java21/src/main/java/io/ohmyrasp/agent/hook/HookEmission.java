@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.hook;
 import io.ohmyrasp.agent.decision.ControlSnapshot;
 import io.ohmyrasp.agent.decision.Decision;
 import io.ohmyrasp.agent.decision.DecisionCore;
+import io.ohmyrasp.agent.hookmiss.HookMisses;
 import io.ohmyrasp.agent.http.BodyEvidence;
 import io.ohmyrasp.agent.http.RequestBody;
 import io.ohmyrasp.agent.http.RequestBodyCapture;
@@ -310,6 +311,7 @@ final class HookEmission {
       if (events.discards()) {
         return; // the warm-up's logger: nothing is reported anywhere
       }
+      HookMisses.failed(hook, throwable);
       // A failure on a request with a body may quote it (a sink's exception message): its class alone.
       if (Boolean.getBoolean("ohmyrasp.debug")) {
         Throwable shown = requestBodyMayBeIn() ? new IllegalStateException(throwable.getClass().getName()) : throwable;

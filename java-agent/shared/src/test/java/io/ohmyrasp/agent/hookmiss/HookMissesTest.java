@@ -200,6 +200,31 @@ final class HookMissesTest {
     assertNull(HookMisses.table());
   }
 
+  @Test
+  void aFailureOfTheAgentIsToldOnceForEachPlace() {
+    List<String> written = new ArrayList<String>();
+    HookMisses.start(HookExpectations.parse(""), recorder(written), true);
+    for (int i = 0; i < 3; i++) {
+      HookMisses.failed("UseFile", failureAt("Keeping", 88, "password=" + i));
+    }
+    HookMisses.failed("UseFile", failureAt("Keeping", 90, ""));
+    assertEquals(2, written.size(), written.toString());
+    assertTrue(written.get(0).contains("\"at\":\"io.ohmyrasp.agent.observe.Keeping.at:88\""), written.get(0));
+    assertFalse(written.toString().contains("password"), "a message may quote what a client sent");
+    for (int i = 0; i < 2 * HookMisses.LIMIT; i++) {
+      HookMisses.failed("Start", failureAt("Code", i, ""));
+    }
+    assertEquals(HookMisses.LIMIT, written.size());
+  }
+
+  private static RuntimeException failureAt(String type, int line, String message) {
+    RuntimeException failure = new IllegalStateException(message);
+    failure.setStackTrace(new StackTraceElement[] {
+        new StackTraceElement("java.util.HashMap", "hash", "HashMap.java", 338),
+        new StackTraceElement("io.ohmyrasp.agent.observe." + type, "at", type + ".java", line)});
+    return failure;
+  }
+
   // ---- what a queued miss keeps and how much of it -----------------------------------------------------
 
   @Test

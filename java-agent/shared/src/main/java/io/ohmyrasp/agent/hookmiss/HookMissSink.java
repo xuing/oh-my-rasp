@@ -6,8 +6,8 @@ package io.ohmyrasp.agent.hookmiss;
  */
 public interface HookMissSink {
   /**
-   * Writes one diagnostic line. {@code diagnostic} is {@code hook_miss} or {@code hook_miss_suppressed};
-   * {@code fields} are the members that follow the ones the writer itself puts first, as JSON text without braces.
+   * Writes one diagnostic line. {@code diagnostic} is {@code hook_miss}, {@code hook_miss_suppressed} or
+   * {@code hook_failure}; {@code fields} are the members that follow the ones the writer itself puts first, as JSON text without braces.
    */
   void write(String diagnostic, String fields);
 

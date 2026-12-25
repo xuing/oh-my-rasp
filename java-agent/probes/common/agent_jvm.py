@@ -1,7 +1,9 @@
-"""The JVM a probe starts the agent in: its Java version, and the line the agent prints once it has started."""
+"""The JVM a probe starts the agent in: its Java version, the line the agent prints once it has started, and where the agent failed."""
 from __future__ import annotations
 
 import functools
+import json
+from pathlib import Path
 import re
 import subprocess
 
@@ -19,3 +21,10 @@ def java_major(java: str = "java") -> int:
 def starts(output: str) -> int:
     """How many times an agent reports in a JVM's output that it started."""
     return sum(line.startswith(STARTED) for line in output.splitlines())
+
+
+def own_failures(log: Path) -> list[str]:
+    """Where the agent itself failed, as its log says. The program went on, but nobody checked what it did there."""
+    lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    events = [json.loads(line) for line in lines if '"diagnostic":"hook_failure"' in line]
+    return [f"{event['hook']}: {event['exception']} at {event['at']}" for event in events if event["kind"] == "diagnostic"]

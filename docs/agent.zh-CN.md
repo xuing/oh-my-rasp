@@ -223,6 +223,16 @@ Agent 从不把 `X-Forwarded-For` 里的内容当作地址，因为客户端可�
 
 **守护进程侧处理。** 守护进程将这些行作为 Agent 诊断读取：每出现新的未命中记一条 warning 日志，并汇总到 `/api/stats` 的 `hook_misses` 列表（按 unit、class 与来源信息去重，有界存储，满后新增行计入 `hook_misses_dropped`）；收到抑制行时置位 `hook_misses_suppressed`。诊断绝不会被当作攻击入库，也不会上报云端（见[守护进程解析规则](../java-agent/contracts/agent-daemon/README.md#how-the-daemon-reads-a-line)）。由于诊断通常在应用启动加载类时写入，如需在 `/api/stats` 中看到它们，请先启动守护进程再启动应用，或以 `--from-start` 重放 spool。
 
+### Agent 自身出错时
+
+hook 内部的故障绝不会影响应用：这次调用会照常继续，就像没有 Agent 一样，但也因此没有人检查它。Agent 会用同类的一行 `"diagnostic":"hook_failure"` 说明，自身代码中每个出错位置只写一次，单个 JVM 最多 32 行：
+
+```json
+{"timestamp":"2026-01-01T00:00:00Z","kind":"diagnostic","diagnostic":"hook_failure","hook":"UseFile","exception":"java.lang.IllegalStateException","at":"io.ohmyrasp.agent.observe.Keeping.at:88","message":"The agent failed inside this hook. The program went on, and the call was not checked. Report this line."}
+```
+
+行内不含异常消息，因为它可能引用客户端发来的内容。看到这样的行请上报，`exception` 与 `at` 就是定位所需的信息。守护进程把它计入 `/api/stats` 的 `diagnostics`。在本项目自己的测试里，出现一行就算失败。
+
 ## 对比靶场与验收验证
 
 在 `java-agent/` 目录下，[`docker-compose.yml`](../java-agent/docker-compose.yml) 在 JDK 25 上启动三组 Tomcat 运行靶场，每组一个不带 Agent，一个带 Agent：

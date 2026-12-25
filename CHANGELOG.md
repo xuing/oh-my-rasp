@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **New rule names; the old ones still work.** There are fewer and wider rules: `sql_userinput` is now part of `query_grammar`, and `readFile_unwanted` of `read_private` ([all names](java-agent/rules/registry.json)). A policy or a switch with an old name applies to the whole new rule, so an old exception may now allow more than you meant. Review your exceptions. Events carry the new name, so a dashboard or a filter on events needs it too.
 - **An event says why.** `details` holds the text that decided (`decided`), who wrote it (`decision_basis`) and the parameter it came in (`parameter`). The field `evidence_scope` is gone. The daemon and the control plane accept events of old and new agents, so upgrade in any order.
 
+### Added
+
+- **The agent says when it fails itself.** A failure inside a hook never reaches the program, but the call goes on without a check. The agent now writes one line for each place where that happens (`"diagnostic":"hook_failure"`). Please report such a line ([When the agent itself fails](docs/agent.md#when-the-agent-itself-fails)).
+
 ### No longer blocked
 
 - **What the program does by itself.** Reading `/etc/passwd`, asking the cloud's metadata address, a query with `1=1`, an LDAP lookup, compiling a class or writing a JSP is no finding when no text from outside decided it. Servers and libraries do all of this. The same operation is blocked when a request decides it.

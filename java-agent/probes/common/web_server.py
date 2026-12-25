@@ -10,6 +10,8 @@ import re
 import subprocess
 import threading
 
+from agent_jvm import own_failures
+
 SECONDS = 60  # for a server to start, and for one answer
 
 
@@ -62,7 +64,7 @@ class WebServer:
     def __enter__(self) -> WebServer:
         return self
 
-    def __exit__(self, *failure):
+    def __exit__(self, failure, *more):
         self.process.stdin.close()
         try:
             self.process.wait(timeout=10)
@@ -70,6 +72,8 @@ class WebServer:
             self.process.kill()
             self.process.wait()
         self.process.stdout.close()
+        if failure is None and (failures := own_failures(self.log)):
+            raise SystemExit(f"{self.name}: the agent itself failed: " + "; ".join(failures))
 
     def port(self) -> int:
         if self.listening is None:
