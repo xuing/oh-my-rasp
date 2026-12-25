@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.core;
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.EOFException;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -54,8 +55,10 @@ final class Recording {
     return verdict.action() + (verdict.choice() == null ? "" : " " + verdict.choice() + " " + verdict.author() + " " + verdict.part());
   }
 
+  /** The agent's own log of events lies beside the recordings and is none. */
   static boolean isRecording(Path file) {
-    return Files.isRegularFile(file) && (file.toString().endsWith(".jsonl") || file.toString().endsWith(".jsonl.gz"));
+    String name = file.getFileName().toString();
+    return Files.isRegularFile(file) && (name.endsWith(".jsonl") || name.endsWith(".jsonl.gz")) && !name.startsWith("events");
   }
 
   /** Calls {@code each} for every line, up to where a process that was killed stopped writing. */
@@ -65,9 +68,25 @@ final class Recording {
         if (!line.endsWith("}")) return;
         each.accept(new Line(parse(line)));
       }
-    } catch (EOFException | ZipException killed) {
-      return;
     }
+  }
+
+  /**
+   * A stream that ends where a compressed file breaks off. The last lines before that are the ones that count: a process
+   * is often killed just after the operation that was blocked. A reader that got the failure instead would lose them with
+   * everything else it had not handed on yet.
+   */
+  private static InputStream untilItBreaksOff(InputStream packed) {
+    return new FilterInputStream(packed) {
+      @Override
+      public int read(byte[] bytes, int from, int length) throws IOException {
+        try {
+          return super.read(bytes, from, length);
+        } catch (EOFException | ZipException killed) {
+          return -1;
+        }
+      }
+    };
   }
 
   @SuppressWarnings("unchecked")
@@ -80,7 +99,7 @@ final class Recording {
     in.mark(2);
     boolean packed = in.read() == 0x1f && in.read() == 0x8b;
     in.reset();
-    return packed ? new GZIPInputStream(in, 1 << 16) : in;
+    return packed ? untilItBreaksOff(new GZIPInputStream(in, 1 << 16)) : in;
   }
 
   static Observation.Known observation(Map<?, ?> json) {

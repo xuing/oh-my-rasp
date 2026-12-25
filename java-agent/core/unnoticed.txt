@@ -1,0 +1,433 @@
+# What `gradle :core:mutation` breaks in the judgement without any test or any recorded operation of the corpus
+# noticing, each under the reason why it is still here. The check fails when a breakage is unnoticed and not
+# listed, and when a listed one is noticed, so this file follows the code. It may only get shorter: the number
+# of its entries is the ceiling "unnoticed_breakages" in scripts/ratchets.json.
+# To take an entry out, write the test in JudgeTest or the example in src/test/resources/tables.txt that fails
+# when the judgement is broken there.
+
+== The entry decides nothing, because another entry of the same table matches first: an argument is compared in lower case, so -e stands for -E, and the value of a one-letter option may follow it directly, so -T stands for -TT.
+CommandLine.INTERPRETERS: without perl -E
+CommandLine.OPTIONS: without zip -TT
+
+== One character of a set of separators, or one word of a short list inside a method, that no test and no recorded operation uses.
+Address.EXPECTED: without "ws"
+Address.EXPECTED: without "wss"
+Address.isRemote: without "jar:"
+Address.isRemote: without "\\\\"
+Address.isRemote: without "file"
+Address.isRemote: without "file://"
+Address.isRemote: without "localhost"
+Address.host: without '?' in "/?#\\:"
+Address.host: without '#' in "/?#\\:"
+Address.host: without '\' in "/?#\\:"
+Address.hostStart: without "\\\\"
+Address.hostStart: without '/' in "/?#\\"
+Address.hostStart: without '?' in "/?#\\"
+Address.hostStart: without '#' in "/?#\\"
+Address.hostStart: without '\' in "/?#\\"
+Address.isInside: without ".localhost"
+Address.isHosters: without "metadata.google.internal"
+Address.isHosters: without "fd00:ec2:"
+Assign.leavesTheObject: without '[' in ".[]'\""
+Assign.leavesTheObject: without ']' in ".[]'\""
+Assign.leavesTheObject: without ''' in ".[]'\""
+Assign.leavesTheObject: without '"' in ".[]'\""
+Assign.leavesTheObject: without "class"
+Assign.leavesTheObject: without "classLoader"
+Assign.leavesTheObject: without "protectionDomain"
+CommandLine.of: without "--"
+CommandLine.of: without "-" (3)
+CommandLine.of: without "/k"
+CommandLine.of: without "/r"
+CommandLine.of: without "p"
+CommandLine.of: without "sh"
+CommandLine.file: without "-"
+CommandLine.table: without "\n"
+CommandLine.table: without " "
+Database.decidedBy: without ';' in "&;,)"
+Database.decidedBy: without ',' in "&;,)"
+Database.decidedBy: without ')' in "&;,)"
+Database.isKnownAttack: without "detectcustomcollations=true"
+Evaluate.makesCode: without "new"
+Evaluate.isPlain: without '.' in ".#@]"
+Evaluate.isPlain: without '#' in ".#@]"
+Evaluate.isPlain: without '@' in ".#@]"
+Evaluate.isPlain: without ']' in ".#@]"
+Evaluate.isComparison: without '!' in "=!<>~"
+Evaluate.isComparison: without '<' in "=!<>~"
+Evaluate.isComparison: without '~' in "=!<>~"
+Evaluate.isComparison: without '~' in "=~"
+KnownAttack.namesCallback: without '-' in ".-"
+KnownAttack.isReverseShell: without "/dev/udp/"
+KnownAttack.isReverseShell: without "sh -i" (2)
+Part.separate: without '.' in "/.-"
+Places.isAbsolute: without "\\"
+Places.resolve: without "//"
+Places.resolve: without "."
+Places.resolve: without "./"
+Places.clean: without "//"
+Query.runsCode: without "derby.database.classpath"
+Query.isKnownAttack: without " "
+Query.isKnownAttack: without "jdbc:"
+Start.writesEntry: without ':' in ":;"
+Start.writesEntry: without ';' in ":;"
+Start.inShell: without '<' in "<>"
+Start.inShell: without '>' in "<>"
+Start.expands: without '{' in "({"
+Tokens.template: without '#' in "$#"
+Tokens.template: without '!' in "!@"
+Tokens.template: without '@' in "!@"
+Tokens.code: without '[' in ".(["
+Tokens.code: without '(' in "([{"
+Tokens.code: without '[' in "([{"
+Tokens.code: without '{' in "([{"
+Tokens.code: without ')' in ")]}"
+Tokens.code: without ']' in ")]}"
+Tokens.code: without '}' in ")]}"
+Tokens.next: without "/*"
+Tokens.isInsideComment: without "/*"
+Tokens.isInsideComment: without "/*!"
+Tokens.fillsInValues: without '+' in ",.+-*/%"
+Tokens.fillsInValues: without '*' in ",.+-*/%"
+Tokens.fillsInValues: without '/' in ",.+-*/%"
+Tokens.fillsInValues: without '%' in ",.+-*/%"
+Tokens.isSortOrder: without "nulls"
+Tokens.isSortOrder: without "first"
+Tokens.isSortOrder: without "last"
+Tokens.shape: without "'"
+Tokens.shape: without "/*!"
+Tokens.shape: without "/**/"
+Tokens.shape: without " "
+UseFile.isCode: without "<jsp:"
+UseFile.isCode: without "${"
+UseFile.isCode: without "#{"
+UseFile.inPath: without '"' in "\"'<>|,;&?=()#"
+UseFile.inPath: without ''' in "\"'<>|,;&?=()#"
+UseFile.inPath: without '<' in "\"'<>|,;&?=()#"
+UseFile.inPath: without '>' in "\"'<>|,;&?=()#"
+UseFile.inPath: without '|' in "\"'<>|,;&?=()#"
+UseFile.inPath: without ',' in "\"'<>|,;&?=()#"
+UseFile.inPath: without ';' in "\"'<>|,;&?=()#"
+UseFile.inPath: without '&' in "\"'<>|,;&?=()#"
+UseFile.inPath: without '?' in "\"'<>|,;&?=()#"
+UseFile.inPath: without '=' in "\"'<>|,;&?=()#"
+UseFile.inPath: without '(' in "\"'<>|,;&?=()#"
+UseFile.inPath: without ')' in "\"'<>|,;&?=()#"
+UseFile.inPath: without '#' in "\"'<>|,;&?=()#"
+WebPath.decode: without "%U"
+
+== A property of one language in the table of Language (what quotes, comments and escapes it has) that no test and no recorded operation depends on.
+Language.SQL: not false
+Language.SQL: without "--"
+Language.SQL: not true (2)
+Language.SQL: without "$"
+Language.SQL_BACKSLASH: without "'\"`"
+Language.SQL_BACKSLASH: not true
+Language.SQL_BACKSLASH: not true (2)
+Language.SQL_BACKSLASH: without "--"
+Language.SQL_BACKSLASH: without "#"
+Language.SQL_BACKSLASH: not true (3)
+Language.SQL_BACKSLASH: without "$"
+Language.LDAP: not false
+Language.LDAP: not false (2)
+Language.LDAP: not false (3)
+Language.XPATH: not false
+Language.XPATH: not false (2)
+Language.XPATH: not false (3)
+Language.XPATH: without "-"
+Language.EXPRESSION: not false
+Language.EXPRESSION: not true
+Language.EXPRESSION: without "//"
+Language.EXPRESSION: not true (2)
+Language.EXPRESSION: without "$"
+Language.SCRIPT: without "'\"`"
+Language.SCRIPT: not false
+Language.SCRIPT: not true
+Language.SCRIPT: without "//"
+Language.SCRIPT: not true (2)
+Language.SCRIPT: without "$"
+Language.TEMPLATE: not false
+Language.TEMPLATE: not false (2)
+Language.TEMPLATE: not false (3)
+Language.SHELL: not false
+Language.SHELL: not true
+Language.SHELL: not false (2)
+Language.WINDOWS_SHELL: without "\""
+Language.WINDOWS_SHELL: not false
+Language.WINDOWS_SHELL: not false (2)
+Language.WINDOWS_SHELL: not false (3)
+Language.WINDOWS_SHELL: without "/.-+:=,@~*?[]{}!'$\\#`"
+Language.<init>: not backslash
+Language.<init>: not blockComments
+
+== The edge of a comparison (< against <=): the two differ only when both sides are equal, and no test and no recorded operation puts them there. Not looked at one by one; some of these edges cannot be reached at all.
+Address.choosesProtocol: edge of scheme <= 1
+Address.destination: edge of host.indexOf('.') > 0
+Address.isOrdinary: edge of scheme > 0
+Address.isRemote: edge of scheme > 0
+Address.host: edge of end < 0
+Address.hostStart: edge of from < 0
+Address.hostStart: edge of "/?#\\".indexOf(url.charAt(end)) < 0
+Address.hostStart: edge of user < 0
+Address.isNumeric: edge of number(name) >= 0
+Address.isPrivate: edge of number >= 0
+Address.plain: edge of zone > 0
+Address.plain: edge of number >= 0
+Address.withPlainHost: edge of plain.indexOf(':') < 0
+Address.groups: edge of gap < 0 (2)
+Address.groups: edge of size > 7
+Address.readGroups: edge of field.indexOf('.') >= 0
+Address.readGroups: edge of last < 0
+Address.number: edge of field >= 1L << bits
+Address.field: edge of from < digits.length()
+CommandLine.of: edge of program + 1 < argv.size() (2)
+CommandLine.of: edge of argv.get(program).indexOf('=') > 0
+CommandLine.of: edge of i < last
+CommandLine.of: edge of argv.get(i).indexOf('c') < 0
+CommandLine.of: edge of script < last
+CommandLine.of: edge of i < last (2)
+CommandLine.of: edge of i < last (3)
+CommandLine.file: edge of script >= 0
+CommandLine.file: edge of path.indexOf('\\') < 0
+CommandLine.file: edge of i < argv.size()
+CommandLine.isScript: edge of script >= 0
+CommandLine.runsCode: edge of equals < 0
+Database.decidedBy: edge of remote >= 0
+Database.decidedBy: edge of equals >= 0
+Database.decidedBy: edge of from > 0
+Database.optionDecides: edge of value.indexOf(':') > 0
+Database.isKnownAttack: edge of script >= 0
+Database.namesAnUnexpectedType: edge of dot <= 0
+Database.namesAnUnexpectedType: edge of word > dot + 1
+Evaluate.isPlain: edge of i < 1
+Evaluate.isPlain: edge of ".#@]".indexOf(text.charAt(tokens.list().get(i - 1).from())) < 0
+Evaluate.isComparison: edge of equals > 0
+Evaluate.isComparison: edge of equals + 1 < text.length()
+Include.isBeside: edge of end > 0
+KnownAttack.namesCallback: edge of at - from > 6
+KnownAttack.isReverseShell: edge of script.indexOf("/dev/tcp/") < 0
+KnownAttack.isReverseShell: edge of script.indexOf("/dev/udp/") < 0
+KnownAttack.isReverseShell: edge of at >= 0
+Part.split: edge of text.length() >= COMMON
+Part.cover: edge of size >= text.length()
+Part.cover: edge of text.length() > 1
+Part.cover: edge of at >= 0
+Part.coverStretches: edge of from + COMMON <= text.length()
+Part.touches: edge of from < this.to
+Part.touches: edge of this.from < to
+Part.separate: edge of at < 0
+Part.edge: edge of at < 0
+Places.namesPrivate: edge of part.from() >= name
+Places.namesPrivate: edge of part.to() <= name
+Places.suffix: edge of stream > 0
+Places.suffix: edge of at < 0
+Places.isAbsolute: edge of path.length() > 2
+Places.climbs: edge of at <= path.length()
+Places.climbs: edge of size > 0
+Places.hasDirectories: edge of resolve(path).indexOf('/', 1) > 0
+Places.resolve: edge of clean.length() > 1
+Query.isKnownAttack: edge of text.indexOf("://") < 0
+Query.isKnownAttack: edge of text.indexOf(".exec") < 0
+Serve.decidedBy: edge of part.to() > path.lastIndexOf('/') + 1
+Start.decidedBy: edge of index > line.program()
+Start.isKnownAttack: edge of inline >= 0
+Start.writesEntry: edge of part.to() > value
+Start.writesEntry: edge of part.from() <= value
+Start.writesEntry: edge of ":;".indexOf(setting.charAt(part.from() - 1)) >= 0
+Start.inShell: edge of "<>".indexOf(script.charAt(token.from())) < 0
+Start.inShell: edge of part.from() <= token.from()
+Start.expands: edge of i < Math.min(literal.to(), part.to())
+Start.expands: edge of i + 1 < script.length()
+Tokens.template: edge of code < text.length()
+Tokens.template: edge of "!@".indexOf(text.charAt(code)) >= 0
+Tokens.template: edge of code < text.length() (2)
+Tokens.template: edge of code >= text.length()
+Tokens.template: edge of at > said
+Tokens.template: edge of said < text.length()
+Tokens.code: edge of next < text.length()
+Tokens.code: edge of "([{".indexOf(c) >= 0
+Tokens.code: edge of ")]}".indexOf(c) >= 0
+Tokens.next: edge of end < 0
+Tokens.next: edge of end < 0 (2)
+Tokens.next: edge of end >= 0
+Tokens.insideOne: edge of token.to <= from
+Tokens.insideOne: edge of token.from <= from
+Tokens.insideOne: edge of to <= token.to
+Tokens.insideOne: edge of to < token.to + (token.closed ? 0 : 1)
+Tokens.isInsideComment: edge of from >= comment.from + 2
+Tokens.isInsideComment: edge of to <= comment.to - (block && comment.closed ? 2 : 0)
+Tokens.fillsInValues: edge of --depth < 0
+Tokens.dropRepeated: edge of before >= 0
+Tokens.has: edge of at + words.size() > list.size()
+UseFile.namesPage: edge of part.from() < path.length() - Places.runnableSuffix(path).length()
+UseFile.around: edge of from < 0
+UseFile.inPath: edge of "\"'<>|,;&?=()#".indexOf(c) < 0
+WebPath.isAmbiguous: edge of round < 4
+WebPath.endsInParameter: edge of parameter < 0
+WebPath.hasSegmentOfDots: edge of at <= path.length()
+WebPath.hasSegmentOfDots: edge of end < 0
+WebPath.hasSegmentOfDots: edge of end > at
+WebPath.decode: edge of path.indexOf('%') < 0
+WebPath.decode: edge of wide >= 0
+WebPath.decode: edge of hex(path, at + 4, 2) >= 0x80
+WebPath.hex: edge of from + digits > text.length()
+
+== A condition, a returned value or a constant that no test and no recorded operation depends on. Not looked at one by one: each is either a case that deserves a test or code that decides nothing.
+Address.isRemote: not true
+Address.isRemote: not true (2)
+Address.isRemote: not clean.regionMatches(true, 0, "file://", 0, 7)
+Address.isRemote: not true (3)
+Address.isRemote: not host(clean).equals("localhost")
+Address.hostStart: returns 0 for 2
+Address.hostStart: not end < url.length()
+Address.hostStart: not "/?#\\".indexOf(url.charAt(end)) < 0
+Address.plain: returns nothing for host
+Address.withPlainHost: not host.isEmpty()
+Address.withPlainHost: returns nothing for text
+Address.withPlainHost: returns nothing for text.substring(0, from) + (plain.indexOf(':') < 0 ? plain : '[' + plain + ']') + text.subs...
+Address.withPlainHost: not plain.indexOf(':') < 0
+Address.inside: not groups[5] == 0
+Address.inside: not groups[6] != 0
+Address.readGroups: not i < field.length()
+Assign.whole: another Choice.CHANGE_SETTINGS
+Choice.COMMAND_GRAMMAR: another Content.MAY_NOT
+Choice.RUN_SCRIPT: another Content.MAY_NOT
+Choice.DEPLOY: another Content.MAY_NOT
+Choice.CHANGE_SETTINGS: another Content.MAY_NOT
+Choice.CONNECT_PRIVATE: another Content.MAY
+Choice.MISLEAD_CHECK: another Content.MAY
+Choice.KNOWN_ATTACK: another Content.MAY_NOT
+Choice.when: another Action.ALLOW
+Choice.when: another Action.ALLOW (2)
+CommandLine.of: not script < last
+CommandLine.of: another Language.SHELL
+CommandLine.of: not option.equals("/k")
+CommandLine.of: not option.equals("/r")
+CommandLine.of: not name.startsWith("p")
+CommandLine.of: another Language.SHELL (2)
+CommandLine.of: another Language.EXPRESSION
+CommandLine.table: returns nothing for Map.copyOf(table)
+Connect.whole: another Choice.CONNECT_INSIDE
+Create.whole: another Choice.CREATE_TYPE
+Database.whole: returns nothing for decidedBy(0, new Part(Author.CONTENT, 0, url.length(), null, null))
+Database.whole: another Author.CONTENT
+Database.decidedBy: not part.covers(equals + 1, to)
+Database.isDangerous: not optionDecides(option.toLowerCase(Locale.ROOT), value) != null
+Database.namesAnUnexpectedType: not i < value.length()
+Database.namesAnUnexpectedType: not false (2)
+Evaluate.whole: another Choice.WRITE_CODE
+Evaluate.makesCode: another Kind.WORD
+Evaluate.makesCode: not part.covers(token.from(), after.to())
+Evaluate.isPlain: not i < 1
+Include.whole: returns a Choice for nothing
+Include.decidedBy: another Author.CONTENT
+Judge.judge: not verdict.action() == Action.BLOCK (2)
+Judge.judge: another Action.BLOCK (3)
+Judge.judge: another Author.UNKNOWN (2)
+Judge.asked: returns nothing for look(new Observation.Known(operation, List.of(), Set.of(), request, null, List.of()), List...
+Judge.look: another Author.UNKNOWN
+Judge.asUsual: another Request.Caller.LET_IN
+Judge.nobodyNames: not false
+Judge.nobodyNames: not false (4)
+KnownAttack.isCallback: not name.length() == service.length()
+KnownAttack.isReverseShell: not script.indexOf("/dev/udp/") < 0
+KnownAttack.isReverseShell: not at + 5 == script.length()
+Load.whole: returns nothing for library || Address.isRemote(from) ? Choice.LOAD_CODE : null
+Load.whole: not library
+Load.whole: not Address.isRemote(from)
+Load.whole: another Choice.LOAD_CODE
+Operation.isTelling: not true
+Operation.shape: returns nothing for this
+Part.split: another Author.UNKNOWN
+Part.split: not false
+Part.mark: not false
+Part.Pairs.mayShare: not false
+Part.Pairs.pair: returns 0 for (text.charAt(at - 1) * 67 + text.charAt(at)) & 4095
+Part.isOfAnotherPath: not false
+Places.suffix: not at < 0
+Places.isAbsolute: not path.startsWith("\\")
+Places.isAbsolute: not path.length() > 2
+Places.isAbsolute: not path.charAt(1) == ':'
+Places.climbs: not size == 1
+Places.resolve: not clean.charAt(0) == '/'
+Places.clean: not end > 0
+Query.whole: another Choice.QUERY_GRAMMAR
+Query.runsCode: not list.get(i).kind() == Kind.LITERAL
+Query.runsCode: another Kind.LITERAL
+Query.runsCode: not true
+Query.runsCode: not true (2)
+Query.isKnownAttack: another Author.UNKNOWN
+Query.isKnownAttack: not false (3)
+Request.climbs: not Places.climbs(input.text())
+Request.climbs: not true
+Request.climbs: not false
+Request.Input.isReturnAddress: not isReturnAddress(place)
+Resolve.whole: returns a Choice for nothing
+Resolve.decidedBy: returns a Choice for nothing
+Start.decidedBy: not index == line.script()
+Start.decidedBy: returns nothing for Tokens.of(argument, line.language()).fillsInValues(part) ? null : Choice.START_PROGRAM
+Start.decidedBy: another Choice.START_PROGRAM (2)
+Start.writesEntry: not ":;".indexOf(setting.charAt(part.from() - 1)) >= 0
+Start.inShell: not "<>".indexOf(script.charAt(token.from())) < 0
+Start.inShell: not part.from() <= token.from()
+Start.inShell: not CommandLine.runsCode(tokens.first(), tokens.text(token))
+Start.inShell: another Choice.COMMAND_GRAMMAR (2)
+Start.inShell: not part.covers(token.from(), token.to())
+Start.inShell: returns nothing for command ? Choice.START_PROGRAM : null
+Start.inShell: another Choice.START_PROGRAM
+Start.expands: not c == '`'
+Start.expands: not false (2)
+Tokens.of: not language.isShell()
+Tokens.template: not code < text.length()
+Tokens.template: not at > said
+Tokens.template: another Kind.TEXT
+Tokens.template: not true
+Tokens.template: not said < text.length()
+Tokens.template: another Kind.TEXT (2)
+Tokens.template: not true (2)
+Tokens.code: not depth == 0
+Tokens.code: not braces (2)
+Tokens.code: not depth == 0 (2)
+Tokens.code: not braces (3)
+Tokens.code: not next == text.length()
+Tokens.code: not text.charAt(next) != '('
+Tokens.code: not depth == 0 (3)
+Tokens.code: another Language.EXPRESSION
+Tokens.code: not "([{".indexOf(c) >= 0
+Tokens.code: not ")]}".indexOf(c) >= 0
+Tokens.next: another Kind.COMMENT
+Tokens.next: not true
+Tokens.next: not language.blockComments
+Tokens.next: not language.backslash
+Tokens.next: not language.isShell() (2)
+Tokens.next: not language.backslash (2)
+Tokens.next: not language.backslash (3)
+Tokens.next: another Kind.NUMBER
+Tokens.next: not true (2)
+Tokens.next: not true (3)
+Tokens.literal: not language.backslash
+Tokens.literal: not language == Language.SHELL
+Tokens.literal: another Language.SHELL
+Tokens.literal: not quote == '\''
+Tokens.literal: another Kind.LITERAL (2)
+Tokens.insideOne: not token.from <= from
+Tokens.insideOne: not token.closed
+Tokens.insideOne: not false (2)
+Tokens.isInsideComment: not text.startsWith("/*", comment.from)
+Tokens.isInsideComment: not comment.closed
+Tokens.fillsInValues: not --depth < 0
+Tokens.shape: not text.startsWith("/*!", token.from)
+UseFile.isScript: not Places.isScript(path)
+UseFile.whole: another Choice.READ_ELSEWHERE
+UseFile.decidedBy: another Choice.WRITE_ELSEWHERE
+UseFile.isHarmless: not Places.climbs(path)
+UseFile.isHarmless: not request.climbs()
+UseFile.isTelling: not isRare()
+UseFile.isTelling: not isPage()
+UseFile.isTelling: not isCodeInPlace()
+UseFile.isTelling: not changes()
+UseFile.isTelling: not Places.isPrivate(path)
+UseFile.isTelling: not Places.isSystemScript(path)
+UseFile.around: not inPath(known.charAt(from - 1))
+WebPath.isAmbiguous: not true (4)
+WebPath.decode: not value == 0xC1

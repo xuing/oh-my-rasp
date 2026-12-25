@@ -8,7 +8,8 @@ tasks.jar { archiveBaseName.set("ohmyrasp-agent-core") }
 
 dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter:6.1.3")
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher:6.1.3")
+    // The mutation check starts the unit tests itself, once for every breakage.
+    testImplementation("org.junit.platform:junit-platform-launcher:6.1.3")
 }
 
 // The agent runs this inside calls the JDK makes while it starts. A string concatenation or lambda call site links on
@@ -26,3 +27,30 @@ val agentClasses = configurations.create("agentClasses") {
 artifacts {
     add(agentClasses.name, tasks.compileJava.flatMap { it.destinationDirectory }) { builtBy(tasks.compileJava) }
 }
+
+// The corpus: operations that real programs did, recorded once and judged again by CorpusTest on every build.
+// docs/development/regression.md says what each of these steps can and cannot show.
+val corpus = layout.projectDirectory.dir("../corpus")
+tasks.test {
+    inputs.dir(corpus)
+    maxHeapSize = "2g"
+}
+
+fun tool(name: String, about: String, main: String, arguments: () -> List<String>) = tasks.register<JavaExec>(name) {
+    group = "verification"
+    description = about
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("io.ohmyrasp.agent.core.$main")
+    maxHeapSize = "6g"
+    argumentProviders.add(CommandLineArgumentProvider { arguments() })
+}
+
+// Paths are given from java-agent, where the recordings and the lists are.
+fun given(name: String) = (findProperty(name) as String?)?.split(",").orEmpty().map { rootProject.file(it).path }
+
+tool("corpus", "Makes ../corpus again: from the recordings below -Praw=DIRECTORY,..., and without them from itself after a change of the judgement.",
+    "Corpus") { listOf(corpus.asFile.path) + given("raw") }
+tool("mutation", "Breaks the judgement in every place where it decides, and fails when a breakage that no test notices is not in unnoticed.txt.",
+    "Mutation") { listOf(corpus.asFile.path, "unnoticed.txt") + given("report") }
+tool("choose", "Chooses the test classes of an application from -Precording=DIRECTORY, a complete run with the recorder, into -Pchosen=FILE.",
+    "Classes") { given("recording") + given("chosen") }
