@@ -126,18 +126,19 @@ public final class Judge {
 
   /** What is an attack when a stranger does it, and the ordinary use of a product when others do. */
   private Action asUsual(Choice choice, Part part, String text) {
-    // Who handed in the script that is at work, or else who is being served.
-    Request.Caller caller = seen.content() instanceof Content content && content.by() != null ? content.by() : caller();
+    // Who handed in the script that is at work, when it says this, or else who is being served.
+    Content sent = seen.content() instanceof Content content && content.outside() && (part.known() == null || content.holds(text.substring(part.from(), part.to()))) ? content : null;
+    Request.Caller caller = sent != null && sent.by() != null ? sent.by() : caller();
     boolean letIn = caller == Request.Caller.LET_IN;
     boolean isStranger = caller == Request.Caller.STRANGER;
     boolean isPeer = caller == Request.Caller.PEER;
     boolean isHere = request != null && request.from() == Request.From.HERE;
     // Running code is what a script engine is for. A product that runs its own scripts, or offers an engine to the
     // people it let in, does what it was built to do. A stranger's request has no business there.
-    if (seen.content() instanceof Content content && content.kind() == Content.Kind.SCRIPT) {
-      if (part.author() == Author.CONTENT) return request == null ? Action.ALLOW : Action.RECORD;
-      if (letIn && content.outside()) return Action.RECORD;
-    }
+    boolean isScript = seen.content() instanceof Content content && content.kind() == Content.Kind.SCRIPT;
+    if (isScript && part.author() == Author.CONTENT) return request == null ? Action.ALLOW : Action.RECORD;
+    // Whoever writes the pages of a wiki asks it for what they show.
+    if (letIn && sent != null && (isScript || choice == Choice.QUERY_GRAMMAR)) return Action.RECORD;
     // What people whom the program let in have sent before is how they set it up.
     boolean isSetting = letIn && part.author() == Author.OUTSIDE && request != null && request.isAnswered();
     return switch (choice) {

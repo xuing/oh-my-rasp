@@ -7,6 +7,8 @@ import io.ohmyrasp.agent.core.Written;
 import io.ohmyrasp.agent.http.RequestBodySnapshot;
 import io.ohmyrasp.agent.model.RequestContext;
 import java.lang.ref.SoftReference;
+import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -24,6 +26,8 @@ abstract class Sent implements Request {
   private static final Set<String> FORM = Set.of("application/x-www-form-urlencoded", "multipart/form-data", "text/plain");
   private static final SoftReference<Written> NOTHING = new SoftReference<>(null);
 
+  /** Where the applications are unpacked that came with this. */
+  private volatile Set<Path> applications = Set.of();
   private volatile SoftReference<Written> written = NOTHING;
   private volatile int changes;
 
@@ -106,6 +110,19 @@ abstract class Sent implements Request {
   /** Whether the client sent {@code text}, alone or inside something longer. */
   final boolean brought(String text) {
     return index().holds(text, false) || text.length() >= LONG && index().isIn(text, LONG);
+  }
+
+  /** Somebody who may sent an application with this. The server unpacks it into {@code directory}. */
+  void brings(Path directory) {
+    var all = new HashSet<Path>(applications);
+    all.add(directory);
+    applications = all;
+  }
+
+  /** Whether {@code file} belongs to one of the applications that came with this. */
+  final boolean brought(Path file) {
+    for (Path application : applications) if (file != null && file.startsWith(application)) return true;
+    return false;
   }
 
   /** Whom the program let in, by its own {@code login} or because the client shows a secret of its configuration. */

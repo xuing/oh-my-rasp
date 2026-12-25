@@ -118,11 +118,21 @@ final class Live implements Observation {
   }
 
   /**
+   * Whether the file that {@code found} is about belongs to an application which the same message brought. Its pages can do no
+   * more than the rest of it, and somebody who may bring that sent them.
+   */
+  boolean isUnpacked(Verdict found) {
+    return found.choice() != null && request != null && operation instanceof UseFile file && request.brought(Keeping.path(file.path()));
+  }
+
+  /**
    * What the program does by itself, nobody can ask for later. The same is true once it did it for somebody who may ask: a
    * timer goes again and again where he once sent it. For others it is no habit, or they could ask for less first, and then
    * for more.
    */
   void remember(Verdict found) {
+    if (found.action() != Action.BLOCK && request != null && operation instanceof UseFile file && file.kept() == UseFile.Kept.TO_RUN
+        && UseFile.unpacked(file.path()) instanceof String directory && WebRoots.starts(directory) && request.caller() == Caller.LET_IN) request.brings(Keeping.path(directory));
     if (found.choice() != null && found.author() != Author.UNKNOWN) {
       if (isLate && (found.action() == Action.ALLOW || found.action() == Action.RECORD && request.caller() == Caller.LET_IN)) Habits.add(operation);
     } else if (found.action() != Action.BLOCK) {

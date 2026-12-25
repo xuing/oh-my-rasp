@@ -88,6 +88,7 @@ Some products exist to do what would be an attack elsewhere: a database console 
 |---|---|
 | `query_grammar`, `write_code`, `run_script`, `deploy` | a user who is logged in sends the **whole** query, script or application. The program may have filled in places that he left open, such as `${day}`. A piece that breaks out of a value is blocked for everybody. |
 | `query_grammar`, and scripts in a programming language | the agent cannot tell whether the client is logged in, and it sends the whole question. If the agent knows that nobody is logged in, it blocks. |
+| `query_grammar` | the question stands in a template that a logged-in user sent, as in the preview of a wiki page. |
 | `query_grammar` | a logged-in user looks for `jo*` in a directory. Anybody else could log in as `*` that way, so it is blocked. |
 | `write_runnable` | a logged-in user edits a page, and the program's own code knows how the names of pages end. |
 | `read_elsewhere`, `write_elsewhere` | the agent cannot tell whether the client is logged in, and it gives the **whole** path to an ordinary file. For a logged-in user that passes without a record, unless it puts code in place. Somebody who is known not to be logged in is blocked. A path with `../`, or a place of the operating system, is blocked for everybody. |
@@ -97,7 +98,9 @@ Some products exist to do what would be an attack elsewhere: a database console 
 | `start_program`, `load_code`, `read_private`, `connect_inside` | a logged-in user sent the value in an earlier request that was already answered. What administrators send and the program uses later is configuration. |
 | `page_grammar` | a page of the same site sent the request, so somebody sees what he typed himself, as in the preview of an editor. [More about pages](#pages-that-go-to-a-browser) |
 
-What a script does while it runs is judged by the same four questions. A script of a logged-in user may start programs, and the agent records it.
+What a script does while it runs is judged by the same four questions. A script of a logged-in user may start programs, and the agent records it. That covers what stands in his script and nothing else. When a script of the product starts the program that a request names, the agent blocks it, also when the request holds a copy of that script.
+
+Whoever may bring an application brings the files in it. When the server unpacks the archive beside it, its pages and what lies in its `WEB-INF` pass without a record.
 
 The agent knows a login from the servlet API (`getUserPrincipal`), Spring Security, Apache Shiro and Sureness, and in products with a login of their own: OFBiz, Openfire, Keycloak, SonarQube, Solr, XXL-JOB and DolphinScheduler. If your product has a login of its own that is not in this list, the agent reads *not known*, which is stricter than *logged in*.
 

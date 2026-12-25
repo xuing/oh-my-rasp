@@ -434,7 +434,7 @@ public final class Arrivals {
   }
 
   /** The message with what this thread serves: {@code request} if a servlet container says so, and else what it read last. */
-  private static Arrival served(Object request) {
+  static Arrival served(Object request) {
     Arrival here = here();
     if (!(Ask.of(request, "getRemotePort") instanceof Integer port)) return here;
     String address = Address.plain(Ask.text(request, "getRemoteAddr"));

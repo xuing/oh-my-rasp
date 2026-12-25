@@ -97,7 +97,7 @@ public final class Operations {
         try {
           if (seen.isLoaders()) return null;
           Verdict verdict = Checkpoint.judge(seen);
-          if (seen.isAskedAnyway(verdict)) verdict = Verdict.NOTHING;
+          if (seen.isAskedAnyway(verdict) || seen.isUnpacked(verdict)) verdict = Verdict.NOTHING;
           seen.verdict = verdict;
           RequestContext asking = seen.request() instanceof Arrival arrival ? arrival.context() : request;
           seen.remember(verdict);
@@ -621,10 +621,10 @@ public final class Operations {
     fill(path, bytes, 0, bytes.length);
   }
 
-  /** Whether the file called {@code path} holds no code. Every line of every log comes by here. */
+  /** Whether the file called {@code path} holds no code that can be read. Every line of every log comes by here. */
   private static boolean isPlain(String path) {
     if (path == null || path == plainFile) return true;
-    if (UseFile.isRunnable(path) || UseFile.isScript(path)) return false;
+    if (UseFile.isScript(path) || UseFile.isRunnable(path) && UseFile.unpacked(path) == null) return false;
     plainFile = path;
     return true;
   }

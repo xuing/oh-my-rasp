@@ -33,6 +33,11 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
     return Places.runnableSuffix(path) != null;
   }
 
+  /** Where a server unpacks the application that the file is, or null when it is none. */
+  public static String unpacked(String path) {
+    return Places.isApplication(path) ? path.substring(0, path.length() - Places.runnableSuffix(path).length()) : null;
+  }
+
   /** Whether the file is a script that another program is going to run. */
   public static boolean isScript(String path) {
     return Places.scriptLanguage(path) != null;

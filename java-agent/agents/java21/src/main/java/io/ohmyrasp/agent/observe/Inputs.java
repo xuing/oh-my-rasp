@@ -6,6 +6,7 @@ import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.http.RequestBodySnapshot;
 import io.ohmyrasp.agent.model.RequestContext;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -38,6 +39,13 @@ final class Inputs extends Sent {
     Inputs last = LAST.get();
     if (last == null || last.context != context) LAST.set(last = new Inputs(context));
     return last;
+  }
+
+  /** Another thread may unpack it later, and only knows what came in over the connection. */
+  @Override
+  void brings(Path directory) {
+    super.brings(directory);
+    if (Arrivals.served(ServedRequest.object()) instanceof Arrival message) message.brings(directory);
   }
 
   /** The request is answered. What it said can take a lot of room, and nobody needs it any more. */

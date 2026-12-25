@@ -40,6 +40,20 @@ class ContentTest {
     write("/srv/webapps/shop.war").serving().isRecorded(Choice.DEPLOY);
   }
 
+  /** As in XWiki: a page asks the wiki something, and the program writes the beginning of the question. */
+  @Test
+  void whoeverMayWriteATemplateMayAskTheDatabaseInIt() {
+    String typed = "where doc.space = :space order by doc.date desc";
+    String page = "#foreach ($each in $services.query.xwql(\"" + typed + "\").execute()) $each #end";
+    String question = " select doc.fullName from XWikiDocument as doc " + typed + " ";
+    sql(question).interpretsWhatItSent(Kind.EXPRESSION, page).byUser().isRecorded(Choice.QUERY_GRAMMAR);
+    sql(question).interpretsWhatItSent(Kind.EXPRESSION, page).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    // The text is only shown there, and he reached the question in another way.
+    sql(question).interprets(Kind.EXPRESSION, "$title").sends("parameter text", typed + " limit 1").sends("parameter order", typed).byUser().isBlocked(Choice.QUERY_GRAMMAR);
+    // To start a program is not what a template is for, whoever wrote it.
+    start("id").interpretsWhatItSent(Kind.EXPRESSION, "$tools.run('id')").byUser().isBlocked(Choice.START_PROGRAM);
+  }
+
   /** Scripts begin alike, whoever wrote them. */
   @Test
   void aScriptIsNotWrittenByATemplateThatBeginsLikeIt() {

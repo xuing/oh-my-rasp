@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import io.ohmyrasp.agent.fake.Directory;
+import io.ohmyrasp.agent.fake.FakeApplication;
 import io.ohmyrasp.agent.fake.FakeRequest;
 import io.ohmyrasp.agent.observe.Login;
 import java.net.InetAddress;
@@ -15,6 +16,7 @@ import java.net.URL;
 import java.net.URLConnection;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -291,6 +293,24 @@ class ConnectionsTest extends ProgramTest {
     arrivesFrom(FAR, asksFor("http://10.0.0.58:8080/stop"));
     CompletableFuture.runAsync(() -> refused(() -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://10.0.0.58:8080/stop").toURL()))).join();
     assertEquals(List.of("connect_private block"), events());
+  }
+
+  /** Many servers look for new applications in a thread of their own. */
+  @Test
+  void aServerMayUnpackLaterWhatSomebodyBrought() {
+    var manager = new FakeApplication(Path.of("/srv/apps/manager"));
+    for (boolean isLetIn : new boolean[] {true, false}) {
+      String name = isLetIn ? "garden" : "pond";
+      String brings = "/deploy?path=/" + name + "&holds=" + name + "-tips.jsp";
+      arrives("netty", "POST " + brings + " HTTP/1.1\r\nHost: shop\r\n\r\n");
+      serve(FakeRequest.form(brings).from("192.0.2.1", 4711).in(manager).user(isLetIn ? "alice" : null), () -> allowed(() -> OhMyRaspHooks.beforeWrite("/srv/apps/" + name + ".war")));
+      Executable unpacks = () -> OhMyRaspHooks.beforeWrite("/srv/apps/" + name + "/" + name + "-tips.jsp");
+      CompletableFuture.runAsync(() -> {
+        if (isLetIn) allowed(unpacks);
+        else refused(unpacks);
+        refused(() -> OhMyRaspHooks.beforeWrite("/srv/apps/shop/" + name + "-tips.jsp"));
+      }).join();
+    }
   }
 
   /** The program goes there for one of them, so the other one does not matter, not even before the first time. */

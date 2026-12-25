@@ -11,6 +11,7 @@ import io.ohmyrasp.agent.fake.FakeRequest;
 import io.ohmyrasp.agent.fake.FakeResponse;
 import io.ohmyrasp.agent.log.JsonEventLogger;
 import io.ohmyrasp.agent.observe.Checkpoint;
+import io.ohmyrasp.agent.observe.Forgotten;
 import io.ohmyrasp.agent.runtime.Installation;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -61,6 +62,7 @@ public abstract class ProgramTest {
   final void uninstall() {
     OhMyRaspHooks.reportTo(null);
     Checkpoint.witness = null;
+    Forgotten.applications();
     Installation.isNew();
   }
 

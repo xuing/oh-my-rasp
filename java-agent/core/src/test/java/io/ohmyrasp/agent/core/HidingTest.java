@@ -4,6 +4,7 @@ import static io.ohmyrasp.agent.core.Seen.connect;
 import static io.ohmyrasp.agent.core.Seen.sql;
 import static io.ohmyrasp.agent.core.Seen.start;
 
+import io.ohmyrasp.agent.core.Content.Kind;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -41,6 +42,28 @@ class HidingTest {
       connect(url).sends("header referer", url + more).sends("query url", url + more).byStranger().isBlocked(Choice.CONNECT_INSIDE);
       connect(url).sends("query url", url + more).sends("header referer", url + more).byStranger().isBlocked(Choice.CONNECT_INSIDE);
     }
+  }
+
+  /** Many products run scripts and templates that people write in them. Their own ones are no secret, so anybody can send one along. */
+  @Test
+  void whoSendsAScriptOfTheProgramAlongDidNotWriteWhatItWorksOn() {
+    String script = "tools.run(params.name)";
+    start("id").interprets(Kind.SCRIPT, script).sends("parameter name", "id").byUser().isBlocked(Choice.START_PROGRAM);
+    start("id").interprets(Kind.SCRIPT, script).sends("parameter name", "id").sends("parameter note", script).byUser().isBlocked(Choice.START_PROGRAM);
+    start("id").interpretsWhatWasSentBy(Request.Caller.LET_IN, script).sends("parameter name", "id").byStranger().isBlocked(Choice.START_PROGRAM);
+    String page = "#foreach ($each in $shop.goods($request.sort)) $each #end";
+    String statement = "SELECT name FROM goods ORDER BY name, (select 1) DESC, id";
+    sql(statement).interprets(Kind.EXPRESSION, page).sends("parameter sort", "name, (select 1)").byUser().isBlocked(Choice.QUERY_GRAMMAR);
+    sql(statement).interprets(Kind.EXPRESSION, page).sends("parameter sort", "name, (select 1)").sends("parameter note", page).byUser().isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
+  /** The same script in a form or in a document has other signs before its quotes. */
+  @Test
+  void aScriptIsHisInEveryFormInWhichHeSendsIt() {
+    String script = "['sh', '-c', \"echo \\\"it's done\\\"; id\"].execute()";
+    Seen console = start("sh", "-c", "echo \"it's done\"; id").interprets(Kind.SCRIPT, script);
+    console.sends("parameter script", script).sends("parameter json", "{\"script\": \"" + script.replace("\\", "\\\\").replace("\"", "\\\"") + "\"}")
+        .byUser().isRecorded(Choice.START_PROGRAM);
   }
 
   /** One word is in a request by chance, but not beside the whole command. */
