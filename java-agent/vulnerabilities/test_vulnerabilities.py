@@ -30,6 +30,26 @@ class LabelsTest(unittest.TestCase):
         }.items():
             self.assertEqual(expected, label(text), text)
 
+    def test_a_stored_script_is_told_from_one_that_the_request_brings(self):
+        for text, expected in {
+            'JBossWeb Bayeux has reflected XSS': 'script in the browser',
+            'Zimbra Collaboration 8.7.x - 8.8.11P2 contains non-persistent XSS.': 'script in the browser',
+            'Cookie Dump Servlet stored XSS vulnerability in jetty though 6.1.20.': 'stored script in the browser',
+            'Synacor Zimbra Collaboration Suite (ZCS) before 8.8.3 has Persistent XSS.': 'stored script in the browser',
+            'In JetBrains TeamCity before 2026.2.1, 2026.1.5 stored and reflected XSS in Space project connection dialogs was possible': 'stored script in the browser',
+            'An issue was discovered in WSO2 API Manager 2.1.0 and 2.6.0. A DOM-based XSS exists in the store part of the product.': 'script built in the browser',
+        }.items():
+            self.assertEqual(f'text run by the browser > {expected}', label(text), text)
+
+    def test_a_forged_request_counts_for_what_the_server_does(self):
+        for text, expected in {
+            'Allows remote attackers to hijack the authentication of administrators for requests that execute arbitrary code via the script parameter to admin/scripting.jsp.': 'code run in the JVM',
+            'A cross-site request forgery (CSRF) vulnerability in Jenkins HTMLResource Plugin 1.02 and earlier allows attackers to delete arbitrary files on the Jenkins controller file system.': 'file deleted',
+            'Novell iManager 2.7.x before 2.7 SP7 Patch 10 HF1 and NetIQ iManager 3.x before 3.0.3.1 have persistent CSRF in object management.': 'browser sent elsewhere',
+            'The vulnerability allows an attacker to send a maliciously crafted URL which could result in redirecting the user to a malicious webpage or downloading a malicious file.': 'browser sent elsewhere',
+        }.items():
+            self.assertEqual(f'request forged through a browser > {expected}', label(text, 352), text)
+
     def test_the_number_goes_before_the_words(self):
         self.assertEqual('object rebuilt from data > object built from data', label('Allows a remote attacker to execute an OS command.', 502))
 

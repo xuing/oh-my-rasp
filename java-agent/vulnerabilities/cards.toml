@@ -418,38 +418,103 @@ ordinary = [
 
 [[card]]
 id = "script"
-title = "Text runs as a script in somebody's browser"
+title = "Text from a request runs as a script in somebody's browser"
 operations = ["script in the browser"]
 why = """
-The program puts text from one client into a page for another and does not write `<` as `&lt;`. The browser takes the text for a part of the
-page and runs the script in it."""
+The program puts text from a request into the page that answers it and does not write `<` as `&lt;`. The browser takes the text for a part of
+the page and runs the script in it. So an attacker sends somebody a link, or has a page of his own send a form, and his script runs with
+the login of whoever opens it."""
 facts = """
-The finished page and the place of the text in it, how the browser of the reader will read it, and whether the program meant to allow markup
-there."""
+What the program writes into the page, read as a browser reads it: where a tag begins, where the value of an attribute ends, what a script
+is. Which text came with a link or a form. And whether a page of the same site caused the request, which the browser says in a header."""
+principle = """
+A client may fill in a value of a page, and only the program may write its grammar. The agent reads the page while the program writes it, and
+looks at every place where a browser runs something: a script, a handler such as `onclick`, an address that begins with `javascript:`, a tag
+that loads a script or another page. When text from a link or a form wrote what makes the place run, no more of the page goes out. When a
+page of the same site caused the request, somebody sees what he typed himself, and that is only recorded."""
+elsewhere = """
+Every page goes from the program to the server, whatever library made it, and there the agent stands. How a browser reads a page is the same
+for all of them."""
+alike = """
+A search for `a < b`, `O'Neill` or `<script>` that the page shows encoded, next to scripts of its own. A text with `<b>` and a link. An
+editor who looks at the page that he is writing, with a film in an `<iframe>`. An address such as `javascript:void(0)`."""
+limits = [
+  "Most descriptions here do not say how the text gets into the page. Some of these are about a text that was [stored before](#stored-script), and that is not stopped.",
+  "The agent sees pages that Tomcat, Jetty and Undertow send from the thread that serves the request. It does not see those of servers on Netty, such as WebFlux and Vert.x.",
+  "Whoever can leave a link in the site itself gets around the rule. The request comes from a page of the same site then, and is only recorded.",
+  "A client who names only the host from which a page loads its script is not stopped, because the page may well name the same host itself.",
+]
+attacks = [
+  "activemq/8006-java8.sh", "probes/entrances", "page_grammar::script-in-a-text", "page_grammar::value-that-closes-its-attribute", "page_grammar::address-of-a-link-that-is-code",
+  "page_grammar::value-that-ends-the-text-of-a-script", "page_grammar::script-that-is-loaded-from-elsewhere", "page_grammar::form-that-another-site-sends-for-somebody-who-logged-in",
+]
+ordinary = [
+  "page_grammar::benign-search-for-a-script-in-a-page-with-scripts", "page_grammar::benign-comparison", "page_grammar::benign-name-that-breaks-a-script", "page_grammar::benign-text-with-markup",
+  "page_grammar::benign-address-that-does-nothing", "page_grammar::editor-who-looks-at-a-page-before-others-do",
+]
+
+[[card]]
+id = "stored-script"
+title = "A stored text, or the page itself, brings a script into somebody's browser"
+operations = ["stored script in the browser", "script built in the browser"]
+why = """
+Somebody writes a name, a comment or a mail with markup in it, and the program shows it later in a page for somebody else. Or the page that
+the server sends is harmless, and a script of the page takes a text from the address and writes it into the page."""
+facts = """
+Of a stored text, who wrote it and whether the program meant to let him write markup. Of the other kind, what a browser makes of the page
+after it has arrived."""
 none = """
-The server only sends text. Whether it runs is decided later, by a browser on another machine, and depends on the place: between two tags, in
-an attribute, in a script. Many programs take markup on purpose, such as mail, wikis and editors for web sites. And when a stored text is
-shown, the client who sent it is long gone."""
+When a stored text is shown, the client who sent it is long gone, and the request that gets the page says nothing about it. The text does not
+tell either, because many programs take markup on purpose, such as mail, wikis and editors for web sites. What a page builds in the browser
+never passes the server. Often the text stands behind the `#` of the address, and a browser does not even send that part."""
 instead = """
-There is an optional rule, `xss_userinput`, that looks for markup in parameters. It is off unless a policy names it, and it does not know
-whether any page shows the text. What somebody then does on the server with a stolen login is judged like everything that a logged-in
-person does."""
-alike = "A comment that says `a < b`, a mail with pictures, an article that is written in HTML."
-attacks = ["xss_userinput::parameter-with-a-script"]
-ordinary = ["xss_userinput::benign-text-with-signs"]
+Nothing in the page. What somebody then does on the server with a stolen login is judged like everything that a logged-in person does."""
+alike = "A mail with pictures, an article that is written in HTML, a page whose script shows a word from its address."
+no_ordinary = "The agent refuses nothing here, so it cannot refuse anything ordinary."
 
 [[card]]
 id = "forged"
+title = "Another site sends a request in somebody's name"
+causes = ["request forged through a browser"]
+operations = [
+  "program started", "code run in the JVM", "object built from data", "JNDI lookup", "SQL query", "file uploaded", "file deleted", "file written", "file read",
+]
+why = """
+A browser sends the cookies of a site along, whoever caused the request. So a page of an attacker can have the browser of a logged-in person
+send a form to a console, and the program runs the script in it as if that person had written it."""
+facts = """
+What the program does for the request, and whether a page of another site caused it. The browser says that in the header `Sec-Fetch-Site`."""
+principle = """
+Some products let a logged-in person do what nobody else may, such as run a script or name a server inside the network. The agent only
+records that. But it holds for what the person wants. When the browser says that another site sent the form, the agent takes the client for a
+stranger, and what a stranger may not decide is refused."""
+elsewhere = """
+The header comes from the browser and not from the program. What a stranger may not decide stands on the other cards, and none of them has to
+know the product."""
+alike = """
+A payment service that sends somebody back with a form. A front end that is hosted at another address than the server that it asks."""
+limits = [
+  "A link counts as the wish of whoever follows it, because sites link to each other, also with a query in the address. Some programs, among them plugins of Jenkins, run a script on such a request as well.",
+  "Browsers send this header only to sites with HTTPS and to the machine itself. Without it the request counts as the wish of the person.",
+]
+attacks = ["write_code::script-console-that-a-page-of-another-site-asks", "connect_private::form-that-a-page-of-another-site-sends-in-his-name"]
+ordinary = ["query_grammar::benign-form-with-which-a-payment-service-sends-somebody-back", "connect_private::front-end-at-another-address"]
+
+[[card]]
+id = "led-elsewhere"
 title = "Another site uses somebody's browser"
 operations = ["browser sent elsewhere"]
 why = """
-A browser sends the cookies of a site along, whoever caused the request. So a page of an attacker can have a logged-in person change a
-password without knowing it. Or the program sends a browser on to an address that stands in a link."""
+A page of an attacker has the browser of a logged-in person change a password without his knowing it, or has a plugin of Jenkins log in at the
+attacker's own server with a password that Jenkins keeps. Or it shows the program in a frame and lets him click on what he does not see. Or the
+program sends a browser on to an address that stands in a link."""
 facts = "Whether the person wanted this request, and which requests of this program change something."
 none = """
-The request is real. It comes from the right browser with the right login, and only the person knows that he did not mean it. Links from one
-site to another are what the web is made of, also those that go on to a third, as every login at another site does."""
-instead = "Nothing. What the request makes the server do is judged as the work of the logged-in person."
+The request is real. It comes from the right browser with the right login, and what it changes are data of the program, about which only the
+program knows. A connection to a public address is what every web hook makes. And links from one site to another are what the web is made of,
+also those that go on to a third, as every login at another site does."""
+instead = """
+Nothing. A form of another site that has the server itself do something, such as run a script, is held by the card [before this one](#forged)."""
 alike = "Every link and every form that leads from one site to another."
 no_ordinary = "The agent refuses nothing here, so it cannot refuse anything ordinary."
 

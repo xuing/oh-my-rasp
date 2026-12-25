@@ -96,6 +96,9 @@ LOOSE = [(name, _words(pattern)) for name, pattern in [
 
 # Operation: the words that name it. The first one that fits, of those that the cause can lead to, wins.
 OPERATIONS = {
+    'stored script in the browser': r'(?<!non[- ])\b(stored|persisted|persistent(ly)?|second[- ]order)\b[^.]{0,40}(\bXSS|cross|script|HTML)|(\bXSS|scripting)\b[^.]{0,20}(?<!non[- ])\b(stored|persistent)\b|存储型',
+    'script built in the browser': r'\bDOM\b',
+    'browser sent elsewhere': r'(?s:^(?!.*(\b[CX]SRF\b|cross[- ]?site request)).*(redirect|clickjack|\bi?frames?\b|phishing|重定向|URL跳转))',
     'JNDI lookup': r'\bJNDI\b|(LDAP|RMI) (lookup|URL)',
     'object built from data': r'deseriali[sz]|serialized (java )?object|unmarshal|readObject|反序列',
     'SQL query': r'\bSQL|\bHQL',
@@ -113,12 +116,13 @@ OPERATIONS = {
     'setting changed': r'(modify|change|manipulat|overwrit|alter|set)\w* .{0,40}(settings?|configuration|properties|class ?loader|attributes?|parameters?)',
 }
 _OPERATIONS = [(name, _words(pattern)) for name, pattern in OPERATIONS.items()]
-BEHIND_A_CHECK = ['program started', 'code run in the JVM', 'object built from data', 'JNDI lookup', 'SQL query', 'file uploaded', 'file deleted', 'file written', 'file read', 'request to another server', 'setting changed',
-                  'login passed', 'resources used up', 'secret shown']
+# What the agent holds back from a stranger. Connections stand apart, because nearly all of them go to a public address.
+KEPT_FROM_STRANGERS = ['program started', 'code run in the JVM', 'object built from data', 'JNDI lookup', 'SQL query', 'file uploaded', 'file deleted', 'file written', 'file read']
+BEHIND_A_CHECK = [*KEPT_FROM_STRANGERS, 'request to another server', 'setting changed', 'login passed', 'resources used up', 'secret shown']
 # What a cause can lead to; the first entry is what it leads to when the description does not say.
 LEADS_TO = {
     'hostile code': ['hostile code at work'],
-    'text run by the browser': ['script in the browser'],
+    'text run by the browser': ['script in the browser', 'stored script in the browser', 'script built in the browser'],
     'object rebuilt from data': ['object built from data'],
     'XML that loads something': ['XML entity loaded'],
     'text in a database query': ['SQL query', 'NoSQL query'],
@@ -126,7 +130,7 @@ LEADS_TO = {
     'text in a directory or XML query': ['LDAP or XPath query'],
     'text run as code': ['code run in the JVM', 'JNDI lookup'],
     'data picks an address': ['request to another server'],
-    'request forged through a browser': ['browser sent elsewhere'],
+    'request forged through a browser': ['browser sent elsewhere', *KEPT_FROM_STRANGERS],
     'data picks a file': ['file read', 'file uploaded', 'file written', 'file deleted'],
     'check and use disagree': ['forbidden action', *BEHIND_A_CHECK],
     'identity not proven': ['login passed', *BEHIND_A_CHECK],
