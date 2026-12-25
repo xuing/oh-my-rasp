@@ -18,13 +18,13 @@ from application_measurements import worker_options
 from test_progress_store import ADVISORY, APP, BUILD, RUN, SCENARIO, SID, pair, view
 
 ROOT = Path(__file__).resolve().parents[2]
-FIRST = "java_compile_runtime"
-SECOND = "command_common"
+FIRST = "write_code"
+SECOND = "start_program"
 
 
 def demo():
     data = view()
-    data["rules"] = {FIRST: dict(hook="java_compile"), SECOND: dict(hook="command")}
+    data["rules"] = {FIRST: dict(hook="expression"), SECOND: dict(hook="command")}
     data["checkFacts"] = analysis_catalogue.checks(data["rules"])
     data["groups"] = {SID: dict(rules=[FIRST, SECOND],
                                 explanation=dict(title="Review", cause="Cause", fix="Fix", risks=["code"],
@@ -78,7 +78,7 @@ class NavigationTest(unittest.TestCase):
             graph = progress_store.project(db)
             self.assertEqual({(ADVISORY,FIRST,"script",0), (ADVISORY,SECOND,"script",0), (SCENARIO,FIRST,"log",2)},
                              {(r["scenario"],r["rule"],r["kind"],r["count"]) for r in graph["links"]})
-            self.assertEqual({("command",3), ("java_compile",2)}, {(u["hook"],u["count"]) for u in graph["hookUses"]})
+            self.assertEqual({("command",3), ("expression",2)}, {(u["hook"],u["count"]) for u in graph["hookUses"]})
             self.assertEqual(2,graph["totals"]["applications"]["alerts"])
             self.assertEqual(0,graph["totals"]["vulnerabilities"]["detected"])
             self.assertNotIn("notARealHook",json.dumps(graph))
@@ -173,31 +173,30 @@ class NavigationTest(unittest.TestCase):
             wrong = {FIRST:[source|dict(revision="9"*40)]}
             self.assertEqual("",progress_store.project(db,wrong)["ruleDetails"][FIRST]["code"][0]["snippet"])
 
+    @staticmethod
+    def source(basis, name, condition):
+        return "\n".join([f"  static Finding {name}() {{", f"    if ({condition}) {{",
+                          f'      return new Finding("{basis}");', "    }", "  }"])
+
     def test_named_branches_require_a_unique_assignment_and_guard_in_the_same_method(self):
         self.assertEqual(set(alert_context.BASES), set(rule_sources.BRANCHES))
         for basis, (suffix, method, guard) in rule_sources.BRANCHES.items():
             with self.subTest(basis=basis):
-                path, = (str(p.relative_to(ROOT)) for p in (ROOT/"java-agent").glob("*/**/src/main/java/io/ohmyrasp/agent/"+suffix))
-                lines = (ROOT / path).read_text().splitlines()
-                found, = [v for v in rule_sources._branches(path, lines) if v[0] == basis]
-                _, start, end = found
-                self.assertIn(guard, lines[start-1])
-                self.assertIn('"' + basis + '"', lines[end-1])
-                for altered in (lines[:end] + [lines[end-1]] + lines[end:],
-                                lines[:end-1] + [" // " + lines[end-1]] + lines[end:],
-                                lines[:start] + ["  }"] + lines[start:]):
+                path = "java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/" + suffix
+                lines = self.source(basis, method, guard).splitlines()
+                self.assertEqual([(basis, 2, 3)], [v for v in rule_sources._branches(path, lines) if v[0] == basis])
+                for altered in (lines[:3] + [lines[2]] + lines[3:],
+                                lines[:2] + [" // " + lines[2]] + lines[3:],
+                                lines[:2] + ["  }"] + lines[2:]):
                     self.assertNotIn(basis, [v[0] for v in rule_sources._branches(path, altered)])
 
     def test_builds_of_the_older_agents_show_where_those_agents_recorded_the_reason(self):
         basis = "script_evaluation"
         (older, older_method, older_guard), (suffix, method, guard) = (
             rule_sources.OLDER_BRANCHES[basis], rule_sources.BRANCHES[basis])
-        def source(name, condition):
-            return "\n".join([f"  static Finding {name}() {{", f"    if ({condition}) {{",
-                              f'      return new Finding("{basis}");', "    }", "  }"])
         shared, agent = (f"java-agent/{module}/src/main/java/io/ohmyrasp/agent/" for module in ("shared", "agents/java21"))
-        present = agent + suffix, source(method, guard)
-        previous = shared + older, source(older_method, older_guard)
+        present = agent + suffix, self.source(basis, method, guard)
+        previous = shared + older, self.source(basis, older_method, older_guard)
         rules = alert_context.BASES[basis].rules
         for bodies, expected in (((present,), present[0]), ((previous, present), previous[0]), ((present, previous), previous[0])):
             with self.subTest(files=[path for path, _ in bodies]), \
@@ -219,7 +218,7 @@ class NavigationTest(unittest.TestCase):
 
     def test_show_only_current_conditions_and_reuse_overlapping_code_without_mutating_the_cache(self):
         data = demo()
-        rule = "script_runtime"
+        rule = "command_grammar"
         data["rules"][rule] = dict(hook="command")
         data["checkFacts"] = analysis_catalogue.checks(data["rules"])
         path = "java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/ProcessDetector.java"
