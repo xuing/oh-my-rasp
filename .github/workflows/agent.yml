@@ -64,7 +64,7 @@ jobs:
             -v "$PWD/java-agent:/workspace" \
             -w /workspace \
             "$gradle_image" \
-            gradle --no-daemon --no-problems-report clean check :stageYarnProbe :stageServletProbe :stageJettyDispatchProbe :stageReactiveContext :stageReplayJdbc :stageElasticLz4Probe :stageSpringProcessProbe :stageOpenWireProbe :stageHessianProbe :stageXmlRpcProbe :stageCollectionsProbe :stageHookTargets :stageEntrancesProbe :stageConnectionsProbe :stageNettyProbe \
+            gradle --no-daemon --no-problems-report clean check :stageYarnProbe :stageServletProbe :stageRuleCasesProbe :stageJettyDispatchProbe :stageReactiveContext :stageReplayJdbc :stageElasticLz4Probe :stageSpringProcessProbe :stageOpenWireProbe :stageHessianProbe :stageXmlRpcProbe :stageCollectionsProbe :stageHookTargets :stageEntrancesProbe :stageConnectionsProbe :stageNettyProbe \
             :agents:all:agentAllJar :agents:all:shirudoUpatchJar :agents:java21:stageC3p0Probe \
             :playgrounds:jakarta:war \
             :playgrounds:javax:war "${replay_tasks[@]}")
@@ -154,6 +154,7 @@ jobs:
             java-agent/build/reactive-context/*.jar
             java-agent/build/replay-jdbc/*.jar
             java-agent/build/servlet-probe/*.jar
+            java-agent/build/rule-cases-probe/**/*.jar
             java-agent/build/jetty-dispatch/ee10/*.jar
             java-agent/build/jetty-dispatch/ee11/*.jar
             java-agent/build/entrances-probe/**/*.jar
