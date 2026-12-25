@@ -127,6 +127,20 @@ class IndexTest {
     assertFalse(index.isIn("<p>Dear Lee</p>", 30));
   }
 
+  /** Programs open files all the time. Only somebody who sent a path can have chosen one, and most requests hold none. */
+  @Test
+  void aTextWithSlashesOrDotsIsNotAlwaysAPath() {
+    for (String text : new String[] {"/srv/report.txt", "C:\\shop\\report.txt", "file=C:/shop/report.txt", "copy /srv/report.txt", "yes/no /srv/report.txt"}) {
+      assertTrue(new Written(text).all().namesFiles(), text);
+    }
+    for (String text : new String[] {
+        "/report.txt", "// see below", "yes/no/maybe", "yes / no / maybe", "24/12/2024", "http://example.com/a/b", "./srv/report.txt", "../srv/report.txt", "~/srv/report.txt", "12:/30/x"}) {
+      assertFalse(new Written(text).all().namesFiles(), text);
+    }
+    for (String text : new String[] {"..", "../a", "a/..", "a\\..\\b", "v1..v2 ../a"}) assertTrue(new Written(text).all().climbs(), text);
+    for (String text : new String[] {"v1..v2", "a../b", "Well...", "a.b"}) assertFalse(new Written(text).all().climbs(), text);
+  }
+
   /** Nobody can fill the memory with values, and what came first is still there. */
   @Test
   void whatThereIsNoRoomForIsLeftOut() {

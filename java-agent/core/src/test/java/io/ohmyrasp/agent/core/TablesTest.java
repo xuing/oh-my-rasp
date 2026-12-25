@@ -82,6 +82,12 @@ class TablesTest {
   }
 
   @Test
+  void whatAProgramReadsByItselfIsNoReport() {
+    for (String path : examples("common")) read(path).sends("query id", "7").byStranger().isAllowed();
+    read("/etc/passwd").sends("query id", "7").byStranger().isRecorded(Choice.READ_PRIVATE);
+  }
+
+  @Test
   void aLetterThatADocumentNamesIsFound() {
     for (String line : examples("entity")) {
       String[] words = line.split(" ");
@@ -113,7 +119,7 @@ class TablesTest {
 
   @Test
   void theClientMayNotShowTheLoginAnotherPage() {
-    for (String ending : examples("open")) serve("/app/rest/users;" + ending).isBlocked(Choice.MISLEAD_CHECK);
+    for (String ending : examples("open")) serve("/app/rest/users;v=1" + ending).isBlocked(Choice.MISLEAD_CHECK);
   }
 
   @Test

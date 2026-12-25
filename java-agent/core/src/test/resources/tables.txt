@@ -189,6 +189,10 @@ PATH
 .jsw
 .jsv
 .jtml
+.jhtml
+.cfml
+.gsp
+.groovy
 
 == application: a file of this kind is deployed when it appears
 .war
@@ -260,6 +264,13 @@ PATH
 /home/app/.aws/job
 /home/app/.kube/job
 /home/app/.docker/job
+
+== common: programs look at files there by themselves, so nobody has to explain it
+/proc/self/status
+/sys/fs/cgroup/memory.max
+/dev/urandom
+/root/shop/report.txt
+/users/administrator/shop/report.txt
 
 == entity: a document names this letter so
 lt <
@@ -367,6 +378,7 @@ callback.red
 .woff2
 .ttf
 .eot
+.wadl
 
 == return address: every client fills in this header, and it names this server
 host
