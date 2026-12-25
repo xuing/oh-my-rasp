@@ -154,6 +154,27 @@ tasks.register<Sync>("stageLibrariesProbe") {
     into(layout.buildDirectory.dir("libraries-probe"))
 }
 
+// The libraries that the probe observed uses, each version with its own class path. probes/observed/libraries.toml lists
+// them, one [[library]] each with its name and its JARs on one line.
+val observedLibraries = providers.fileContents(layout.projectDirectory.file("probes/observed/libraries.toml")).asText.map { text ->
+    val quoted = Regex("\"([^\"]+)\"")
+    val libraries = linkedMapOf<String, List<String>>()
+    var name = ""
+    for (line in text.lines()) {
+        if (line.startsWith("name = ")) name = quoted.find(line)!!.groupValues[1]
+        if (line.startsWith("jars = ")) libraries[name] = quoted.findAll(line).map { it.groupValues[1] }.toList()
+    }
+    libraries
+}
+tasks.register<Sync>("stageObservedProbe") {
+    for ((name, jars) in observedLibraries.get()) {
+        if (jars.isEmpty()) continue
+        val libraries = jars.map { rootProject.dependencies.create(it) }.toTypedArray()
+        into(name) { from(rootProject.configurations.detachedConfiguration(*libraries)) }
+    }
+    into(layout.buildDirectory.dir("observed-probe"))
+}
+
 // What the servers without servlets are made of, and a Tomcat with WebSocket. Netty comes with its native code that goes past
 // the platform, and the newer one with the engines for TLS that stand in for that of the platform.
 tasks.register<Sync>("stageOwnServersProbe") {

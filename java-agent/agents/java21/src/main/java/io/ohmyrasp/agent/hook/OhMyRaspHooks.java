@@ -102,9 +102,9 @@ public final class OhMyRaspHooks {
   public static void beforeContent(String path, byte[] bytes, int from, int count) { if (!inactive()) Operations.fill(path, bytes, from, count); }
   public static void beforeContent(String path, ByteBuffer buffer) { if (!inactive()) Operations.fill(path, buffer); }
 
-  public static void clearArchiveEntry() { if (!inactive()) Unpacking.entry(null, null); }
   public static void afterZipEntryRead(Object entry, Object archive) { if (!inactive()) Unpacking.entry(entry, archive); }
   public static void afterZipLookup(Object stream, String name, Object archive) { if (!inactive()) Unpacking.found(stream, name, archive); }
+  public static void beforeMember(Object member, Object archive) { if (!inactive()) Unpacking.member(member, archive); }
   public static void closeArchiveReader(Object archive) { if (!inactive()) Unpacking.closed(archive); }
 
   // ---- Connections to others ----
@@ -124,6 +124,8 @@ public final class OhMyRaspHooks {
   // ---- Texts that are run, objects that are made from data, queries and documents ----
 
   public static void beforeEvaluate(String engine, Object source) { if (!inactive()) Operations.evaluate(engine, source); }
+  public static void afterReadingText(Object made, Object text) { if (!inactive()) Operations.read(made, text); }
+  public static void beforeWorkingOn(Object made) { if (!inactive()) Operations.workOn(made); }
   public static void beforeSubstitute(String name) { if (!inactive()) Operations.substitute(name); }
   public static void beforeCompile(CharSequence source) { if (!inactive()) Operations.compile(source); }
 
@@ -133,9 +135,11 @@ public final class OhMyRaspHooks {
 
   public static void rethrowIfOhMyRaspBlock(Object thrown) { if (!inactive()) HookEmission.rethrowIfBlocked((Throwable) thrown); }
 
+  public static void beforeQuery(String language, Object text) { if (!inactive()) Operations.query(language, text); }
   public static void beforeSql(Object receiver, String query) { if (!inactive()) Operations.sql(receiver, query); }
   public static void beforeDatabase(String url, Properties properties) { if (!inactive()) Operations.database(url, properties); }
-  public static void beforeEntity(URL target, String name, Object source) { if (!inactive()) Operations.entity(target, name, source); }
+  public static void beforeEntity(URL target, String name, String base) { if (!inactive()) Operations.entity(target, name, base); }
+  public static void beforeReference(Object target, Object document) { if (!inactive()) Operations.reference(target, document); }
   public static void beforeAttachment(Object url) { if (!inactive()) Operations.attachment(url); }
   public static void beforeManage(Object[] arguments) { if (!inactive()) Operations.manage(arguments); }
 

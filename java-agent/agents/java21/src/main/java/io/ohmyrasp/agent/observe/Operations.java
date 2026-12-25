@@ -27,6 +27,7 @@ import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.runtime.OwnRights;
 import io.ohmyrasp.agent.util.WeakOwners;
 import java.net.InetSocketAddress;
+import java.net.MalformedURLException;
 import java.net.SocketAddress;
 import java.net.URI;
 import java.net.URL;
@@ -149,6 +150,11 @@ public final class Operations {
     if (off() || text == null) return;
     String driver = receiver == null ? "" : receiver.getClass().getName();
     judge(new Query(text, driver.contains("mysql") || driver.contains("mariadb") ? Language.SQL_BACKSLASH : Language.SQL));
+  }
+
+  /** @param language the name of a {@link Language} */
+  public static void query(String language, Object text) {
+    if (!off() && text != null) judge(new Query(Ask.text(text), Language.valueOf(language)));
   }
 
   /** The program opens a database. The driver takes options from the address and from {@code properties}. */
@@ -367,7 +373,7 @@ public final class Operations {
 
   /** A library replaces the variable called {@code name}, which stood in a text, by what the name says to look up. */
   public static void substitute(String name) {
-    if (!off() && name != null && name.indexOf(':') > 0) Contents.begin(Content.Kind.EXPRESSION, name, sent());
+    if (!off() && name != null && name.indexOf(':') > 0 && Contents.given(Content.Kind.EXPRESSION, name) instanceof Contents given) given.begin(sent());
   }
 
   /** The program asks a directory for an object. A name may be an address of its own, and then that place answers. */
@@ -410,10 +416,42 @@ public final class Operations {
     if (!off() && Ask.of(resource, "getURL") instanceof URL place) judge(new Load(place.toString(), false));
   }
 
-  /** An XML parser is about to open {@code target}, which a document names. The document itself is called {@code [xml]}. */
-  public static void entity(URL target, String name, Object source) {
-    if (off() || target == null || "[xml]".equals(name)) return;
-    include(target.toExternalForm(), Ask.of(source, "getBaseSystemId") instanceof String base ? base : null, "[dtd]".equals(name));
+  /**
+   * An XML parser is about to open {@code target}. A document itself is called {@code [xml]}, and it has the address of
+   * another one only when that one names it.
+   */
+  public static void entity(URL target, String name, String base) {
+    boolean isDocument = "[xml]".equals(name);
+    if (off() || target == null || isDocument && base == null) return;
+    include(target.toExternalForm(), base, "[dtd]".equals(name) || isDocument && CallStack.has("xerces.", ".impl.xs."));
+  }
+
+  /** How the readers of documents tell the address of the one at work. */
+  private static final String[] BASES = {"getBaseURL", "getBaseUri", "getBaseURI", "getDocumentBaseURI"};
+
+  /**
+   * Something is about to be opened because {@code document} names it. Ordinary documents name schemas, pictures and
+   * stylesheets by their public address, as they do type definitions.
+   */
+  public static void reference(Object target, Object document) {
+    if (off() || target == null) return;
+    String location = Ask.text(target);
+    // What stands in the document itself is not opened.
+    if (location.isEmpty() || location.startsWith("#") || location.startsWith("data:")) return;
+    Object base = document;
+    for (String question : BASES) if (base == document && Ask.of(document, question) instanceof Object address) base = address;
+    URL from = base == null ? null : address(null, Ask.text(base));
+    // Some only give the answer, not what it is made of.
+    URL at = Ask.with(document, "resolveAgainstBaseUri", location) instanceof URL full ? full : address(from, location);
+    include(at == null ? location : at.toExternalForm(), from == null ? null : from.toExternalForm(), true);
+  }
+
+  private static URL address(URL from, String text) {
+    try {
+      return new URL(from, text);
+    } catch (MalformedURLException noAddress) {
+      return null;
+    }
   }
 
   public static void attachment(Object location) {
@@ -429,15 +467,26 @@ public final class Operations {
     if (off() || source == null) return;
     // FreeMarker reads its templates long before it runs them. We ask for the text of one when it does something.
     Object text = engine.equals("freemarker") ? source : Contents.textOf(source);
-    if (engine.equals("xpath")) {
-      judge(new Query(text.toString(), Language.XPATH));
-      return;
-    }
-    if (text instanceof String expression && Contents.isHandedOn(expression)) return;
     boolean script = SCRIPTS.contains(engine);
+    Contents given = Contents.given(script ? Content.Kind.SCRIPT : Content.Kind.EXPRESSION, text);
+    if (given == null) return;
     Language language = script ? Language.SCRIPT : TEMPLATES.contains(engine) ? Language.TEMPLATE : Language.EXPRESSION;
     Sent request = text instanceof String expression ? judge(new Evaluate(expression, language)) : sent();
-    Contents.begin(script ? Content.Kind.SCRIPT : Content.Kind.EXPRESSION, text, request);
+    given.begin(request);
+  }
+
+  /**
+   * An engine made something of a text, and will work on that later.
+   *
+   * @param text the text, or something that was made of it before
+   */
+  public static void read(Object made, Object text) {
+    if (!off() && made != null && text != null) Contents.read(made, text);
+  }
+
+  /** An engine works on what it made of a text. */
+  public static void workOn(Object made) {
+    if (!off() && made != null && Contents.given(Content.Kind.EXPRESSION, Contents.readFrom(made)) instanceof Contents given) given.begin(sent());
   }
 
   /** The program writes something into an open file. What it is matters when this server or another program runs the file. */

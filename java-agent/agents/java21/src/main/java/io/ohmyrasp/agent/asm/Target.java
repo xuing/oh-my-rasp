@@ -12,6 +12,11 @@ record Target(ClassShape type, int access, String name, String descriptor) {
     return (access & Opcodes.ACC_STATIC) != 0;
   }
 
+  /** Whether the compiler added it for callers that know another result type. */
+  boolean isBridge() {
+    return (access & Opcodes.ACC_BRIDGE) != 0;
+  }
+
   /** The name with the types, such as {@code close()V}. */
   String signature() {
     return name + descriptor;

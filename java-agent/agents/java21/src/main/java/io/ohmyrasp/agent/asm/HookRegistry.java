@@ -36,6 +36,7 @@ public final class HookRegistry {
   /** What the classes of a program that a module chooses by their looks extend or implement. */
   private static final Set<String> LOOKS = Set.of("java.lang.ClassLoader",
       "java.sql.Connection", "java.sql.Statement", "java.sql.Driver", "javax.sql.DataSource",
+      "javax.persistence.EntityManager", "jakarta.persistence.EntityManager",
       "javax.servlet.Filter", "javax.servlet.Servlet", "javax.servlet.ServletRequest", "javax.servlet.ServletContext", "javax.servlet.ServletInputStream",
       "jakarta.servlet.Filter", "jakarta.servlet.Servlet", "jakarta.servlet.ServletRequest", "jakarta.servlet.ServletContext", "jakarta.servlet.ServletInputStream");
 

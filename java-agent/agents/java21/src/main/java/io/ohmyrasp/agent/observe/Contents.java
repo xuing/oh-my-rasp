@@ -19,53 +19,59 @@ public final class Contents {
   private static final ThreadLocal<Contents> BEGUN = new ThreadLocal<>();
   /** The scripts that somebody outside sent, by the class loader that holds their classes. */
   private static final WeakOwners<Content> COMPILED = new WeakOwners<>();
+  /** The texts of expressions and templates, by what their engines made of them. */
+  private static final WeakOwners<String> READ = new WeakOwners<>();
 
   private final Content.Kind kind;
   private final Object source;
-  /** What was asked of the program when this began, or null. */
-  private final Sent request;
-  private final String type;
-  private final String method;
+  private final Frame interpreter;
   private final Contents outer;
+  /** What was asked of the program when this began, or null. */
+  private Sent request;
 
-  private Contents(Content.Kind kind, Object source, Sent request, Frame interpreter, Contents outer) {
+  private Contents(Content.Kind kind, Object source, Frame interpreter, Contents outer) {
     this.kind = kind;
     this.source = source;
-    this.request = request;
-    this.type = interpreter.type();
-    this.method = interpreter.method();
+    this.interpreter = interpreter;
     this.outer = outer;
   }
 
   /**
-   * The interpreter whose method calls this starts to interpret {@code source}: a text, or an object that shows its text.
-   * An object stream is not reported, because it shows on the stack by itself.
+   * The interpreter whose method calls this is given {@code source}: a text, or an object that shows its text. An object
+   * stream is not reported, because it shows on the stack by itself.
+   *
+   * @return what is to {@link #begin}, or null when another interpreter that is at work on it handed it on
    */
-  static void begin(Content.Kind kind, Object source, Sent request) {
+  static Contents given(Content.Kind kind, Object source) {
     List<Frame> stack = CallStack.walk().frames();
     int caller = callerOn(stack);
-    if (caller == stack.size()) return;
+    // What this method worked on before is over, although it is on the stack again.
     Contents outer = BEGUN.get();
-    while (outer != null && outer.positionOn(stack, 0) < 0) outer = outer.outer;
-    BEGUN.set(new Contents(kind, source, request, stack.get(caller), outer));
+    if (outer != null) outer = until(outer, stack, caller + 1);
+    if (outer != null && (source == outer.source || source instanceof String && source.equals(outer.source))) return null;
+    return new Contents(kind, source, caller == stack.size() ? null : stack.get(caller), outer);
+  }
+
+  void begin(Sent request) {
+    if (interpreter == null) return;
+    this.request = request;
+    BEGUN.set(this);
   }
 
   /** The request that this thread served is answered. What was interpreted for it is over. */
   static void forget() {
     Contents begun = BEGUN.get();
     if (begun == null) return;
-    List<Frame> stack = CallStack.walk().frames();
-    while (begun != null && begun.positionOn(stack, 0) < 0) begun = begun.outer;
-    if (begun == null) BEGUN.remove();
-    else BEGUN.set(begun);
+    until(begun, CallStack.walk().frames(), 0);
   }
 
-  /** Whether the interpreter whose method calls this got {@code text} from another one that is at work on it. */
-  static boolean isHandedOn(String text) {
-    Contents begun = BEGUN.get();
-    if (begun == null || !text.equals(begun.source)) return false;
-    List<Frame> stack = CallStack.walk().frames();
-    return begun.positionOn(stack, callerOn(stack) + 1) >= 0;
+  /** Forgets what is over: whose interpreter is not on the stack behind {@code from}. */
+  private static Contents until(Contents begun, List<Frame> stack, int from) {
+    Contents innermost = begun;
+    while (begun != null && begun.positionOn(stack, from) < 0) begun = begun.outer;
+    if (begun == null) BEGUN.remove();
+    else if (begun != innermost) BEGUN.set(begun);
+    return begun;
   }
 
   /** Where the interpreter is that called us. Some of them are called through the platform. */
@@ -116,7 +122,7 @@ public final class Contents {
     if (loader == null || innermost == null || COMPILED.get(loader) != null || !isScript(file)) return;
     Platform.get().callers((type, name, method) -> {
       for (Contents begun = innermost; begun != null; begun = begun.outer) {
-        if (!begun.type.equals(name) || !begun.method.equals(method)) continue;
+        if (!begun.interpreter.type().equals(name) || !begun.interpreter.method().equals(method)) continue;
         Content content = begun.kind == Content.Kind.SCRIPT ? begun.content(null) : SCRIPT;
         if (content.outside()) COMPILED.putIfAbsent(loader, content);
         return false;
@@ -138,8 +144,19 @@ public final class Contents {
     return loader == null ? null : COMPILED.get(loader);
   }
 
+  /** @param text the text that {@code made} was made of, or something made of the same text */
+  static void read(Object made, Object text) {
+    READ.putIfAbsent(made, text instanceof CharSequence ? Ask.text(text) : readFrom(text));
+  }
+
+  /** The text of {@code made}, or nothing when it is not known. */
+  static String readFrom(Object made) {
+    String text = READ.get(made);
+    return text == null ? "" : text;
+  }
+
   /** What an object says that stands for its text: the environment in which FreeMarker runs a template, a parsed expression. */
-  private static final String[] SHOWING_TEXT = {"getMainTemplate", "getTemplate", "getExpressionString", "getScriptText", "toStringAST"};
+  private static final String[] SHOWING_TEXT = {"getMainTemplate", "getTemplate", "getExpressionString", "getScriptText", "toStringAST", "getCharacters"};
 
   static String textOf(Object source) {
     if (source instanceof CharSequence) return Ask.text(source);
@@ -149,7 +166,7 @@ public final class Contents {
 
   private int positionOn(List<Frame> stack, int from) {
     for (int i = from; i < stack.size(); i++) {
-      if (stack.get(i).type().equals(type) && stack.get(i).method().equals(method)) return i;
+      if (stack.get(i).type().equals(interpreter.type()) && stack.get(i).method().equals(interpreter.method())) return i;
     }
     return -1;
   }

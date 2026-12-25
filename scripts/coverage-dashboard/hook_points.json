@@ -5,12 +5,13 @@
     "fields": "把条目名称、解压目录及实际写入位置对应起来。",
     "limit": "只看压缩包名称不能判定条目写入位置。",
     "methods": [
-      "clearArchiveEntry",
       "afterZipEntryRead",
       "afterZipLookup",
+      "beforeMember",
       "closeArchiveReader"
     ],
     "older_methods": [
+      "clearArchiveEntry",
       "afterArchiveEntry",
       "afterArchiveEntryName"
     ]
@@ -131,6 +132,8 @@
     "limit": "求值前的判断不能说明代码随后是否执行成功。",
     "methods": [
       "beforeEvaluate",
+      "beforeWorkingOn",
+      "afterReadingText",
       "beforeSubstitute",
       "beforeCompile"
     ],
@@ -363,6 +366,7 @@
     "limit": "记录外部引用和确认实际打开资源需要区分。",
     "methods": [
       "beforeEntity",
+      "beforeReference",
       "beforeAttachment"
     ],
     "older_methods": [

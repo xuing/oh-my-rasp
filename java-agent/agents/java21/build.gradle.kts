@@ -19,6 +19,22 @@ dependencies {
     testImplementation("org.codehaus.janino:commons-compiler:3.1.12") { isTransitive = false }
     testImplementation("org.codehaus.janino:janino:3.1.12") { isTransitive = false }
     testImplementation("com.mchange:c3p0:0.15.1")
+    // Formats that name types, for TypeNamesTest.
+    testImplementation("com.esotericsoftware:kryo:5.6.2")
+    testImplementation("com.alipay.sofa:hessian:3.5.6")
+    testImplementation("org.apache.dubbo:dubbo-common:2.7.23") { isTransitive = false }
+    testImplementation("de.ruedigermoeller:fst:2.57")
+    testImplementation("org.codehaus.castor:castor-xml:1.4.1")
+    testImplementation("com.cedarsoftware:json-io:4.56.0")
+    testImplementation("com.esotericsoftware.yamlbeans:yamlbeans:1.17")
+    testImplementation("org.jboss.marshalling:jboss-marshalling-river:2.0.16.Final")
+    testImplementation("org.apache.fory:fory-core:0.12.3")
+    testImplementation("io.protostuff:protostuff-core:1.8.0")
+    testImplementation("io.protostuff:protostuff-runtime:1.8.0")
+    testImplementation("com.owlike:genson:1.6")
+    testImplementation("com.fasterxml.jackson.core:jackson-databind:2.21.4")
+    testImplementation("com.thoughtworks.xstream:xstream:1.4.21")
+    testImplementation("org.yaml:snakeyaml:2.4")
     testImplementation("org.junit.jupiter:junit-jupiter:6.1.3")
     // HooksActiveListener (a LauncherSessionListener) compiles against the launcher API.
     testImplementation("org.junit.platform:junit-platform-launcher:6.1.3")

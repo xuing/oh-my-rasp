@@ -25,10 +25,33 @@ abstract class HookTable implements HookModule {
   }
 
   /** The object whose method it is. */
-  static final Operand THIS = (method, code) -> code.loadThis();
+  static final Operand THIS = new Operand() {
+    @Override
+    public boolean isIn(Target method) {
+      return !method.isStatic();
+    }
+
+    @Override
+    public void push(Target method, EntryAdvice code) {
+      code.loadThis();
+    }
+  };
 
   /** What the method returns. It has to be told first. */
   static final Operand RESULT = (method, code) -> code.dup();
+
+  /** The same for a line that does not say what the method returns. It is about those that return an object. */
+  static final Operand OBJECT = new Operand() {
+    @Override
+    public boolean isIn(Target method) {
+      return Type.getReturnType(method.descriptor()).getSort() >= Type.ARRAY;
+    }
+
+    @Override
+    public void push(Target method, EntryAdvice code) {
+      code.dup();
+    }
+  };
 
   /** A field of the object. */
   record Field(String name, String descriptor) implements Operand {
@@ -54,6 +77,11 @@ abstract class HookTable implements HookModule {
     @Override
     public void push(Target method, EntryAdvice code) {
       code.loadArg(place(method));
+    }
+
+    /** The whole name of the type. */
+    String typeIn(Target method) {
+      return Type.getArgumentTypes(method.descriptor())[place(method)].getInternalName();
     }
 
     private int place(Target method) {

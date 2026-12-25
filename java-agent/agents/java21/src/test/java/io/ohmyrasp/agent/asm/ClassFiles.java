@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeMap;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
@@ -91,6 +92,11 @@ final class ClassFiles {
 
   /** Defines the classes of a library as the agent changes them, for a program that can also see everything else here. */
   static ClassLoader library(String... packages) {
+    return library(UnaryOperator.identity(), packages);
+  }
+
+  /** @param more what else to change in a class that the agent has changed */
+  static ClassLoader library(UnaryOperator<byte[]> more, String... packages) {
     return new ClassLoader(ClassFiles.class.getClassLoader()) {
       @Override
       protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
@@ -107,7 +113,7 @@ final class ClassFiles {
           String slashed = name.replace('.', '/');
           byte[] file = read(slashed);
           byte[] changed = changed(this, slashed, file);
-          byte[] used = changed == null ? file : changed;
+          byte[] used = changed == null ? file : more.apply(changed);
           return defineClass(name, used, 0, used.length);
         } catch (IOException missing) {
           throw new ClassNotFoundException(name, missing);
