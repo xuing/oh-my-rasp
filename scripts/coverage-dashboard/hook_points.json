@@ -132,6 +132,8 @@
     "limit": "求值前的判断不能说明代码随后是否执行成功。",
     "methods": [
       "beforeEvaluate",
+      "beforeWorkingOn",
+      "afterReadingText",
       "beforeSubstitute",
       "beforeCompile"
     ],

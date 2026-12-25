@@ -38,6 +38,10 @@ class Use:
         return self.type.split("$")[0]
 
     @property
+    def module(self) -> str:
+        return re.sub(r"-[0-9.]+$", "", self.library)
+
+    @property
     def name(self) -> str:
         return f"{self.library}-{self.type.split('$')[1]}"
 
@@ -48,11 +52,11 @@ def uses_on(java: int) -> list[Use]:
 
 
 def programs(uses: list[Use]) -> list[list[Use]]:
-    """The recorder writes an operation once when the same class does it again, so a program uses a class once."""
+    """The recorder writes an operation once when the same class does it again, so a program has one version of a library."""
     found = []
     for use in uses:
         for program in found:
-            if use.type not in (each.type for each in program):
+            if not any(each.type == use.type or each.module == use.module and each.library != use.library for each in program):
                 program.append(use)
                 break
         else:
@@ -132,8 +136,8 @@ def main():
     parser.add_argument("--only", default="", help="a regular expression for the family and the name of a use")
     parser.add_argument("--show", action="store_true", help="print every operation that was seen")
     args = parser.parse_args()
-    families = defaultdict(list)
-    for each in uses_on(java_major()):
+    families, every = defaultdict(list), uses_on(java_major())
+    for each in every:
         if re.search(args.only, f"{each.family} {each.name}"):
             families[each.family].append(each)
     failed = steps = 0
@@ -141,7 +145,7 @@ def main():
         work = Path(tmp).resolve()
         recording, stage = args.recording.resolve(strict=True), args.libraries.resolve(strict=True)
         classes = {family: work / family for family in families}
-        for compiled in [pool.submit(compile_uses, family, uses, stage, classes[family]) for family, uses in families.items()]:
+        for compiled in [pool.submit(compile_uses, family, [each for each in every if each.family == family], stage, classes[family]) for family in families]:
             compiled.result()
         runs = [(family, pool.submit(run_program, program, classes[family], recording, stage, work / f"{family}-{i}"))
                 for family, uses in families.items() for i, program in enumerate(programs(uses))]
@@ -159,7 +163,7 @@ def main():
                     print(f"    not seen: {step[0]} {step[1] or ''} {step[2]!r}" + (f" for {step[3]} {step[4]!r}" if step[3] else ""))
                 for seen in found:
                     if args.show or seen["operation"] in kinds and seen["texts"][0].startswith((str(work), "http", "tcp")) or seen["operation"] in kinds - {"UseFile"}:
-                        print(f"      seen: {shown(seen)[:400]}")
+                        print(f"      seen: {shown(seen)[:4000]}")
     print(f"{sum(map(len, families.values()))} uses, {steps} operations")
     if failed:
         raise SystemExit(f"{failed} use(s) failed")

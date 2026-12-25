@@ -5,6 +5,22 @@ package io.ohmyrasp.agent.asm;
  * the text is at work.
  */
 final class EvaluateHookModule extends HookTable {
+  private static final String READ = "afterReadingText(Ljava/lang/Object;Ljava/lang/Object;)V";
+  private static final String WORKS = "beforeWorkingOn(Ljava/lang/Object;)V";
+
+  /** The first argument, when it is not the text of an expression but what was made of one. */
+  private static final Operand TREE = new Operand() {
+    @Override
+    public boolean isIn(Target method) {
+      return method.descriptor().startsWith("(Ljava/lang/Object;");
+    }
+
+    @Override
+    public void push(Target method, EntryAdvice code) {
+      code.loadArg(0);
+    }
+  };
+
   EvaluateHookModule() {
     // ELProcessor puts the braces around the expression itself, so what it is given is no template. Aviator may be given
     // a name for the expression first; the method inside has the expression alone.
@@ -41,15 +57,47 @@ final class EvaluateHookModule extends HookTable {
         groovy     groovy/lang/GroovyShell                                      FIRST            evaluate parse
         groovy     groovy/lang/GroovyClassLoader                                GroovyCodeSource parseClass
         javascript org/mozilla/javascript/Context                               FIRST            evaluateString compileString compileFunction
-        beanshell  bsh/Interpreter                                              FIRST            eval
         python     org/python/util/PythonInterpreter                            FIRST            exec eval compile
         ruby       org/jruby/embed/ScriptingContainer                           FIRST            runScriptlet parse
         jshell     jdk/jshell/JShell                                            FIRST            eval
+        script     org/graalvm/polyglot/Context                                 Source           eval parse
+        template   com/jfinal/template/Engine                                   LAST             getTemplateByString
+        template   */pebble/loader/StringLoader                                 FIRST            getReader
+        template   com/hubspot/jinjava/interpret/JinjavaInterpreter             FIRST            render renderFlat
+        template   org/beetl/core/resource/StringTemplateResource               FIRST            <init>
+        template   org/rythmengine/RythmEngine                                  LAST             renderStr renderString substitute
+        template   org/rythmengine/resource/StringTemplateResource              FIRST            <init>
+        template   com/github/jknack/handlebars/Handlebars                      FIRST            compileInline
+        template   org/stringtemplate/v4/ST                                     LAST             <init>
+        template   org/apache/camel/language/simple/SimpleLanguage              FIRST            createExpression createPredicate
         expression com/mongodb/client/model/Filters                             FIRST            where
         expression co/elastic/clients/elasticsearch/_types/InlineScript$Builder FIRST            source
         expression co/elastic/clients/elasticsearch/_types/Script$Builder       FIRST            source
         expression co/elastic/clients/elasticsearch/_types/ScriptSource$Builder FIRST            scriptString
         """);
+
+    // The third argument of the longest one is a name for error messages.
+    before("bsh/Interpreter.eval(Ljava/lang/String;)Ljava/lang/Object;", "beforeEvaluate(Ljava/lang/String;Ljava/lang/Object;)V", "beanshell", 0);
+    before("bsh/Interpreter.eval(Ljava/lang/String;Lbsh/NameSpace;)Ljava/lang/Object;", "beforeEvaluate(Ljava/lang/String;Ljava/lang/Object;)V", "beanshell", 0);
+    // The rules of a program are files that it puts into a file system of its own. They become classes.
+    before("org/drools/compiler/kie/builder/impl/KieFileSystemImpl.write(Ljava/lang/String;Ljava/lang/String;)Lorg/kie/api/builder/KieFileSystem;",
+        "beforeEvaluate(Ljava/lang/String;Ljava/lang/Object;)V", "script", 1);
+
+    // Some engines read a text long before they work on it. We keep the text with what they made of it.
+    after("ognl/Ognl.parseExpression", READ, OBJECT, 0);
+    after("com/jfinal/template/stat/Parser.<init>", READ, new Argument("Env", false), new Argument("StringBuilder", false));
+    after("com/jfinal/template/Template.<init>", READ, THIS, new Argument("Env", false));
+    after("*/pebble/PebbleEngine.getLiteralTemplate", READ, OBJECT, 0);
+    after("org/beetl/core/resource/StringTemplateResource.<init>", READ, THIS, 0);
+    after("com/github/jknack/handlebars/Handlebars.compileInline", READ, OBJECT, 0);
+    after("org/stringtemplate/v4/ST.<init>", READ, THIS, new Argument("String", true));
+    for (String tree : new String[] {"ognl/Ognl.getValue", "ognl/Ognl.setValue"}) before(tree, WORKS, TREE);
+    before("com/jfinal/template/Template.render*", WORKS, THIS);
+    before("*/pebble/template/PebbleTemplateImpl.evaluate", WORKS, THIS);
+    before("org/beetl/core/statement/Program.execute", WORKS, new Field("res", "Lorg/beetl/core/Resource;"));
+    before("com/github/jknack/handlebars/internal/ForwardingTemplate.apply", WORKS, THIS);
+    before("org/stringtemplate/v4/ST.write", WORKS, THIS);
+    before("org/stringtemplate/v4/ST.render", WORKS, THIS);
 
     // Log4j, Commons Text and Commons Lang replace variables in a text. A name may say what to look up.
     given("beforeSubstitute(Ljava/lang/String;)V", "*/StrSubstitutor FIRST resolveVariable");

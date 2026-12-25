@@ -415,6 +415,20 @@ public final class Operations {
     given.begin(request);
   }
 
+  /**
+   * An engine made something of a text, and will work on that later.
+   *
+   * @param text the text, or something that was made of it before
+   */
+  public static void read(Object made, Object text) {
+    if (!off() && made != null && text != null) Contents.read(made, text);
+  }
+
+  /** An engine works on what it made of a text. */
+  public static void workOn(Object made) {
+    if (!off() && made != null && Contents.given(Content.Kind.EXPRESSION, Contents.readFrom(made)) instanceof Contents given) given.begin(sent());
+  }
+
   /** The program writes something into an open file. What it is matters when this server or another program runs the file. */
   public static void fill(String path, byte[] bytes, int from, int count) {
     if (isPlain(path) || off() || bytes == null || from < 0 || count <= 0 || count > bytes.length - from) return;

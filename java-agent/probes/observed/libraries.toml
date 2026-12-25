@@ -240,3 +240,248 @@ name = "elasticsearch-java-9.6.0"
 jars = ["co.elastic.clients:elasticsearch-java:9.6.0"]
 uses = ["QueriesSince17$ElasticsearchScript"]
 since = 17
+
+# --- Expressions and templates -------------------------------------------------------------------
+
+[[library]]
+name = "ognl-3.0.21"
+jars = ["ognl:ognl:3.0.21"]
+uses = ["Engines$Ognl"]
+
+[[library]]
+name = "ognl-3.1.29"
+jars = ["ognl:ognl:3.1.29"]
+uses = ["Engines$Ognl"]
+
+[[library]]
+name = "ognl-3.2.21"
+jars = ["ognl:ognl:3.2.21"]
+uses = ["Engines$OgnlSince32"]
+
+[[library]]
+name = "ognl-3.3.6"
+jars = ["ognl:ognl:3.3.6"]
+uses = ["Engines$OgnlSince32"]
+
+[[library]]
+name = "ognl-3.4.18"
+jars = ["ognl:ognl:3.4.18"]
+uses = ["Engines$OgnlSince32"]
+
+[[library]]
+name = "aviator-5.4.4"
+jars = ["com.googlecode.aviator:aviator:5.4.4"]
+uses = ["Engines$Aviator"]
+
+[[library]]
+name = "aviator-3.3.0"
+jars = ["com.googlecode.aviator:aviator:3.3.0"]
+uses = ["Engines$Aviator"]
+
+[[library]]
+name = "enjoy-5.3.0"
+jars = ["com.jfinal:enjoy:5.3.0"]
+uses = ["Engines$Enjoy"]
+
+[[library]]
+name = "enjoy-4.9.21"
+jars = ["com.jfinal:enjoy:4.9.21"]
+uses = ["Engines$Enjoy"]
+until = 17
+
+[[library]]
+name = "pebble-4.2.2"
+jars = ["io.pebbletemplates:pebble:4.2.2"]
+uses = ["Engines$Pebble"]
+
+[[library]]
+name = "pebble-3.1.6"
+jars = ["io.pebbletemplates:pebble:3.1.6"]
+uses = ["Engines$Pebble"]
+
+[[library]]
+name = "pebble-2.4.0"
+jars = ["com.mitchellbosecke:pebble:2.4.0"]
+uses = ["Engines$PebbleBefore3"]
+
+[[library]]
+name = "jinjava-2.7.7"
+jars = ["com.hubspot.jinjava:jinjava:2.7.7"]
+uses = ["Engines$Jinjava"]
+
+[[library]]
+name = "jinjava-2.8.5"
+jars = ["com.hubspot.jinjava:jinjava:2.8.5"]
+uses = ["Engines$Jinjava"]
+since = 17
+
+[[library]]
+name = "thymeleaf-3.1.8"
+jars = ["org.thymeleaf:thymeleaf:3.1.8.RELEASE", "ognl:ognl:3.3.6"]
+uses = ["Engines$Thymeleaf"]
+
+[[library]]
+name = "thymeleaf-3.0.15"
+jars = ["org.thymeleaf:thymeleaf:3.0.15.RELEASE", "ognl:ognl:3.1.29"]
+uses = ["Engines$Thymeleaf"]
+
+[[library]]
+name = "thymeleaf-spring5-3.0.15"
+jars = ["org.thymeleaf:thymeleaf-spring5:3.0.15.RELEASE", "org.springframework:spring-context:5.3.39"]
+uses = ["Engines$ThymeleafOfSpring"]
+
+[[library]]
+name = "beetl-3.21.3"
+jars = ["com.ibeetl:beetl:3.21.3.RELEASE"]
+uses = ["Engines$Beetl"]
+
+[[library]]
+name = "beetl-2.9.10"
+jars = ["com.ibeetl:beetl:2.9.10"]
+uses = ["Engines$Beetl"]
+
+[[library]]
+name = "rythm-1.4.2"
+jars = ["org.rythmengine:rythm-engine:1.4.2"]
+uses = ["Engines$Rythm"]
+
+[[library]]
+name = "handlebars-4.3.1"
+jars = ["com.github.jknack:handlebars:4.3.1"]
+uses = ["Engines$Handlebars"]
+
+[[library]]
+name = "handlebars-4.6.1"
+jars = ["com.github.jknack:handlebars:4.6.1"]
+uses = ["Engines$Handlebars"]
+since = 17
+
+[[library]]
+name = "jte-1.12.1"
+jars = ["gg.jte:jte:1.12.1"]
+uses = ["Engines$Jte"]
+
+[[library]]
+name = "stringtemplate-4.3.4"
+jars = ["org.antlr:ST4:4.3.4"]
+uses = ["Engines$StringTemplate"]
+
+[[library]]
+name = "spring-value-5.3.39"
+jars = ["org.springframework:spring-context:5.3.39"]
+uses = ["Engines$SpringValue"]
+
+[[library]]
+name = "spring-function-3.2.12"
+jars = ["org.springframework.cloud:spring-cloud-function-context:3.2.12", "org.springframework.boot:spring-boot-starter:2.7.18"]
+uses = ["Engines$SpringFunction"]
+
+[[library]]
+name = "drools-7.74.1"
+jars = ["org.drools:drools-mvel:7.74.1.Final", "org.drools:drools-compiler:7.74.1.Final"]
+uses = ["Engines$Drools"]
+until = 17
+
+[[library]]
+name = "drools-8.44.2"
+jars = ["org.drools:drools-engine:8.44.2.Final", "org.drools:drools-mvel:8.44.2.Final"]
+uses = ["Engines$Drools"]
+since = 11
+
+[[library]]
+name = "nashorn-15.7"
+jars = ["org.openjdk.nashorn:nashorn-core:15.7"]
+uses = ["Engines$Nashorn"]
+since = 11
+
+[[library]]
+name = "nashorn-jdk"
+jars = []
+uses = ["Engines$Nashorn"]
+until = 11
+
+[[library]]
+name = "graaljs-22.3.5"
+jars = ["org.graalvm.js:js:22.3.5", "org.graalvm.js:js-scriptengine:22.3.5"]
+uses = ["Engines$GraalScriptEngine", "EnginesSince11$Graal"]
+since = 11
+until = 21
+
+[[library]]
+name = "jython-2.7.4"
+jars = ["org.python:jython-standalone:2.7.4"]
+uses = ["Engines$Jython"]
+
+[[library]]
+name = "jruby-9.4.16"
+jars = ["org.jruby:jruby-complete:9.4.16.1"]
+uses = ["Engines$JRuby"]
+
+[[library]]
+name = "groovy-2.4.21"
+jars = ["org.codehaus.groovy:groovy-all:2.4.21"]
+uses = ["Engines$Groovy"]
+
+[[library]]
+name = "groovy-3.0.25"
+jars = ["org.codehaus.groovy:groovy:3.0.25"]
+uses = ["Engines$Groovy"]
+
+[[library]]
+name = "groovy-4.0.34"
+jars = ["org.apache.groovy:groovy:4.0.34"]
+uses = ["Engines$Groovy"]
+
+[[library]]
+name = "beanshell-2.0b6"
+jars = ["org.apache-extras.beanshell:bsh:2.0b6"]
+uses = ["Engines$BeanShell"]
+
+[[library]]
+name = "janino-3.1.12"
+jars = ["org.codehaus.janino:janino:3.1.12"]
+uses = ["Engines$Janino"]
+
+[[library]]
+name = "janino-2.7.8"
+jars = ["org.codehaus.janino:janino:2.7.8"]
+uses = ["Engines$Janino"]
+
+[[library]]
+name = "camel-2.25.4"
+jars = ["org.apache.camel:camel-core:2.25.4"]
+uses = ["Engines$CamelBefore3"]
+
+[[library]]
+name = "camel-3.14.10"
+jars = ["org.apache.camel:camel-core:3.14.10"]
+uses = ["Engines$Camel"]
+
+[[library]]
+name = "camel-3.22.4"
+jars = ["org.apache.camel:camel-core:3.22.4"]
+uses = ["Engines$Camel"]
+since = 11
+
+[[library]]
+name = "camel-4.24.0"
+jars = ["org.apache.camel:camel-core:4.24.0"]
+uses = ["Engines$Camel"]
+since = 21
+
+[[library]]
+name = "jelly-1.0.1"
+jars = ["commons-jelly:commons-jelly:1.0.1@jar", "commons-jexl:commons-jexl:1.1", "dom4j:dom4j:1.6.1", "jaxen:jaxen:1.2.0", "commons-beanutils:commons-beanutils:1.9.4", "commons-lang:commons-lang:2.6"]
+uses = ["Engines$Jelly"]
+
+[[library]]
+name = "jshell"
+jars = []
+uses = ["EnginesSince11$JShell"]
+since = 11
+
+[[library]]
+name = "graaljs-25.0.5"
+jars = ["org.graalvm.polyglot:polyglot:25.0.5", "org.graalvm.polyglot:js-community:25.0.5", "org.graalvm.js:js-scriptengine:25.0.5"]
+uses = ["Engines$GraalScriptEngine", "EnginesSince11$Graal"]
+since = 21

@@ -615,6 +615,92 @@ artifact = "elasticsearch-java"
 versions = ["7.17.29", "8.19.27", "9.6.0"]
 why = "The class that takes the source of a script has another name in each major version."
 
+# --- More engines for templates and scripts ----------------------------------------------------
+
+[[library]]
+group = "com.jfinal"
+artifact = "enjoy"
+versions = ["4.9.21", "5.3.0"]
+why = "JFinal's templates. The parser is given the text and the environment that the template keeps."
+
+[[library]]
+group = "com.mitchellbosecke"
+artifact = "pebble"
+versions = ["2.4.0"]
+why = "Before getLiteralTemplate a program used the StringLoader itself."
+
+[[library]]
+group = "io.pebbletemplates"
+artifact = "pebble"
+versions = ["3.1.6", "4.2.2"]
+why = "3.x still has the package of 2.x, 4.x has its own."
+
+[[library]]
+group = "com.hubspot.jinjava"
+artifact = "jinjava"
+versions = ["2.7.7", "2.8.5"]
+why = "The last for Java 8 and the newest."
+
+[[library]]
+group = "com.ibeetl"
+artifact = "beetl"
+versions = ["2.9.10"]
+why = "2.x has everything in one JAR and texts as the keys of templates."
+
+[[library]]
+group = "com.ibeetl"
+artifact = "beetl-core"
+versions = ["3.21.3.RELEASE"]
+why = "3.x takes any object as a key."
+
+[[library]]
+group = "org.rythmengine"
+artifact = "rythm-engine"
+versions = ["1.4.2"]
+why = "The last release."
+
+[[library]]
+group = "com.github.jknack"
+artifact = "handlebars"
+versions = ["4.3.1", "4.6.1"]
+why = "The last for Java 8 and the newest."
+
+[[library]]
+group = "org.antlr"
+artifact = "ST4"
+versions = ["4.3.4"]
+why = "StringTemplate 4."
+
+[[library]]
+group = "org.apache.camel"
+artifact = "camel-core"
+versions = ["2.25.4"]
+why = "2.x has the language Simple in the core."
+
+[[library]]
+group = "org.apache.camel"
+artifact = "camel-core-languages"
+versions = ["3.14.10", "3.22.4", "4.24.0"]
+why = "From 3.x on the languages are apart."
+
+[[library]]
+group = "org.drools"
+artifact = "drools-compiler"
+versions = ["7.74.1.Final", "8.44.2.Final"]
+why = "Every rule that is not a file of the program goes through KieFileSystemImpl."
+
+[[library]]
+group = "org.graalvm.sdk"
+artifact = "graal-sdk"
+versions = ["20.3.9", "22.3.5"]
+why = "Context.eval for all languages of GraalVM."
+
+[[library]]
+group = "org.graalvm.polyglot"
+artifact = "polyglot"
+versions = ["25.0.1"]
+why = "The same class, which has moved to another JAR."
+
 # --- JDBC drivers, which the query hooks know by the methods they have -----------------------------
 
 [[library]]
@@ -818,20 +904,6 @@ group = "org.apache.derby"
 artifact = "derbyshared"
 versions = ["10.17.1.0"]
 why = "For Derby."
-links = true
-
-[[library]]
-group = "org.graalvm.sdk"
-artifact = "graal-sdk"
-versions = ["20.3.9"]
-why = "For GraalJS."
-links = true
-
-[[library]]
-group = "org.graalvm.polyglot"
-artifact = "polyglot"
-versions = ["25.0.1"]
-why = "For GraalJS."
 links = true
 
 [[library]]

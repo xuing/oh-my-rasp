@@ -120,6 +120,8 @@ public final class OhMyRaspHooks {
   // ---- Texts that are run, objects that are made from data, queries and documents ----
 
   public static void beforeEvaluate(String engine, Object source) { if (!inactive()) Operations.evaluate(engine, source); }
+  public static void afterReadingText(Object made, Object text) { if (!inactive()) Operations.read(made, text); }
+  public static void beforeWorkingOn(Object made) { if (!inactive()) Operations.workOn(made); }
   public static void beforeSubstitute(String name) { if (!inactive()) Operations.substitute(name); }
   public static void beforeCompile(CharSequence source) { if (!inactive()) Operations.compile(source); }
 

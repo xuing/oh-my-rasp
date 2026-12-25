@@ -19,6 +19,8 @@ public final class Contents {
   private static final ThreadLocal<Contents> BEGUN = new ThreadLocal<>();
   /** The scripts that somebody outside sent, by the class loader that holds their classes. */
   private static final WeakOwners<Content> COMPILED = new WeakOwners<>();
+  /** The texts of expressions and templates, by what their engines made of them. */
+  private static final WeakOwners<String> READ = new WeakOwners<>();
 
   private final Content.Kind kind;
   private final Object source;
@@ -142,8 +144,19 @@ public final class Contents {
     return loader == null ? null : COMPILED.get(loader);
   }
 
+  /** @param text the text that {@code made} was made of, or something made of the same text */
+  static void read(Object made, Object text) {
+    READ.putIfAbsent(made, text instanceof CharSequence ? Ask.text(text) : readFrom(text));
+  }
+
+  /** The text of {@code made}, or nothing when it is not known. */
+  static String readFrom(Object made) {
+    String text = READ.get(made);
+    return text == null ? "" : text;
+  }
+
   /** What an object says that stands for its text: the environment in which FreeMarker runs a template, a parsed expression. */
-  private static final String[] SHOWING_TEXT = {"getMainTemplate", "getTemplate", "getExpressionString", "getScriptText", "toStringAST"};
+  private static final String[] SHOWING_TEXT = {"getMainTemplate", "getTemplate", "getExpressionString", "getScriptText", "toStringAST", "getCharacters"};
 
   static String textOf(Object source) {
     if (source instanceof CharSequence) return Ask.text(source);
