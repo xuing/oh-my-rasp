@@ -1,5 +1,7 @@
 package io.ohmyrasp.agent.asm;
 
+import java.util.List;
+
 /** Where a program gets code or whole objects from: a directory, a class loader, a library, a configuration that names classes. */
 final class LoadHookModule extends HookTable {
   private static final String LOOKUP = "beforeLookup(Ljava/lang/Object;)V";
@@ -14,7 +16,10 @@ final class LoadHookModule extends HookTable {
     // Where the name says nothing of a directory, it is one in the directory to which the program connected.
     before("javax/naming/InitialContext.lookup(Ljava/lang/String;)Ljava/lang/Object;", LOOKUP_IN, THIS, 0);
     before("javax/naming/InitialContext.lookup(Ljavax/naming/Name;)Ljava/lang/Object;", LOOKUP_IN, THIS, 0);
-    before("com/sun/jndi/toolkit/url/GenericURLContext.lookup(Ljava/lang/String;)Ljava/lang/Object;", LOOKUP, 0);
+    // The JDK has a class for each kind of URL. A server with an InitialContext of its own asks that one itself.
+    for (String kind : List.of("dns", "iiop", "ldap", "rmi")) {
+      before("com/sun/jndi/url/" + kind + "/" + kind + "URLContext.getRootURLContext(Ljava/lang/String;Ljava/util/Hashtable;)Ljavax/naming/spi/ResolveResult;", LOOKUP, 0);
+    }
     before("java/rmi/Naming.lookup(Ljava/lang/String;)Ljava/rmi/Remote;", LOOKUP, 0);
     before("javax/naming/spi/NamingManager.getInitialContext(Ljava/util/Hashtable;)Ljavax/naming/Context;", "beforeDirectory(Ljava/util/Map;)V", 0);
 

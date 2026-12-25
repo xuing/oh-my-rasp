@@ -137,9 +137,13 @@ exported_on_8 = [
 # Public methods of objects that the JDK never gives to a program. The search goes on with what calls them.
 [hidden]
 "Only a program that replaces the resolver of the JDK is given this one." = ["java/net/InetAddress$PlatformResolver.* @21-"]
+"Only NamingManager makes this one." = ["com/sun/jndi/ldap/LdapCtxFactory.getInitialContext", "com/sun/jndi/cosnaming/CNCtxFactory.getInitialContext @8"]
 "Only the server for beans knows this one." = [
   "sun/management/DiagnosticCommandImpl.* @8", "com/sun/management/internal/DiagnosticCommandImpl.* @11-",
 ]
+
+# What the agent sees when something comes in is not here: a request, objects in a stream, a document that refers to another
+# one, source code for the compiler. What these open, start, load or connect to is.
 
 [[kind]]
 name = "start a program"
@@ -245,6 +249,19 @@ ends = [
   "sun/misc/URLClassPath.<init> @8", "sun/misc/URLClassPath.addURL @8",
   "jdk/internal/loader/URLClassPath.<init> @11-", "jdk/internal/loader/URLClassPath.addURL @11-", "jdk/internal/loader/URLClassPath.addFile @11-",
 ]
+
+[[kind]]
+name = "open a directory of objects"
+hooks = ["beforeLookup", "beforeDirectory"]
+ends = [
+  "com/sun/jndi/ldap/LdapCtx.<init>(Ljava/lang/String;Ljava/lang/String;ILjava/util/Hashtable;Z)V",
+  "com/sun/jndi/rmi/registry/RegistryContext.<init>(Ljava/lang/String;ILjava/util/Hashtable;)V", "com/sun/jndi/cosnaming/CNCtx.initUsingUrl @8",
+]
+[kind.harmless]
+"An object in one directory leads to another. A hook saw how the program got to the first." = [
+  "com/sun/jndi/url/ldap/ldapURLContextFactory.getObjectInstance", "com/sun/jndi/url/iiop/iiopURLContextFactory.getObjectInstance @8",
+]
+"It goes to the server of a directory that is open." = ["com/sun/jndi/ldap/LdapSchemaCtx$SchemaInfo.reopenEntry"]
 
 [[kind]]
 name = "have the JVM do something"

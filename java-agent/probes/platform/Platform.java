@@ -30,6 +30,7 @@ import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.Hashtable;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -42,6 +43,7 @@ import java.util.zip.ZipFile;
 import javax.naming.InitialContext;
 import javax.naming.directory.InitialDirContext;
 import javax.naming.directory.SearchControls;
+import javax.naming.spi.NamingManager;
 import javax.script.ScriptContext;
 import javax.script.ScriptEngine;
 import javax.script.ScriptEngineManager;
@@ -351,6 +353,11 @@ public final class Platform {
             return "bound";
         });
         all.put("look up/search", request -> new InitialDirContext().search(request.getParameter("name"), "(uid=1)", new SearchControls()).hasMore());
+        all.put("look up/list", request -> {
+            // As a server does that brings an InitialContext of its own.
+            String name = request.getParameter("name");
+            return NamingManager.getURLContext(name.substring(0, name.indexOf(':')), new Hashtable<>()).listBindings(name).hasMore();
+        });
 
         all.put("load a library", request -> {
             System.load(new File(request.getParameter("name")).getAbsolutePath());
