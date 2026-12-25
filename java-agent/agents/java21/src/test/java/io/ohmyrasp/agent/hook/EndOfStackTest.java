@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.hook;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import example.Program;
@@ -35,6 +36,7 @@ class EndOfStackTest extends ProgramTest {
   private static final String EXPRESSION = "@java.lang.Runtime@getRuntime().exec('id')";
   private static final String DIRECTORY = "ldap://192.0.2.9/a";
   private static final String LIBRARY = "/tmp/upload/a.so";
+  private static final String SCRIPT = "<script>document.title='seen'</script>";
 
   private static int left;
 
@@ -114,7 +116,7 @@ class EndOfStackTest extends ProgramTest {
     if (failed.get() != null) throw failed.get();
   }
 
-  private static Map<String, Executable> attacks() throws Exception {
+  private Map<String, Executable> attacks() throws Exception {
     var url = new URL(ADDRESS);
     var attacks = new LinkedHashMap<String, Executable>();
     attacks.put("start", () -> OhMyRaspHooks.beforeStart(new String[] {"sh", "-c", COMMAND}));
@@ -126,13 +128,17 @@ class EndOfStackTest extends ProgramTest {
     attacks.put("evaluate", () -> OhMyRaspHooks.beforeEvaluate("ognl", EXPRESSION));
     attacks.put("look up", () -> OhMyRaspHooks.beforeLookup(DIRECTORY));
     attacks.put("load a library", () -> OhMyRaspHooks.beforeLibrary(LIBRARY));
+    attacks.put("show", () -> {
+      OhMyRaspHooks.afterResponseReset();
+      response.write("<p>Nothing found for " + SCRIPT + "</p>");
+    });
     return attacks;
   }
 
   @Test
   void anAttackIsRefusedOrFailsWhereverItIs() throws Throwable {
     var request = FakeRequest.form("/do").with("command", COMMAND).with("file", FILE).with("url", ADDRESS).with("name", QUERY)
-        .with("expression", EXPRESSION).with("directory", DIRECTORY).with("library", LIBRARY);
+        .with("expression", EXPRESSION).with("directory", DIRECTORY).with("library", LIBRARY).with("q", SCRIPT);
     inThread(() -> serve(request, () -> {
       request.getParameterMap();
       // The start of the agent loads and sets up every class that this uses. Here the first ones do.
@@ -161,6 +167,31 @@ class EndOfStackTest extends ProgramTest {
         assertEquals(Set.of("StackOverflowError"), became.keySet(), () -> "" + became);
       }
     }));
+  }
+
+  /** The program catches the error further up and goes on with its page. The browser never got the tag that failed. */
+  @Test
+  void whatFollowsATagThatFailedIsNotAPartOfIt() throws Throwable {
+    var request = FakeRequest.form("/find").with("q", "boots").with("text", SCRIPT);
+    inThread(() -> serve(request, () -> {
+      request.getParameterMap();
+      fromTheEnd(calls -> {
+        OhMyRaspHooks.afterResponseReset();
+        boolean isWhole = isWritten(calls, "<a onclick=\"show('boots')\">");
+        assertFalse(isWritten(0, SCRIPT), calls + " calls down");
+        return isWhole;
+      });
+    }));
+  }
+
+  /** The program writes {@code piece} so many calls further down. @return whether it goes to the browser */
+  private boolean isWritten(int calls, String piece) throws Throwable {
+    try {
+      below(calls, () -> response.write(piece));
+      return true;
+    } catch (StackOverflowError | OhMyRaspBlockException failed) {
+      return false;
+    }
   }
 
   /** Two objects that show each other do that until the stack is used up, wherever they are asked. */

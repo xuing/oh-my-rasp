@@ -34,6 +34,8 @@ final class ResponseHooks {
     private StringBuilder text;
     /** Why no more of it goes out, or null. */
     private OhMyRaspBlockException refusal;
+    /** Set while a piece is read. When the stack ends in there, the browser does not get the piece, and we have lost our place. */
+    private boolean isReading;
 
     private Answer(Object response) {
       page = new Page(response);
@@ -108,7 +110,9 @@ final class ResponseHooks {
   private static void add(Answer answer, String piece) {
     // What a browser got of a refused page would go on with this.
     if (answer.refusal != null) throw answer.refusal;
+    if (answer.isReading) throw new StackOverflowError("no room was left to check this page, so the rest of it does not go out");
     if (answer.text != null) answer.text.append(piece, 0, Math.min(piece.length(), MOST - answer.text.length()));
+    answer.isReading = true;
     try {
       answer.page.read(piece);
     } catch (OhMyRaspBlockException refused) {
@@ -116,6 +120,7 @@ final class ResponseHooks {
     } catch (Throwable failure) {
       HookEmission.quiet("readPage", failure);
     }
+    answer.isReading = false;
   }
 
   /** What was written so far does not go out. */
@@ -128,19 +133,23 @@ final class ResponseHooks {
   static void inspect() {
     RequestScope scope = RequestScope.current();
     if (scope == null || scope.answer == null || scope.answer.text == null || scope.answer.text.length() == 0) return;
-    String text = scope.answer.text.toString();
-    scope.answer.text = null;
-    if (HookEmission.detectionDisabled() || !HookEmission.policy().selectsAlgorithm("response_dataLeak")) return;
+    Answer answer = scope.answer;
     try {
-      String type = Ask.text(scope.response, "getContentType");
-      if (!STRUCTURED.matcher(type.split(";", 2)[0].trim()).matches()) return;
-      String kind = PersonalData.kindIn(text);
-      if (kind == null) return;
-      HookEmission.emit(Detection.log("response", "response_dataLeak", 80, "PII leak detected: " + kind, scope.context, Map.of("kind", kind)), System.nanoTime());
+      String kind = personalDataIn(answer.text.toString(), scope.response);
+      if (kind != null) HookEmission.emit(Detection.log("response", "response_dataLeak", 80, "PII leak detected: " + kind, scope.context, Map.of("kind", kind)), System.nanoTime());
     } catch (OhMyRaspBlockException refused) {
+      answer.text = null;
       throw refused;
     } catch (Throwable failure) {
       HookEmission.quiet("inspectAnswer", failure);
     }
+    answer.text = null;
+  }
+
+  /** The kind of it, or null when there is none or nobody wants to know. */
+  private static String personalDataIn(String text, Object response) {
+    if (HookEmission.detectionDisabled() || !HookEmission.policy().selectsAlgorithm("response_dataLeak")) return null;
+    String type = Ask.text(response, "getContentType").split(";", 2)[0].trim();
+    return STRUCTURED.matcher(type).matches() ? PersonalData.kindIn(text) : null;
   }
 }

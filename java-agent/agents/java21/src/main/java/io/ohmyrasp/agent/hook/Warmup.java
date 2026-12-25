@@ -9,6 +9,7 @@ import io.ohmyrasp.agent.core.Include;
 import io.ohmyrasp.agent.core.Judge;
 import io.ohmyrasp.agent.core.Language;
 import io.ohmyrasp.agent.core.Load;
+import io.ohmyrasp.agent.core.Markup;
 import io.ohmyrasp.agent.core.Observation;
 import io.ohmyrasp.agent.core.Operation;
 import io.ohmyrasp.agent.core.Query;
@@ -27,6 +28,7 @@ import io.ohmyrasp.agent.runtime.DetectionMode;
 import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
@@ -39,11 +41,12 @@ import java.util.Set;
  * does: linking its lambdas and method references and loading the JDK classes (streams, for one) it first uses.
  * Doing that here keeps it off the first request's thread.
  *
- * <p>It calls what the changed classes call: two requests come in, one is asked for its parameters and the other for its
- * body, both run queries, one query runs without any request, and a stream of objects asks about its classes. Then one
- * operation of each kind is judged. The judgement uses classes of the platform that few programs use, such as the one
- * that knows the wide forms of digits. One that is set up for the first time where hardly any of the stack is left fails,
- * and stays broken for as long as the program runs. A client decides how much is left, by what the program has to read.
+ * <p>It calls what the changed classes call: two requests come in, one is asked for its parameters and the other for
+ * its body, both run queries, the second is answered with a page, one query runs without any request, and a stream
+ * of objects asks about its classes. Then one operation of each kind is judged. The judgement uses classes of the
+ * platform that few programs use, such as the one that knows the wide forms of digits. One that is set up for the
+ * first time where hardly any of the stack is left fails, and stays broken for as long as the program runs. A client
+ * decides how much is left, by what the program has to read.
  *
  * <p>No side effect on the application or anything outside the agent: it runs on a thread of its own, which ends
  * with it, so no thread-local the hooks set survives it; the hooks act for that thread alone before the start
@@ -62,6 +65,10 @@ public final class Warmup {
   private static final long JOIN_MILLIS = 10_000;
 
   static final int STEPS = 5;
+
+  /** Has one of everything that a browser runs, each with a word that the second request sent. */
+  private static final String PAGE = "<!-- items --><svg><a href=\"javascript&colon;show('widget')\" onclick=\"show(&#39;widget&#39;)\">1</a></svg>"
+      + "<script src=\"//localhost/widget.js\"></script><script>show('widget');</script>";
 
   /** One step of the pass; a test substitutes its own to stall or fail one. */
   interface Steps {
@@ -181,7 +188,7 @@ public final class Warmup {
         Request post = new Request("POST", "/api/items", null, Map.of(),
             Map.of("User-Agent", "curl/8.5.0", "Content-Type", "application/x-www-form-urlencoded",
                 "Content-Length", Integer.toString(body.length), "Cookie", "theme=dark", "Host", "localhost"));
-        Object entered = OhMyRaspHooks.enterRequest(post, null);
+        Object entered = OhMyRaspHooks.enterRequest(post, new Response());
         try {
           // The recorder follows the first object that reads inside a request. This one is ours, and nothing else reads from it.
           BodyStream stream = new BodyStream();
@@ -191,6 +198,7 @@ public final class Warmup {
           ByteBuffer buffer = ByteBuffer.allocate(16);
           OhMyRaspHooks.exitBodyRead(-1, OhMyRaspHooks.enterBodyRead(stream, buffer), buffer);
           OhMyRaspHooks.beforeSql(Statement.INSTANCE, "INSERT INTO items (name, count) VALUES (?, ?)");
+          OhMyRaspHooks.observeResponseString(PAGE, 0, PAGE.length());
         } finally {
           OhMyRaspHooks.exitRequest(entered);
         }
@@ -210,9 +218,9 @@ public final class Warmup {
     written.addPath("/a;b/%2e%2e/%u002e%u002e/etc/passwd");
     written.addHeader("authorization", "Basic bmFtZTpwYXNzd29yZA==");
     written.addParameter("value", List.of("http://\uff11\uff12\uff17.0.0.1:80/", "{\"a\": [\"\\u0069d; ls\"]}", "<a b=\"&#105;d\">${1 + 1}</a>", "' or '1'='1",
-        "H4sIAAAAAAACA8tMUbBWyCkGAPRlE4YGAAAA"));
+        "H4sIAAAAAAACA8tMUbBWyCkGAPRlE4YGAAAA", PAGE));
     var request = new io.ohmyrasp.agent.core.Request.Known(written.all(), Caller.STRANGER, From.FAR, false, false, 80, Cause.NOT_KNOWN);
-    List<Operation> operations = List.of(
+    List<Operation> operations = new ArrayList<>(List.of(
         new Start(List.of("sh", "-c", "id; ls"), List.of("PATH=/bin"), null),
         new Query("SELECT a FROM b WHERE c = '' or '1'='1'", Language.SQL),
         new Evaluate("${1 + 1}", Language.EXPRESSION),
@@ -225,7 +233,8 @@ public final class Warmup {
         new Create("java.util.HashMap"),
         new Assign("class.classLoader"),
         new Serve("/a;b/../WEB-INF/web.xml", Serve.By.CLIENT),
-        new Resolve("a.example"));
+        new Resolve("a.example")));
+    new Markup(operations::add).read(PAGE);
     for (Operation operation : operations) Judge.judge(new Observation.Known(operation, List.of(), Set.of(), request, null, List.of(), List.of()));
     URLEncoder.encode("/a b", StandardCharsets.UTF_8);
   }
@@ -236,6 +245,17 @@ public final class Warmup {
   /** A JDBC receiver for the receiver-aware SQL entry: an object of no driver, as an unknown driver's would be. */
   static final class Statement {
     static final Statement INSTANCE = new Statement();
+  }
+
+  /** An answer, with the methods that the hooks ask a servlet response for. */
+  public static final class Response {
+    public String getContentType() {
+      return "text/html;charset=UTF-8";
+    }
+
+    public String getHeader(String name) {
+      return null;
+    }
   }
 
   /** A request, with the methods that the hooks ask a servlet request for. */
