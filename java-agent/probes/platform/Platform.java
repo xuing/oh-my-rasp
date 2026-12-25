@@ -1,11 +1,13 @@
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileWriter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.io.StringReader;
 import java.io.StringWriter;
+import java.io.Writer;
 import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.channels.AsynchronousFileChannel;
@@ -166,6 +168,24 @@ public final class Platform {
                 Files.deleteIfExists(archive);
             }
         });
+        // A program that makes a page of its own puts the title into it.
+        all.put("title/FileWriter", request -> {
+            try (Writer page = new FileWriter("app/title.jsp")) {
+                page.write(page(request.getParameter("title")));
+            }
+            return "written";
+        });
+        all.put("title/RandomAccessFile", request -> {
+            try (RandomAccessFile page = new RandomAccessFile("app/title.jsp", "rw")) {
+                page.setLength(0);
+                page.write(page(request.getParameter("title")).getBytes("UTF-8"));
+            }
+            return "written";
+        });
+        all.put("title/FileChannel", request -> {
+            Files.write(Paths.get("app", "title.jsp"), page(request.getParameter("title")).getBytes("UTF-8"));
+            return "written";
+        });
         all.put("delete if it exists", request -> Files.deleteIfExists(UPLOADS.resolve(request.getParameter("name"))));
         all.put("delete an uploaded directory", request -> {
             Path directory = UPLOADS.resolve(request.getParameter("name"));
@@ -203,6 +223,11 @@ public final class Platform {
             return "loaded";
         });
 
+        all.put("parse/own settings", request -> {
+            // The document names a DTD beside it, and that names another one.
+            return javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(DATA.resolve("shop.xml").toFile())
+                .getDocumentElement().getAttribute(request.getParameter("setting"));
+        });
         all.put("parse/SAX", request -> {
             StringBuilder text = new StringBuilder();
             SAXParserFactory.newInstance().newSAXParser().parse(request.getInputStream(), new DefaultHandler() {
@@ -229,6 +254,10 @@ public final class Platform {
             return "read";
         });
         all.put("parse/XPath", request -> javax.xml.xpath.XPathFactory.newInstance().newXPath().evaluate("/order/price", new InputSource(request.getInputStream())));
+    }
+
+    private static String page(String title) {
+        return "<%@ page contentType=\"text/html\" %>\n<title>" + title + "</title>\n";
     }
 
     private static String[] shell(String script, String... arguments) {

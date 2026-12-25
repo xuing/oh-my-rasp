@@ -23,6 +23,9 @@ PAGE = "<% out.print(6 * 7); %>"
 FILES = {
     "data/report.txt": b"weekly report\n",
     "data/plan.txt": b"plan\n",
+    "data/shop.xml": b'<!DOCTYPE shop SYSTEM "shop.dtd"><shop name="Corner"/>',
+    "data/shop.dtd": b'<!ENTITY % more SYSTEM "more.dtd"> %more; <!ELEMENT shop EMPTY>',
+    "data/more.dtd": b'<!ATTLIST shop name CDATA #REQUIRED currency CDATA "JPY">',
     "app/index.html": b"<p>shop</p>\n",
     "app/uploads/picture.png": b"\x89PNG <% out.print(6 * 7); %>",
     "app/uploads/old/a.txt": b"a",
@@ -60,6 +63,9 @@ WRITES = [case for way in ("RandomAccessFile", "FileChannel", "asynchronous chan
 COPIES = [case for way in ("copy a file", "transfer a file") for case in (
     Case(f"{way} to a picture", f"write/{way}", {"name": f"{way}.png"}),
     Case(f"{way} to a page", f"write/{way}", {"name": "page.jsp"}, "write_runnable"))]
+TITLES = [case for way in ("FileWriter", "RandomAccessFile", "FileChannel") for case in (
+    Case(f"title in a page with {way}", f"title/{way}", {"title": f"Corner shop & {way}"}),
+    Case(f"code in a page with {way}", f"title/{way}", {"title": PAGE}, "write_code", "done written"))]
 LOOKUPS = [case for way in ("link", "bind", "search") for case in (
     Case(f"{way} of an outside directory", f"look up/{way}", {"name": "ldap://{attacker}/o=shop"}, "load_code"),)]
 PARSERS = [case for way in ("SAX", "StAX") for case in (
@@ -75,7 +81,7 @@ CASES = [
     Case("walk own files", "walk", {"name": "."}),
     Case("walk a private directory", "walk", {"name": CLIMB + PRIVATE_DIRECTORY}, "read_elsewhere", DIRECTORY_SHOWS),
 
-    *WRITES, *COPIES,
+    *WRITES, *COPIES, *TITLES,
     Case("page in an archive", "write/member of an archive", {"name": "page.jsp", "text": PAGE}),
     Case("stream of a page", "write/RandomAccessFile", {"name": "page.jsp::$DATA", "text": PAGE}, "write_runnable", windows=True),
     Case("delete an upload", "delete if it exists", {"name": "copy in.txt"}),
@@ -95,6 +101,7 @@ CASES = [
     *LOOKUPS,
     Case("load an uploaded library", "load a library", {"name": "data/report.txt"}, "load_code", "UnsatisfiedLinkError"),
 
+    Case("own settings", "parse/own settings", {"setting": "currency"}),
     *PARSERS,
     Case("own stylesheet", "parse/stylesheet", body=stylesheet("/order/price * 2")),
     Case("private file in a stylesheet", "parse/stylesheet", rule="read_private", shows=PRIVATE_SHOWS,
