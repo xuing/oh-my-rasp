@@ -281,7 +281,7 @@ final class ScriptFileWriteTomcatTest {
         || name.startsWith("org.apache.jasper.");
   }
 
-  /** The stand-in's class file, rewritten by {@link ContainerDeploymentVisitor} as every agent line applies it. */
+  /** The stand-in's class file, rewritten by {@link ContainerDeploymentVisitor} as the agent applies it. */
   static byte[] instrumented(String name) throws ClassNotFoundException {
     InputStream in = ScriptFileWriteTomcatTest.class.getClassLoader()
         .getResourceAsStream(name.replace('.', '/') + ".class");

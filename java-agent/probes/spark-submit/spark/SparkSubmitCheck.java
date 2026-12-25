@@ -40,7 +40,7 @@ public final class SparkSubmitCheck {
     boolean blocked = false;
     try { servlet.doPost(request, null); }
     catch (RuntimeException e) {
-      if (!e.getClass().getSimpleName().endsWith("RaspBlockException")) throw e;
+      if (!e.getClass().getSimpleName().equals("OhMyRaspBlockException")) throw e;
       blocked = true;
     }
     System.out.println(label + "=" + (blocked ? "blocked" : servlet.receipts));

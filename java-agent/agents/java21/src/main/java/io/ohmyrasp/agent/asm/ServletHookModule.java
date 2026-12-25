@@ -40,7 +40,7 @@ final class ServletHookModule implements HookModule {
             || descriptor.equals(JAVAX_SERVICE)
             || descriptor.equals(JAKARTA_GENERIC_SERVICE)
             || descriptor.equals(JAVAX_GENERIC_SERVICE))) {
-      return new ServletDispatchAdvice(OhMyRaspTransformer.api(), methodVisitor, access, methodName, descriptor) {
+      return new ScopedMethodAdvice(OhMyRaspTransformer.api(), methodVisitor, access, methodName, descriptor) {
         @Override
         protected void enterDispatch() {
           loadArg(0);

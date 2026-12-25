@@ -8,14 +8,13 @@ import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
-import org.objectweb.asm.Type;
 
 /**
- * Writes the agent JARs' entry classes (Premain-Class and Agent-Class), one per kind of JAR, as class
- * files of version 49 (Java 5). javac no longer emits that version; the entries need it so that a Java
- * 6 or 7 JVM can load them and survive our Java 8 launcher.
+ * Writes the agent JAR's entry class (Premain-Class and Agent-Class) as a class file of version 49
+ * (Java 5). javac no longer emits that version; the entry needs it so that a Java 6 or 7 JVM can load
+ * it and survive our Java 8 launcher.
  *
- * <p>Each entry is the bytecode of this Java 5 source, with {@code XEntry} its own name:
+ * <p>The entry is the bytecode of this Java 5 source, with {@code XEntry} its name:
  *
  * <pre>
  * public final class XEntry {
@@ -28,7 +27,7 @@ import org.objectweb.asm.Type;
  *   }
  *   private static void launch(String method, String agentArgs, Instrumentation instrumentation) {
  *     try {
- *       AgentLauncher.start(method, agentArgs, instrumentation, XEntry.class);
+ *       AgentLauncher.start(method, agentArgs, instrumentation);
  *     } catch (Throwable failure) {
  *       // Below Java 8, AgentLauncher (class-file version 52) fails to link here.
  *       try {
@@ -50,10 +49,8 @@ import org.objectweb.asm.Type;
  * {@code java.io.PrintStream}, all present in Java 5, and concatenate with {@code StringBuilder}.
  */
 public final class EntryGenerator {
-  /** The entry classes, one per kind of agent JAR; the build packs each into its own JARs only. */
-  static final String[] ENTRIES = {
-    "UniversalEntry", "PrimaryEntry", "Java17Entry", "Java11Entry", "Java8Entry", "OneEntry"
-  };
+  /** The entry class of the agent JAR. */
+  static final String[] ENTRIES = {"AgentEntry"};
 
   static final String PACKAGE = "io/ohmyrasp/agent/launch/";
   private static final String LAUNCHER = PACKAGE + "AgentLauncher";
@@ -122,14 +119,12 @@ public final class EntryGenerator {
     Label done = new Label();
     launch.visitTryCatchBlock(start, end, failed, "java/lang/Throwable");
     launch.visitTryCatchBlock(printStart, printEnd, printFailed, "java/lang/Throwable");
-    // try { AgentLauncher.start(method, agentArgs, instrumentation, XEntry.class); }
+    // try { AgentLauncher.start(method, agentArgs, instrumentation); }
     launch.visitLabel(start);
     launch.visitVarInsn(Opcodes.ALOAD, 0);
     launch.visitVarInsn(Opcodes.ALOAD, 1);
     launch.visitVarInsn(Opcodes.ALOAD, 2);
-    launch.visitLdcInsn(Type.getObjectType(entry));
-    launch.visitMethodInsn(Opcodes.INVOKESTATIC, LAUNCHER, "start",
-        "(Ljava/lang/String;Ljava/lang/String;" + INSTRUMENTATION + "Ljava/lang/Class;)V", false);
+    launch.visitMethodInsn(Opcodes.INVOKESTATIC, LAUNCHER, "start", LAUNCH_DESCRIPTOR, false);
     launch.visitLabel(end);
     launch.visitJumpInsn(Opcodes.GOTO, done);
     // catch (Throwable failure) { try { System.err.println(...); } catch (Throwable ignored) {} }

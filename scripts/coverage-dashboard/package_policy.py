@@ -1,58 +1,40 @@
 #!/usr/bin/env python3
-"""Compare frozen policy inputs on the JDK and packaged JAR of each registered agent line."""
+"""Check a pack's recorded decisions, inputs and archive paths with one agent JAR on every Java version it runs on."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
 import tomllib
-import zipfile
 
 import archive_reads
-
-from offline_acceptance import DEADLINE, HERE, bounded_command, parse_policy_table, policy_key, read_bound, sha
+import detector_replay
+import protocol_types
+from detector_replay import evidence_probe
+from offline_acceptance import DEADLINE, HERE, bounded_command, policy_key, policy_table, read_bound, sha
 
 LINES = HERE.parents[1] / "java-agent/probes/lines.toml"
 sys.path.insert(0, str(LINES.parent / "common"))
-import agent_track  # noqa: E402
+import agent_jvm  # noqa: E402
 
 
-def runtime_table(output, major, family, keys):
-    header, *rows = output.splitlines()
-    kind, specification, version = header.split("\t")
-    if kind != "runtime" or not version or specification.removeprefix("1.") != major:
-        raise ValueError(f"Expected JDK {major}, observed {specification}")
-    indices = {"backport": "0123", "primary": "4567"}[family]
-    return version, parse_policy_table(rows, keys, indices)
+def runtimes(jdks):
+    """(row of the JDK table, java executable) for every Java version that the probes cover."""
+    found = []
+    for line in tomllib.loads(LINES.read_text())["line"]:
+        java = str(jdks / line["jdk"] / "bin/java")
+        observed = agent_jvm.java_major(java)
+        if str(observed) != line["jdk"]:
+            raise ValueError(f"Expected JDK {line['jdk']}, observed {observed}")
+        found.append((line, java))
+    return found
 
 
-def package_tracks(lines, universal):
-    expected = {}
-    for line in lines:
-        track = agent_track.PRIMARY if line["family"] == "primary" else line["id"].removeprefix("java").split("-")[0]
-        expected.setdefault(Path(line["jar"]).name, set()).add(track)
-    if any(len(tracks) != 1 for tracks in expected.values()):
-        raise ValueError("Line registry assigns one JAR to different implementations")
-    expected[universal] = set().union(*expected.values())
-    return expected
-
-
-def matrix(args):
-    started = time.monotonic()
-
-    def invoke(command, text=None):
-        remaining = DEADLINE - (time.monotonic() - started)
-        if remaining <= 0:
-            raise TimeoutError("Policy comparison exceeded the wall-clock budget")
-        return subprocess.run(command, input=text, capture_output=True, check=True, text=True, timeout=remaining).stdout
-
-    pack = json.loads(read_bound(args.pack, args.pack.stem))
-    if pack["schema"] != 1:
-        raise ValueError("Unsupported evidence pack")
+def selected_cases(pack, args):
     if args.case:
         available = {**pack["cases"], **pack.get("samples", {})}
         cases = {k: available[k] for k in args.case}
@@ -61,81 +43,64 @@ def matrix(args):
         cases = {k: v for k, v in pack["cases"].items() if k.startswith(prefix)}
     if not cases:
         raise ValueError("No selected cases")
+    return cases
+
+
+def compare(line, java, jar, classes, pack, cases, keys):
+    changes, unknown = {}, set()
+    table = policy_table(java, jar, keys, classes)
+    for key, conditions in table.items():
+        delta = {i: {"reference": pack["expected"][key][i], "observed": value}
+                 for i, value in conditions.items() if pack["expected"][key][i] != value}
+        if any(not value[0] for value in conditions.values()):
+            unknown.add(key)
+        if delta:
+            changes[key] = delta
+    # The recorded protocol types belong to a library that needs Java 11.
+    leave_out = {protocol_types.KIND} if int(line["jdk"]) < 11 else ()
+    inputs, detail = detector_replay.replay(java, jar, pack, cases, None, classes=classes, leave_out=leave_out)
+    reads = archive_reads.replay(java, jar, pack, cases, None, classes)
+    affected = {name for name, row in cases.items() if changes.keys() & set(row["observations"])}
+    affected.update(name for name, row in inputs.items() if row["changed"])
+    affected.update(name for name, row in reads.items() if row["differences"])
+    return dict(line=line["id"], jdk=line["jdk"], package=jar.name, sha256=sha(jar.read_bytes()),
+                comparisons=sum(map(len, table.values())), changes=changes, unknown=sorted(unknown),
+                inputs=detail.get("distinct_inputs", 0), input_changes=detail.get("changes", {}),
+                archive_reads=sum(row["comparisons"] for row in reads.values()),
+                archive_read_changes={name: row["differences"] for name, row in reads.items() if row["differences"]},
+                affected_cases=sorted(affected))
+
+
+def matrix(args):
+    started = time.monotonic()
+    pack = json.loads(read_bound(args.pack, args.pack.stem))
+    if pack["schema"] != 1:
+        raise ValueError("Unsupported evidence pack")
+    cases = selected_cases(pack, args)
     keys = sorted({key for case in cases.values() for key in case["observations"]})
     # Only IDs and decision bases are sent to the JVM. Validate the complete input before launching it.
     for key in keys:
         rule, basis = key.split("|")
         if policy_key(rule, basis) != key or key not in pack["expected"]:
             raise ValueError("Invalid frozen policy key")
-    records = "".join(k.replace("|", "\t") + "\n" for k in keys)
-    registry_bytes = LINES.read_bytes()
-    registry = tomllib.loads(registry_bytes.decode())
-    lines = registry["line"]
-    universal = Path(registry["universal"]["jar"]).name
-    packages = json.loads((args.candidate / "build.json").read_bytes())["package_sha256"]
-    failures = set()
-    unknown = set()
-    results = []
-    paths, owners = {}, {}
-    if getattr(args, "archive_reads", False):
-        for case, profile in pack.get("archive_reads", {}).items():
-            if case in cases:
-                observed = archive_reads.selected_paths(pack["detectors"], case, profile, cases[case])
-                owners[case] = set(observed)
-                paths.update(observed)
-        if not paths:
-            raise ValueError("No archived paths for the requested scope")
-    affected_reads = set()
-    with tempfile.TemporaryDirectory(prefix="rasp-package-policy-") as tmp:
-        work = Path(tmp)
-        classes = work / "classes"
-        classes.mkdir()
-        for name, expected_tracks in package_tracks(lines, universal).items():
-            folder = args.candidate if name == universal else args.candidate / "jars"
-            jar = work / name
-            jar.write_bytes(read_bound(folder / name, packages[name]))
-            if agent_track.tracks_in(jar) != expected_tracks:
-                raise ValueError(f"Packaged agent lines differ from the registry for {name}")
-        newest = max(int(line["jdk"]) for line in lines)
-        invoke([args.jdks / str(newest) / "bin/javac", "--release", "8", "-proc:none", "-cp", work / universal,
-                "-d", classes, HERE / "OfflinePolicy.java"])
-        if paths:
-            archive_reads.compile_reader(args.jdks / str(newest) / "bin/java", classes)
-        for line in lines:
-            names = [Path(line["jar"]).name]
-            if not line.get("no_universal"):
-                names.append(universal)
-            for name in names:
-                jar = work / name
-                output = invoke([args.jdks / line["jdk"] / "bin/java", "-cp", os.pathsep.join(map(str, (classes, jar))),
-                                 "OfflinePolicy", jar, "native-policy", line["family"]], records)
-                version, table = runtime_table(output, line["jdk"], line["family"], keys)
-                changes = {}
-                for key, conditions in table.items():
-                    delta = {i: {"reference": pack["expected"][key][i], "observed": value}
-                             for i, value in conditions.items() if pack["expected"][key][i] != value}
-                    if any(not value[0] for value in conditions.values()):
-                        unknown.add(key)
-                    if delta:
-                        changes[key] = delta
-                failures.update(changes)
-                result = dict(line=line["id"], jdk=version, family=line["family"], package=name,
-                              sha256=packages[name], comparisons=sum(map(len, table.values())), changes=changes)
-                if paths:
-                    engine = "primary" if line["family"] == "primary" else line["id"].removeprefix("java").split("-")[0]
-                    unexpected = archive_reads.evaluate(args.jdks / line["jdk"] / "bin/java", jar, classes, engine,
-                                                        paths, attached=True)
-                    affected_reads.update(k for k, ids in owners.items() if ids.intersection(unexpected))
-                    result["archive_reads"] = dict(comparisons=len(paths), rule=archive_reads.rule_id(engine),
-                                                   differences=unexpected)
-                results.append(result)
-    missing = sorted(k for k, v in cases.items() if not v["observations"])
-    return dict(pack_sha256=args.pack.stem, reference_sha256=pack["reference_sha256"], candidate_sha256=packages[universal],
-                registry_sha256=sha(registry_bytes), harness_sha256=sha((HERE / "OfflinePolicy.java").read_bytes()),
-                cases=len(cases), cases_without_inputs=missing, distinct_findings=len(keys),
+    jar = args.jar.resolve(strict=True)
+    digest = sha(jar.read_bytes())
+    javas = runtimes(args.jdks.resolve())
+    with tempfile.TemporaryDirectory(prefix="rasp-package-policy-") as classes:
+        newest = max(javas, key=lambda row: int(row[0]["jdk"]))[1]
+        evidence_probe.compile_probe(newest, classes)
+        subprocess.run([Path(newest).with_name("javac"), "--release", "8", "-Xlint:-options", "-proc:none", "-cp", jar,
+                        "-d", classes, HERE / "OfflinePolicy.java"], capture_output=True, check=True, timeout=DEADLINE)
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            results = list(pool.map(lambda row: compare(*row, jar, classes, pack, cases, keys), javas))
+    if {row["sha256"] for row in results} != {digest}:
+        raise ValueError("Candidate JAR changed during the check")
+    unknown = {key for row in results for key in row["unknown"]}
+    return dict(pack_sha256=args.pack.stem, reference_sha256=pack["reference_sha256"], candidate_sha256=digest,
+                registry_sha256=sha(LINES.read_bytes()), cases=len(cases), distinct_findings=len(keys),
+                cases_without_inputs=sorted(k for k, v in cases.items() if not v["observations"]),
                 cases_with_unknown_rules=sorted(k for k, v in cases.items() if unknown.intersection(v["observations"])),
-                affected_cases=sorted(affected_reads | {k for k, v in cases.items() if failures.intersection(v["observations"])}),
-                archive_read_cases=sorted(owners), archive_reader_sha256=sha(archive_reads.DRIVER.read_bytes()) if paths else None,
+                affected_cases=sorted({name for row in results for name in row["affected_cases"]}),
                 results=results, seconds=round(time.monotonic() - started, 3))
 
 
@@ -143,16 +108,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, epilog="Exit statuses: 0 = all selected inputs agree, "
                                      "1 = differences, 2 = missing inputs or unknown rule IDs, 3 = invalid or incomplete check.")
     parser.add_argument("pack", type=Path)
-    parser.add_argument("--candidate", type=Path, required=True, help="Sealed build directory including the line JARs")
-    parser.add_argument("--jdks", required=True, type=Path, help="Directory containing JDKs by major version")
-    parser.add_argument("--archive-reads", action="store_true",
-                        help="Check every selected observed archive path on every native package and JDK")
+    parser.add_argument("--jar", type=Path, required=True, help="Agent JAR to check")
+    parser.add_argument("--jdks", required=True, type=Path,
+                        help="Directory containing full JDKs by major version, such as /opt/jdk of the probe image")
     select = parser.add_mutually_exclusive_group()
     select.add_argument("--cohort", choices=("advisories", "applications", "all"), default="all")
     select.add_argument("--case", action="append", help="Select a case ID from the frozen pack (repeatable)")
-    args = parser.parse_args()
-    args.jdks = args.jdks.resolve()
-    result = matrix(args)
+    result = matrix(parser.parse_args())
     print(json.dumps(result, sort_keys=True))
     if result["affected_cases"]:
         return 1
@@ -165,6 +127,6 @@ if __name__ == "__main__":
             sys.exit(bounded_command([sys.executable, __file__, "_worker", *sys.argv[1:]], DEADLINE))
         del sys.argv[1]
         sys.exit(main())
-    except (OSError, ValueError, TypeError, KeyError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
-        print(f"Package policy comparison unavailable: {error}", file=sys.stderr)
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
+        print(f"Package check unavailable: {error}", file=sys.stderr)
         sys.exit(3)

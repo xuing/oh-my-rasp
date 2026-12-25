@@ -5,7 +5,7 @@ import java.sql.Statement;
 
 /**
  * A JDBC statement that runs nothing. It implements java.sql.Statement directly, as a driver's statement
- * class does, so both engines instrument it and see the SQL text the case passes; no database is needed.
+ * class does, so the agent instruments it and sees the SQL text the case passes; no database is needed.
  */
 public class StubStatement implements Statement {
   private boolean closed;

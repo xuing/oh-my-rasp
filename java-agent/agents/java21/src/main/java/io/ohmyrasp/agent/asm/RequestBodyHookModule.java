@@ -29,8 +29,8 @@ final class RequestBodyHookModule implements HookModule {
 
   /**
    * Every servlet input stream the table names: the module selects them by their direct superclass, which a
-   * release can change without the hook being right any more, so the report checks them by name, as the backport
-   * transformer does. (A loader that cannot see the agent is left alone: see {@code HookMissProbe}.)
+   * release can change without the hook being right any more, so the report checks them by name.
+   * (A loader that cannot see the agent is left alone: see {@code HookMissProbe}.)
    */
   @Override
   public boolean expectedFor(String className) {

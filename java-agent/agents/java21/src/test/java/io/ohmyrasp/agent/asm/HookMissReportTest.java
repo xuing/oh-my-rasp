@@ -33,7 +33,7 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 
 /**
- * The hook-miss report of the primary transformer, on synthetic classes that a real module claims by name: one
+ * The hook-miss report of the transformer, on synthetic classes that a real module claims by name: one
  * line for a class whose hooked method changed its signature, none when it matches, none for a class no module
  * expects, at most {@link HookMisses#LIMIT} lines and then one suppressed line, and a transform that succeeds
  * whatever the report throws.

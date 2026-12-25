@@ -109,7 +109,7 @@ class RequestBodyTest {
     assertTrue(body.done());
     assertNull(RequestBodyCapture.enter(SOURCE), "a completed body records nothing more: a wrapper's replay is not counted");
     assertEquals("{\"host\":\"127.0.0.1; id\"}", body.snapshot().text());
-    assertEquals(Collections.singletonList("127.0.0.1; id"), body.snapshot().values().values());
+    assertEquals(Collections.singletonList("127.0.0.1; id"), body.snapshot().values().parameters().get("host"));
   }
 
   @Test
@@ -162,7 +162,7 @@ class RequestBodyTest {
     read(bytes, 0, split);
     assertEquals("{\"q\":\"", body.snapshot().text(), "the incomplete character waits for its last bytes");
     assertTrue(read(bytes, split, bytes.length - split));
-    assertEquals(Collections.singletonList("\u4e2d\u6587"), body.snapshot().values().values());
+    assertEquals(Collections.singletonList("\u4e2d\u6587"), body.snapshot().values().parameters().get("q"));
   }
 
   @Test
@@ -170,7 +170,7 @@ class RequestBodyTest {
     byte[] bytes = "{\"q\":\"caf\u00e9\"}".getBytes(StandardCharsets.ISO_8859_1);
     RequestBody body = request("application/json", "ISO-8859-1", bytes.length);
     assertTrue(read(bytes, 0, bytes.length));
-    assertEquals(Collections.singletonList("caf\u00e9"), body.snapshot().values().values());
+    assertEquals(Collections.singletonList("caf\u00e9"), body.snapshot().values().parameters().get("q"));
   }
 
   @Test
@@ -446,15 +446,15 @@ class RequestBodyTest {
   }
 
   @Test
-  void nestedContainerDenialsBelongToIndependentRequestsAndExpireWithTheirFrames() {
+  void nestedDenialsBelongToIndependentRequestsAndExpireWithTheirFrames() {
     ServletDispatchScope<Object, Object> scope =
         new ServletDispatchScope<Object, Object>(new ThreadLocal<Object>(), new ThreadLocal<Object>(), new ThreadLocal<Object>());
     Object outer = new Object(), inner = new Object();
     RuntimeException outerDenial = new IllegalStateException("outer report");
     RuntimeException innerDenial = new IllegalStateException("inner report");
-    scope.enterContainer(outer);
+    scope.enter(outer);
     scope.rememberParameterDenial(outerDenial);
-    scope.enterContainer(inner);
+    scope.enter(inner);
     assertNull(scope.currentParameterDenial());
     scope.rememberParameterDenial(innerDenial);
     assertSame(innerDenial, scope.currentParameterDenial());
@@ -462,7 +462,7 @@ class RequestBodyTest {
     scope.exit();
     assertSame(outerDenial, scope.currentParameterDenial());
     assertNull(scope.parameterDenial(inner));
-    scope.enterContainer(inner);
+    scope.enter(inner);
     assertNull(scope.currentParameterDenial());
     scope.exit();
     scope.exit();
@@ -582,7 +582,7 @@ class RequestBodyTest {
     for (byte b : grown) assertEquals(0, b);
     assertNull(field(body, "bytes"), "a buffer larger than the kept size is dropped");
     assertNull(field(body, "source"));
-    assertNull(body.lastSnapshot());
+    assertNull(field(body, "snapshot"));
     assertNull(body.servletRequest());
   }
 

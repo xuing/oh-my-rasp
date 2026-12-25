@@ -1,9 +1,7 @@
-import io.ohmyrasp.agent.hook.HookActivation;
-import io.ohmyrasp.agent.java11.Java11RaspBlockException;
-import io.ohmyrasp.agent.java11.Java11RaspHooks;
-import io.ohmyrasp.agent.java11.Java11RaspLine;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
@@ -28,13 +26,9 @@ public final class ProtocolTypes {
     }
 
     public static void main(String[] args) throws Exception {
-        Path agent = Path.of(args[0]).toRealPath();
-        for (Class<?> api : new Class<?>[]{Java11RaspLine.class, Java11RaspHooks.class, HookActivation.class}) {
-            if (!agent.equals(Path.of(api.getProtectionDomain().getCodeSource().getLocation().toURI()).toRealPath()))
-                throw new IllegalStateException("Unexpected hook origin");
-        }
-        if (!Java11RaspLine.start()) throw new IllegalStateException("Agent line already running");
-        HookActivation.activate();
+        // The agent puts its own classes on the boot class path, where the hooked classes find them.
+        Method hook = Class.forName("io.ohmyrasp.agent.hook.OhMyRaspHooks", true, null)
+            .getMethod("beforeOpenWireThrowable", Class.class);
         String[] names = {"context", "core", "beans", "aop", "expression"};
         URL[] jars = new URL[names.length];
         for (int i = 0; i < names.length; i++) jars[i] = Path.of(names[i] + ".jar").toUri().toURL();
@@ -43,11 +37,12 @@ public final class ProtocolTypes {
             for (String line; (line = input.readLine()) != null;) {
                 String[] item = line.split("\t", -1);
                 Class<?> type = resolve(item[1], loader);
-                String outcome;
+                String outcome = "-";
                 try {
-                    Java11RaspHooks.beforeOpenWireThrowable(type);
-                    outcome = "-";
-                } catch (Java11RaspBlockException expected) {
+                    hook.invoke(null, type);
+                } catch (InvocationTargetException failure) {
+                    String thrown = failure.getCause().getClass().getName();
+                    if (!thrown.equals("io.ohmyrasp.agent.hook.OhMyRaspBlockException")) throw failure;
                     outcome = "block";
                 }
                 System.out.println(item[0] + "\t" + outcome);

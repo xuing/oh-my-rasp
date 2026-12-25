@@ -26,7 +26,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ALL_LINES = "java8,java11,java17,java17-on-21,java21,java25"
+# The rows of java-agent/probes/lines.toml: the agent JAR on each JDK it is tested on.
+ALL_LINES = "java8,java11,java17,java21,java25"
 GO = '"$(awk \'$1 == "FROM" && $2 ~ /^golang:/ { print $2; exit }\' api/Dockerfile)"'
 # The services are up on ports of the host, so the container joins its network and takes their addresses from the script.
 # Some tests read java-agent/contracts, so it sees the whole repository. A worktree's git data is elsewhere, hence no VCS stamp.
@@ -63,28 +64,19 @@ GATES = (
          ("scripts/coverage-dashboard/", "scripts/vulhub_runner.py", "scripts/report_observations.py"),
          ("python3 -m unittest discover -s scripts/coverage-dashboard -p 'test_*.py'",),
          ci="docs.yml"),
-    Gate("probe-registry", "probe manifests, agent lines, Gradle tasks and the CI matrix agree",
+    Gate("probe-registry", "probe manifests, the JDKs to test on, Gradle tasks and the CI matrix agree",
          ("java-agent/probes/", ".github/workflows/agent.yml", "java-agent/*build.gradle.kts", "java-agent/*/build.gradle.kts", "java-agent/agents/*/build.gradle.kts", "java-agent/playgrounds/*/build.gradle.kts"),
          ("python3 -m unittest discover -s java-agent/probes -p 'test_*.py'",), ci="agent.yml"),
     Gate("agent-evidence", "offline Vulhub evidence tooling and acceptance-script build discipline", ("java-agent/scripts/", "java-agent/acceptance/"),
          ("python3 -m unittest discover -s java-agent/scripts/evidence -p 'test_*.py'",
           "python3 java-agent/scripts/check-acceptance-build.py"), ci="agent.yml"),
-    Gate("agent-parity", "the backport lines differ only where recorded; false-positive carve-outs exist in every line",
-         ("java-agent/agents/", "java-agent/scripts/check-backport-drift.py", "java-agent/scripts/backport-drift."),
-         ("python3 java-agent/scripts/check-backport-drift.py",
-          "cd java-agent && bash scripts/check-detector-parity.sh",
-          "python3 -m unittest discover -s java-agent/scripts -p 'test_check_detector_parity.py'"), ci="agent.yml"),
-    Gate("agent-primary", "Java 21+ primary agent: unit tests and the benign corpus",
-         ("java-agent/agents/java21/", "java-agent/shared/", "java-agent/scripts/FpReport.java", "java-agent/contracts/"),
+    Gate("agent", "the Java agent: unit tests, the benign corpus, no invokedynamic call site in the JAR",
+         ("java-agent/agents/", "java-agent/shared/", "java-agent/gradle/", "java-agent/contracts/",
+          "java-agent/scripts/FpReport.java", "java-agent/scripts/check-dynamic-calls.py"),
          ("java-agent/scripts/check-agent.sh",), needs="docker",
-         local="agent.yml runs the same tests with `gradle check` and compares the corpus report"),
-    Gate("agent-backports", "Java 8, 11 and 17 agents: the shared unit tests on each line, no new invokedynamic call sites",
-         ("java-agent/agents/java8/", "java-agent/agents/java11/", "java-agent/agents/java17/", "java-agent/shared/",
-          "java-agent/backport-tests/", "java-agent/gradle/", "java-agent/contracts/", "java-agent/scripts/check-dynamic-calls.py",
-          "java-agent/scripts/dynamic-calls.baseline.json"),
-         ("java-agent/scripts/check-agent.sh --line java8,java11,java17",), needs="docker",
-         local="agent.yml runs the same tests with `gradle check`, then check-dynamic-calls.py --check"),
-    Gate("packaged-readers", "public offline policy, classifier and servlet controls against the universal JAR",
+         local="agent.yml runs the same tests with `gradle check`, compares the corpus report, "
+               "then runs check-dynamic-calls.py --check"),
+    Gate("packaged-readers", "public offline policy, classifier and servlet controls against the packaged agent JAR",
          ("java-agent/agents/*/src/main/*", "java-agent/shared/src/main/", "java-agent/probes/common/servlet_fixture.py",
           "scripts/coverage-dashboard/*.java", "scripts/coverage-dashboard/check-packaged-readers.sh",
           "scripts/coverage-dashboard/check_packaged_readers.py", "scripts/coverage-dashboard/offline_acceptance.py",
@@ -98,16 +90,13 @@ GATES = (
          ("java-agent/scripts/", "java-agent/rules/", "java-agent/probes/common/rule_cases.py",
           "java-agent/agents/", "java-agent/shared/", "java-agent/acceptance/"),
          ("python3 -m unittest discover -s java-agent/scripts -p 'test_check_dynamic_calls.py'",
-          "python3 -m unittest discover -s java-agent/scripts -p 'test_check_backport_drift.py'",
           "python3 -m unittest discover -s java-agent/scripts -p 'test_check_agent_rules.py'",
           "python3 java-agent/scripts/check-agent-rules.py",
           "python3 -m unittest discover -s java-agent/scripts -p 'test_rule_cases.py'"), ci="agent.yml"),
-    Gate("agent-probes", "every packaged probe on every agent line, each on its own JDK, with the line's JAR and the universal JAR",
+    Gate("agent-probes", "every packaged probe against the agent JAR on every JDK it is tested on",
          ("java-agent/agents/", "java-agent/shared/", "java-agent/probes/"),
-         (f"java-agent/scripts/check-agent.sh --line {ALL_LINES} all",
-          f"java-agent/scripts/check-agent.sh --artifact all --line {ALL_LINES} all"), needs="docker", slow=True,
-         local="agent.yml runs probes/run.py for each row of the runtime-compatibility matrix, "
-               "with each line's JAR and then with --artifact all"),
+         (f"java-agent/scripts/check-agent.sh --line {ALL_LINES} all",), needs="docker", slow=True,
+         local="agent.yml runs probes/run.py for each row of the runtime-compatibility matrix"),
     Gate("api", "Go control-plane API tests against PostgreSQL and Valkey, including the generated-bindings freshness test",
          ("api/", "deploy/docker-compose.ci-services.yml", WITH_TEST_SERVICES),
          ('mkdir -p "${OHMYRASP_GO_MODCACHE:-$HOME/.cache/ohmyrasp-go-modcache}"',
@@ -159,7 +148,7 @@ def select(paths: list[str], slow: bool) -> list[tuple[Gate, str]]:
         hit = next((p for p in paths if triggers(gate, p)), None)
         if hit and (slow or not gate.slow):
             chosen.append((gate, hit))
-    # A changed probe gets its own run on every line instead of waiting for the slow sweep.
+    # A changed probe gets its own run on every JDK it applies to instead of waiting for the slow sweep.
     probe_root = ROOT / "java-agent" / "probes"
     probes = sorted({p.split("/")[2] for p in paths if p.startswith("java-agent/probes/") and p.count("/") >= 3})
     probes = [name for name in probes if (probe_root / name / "check.py").is_file()
@@ -169,7 +158,7 @@ def select(paths: list[str], slow: bool) -> list[tuple[Gate, str]]:
         chosen.append((BY_ID["agent-probes"], f"{len(probes)} probe directories"))
     elif len(probes) <= 3:
         for probe in probes:
-            chosen.append((Gate(f"probe:{probe}", f"the {probe} probe on every line it applies to", (),
+            chosen.append((Gate(f"probe:{probe}", f"the {probe} probe on every JDK it applies to", (),
                                 (f'java-agent/scripts/check-agent.sh --line "$(python3 java-agent/probes/run.py lines {probe})" {probe}',),
                                 needs="docker"),
                            f"java-agent/probes/{probe}/"))

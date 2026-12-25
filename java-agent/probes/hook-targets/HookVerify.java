@@ -1,6 +1,5 @@
 import java.io.File;
 import java.lang.ref.SoftReference;
-import java.lang.reflect.Constructor;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -18,17 +17,15 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
 /**
- * Defines every library class the agent's transformers rewrite in a fresh class loader and has this JVM verify it,
- * so that a transformer that writes bytecode the JVM rejects fails the probe instead of the application.
+ * Defines every library class the agent's transformer rewrites in a fresh class loader and has this JVM verify it,
+ * so that a hook that writes bytecode the JVM rejects fails the probe instead of the application.
  *
- * <pre>java -cp &lt;this class&gt;:&lt;HookMap&gt;:&lt;agent jar&gt; HookVerify &lt;agent jar&gt; &lt;staged tree&gt; &lt;primary | entry class&gt; [dependency jar...]</pre>
+ * <pre>java -cp &lt;this class&gt;:&lt;HookMap&gt;:&lt;agent jar&gt; HookVerify &lt;staged tree&gt; [dependency jar...]</pre>
  *
- * <p>The units are HookMap's: on the primary agent the whole registry (what production runs) and each unit alone
- * (the shared visitors, and each HookModule), on the classes the whole registry changes; on a backport the transformers
- * its entry class registers, chained in that order as production chains them. A class is rewritten by a unit when the
- * bytes the unit returns differ from the bytes it was given; a HookModule's, from what the shared visitors alone
- * write, since the primary transformer writes again every class it reads. In a chain the bytes after each unit are verified, and a
- * class that fails is pinned on the first unit after which it fails.
+ * <p>The units are HookMap's: the whole registry (what production runs), and each unit alone (the shared visitors,
+ * and each HookModule) on the classes the whole registry changes. A class is rewritten by a unit when the bytes the
+ * unit returns differ from the bytes it was given; a HookModule's, from what the shared visitors alone write, since
+ * the transformer writes again every class it reads.
  *
  * <p>How a class is verified without running library code: it is defined from its bytes in a fresh loader and
  * {@code getDeclaredConstructors()} (an interface: {@code getDeclaredFields()}) is called on it. In HotSpot, on
@@ -59,7 +56,7 @@ import java.util.jar.JarFile;
  *     makes the verifier throw NoClassDefFoundError, never VerifyError, so that VerifyError is the rewrite's.</li>
  * </ul>
  * Output, one line each: {@code unit} (the counts of one unit), {@code skip} (each skipped class of a unit that skips
- * at most SKIPS_LISTED, else its commonest reasons), {@code synthetic} (one class of {@link BodyReadShapes} through the line's transformers), and
+ * at most SKIPS_LISTED, else its commonest reasons), {@code synthetic} (one class of {@link BodyReadShapes} through the whole registry), and
  * {@code fail} (tab-separated: unit, library, version, class, the JVM's message).
  */
 public final class HookVerify {
@@ -68,7 +65,6 @@ public final class HookVerify {
   private static final int FEATURE = feature();
   /** The newest class file major version this JVM reads. */
   private static final int MAX_MAJOR = 44 + FEATURE;
-  static final String WHOLE = "OhMyRaspTransformer";
 
   // ---- the staged tree as class paths -----------------------------------------------------------
 
@@ -279,7 +275,7 @@ public final class HookVerify {
   static final int SKIPS_LISTED = 25;
 
   static final class Tally {
-    int rewritten, verified, failed, skipped, afterFailure;
+    int rewritten, verified, failed, skipped;
     final Map<String, Integer> reasons = new TreeMap<String, Integer>();
     final Map<String, String> example = new HashMap<String, String>();
     final List<String> each = new ArrayList<String>();
@@ -295,11 +291,6 @@ public final class HookVerify {
         if (!example.containsKey(verdict.skipped)) example.put(verdict.skipped, where);
         if (each.size() <= SKIPS_LISTED) each.add(where + ": " + verdict.skipped);
       }
-    }
-
-    synchronized void notVerified() {
-      rewritten++;
-      afterFailure++;
     }
   }
 
@@ -356,14 +347,13 @@ public final class HookVerify {
     }
   }
 
-  /** Counts the verdict under the unit; returns whether the class failed. */
-  boolean record(String unit, Library library, String internal, byte[] original, byte[] rewritten) throws Exception {
+  /** Counts the verdict under the unit. */
+  void record(String unit, Library library, String internal, byte[] original, byte[] rewritten) throws Exception {
     Verdict verdict = verify(library, internal, original, rewritten);
     tally(unit).count(verdict, internal + " (" + library + ")");
     if (verdict.failure != null) {
       failures.add("fail\t" + unit + "\t" + library.name + "\t" + library.version + "\t" + internal + "\t" + verdict.failure);
     }
-    return verdict.failure != null;
   }
 
   static boolean changed(byte[] before, byte[] after) {
@@ -379,76 +369,47 @@ public final class HookVerify {
       try {
         new io.ohmyrasp.agent.shaded.asm.ClassReader(original);
       } catch (IllegalArgumentException unsupported) {
-        continue; // the agent's ASM cannot read it, so no transformer changes it (HookMap counts these)
+        continue; // the agent's ASM cannot read it, so the transformer does not change it (HookMap counts these)
       }
-      if (whole != null) {
-        byte[] production = whole.apply(internal, original);
-        if (!changed(original, production)) continue;
-        record(WHOLE, library, internal, original, production);
-        // The shared visitors rewrite against the original; a module, against what the shared visitors alone write,
-        // since the transformer writes every class it reads again and a module's own change is the rest.
-        byte[] shared = original;
-        for (HookMap.Unit unit : units) {
-          boolean common = HookMap.COMMON.equals(unit.name());
-          byte[] alone = unit.apply(internal, original);
-          if (changed(common ? original : shared, alone)) record(unit.name(), library, internal, original, alone);
-          if (common && alone != null) shared = alone;
-        }
-      } else {
-        byte[] current = original;
-        boolean failed = false;
-        for (HookMap.Unit unit : units) {
-          byte[] produced = unit.apply(internal, current);
-          if (!changed(current, produced)) continue;
-          if (failed) tally(unit.name()).notVerified();
-          else failed = record(unit.name(), library, internal, original, produced);
-          current = produced;
-        }
+      byte[] production = whole.apply(internal, original);
+      if (!changed(original, production)) continue;
+      record(whole.name(), library, internal, original, production);
+      // The shared visitors rewrite against the original; a module, against what the shared visitors alone write,
+      // since the transformer writes every class it reads again and a module's own change is the rest.
+      byte[] shared = original;
+      for (HookMap.Unit unit : units) {
+        boolean common = HookMap.COMMON.equals(unit.name());
+        byte[] alone = unit.apply(internal, original);
+        if (changed(common ? original : shared, alone)) record(unit.name(), library, internal, original, alone);
+        if (common && alone != null) shared = alone;
       }
     }
   }
 
   // ---- synthetic request-body classes -----------------------------------------------------------
 
-  /** Each class of BodyReadShapes through the line's transformers as production runs them, then verified. */
-  void synthetic(List<Library> all, HookMap.Unit whole, List<HookMap.Unit> units) throws Exception {
+  /** Each class of BodyReadShapes through the transformer as production runs it, then verified. */
+  void synthetic(List<Library> all, HookMap.Unit whole) throws Exception {
     Library servlet = new Library(-1, "javax.servlet:synthetic", "", null, all.get(0).providers, false);
     for (BodyReadShapes.Shape shape : BodyReadShapes.all()) {
       Throwable original = link(servlet, shape.className, shape.bytes);
       if (original != null) {
         throw new IllegalStateException("synthetic " + shape.name + " is not valid bytecode before any rewrite: " + message(original));
       }
-      byte[] current = shape.bytes;
-      List<String> by = new ArrayList<String>();
-      if (whole != null) {
-        byte[] produced = whole.apply(shape.className, current);
-        if (changed(current, produced)) {
-          by.add(WHOLE);
-          current = produced;
-        }
-      } else {
-        for (HookMap.Unit unit : units) {
-          byte[] produced = unit.apply(shape.className, current);
-          if (changed(current, produced)) {
-            by.add(unit.name());
-            current = produced;
-          }
-        }
-      }
-      String unit = by.isEmpty() ? "-" : String.join("+", by);
-      if (by.isEmpty()) {
+      byte[] produced = whole.apply(shape.className, shape.bytes);
+      if (!changed(shape.bytes, produced)) {
         if (!shape.mayStayUntouched) {
-          failures.add("fail\t-\tsynthetic\t" + shape.name + "\t" + shape.className + "\tno transformer of this line rewrote it; "
+          failures.add("fail\t-\tsynthetic\t" + shape.name + "\t" + shape.className + "\tthe agent did not rewrite it; "
               + "the shape no longer reaches the request-body hook");
         }
         System.out.println("synthetic " + shape.name + ": left untouched");
         continue;
       }
-      Throwable rewritten = link(servlet, shape.className, current);
+      Throwable rewritten = link(servlet, shape.className, produced);
       if (rewritten != null) {
-        failures.add("fail\t" + unit + "\tsynthetic\t" + shape.name + "\t" + shape.className + "\t" + message(rewritten));
+        failures.add("fail\t" + whole.name() + "\tsynthetic\t" + shape.name + "\t" + shape.className + "\t" + message(rewritten));
       }
-      System.out.println("synthetic " + shape.name + ": rewritten by " + unit + ", " + (rewritten == null ? "verified" : "REJECTED"));
+      System.out.println("synthetic " + shape.name + ": rewritten, " + (rewritten == null ? "verified" : "REJECTED"));
     }
   }
 
@@ -472,40 +433,27 @@ public final class HookVerify {
   // ---- the run ----------------------------------------------------------------------------------
 
   public static void main(String[] args) throws Exception {
-    if (args.length < 3) {
-      throw new IllegalArgumentException("usage: HookVerify <agent jar> <staged tree> <primary | line entry class> [dependency jar...]");
-    }
+    if (args.length < 1) throw new IllegalArgumentException("usage: HookVerify <staged tree> [dependency jar...]");
     long start = System.nanoTime();
-    HookMap.Unit whole = null;
-    List<HookMap.Unit> units;
-    if ("primary".equals(args[2])) {
-      units = HookMap.primaryModules();
-      Constructor<?> constructor = Class.forName("io.ohmyrasp.agent.asm.OhMyRaspTransformer").getConstructor();
-      whole = new HookMap.Transform(WHOLE, constructor.newInstance());
-    } else {
-      try (JarFile agent = new JarFile(args[0])) {
-        units = HookMap.registeredTransformers(agent, args[2]);
-      }
-    }
+    final HookMap.Unit whole = HookMap.whole();
+    final List<HookMap.Unit> units = HookMap.modules();
     List<File> dependencies = new ArrayList<File>();
-    for (int i = 3; i < args.length; i++) dependencies.add(new File(args[i]));
-    List<Library> all = stage(new File(args[1]), dependencies);
+    for (int i = 1; i < args.length; i++) dependencies.add(new File(args[i]));
+    List<Library> all = stage(new File(args[0]), dependencies);
     canary(all);
     HookVerify run = new HookVerify();
-    run.synthetic(all, whole, units);
+    run.synthetic(all, whole);
 
     int threads = Math.max(1, Math.min(8, Runtime.getRuntime().availableProcessors()));
     ExecutorService pool = Executors.newFixedThreadPool(threads);
     List<Future<?>> done = new ArrayList<Future<?>>();
-    final HookMap.Unit production = whole;
-    final List<HookMap.Unit> chain = units;
     // The largest JARs first, so that one of them does not start last.
     List<Library> order = new ArrayList<Library>();
     for (Library library : all) if (!library.dependency) order.add(library);
     Collections.sort(order, (a, b) -> Long.compare(b.file.length(), a.file.length()));
     for (final Library library : order) {
       done.add(pool.submit(() -> {
-        run.library(library, production, chain);
+        run.library(library, whole, units);
         return null;
       }));
     }
@@ -513,7 +461,7 @@ public final class HookVerify {
     pool.shutdown();
 
     List<String> names = new ArrayList<String>();
-    if (whole != null) names.add(WHOLE);
+    names.add(whole.name());
     for (HookMap.Unit unit : units) names.add(unit.name());
     for (String name : names) {
       Tally tally = run.tallies.get(name);
@@ -522,8 +470,7 @@ public final class HookVerify {
         continue;
       }
       System.out.println("unit " + name + ": rewritten " + tally.rewritten + ", verified " + tally.verified + ", failed "
-          + tally.failed + ", skipped " + tally.skipped + (tally.afterFailure > 0 ? ", not verified after an earlier unit's failure "
-          + tally.afterFailure : ""));
+          + tally.failed + ", skipped " + tally.skipped);
       if (tally.skipped <= SKIPS_LISTED) {
         Collections.sort(tally.each);
         for (String skipped : tally.each) System.out.println("skip " + name + ": " + skipped);

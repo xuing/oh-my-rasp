@@ -18,10 +18,10 @@ import java.util.zip.ZipOutputStream;
 public class FileReadCheck {
   interface Operation { void run() throws Exception; }
 
-  private static void check(String track, String mode, String name, String source,
+  private static void check(String mode, String name, String source,
       boolean policy, Operation op) throws Exception {
     boolean denied = false;
-    try (HttpTransportCheck.Scope scope = track.equals("off") ? null : new HttpTransportCheck.Scope(track, source)) {
+    try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope(source)) {
       op.run();
     } catch (Exception e) {
       if (!HttpTransportCheck.blocked(e)) throw e;
@@ -39,8 +39,8 @@ public class FileReadCheck {
   }
 
   public static void main(String[] args) throws Exception {
-    String track = args[0], mode = args[1];
-    int rounds = args.length > 2 ? Integer.parseInt(args[2]) : 1;
+    String mode = args[0];
+    int rounds = args.length > 1 ? Integer.parseInt(args[1]) : 1;
     Path dir = Files.createTempDirectory("file-read-check");
     Path hosts = Paths.get("/etc/hosts");
     Path mirror = dir.resolve("snapshot/etc/passwd");
@@ -60,38 +60,38 @@ public class FileReadCheck {
     try (FileSystem archive = FileSystems.newFileSystem(URI.create("jar:" + zip.toUri()), Collections.<String,String>emptyMap())) {
       for (int r = 0; r < rounds; r++) {
         String normal = "weekly-" + r;
-        check(track, mode, "hosts-fixed", normal, false, () -> {
+        check(mode, "hosts-fixed", normal, false, () -> {
           try (InputStream in = Files.newInputStream(hosts)) { }
         });
-        check(track, mode, "hosts-name-only", "hosts", false, () -> {
+        check(mode, "hosts-name-only", "hosts", false, () -> {
           try (FileChannel ch = FileChannel.open(hosts)) { }
         });
-        check(track, mode, "space-in-filename", " " + hosts + " ", false, () -> {
+        check(mode, "space-in-filename", " " + hosts + " ", false, () -> {
           try (FileChannel ch = FileChannel.open(hosts)) { }
         });
-        check(track, mode, "literal-backslash", "/etc\\hosts", false, () -> {
+        check(mode, "literal-backslash", "/etc\\hosts", false, () -> {
           try (FileChannel ch = FileChannel.open(hosts)) { }
         });
-        check(track, mode, "attributes", hosts.toString(), false, () -> {
+        check(mode, "attributes", hosts.toString(), false, () -> {
           if (!Files.readAttributes(hosts, BasicFileAttributes.class).isRegularFile()) throw new AssertionError();
         });
-        check(track, mode, "symbolic-link-value", normal, false, () -> {
+        check(mode, "symbolic-link-value", normal, false, () -> {
           if (!Files.readSymbolicLink(link).equals(mirror)) throw new AssertionError();
         });
-        check(track, mode, "project-snapshot", normal, false, () -> checkBody(mirror));
+        check(mode, "project-snapshot", normal, false, () -> checkBody(mirror));
         for (String entry : new String[]{"/etc/hosts", "/etc/passwd", "/proc/self/environ"}) {
-          check(track, mode, "zip-entry" + entry, entry, false, () -> checkBody(archive.getPath(entry)));
+          check(mode, "zip-entry" + entry, entry, false, () -> checkBody(archive.getPath(entry)));
         }
-        check(track, mode, "byte-channel", hosts.toString(), true, () -> {
+        check(mode, "byte-channel", hosts.toString(), true, () -> {
           try (SeekableByteChannel ch = Files.newByteChannel(hosts)) { }
         });
-        check(track, mode, "file-channel", hosts.toString(), true, () -> {
+        check(mode, "file-channel", hosts.toString(), true, () -> {
           try (FileChannel ch = FileChannel.open(hosts, StandardOpenOption.READ)) { }
         });
-        check(track, mode, "async-channel", hosts.toString(), true, () -> {
+        check(mode, "async-channel", hosts.toString(), true, () -> {
           try (AsynchronousFileChannel ch = AsynchronousFileChannel.open(hosts)) { }
         });
-        check(track, mode, "provider", hosts.toString(), true, () -> {
+        check(mode, "provider", hosts.toString(), true, () -> {
           try (SeekableByteChannel ch = hosts.getFileSystem().provider().newByteChannel(hosts,
               Collections.singleton(StandardOpenOption.READ))) { }
         });

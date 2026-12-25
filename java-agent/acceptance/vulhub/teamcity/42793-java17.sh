@@ -5,14 +5,15 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-ohmyrasp_build :agents:java17:agentJava17Jar
+source acceptance/lib/events.sh
+ohmyrasp_build :agents:all:agentAllJar
 
 image="${OHMYRASP_VULHUB_TEAMCITY_42793_IMAGE:-vulhub/teamcity:2023.05.3}"
 baseline_name="${OHMYRASP_VULHUB_TEAMCITY_42793_BASELINE_NAME:-ohmyrasp-vulhub-teamcity-42793-baseline}"
 protected_name="${OHMYRASP_VULHUB_TEAMCITY_42793_PROTECTED_NAME:-ohmyrasp-vulhub-teamcity-42793-protected}"
 baseline_port="${OHMYRASP_VULHUB_TEAMCITY_42793_BASELINE_PORT:-19272}"
 protected_port="${OHMYRASP_VULHUB_TEAMCITY_42793_PROTECTED_PORT:-19273}"
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java17/build/libs/ohmyrasp-agent-java17.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-teamcity-2023-42793-java17-baseline"
 protected_dir="logs/vulhub-teamcity-2023-42793-java17-protected"
 payload_dir="logs/vulhub-teamcity-2023-42793-java17-payload"
@@ -152,42 +153,19 @@ wait_for_baseline_debug_id() {
 }
 
 detection_count() {
-  grep -Fc '"event":"ohmyrasp-detection"' "$protected_log" 2>/dev/null || true
-}
-
-debug_process_block_count() {
-  grep -Ec '"algorithm":"java17_request_debug_process_launch".*"action":"block"' \
-    "$protected_log" 2>/dev/null || true
+  grep -Fc '"kind":"detection"' "$protected_log" 2>/dev/null || true
 }
 
 wait_for_protected_startup() {
   for attempt in $(seq 1 120); do
-    if grep -Fq '"event":"ohmyrasp-java17-agent-start"' "$protected_log" \
-      && grep -Fq '"request_hook":"installed"' "$protected_log"; then
+    if ohmyrasp_agent_started "$protected_log"; then
       printf 'agent_start_attempt=%s\n' "$attempt" >> "${protected_dir}/attempts.log"
       return
     fi
     sleep 1
   done
   cat "$protected_log" >&2 || true
-  echo "missing Java 17 startup/request-hook marker for protected TeamCity" >&2
-  exit 1
-}
-
-wait_for_debug_process_block() {
-  local previous="$1"
-  local count
-  for attempt in $(seq 1 30); do
-    count="$(debug_process_block_count)"
-    if (( count > previous )); then
-      printf 'debug_process_block_attempt=%s count=%s\n' "$attempt" "$count" \
-        >> "${protected_dir}/attempts.log"
-      return
-    fi
-    sleep 1
-  done
-  cat "$protected_log" >&2 || true
-  echo "missing java17_request_debug_process_launch block event for TeamCity CVE-2023-42793" >&2
+  echo "missing agent start event for protected TeamCity" >&2
   exit 1
 }
 
@@ -205,12 +183,11 @@ run_baseline() {
 
 run_protected() {
   local status
-  local before
   docker run -d --name "$protected_name" \
     -p "${protected_port}:8111" \
     -e "TEAMCITY_SERVER_OPTS=${teamcity_opts}" \
-    -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java17.jar -Dohmyrasp.java17.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java17.block=true" \
-    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java17.jar:ro" \
+    -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
+    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
     -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
     "$image" >/dev/null
 
@@ -238,7 +215,6 @@ run_protected() {
     exit 1
   fi
 
-  before="$(debug_process_block_count)"
   status="$(run_debug_id "$protected_port" "$protected_dir")"
   if [[ "$status" == "200" ]] && grep -Fq 'StdOut:uid=' "${protected_dir}/debug-id.response"; then
     cat "${protected_dir}/debug-id.response" >&2 || true
@@ -250,7 +226,7 @@ run_protected() {
     echo "protected TeamCity CVE-2023-42793 response leaked command output" >&2
     exit 1
   fi
-  wait_for_debug_process_block "$before"
+  ohmyrasp_expect_block "$protected_log" "TeamCity CVE-2023-42793" request_debug_process_launch
   if grep -Eq 'Bearer|eyJ|exePath=id' "$protected_log"; then
     cat "$protected_log" >&2
     echo "protected TeamCity CVE-2023-42793 log leaked token or raw executable query" >&2

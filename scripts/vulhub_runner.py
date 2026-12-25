@@ -4,7 +4,7 @@
 Keeps the host root filesystem clean while running up to 136+ real-container Vulhub Java
 acceptance targets:
 
-  1. Pre-builds all four OhMyRASP Java agent JARs ONCE (skipping per-script Gradle startups).
+  1. Builds the OhMyRASP agent JAR ONCE (skipping per-script Gradle startups).
   2. Before each target, verifies host root `/` free space >= `--min-root-free-gb`.
   3. Loads target images from `<cache_dir>/images/*.tar.zst` when already archived, otherwise lets
      the script pull/build them and atomically archives ONLY the newly introduced images onto
@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import fnmatch
+import functools
 import hashlib
 import json
 import os
@@ -188,20 +189,20 @@ SCRIPT_FAMILY_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("jndi", ("jndi", "ldap://", "rmi://", "iiop", "lookup")),
     ("deserialization", ("deserialization", "objectinputstream", "ysoserial", "gadget", "xstream", "fastjson", "jackson")),
     ("hessian", ("hessian",)),
-    ("command", ("command_execution", "processbuilder", "runtime.exec", "shell_meta")),
+    ("command", ("command_common", "command_config", "command_userinput", "processbuilder", "runtime.exec", "_runtime")),
     ("expression", ("ognl", "spel", "mvel", "jexl", "expression", "el_", "velocity", "freemarker", "ssti")),
     ("ssrf", ("ssrf", "url_open", "url.openconnection", "metadata")),
     ("sql", ("sql_", "sqli", "mybatis", "sql_injection", "sql_identifier")),
     ("jdbc", ("jdbc", "h2database", "derby", "mysql", "postgresql")),
-    ("file", ("readfile", "writefile", "file_sensitive", "directory_userinput", "path_traversal", "traversal")),
+    ("file", ("readfile", "writefile", "directory_userinput", "path_traversal", "traversal")),
     ("upload", ("upload", "multipart", "attachment")),
     ("request", ("request_path_confusion", "request_internal_resource", "request_header", "request_setup", "request_parameter")),
     ("classloader", ("classloader", "codebase", "urlclassloader", "rmiclassloader")),
-    ("script", ("script_engine", "groovy", "nashorn", "jiffle", "bsh", "beanshell")),
+    ("script", ("script_runtime", "groovy", "nashorn", "jiffle", "bsh", "beanshell")),
     ("jmx", ("jmx", "mbean", "jolokia")),
     ("jwt", ("jwt",)),
     ("archive", ("archive", "zip_slip", "zipslip")),
-    ("beans", ("xmldecoder", "java_beans", "beans.decode")),
+    ("beans", ("xmldecoder", "xml_decoder", "beans.decode")),
 )
 
 SOURCE_PATH_TAG_RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
@@ -214,7 +215,7 @@ SOURCE_PATH_TAG_RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (("net/", "ssrf", "http"), ("ssrf", "request")),
     (("sql", "mybatis", "jdbc"), ("sql", "jdbc")),
     (("file/", "upload", "multipart", "attachment"), ("file", "upload")),
-    (("requestclassifier", "request_internal", "request_path", "http/"), ("request",)),
+    (("request_internal", "request_path", "http/"), ("request",)),
     (("loading/", "classloader", "codebase"), ("classloader",)),
     (("script", "groovy", "jiffle"), ("script", "command")),
     (("jmx/", "jolokia"), ("jmx",)),
@@ -224,27 +225,18 @@ SOURCE_PATH_TAG_RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
 )
 
 
-def infer_script_line(rel_script: str, script_text: str = "") -> str:
-    low = rel_script.lower()
-    if "-legacy.sh" in low:
+def target_jdk(rel_script: str) -> str | None:
+    """The JDK the target application runs on, as the script's file name gives it; Java 6 and 7 are `legacy`."""
+    name = rel_script.lower()
+    if "-legacy.sh" in name:
         return "legacy"
-    text_low = script_text.lower()
-    for mod, line_id in (
-        ("agents/java21", "java21"),
-        ("agents/java17", "java17"),
-        ("agents/java11", "java11"),
-        ("agents/java8", "java8"),
-    ):
-        if mod in text_low or mod.replace("/", ":") in text_low:
-            return line_id
-    for line in ("java25", "java21", "java17", "java11", "java8"):
-        if line in low:
-            return "java21" if line == "java25" else line
-    return "all"
+    found = re.search(r"java(?:25|21|17|11|8)(?![0-9])", name)
+    return found.group(0) if found else None
 
 
 def infer_script_tags(rel_script: str, script_text: str) -> list[str]:
-    tags: set[str] = {infer_script_line(rel_script, script_text)}
+    jdk = target_jdk(rel_script)
+    tags: set[str] = {jdk} if jdk else set()
     low = (rel_script + "\n" + script_text).lower()
     for family, keywords in SCRIPT_FAMILY_KEYWORDS:
         if any(k in low for k in keywords):
@@ -316,37 +308,23 @@ def apply_shard(
     return buckets[idx - 1]
 
 
-_SOURCE_SHA_CACHE: dict[str, str] = {}
+# What goes into the agent JAR.
+AGENT_SOURCE_DIRS = ("shared/src/main", "rules", "agents/java21/src/main", "agents/all/src/lowering")
 
 
-def agent_source_sha256(line: str, repo_root: Path = ROOT) -> str:
-    """Deterministic SHA-256 of tracked/present Java agent source files relevant to `line`."""
-    cache_key = f"{repo_root}:{line}"
-    if cache_key in _SOURCE_SHA_CACHE:
-        return _SOURCE_SHA_CACHE[cache_key]
-    dirs: list[Path] = [
-        repo_root / "java-agent" / "shared" / "src" / "main",
-        repo_root / "java-agent" / "rules",
-    ]
-    if line in ("java8", "java11", "java17", "java21"):
-        dirs.append(repo_root / "java-agent" / "agents" / line / "src" / "main")
-    else:
-        for sub in ("agents/java8", "agents/java11", "agents/java17", "agents/java21"):
-            dirs.append(repo_root / "java-agent" / sub / "src" / "main")
+@functools.cache
+def agent_source_sha256(repo_root: Path = ROOT) -> str:
+    """Deterministic SHA-256 of the Java agent's source files, tracked or not."""
     h = hashlib.sha256()
-    for base in dirs:
-        if not base.is_dir():
-            continue
-        for p in sorted(base.rglob("*")):
+    for sub in AGENT_SOURCE_DIRS:
+        for p in sorted((repo_root / "java-agent" / sub).rglob("*")):
             if p.is_file():
                 rel = p.relative_to(repo_root).as_posix()
                 h.update(rel.encode("utf-8"))
                 h.update(b"\0")
                 h.update(p.read_bytes())
                 h.update(b"\0")
-    digest = h.hexdigest()[:24]
-    _SOURCE_SHA_CACHE[cache_key] = digest
-    return digest
+    return h.hexdigest()[:24]
 
 
 def current_git_head(repo_root: Path = ROOT) -> str:
@@ -404,10 +382,8 @@ def target_freshness(
     script_path = scripts_root / rel_script
     if not script_path.is_file():
         return "stale"
-    script_text = script_path.read_text(encoding="utf-8", errors="ignore")
     cur_script_sha = hashlib.sha256(script_path.read_bytes()).hexdigest()[:24]
-    cur_agent_sha = agent_source_sha256(infer_script_line(rel_script, script_text), repo_root)
-    if row.get("script_sha256") == cur_script_sha and row.get("agent_source_sha256") == cur_agent_sha:
+    if row.get("script_sha256") == cur_script_sha and row.get("agent_source_sha256") == agent_source_sha256(repo_root):
         return "fresh_passed"
     return "stale"
 
@@ -425,17 +401,15 @@ def record_verified_result(
     script_path = scripts_root / res.script
     script_bytes = script_path.read_bytes() if script_path.is_file() else b""
     script_text = script_bytes.decode("utf-8", errors="ignore")
-    line = infer_script_line(res.script, script_text)
     verified_targets[res.script] = {
         "status": res.status,
         "script_sha256": hashlib.sha256(script_bytes).hexdigest()[:24],
-        "agent_source_sha256": agent_source_sha256(line, repo_root),
+        "agent_source_sha256": agent_source_sha256(repo_root),
         "fingerprint": res.fingerprint,
         "git_head": git_head,
         "duration_sec": res.duration_sec,
         "verified_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "run_id": run_id,
-        "line": line,
         "tags": infer_script_tags(res.script, script_text),
     }
 
@@ -448,7 +422,6 @@ def impacted_scripts_from_paths(
     """Map changed repo paths to the minimal impacted subset of Vulhub acceptance scripts."""
     direct: set[str] = set()
     wanted_tags: set[str] = set()
-    affected_lines: set[str] = set()
     broad_agent_change = False
 
     for raw in changed_paths:
@@ -466,17 +439,6 @@ def impacted_scripts_from_paths(
         low = p.lower()
         if "/src/test/" in low or low.endswith(".md"):
             continue
-        if p.startswith("java-agent/agents/java8/"):
-            affected_lines.add("java8")
-        elif p.startswith("java-agent/agents/java11/"):
-            affected_lines.add("java11")
-        elif p.startswith("java-agent/agents/java17/"):
-            affected_lines.add("java17")
-        elif p.startswith("java-agent/agents/java21/"):
-            affected_lines.add("java21")
-        else:
-            affected_lines.update(("java8", "java11", "java17", "java21"))
-
         matched_family = False
         for needles, tags in SOURCE_PATH_TAG_RULES:
             if any(n in low for n in needles):
@@ -495,9 +457,6 @@ def impacted_scripts_from_paths(
             continue
         script_path = scripts_root / rel
         text = script_path.read_text(encoding="utf-8", errors="ignore") if script_path.is_file() else ""
-        line = infer_script_line(rel, text)
-        if affected_lines and line not in affected_lines and line != "all":
-            continue
         if broad_agent_change:
             selected.append(rel)
             continue
@@ -520,12 +479,7 @@ def git_changed_paths(since_ref: str, repo_root: Path = ROOT) -> list[str]:
     return sorted(paths)
 
 
-AGENT_JAR_PATHS = (
-    ROOT / "java-agent" / "agents" / "java8" / "build" / "libs" / "ohmyrasp-agent-java8.jar",
-    ROOT / "java-agent" / "agents" / "java11" / "build" / "libs" / "ohmyrasp-agent-java11.jar",
-    ROOT / "java-agent" / "agents" / "java17" / "build" / "libs" / "ohmyrasp-agent-java17.jar",
-    ROOT / "java-agent" / "agents" / "java21" / "build" / "libs" / "ohmyrasp-agent-java21.jar",
-)
+AGENT_JAR = ROOT / "java-agent" / "agents" / "all" / "build" / "libs" / "ohmyrasp-agent-all.jar"
 
 
 def file_sha256(path: Path) -> str:
@@ -537,20 +491,13 @@ def file_sha256(path: Path) -> str:
 
 
 def target_fingerprint(rel_script: str, scripts_root: Path = VULHUB_SCRIPTS_DIR) -> str:
-    """Bind a pass to the exact script contents and currently built OhMyRASP agent JARs."""
+    """Bind a pass to the exact script contents and the currently built agent JAR."""
     h = hashlib.sha256()
     script_path = scripts_root / rel_script
     if script_path.is_file():
         h.update(script_path.read_bytes())
     h.update(b"\0")
-    for jar in AGENT_JAR_PATHS:
-        h.update(jar.name.encode("utf-8"))
-        h.update(b"=")
-        if jar.is_file():
-            h.update(file_sha256(jar).encode("ascii"))
-        else:
-            h.update(b"missing")
-        h.update(b"\n")
+    h.update(file_sha256(AGENT_JAR).encode("ascii") if AGENT_JAR.is_file() else b"missing")
     return h.hexdigest()[:24]
 
 
@@ -674,17 +621,16 @@ def save_image_archive(images_dir: Path, image_ref: str) -> Path | None:
         return None
 
 
-def prebuild_agent_jars(gradle_home: Path) -> None:
+def prebuild_agent_jar(gradle_home: Path) -> None:
     gradle_home.mkdir(parents=True, exist_ok=True)
     cmd = (
         "cd java-agent && "
         "source acceptance/lib/agent-build.sh && "
-        "ohmyrasp_build :agents:java8:agentJava8Jar :agents:java11:agentJava11Jar "
-        ":agents:java17:agentJava17Jar :agents:java21:agentJava21Jar"
+        "ohmyrasp_build :agents:all:agentAllJar"
     )
     env = os.environ.copy()
     env["OHMYRASP_GRADLE_HOME"] = str(gradle_home)
-    print(f"[vulhub] pre-building all 4 OhMyRASP Java agent JARs once (gradle_home={gradle_home})...", flush=True)
+    print(f"[vulhub] building the OhMyRASP agent JAR once (gradle_home={gradle_home})...", flush=True)
     subprocess.run(["bash", "-c", cmd], cwd=ROOT, env=env, check=True)
 
 
@@ -959,7 +905,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Disk-safe OhMyRASP Vulhub Java acceptance runner.")
     parser.add_argument("--smoke", action="store_true", help="Run the 5 curated representative Vulhub targets (~3-5 min).")
     parser.add_argument("--filter", action="append", default=[], help="Filter scripts by substring or glob (repeatable).")
-    parser.add_argument("--tag", action="append", default=[], help="Filter scripts by inferred rule/line tag (e.g. xxe, jndi, java8; repeatable).")
+    parser.add_argument("--tag", action="append", default=[], help="Filter scripts by inferred rule tag or by the target's JDK (e.g. xxe, jndi, java8; repeatable).")
     parser.add_argument("--impacted", nargs="?", const="HEAD", default=None, help="Select only scripts impacted by changes since GIT_REF (default: HEAD / working tree).")
     parser.add_argument("--shard", default=None, help="Run shard INDEX/TOTAL (e.g. 1/8) for parallel CI matrix jobs.")
     parser.add_argument("--resume", default=None, help="Skip targets already marked passed in a previous summary.json.")
@@ -971,7 +917,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cache-dir", default=None, help="External cache directory (default: $OHMYRASP_CACHE_DIR or ~/.cache/oh-my-rasp).")
     parser.add_argument("--min-root-free-gb", type=float, default=8.0, help="Abort cleanly if `/` free space drops below this GB watermark.")
     parser.add_argument("--timeout", type=int, default=900, help="Per-target timeout in seconds (default: 900).")
-    parser.add_argument("--skip-build", action="store_true", help="Skip initial Gradle pre-build of the 4 Java agent JARs.")
+    parser.add_argument("--skip-build", action="store_true", help="Skip the Gradle build of the agent JAR: the scripts mount the one already in java-agent/agents/all/build/libs/.")
     parser.add_argument("--no-image-archive", action="store_true", help="Do not save tar archives to cache-dir (still removes target-owned images from `/` unless --keep-images).")
     parser.add_argument("--keep-images", action="store_true", help="Keep newly pulled/built Vulhub images in local Docker after each target.")
     parser.add_argument("--force-cleanup", action="store_true", help="For disposable CI daemons only: allow removing any non-protected added image with `docker rmi -f`.")
@@ -1079,7 +1025,7 @@ def main(argv: list[str] | None = None) -> int:
 
     gradle_home = Path(os.environ.get("OHMYRASP_GRADLE_HOME", str(Path.home() / ".cache" / "oh-my-rasp" / "gradle-home"))).expanduser().resolve()
     if not args.skip_build and selected:
-        prebuild_agent_jars(gradle_home)
+        prebuild_agent_jar(gradle_home)
 
     runnable_queue = [s for s in selected if not is_resumable_pass(s, already_passed)]
     future_by_script = dict(zip(runnable_queue, compute_future_image_needs(runnable_queue)))

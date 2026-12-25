@@ -5,9 +5,10 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+source acceptance/lib/events.sh
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 
-ohmyrasp_build :agents:java8:agentJava8Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 image="${OHMYRASP_VULHUB_HADOOP_IMAGE:-vulhub/hadoop:2.8.1}"
 baseline_prefix="${OHMYRASP_VULHUB_HADOOP_YARN_BASELINE_PREFIX:-ohmyrasp-vulhub-yarn-baseline}"
@@ -98,7 +99,7 @@ start_cluster() {
   local port="$2"
   local dir="$3"
   local protected="$4"
-  local agent_opts="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true -Dohmyrasp.yarn.submitRole=submitter"
+  local agent_opts="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true -Dohmyrasp.yarn.submitRole=submitter"
 
   cleanup_prefix "$prefix"
   docker network create "${prefix}-net" >/dev/null
@@ -116,7 +117,7 @@ start_cluster() {
   if [[ "$protected" == "true" ]]; then
     docker run -d --name "${prefix}-resourcemanager" --network "${prefix}-net" \
       -p "127.0.0.1:${port}:8088" \
-      -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+      -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
       -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
       -e "YARN_RESOURCEMANAGER_OPTS=${agent_opts}" \
       -e CORE_CONF_fs_defaultFS=hdfs://"${prefix}-namenode":8020 \
@@ -146,14 +147,14 @@ start_cluster() {
 
 wait_for_protected_startup() {
   for attempt in $(seq 1 120); do
-    if grep -Fq '"event":"ohmyrasp-java8-agent-start"' "$protected_log"; then
+    if ohmyrasp_agent_started "$protected_log"; then
       printf 'agent_start_attempt=%s\n' "$attempt" >> "${protected_dir}/attempts.log"
       return
     fi
     sleep 1
   done
   cat "$protected_log" >&2 || true
-  echo "missing Java8 agent startup event for Hadoop YARN ResourceManager" >&2
+  echo "missing agent start event for Hadoop YARN ResourceManager" >&2
   exit 1
 }
 
@@ -232,7 +233,7 @@ run_baseline() {
 run_protected() {
   start_cluster "$protected_prefix" "$protected_port" "$protected_dir" true
   wait_for_protected_startup
-  if grep -Fq '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -Fq '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2
     echo "Hadoop YARN protected ResourceManager produced a detection before exploit traffic" >&2
     exit 1
@@ -246,7 +247,7 @@ run_protected() {
       echo "protected Hadoop YARN still executed the submitted application marker command" >&2
       exit 1
     fi
-    if grep -Eq '"algorithm":"java8_request_remote_job_submission".*"action":"block".*"decision_basis":"required_submit_role_denied"' "$protected_log"; then
+    if grep -Eq '"algorithm":"request_remote_job_submission".*"action":"block".*"decision_basis":"required_submit_role_denied"' "$protected_log"; then
       printf 'blocked=1\n' >> "${protected_dir}/attempts.log"
       copy_artifacts "$protected_prefix" "$protected_dir"
       cleanup_prefix "$protected_prefix"
@@ -257,7 +258,7 @@ run_protected() {
   copy_artifacts "$protected_prefix" "$protected_dir"
   cat "$protected_log" >&2 || true
   cat "${protected_dir}/submit.response" >&2 || true
-  echo "missing java8_request_remote_job_submission block event for Hadoop YARN REST submission" >&2
+  echo "missing request_remote_job_submission block event for Hadoop YARN REST submission" >&2
   exit 1
 }
 

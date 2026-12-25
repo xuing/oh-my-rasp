@@ -64,12 +64,9 @@ public final class HttpInvokerReadCheck {
   }
 
   public static void main(String[] args) throws Exception {
-    String track = args[0];
-    boolean main = track.equals("main"), block = args[1].equals("block");
-    Class<?> hooks = Class.forName(main ? "io.ohmyrasp.agent.hook.OhMyRaspHooks" :
-        "io.ohmyrasp.agent.java" + track + ".Java" + track + "RaspHooks");
-    if (main) hooks.getMethod("enterHttpRequest", Object.class, Object.class).invoke(null, new Request(), null);
-    else hooks.getMethod("beforeHttpRequest", Object.class).invoke(null, new Request());
+    boolean block = args[0].equals("block");
+    Class<?> hooks = Class.forName("io.ohmyrasp.agent.hook.OhMyRaspHooks");
+    hooks.getMethod("enterHttpRequest", Object.class, Object.class).invoke(null, new Request(), null);
     try {
       byte[] valid = record("weekly");
       Exporter exporter = new Exporter();
@@ -90,7 +87,6 @@ public final class HttpInvokerReadCheck {
         rejected = true;
       }
       if (rejected != block) throw new AssertionError("wrong nested type decision");
-      if (!main) return;
 
       install("{\"hook\":\"deserialization\",\"action\":\"block\"}");
       decode(exporter, new ReportInput(valid), false);
@@ -105,7 +101,7 @@ public final class HttpInvokerReadCheck {
       decode(exporter, new ByteArrayInputStream(valid), false);
       decode(exporter, new ReportInput(valid), block);
     } finally {
-      hooks.getMethod(main ? "exitHttpRequest" : "afterHttpRequest").invoke(null);
+      hooks.getMethod("exitHttpRequest").invoke(null);
     }
   }
 }

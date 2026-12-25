@@ -3,8 +3,8 @@
 # on JDK 21 with playground-java17-jakarta.war, whose POST|PATCH /body/size reads the whole body with
 # read(byte[8192]) and reports how long that loop took on the request thread.
 #
-# Three configurations: no agent, the primary agent before request-body recording (OHMYRASP_BASELINE_AGENT_JAR:
-# a JAR built from the commit before it; that column is left out when it is not set), and the current primary
+# Three configurations: no agent, an earlier agent to compare with (OHMYRASP_BASELINE_AGENT_JAR, such as one built
+# from the commit before request bodies were recorded; that column is left out when it is not set), and the current
 # agent. Two requests: a 10 MB JSON body (past the cap, so most reads are the capped fast path) and a 2 KB JSON
 # body (recorded whole and decided). Each runs ${OHMYRASP_COST_RUNS:-30} times after ${OHMYRASP_COST_WARMUP:-3000} 2 KB
 # requests and 20 large ones warm the JIT up; the table gives
@@ -15,7 +15,7 @@ cd "$(dirname "$0")/../.."
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
 
-agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java21/build/libs/ohmyrasp-agent-java21.jar")"
+agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_jar="${OHMYRASP_BASELINE_AGENT_JAR:-}"
 war="$(pwd)/playgrounds/java17-jakarta/build/libs/playground-java17-jakarta.war"
 cache="${OHMYRASP_ACCEPTANCE_CACHE:-$HOME/.cache/ohmyrasp-acceptance}"
@@ -26,7 +26,7 @@ version=10.1.62
 logs="$(pwd)/logs/request-body-cost"
 name="ohmyrasp-request-body-cost-$$"
 
-ohmyrasp_build :agents:java21:agentJava21Jar
+ohmyrasp_build :agents:all:agentAllJar
 if [[ -n "${OHMYRASP_AGENT_JAR:-}" && "${OHMYRASP_SKIP_AGENT_BUILD:-}" != 1 ]]; then
   OHMYRASP_AGENT_JAR="" ohmyrasp_build :playgrounds:java17-jakarta:war
 else

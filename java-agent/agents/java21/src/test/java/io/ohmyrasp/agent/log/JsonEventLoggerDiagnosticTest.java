@@ -223,7 +223,7 @@ final class JsonEventLoggerDiagnosticTest {
   }
 
   /**
-   * Before {@link JsonEventLogger#start} nothing is written: the primary starts the logger before its commit, and a
+   * Before {@link JsonEventLogger#start} nothing is written: the agent starts the logger before its commit, and a
    * logger nobody started (a start that failed before it, or one that never ran) writes no diagnostic either.
    */
   @Test

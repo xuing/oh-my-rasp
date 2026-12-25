@@ -2,6 +2,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
+source acceptance/lib/events.sh
 
 compose=(docker compose -f docker/docker-compose.java21.yml)
 if [[ -n "${OHMYRASP_JAVA21_TOMCAT_VERSIONS:-}" ]]; then
@@ -74,10 +75,11 @@ run_baseline() {
   local url="$2"
   local dir="logs/tomcat${version}-java21-baseline"
   local upload_file="${dir}/java-archive-upload.jar"
+  local path name
   local paths=(
     normal
     command
-    command-shell
+    'command-shell?join=%26%26'
     jndi
     deserialization
     file-read
@@ -100,7 +102,8 @@ run_baseline() {
     xxe-file
   )
   for path in "${paths[@]}"; do
-    curl -fsS "${url}/rasp/java17/${path}" > "${dir}/${path//-/_}.response"
+    name=${path%%\?*}
+    curl -fsS "${url}/rasp/java17/${path}" > "${dir}/${name//-/_}.response"
   done
   curl -fsS -X POST -H "Content-Type: application/x-www-form-urlencoded" \
     --data-binary "$(typed_payload_body)" \
@@ -128,31 +131,18 @@ verify_startup_and_normal() {
   curl -fsS "${url}/rasp/java17/normal" > "logs/tomcat${version}-java21-protected/normal.response"
   curl -fsS "${url}/rasp/java17/ssrf-metadata" > "logs/tomcat${version}-java21-protected/configured_url.response"
   grep -Fq 'metadata connection configured' "logs/tomcat${version}-java21-protected/configured_url.response"
+  curl -fsS "${url}/rasp/java17/command-shell" > "logs/tomcat${version}-java21-protected/fixed_shell.response"
+  grep -Fq 'command shell attempted 1' "logs/tomcat${version}-java21-protected/fixed_shell.response" || {
+    echo "Fixed shell workload returned an unexpected result" >&2
+    exit 1
+  }
 
-  for marker in \
-      '"event":"ohmyrasp-java17-agent-start"' \
-      '"java_version":"21.' \
-      '"instrumentation":"available"' \
-      '"request_hook":"installed"' \
-      '"file_hook":"installed"' \
-      '"upload_hook":"installed"' \
-      '"archive_hook":"installed"' \
-      '"url_hook":"installed"' \
-      '"classloader_hook":"installed"' \
-      '"jdbc_hook":"installed"' \
-      '"script_hook":"installed"' \
-      '"java_compile_hook":"installed"' \
-      '"jaas_hook":"installed"' \
-      '"jmx_hook":"installed"' \
-      '"java_beans_hook":"installed"' \
-      '"xxe_hook":"installed"'; do
-    if ! grep -q "$marker" "$log"; then
-      cat "$log" >&2
-      echo "missing Java 21 runtime startup marker ${marker} on Tomcat ${version}" >&2
-      exit 1
-    fi
-  done
-  if grep -q '"event":"ohmyrasp-detection"' "$log"; then
+  if ! ohmyrasp_agent_started "$log" || ! grep -q '"java_version":"21\.' "$log"; then
+    cat "$log" >&2 || true
+    echo "missing the agent start event on Java 21 and Tomcat ${version}" >&2
+    exit 1
+  fi
+  if grep -q '"kind":"detection"' "$log"; then
     cat "$log" >&2
     echo "Java 21 normal traffic produced a detection on Tomcat ${version}" >&2
     exit 1
@@ -243,29 +233,29 @@ for version in "${versions[@]}"; do
   wait_for "tomcat${version}-java21-protected" "$protected_url"
   run_baseline "$version" "$baseline_url"
   verify_startup_and_normal "$version" "$protected_url"
-  expect_block "$version" command java17_command_execution_exploit_primitive /rasp/java17/command
-  expect_block "$version" command_shell java17_command_execution_shell_meta /rasp/java17/command-shell
-  expect_block "$version" jndi java17_jndi_remote_lookup /rasp/java17/jndi
-  expect_block_form "$version" typed_payload java17_request_typed_payload_deserialization /rasp/java17/typed-payload
-  expect_block "$version" deserialization java17_deserialization_gadget_class /rasp/java17/deserialization
-  expect_block "$version" file_read java17_file_sensitive_read /rasp/java17/file-read
-  expect_block "$version" file_write java17_file_script_write /rasp/java17/file-write
-  expect_block "$version" ssrf_loopback java17_ssrf_loopback_admin "/rasp/java17/ssrf-loopback?path=/admin/weekly-report"
-  expect_block "$version" archive_traversal java17_archive_entry_traversal_write /rasp/java17/archive-traversal
+  expect_block "$version" command command_common /rasp/java17/command
+  expect_block "$version" command_shell command_userinput "/rasp/java17/command-shell?join=%26%26"
+  expect_block "$version" jndi jndi_disable_all /rasp/java17/jndi
+  expect_block_form "$version" typed_payload request_typed_payload_deserialization /rasp/java17/typed-payload
+  expect_block "$version" deserialization deserialization_blacklist /rasp/java17/deserialization
+  expect_block "$version" file_read readFile_unwanted /rasp/java17/file-read
+  expect_block "$version" file_write writeFile_script /rasp/java17/file-write
+  expect_block "$version" ssrf_loopback ssrf_userinput "/rasp/java17/ssrf-loopback?path=/admin/weekly-report"
+  expect_block "$version" archive_traversal archive_traversal /rasp/java17/archive-traversal
   curl -fsS "${protected_url}/rasp/java17/classloader" | grep -Fq "classloader attempted"
   curl -fsS "${protected_url}/rasp/java17/rmi-classloader" | grep -Fq "local-rmi-class=java.lang.String"
-  expect_block "$version" jdbc_h2 java17_jdbc_h2_code_execution /rasp/java17/jdbc-h2
-  expect_block "$version" jdbc_derby java17_jdbc_derby_code_loading /rasp/java17/jdbc-derby
-  expect_block "$version" jdbc_mysql java17_jdbc_mysql_deserialization /rasp/java17/jdbc-mysql
-  expect_block "$version" script java17_script_engine_runtime_execution /rasp/java17/script
-  expect_block "$version" compile java17_java_compile_runtime_execution /rasp/java17/compile
+  expect_block "$version" jdbc_h2 jdbc_h2_init /rasp/java17/jdbc-h2
+  expect_block "$version" jdbc_derby jdbc_derby_code_loading /rasp/java17/jdbc-derby
+  expect_block "$version" jdbc_mysql jdbc_mysql_deserialization /rasp/java17/jdbc-mysql
+  expect_block "$version" script script_runtime /rasp/java17/script
+  expect_block "$version" compile java_compile_runtime /rasp/java17/compile
   curl -fsS "${protected_url}/rasp/java17/jaas" | grep -Fq "jaas attempted"
-  expect_block "$version" jmx_remote_config java17_jmx_remote_config_source /rasp/java17/jmx-remote-config
+  expect_block "$version" jmx_remote_config jmx_remote_config /rasp/java17/jmx-remote-config
   curl -fsS "${protected_url}/rasp/java17/jmx-file-write" | grep -Fq "jmx file write attempted"
-  expect_block "$version" xml_decoder_runtime java17_xml_decoder_runtime_execution /rasp/java17/xml-decoder-runtime
-  expect_block "$version" xml_decoder_webshell java17_xml_decoder_script_file_write /rasp/java17/xml-decoder-webshell
-  expect_block "$version" xxe_file java17_xxe_external_entity_protocol /rasp/java17/xxe-file
+  expect_block "$version" xml_decoder_runtime xml_decoder_runtime /rasp/java17/xml-decoder-runtime
+  expect_block "$version" xml_decoder_webshell xml_decoder_webshell /rasp/java17/xml-decoder-webshell
+  expect_block "$version" xxe_file xxe_protocol /rasp/java17/xxe-file
   expect_block_upload "$version" upload_java_archive fileUpload_java_archive
 done
 
-echo "java21 acceptance passed with Java17-compatible agent on Tomcat versions: ${versions[*]} baseline/protected containers"
+echo "java21 acceptance passed on Tomcat versions: ${versions[*]} baseline/protected containers"

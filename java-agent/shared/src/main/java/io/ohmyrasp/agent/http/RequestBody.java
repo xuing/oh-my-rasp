@@ -27,8 +27,8 @@ import java.util.Locale;
  * <p>The body is complete when the bytes recorded reach the request's Content-Length, when a read returns end
  * of stream, or when the cap is reached; recording stops then, so a wrapper that re-serves a body it already
  * read whole is not recorded twice. Each record makes a new state ({@link #version}), and so does the end of the
- * body (the decoding of a complete body can differ from that of its prefix). The engines decide the rules that
- * read the body at most once per state and dispatch. At most {@link #MAX_STATES} states before the body is
+ * body (the decoding of a complete body can differ from that of its prefix). The rules that read the body are
+ * decided at most once per state and dispatch. At most {@link #MAX_STATES} states before the body is
  * complete get a snapshot of their own; after that the last one stands until the body completes, whose final
  * state always gets one. That bounds the work a request's body causes on its thread (see docs/agent.md).
  */
@@ -103,7 +103,7 @@ public final class RequestBody {
 
   RequestBody() {}
 
-  // ---- the request's lifetime, driven by the engines' servlet entry and exit ----------------------------------
+  // ---- the request's lifetime, driven by the servlet hooks' entry and exit ------------------------------------
 
   void start(Object request) {
     reset();
@@ -397,18 +397,13 @@ public final class RequestBody {
     return evaluations;
   }
 
-  // ---- state for the engines ----------------------------------------------------------------------------------
-
-  /** The last snapshot built, without building one: for taking body text out of what an event carries. */
-  public RequestBodySnapshot lastSnapshot() {
-    return snapshot;
-  }
+  // ---- state for the hooks and the engine ---------------------------------------------------------------------
 
   public int version() {
     return version;
   }
 
-  /** The servlet request the outermost dispatch of this request was entered with (null for a container hook's). */
+  /** The servlet request the outermost dispatch of this request was entered with. */
   public Object servletRequest() {
     return servletRequest;
   }
@@ -425,7 +420,7 @@ public final class RequestBody {
   /**
    * The text and values recorded so far, or null before the first body byte. Built once per state, and for at
    * most {@link #MAX_STATES} states before the body completes: past that, the last one built stands until the
-   * body is complete. An engine decides a snapshot whose version it has not decided yet.
+   * body is complete. A snapshot is decided when its version has not been decided yet.
    */
   public RequestBodySnapshot snapshot() {
     if (version == 0) return null;

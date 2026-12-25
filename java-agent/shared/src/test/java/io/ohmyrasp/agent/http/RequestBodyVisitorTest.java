@@ -54,7 +54,7 @@ class RequestBodyVisitorTest {
 
   /**
    * The hooks the rewritten methods call: the capture, with failures to inject on demand. Each is written as the
-   * lines' hooks are: its Java body catches every throwable and lets out only the line's block.
+   * agent's hooks are: its Java body catches every throwable and lets out only the agent's block.
    */
   public static final class Hooks {
     static volatile Error enterError;
@@ -215,7 +215,7 @@ class RequestBodyVisitorTest {
       try {
         return position < data.length ? data[position++] & 0xff : -1;
       } catch (RuntimeException swallowed) {
-        return -2; // a handler of the read's own around its return: the line's block must not end here
+        return -2; // a handler of the read's own around its return: the agent's block must not end here
       }
     }
   }
@@ -393,7 +393,7 @@ class RequestBodyVisitorTest {
     request("text/plain", data.length);
     InputStream in = rewritten(CatchingStream.class);
     set(in, "data", data);
-    Block block = new Block("the line's block");
+    Block block = new Block("the agent's block");
     Hooks.exitBlock = block;
     try {
       in.read();
@@ -689,7 +689,7 @@ class RequestBodyVisitorTest {
     request("application/json", data.length);
     in = verified(name, rewrite(original, false));
     in.data = data;
-    Block block = new Block("the line's block");
+    Block block = new Block("the agent's block");
     Hooks.exitBlock = block;
     assertEquals(data.length, in.read(buffer, 0, 64), "the read's own handler returned its local");
     assertEquals(1, in.errors, "the handler ran, with its receiver");
@@ -803,7 +803,7 @@ class RequestBodyVisitorTest {
     RequestBodyCapture.dispatchExited(true);
     InputStream outside = tomcatStream(loader, data, data.length);
     assertEquals(data.length, outside.read(all, 0, all.length), "outside a request the read is the container's own");
-    assertNull(RequestBodyCapture.current() == null ? null : RequestBodyCapture.current().lastSnapshot());
+    assertNull(RequestBodyCapture.current() == null ? null : RequestBodyCapture.current().snapshot());
   }
 
   /** Tomcat's CoyoteInputStream over its InputBuffer over a coyote request that serves {@code data} in chunks. */

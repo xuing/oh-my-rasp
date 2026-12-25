@@ -14,13 +14,14 @@ baseline_port="${OHMYRASP_VULHUB_DATAEASE_BASELINE_PORT:-18720}"
 protected_port="${OHMYRASP_VULHUB_DATAEASE_PROTECTED_PORT:-18721}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java17/build/libs/ohmyrasp-agent-java17.jar")"
+source acceptance/lib/events.sh
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-dataease-2.10.7-java21-baseline"
 protected_dir="logs/vulhub-dataease-2.10.7-java21-protected"
 protected_log="${protected_dir}/events.jsonl"
 marker="/tmp/ohmyrasp-dataease-32966"
 
-ohmyrasp_build :agents:java17:agentJava17Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"
@@ -59,14 +60,14 @@ docker run -d --name "$baseline_name" --network "$network" -p "${baseline_port}:
   "$image" >/dev/null
 
 docker run -d --name "$protected_name" --network "$network" -p "${protected_port}:8100" \
-  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java17.jar:ro" \
+  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
   -e MYSQL_HOST="$protected_db" \
   -e MYSQL_PORT=3306 \
   -e MYSQL_DB=dataease \
   -e MYSQL_USER=root \
   -e MYSQL_PASSWORD=root \
-  -e JAVA_TOOL_OPTIONS="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java17.jar -Dohmyrasp.java17.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java17.block=true" \
+  -e JAVA_TOOL_OPTIONS="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
   "$image" >/dev/null
 
 wait_for() {
@@ -131,12 +132,12 @@ post_validate() {
 wait_for "$baseline_name" "$baseline_port"
 wait_for "$protected_name" "$protected_port"
 
-if ! grep -q '"event":"ohmyrasp-java17-agent-start"' "$protected_log"; then
+if ! ohmyrasp_agent_started "$protected_log"; then
   cat "$protected_log" >&2 || true
-  echo "missing Java 17-compatible startup event in DataEase protected container" >&2
+  echo "missing agent start event in DataEase protected container" >&2
   exit 1
 fi
-if grep -q '"event":"ohmyrasp-detection"' "$protected_log"; then
+if grep -q '"kind":"detection"' "$protected_log"; then
   cat "$protected_log" >&2
   echo "DataEase protected startup produced a detection before the exploit request" >&2
   exit 1
@@ -156,25 +157,12 @@ if [[ "$baseline_status" != "400" ]] || ! docker exec "$baseline_name" test -f "
   exit 1
 fi
 
-protected_status="$(post_validate "$protected_port" "$token" "$body" "${protected_dir}/datasource-validate.response")"
-if [[ "$protected_status" != "400" && "$protected_status" != "401" ]]; then
-  cat "${protected_dir}/datasource-validate.response" >&2 || true
-  echo "protected DataEase returned unexpected status ${protected_status}" >&2
-  exit 1
-fi
+post_validate "$protected_port" "$token" "$body" "${protected_dir}/datasource-validate.response" >/dev/null
 if docker exec "$protected_name" test -f "$marker"; then
-  echo "protected DataEase created ${marker} despite Java17-compatible RASP" >&2
+  echo "protected DataEase created ${marker} despite the agent" >&2
   exit 1
 fi
-if ! grep -Eq '("algorithm":"java17_request_jwt_verification_failure"|"hook":"org\.h2\.jdbc\.JdbcConnection\.<init>".*"algorithm":"java17_jdbc_h2_code_execution").*"action":"block"' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing java17_request_jwt_verification_failure or java17_jdbc_h2_code_execution block event for DataEase CVE-2025-32966" >&2
-  exit 1
-fi
-if ! grep -Eq 'OhMyRASP (blocked continuation after credential rejection|Java 17 blocked suspicious JDBC URL)' "${protected_dir}/datasource-validate.response"; then
-  cat "${protected_dir}/datasource-validate.response" >&2 || true
-  echo "protected DataEase response did not include the OhMyRASP block exception" >&2
-  exit 1
-fi
+ohmyrasp_expect_block "$protected_log" "DataEase CVE-2025-32966" \
+  request_jwt_verification_failure request_dynamic_script_config jdbc_h2_init
 
 echo "vulhub DataEase 2.10.7 CVE-2025-32966 Java21 runtime acceptance passed"

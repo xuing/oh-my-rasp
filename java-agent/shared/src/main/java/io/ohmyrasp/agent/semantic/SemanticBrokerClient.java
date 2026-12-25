@@ -72,7 +72,7 @@ public final class SemanticBrokerClient {
   private static volatile SecureRandom nonceRng;
   private static volatile UdsReflection udsReflection;
 
-  /** Hook-recursion guard supplied by primary ({@code AgentOwnIo}) or backport ({@code RaspRuntime}). */
+  /** Marks this client's own I/O on the calling thread, so that the hooks leave it alone ({@code AgentOwnIo}). */
   public interface OwnIoGuard {
     boolean enter();
 
@@ -458,47 +458,10 @@ public final class SemanticBrokerClient {
   }
 
   /**
-   * Submits a non-blocking observation to {@code POST /api/decision/observe} under a short bounded
-   * local admission deadline ({@code min(timeoutMs, 150ms)}) after checking signed {@code
-   * observe-v1} capability negotiation on the challenge response.
-   */
-  public int observe(
-      SemanticConfig config, String payloadJson, OwnIoGuard ownIoGuard, long callerDeadlineNanos) {
-    return observe(
-        config, payloadJson, extractString(payloadJson, "observation_id"), ownIoGuard, callerDeadlineNanos);
-  }
-
-  /** Overload explicitly binding the expected {@code observation_id} in the authenticated ack. */
-  public int observe(
-      SemanticConfig config,
-      String payloadJson,
-      String expectedObservationId,
-      OwnIoGuard ownIoGuard,
-      long callerDeadlineNanos) {
-    if (config == null
-        || !config.enabled
-        || config.token == null
-        || (config.endpoint == null && config.unixSocket == null)) {
-      return OBSERVE_SKIPPED;
-    }
-    if (inEvaluation()) {
-      return OBSERVE_DROPPED;
-    }
-    IN_EVAL.set(Boolean.TRUE);
-    boolean enteredOwnIo = ownIoGuard != null && ownIoGuard.enter();
-    try {
-      return observeGuarded(config, payloadJson, expectedObservationId, callerDeadlineNanos);
-    } finally {
-      if (ownIoGuard != null) {
-        ownIoGuard.exit(enteredOwnIo);
-      }
-      IN_EVAL.remove();
-    }
-  }
-
-  /**
-   * Internal observe path invoked when the caller already holds {@code IN_EVAL} and {@code
-   * ownIoGuard} across preparation + network I/O under one shared deadline.
+   * Submits a non-blocking observation to {@code POST /api/decision/observe} under a short bounded local admission
+   * deadline ({@code min(timeoutMs, 150ms)}), after checking the signed {@code observe-v1} capability on the
+   * challenge response. {@code expectedObservationId} is the id the authenticated acknowledgement must carry. The
+   * caller holds {@code IN_EVAL} and its {@link OwnIoGuard} across preparation and network I/O, under one deadline.
    */
   int observeGuarded(
       SemanticConfig config,
@@ -556,43 +519,10 @@ public final class SemanticBrokerClient {
     return "obs_" + toHex(raw);
   }
 
-  /** Convenience overload starting the deadline from {@link System#nanoTime()}. */
-  public BrokerResponse evaluate(SemanticConfig config, String payloadJson, OwnIoGuard ownIoGuard) {
-    long timeoutMs = config == null ? SemanticConfig.DEFAULT_TIMEOUT_MS : config.timeoutMs;
-    long deadlineNanos = System.nanoTime() + timeoutMs * 1_000_000L;
-    return evaluate(config, payloadJson, ownIoGuard, deadlineNanos);
-  }
-
   /**
-   * Executes an encrypted, mutually authenticated synchronous {@code POST /api/decision/evaluate}
-   * call bounded end-to-end by {@code deadlineNanos}.
-   */
-  public BrokerResponse evaluate(
-      SemanticConfig config, String payloadJson, OwnIoGuard ownIoGuard, long deadlineNanos) {
-    if (config == null
-        || !config.enabled
-        || config.token == null
-        || (config.endpoint == null && config.unixSocket == null)) {
-      return BrokerResponse.transportError("disabled");
-    }
-    if (inEvaluation()) {
-      return BrokerResponse.transportError("reentrant");
-    }
-    IN_EVAL.set(Boolean.TRUE);
-    boolean enteredOwnIo = ownIoGuard != null && ownIoGuard.enter();
-    try {
-      return evaluateGuarded(config, payloadJson, deadlineNanos);
-    } finally {
-      if (ownIoGuard != null) {
-        ownIoGuard.exit(enteredOwnIo);
-      }
-      IN_EVAL.remove();
-    }
-  }
-
-  /**
-   * Internal synchronous evaluate path invoked when the caller already holds {@code IN_EVAL} and
-   * {@code ownIoGuard} across preparation + network I/O.
+   * Executes an encrypted, mutually authenticated synchronous {@code POST /api/decision/evaluate} call bounded
+   * end-to-end by {@code deadlineNanos}. The caller holds {@code IN_EVAL} and its {@link OwnIoGuard} across
+   * preparation and network I/O.
    */
   BrokerResponse evaluateGuarded(
       SemanticConfig config, String payloadJson, long deadlineNanos) {

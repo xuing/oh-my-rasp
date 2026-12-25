@@ -6,11 +6,8 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
-import sys
 
 COMMON = Path(__file__).resolve().parent.parent / "common"
-sys.path.insert(0, str(COMMON))
-import agent_track  # noqa: E402
 
 
 def main():
@@ -19,7 +16,6 @@ def main():
     parser.add_argument("--jar-dir", required=True, type=Path)
     args = parser.parse_args()
     agent = args.agent.resolve(strict=True)
-    track = agent_track.track(agent) or "main"
     src = Path(__file__).parent
     with tempfile.TemporaryDirectory(prefix="hessian-alloc-") as tmp:
         cp = os.pathsep.join((tmp, str(args.jar_dir / "*")))
@@ -36,8 +32,8 @@ def main():
                 if run.returncode:
                     raise SystemExit(run.stdout + run.stderr)
                 events = [e for line in log.read_text().splitlines() if (e := json.loads(line)).get("algorithm")]
-                rule = "deserialization_hessian_type" if track == "main" else f"java{track}_deserialization_hessian_type"
-                if len(events) != 2 or any(e["algorithm"] != rule or (e["action"] == "block") != (mode == "block")
+                if len(events) != 2 or any(e["algorithm"] != "deserialization_hessian_type"
+                                          or (e["action"] == "block") != (mode == "block")
                                           or e["details"].get("class") != "HessianAllocationCheck$Monthly"
                                           or e["details"].get("decision_basis") not in ("hessian_constructor", "hessian_unsafe_allocation") for e in events):
                     raise SystemExit(f"unexpected {codec} allocation decisions in {mode}: {events}")

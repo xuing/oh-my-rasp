@@ -76,7 +76,7 @@ public final class AgentCalls {
 
   /**
    * Whether one of the methods {@code pair} looks for calls, in {@code calls} (from {@link #inMethods}), one of the
-   * agent methods the recorded maps show the unit calling from it. A method recorded with no callee accepts any
+   * agent methods the recorded map shows the unit calling from it. A method recorded with no callee accepts any
    * call into the agent.
    */
   public static boolean applied(HookExpectation pair, Map<String, Set<String>> calls) {

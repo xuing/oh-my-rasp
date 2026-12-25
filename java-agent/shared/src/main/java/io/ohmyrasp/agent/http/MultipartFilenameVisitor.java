@@ -14,7 +14,7 @@ public final class MultipartFilenameVisitor {
   private static final Type SCOPE = Type.getType(MultipartFilename.class);
   private MultipartFilenameVisitor() {}
 
-  public static boolean known(String owner, boolean backport) {
+  public static boolean known(String owner) {
     return requestWrapper(owner) || owner.equals("javax/servlet/http/Part") || owner.equals("jakarta/servlet/http/Part")
         || owner.equals("org/apache/catalina/core/ApplicationPart") || owner.equals("io/undertow/servlet/spec/PartImpl")
         || owner.equals("org/apache/commons/fileupload/disk/DiskFileItem")
@@ -26,12 +26,7 @@ public final class MultipartFilenameVisitor {
         || owner.equals("org/eclipse/jetty/ee9/nested/MultiPartFormInputStream$MultiPart")
         || owner.equals("org/eclipse/jetty/ee9/nested/MultiPartInputStreamLegacyParser$MultiPart")
         || owner.equals("org/eclipse/jetty/ee10/servlet/ServletMultiPartFormData$ServletPart")
-        || owner.equals("org/eclipse/jetty/ee11/servlet/ServletMultiPartFormData$ServletPart")
-        || (backport && (owner.equals("org/glassfish/jersey/media/multipart/ContentDisposition")
-            || owner.equals("org/springframework/web/multipart/MultipartFile")
-            || owner.equals("org/springframework/web/multipart/commons/CommonsMultipartFile")
-            || owner.equals("org/springframework/web/multipart/support/StandardMultipartHttpServletRequest$StandardMultipartFile")
-            || owner.equals("org/springframework/mock/web/MockMultipartFile")));
+        || owner.equals("org/eclipse/jetty/ee11/servlet/ServletMultiPartFormData$ServletPart");
   }
 
   private static boolean requestWrapper(String owner) {
@@ -91,7 +86,7 @@ public final class MultipartFilenameVisitor {
   };
 
   public static MethodVisitor wrap(String owner, MethodVisitor visitor, int access, String name, String descriptor,
-      final Type hooks, boolean backport) {
+      final Type hooks) {
     if ((access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE | Opcodes.ACC_STATIC)) != 0) return visitor;
     if (requestWrapper(owner) && (name.equals("<init>") || name.equals("setRequest"))) {
       return new MethodVisitor(Opcodes.ASM9, visitor) {
@@ -124,16 +119,15 @@ public final class MultipartFilenameVisitor {
       };
     }
     if (!"()Ljava/lang/String;".equals(descriptor)) return visitor;
-    boolean known = known(owner, backport);
+    boolean known = known(owner);
     final int kind;
     if (PART_NAME.equals(name)) kind = MultipartFilename.PART;
     else if (SPRING_NAME.equals(name)) kind = MultipartFilename.SPRING;
-    else if ((owner.equals("org/apache/commons/fileupload/disk/DiskFileItem") && name.equals("getName"))
-        || (backport && owner.equals("org/glassfish/jersey/media/multipart/ContentDisposition") && name.equals("getFileName"))) {
+    else if (owner.equals("org/apache/commons/fileupload/disk/DiskFileItem") && name.equals("getName")) {
       kind = MultipartFilename.KNOWN;
     } else return visitor;
     // New implementation coverage is limited to archive authorization, which has an explicit deployment policy.
-    final boolean archiveOnly = !known || (!backport && kind == MultipartFilename.SPRING);
+    final boolean archiveOnly = !known || kind == MultipartFilename.SPRING;
     return new ScopedMethodAdvice(Opcodes.ASM9, visitor, access, name, descriptor, true) {
       @Override protected void enterDispatch() {
         loadThis(); push(kind);

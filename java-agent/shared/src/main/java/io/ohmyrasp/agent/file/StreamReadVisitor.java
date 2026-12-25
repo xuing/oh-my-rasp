@@ -16,7 +16,7 @@ public final class StreamReadVisitor {
   /** A delegating constructor reaches its own onMethodEnter only after the other
    *  constructor has opened the file. Decide once, in the constructor that calls super. */
   public static MethodVisitor outputConstructor(MethodVisitor visitor, int access, String desc,
-      final String hooks, final boolean backport) {
+      final String hooks) {
     final boolean string = desc.startsWith("(Ljava/lang/String;");
     if (!string && !desc.startsWith("(Ljava/io/File;")) return visitor;
     return new AdviceAdapter(Opcodes.ASM9, visitor, access, "<init>", desc) {
@@ -32,8 +32,8 @@ public final class StreamReadVisitor {
       @Override protected void onMethodEnter() {
         if (delegated) return;
         loadArg(0);
-        mv.visitMethodInsn(INVOKESTATIC, hooks, backport || string ? "beforeFileWrite" : "beforeFileWriteObject",
-            !backport && string ? "(Ljava/lang/String;)V" : "(Ljava/lang/Object;)V", false);
+        mv.visitMethodInsn(INVOKESTATIC, hooks, string ? "beforeFileWrite" : "beforeFileWriteObject",
+            string ? "(Ljava/lang/String;)V" : "(Ljava/lang/Object;)V", false);
       }
     };
   }
@@ -51,7 +51,7 @@ public final class StreamReadVisitor {
   }
 
   public static MethodVisitor wrap(String owner, MethodVisitor visitor, String name, String descriptor,
-      final String hooks, final boolean inspectWrites) {
+      final String hooks) {
     final boolean random = RANDOM.equals(owner);
     if (!"open".equals(name) || !(random ? "(Ljava/lang/String;I)V" : "(Ljava/lang/String;)V").equals(descriptor)) return visitor;
     return new MethodVisitor(Opcodes.ASM9, visitor) {
@@ -63,13 +63,6 @@ public final class StreamReadVisitor {
           mv.visitFieldInsn(Opcodes.GETSTATIC, RANDOM, "O_RDWR", "I");
           mv.visitInsn(Opcodes.IAND);
           mv.visitMethodInsn(Opcodes.INVOKESTATIC, hooks, "beforeJmxStreamWrite", "(Ljava/lang/String;I)V", false);
-        }
-        if (random && inspectWrites) {
-          mv.visitVarInsn(Opcodes.ALOAD, 1);
-          mv.visitVarInsn(Opcodes.ILOAD, 2);
-          mv.visitFieldInsn(Opcodes.GETSTATIC, RANDOM, "O_RDWR", "I");
-          mv.visitInsn(Opcodes.IAND);
-          mv.visitMethodInsn(Opcodes.INVOKESTATIC, hooks, "beforeRandomFileWrite", "(Ljava/lang/String;I)V", false);
         }
         mv.visitVarInsn(Opcodes.ALOAD, 1);
         mv.visitLdcInsn(random ? "RandomAccessFile.open" : "FileInputStream.open");

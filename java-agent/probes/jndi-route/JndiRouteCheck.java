@@ -25,7 +25,7 @@ public final class JndiRouteCheck {
     try {
       if (!"weekly".equals(lookup.call())) throw new AssertionError(label);
     } catch (RuntimeException e) {
-      if (!e.getClass().getSimpleName().endsWith("RaspBlockException")) throw e;
+      if (!e.getClass().getSimpleName().equals("OhMyRaspBlockException")) throw e;
       denied = true;
     }
     System.out.println(label + "=" + (denied ? "blocked" : "read") + " displayCalls=" + (operand == null ? 0 : operand.displayCalls));
@@ -40,7 +40,7 @@ public final class JndiRouteCheck {
   }
 
   public static void main(String[] args) throws Exception {
-    String mode = args[1];
+    String mode = args[0];
     // Startup loopback RMI RegistryContext initialization (e.g. OFBiz CatalinaContainer)
     // and java:comp/env/... fallback probes (e.g. SolrResourceLoader) obtain only a bare
     // loopback RegistryContext outside any HTTP request and must stay quiet.
@@ -51,7 +51,7 @@ public final class JndiRouteCheck {
     try {
       rmiStartupCtx.lookup("java:comp/env/solr/home");
     } catch (NamingException ignored) {
-      // Unbound local registry is expected; must not throw RaspBlockException.
+      // Unbound local registry is expected; must not throw the block exception.
     } finally {
       rmiStartupCtx.close();
     }
@@ -80,7 +80,7 @@ public final class JndiRouteCheck {
     env.put(Context.INITIAL_CONTEXT_FACTORY, ldapURLContextFactory.class.getName());
     env.put(Context.URL_PKG_PREFIXES, "fixture");
     InitialContext ctx = new InitialContext(env);
-    try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope(args[0], "weekly")) {
+    try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope("weekly")) {
       JaasDirectoryCheck.declarations();
       JaasDirectoryCheck.login(mode, false);
       ReportName local = new ReportName("weekly", URL);
@@ -92,7 +92,7 @@ public final class JndiRouteCheck {
       check(mode, "repeat", true, false, null, false, () -> ctx.lookup(URL));
       check(mode, "link", true, false, null, false, () -> ctx.lookupLink(URL));
       check(mode, "direct", true, true, null, false, () -> new ldapURLContextFactory.ReportURLContext().lookup(URL));
-      if ("main".equals(args[0]) && "block".equals(mode)) JaasDirectoryCheck.generalPolicyOnly();
+      if ("block".equals(mode)) JaasDirectoryCheck.generalPolicyOnly();
       NamingManager.setInitialContextFactoryBuilder(environment -> new ldapURLContextFactory());
       JaasDirectoryCheck.login(mode, true);
       ReportName custom = new ReportName(URL, URL);

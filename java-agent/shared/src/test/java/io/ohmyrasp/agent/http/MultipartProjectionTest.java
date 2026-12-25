@@ -305,8 +305,8 @@ public class MultipartProjectionTest {
       MultipartFilename.expectPart(receiver);
       Object getter = MultipartFilename.enter(receiver, MultipartFilename.PART);
       try {
-        ControlSnapshot selected = new ControlSnapshot(StartupSettings.Mode.BLOCK, false, false, false,
-            Collections.singletonMap("fileUpload_path_traversal", Boolean.TRUE), 1L, null, null);
+        ControlSnapshot selected = new ControlSnapshot(StartupSettings.Mode.BLOCK, false,
+            Collections.singletonMap("fileUpload_path_traversal", Boolean.TRUE), null, null, null, 1L);
         assertNull(MultipartFilename.projectedLeaf(RAW, selected, false));
         assertNull(MultipartFilename.projectedLeaf(RAW, DEFAULT, true));
         assertNull(MultipartFilename.projectedLeaf(RAW, null, false));

@@ -7,18 +7,18 @@ Separates quick local verification (< 1-5 min) from heavy 10+ minute container m
   Tier 1 — fast (~30-60s, supports `--changed`):
     Runs docs/ratchet, Rust daemon, Go API (persistent GOMODCACHE), React console static+build
     (skipping redundant `npm ci` & browser E2E), and a SINGLE combined Gradle invocation covering
-    `:shared:test`, `:agents:java21:test`, `:agents:java8/11/17:test`, the 0% FP benign corpus, and
+    `:shared:test`, `:agents:java21:test`, `:agents:all:test`, the 0% FP benign corpus, and
     `invokedynamic` checks — in parallel across CPU cores.
 
   Tier 2 — standard (~2-5 min):
     Everything in `fast` plus Console Playwright E2E, Helm/observability `deploy` validation,
-    `java21` + `java8` `rule-cases`, and optional `--with-vulhub-smoke` (5 real-container targets
+    `rule-cases` on JDK 21 and 8, and optional `--with-vulhub-smoke` (5 real-container targets
     using external image caching under `$OHMYRASP_CACHE_DIR` with immediate `/` cleanup).
 
   Tier 3 — full (10+ min heavy acceptance / nightly CI):
-    Everything in `standard` plus 6-line `agent-probes`, 4-line `rule-cases`, full benign FP
-    report (`run-fp-report.sh`), Tomcat LTS runtime replay (`java25.sh`), and all Vulhub Java
-    targets via `scripts/vulhub_runner.py` (supporting `--shard`, `--resume`, `--filter`).
+    Everything in `standard` plus `agent-probes` and `rule-cases` on every JDK the agent is tested
+    on, the full benign FP report (`run-fp-report.sh`), Tomcat LTS runtime replay (`java25.sh`), and
+    all Vulhub Java targets via `scripts/vulhub_runner.py` (supporting `--shard`, `--resume`, `--filter`).
 """
 from __future__ import annotations
 
@@ -131,12 +131,10 @@ def build_fast_steps(cache_dir: Path, changed_only: bool, base_ref: str | None) 
 
     fast_build_dir = resolve_fast_build_dir()
 
-    # Single combined Gradle container for shared + primary + all 3 backports + 0% FP + invokedynamic!
+    # One Gradle container for the unit tests, the benign corpus and the JAR check-dynamic-calls.py reads.
     # Uses a checkout-keyed build dir and flock so concurrent worktrees never collide.
     agent_fast_cmd = (
         "set -euo pipefail; "
-        "python3 java-agent/scripts/check-backport-drift.py; "
-        "(cd java-agent && bash scripts/check-detector-parity.sh); "
         "python3 -m unittest discover -s java-agent/scripts -p 'test_*.py'; "
         "python3 -m unittest discover -s java-agent/scripts/evidence -p 'test_*.py'; "
         "python3 -m unittest discover -s java-agent/probes -p 'test_*.py'; "
@@ -159,11 +157,9 @@ def build_fast_steps(cache_dir: Path, changed_only: bool, base_ref: str | None) 
         'set -euo pipefail; '
         'cp -a /src /tmp/project; cd /tmp/project; '
         'gradle --no-daemon --parallel --configuration-cache -I /state/builddir.init.gradle '
-        ':shared:test :agents:java21:test :agents:java21:agentJava21Jar '
-        ':agents:java8:test :agents:java8:agentJava8Jar '
-        ':agents:java11:test :agents:java11:agentJava11Jar '
-        ':agents:java17:test :agents:java17:agentJava17Jar; '
-        'java -cp /state/build/agents/java21/libs/ohmyrasp-agent-java21.jar scripts/FpReport.java --check | diff -u docs/FALSE-POSITIVE-REPORT.md -; '
+        ':shared:test :agents:java21:test :agents:all:test :agents:all:agentAllJar :agents:all:compileFpReport; '
+        'java -cp /state/build/agents/all/libs/ohmyrasp-agent-all.jar:/state/build/agents/all/classes/fpReport FpReport --check '
+        '| diff -u docs/FALSE-POSITIVE-REPORT.md -; '
         '\'; '
         'python3 java-agent/scripts/check-dynamic-calls.py --build-root "$CACHE_DIR/build" --check'
     )
@@ -197,7 +193,7 @@ def build_fast_steps(cache_dir: Path, changed_only: bool, base_ref: str | None) 
         ),
         Step(
             "agent-fast",
-            "Java agent parity, tooling, shared+java21+java8/11/17 unit tests, 0% FP, invokedynamic",
+            "Java agent checker scripts, unit tests, 0% FP, invokedynamic",
             agent_fast_cmd,
         ),
     ]
@@ -272,22 +268,19 @@ def main(argv: list[str] | None = None) -> int:
     sequential_steps: list[Step] = []
 
     if args.tier in ("standard", "full"):
+        jdks = "java21,java8" if args.tier == "standard" else gates.ALL_LINES
         sequential_steps.extend([
             Step("console-e2e", "React console Playwright end-to-end tests", "cd console && npm run test:e2e"),
             Step("deploy", "Helm manifests and observability assets", "deploy/scripts/validate-helm-manifests.sh && deploy/scripts/validate-observability-assets.sh"),
             Step(
                 "rule-cases",
-                "Rule-case behavioral matrix (java21 + java8)" if args.tier == "standard" else "Rule-case behavioral matrix (java21 + java8/11/17)",
-                "java-agent/scripts/check-agent.sh --line java21,java8 rule-cases"
-                if args.tier == "standard"
-                else "java-agent/scripts/check-agent.sh --line java21,java8,java11,java17 rule-cases",
+                f"Rule-case behavioral matrix ({jdks})",
+                f"java-agent/scripts/check-agent.sh --line {jdks} rule-cases",
             ),
             Step(
                 "benign-app-replay",
                 "Real-JVM benign multi-endpoint traffic replay in BLOCK mode (0 FP, 0 app errors)",
-                "java-agent/scripts/check-agent.sh --line java21,java8 benign-app-replay"
-                if args.tier == "standard"
-                else "java-agent/scripts/check-agent.sh --line java21,java8,java11,java17 benign-app-replay",
+                f"java-agent/scripts/check-agent.sh --line {jdks} benign-app-replay",
             ),
         ])
         if args.tier == "standard" and args.with_vulhub_smoke:
@@ -303,9 +296,8 @@ def main(argv: list[str] | None = None) -> int:
         sequential_steps.extend([
             Step(
                 "agent-probes-all",
-                "All packaged probes across all 6 JDK agent lines (line JAR + universal JAR)",
-                f"java-agent/scripts/check-agent.sh --line {gates.ALL_LINES} all && "
-                f"java-agent/scripts/check-agent.sh --artifact all --line {gates.ALL_LINES} all",
+                "All packaged probes on every JDK the agent is tested on",
+                f"java-agent/scripts/check-agent.sh --line {gates.ALL_LINES} all",
             ),
             Step(
                 "fp-report",

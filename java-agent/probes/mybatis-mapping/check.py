@@ -8,11 +8,6 @@ from pathlib import Path
 import subprocess
 import tempfile
 import urllib.request
-import sys
-
-COMMON = Path(__file__).resolve().parent.parent / "common"
-sys.path.insert(0, str(COMMON))
-import agent_track  # noqa: E402
 
 MYBATIS_VERSION = "3.5.19"
 MYBATIS_SHA256 = "93eea616ae355751bd5fbabb57f0732713fbe79f3196f33c51a0aeeb4255862a"
@@ -52,8 +47,7 @@ def main():
             download_jar(mybatis)
         source = Path(__file__).with_name("MyBatisMappingCheck.java")
         subprocess.run(["javac", "-cp", mybatis, "-d", work, source], check=True)
-        primary = agent_track.track(jar) is None
-        for mode in (("block", "monitor", "managed") if primary else ("block", "monitor")):
+        for mode in ("block", "monitor", "managed"):
             runtime_mode = "block" if mode == "managed" else mode
             log = work / (mode + ".jsonl")
             command = ["java", "-Xverify:all", "-Dohmyrasp.standalone=true", f"-Dohmyrasp.mode={runtime_mode}",
@@ -63,7 +57,7 @@ def main():
             if run.returncode:
                 raise SystemExit(run.stdout + run.stderr)
             events = [json.loads(line) for line in log.read_text().splitlines()]
-            decisions = [e for e in events if e.get("kind") == "detection" or e.get("event") == "ohmyrasp-detection"]
+            decisions = [e for e in events if e.get("kind") == "detection"]
             if mode == "managed":
                 algorithms = sorted(e.get("algorithm") for e in decisions)
                 if algorithms != ["sql_identifier_injection"] * 2 + ["sql_policy"] * 2 or any(

@@ -556,8 +556,8 @@ class DiagnosticTest(unittest.TestCase):
             ):
                 db.execute("DELETE FROM alert_bases")
                 db.execute("INSERT INTO alert_bases VALUES(?,?,?,?,?,?,?)",
-                           ("app-tomcat9", run, "components", basis.rule, operation, "deployment_artifact", min(count, 3)))
-                reason = dict(rule=basis.rule, scope="components", count=count, title=basis.title, reason=basis.reason)
+                           ("app-tomcat9", run, "components", basis.rules[0], operation, "deployment_artifact", min(count, 3)))
+                reason = dict(rule=basis.rules[0], scope="components", count=count, title=basis.title, reason=basis.reason)
                 group = {"alertReasons": [reason]}
                 controls.project(db, {"app-tomcat9": group})
                 self.assertEqual(count, sum(r["count"] for r in group["alertReasons"]))

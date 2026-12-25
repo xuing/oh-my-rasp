@@ -23,26 +23,15 @@ public final class BodyValues {
   public static final int MAX_VALUE_CHARS = 4096;
   public static final int MAX_DEPTH = 64;
 
-  public static final BodyValues EMPTY = new BodyValues(Collections.<String>emptyList(), Collections.<String>emptyList(),
-      Collections.<String, List<String>>emptyMap(), false);
+  public static final BodyValues EMPTY = new BodyValues(Collections.<String, List<String>>emptyMap(), false);
 
-  private final List<String> names;
-  private final List<String> values;
   private final Map<String, List<String>> parameters;
   private final boolean cut;
 
-  private BodyValues(List<String> names, List<String> values, Map<String, List<String>> parameters, boolean cut) {
-    this.names = names;
-    this.values = values;
+  private BodyValues(Map<String, List<String>> parameters, boolean cut) {
     this.parameters = parameters;
     this.cut = cut;
   }
-
-  /** Keys of a JSON body, names of a form body. */
-  public List<String> names() { return names; }
-
-  /** String leaves of a JSON body, values of a form body, or the text of any other text body. */
-  public List<String> values() { return values; }
 
   /** Each name with the values found under it, in the order found; a name with no string value has an empty list. */
   public Map<String, List<String>> parameters() { return parameters; }
@@ -50,7 +39,7 @@ public final class BodyValues {
   /** Whether a bound stopped the extraction or cut a value. */
   public boolean cut() { return cut; }
 
-  public boolean isEmpty() { return names.isEmpty() && values.isEmpty(); }
+  public boolean isEmpty() { return parameters.isEmpty(); }
 
   /** The text itself, trimmed, as one value. */
   public static BodyValues text(String text) {
@@ -198,15 +187,15 @@ public final class BodyValues {
 
   /** Collects names and values up to the bounds. */
   private static final class Builder {
-    final List<String> names = new ArrayList<String>();
-    final List<String> values = new ArrayList<String>();
     final Map<String, List<String>> parameters = new LinkedHashMap<String, List<String>>();
     // Each name and value pair kept, so that a repeated one costs a hash lookup and not a scan of its list.
     final Set<Pair> seen = new HashSet<Pair>();
+    // Names read, a repeated one each time, and values kept.
+    int items;
     boolean cut;
 
     boolean full() {
-      return names.size() + values.size() >= MAX_ITEMS;
+      return items >= MAX_ITEMS;
     }
 
     boolean name(String name) {
@@ -214,7 +203,7 @@ public final class BodyValues {
         cut = true;
         return false;
       }
-      names.add(name);
+      items++;
       if (!parameters.containsKey(name)) parameters.put(name, new ArrayList<String>(1));
       return true;
     }
@@ -236,20 +225,18 @@ public final class BodyValues {
       if (!seen.add(new Pair(name, value))) {
         return true; // the same value again under the same name adds nothing to match
       }
-      values.add(value);
+      items++;
       under.add(value);
       return true;
     }
 
     BodyValues build() {
-      if (names.isEmpty() && values.isEmpty()) return cut ? new BodyValues(Collections.<String>emptyList(),
-          Collections.<String>emptyList(), Collections.<String, List<String>>emptyMap(), true) : EMPTY;
+      if (parameters.isEmpty()) return cut ? new BodyValues(Collections.<String, List<String>>emptyMap(), true) : EMPTY;
       Map<String, List<String>> frozen = new LinkedHashMap<String, List<String>>();
       for (Map.Entry<String, List<String>> entry : parameters.entrySet()) {
         frozen.put(entry.getKey(), Collections.unmodifiableList(entry.getValue()));
       }
-      return new BodyValues(Collections.unmodifiableList(names), Collections.unmodifiableList(values),
-          Collections.unmodifiableMap(frozen), cut);
+      return new BodyValues(Collections.unmodifiableMap(frozen), cut);
     }
   }
 

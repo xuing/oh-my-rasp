@@ -18,12 +18,12 @@ jobs:
       - name: Install browser for console acceptance
         working-directory: console
         run: npm ci && npx playwright install --with-deps chromium
-      - name: Stage agent jars for the bytecode inspection
+      - name: Build the agent JAR for the bytecode inspection
         working-directory: java-agent
         run: |
           source acceptance/lib/agent-build.sh
-          ohmyrasp_build :agents:java8:agentJava8Jar :agents:java11:agentJava11Jar :agents:java17:agentJava17Jar :agents:java21:agentJava21Jar
-      - name: Verify packaged agents on normal operations
+          ohmyrasp_build :agents:all:agentAllJar
+      - name: Verify the packaged agent on normal operations
         run: python3 scripts/cve_loop.py verify --mode standard --benign-only --json-out verifier.json
       - name: Check sanitized exporter responses with the feedback importer
         run: python3 scripts/check-case-export-contract.py

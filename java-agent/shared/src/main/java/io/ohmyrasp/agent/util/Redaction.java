@@ -4,11 +4,11 @@ import java.nio.charset.Charset;
 import java.util.Locale;
 
 /**
- * Removes secrets from what an agent writes to its event spool, on every agent line.
+ * Removes secrets from what the agent writes to its event spool.
  *
  * <ul>
- *   <li>{@link #redactedQuery}: the values of sensitive parameters inside a request's query string (the primary agent's
- *       {@code request.query}).
+ *   <li>{@link #redactedQuery}: the values of sensitive parameters inside a request's query string
+ *       ({@code request.query}).
  *   <li>{@link #redactedUrls}: the credentials inside a URL in a detection's details, a JDBC URL included: the user
  *       information before {@code @}, Oracle's {@code user/password@}, and the value of each parameter whose name is
  *       a credential ({@code password}, {@code pwd}, {@code token}, {@code secret}...), in the query, in the fragment
@@ -16,7 +16,7 @@ import java.util.Locale;
  * </ul>
  *
  * <p>Runs on the event-writing path: plain loops over ASCII comparisons, no regular expression, no lambda, no Unicode
- * tables. Java 8 source: the backport lines call it from their hooks.
+ * tables.
  */
 public final class Redaction {
   /** What a redacted value is replaced with. */

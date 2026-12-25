@@ -55,8 +55,6 @@ class SqlStatementTest {
     assertTrue(SqlStatement.directH2ConsoleCaller(new StackTraceElement[] {hook, prepare, internal, jdbc, editor}));
     assertFalse(SqlStatement.directH2ConsoleCaller(new StackTraceElement[] {
         hook, prepare, frame("app.Report", "run"), internal, jdbc, editor}));
-    var backport = frame("io.ohmyrasp.agent.java8.Java8RaspHooks", "beforeSqlStatement");
-    assertTrue(SqlStatement.directH2ConsoleCaller(new StackTraceElement[] {backport, jdbc, editor}));
     assertFalse(SqlStatement.directH2ConsoleCaller(new StackTraceElement[] {
         hook, jdbc, frame("app.Report", "run"), jdbc, editor}));
     assertFalse(SqlStatement.directH2ConsoleCaller(new StackTraceElement[] {

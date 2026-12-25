@@ -116,7 +116,7 @@ class ReleaseAssetsTest(unittest.TestCase):
         self.assertNotIn("ohmyrasp-shirudo-upatches.tar.gz", published)  # staging name, renamed in dist/
 
     def test_asset_names_without_a_dash_are_recognized(self) -> None:
-        # The universal shirudo JAR is ohmyrasp.jar, with no dash after the product name.
+        # The standalone JAR is ohmyrasp.jar, with no dash after the product name.
         self.assertEqual(check_docs.ASSET_NAME.findall("`ohmyrasp.jar`, `ohmyrasp-agent-all.jar`"),
                          ["ohmyrasp.jar", "ohmyrasp-agent-all.jar"])
         _, published, _ = check_docs.release_workflow()
@@ -183,8 +183,8 @@ LEDGER = "docs/development/vulhub-coverage.md"
 
 class LedgerTest(unittest.TestCase):
     SCRIPTS = {
-        "acceptance/vulhub/x/a-java8.sh": 'check "java8_file_sensitive_read"\nshell_path=/tmp/x\nrun_case\n',
-        "acceptance/vulhub/x/b-java8.sh": 'check "java8_file_script_write"\n',
+        "acceptance/vulhub/x/a-java8.sh": 'check "readFile_unwanted"\nshell_path=/tmp/x\nrun_case\n',
+        "acceptance/vulhub/x/b-java8.sh": 'check "writeFile_script"\n',
     }
 
     def problems(self, row: str) -> list[str]:
@@ -193,37 +193,37 @@ class LedgerTest(unittest.TestCase):
     def test_true_claim_passes(self) -> None:
         self.assertEqual(self.problems(
             "- [x] X (`scenario`; real Java8 acceptance: `acceptance/vulhub/x/a-java8.sh` blocks"
-            " `java8_file_sensitive_read`)"), [])
+            " `readFile_unwanted`)"), [])
         self.assertEqual(self.problems(
-            "`java-agent/acceptance/vulhub/x/a-java8.sh` blocks the read with `java8_file_sensitive_read`"), [])
+            "`java-agent/acceptance/vulhub/x/a-java8.sh` blocks the read with `readFile_unwanted`"), [])
 
     def test_every_catalogue_id_after_the_script_is_a_claim(self) -> None:
-        for row in ("`acceptance/vulhub/x/a-java8.sh` blocks `java8_file_script_write`",
-                    "`acceptance/vulhub/x/a-java8.sh` recorded `java8_file_script_write`",
-                    "`acceptance/vulhub/x/a-java8.sh` blocks `Foo.bar` with `java8_file_script_write`"):
+        for row in ("`acceptance/vulhub/x/a-java8.sh` blocks `writeFile_script`",
+                    "`acceptance/vulhub/x/a-java8.sh` recorded `writeFile_script`",
+                    "`acceptance/vulhub/x/a-java8.sh` blocks `Foo.bar` with `writeFile_script`"):
             with self.subTest(row=row):
                 [problem] = self.problems(row)
-                self.assertIn("`acceptance/vulhub/x/a-java8.sh` never names `java8_file_script_write`", problem)
-        # A bare backport family is a catalogue id too.
+                self.assertIn("`acceptance/vulhub/x/a-java8.sh` never names `writeFile_script`", problem)
+        # An id that only the older agents reported is a catalogue id too.
         [problem] = self.problems("`acceptance/vulhub/x/a-java8.sh` blocks `file_sensitive_read`")
         self.assertIn("never names `file_sensitive_read`", problem)
 
     def test_ids_before_the_first_script_name_the_subject(self) -> None:
-        # request_path_confusion and java8_file_script_write describe the row's scenario, not the script.
+        # request_path_confusion and writeFile_script describe the row's scenario, not the script.
         self.assertEqual(self.problems(
-            "- [x] F (`request_path_confusion`, `java8_file_script_write`; real Java8 acceptance:"
-            " `acceptance/vulhub/x/a-java8.sh` blocks `java8_file_sensitive_read`)"), [])
+            "- [x] F (`request_path_confusion`, `writeFile_script`; real Java8 acceptance:"
+            " `acceptance/vulhub/x/a-java8.sh` blocks `readFile_unwanted`)"), [])
 
     def test_only_catalogue_ids_are_claims(self) -> None:
         # Item 1, review counterexample: the shell function run_case is prose, not a rule id.
         for word in ("run_case", "shell_path", "missing_expected_rule", "Foo.bar", "/etc/passwd"):
             with self.subTest(word=word):
                 self.assertEqual(self.problems(f"`acceptance/vulhub/x/a-java8.sh` calls `{word}` and blocks"
-                                               " `java8_file_sensitive_read`"), [])
+                                               " `readFile_unwanted`"), [])
 
-    def test_unknown_line_prefixed_ids_fail(self) -> None:
-        # Item 1: java8_/java11_/java17_ is used for rule ids only, so an unknown one is a mistake, on any part of the row.
-        for row in ("`acceptance/vulhub/x/a-java8.sh` blocks `java8_no_such_rule`",
+    def test_ids_with_a_java_version_in_front_fail(self) -> None:
+        # The older agents reported such ids; no script asserts one, so they are a mistake on any part of the row.
+        for row in ("`acceptance/vulhub/x/a-java8.sh` blocks `java8_file_sensitive_read`",
                     "- [x] Z (`java17_no_such_rule`; real Java17 acceptance: `acceptance/vulhub/x/a-java8.sh`)"):
             with self.subTest(row=row):
                 [problem] = self.problems(row)
@@ -236,8 +236,8 @@ class LedgerTest(unittest.TestCase):
             "- `acceptance/vulhub/x/a-java8.sh` runs the",
             "  acceptance. Protected mode",
             "  blocks the write with",
-            "  `java8_file_script_write`.",
-            "- `acceptance/vulhub/x/b-java8.sh` blocks `java8_file_script_write`.",
+            "  `writeFile_script`.",
+            "- `acceptance/vulhub/x/b-java8.sh` blocks `writeFile_script`.",
             "",
             "Prose line one",
             "prose line two",
@@ -245,19 +245,19 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual([no for no, _ in rows], [1, 5, 7, 8])
         first, row = rows[0]
         self.assertEqual(check_docs.ledger_row_problems(LEDGER, first, row, self.SCRIPTS.get), [
-            f"ledger: {LEDGER}:4: `acceptance/vulhub/x/a-java8.sh` never names `java8_file_script_write`;"
+            f"ledger: {LEDGER}:4: `acceptance/vulhub/x/a-java8.sh` never names `writeFile_script`;"
             " say what the script asserts"])
 
     def test_a_claim_needs_one_of_the_rows_scripts(self) -> None:
         # Item 3, review counterexample: two scripts, each with its own true claim.
-        for row in ("`acceptance/vulhub/x/a-java8.sh` blocks `java8_file_sensitive_read` and"
-                    " `acceptance/vulhub/x/b-java8.sh` blocks `java8_file_script_write`",
+        for row in ("`acceptance/vulhub/x/a-java8.sh` blocks `readFile_unwanted` and"
+                    " `acceptance/vulhub/x/b-java8.sh` blocks `writeFile_script`",
                     "`acceptance/vulhub/x/b-java8.sh` and `acceptance/vulhub/x/a-java8.sh` block"
-                    " `java8_file_sensitive_read`"):
+                    " `readFile_unwanted`"):
             with self.subTest(row=row):
                 self.assertEqual(self.problems(row), [])
         [problem] = self.problems("`acceptance/vulhub/x/a-java8.sh` and `acceptance/vulhub/x/b-java8.sh` block"
-                                  " `java8_command_execution_exploit_primitive`")
+                                  " `command_common`")
         self.assertIn("none of `acceptance/vulhub/x/a-java8.sh`, `acceptance/vulhub/x/b-java8.sh` names", problem)
 
     def test_missing_script(self) -> None:
@@ -316,10 +316,10 @@ class RealLedgerTest(unittest.TestCase):
     def test_weblogic_upload_row(self) -> None:
         row = self.row("weblogic/2894-java8.sh")
         self.assertEqual(self.problems(row), [])
-        [problem] = self.problems(row.replace("fileUpload_multipart_script", "java8_missing_expected_rule"))
-        self.assertIn("unknown rule id `java8_missing_expected_rule`", problem)
-        [problem] = self.problems(row.replace("fileUpload_multipart_script", "java8_file_script_write"))
-        self.assertIn("never names `java8_file_script_write`", problem)
+        [problem] = self.problems(row.replace("writeFile_script", "java8_file_script_write"))
+        self.assertIn("unknown rule id `java8_file_script_write`", problem)
+        [problem] = self.problems(row.replace("writeFile_script", "readFile_unwanted"))
+        self.assertIn("never names `readFile_unwanted`", problem)
 
     def test_struts2_upload_row(self) -> None:
         row = self.row("struts2/upload-java17.sh", "S2-066")
@@ -388,21 +388,21 @@ class CheckLinksEndToEndTest(unittest.TestCase):
 class CheckLedgersEndToEndTest(unittest.TestCase):
     def test_check_ledgers_over_a_fixture_tree(self) -> None:
         files = {
-            "java-agent/acceptance/vulhub/x/a-java8.sh": 'check "java8_file_sensitive_read"\nrun_case\n',
-            "java-agent/acceptance/vulhub/x/b-java8.sh": 'check "java8_file_script_write"\n',
-            "java-agent/acceptance/vulhub/x/c-java8.sh": 'check "java8_file_script_write"\n',
+            "java-agent/acceptance/vulhub/x/a-java8.sh": 'check "readFile_unwanted"\nrun_case\n',
+            "java-agent/acceptance/vulhub/x/b-java8.sh": 'check "writeFile_script"\n',
+            "java-agent/acceptance/vulhub/x/c-java8.sh": 'check "writeFile_script"\n',
             "docs/development/vulhub-coverage.md": "\n".join([
                 "## Covered Targets",
                 "",
                 "- [x] A (`request_path_confusion`; real Java8 acceptance: `acceptance/vulhub/x/a-java8.sh`",
-                "  calls `run_case` and blocks `java8_file_sensitive_read`)",
+                "  calls `run_case` and blocks `readFile_unwanted`)",
                 "- [x] B (`b`; real Java8 acceptance: [script](../../java-agent/acceptance/vulhub/x/b-java8.sh)"
-                " blocks `java8_file_script_write`)",
+                " blocks `writeFile_script`)",
                 "",
             ]),
             "docs/development/algorithm-coverage.md": "\n".join([
                 "- `acceptance/vulhub/x/a-java8.sh` runs the",
-                "  check and blocks `java8_file_script_write`.",
+                "  check and blocks `writeFile_script`.",
                 "- `acceptance/vulhub/x/a-java8.sh/typo` and `java8_no_such_rule`.",
                 "",
             ]),
@@ -412,11 +412,11 @@ class CheckLedgersEndToEndTest(unittest.TestCase):
             check_docs.check_ledgers(problems)
         A = "docs/development/algorithm-coverage.md"
         self.assertEqual(problems, [
-            f"ledger: {A}:2: `acceptance/vulhub/x/a-java8.sh` never names `java8_file_script_write`;"
+            f"ledger: {A}:2: `acceptance/vulhub/x/a-java8.sh` never names `writeFile_script`;"
             " say what the script asserts",
             f"ledger: {A}:3: `acceptance/vulhub/x/a-java8.sh/typo` is not a tracked script under java-agent/",
-            f"ledger: {A}:3: unknown rule id `java8_no_such_rule`: java-agent/rules/*.json has no such backport"
-            " family; correct it or describe the family there",
+            f"ledger: {A}:3: unknown rule id `java8_no_such_rule`: no rule id has a Java version in front;"
+            " name the rule the script asserts",
             "ledger: java-agent/acceptance/vulhub/x/c-java8.sh is not named on a Covered Targets row of"
             " docs/development/vulhub-coverage.md",
         ])
@@ -481,18 +481,18 @@ class RuntimeSuiteListTest(unittest.TestCase):
         # Review counterexamples: a capitalised id (weblogic/2894-java8.sh) and an id passed to a helper (java17.sh).
         asserted = gen_coverage.asserted_algorithms()
         self.assertIn("fileUpload_multipart_script", asserted)
-        self.assertIn("java17_request_typed_payload_deserialization", asserted)
+        self.assertIn("request_typed_payload_deserialization", asserted)
         catalogue = gen_coverage.rule_catalogue
-        self.assertEqual(catalogue.asserted('expect_block "$v" java17_request_typed_payload_deserialization /x'),
-                         {"java17_request_typed_payload_deserialization"})
+        self.assertEqual(catalogue.asserted('expect_block "$v" request_typed_payload_deserialization /x'),
+                         {"request_typed_payload_deserialization"})
         self.assertEqual(catalogue.asserted(
             'curl x > "${dir}/jmx_file_write.response"\n    jmx_file_write:/rasp/java8/jmx-file-write \\\n'
-            "java8_jmx_file_writes /rasp/jmx_file_write"), set())
+            "jmx_file_writes /rasp/jmx_file_write"), set())
 
-    def test_probe_names_primary_rules_only(self) -> None:
+    def test_probes_name_rule_ids_only(self) -> None:
         checked = gen_coverage.probe_checked_rules()
         self.assertIn("servlet-admission", checked["request_scanner"])
-        self.assertTrue(all(not name.startswith("java8_") for name in checked))
+        self.assertLessEqual(set(checked), gen_coverage.rule_catalogue.rule_ids())
 
 
 class SpliceTest(unittest.TestCase):

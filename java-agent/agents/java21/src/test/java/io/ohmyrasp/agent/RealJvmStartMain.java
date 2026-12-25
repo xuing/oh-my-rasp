@@ -15,7 +15,7 @@ import java.util.List;
 import java.util.TreeSet;
 
 /**
- * Starts the primary line in a JVM of its own with the JVM's real Instrumentation (this class is also the
+ * Starts the agent in a JVM of its own with the JVM's real Instrumentation (this class is also the
  * {@code Premain-Class} of a JAR that holds no class, so the JVM hands it over), with every class of the agent on the
  * bootstrap search as the entry's append puts them. Prints one RESULT line on the real standard output: how the
  * start ended, what a JNDI lookup of a remote name did after it, the threads of ours still alive, whether the hooks

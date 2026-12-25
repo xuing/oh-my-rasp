@@ -251,11 +251,6 @@ public final class MyBatisSqlTrace {
     return marks != null && marks.compiled ? marks : null;
   }
 
-  public static String controlAtJdbc(SqlStatement statement) {
-    Marks marks = jdbcMarks(statement.source());
-    return marks == null ? null : statement.mapperControl(marks.offsets);
-  }
-
   public static String controlAtJdbc(String sql, Object receiver) {
     Marks marks = jdbcMarks(sql);
     return marks == null ? null : SqlStatement.fromJdbc(sql, receiver).mapperControl(marks.offsets);

@@ -13,6 +13,7 @@ import detector_replay
 import offline_acceptance as accept
 import servlet_controls as servlet
 from cohort_audit import digest, encode
+from policy_comparison import SCENARIOS
 
 
 class AcceptanceLayersTest(unittest.TestCase):
@@ -26,7 +27,7 @@ class AcceptanceLayersTest(unittest.TestCase):
         self.advisory = "advisory/demo/check.sh"
         self.rule = "java8_file_sensitive_read"
         self.key = self.rule + "|"
-        self.golden = {self.key: {str(n): [True, "file_sensitive_read", "LOG"] for n in range(8)}}
+        self.golden = {self.key: {n: [True, "file_sensitive_read", "LOG"] for n in SCENARIOS}}
         self.pack = dict(schema=1, smoke={}, reference_sha256=digest(b"agent"), expected=self.golden, cases={
             self.app: dict(observations=[], status="clean", paired=True, tests=1, blocked=0),
             self.advisory: dict(observations=[self.key], status="passed", shared_sources=False)})
@@ -39,7 +40,7 @@ class AcceptanceLayersTest(unittest.TestCase):
         data = encode(self.pack)
         pack = self.root / (digest(data) + ".json")
         pack.write_bytes(data)
-        def evaluate(java, jar, table):
+        def evaluate(java, jar, table, classes=None):
             result = {k: row[-1] for k, row in table.items()}
             if mutate:
                 mutate(result)

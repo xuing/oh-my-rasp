@@ -191,9 +191,7 @@ final class SemanticHooks {
         || SemanticBrokerClient.inEvaluation()) {
       return null;
     }
-    int hookIdx =
-        SemanticHookSupport.hookIndexForAlgorithm(
-            finding.algorithm(), finding.details().get("decision_basis"));
+    int hookIdx = SemanticHookSupport.hookIndexForAlgorithm(finding.algorithm());
     if (hookIdx < 0) {
       return null;
     }

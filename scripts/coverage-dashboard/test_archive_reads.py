@@ -6,8 +6,10 @@ from unittest.mock import patch
 import acceptance_diff
 import acceptance_layers as layers
 import archive_reads as reads
-from cohort_audit import encode
 from detector_inputs import Corpus
+
+BLOCKED = True, [{"algorithm": reads.RULE, "action": "block"}]
+QUIET = False, []
 
 
 class ArchiveHookTest(unittest.TestCase):
@@ -27,7 +29,6 @@ class ArchiveHookTest(unittest.TestCase):
         corpus.add(self.name, "file_sensitive_read", "archive-read", self.source, "read", self.path, "-")
         self.data = corpus.document()
         (self.key,) = self.data["inputs"]
-        self.event = encode({"algorithm": "java11_file_sensitive_read", "action": "block"})
 
     def test_only_sealed_open_archives_reach_the_hook(self):
         self.assertEqual(
@@ -47,75 +48,52 @@ class ArchiveHookTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             reads.selected_paths(self.data, self.name, self.profile, self.row)
 
-    def test_canonical_and_line_rule_selection(self):
+    def test_both_names_of_the_rule_select_the_paths(self):
         pack = {"archive_reads": {self.name: self.profile}, "detectors": self.data, "expected": {}}
-        self.assertEqual({self.name}, layers.for_rule(pack, "java11_file_sensitive_read"))
-        self.assertEqual(set(), layers.for_rule(pack, "java17_file_sensitive_read"))
-        self.assertTrue(reads.matches(self.profile, "file_sensitive_read"))
-        for version in (21, 25):
-            primary = dict(self.profile, java=version)
-            self.assertTrue(reads.matches(primary, "readFile_unwanted"))
-            self.assertFalse(reads.matches(primary, "file_sensitive_read"))
+        for rule in ("readFile_unwanted", "file_sensitive_read", "java11_file_sensitive_read"):
+            self.assertEqual({self.name}, layers.for_rule(pack, rule))
+        self.assertEqual(set(), layers.for_rule(pack, "report_label"))
+        self.assertEqual({"readFile_unwanted", "java11_file_sensitive_read"}, reads.receipt_rules(11))
 
-    def test_deduplication_preserves_workload_and_engine_identity(self):
-        profiles = {
-            self.name: self.profile,
-            "app/other": self.profile,
-            "app/primary": dict(self.profile, java=21),
-        }
+    def test_deduplication_preserves_the_workload(self):
+        profiles = {self.name: self.profile, "app/other": dict(self.profile, java=21)}
         cases = dict.fromkeys(profiles, self.row)
         self.data["cases"] = dict.fromkeys(cases, self.data["cases"][self.name])
         pack = {"archive_reads": profiles, "detectors": self.data}
         changed = {self.key: {"action": "block", "events": 1}}
-        with patch.object(reads, "run", return_value={"11": changed, "primary": {}}) as run:
+        with patch.object(reads, "run", return_value=changed) as run:
             result = reads.replay("java", "jar", pack, cases, None)
-        self.assertEqual({"11": {self.key: self.path}, "primary": {self.key: self.path}}, run.call_args.args[2])
-        self.assertEqual(changed, result[self.name]["differences"])
-        self.assertEqual(changed, result["app/other"]["differences"])
-        self.assertFalse(result["app/primary"]["differences"])
+        self.assertEqual({self.key: self.path}, run.call_args.args[2])
+        for name, java in ((self.name, 11), ("app/other", 21)):
+            self.assertEqual((changed, java), (result[name]["differences"], result[name]["source_java"]))
         self.assertNotIn(self.path, json.dumps(result))
         with patch.object(reads, "run") as run:
             self.assertFalse(reads.replay("java", "jar", pack, cases, "report_label"))
             run.assert_not_called()
 
-    def test_native_reader_binds_line_and_startup_mode(self):
-        startup = encode({"event": "ohmyrasp-java11-agent-start", "startup_mode": "block"})
-        n = len(self.event)
-        log = startup + self.event * 2
-        rows = f"before\tblock\t{len(startup) + n}\nitem\tallow\t{len(startup) + n}\nafter\tblock\t{len(log)}\n"
-        self.assertFalse(reads.parse("11", ["item"], rows, log, attached=True))
-        with self.assertRaisesRegex(ValueError, "startup"):
-            reads.parse("11", ["item"], rows, log.replace(b"java11", b"java17"), attached=True)
-        with self.assertRaisesRegex(ValueError, "startup"):
-            reads.parse("11", ["item"], rows, log.replace(b"block", b"other"), attached=True)
+    def run_with(self, *answers):
+        with patch.object(reads.evidence_probe, "replay", return_value=list(answers)) as probe:
+            result = reads.run("java", "jar", {"item": self.path})
+        self.assertEqual([reads.CONTROL, self.path, reads.CONTROL], [path for _, path in probe.call_args.args[2]])
+        return result
 
-    def test_missing_control_duplicate_row_or_unassigned_log_is_an_error(self):
-        n = len(self.event)
-        rows = f"before\tblock\t{n}\nitem\tallow\t{n}\nafter\tblock\t{2 * n}\n"
-        self.assertFalse(reads.parse("11", ["item"], rows, self.event * 2))
-        for bad in (
-            rows.replace("block", "allow", 1),
-            rows.replace("item", "other"),
-            rows + rows,
-            rows.split("after")[0],
-            rows.replace(f"allow\t{n}", "allow\t0"),
-        ):
-            with self.subTest(bad=bad), self.assertRaises(ValueError):
-                reads.parse("11", ["item"], bad, self.event * 2)
-        with self.assertRaises(ValueError):
-            reads.parse("11", ["item"], rows, self.event * 3)
-        with self.assertRaises(ValueError):
-            reads.parse("8", ["item"], rows, self.event * 2)
-        with self.assertRaises(ValueError):
-            reads.parse("primary", ["item"], rows, self.event * 2)
+    def test_a_protected_file_must_be_blocked_before_and_after_the_paths(self):
+        self.assertEqual({}, self.run_with(BLOCKED, QUIET, BLOCKED))
+        other = True, [{"algorithm": "command_common", "action": "block"}]
+        logged = False, [{"algorithm": reads.RULE, "action": "log"}]
+        for wrong in (QUIET, other, logged, (True, []), (True, BLOCKED[1] * 2)):
+            for answers in ((wrong, QUIET, BLOCKED), (BLOCKED, QUIET, wrong)):
+                with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, "protected file"):
+                    self.run_with(*answers)
+        for answers in ((BLOCKED, BLOCKED), (BLOCKED, QUIET, QUIET, BLOCKED)):
+            with self.subTest(answers=answers), self.assertRaises(ValueError):
+                self.run_with(*answers)
 
     def test_new_log_or_block_fails_without_changing_the_policy_or_behavior_claim(self):
-        n = len(self.event)
         for action in ("log", "block"):
-            detection = encode({"algorithm": "java11_file_sensitive_read", "action": action, "path": "private"})
             observed = "block" if action == "block" else "allow"
-            output = f"before\tblock\t{n}\nitem\t{observed}\t{n + len(detection)}\nafter\tblock\t{2 * n + len(detection)}"
-            failures = reads.parse("11", ["item"], output, self.event + detection + self.event)
+            finding = {"algorithm": reads.RULE, "action": action, "details": {"path": "private"}}
+            failures = self.run_with(BLOCKED, (action == "block", [finding]), BLOCKED)
             self.assertEqual({"item": {"action": observed, "events": 1}}, failures)
             row = {
                 "comparisons": 0,
@@ -124,7 +102,7 @@ class ArchiveHookTest(unittest.TestCase):
                 "behavior": "unverified",
                 "replay_status": "no-input",
                 "archive_read_hook": {
-                    "rule": "java11_file_sensitive_read",
+                    "rule": reads.RULE,
                     "comparisons": 1,
                     "differences": failures,
                 },

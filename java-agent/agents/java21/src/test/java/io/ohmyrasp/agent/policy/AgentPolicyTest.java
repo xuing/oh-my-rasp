@@ -391,7 +391,7 @@ final class AgentPolicyTest {
   }
 
   @Test
-  void matchesCanonicalPrimaryDetectionAgainstAliasedRuleSelectorAndExpression() {
+  void matchesACanonicalDetectionAgainstAliasedRuleSelectorAndExpression() {
     AgentPolicy aliasPolicy =
         AgentPolicy.parse(
             """
@@ -411,7 +411,7 @@ final class AgentPolicyTest {
             }
             """);
 
-    Detection primaryWrite =
+    Detection scriptWrite =
         Detection.log(
             "writefile",
             "writeFile_script",
@@ -421,7 +421,7 @@ final class AgentPolicyTest {
             Map.of("path", "/srv/app/shell.jsp"));
 
     assertTrue(aliasPolicy.selectsAlgorithm("writeFile_script"));
-    PolicyEvaluation matched = aliasPolicy.evaluate(primaryWrite, "agent-one");
+    PolicyEvaluation matched = aliasPolicy.evaluate(scriptWrite, "agent-one");
     assertTrue(matched.controlled());
     assertFalse(matched.ignored());
     assertEquals("block", matched.detection().action());
@@ -443,7 +443,7 @@ final class AgentPolicyTest {
               ]
             }
             """);
-    PolicyEvaluation notIgnored = negatedAliasPolicy.evaluate(primaryWrite, "agent-one");
+    PolicyEvaluation notIgnored = negatedAliasPolicy.evaluate(scriptWrite, "agent-one");
     assertFalse(notIgnored.controlled());
     assertFalse(notIgnored.ignored());
   }

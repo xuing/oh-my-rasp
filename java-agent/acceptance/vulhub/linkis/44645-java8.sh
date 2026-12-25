@@ -15,7 +15,8 @@ baseline_port="${OHMYRASP_VULHUB_LINKIS_44645_BASELINE_PORT:-19310}"
 protected_port="${OHMYRASP_VULHUB_LINKIS_44645_PROTECTED_PORT:-19311}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+source acceptance/lib/events.sh
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-linkis-1.3.0-44645-java8-baseline"
 protected_dir="logs/vulhub-linkis-1.3.0-44645-java8-protected"
 payload_dir="logs/vulhub-linkis-1.3.0-44645-java8-payload"
@@ -234,12 +235,7 @@ wait_for_rogue_no_connection() {
 }
 
 detection_count() {
-  grep -Ec '"event":"ohmyrasp-detection"' "$protected_log" 2>/dev/null || true
-}
-
-jdbc_block_count() {
-  grep -Ec '"algorithm":"java8_jdbc_mysql_deserialization".*"action":"block"' \
-    "$protected_log" 2>/dev/null || true
+  grep -Ec '"kind":"detection"' "$protected_log" 2>/dev/null || true
 }
 
 assert_no_detection() {
@@ -269,20 +265,20 @@ run_baseline() {
 
 run_protected() {
   start_linkis "$protected_name" "$protected_port" \
-    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
     -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-    -e JAVA_TOOL_OPTIONS="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true"
+    -e JAVA_TOOL_OPTIONS="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true"
 
   for attempt in $(seq 1 120); do
-    if grep -Fq '"event":"ohmyrasp-java8-agent-start"' "$protected_log"; then
+    if ohmyrasp_agent_started "$protected_log"; then
       printf 'agent_start_attempt=%s\n' "$attempt" >> "${protected_dir}/attempts.log"
       break
     fi
     sleep 1
   done
-  if ! grep -Fq '"event":"ohmyrasp-java8-agent-start"' "$protected_log"; then
+  if ! ohmyrasp_agent_started "$protected_log"; then
     cat "$protected_log" >&2 || true
-    echo "missing Java8 agent startup event for Linkis" >&2
+    echo "missing agent start event for Linkis" >&2
     exit 1
   fi
 
@@ -290,29 +286,16 @@ run_protected() {
   assert_no_detection
 
   start_rogue
-  local previous_blocks
-  local current_blocks
   local status
-  previous_blocks="$(jdbc_block_count)"
   status="$(connect_datasource "$protected_port" "$malicious_body" "${protected_dir}/malicious-connect.json")"
   printf 'malicious_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
-  for attempt in $(seq 1 30); do
-    current_blocks="$(jdbc_block_count)"
-    if (( current_blocks > previous_blocks )); then
-      wait_for_rogue_no_connection "$protected_dir"
-      copy_logs "$protected_name" "$protected_dir"
-      docker rm -f "$protected_name" "$rogue_name" >/dev/null 2>&1 || true
-      return
-    fi
-    sleep 1
-  done
-  cat "$protected_log" >&2 || true
-  cat "${protected_dir}/malicious-connect.json" >&2 || true
-  echo "missing java8_jdbc_mysql_deserialization block event for Linkis CVE-2022-44645" >&2
-  exit 1
+  ohmyrasp_expect_block "$protected_log" "Linkis CVE-2022-44645" jdbc_mysql_deserialization
+  wait_for_rogue_no_connection "$protected_dir"
+  copy_logs "$protected_name" "$protected_dir"
+  docker rm -f "$protected_name" "$rogue_name" >/dev/null 2>&1 || true
 }
 
-ohmyrasp_build :agents:java8:agentJava8Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 rm -rf "$baseline_dir" "$protected_dir" "$payload_dir"
 mkdir -p "$baseline_dir" "$protected_dir" "$payload_dir"

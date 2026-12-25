@@ -7,9 +7,9 @@ cd "$(dirname "$0")/../../.."
 source acceptance/lib/agent-build.sh
 # shellcheck source=acceptance/lib/events.sh
 source acceptance/lib/events.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 
-ohmyrasp_build :agents:java8:agentJava8Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 baseline_name="${OHMYRASP_VULHUB_LOG4J_SOLR_BASELINE_NAME:-ohmyrasp-vulhub-log4j-solr-baseline}"
 protected_name="${OHMYRASP_VULHUB_LOG4J_SOLR_PROTECTED_NAME:-ohmyrasp-vulhub-log4j-solr-protected}"
@@ -98,17 +98,12 @@ send_payload() {
 }
 
 expect_startup_without_detection() {
-  if ! grep -q '"event":"ohmyrasp-java8-agent-start"' "$protected_log"; then
+  if ! ohmyrasp_agent_started "$protected_log"; then
     cat "$protected_log" >&2 || true
-    echo "missing Java 8 startup event in protected Solr container" >&2
+    echo "missing agent start event in protected Solr container" >&2
     exit 1
   fi
-  if ! grep -q '"jndi_hook":"installed"' "$protected_log"; then
-    cat "$protected_log" >&2
-    echo "missing Java 8 JNDI hook startup marker in protected Solr container" >&2
-    exit 1
-  fi
-  if grep -q '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -q '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2
     echo "protected Solr container produced a detection before exploit traffic" >&2
     exit 1
@@ -129,9 +124,9 @@ docker run -d --name "$baseline_name" \
 docker run -d --name "$protected_name" \
   --add-host host.docker.internal:host-gateway \
   -p "${protected_port}:8983" \
-  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-  -e "SOLR_OPTS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+  -e "SOLR_OPTS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
   "$image" >/dev/null
 
 wait_for "$baseline_name" "$baseline_port"
@@ -173,6 +168,6 @@ if [[ "$protected_status" == "000" ]]; then
   echo "protected Solr Log4Shell request did not reach the HTTP endpoint" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Solr Log4Shell" java8_jndi_remote_lookup
+ohmyrasp_expect_block "$protected_log" "Solr Log4Shell" jndi_disable_all
 
 echo "vulhub Log4j CVE-2021-44228 Solr Java8 acceptance passed"

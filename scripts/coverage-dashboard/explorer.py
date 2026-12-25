@@ -30,7 +30,8 @@ def populate(db, view, layers):
         key = tag("hook", ident, info["label"])
         db.execute("INSERT INTO hook_points VALUES(?,?,?,?,?)",
                    (ident, key, info["when"], info["fields"], info["limit"]))
-        for method in info["methods"]:
+        # Recordings of earlier builds can hold names that the agent no longer has.
+        for method in info["methods"] + info.get("older_methods", []):
             if method in methods:
                 raise ValueError("A hook sample cannot identify two operations")
             methods[method] = ident

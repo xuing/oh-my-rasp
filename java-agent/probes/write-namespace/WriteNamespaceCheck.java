@@ -12,13 +12,13 @@ public final class WriteNamespaceCheck {
   interface Write { void run() throws Exception; }
   private static final byte[] REPORT = "weekly".getBytes(StandardCharsets.UTF_8);
 
-  static void attempt(String track, String mode, String name, String input, Path target,
+  static void attempt(String mode, String name, String input, Path target,
       byte[] expected, boolean policy, Write write) throws Exception {
     Path log = Paths.get(System.getProperty("ohmyrasp.log"));
     byte[] prior = Files.exists(target) ? Files.readAllBytes(target) : null;
     long before = Files.exists(log) ? Files.size(log) : 0;
     boolean denied = false;
-    try (HttpTransportCheck.Scope ignored = new HttpTransportCheck.Scope(track, input)) {
+    try (HttpTransportCheck.Scope ignored = new HttpTransportCheck.Scope(input)) {
       write.run();
     } catch (Exception failure) {
       if (!HttpTransportCheck.blocked(failure)) throw failure;
@@ -32,7 +32,7 @@ public final class WriteNamespaceCheck {
     if (!"observe".equals(mode) && denied != (policy && "block".equals(mode))) throw new AssertionError(name);
   }
 
-  static void pathCopies(String track, String mode, Path temp, Path host, Path members) throws Exception {
+  static void pathCopies(String mode, Path temp, Path host, Path members) throws Exception {
     Path log = Paths.get(System.getProperty("ohmyrasp.log"));
     Path source = temp.resolve("weekly.txt"), plain = temp.resolve("ordinary.war");
     Path installed = host.resolve("installed.war"), request = host.resolve("requested.war");
@@ -46,13 +46,13 @@ public final class WriteNamespaceCheck {
       Files.copy(source, installed);
       if (!Arrays.equals(Files.readAllBytes(installed), REPORT)) throw new AssertionError("background copy");
       System.out.println("row,background-copy,false," + logged + "," + Files.size(log));
-      attempt(track, mode, "self-copy", "weekly", installed, REPORT, false,
+      attempt(mode, "self-copy", "weekly", installed, REPORT, false,
           () -> Files.copy(installed, installed, StandardCopyOption.REPLACE_EXISTING));
-      attempt(track, mode, "equal-path-copy", "weekly", installed, REPORT, false,
+      attempt(mode, "equal-path-copy", "weekly", installed, REPORT, false,
           () -> Files.copy(installed, Paths.get(installed.toString())));
       Path member = members.resolve("archived.war");
-      attempt(track, mode, "zip-path-copy", "weekly", member, REPORT, false, () -> Files.copy(source, member));
-      attempt(track, mode, "request-copy", "weekly", request, REPORT, true, () -> Files.copy(source, request));
+      attempt(mode, "zip-path-copy", "weekly", member, REPORT, false, () -> Files.copy(source, member));
+      attempt(mode, "request-copy", "weekly", request, REPORT, true, () -> Files.copy(source, request));
     } finally {
       for (Path path : new Path[]{request, installed, plain, source}) Files.deleteIfExists(path);
     }
@@ -73,22 +73,22 @@ public final class WriteNamespaceCheck {
     @Override public String getName() { calls++; return "display-only.txt"; }
   }
 
-  private static void primaryArchiveSources(String mode, Path work) throws Exception {
+  private static void archiveSources(String mode, Path work) throws Exception {
     Path target = work.resolve("source.txt"), source = work.resolve("input.zip"), absent = work.resolve("absent.txt");
     byte[] packed = archive(target.toString());
     Files.write(source, packed);
     try (ZipFile input = new ZipFile(source.toFile())) {
       DisplayEntry missing = new DisplayEntry(absent.toString());
-      attempt("main", mode, "missing-lookup", "weekly", absent, REPORT, false, () -> {
+      attempt(mode, "missing-lookup", "weekly", absent, REPORT, false, () -> {
         if (input.getInputStream(missing) != null) throw new AssertionError("unexpected member");
         Files.write(absent, REPORT);
       });
       if (missing.calls != 0) throw new AssertionError("agent rendered missing member");
       DisplayEntry selected = new DisplayEntry(target.toString());
-      attempt("main", mode, "resolved-lookup", "weekly", target, REPORT, true, () -> {
+      attempt(mode, "resolved-lookup", "weekly", target, REPORT, true, () -> {
         try (InputStream member = input.getInputStream(selected)) {
           if (member == null) throw new AssertionError("missing member");
-          try (HttpTransportCheck.Scope nested = new HttpTransportCheck.Scope("main", "monthly", "/nested")) {
+          try (HttpTransportCheck.Scope nested = new HttpTransportCheck.Scope("monthly", "/nested")) {
             Files.write(target, REPORT);
             Files.delete(target);
           }
@@ -101,7 +101,7 @@ public final class WriteNamespaceCheck {
       if (selected.calls != 0) throw new AssertionError("agent rendered selected member");
       Files.deleteIfExists(target);
       DisplayEntry[] read = new DisplayEntry[1];
-      attempt("main", mode, "closed-reader", "weekly", target, REPORT, false, () -> {
+      attempt(mode, "closed-reader", "weekly", target, REPORT, false, () -> {
         try (ZipInputStream reader = new ZipInputStream(new ByteArrayInputStream(packed)) {
           @Override protected ZipEntry createZipEntry(String name) { return read[0] = new DisplayEntry(name); }
         }) {
@@ -111,10 +111,10 @@ public final class WriteNamespaceCheck {
       });
       if (read[0] == null || read[0].calls != 0) throw new AssertionError("agent called application getter");
       Files.delete(target);
-      attempt("main", mode, "closed-during-nested-request", "weekly", target, REPORT, false, () -> {
+      attempt(mode, "closed-during-nested-request", "weekly", target, REPORT, false, () -> {
         try (ZipInputStream outer = new ZipInputStream(new ByteArrayInputStream(packed))) {
           if (outer.getNextEntry() == null) throw new AssertionError("no archive entry");
-          try (HttpTransportCheck.Scope nested = new HttpTransportCheck.Scope("main", "monthly", "/nested")) {
+          try (HttpTransportCheck.Scope nested = new HttpTransportCheck.Scope("monthly", "/nested")) {
             outer.closeEntry();
           }
           Files.write(target, REPORT);
@@ -128,7 +128,7 @@ public final class WriteNamespaceCheck {
   }
 
   public static void main(String[] args) throws Exception {
-    String track = args[0], mode = args[1];
+    String mode = args[0];
     Path temp = Files.createTempDirectory("report-namespace"), zipFile = temp.resolve("exports.zip");
     Path hostDir = Files.createDirectories(temp.resolve("webapps")), script = hostDir.resolve("weekly.jsp");
     Path received = temp.resolve("received.txt"), generated = temp.resolve("rendered.tmp");
@@ -150,42 +150,40 @@ public final class WriteNamespaceCheck {
       } catch (ProviderMismatchException expected) {
         if (gets[0] != 1) throw new AssertionError("repeated path getter");
       }
-      if (track.equals("main")) primaryArchiveSources(mode, temp);
+      archiveSources(mode, temp);
       Path members = Files.createDirectories(zip.getPath("/webapps"));
-      pathCopies(track, mode, temp, hostDir, members);
+      pathCopies(mode, temp, hostDir, members);
       Path member = members.resolve("weekly.jsp");
-      attempt(track, mode, "zip-bytes", "weekly", member, REPORT, false, () -> Files.write(member, REPORT));
+      attempt(mode, "zip-bytes", "weekly", member, REPORT, false, () -> Files.write(member, REPORT));
       Path copied = members.resolve("copy.jsp");
-      attempt(track, mode, "zip-copy", "weekly", copied, REPORT, false,
+      attempt(mode, "zip-copy", "weekly", copied, REPORT, false,
           () -> Files.copy(new ByteArrayInputStream(REPORT), copied));
-      if (track.equals("main")) {
-        String operation = "system(\"printf weekly\")";
-        String line = "value = " + operation;
-        Path folder = Files.createDirectories(zip.getPath("/tmp/rendered"));
-        Path bytes = folder.resolve("bytes.tmp"), encoded = folder.resolve("encoded.tmp"), lines = folder.resolve("lines.tmp");
-        byte[] utf8 = line.getBytes(StandardCharsets.UTF_8);
-        attempt(track, mode, "zip-generated-bytes", operation, bytes, utf8, false, () -> Files.write(bytes, utf8));
-        attempt(track, mode, "host-generated-bytes", operation, generated, utf8, true, () -> Files.write(generated, utf8));
-        if (!"1.8".equals(System.getProperty("java.specification.version"))) { // Files.writeString is Java 11
-          attempt(track, mode, "zip-generated-text", operation, encoded, line.getBytes(StandardCharsets.UTF_16LE), false,
-              () -> Files.class.getMethod("writeString", Path.class, CharSequence.class, java.nio.charset.Charset.class,
-                  OpenOption[].class).invoke(null, encoded, line, StandardCharsets.UTF_16LE, new OpenOption[0]));
-        }
-        attempt(track, mode, "zip-generated-lines", operation, lines, (line + System.lineSeparator()).getBytes(StandardCharsets.UTF_8),
-            false, () -> Files.write(lines, Collections.singleton(line), StandardCharsets.UTF_8));
+      String operation = "system(\"printf weekly\")";
+      String line = "value = " + operation;
+      Path folder = Files.createDirectories(zip.getPath("/tmp/rendered"));
+      Path bytes = folder.resolve("bytes.tmp"), encoded = folder.resolve("encoded.tmp"), lines = folder.resolve("lines.tmp");
+      byte[] utf8 = line.getBytes(StandardCharsets.UTF_8);
+      attempt(mode, "zip-generated-bytes", operation, bytes, utf8, false, () -> Files.write(bytes, utf8));
+      attempt(mode, "host-generated-bytes", operation, generated, utf8, true, () -> Files.write(generated, utf8));
+      if (!"1.8".equals(System.getProperty("java.specification.version"))) { // Files.writeString is Java 11
+        attempt(mode, "zip-generated-text", operation, encoded, line.getBytes(StandardCharsets.UTF_16LE), false,
+            () -> Files.class.getMethod("writeString", Path.class, CharSequence.class, java.nio.charset.Charset.class,
+                OpenOption[].class).invoke(null, encoded, line, StandardCharsets.UTF_16LE, new OpenOption[0]));
       }
-      attempt(track, mode, "host-bytes", "weekly", script, REPORT, true, () -> Files.write(script, REPORT));
+      attempt(mode, "zip-generated-lines", operation, lines, (line + System.lineSeparator()).getBytes(StandardCharsets.UTF_8),
+          false, () -> Files.write(lines, Collections.singleton(line), StandardCharsets.UTF_8));
+      attempt(mode, "host-bytes", "weekly", script, REPORT, true, () -> Files.write(script, REPORT));
       try (SeekableByteChannel seed = existing.getFileSystem().provider().newByteChannel(existing,
           EnumSet.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
         seed.write(ByteBuffer.wrap(new byte[]{7}));
       }
-      attempt(track, mode, "host-replace", "weekly", existing, REPORT, true,
+      attempt(mode, "host-replace", "weekly", existing, REPORT, true,
           () -> Files.copy(new ByteArrayInputStream(REPORT), existing, StandardCopyOption.REPLACE_EXISTING));
       String spelling = received.toString();
       byte[] packed = archive(spelling);
       Path virtual = zip.getPath(spelling);
       Files.createDirectories(virtual.getParent());
-      attempt(track, mode, "virtual-member", "weekly", virtual, REPORT, false, () -> {
+      attempt(mode, "virtual-member", "weekly", virtual, REPORT, false, () -> {
         try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(packed))) {
           String name = in.getNextEntry().getName();
           if (!name.equals(spelling)) throw new AssertionError();
@@ -197,7 +195,7 @@ public final class WriteNamespaceCheck {
         }
       });
       // The target is fixed by the fixture. The observed member name and host operand coincide.
-      attempt(track, mode, "host-channel", "weekly", received, REPORT, true, () -> {
+      attempt(mode, "host-channel", "weekly", received, REPORT, true, () -> {
         try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(packed))) {
           if (!spelling.equals(in.getNextEntry().getName())) throw new AssertionError();
           try (SeekableByteChannel channel = received.getFileSystem().provider().newByteChannel(received,
@@ -212,7 +210,7 @@ public final class WriteNamespaceCheck {
         for (boolean selected : new boolean[]{false, true}) {
           String observed = (selected ? actual : other).toString();
           byte[] input = archive(observed);
-          attempt(track, mode, selected ? "bound-directory" : "old-directory", "weekly", actual, REPORT, selected, () -> {
+          attempt(mode, selected ? "bound-directory" : "old-directory", "weekly", actual, REPORT, selected, () -> {
             try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(input))) {
               if (!observed.equals(in.getNextEntry().getName())) throw new AssertionError("wrong entry");
               try (SeekableByteChannel channel = directory.newByteChannel(leaf,

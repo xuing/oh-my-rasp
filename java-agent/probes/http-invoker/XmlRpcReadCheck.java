@@ -32,15 +32,14 @@ public final class XmlRpcReadCheck {
   }
 
   public static void main(String[] args) throws Exception {
-    boolean primary = "main".equals(args[0]), block = "block".equals(args[1]);
+    boolean block = "block".equals(args[0]);
     byte[] report = encode("weekly");
     // Worker dispatch carries no servlet request. Only this parser's stream establishes the transport.
     if (!"weekly".equals(read(report))) throw new AssertionError("worker value changed");
     checkNestedType(block);
-    try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope(args[0], "weekly")) {
+    try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope("weekly")) {
       if (!"weekly".equals(read(report))) throw new AssertionError("normal extension value changed");
       checkNestedType(block);
-      if (!primary) return;
 
       HttpInvokerReadCheck.install("{\"hook\":\"deserialization\",\"action\":\"block\"}");
       if (!"weekly".equals(read(report))) throw new AssertionError("broad rule intercepted an ordinary extension");
@@ -61,8 +60,8 @@ public final class XmlRpcReadCheck {
     }
     if (blocked != block) throw new AssertionError("incorrect extension policy decision");
 
-    // A plain stream on a worker thread is not the parser's: outside a request it is decided as on every line,
-    // blocked in block mode (outside_request is block by default).
+    // A plain stream on a worker thread is not the parser's, and no request reaches it: block mode blocks it,
+    // because outside_request is block by default.
     HttpInvokerReadCheck.install("{\"algorithm\":\"deserialization_gadget\",\"action\":\"block\"}");
     byte[] localData = encode(new org.apache.commons.beanutils.BeanComparator());
     boolean localRejected = false;

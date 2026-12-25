@@ -22,7 +22,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "common"))
-import agent_track  # noqa: E402
+import agent_jvm  # noqa: E402
 
 
 def main():
@@ -30,7 +30,7 @@ def main():
     parser.add_argument("agent", type=Path)
     args = parser.parse_args()
     agent = args.agent.resolve(strict=True)
-    major = agent_track.java_major()
+    major = agent_jvm.java_major()
     absent = [row["name"] for row in tomllib.loads((HERE / "absent.toml").read_text()).get("absent", ())
               if row.get("from", 0) <= major <= row.get("to", 10 ** 6)]
     with tempfile.TemporaryDirectory(prefix="linkage-") as tmp:

@@ -1,3 +1,4 @@
+import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import java.lang.reflect.Proxy;
 import java.util.Collection;
 import java.util.Collections;
@@ -82,17 +83,12 @@ public final class DeferredServletCheck {
   }
 
   public static void main(String[] args) throws Exception {
-    String line = System.getProperty("ohmyrasp.agent.line");
-    boolean primary = "primary".equals(line);
-    Class<?> hooks = Class.forName(primary ? "io.ohmyrasp.agent.hook.OhMyRaspHooks" :
-        "io.ohmyrasp.agent." + line + ".Java" + line.substring(4) + "RaspHooks");
     boolean block = "block".equals(args[0]);
     for (int route = 0; route < 12; route++) {
       boolean innerLookup = route == 1;
       Reports inner = new Reports(emptyRequest(), "ordinary");
       Reports request = new Reports(inner);
-      if (primary) hooks.getMethod("enterHttpRequest", Object.class, Object.class).invoke(null, request, null);
-      else hooks.getMethod(route == 2 ? "beforeContainerRequest" : "beforeHttpRequest", Object.class).invoke(null, request);
+      OhMyRaspHooks.enterHttpRequest(request, null);
       try {
         if (request.mapReads != 0) throw new AssertionError("read form on admission");
         request.nestedLookup = innerLookup;
@@ -137,7 +133,7 @@ public final class DeferredServletCheck {
           if (block) throw new AssertionError("missed the form rule");
           denial = null;
         } catch (RuntimeException ex) {
-          if (!block || !ex.getClass().getSimpleName().endsWith("RaspBlockException")) throw ex;
+          if (!block || !ex.getClass().getSimpleName().equals("OhMyRaspBlockException")) throw ex;
           denial = ex;
         }
         ReportSections sections = new ReportSections();
@@ -152,19 +148,15 @@ public final class DeferredServletCheck {
           Reports separate = new Reports(emptyRequest(), "ordinary");
           separate.getParts();
           if (!"ordinary".equals(separate.getParameter("label"))) throw new AssertionError("separate form changed");
-          if (primary) hooks.getMethod("enterHttpRequest", Object.class, Object.class).invoke(null, separate, null);
-          else hooks.getMethod(route == 2 ? "beforeContainerRequest" : "beforeHttpRequest", Object.class).invoke(null, separate);
+          OhMyRaspHooks.enterHttpRequest(separate, null);
           try {
             separate.getPart("summary");
             separate.getParameter("label");
-            Object token = hooks.getMethod("enterBodyRead", Object.class).invoke(null, new Object());
-            if (token != null) {
-              hooks.getMethod("exitBodyRead", int.class, Object.class, byte[].class, int.class)
-                  .invoke(null, -1, token, new byte[0], 0);
-            }
+            Object token = OhMyRaspHooks.enterBodyRead(new Object());
+            if (token != null) OhMyRaspHooks.exitBodyRead(-1, token, new byte[0], 0);
             if (separate.partReads != 2) throw new AssertionError("nested request lost a part lookup");
           } finally {
-            hooks.getMethod(primary ? "exitHttpRequest" : "afterHttpRequest").invoke(null);
+            OhMyRaspHooks.exitHttpRequest();
           }
           Reports sibling = new Reports(inner);
           try {
@@ -203,7 +195,7 @@ public final class DeferredServletCheck {
         }
         if (request.partReads != (block ? 0 : 2)) throw new AssertionError("unexpected multipart calls");
       } finally {
-        hooks.getMethod(primary ? "exitHttpRequest" : "afterHttpRequest").invoke(null);
+        OhMyRaspHooks.exitHttpRequest();
       }
       request.getParts();
       if (request.partReads != (block ? 1 : 3)) throw new AssertionError("denial leaked beyond request");

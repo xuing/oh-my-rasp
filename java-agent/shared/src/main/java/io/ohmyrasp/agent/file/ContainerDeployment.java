@@ -32,7 +32,7 @@ import java.util.Locale;
  * {@link #covers} then grants nothing. The hooks turn on once and off once: an operation that was running when
  * they turned off never pops its scope, and that scope is never read again.
  *
- * <p>Java 8 source with no lambdas: the backport lines carry it. No method throws.
+ * <p>No method throws.
  */
 public final class ContainerDeployment {
   static final String EXPAND_WAR = "org.apache.catalina.startup.ExpandWar";

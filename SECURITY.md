@@ -38,7 +38,7 @@ Do not publish a proof of concept or technical details publicly before a fix has
 ### In scope
 
 - **Detection bypasses:** payloads reaching a hooked sink while the agent is in `block` mode without being detected or blocked.
-- **Shirudo upatch packaging and config locking (`deploy/shirudo/`):** bypasses of baked `META-INF/ohmyrasp-shirudo.properties` (`lock_config=true`, `mode=block`), `Beefile` validation issues, or manifest/classpath loading flaws in staged upatch JARs.
+- **Shirudo upatch packaging and config locking (`deploy/shirudo/`):** bypasses of baked `META-INF/ohmyrasp-shirudo.properties` (`lock_config=true`, `mode=block`), `Beefile` validation issues, or manifest/classpath loading flaws in the staged upatch JAR.
 - **Control-plane authentication and authorization flaws:** privilege escalation, unauthenticated access, or RBAC bypasses in the Go API server (`api/`).
 - **Agent-induced JVM instability:** crashes, deadlocks, or memory corruption introduced by bytecode instrumentation in `java-agent/`.
 - **Daemon privilege or isolation issues:** file permission, IPC, or privilege flaws in the Rust host daemon (`daemon/`).

@@ -11,7 +11,8 @@ protected_port="${OHMYRASP_VULHUB_COLDFUSION_29300_PROTECTED_PORT:-19631}"
 ldap_port="${OHMYRASP_VULHUB_COLDFUSION_29300_LDAP_PORT:-20393}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java11/build/libs/ohmyrasp-agent-java11.jar")"
+source acceptance/lib/events.sh
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-coldfusion-2018.0.15-29300-java11-baseline"
 protected_dir="logs/vulhub-coldfusion-2018.0.15-29300-java11-protected"
 payload_dir="logs/vulhub-coldfusion-2018.0.15-29300-java11-payload"
@@ -83,11 +84,11 @@ start_protected() {
     -e password=vulhub \
     -e acceptEULA=YES \
     -e OHMYRASP_LOG_SYNC=true \
-    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java11.jar:ro" \
+    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
     -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
     --entrypoint sh \
     "$image" \
-    -lc 'sed -i "s#^java.args=#java.args=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java11.jar -Dohmyrasp.java11.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java11.block=true #" /opt/coldfusion/cfusion/bin/jvm.config && exec sh /opt/startup/start-coldfusion.sh start' \
+    -lc 'sed -i "s#^java.args=#java.args=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true #" /opt/coldfusion/cfusion/bin/jvm.config && exec sh /opt/startup/start-coldfusion.sh start' \
     >/dev/null
 }
 
@@ -103,7 +104,7 @@ wait_for_coldfusion() {
     startup="yes"
     if [[ "$require_startup" == "true" ]]; then
       startup="no"
-      grep -Fq '"event":"ohmyrasp-java11-agent-start"' "$protected_log" && startup="yes"
+      ohmyrasp_agent_started "$protected_log" && startup="yes"
     fi
     printf 'ready_attempt=%s status=%s startup=%s\n' "$attempt" "$status" "$startup" \
       >> "${dir}/attempts.log"
@@ -147,38 +148,11 @@ send_wddx_payload() {
 }
 
 assert_protected_startup_quiet() {
-  if ! grep -Fq '"request_hook":"installed"' "$protected_log"; then
-    cat "$protected_log" >&2 || true
-    echo "missing Java 11 request hook startup marker in protected ColdFusion container" >&2
-    exit 1
-  fi
-  if grep -Fq '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -Fq '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2
     echo "protected ColdFusion produced a detection before WDDX exploit traffic" >&2
     exit 1
   fi
-}
-
-typed_payload_block_count() {
-  grep -Ec '"hook":"HttpServlet.service".*"algorithm":"java11_request_typed_payload_deserialization".*"action":"block"' \
-    "$protected_log" 2>/dev/null || true
-}
-
-wait_for_typed_payload_block() {
-  local previous="$1"
-  local count
-  for attempt in $(seq 1 30); do
-    count="$(typed_payload_block_count)"
-    if (( count > previous )); then
-      printf 'typed_payload_block_attempt=%s count=%s\n' "$attempt" "$count" \
-        >> "${protected_dir}/attempts.log"
-      return
-    fi
-    sleep 1
-  done
-  cat "$protected_log" >&2 || true
-  echo "missing java11_request_typed_payload_deserialization block event for ColdFusion CVE-2023-29300" >&2
-  exit 1
 }
 
 run_baseline() {
@@ -206,13 +180,13 @@ run_protected() {
   wait_for_coldfusion "$protected_name" "$protected_port" "$protected_dir" true
   assert_protected_startup_quiet
 
-  local previous_count status listener_output
-  previous_count="$(typed_payload_block_count)"
+  local status listener_output
   listener_output="${protected_dir}/ldap-listener.txt"
   start_ldap_listener "$listener_output"
   status="$(send_wddx_payload "$protected_port" "${protected_dir}/wddx.response")"
   printf 'protected_wddx_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
-  wait_for_typed_payload_block "$previous_count"
+  OHMYRASP_EVENT_TEXT='"input_field":"argumentCollection"' \
+    ohmyrasp_expect_block "$protected_log" "ColdFusion CVE-2023-29300" request_typed_payload_deserialization
   sleep 2
   stop_listener
   if [[ -s "$listener_output" ]]; then
@@ -220,14 +194,14 @@ run_protected() {
     echo "protected ColdFusion CVE-2023-29300 still connected to LDAP listener" >&2
     exit 1
   fi
-  if ! grep -Fq '"operand":"payload, ' "$protected_log" || ! grep -Fq '"input_field":"argumentCollection"' "$protected_log"; then
+  if ! grep -Fq '"operand":"request, ' "$protected_log" || grep -Fq 'JdbcRowSetImpl' "$protected_log"; then
     cat "$protected_log" >&2 || true
-    echo "ColdFusion CVE-2023-29300 block event did not use redacted body-evidence operand format" >&2
+    echo "ColdFusion CVE-2023-29300 block event did not withhold the request body" >&2
     exit 1
   fi
 }
 
-ohmyrasp_build :agents:java11:agentJava11Jar >/dev/null
+ohmyrasp_build :agents:all:agentAllJar >/dev/null
 
 if ! command -v nc >/dev/null 2>&1; then
   echo "ColdFusion CVE-2023-29300 acceptance requires nc for the LDAP listener" >&2

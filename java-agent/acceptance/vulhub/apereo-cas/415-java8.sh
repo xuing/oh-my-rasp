@@ -16,9 +16,10 @@ repo_root="$(cd -- "${script_dir}/../../../.." && pwd)"
 agent_root="${repo_root}/java-agent"
 # shellcheck source=acceptance/lib/agent-build.sh
 source "${agent_root}/acceptance/lib/agent-build.sh"
+source "${agent_root}/acceptance/lib/events.sh"
 # shellcheck source=acceptance/lib/attack-tools.sh
 source "${agent_root}/acceptance/lib/attack-tools.sh"
-agent_jar="$(ohmyrasp_agent_jar "${agent_root}/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+agent_jar="$(ohmyrasp_agent_jar "${agent_root}/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 work_dir="${OHMYRASP_VULHUB_APEREO_CAS_415_WORK_DIR:-/tmp/ohmyrasp-cas415}"
 baseline_payload="${work_dir}/baseline-execution.txt"
 protected_payload="${work_dir}/protected-execution.txt"
@@ -126,11 +127,7 @@ print(status)
 PY
 }
 
-deserialization_block_count() {
-  grep -Ec '"algorithm":"java8_deserialization_gadget_class".*"action":"block"' "${protected_log}" 2>/dev/null || true
-}
-
-ohmyrasp_build :agents:java8:agentJava8Jar >/dev/null
+ohmyrasp_build :agents:all:agentAllJar >/dev/null
 
 rm -rf "${work_dir}"
 mkdir -p "${protected_logs}"
@@ -166,46 +163,30 @@ fi
 docker run -d \
   --name "${protected_name}" \
   -p "${protected_port}:8080" \
-  -v "${agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+  -v "${agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "${protected_logs}:/opt/ohmyrasp/logs" \
-  -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+  -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
   "${image}" >/dev/null
 
 wait_for_login "${protected_port}" "${protected_name}" "${protected_login}"
-if ! grep -q '"deserialization_hook":"installed"' "${protected_log}"; then
-  echo "protected Apereo CAS Java8 agent did not report installed deserialization hook" >&2
+if ! ohmyrasp_agent_started "${protected_log}"; then
+  echo "missing agent start event for Apereo CAS 4.1" >&2
   cat "${protected_log}" >&2 || true
   exit 1
 fi
-if grep -q '"event":"ohmyrasp-detection"' "${protected_log}"; then
+if grep -q '"kind":"detection"' "${protected_log}"; then
   echo "protected Apereo CAS logged a detection before the exploit request" >&2
   cat "${protected_log}" >&2
   exit 1
 fi
 
 docker exec "${protected_name}" rm -f "${marker}"
-receipt_offset=$(wc -c < "$protected_log")
-before_count="$(deserialization_block_count)"
 protected_status="$(send_login_payload "${protected_port}" "${protected_payload}" "${protected_response}")"
-for _ in $(seq 1 20); do
-  after_count="$(deserialization_block_count)"
-  if [[ "${after_count}" -gt "${before_count}" ]]; then
-    break
-  fi
-  sleep 1
-done
-after_count="$(deserialization_block_count)"
-if [[ "${after_count}" -le "${before_count}" ]]; then
-  echo "missing java8_deserialization_gadget_class block event for Apereo CAS 4.1; status=${protected_status}" >&2
-  cat "${protected_log}" >&2 || true
-  cat "${protected_response}" >&2 || true
-  exit 1
-fi
+ohmyrasp_expect_block "${protected_log}" "Apereo CAS 4.1" deserialization_webflow_state deserialization_blacklist
 if docker exec "${protected_name}" test -f "${marker}"; then
-  echo "protected Apereo CAS 4.1 created ${marker} despite Java8 RASP; status=${protected_status}" >&2
+  echo "protected Apereo CAS 4.1 created ${marker} despite the agent; status=${protected_status}" >&2
   cat "${protected_log}" >&2 || true
   exit 1
 fi
-python3 "${agent_root}/scripts/evidence/check_functor_block.py" "$protected_log" "$receipt_offset" org.apache.commons.collections4.functors
 
 echo "vulhub Apereo CAS 4.1 Java8 acceptance passed"

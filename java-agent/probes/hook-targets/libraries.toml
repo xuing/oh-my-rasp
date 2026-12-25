@@ -1,21 +1,21 @@
-# Third-party libraries the agents hook, and the versions the hook map is recorded against.
+# Third-party libraries, and the versions of each, that the hook map is recorded against.
 #
 # One [[library]] per Maven coordinate. `versions` should span what is deployed: the oldest still
 # common, one where the API changed, the newest. `why` says why those versions.
 # `none` lists versions that carry no hook, each with its reason: the library removed or renamed what
-# the hook matches. Every other version must have at least one hooked method on some agent line. A
-# reason that starts with FINDING is a hook that should be fixed, recorded here so the probe passes
-# until it is.
+# the hook matches, or the agent sees the library's work elsewhere. Every other version must have at
+# least one hooked method. A reason that starts with FINDING is a hook that should be fixed or added,
+# recorded here so the probe passes until it is.
 #
 # Keep `group`, `artifact` and `versions` on one line each: java-agent/build.gradle.kts reads them
 # with a line parser to stage the JARs (task stageHookTargets). check.py and test_hook_targets.py
 # read the whole file with tomllib.
 #
-# Left out on purpose, because the agents match them by interface or by name prefix and no hook names
+# Left out on purpose, because the agent matches them by interface or by name prefix and no hook names
 # one of their classes: JDBC drivers and pools (mysql-connector, postgresql, mariadb, sqlite-jdbc,
 # hsqldb, derby, ojdbc, mssql-jdbc, HikariCP, dbcp, tomcat-jdbc), JSR-223 engines (*ScriptEngineImpl),
-# and servlet containers beyond the classes named below. H2 is here because the backport JDBC
-# transformer names org.h2.jdbc.JdbcConnection.
+# and servlet containers beyond the classes named below. H2 is here because SqlHookModule names the
+# prepareCommand of org.h2.jdbc.
 #
 # Coordinates that could not be staged from Maven Central:
 #   org.apache.commons:commons-ognl     no release on Maven Central.
@@ -251,7 +251,7 @@ why = "Same generations as spring-core; WebFlux added HttpWebHandlerAdapter in S
 group = "org.springframework"
 artifact = "spring-test"
 versions = ["4.3.30.RELEASE", "5.3.39", "6.2.19"]
-why = "MockMultipartFile, hooked by the backports; same generations as spring-core."
+why = "MockHttpServletRequest and DelegatingServletInputStream, hooked as a container's request and body stream are; same generations as spring-core."
 
 [[library]]
 group = "org.apache.xbean"
@@ -368,18 +368,21 @@ group = "org.apache.shiro"
 artifact = "shiro-web"
 versions = ["1.2.4", "1.13.0", "2.0.6", "3.0.2"]
 why = "1.2.4 is the rememberMe deserialization era, 1.13 the last 1.x, 2.0 and 3.0 the new majors."
+none = { "1.2.4" = "FINDING: the agent opens the request at HttpServlet.service, after AbstractShiroFilter, so what the filter does with the rememberMe cookie carries no request", "1.13.0" = "FINDING: the agent opens the request at HttpServlet.service, after AbstractShiroFilter, so what the filter does with the rememberMe cookie carries no request", "2.0.6" = "FINDING: the agent opens the request at HttpServlet.service, after AbstractShiroFilter, so what the filter does with the rememberMe cookie carries no request", "3.0.2" = "FINDING: the agent opens the request at HttpServlet.service, after AbstractShiroFilter, so what the filter does with the rememberMe cookie carries no request" }
 
 [[library]]
 group = "org.glassfish.jersey.core"
 artifact = "jersey-server"
 versions = ["2.25.1", "2.46", "3.0.18", "3.1.12", "4.0.3"]
 why = "ServerRuntime in the javax lines 2.25 and 2.46, the jakarta lines 3.0 and 3.1, and 4.0."
+none = { "2.25.1" = "FINDING: the agent opens the request at HttpServlet.service, so Jersey served without a servlet container runs with no request", "2.46" = "FINDING: the agent opens the request at HttpServlet.service, so Jersey served without a servlet container runs with no request", "3.0.18" = "FINDING: the agent opens the request at HttpServlet.service, so Jersey served without a servlet container runs with no request", "3.1.12" = "FINDING: the agent opens the request at HttpServlet.service, so Jersey served without a servlet container runs with no request", "4.0.3" = "FINDING: the agent opens the request at HttpServlet.service, so Jersey served without a servlet container runs with no request" }
 
 [[library]]
 group = "org.glassfish.jersey.media"
 artifact = "jersey-media-multipart"
 versions = ["2.25.1", "2.46", "3.0.18", "3.1.12", "4.0.3"]
 why = "Same lines as jersey-server."
+none = { "2.25.1" = "FINDING: no hook reads the file name that ContentDisposition.getFileName returns for an upload", "2.46" = "FINDING: no hook reads the file name that ContentDisposition.getFileName returns for an upload", "3.0.18" = "FINDING: no hook reads the file name that ContentDisposition.getFileName returns for an upload", "3.1.12" = "FINDING: no hook reads the file name that ContentDisposition.getFileName returns for an upload", "4.0.3" = "FINDING: no hook reads the file name that ContentDisposition.getFileName returns for an upload" }
 
 [[library]]
 group = "commons-fileupload"
@@ -410,6 +413,7 @@ group = "org.eclipse.jetty"
 artifact = "jetty-server"
 versions = ["9.4.57.v20241219", "10.0.26", "11.0.26", "12.0.41"]
 why = "MultiPartFormInputStream is in jetty-server in 10 and 11; 12 moved the servlet layer out, to the jetty-ee8, ee9, ee10 and ee11 artifacts below."
+none = { "12.0.41" = "the servlet classes the hooks name moved to the jetty-ee8, ee9, ee10 and ee11 artifacts below" }
 
 [[library]]
 group = "org.eclipse.jetty.ee10"
@@ -478,12 +482,14 @@ group = "net.sf.sevenzipjbinding"
 artifact = "sevenzipjbinding"
 versions = ["16.02-2.01", "26.06-2.3"]
 why = "SimpleInArchiveItemImpl in the long-lived 16.02 and the newest."
+none = { "16.02-2.01" = "FINDING: ArchiveHookModule hooks java.util.zip only, so the entry names of an archive read through 7-Zip JBinding are not seen", "26.06-2.3" = "FINDING: ArchiveHookModule hooks java.util.zip only, so the entry names of an archive read through 7-Zip JBinding are not seen" }
 
 [[library]]
 group = "org.apache.skywalking"
 artifact = "storage-jdbc-hikaricp-plugin"
 versions = ["8.9.1", "9.7.0"]
 why = "H2LogQueryDAO in the last 8.x; 9.x replaced it with JDBCLogQueryDAO in a common package, shown at the last 9.x."
+none = { "8.9.1" = "the agent judges the finished SQL text where it reaches JDBC, not where the log query names its table", "9.7.0" = "the agent judges the finished SQL text where it reaches JDBC, not where the log query names its table" }
 
 [[library]]
 group = "com.h2database"

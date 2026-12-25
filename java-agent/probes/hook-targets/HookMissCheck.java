@@ -1,17 +1,13 @@
 import io.ohmyrasp.agent.hookmiss.HookExpectation;
 import io.ohmyrasp.agent.hookmiss.HookExpectations;
-import io.ohmyrasp.agent.hookmiss.HookMissScope;
 import io.ohmyrasp.agent.hookmiss.HookMissSink;
-import io.ohmyrasp.agent.hookmiss.HookMissWatch;
 import io.ohmyrasp.agent.hookmiss.HookMisses;
-import io.ohmyrasp.agent.hookmiss.NamedTargets;
 import io.ohmyrasp.agent.shaded.asm.ClassReader;
 import io.ohmyrasp.agent.shaded.asm.ClassVisitor;
 import io.ohmyrasp.agent.shaded.asm.MethodVisitor;
 import io.ohmyrasp.agent.shaded.asm.Opcodes;
 import java.io.File;
 import java.lang.instrument.ClassFileTransformer;
-import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -25,26 +21,23 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Runs the packaged agent's own transformers, with its run-time hook-miss report on, over the classes of the
- * staged library JARs that the agent's expectation table names, and prints what the report sees.
+ * Runs the packaged agent's own transformer over its default registry, with its run-time hook-miss report on, over
+ * the classes of the staged library JARs that the agent's expectation table names, and prints what the report sees.
  *
- * <pre>java -cp &lt;this class&gt;:&lt;agent jar&gt; HookMissCheck &lt;agent jar&gt; &lt;staged tree&gt; &lt;primary | entry class&gt;</pre>
+ * <pre>java -cp &lt;this class&gt;:&lt;agent jar&gt; HookMissCheck &lt;staged tree&gt;</pre>
  *
- * The table is the one in the agent JAR ({@code META-INF/ohmyrasp/hook-expectations/<family>.txt}), the report
+ * The table is the one in the agent JAR ({@code META-INF/ohmyrasp/hook-expectations/primary.txt}), the report
  * writes inline to a recorder, and it forgets what it reported before each class, so every library version counts
- * on its own. The primary agent is its transformer over the default registry; a backport agent is the chain of the
- * transformers its entry class registers ({@link HookMap#registeredTypes}), each wrapped as the entry wraps it. Two
- * kinds of line:
+ * on its own. Two kinds of line:
  *
  * <pre>
  * claimed &lt;unit&gt; &lt;class&gt; &lt;library&gt; &lt;version&gt; &lt;methods of the class with a name the unit looks for&gt;
  * report &lt;unit&gt; &lt;class&gt; &lt;library&gt; &lt;version&gt; &lt;reason&gt;
  * </pre>
  *
- * A pair is claimed when the table names it and its unit means to instrument the class: a primary module's
- * {@code expectedFor} (its name selection, or for the request-body module every class the table names); a backport
- * transformer's {@code NamedTargets.selectsByName} and {@code HookMissScope.inScope}, or any class for one that has
- * neither. check.py derives from the recorded map which claimed pairs the report must report.
+ * A pair is claimed when the table names it and its module means to instrument the class: {@code expectedFor}, which
+ * is the module's name selection, or for the request-body module every class the table names. check.py derives from
+ * the recorded map which claimed pairs the report must report.
  */
 public final class HookMissCheck {
   private static final Pattern REPORT = Pattern.compile("^\"unit\":\"([^\"]+)\",\"class\":\"([^\"]+)\",\"reason\":\"([^\"]+)\"");
@@ -55,17 +48,14 @@ public final class HookMissCheck {
     }
   };
 
-  /** One unit: how to ask whether it selects a class by name. */
+  /** How to ask one module whether it means to instrument a class. */
   interface Claim {
     boolean claims(String className) throws Exception;
   }
 
   public static void main(String[] args) throws Exception {
-    if (args.length != 3) {
-      throw new IllegalArgumentException("usage: HookMissCheck <agent jar> <staged tree> <primary | line entry class>");
-    }
-    boolean primary = "primary".equals(args[2]);
-    HookExpectations table = HookExpectations.load(primary ? "primary" : "backport");
+    if (args.length != 1) throw new IllegalArgumentException("usage: HookMissCheck <staged tree>");
+    HookExpectations table = HookExpectations.load("primary");
     final List<String> written = new ArrayList<String>();
     HookMisses.start(table, new HookMissSink() {
       @Override public void write(String diagnostic, String fields) {
@@ -81,35 +71,20 @@ public final class HookMissCheck {
     }, true);
 
     Map<String, Claim> claims = new HashMap<String, Claim>();
-    List<ClassFileTransformer> chain = new ArrayList<ClassFileTransformer>();
-    if (primary) {
-      Class<?> registryType = Class.forName("io.ohmyrasp.agent.asm.HookRegistry");
-      Object registry = registryType.getMethod("defaults").invoke(null);
-      Field modulesField = registryType.getDeclaredField("modules");
-      modulesField.setAccessible(true);
-      Method expectedFor = Class.forName("io.ohmyrasp.agent.asm.HookModule").getDeclaredMethod("expectedFor", String.class);
-      expectedFor.setAccessible(true);
-      for (Object module : (List<?>) modulesField.get(registry)) {
-        claims.put(module.getClass().getSimpleName(), (className) -> (Boolean) expectedFor.invoke(module, className));
-      }
-      Class<?> transformerType = Class.forName("io.ohmyrasp.agent.asm.OhMyRaspTransformer");
-      chain.add((ClassFileTransformer) transformerType.getConstructor(registryType).newInstance(registry));
-    } else {
-      try (JarFile agent = new JarFile(args[0])) {
-        for (String type : HookMap.registeredTypes(agent, args[2])) {
-          Constructor<?> constructor = Class.forName(type.replace('/', '.')).getConstructor();
-          ClassFileTransformer transformer = (ClassFileTransformer) constructor.newInstance();
-          String unit = HookExpectations.unitName(transformer.getClass().getSimpleName());
-          claims.put(unit, (className) ->
-              (!(transformer instanceof NamedTargets) || ((NamedTargets) transformer).selectsByName(className))
-              && (!(transformer instanceof HookMissScope) || ((HookMissScope) transformer).inScope(APPLICATION, className)));
-          chain.add(HookMissWatch.wrap(transformer));
-        }
-      }
+    Class<?> registryType = Class.forName("io.ohmyrasp.agent.asm.HookRegistry");
+    Object registry = registryType.getMethod("defaults").invoke(null);
+    Field modulesField = registryType.getDeclaredField("modules");
+    modulesField.setAccessible(true);
+    Method expectedFor = Class.forName("io.ohmyrasp.agent.asm.HookModule").getDeclaredMethod("expectedFor", String.class);
+    expectedFor.setAccessible(true);
+    for (Object module : (List<?>) modulesField.get(registry)) {
+      claims.put(module.getClass().getSimpleName(), (className) -> (Boolean) expectedFor.invoke(module, className));
     }
+    ClassFileTransformer transformer = (ClassFileTransformer)
+        Class.forName("io.ohmyrasp.agent.asm.OhMyRaspTransformer").getConstructor(registryType).newInstance(registry);
 
     int checked = 0;
-    for (String[] library : HookMap.libraries(new File(args[1]))) {
+    for (String[] library : HookMap.libraries(new File(args[0]))) {
       try (JarFile jar = new JarFile(library[2])) {
         boolean multi = HookMap.multiRelease(jar);
         for (JarEntry entry : Collections.list(jar.entries())) {
@@ -130,11 +105,7 @@ public final class HookMissCheck {
           HookMisses.forget();
           written.clear();
           // The transform every Java version has; Java 9 and later wrap it in one with a leading Module.
-          byte[] current = bytes;
-          for (ClassFileTransformer transformer : chain) {
-            byte[] produced = transformer.transform(APPLICATION, owner, null, null, current);
-            if (produced != null) current = produced;
-          }
+          transformer.transform(APPLICATION, owner, null, null, bytes);
           for (String fields : written) {
             Matcher matcher = REPORT.matcher(fields);
             if (!matcher.find()) throw new IllegalStateException("not a hook-miss line: " + fields);

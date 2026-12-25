@@ -50,9 +50,8 @@ public class MultipartIsolationCheck {
   }
 
   public static void main(String[] args) throws Exception {
-    MultipartAccessCheck.track(args[0]);
-    boolean block = args[1].equals("block");
-    int rounds = args.length > 2 ? Integer.parseInt(args[2]) : 1;
+    boolean block = args[0].equals("block");
+    int rounds = args.length > 1 ? Integer.parseInt(args[1]) : 1;
     ExecutorService workers = Executors.newFixedThreadPool(2);
     MultipartAccessCheck.Attachment part = new MultipartAccessCheck.Attachment("weekly.jar") {
       @Override public String getSubmittedFileName() { return "weekly.jar"; }

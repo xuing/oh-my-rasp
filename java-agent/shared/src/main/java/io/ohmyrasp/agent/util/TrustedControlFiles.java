@@ -53,12 +53,6 @@ public final class TrustedControlFiles {
     return inspectTrustedPath(path, expectedDaemonUid, true, false) != null;
   }
 
-  /** Convenience overload reading a non-secret control file ({@code secretFile = false}). */
-  public static String readTrustedFile(Path path, int maxBytes, Integer expectedDaemonUid)
-      throws IOException {
-    return readTrustedFile(path, maxBytes, expectedDaemonUid, false);
-  }
-
   /**
    * Reads a bounded UTF-8 file using {@link LinkOption#NOFOLLOW_LINKS} after validating full
    * ancestor trust, file permissions, and owner, and re-verifies {@code (dev, ino, uid, mode)}

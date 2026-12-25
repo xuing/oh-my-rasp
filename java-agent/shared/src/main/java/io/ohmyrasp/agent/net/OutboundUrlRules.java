@@ -10,10 +10,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/**
- * Shared outbound URL protocol and host-obfuscation rules used by both primary and backport
- * agents. Plain Java 8 with zero {@code invokedynamic}.
- */
+/** Rules on the protocol of an outbound URL and on a host written so that its address is hidden. */
 public final class OutboundUrlRules {
   public static final Set<String> SSRF_PROTOCOLS =
       Collections.unmodifiableSet(

@@ -4,7 +4,12 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+
+COMMON = Path(__file__).resolve().parent.parent / "common"
+sys.path.insert(0, str(COMMON))
+import agent_jvm  # noqa: E402
 
 
 def main():
@@ -22,11 +27,10 @@ def main():
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         if run.returncode:
             raise SystemExit(run.stdout + run.stderr)
+        if agent_jvm.starts(run.stderr) != 1:
+            raise SystemExit("The agent did not report that it started:\n" + run.stderr)
         events = [json.loads(line) for line in log.read_text().splitlines()]
-        started = any(e.get("event", "").endswith("-agent-start") for e in events)
-        if not started and "[OHMYRASP] agent started with ASM transformer" not in run.stderr:
-            raise SystemExit("Agent startup record missing")
-        if any(e.get("kind") == "detection" or e.get("event") == "ohmyrasp-detection" for e in events):
+        if any(e.get("kind") == "detection" for e in events):
             raise SystemExit("Ordinary background job produced a detection")
 
 

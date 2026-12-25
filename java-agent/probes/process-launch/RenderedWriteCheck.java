@@ -46,7 +46,7 @@ public class RenderedWriteCheck {
         Text text = new Text(script ? "value = " + operation : "{\"reference\":\"Runtime.exec(String)\",\"label\":\"weekly\"}");
         Lines lines = new Lines(text);
         Files.write(file, "previous".getBytes(StandardCharsets.UTF_8));
-        try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope("main", script ? operation : "weekly")) {
+        try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope(script ? operation : "weekly")) {
           output.write(file, text, lines);
         } catch (Exception failure) {
           if (!HttpTransportCheck.blocked(failure)) throw failure;

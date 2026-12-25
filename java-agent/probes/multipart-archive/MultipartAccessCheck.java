@@ -72,19 +72,11 @@ public class MultipartAccessCheck {
     @Override public String getSubmittedFileName() { throw new IllegalStateException("catalog unavailable"); }
   }
 
-  static Class<?> hooks;
-  static boolean primary;
-  static void track(String id) throws Exception {
-    primary = id.equals("main");
-    hooks = id.equals("off") ? null : Class.forName(primary ? "io.ohmyrasp.agent.hook.OhMyRaspHooks" :
-        "io.ohmyrasp.agent.java" + id + ".Java" + id + "RaspHooks");
-  }
+  private static Class<?> hooks() throws Exception { return Class.forName("io.ohmyrasp.agent.hook.OhMyRaspHooks"); }
   static void enter(Request request) throws Exception {
-    if (hooks == null) return;
-    if (primary) hooks.getMethod("enterHttpRequest", Object.class, Object.class).invoke(null, request.transport, null);
-    else hooks.getMethod("beforeHttpRequest", Object.class).invoke(null, request.transport);
+    hooks().getMethod("enterHttpRequest", Object.class, Object.class).invoke(null, request.transport, null);
   }
-  static void exit() throws Exception { if (hooks != null) hooks.getMethod(primary ? "exitHttpRequest" : "afterHttpRequest").invoke(null); }
+  static void exit() throws Exception { hooks().getMethod("exitHttpRequest").invoke(null); }
 
   interface Name { String read() throws Exception; }
   static void check(Request request, String mode, String label, boolean policy, String value, Name read) throws Exception {
@@ -102,9 +94,8 @@ public class MultipartAccessCheck {
   }
 
   public static void main(String[] args) throws Exception {
-    track(args[0]);
-    String mode = args[1];
-    int rounds = args.length > 2 ? Integer.parseInt(args[2]) : 1;
+    String mode = args[0];
+    int rounds = args.length > 1 ? Integer.parseInt(args[1]) : 1;
     for (int n = 0; n < rounds; n++) {
       Request req = new Request();
       String name = "report-" + n + ".jar";

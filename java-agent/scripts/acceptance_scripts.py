@@ -60,8 +60,8 @@ def legacy_stem(script: Path) -> str:
     return f"{target}-{jdk}" if jdk else target
 
 
-# A script whose name says it only shows a boundary: an old JVM (Java 6 or 7) on which an agent line now
-# skips and the JVM runs unprotected, or a setup or licence state that keeps a payload out of reach.
+# A script whose name says it only shows a boundary: an old JVM (Java 6 or 7) on which the agent skips itself
+# and the JVM runs unprotected, or a setup or licence state that keeps a payload out of reach.
 # Neither shows the agent blocking an exploit.
 BOUNDARY = re.compile(r"legacy|boundar", re.I)
 

@@ -4,8 +4,7 @@ import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.util.Redaction;
 
 /**
- * Unified sensitive-data redactor shared by the primary (JDK 21/25) and backport (JDK 8/11/17)
- * Java agents.
+ * Removes credentials from what the agent writes to an event and from what it sends to the decision model.
  *
  * <p>Builds on {@link Redaction} to scrub credentials consistently across request URIs, query
  * strings, headers (including {@code Referer} URL credentials and sensitive auth/cookie headers),

@@ -6,7 +6,7 @@
 # repo = "https://github.com/mybatis/mybatis-3.git"
 # ref = "<40 hex digits>"            # a commit, never a branch or tag: say the tag it is in `what`
 # image = "maven:3.9.11-eclipse-temurin-17"   # Debian or Ubuntu based (bash and su), with the app's JDK
-# java = 17                          # the JDK the tests run on: 8, 11, 17, 21 or 25. It selects the agent line
+# java = 17                          # the JDK the tests run on: 8, 11, 17, 21 or 25
 # prepare = "..."                    # optional; runs once, without the agent: fetch dependencies and compile
 # test = "..."                       # runs once per arm, in the same checkout
 # timeout_minutes = 45               # for the baseline arm; an agent arm gets agent_timeout_factor (2) times it

@@ -7,10 +7,10 @@ public final class FileCallbackCheck {
     Method read = Class.forName("io.ohmyrasp.agent.hook.OhMyRaspHooks").getMethod("beforeFileRead", String.class);
     for (String operand : new String[]{"https://report.invalid/weekly.txt", "file:///reports/weekly.txt"}) {
       read.invoke(null, operand);
-      try (HttpTransportCheck.Scope ignored = new HttpTransportCheck.Scope("main", "other")) {
+      try (HttpTransportCheck.Scope ignored = new HttpTransportCheck.Scope("other")) {
         read.invoke(null, operand);
       }
-      try (HttpTransportCheck.Scope ignored = new HttpTransportCheck.Scope("main", operand)) {
+      try (HttpTransportCheck.Scope ignored = new HttpTransportCheck.Scope(operand)) {
         boolean blocked = false;
         try {
           read.invoke(null, operand);

@@ -26,13 +26,13 @@ final class SharedRequestEvaluatorTest {
     headers.put("x-de-token", "aaaaaa.bbbbbb.cccccc");
     headers.put("accept", "text/html");
     HttpRequestInput request = new HttpRequestInput("GET", "/api", "",
-        Collections.<String, List<String>>emptyMap(), headers, "");
+        Collections.<String, List<String>>emptyMap(), headers);
     assertEquals("{authorization=Bearer [redacted], x-de-token=[redacted], accept=text/html}",
         SharedRequestEvaluator.reported("request_jwt_verification_failure", request).headers().toString());
   }
 
   private static HttpRequestInput reported(String family, String query) {
     return SharedRequestEvaluator.reported(family, new HttpRequestInput("GET", "/geoserver/ows", query,
-        Collections.<String, List<String>>emptyMap(), Collections.<String, String>emptyMap(), ""));
+        Collections.<String, List<String>>emptyMap(), Collections.<String, String>emptyMap()));
   }
 }

@@ -16,9 +16,6 @@ rootProject.name = "ohmyrasp"
 
 include("shared")
 include("agents:all")
-include("agents:java8")
-include("agents:java11")
-include("agents:java17")
 include("agents:java21")
 include("playgrounds:jakarta")
 include("playgrounds:javax")

@@ -297,7 +297,7 @@ final class JdbcDetectorTest {
     assertAlgorithm(result, "jdbc_mysql_deserialization");
   }
 
-  /** Decided whoever chose the URL, as on the backport lines; request control only raises the confidence. */
+  /** Decided whoever chose the URL; request control only raises the confidence. */
   @Test
   void detectsMysqlJdbcDeserializationUrlWithoutRequestControl() {
     String url =

@@ -20,9 +20,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * A start of the primary line that fails leaves no transformer registered and no thread of ours behind, whichever
+ * A start that fails leaves no transformer registered and no thread of ours behind, whichever
  * step failed: the launcher reports the failure and the JVM goes on as if the agent had not been attached.
- * Each scenario starts the line in a JVM of its own (see {@link BootstrapAgentFailureMain}); "started" is the control
+ * Each scenario starts the agent in a JVM of its own (see {@link BootstrapAgentFailureMain}); "started" is the control
  * that shows the check can see a transformer and the threads when the start succeeds. No thread whose name starts
  * with {@code ohmyrasp-} may outlive a failed start, the hook-miss writer included, and a failed start leaves the
  * hook-miss report off and writes no hook-miss line, even when a class loaded during it was one.
@@ -88,7 +88,7 @@ final class BootstrapAgentFailureTest {
   @Test
   void twoConcurrentStartsStartOnce() throws Exception {
     Result result = run("concurrent", jarWith(List.of(LISTED)));
-    assertTrue(result.ended.startsWith("started + threw IllegalStateException: the primary line was already "),
+    assertTrue(result.ended.startsWith("started + threw IllegalStateException: the agent was already "),
         result.ended);
     assertEquals(1, result.transformers, "the refused start registered a transformer");
     assertTrue(result.threads.contains("ohmyrasp-event-writer"), result.threads);
@@ -99,7 +99,7 @@ final class BootstrapAgentFailureTest {
   void aHealthyStartAfterAFailedStartSucceedsAndThenRefusesFurtherStarts() throws Exception {
     Result result = run("again-after-failure", jarWith(List.of(LISTED)), jarWith(null));
     assertTrue(
-        result.ended.startsWith("started + threw IllegalStateException: the primary line was already started"),
+        result.ended.startsWith("started + threw IllegalStateException: the agent was already started"),
         result.ended);
     assertEquals(1, result.transformers);
     assertTrue(result.threads.contains("ohmyrasp-control-poller"), result.threads);

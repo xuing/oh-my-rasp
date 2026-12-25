@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify stream filter selection and JDK rejection receipts with the packaged primary agent."""
+"""Verify stream filter selection and JDK rejection receipts with the packaged agent."""
 import argparse
 import json
 import os
@@ -11,7 +11,7 @@ from collections import Counter
 
 COMMON = Path(__file__).resolve().parent.parent / "common"
 sys.path.insert(0, str(COMMON))
-import agent_track  # noqa: E402
+import agent_jvm  # noqa: E402
 
 
 def main():
@@ -25,7 +25,7 @@ def main():
     # Each setup and the program that makes it. An application filter factory is an API of Java 17: before that
     # there is no factory setup, and the startup filter is checked without a factory beside it.
     programs = dict.fromkeys(("plain", "global", "stream", "startup"), "SerialFilterCheck")
-    if agent_track.java_major() >= 17:
+    if agent_jvm.java_major() >= 17:
         programs.update(dict.fromkeys(("startup", "factory"), "SerialFilterFactoryCheck"))
     with tempfile.TemporaryDirectory(prefix="serial-filter-") as work:
         subprocess.run(["javac", "-d", work, *(src / (name + ".java") for name in sorted(set(programs.values()))),

@@ -8,13 +8,6 @@ public final class SolrExecutableListener {
 
   private SolrExecutableListener() {}
 
-  public static boolean onStack(StackTraceElement[] stack) {
-    for (StackTraceElement frame : stack) {
-      if (OWNER.equals(frame.getClassName())) return true;
-    }
-    return false;
-  }
-
   public static String frame(List<String> stack) {
     if (stack != null) {
       for (String name : stack) {

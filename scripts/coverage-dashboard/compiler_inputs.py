@@ -8,15 +8,16 @@ import re
 import subprocess
 import tarfile
 
-from cohort_audit import digest, encode, evidence
+from cohort_audit import digest, encode, evidence, save
 from coverage_data import KEY, RUN, valid_sha
 import detector_inputs
+from detector_replay import compile_rule, evidence_probe
 from evidence_index import verified
 from offline_acceptance import read_bound
 import project_storage
-from recover_advisory_inputs import save
 
-LABEL = re.compile(r"java(8|11|17)_java_compile_runtime_execution")
+RULE = compile_rule(evidence_probe.PRESENT)
+OLDER = re.compile(r"java(8|11|17)_java_compile_runtime_execution")
 CONTROLS = (
     ("class Report { void run(Thread t) { t.start(); /* ProcessBuilder */ } }", False),
     ('class Help { String text = "ProcessBuilder.start()"; }', False),
@@ -24,26 +25,41 @@ CONTROLS = (
 )
 
 
-def logged_source(text):
+def logged_source(rule, text):
+    """What an alert of this rule records of a complete source file."""
     if not 0 < len(text) <= 1024 * 1024:
         raise ValueError("Invalid Java source length")
-    code = text.strip("".join(map(chr, range(33))))
-    # The backport writes at most 1,200 UTF-16 code units, followed by an ellipsis if truncated.
-    units = code.encode("utf-16-le")
-    excerpt = units[:2400].decode("utf-16-le") + ("..." if len(units) > 2400 else "")
-    return "javac " + excerpt
+    limit = 300
+    if rule != RULE:
+        # The older agents trimmed the text and kept more of it.
+        text, limit = text.strip("".join(map(chr, range(33)))), 1200
+    # Java counts UTF-16 code units, so the cut can halve a character. An ellipsis follows if the text was truncated.
+    units = text.encode("utf-16-le")
+    return "javac " + units[:2 * limit].decode("utf-16-le", "replace") + ("..." if len(units) > 2 * limit else "")
+
+
+def alert_source(event):
+    """(rule, recorded source) of a logged compilation alert, or None."""
+    if event.get("action") != "log":
+        return None
+    rule, details = event.get("algorithm", ""), event.get("details") or {}
+    if rule == RULE and event.get("kind") == "detection" and event.get("hook") == "java_compile":
+        return rule, f"{details.get('compiler')} {details.get('source')}"
+    if OLDER.fullmatch(rule) and event.get("event") == "ohmyrasp-detection" and event.get("hook") == "JavaCompiler.getTask":
+        return rule, details.get("source")
+    return None
 
 
 def validate_text(raw, observation, review):
     """A log excerpt alone is not a complete source file or an expected result."""
     if digest(raw) != review["source_sha256"] or type(review["expected"]) is not bool:
         raise ValueError("Unreviewed compilation input")
-    rule = observation.get("algorithm", "")
-    if (not LABEL.fullmatch(rule) or observation.get("hook") != "JavaCompiler.getTask"
-            or observation.get("action") != "log" or observation.get("event") != "ohmyrasp-detection"):
+    alert = alert_source(observation)
+    if alert is None:
         raise ValueError("Expected a compiler alert")
+    rule, source = alert
     text = raw.decode("utf-8")
-    if observation["details"]["source"] != logged_source(text):
+    if source != logged_source(rule, text):
         raise ValueError("Source and compilation alert disagree")
     return rule, text, rule if review["expected"] else "-"
 
@@ -53,6 +69,7 @@ def current_alerts(pack, case, record, store, read):
 
     A truncated excerpt can identify several files. Leave those alerts unexplained.
     Multiple reviews or earlier runs of the same file cannot multiply the count.
+    A file reviewed for an older agent's alert also explains the present agent's alert about it.
     """
     def verified_bytes(file, checksum):
         data = read(file)
@@ -79,21 +96,18 @@ def current_alerts(pack, case, record, store, read):
         if source != "compiler-source" or checksum not in units:
             continue
         line, kind, text, expected = detectors["inputs"][key]
-        if (not LABEL.fullmatch(rule) or rule != f"java{line}_java_compile_runtime_execution"
-                or kind != "java-source" or digest(text.encode()) != checksum or expected not in ("-", rule)):
+        if (rule != compile_rule(line) or kind != "java-source" or digest(text.encode()) != checksum
+                or expected not in ("-", rule)):
             raise ValueError("Unbound Java source")
         for path, positive in units[checksum]:
             if positive is not (expected == rule):
                 raise ValueError("Conflicting source review")
-            matches.setdefault((rule, logged_source(text)), set()).add((path, checksum, positive))
+            for name in {rule, RULE}:
+                matches.setdefault((name, logged_source(name, text)), set()).add((path, checksum, positive))
 
     counts = Counter()
     for raw in verified_bytes(phase / "events.jsonl", files["events.jsonl"]).splitlines():
-        event = json.loads(raw)
-        if (event.get("event") != "ohmyrasp-detection" or event.get("action") != "log"
-                or event.get("hook") != "JavaCompiler.getTask"):
-            continue
-        found = matches.get((event.get("algorithm"), event.get("details", {}).get("source")), ())
+        found = matches.get(alert_source(json.loads(raw)), ())
         if len(found) == 1:
             (_, _, positive), = found
             counts["expected" if positive else "unexpected"] += 1

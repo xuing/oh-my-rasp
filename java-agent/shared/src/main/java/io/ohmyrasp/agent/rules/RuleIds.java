@@ -9,7 +9,7 @@ import java.util.Map;
  * Do not edit by hand; rerun the generator after changing the rule registry.
  *
  * <p>Plain Java 8 with zero {@code invokedynamic} call sites and no locale-sensitive initializers so
- * every agent line can preload this class safely at startup.
+ * the agent can preload this class safely at startup.
  */
 public final class RuleIds {
   /** Total number of registered canonical rules (ordinals {@code 0 .. COUNT - 1}). */

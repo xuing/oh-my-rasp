@@ -14,26 +14,20 @@ final class DecisionCoreScopeTest {
 
   @Test
   void compilationsAndScriptEvaluationAreRequestOnlyOutsideARequest() {
-    for (String rule : new String[] {"java_compile_runtime", "java_compile_runtime_execution"}) {
-      assertEquals(OutsideRequest.REQUEST_ONLY, OutsideRequest.scope(rule, null), rule);
-    }
-    assertEquals(
-        OutsideRequest.REQUEST_ONLY,
-        OutsideRequest.scope("command_execution_exploit_primitive", "script_evaluation"));
-    assertEquals(
-        OutsideRequest.CONTEXT,
-        OutsideRequest.scope("command_execution_exploit_primitive", "script_service"));
+    assertEquals(OutsideRequest.REQUEST_ONLY, OutsideRequest.scope("java_compile_runtime", null));
+    assertEquals(OutsideRequest.REQUEST_ONLY, OutsideRequest.scope("script_runtime", "script_evaluation"));
+    assertEquals(OutsideRequest.CONTEXT, OutsideRequest.scope("script_runtime", "script_service"));
   }
 
   @Test
   void writeAndXxeDecisionBasesSelectTheRequestOnlyCases() {
-    assertEquals(OutsideRequest.CONTEXT, OutsideRequest.scope("file_script_write", "path_traversal"));
-    assertEquals(OutsideRequest.CONTEXT, OutsideRequest.scope("file_script_write", "webroot_script"));
-    assertEquals(OutsideRequest.REQUEST_ONLY, OutsideRequest.scope("file_script_write", "deployment_artifact"));
-    assertEquals(OutsideRequest.REQUEST_ONLY, OutsideRequest.scope("file_script_write", "source_webroot"));
-    assertEquals(OutsideRequest.REQUEST_ONLY, OutsideRequest.scope("xxe_external_entity_protocol", "local_entity"));
-    assertEquals(OutsideRequest.REQUEST_ONLY, OutsideRequest.scope("xxe_external_entity_protocol", "parser_url_open"));
-    assertEquals(OutsideRequest.CONTEXT, OutsideRequest.scope("xxe_external_entity_protocol", "protected_host_entity"));
+    assertEquals(OutsideRequest.CONTEXT, OutsideRequest.scope("writeFile_script", "path_traversal"));
+    assertEquals(OutsideRequest.CONTEXT, OutsideRequest.scope("writeFile_script", "webroot_script"));
+    assertEquals(OutsideRequest.REQUEST_ONLY, OutsideRequest.scope("writeFile_script", "deployment_artifact"));
+    assertEquals(OutsideRequest.REQUEST_ONLY, OutsideRequest.scope("writeFile_script", "source_webroot"));
+    assertEquals(OutsideRequest.REQUEST_ONLY, OutsideRequest.scope("xxe_protocol", "local_entity"));
+    assertEquals(OutsideRequest.REQUEST_ONLY, OutsideRequest.scope("xxe_protocol", "parser_url_open"));
+    assertEquals(OutsideRequest.CONTEXT, OutsideRequest.scope("xxe_protocol", "protected_host_entity"));
   }
 
   @Test
@@ -49,61 +43,55 @@ final class DecisionCoreScopeTest {
   void writeAndXxeScopesDecideOutsideARequestAndRequestEvidenceBlocks() {
     for (String basis : new String[] {"path_traversal", "webroot_script"}) {
       assertEquals(Decision.Outcome.BLOCK,
-          primary("writeFile_script", basis, PolicyAction.UNCONTROLLED, false, true, true).outcome, basis);
+          decide("writeFile_script", basis, PolicyAction.UNCONTROLLED, false, true, true).outcome, basis);
     }
     for (String basis : new String[] {"deployment_artifact", "source_webroot"}) {
       assertEquals(Decision.Outcome.LOG,
-          primary("writeFile_script", basis, PolicyAction.UNCONTROLLED, false, true, true).outcome, basis);
+          decide("writeFile_script", basis, PolicyAction.UNCONTROLLED, false, true, true).outcome, basis);
     }
     assertEquals(Decision.Outcome.LOG,
-        primary("xxe_protocol", "local_entity", PolicyAction.UNCONTROLLED, false, true, true).outcome);
+        decide("xxe_protocol", "local_entity", PolicyAction.UNCONTROLLED, false, true, true).outcome);
     assertEquals(Decision.Outcome.LOG,
-        primary("xxe_protocol", "parser_url_open", PolicyAction.UNCONTROLLED, false, true, true).outcome);
+        decide("xxe_protocol", "parser_url_open", PolicyAction.UNCONTROLLED, false, true, true).outcome);
     assertEquals(Decision.Outcome.BLOCK,
-        primary("xxe_protocol", "protected_host_entity", PolicyAction.UNCONTROLLED, false, true, true).outcome);
+        decide("xxe_protocol", "protected_host_entity", PolicyAction.UNCONTROLLED, false, true, true).outcome);
     for (String basis : new String[] {"path_traversal", "webroot_script", "deployment_artifact", "source_webroot"}) {
       assertEquals(Decision.Outcome.BLOCK,
-          primary("writeFile_script", basis, PolicyAction.UNCONTROLLED, true, false, false).outcome, basis);
+          decide("writeFile_script", basis, PolicyAction.UNCONTROLLED, true, false, false).outcome, basis);
     }
     assertEquals(Decision.Outcome.BLOCK,
-        primary("xxe_protocol", "local_entity", PolicyAction.UNCONTROLLED, true, false, false).outcome);
+        decide("xxe_protocol", "local_entity", PolicyAction.UNCONTROLLED, true, false, false).outcome);
     assertEquals(Decision.Outcome.BLOCK,
-        primary("xxe_protocol", "parser_url_open", PolicyAction.UNCONTROLLED, true, false, false).outcome);
+        decide("xxe_protocol", "parser_url_open", PolicyAction.UNCONTROLLED, true, false, false).outcome);
   }
 
   @Test
   void scriptEvaluationStaysRequestOnlyOutsideARequest() {
-    Decision scripted = primary(
-        "java8_command_execution_exploit_primitive", "script_evaluation", PolicyAction.UNCONTROLLED, false, true, false);
-
-    assertEquals(Decision.Outcome.LOG, scripted.outcome);
+    assertEquals(Decision.Outcome.LOG,
+        decide("script_runtime", "script_evaluation", PolicyAction.UNCONTROLLED, false, true, false).outcome);
     assertEquals(Decision.Outcome.BLOCK,
-        primary("java8_command_execution_exploit_primitive", "script_service", PolicyAction.UNCONTROLLED, false, true, false).outcome);
+        decide("script_runtime", "script_service", PolicyAction.UNCONTROLLED, false, true, false).outcome);
   }
 
   @Test
-  void anAlertOnlyFindingBlocksOnlyWhenAPrimaryPolicySelectsItWithBlock() {
+  void anAlertOnlyFindingBlocksOnlyWhenAPolicySelectsItWithBlock() {
     for (String rule : new String[] {"fileUpload_multipart_html", "request_default_credential"}) {
       assertEquals(
           Decision.Outcome.LOG,
-          primary(rule, null, PolicyAction.UNCONTROLLED, true, true, true).outcome,
+          decide(rule, null, PolicyAction.UNCONTROLLED, true, true, true).outcome,
           rule + " uncontrolled");
       assertEquals(
           Decision.Outcome.LOG,
-          primary(rule, null, PolicyAction.LOG, true, true, true).outcome,
+          decide(rule, null, PolicyAction.LOG, true, true, true).outcome,
           rule + " policy log");
       assertEquals(
           Decision.Outcome.BLOCK,
-          primary(rule, null, PolicyAction.BLOCK, true, false, false).outcome,
+          decide(rule, null, PolicyAction.BLOCK, true, false, false).outcome,
           rule + " policy block");
-      assertEquals(
-          Decision.Outcome.LOG,
-          backport(rule, null, true).outcome,
-          rule + " backport");
     }
   }
 
-  private static Decision primary(
+  private static Decision decide(
       String algorithm,
       String basis,
       PolicyAction policy,
@@ -114,12 +102,5 @@ final class DecisionCoreScopeTest {
         new DecisionCore.Finding(algorithm, basis, false, policy, true),
         BLOCK,
         DecisionCore.RequestEvidence.forPrimary(inRequest, false, legacyBlock, forceBlock));
-  }
-
-  private static Decision backport(String algorithm, String basis, boolean inRequest) {
-    return DecisionCore.decide(
-        DecisionCore.Finding.uncontrolled(algorithm, basis),
-        BLOCK,
-        DecisionCore.RequestEvidence.forBackport(inRequest, false, true));
   }
 }

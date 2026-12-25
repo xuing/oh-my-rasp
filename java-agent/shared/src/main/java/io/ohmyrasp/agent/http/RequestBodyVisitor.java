@@ -8,7 +8,7 @@ import org.objectweb.asm.commons.AdviceAdapter;
 import org.objectweb.asm.commons.Method;
 
 /**
- * Instruments the read methods of request-body sources so that each line's hooks class sees what they return
+ * Instruments the read methods of request-body sources so that the hooks class sees what they return
  * (see {@link RequestBodyCapture}). The sources are:
  * <ul>
  * <li>every class whose direct superclass is {@code javax.servlet.ServletInputStream} or
@@ -42,7 +42,7 @@ import org.objectweb.asm.commons.Method;
  *     throws the same throwable again. It reads no other local, {@code this} included.</li>
  * </ol>
  * The hooks are plain static methods whose Java bodies catch every throwable of the agent's own code and throw
- * only the line's block (the entry and exit hooks) or nothing (the release hook). An application handler around
+ * only the agent's block (the entry and exit hooks) or nothing (the release hook). An application handler around
  * a return inside the read can catch that block; the block is latched (see {@link RequestBodyCapture#deny}) and
  * the next read of the same stream throws it again. The local sorter numbers a method's locals densely in the
  * order they are used, so the added ones stay far below the class format's limit of 65535 slots for any method
@@ -130,7 +130,7 @@ public final class RequestBodyVisitor {
   /**
    * The method visitor that records what this method returns, or {@code visitor} itself for a method that is
    * not a read method of this kind of source. {@code owner} is the internal name of the class being rewritten
-   * and {@code hooks} the line's hooks class, which has the enterBodyRead, abortBodyRead, exitBodyRead,
+   * and {@code hooks} the agent's hooks class, which has the enterBodyRead, abortBodyRead, exitBodyRead,
    * exitBodyChars and exitBodyLine methods named above. The class reader must expand frames
    * ({@code ClassReader.EXPAND_FRAMES}): the local variable sorter renumbers the method's locals in its frames.
    */

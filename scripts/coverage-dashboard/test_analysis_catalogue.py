@@ -85,13 +85,14 @@ class ExplanationsTest(unittest.TestCase):
     def test_policy_actions_require_matching_inputs_and_all_conditions(self):
         key = "example|event"
         seed = {"observations": [key]}
-        policy = dict(status="equal", comparisons=8, differences=0, rules=["example"])
+        policy = dict(status="equal", comparisons=4, differences=0, rules=["example"])
         row = {"layers": {"policy": policy}}
+        # Packs from December 2026 also hold the decisions 0 to 3 of an agent that no longer exists.
         expected = {key: {str(i): [True, "example", "BLOCK" if i & 2 else "LOG"] for i in range(8)}}
         actual = layer_view.policy_actions(seed, expected, row, {})
-        self.assertEqual({"example": {"request": {"BLOCK": 4}, "background": {"LOG": 4}}}, actual)
+        self.assertEqual({"example": {"request": {"BLOCK": 2}, "background": {"LOG": 2}}}, actual)
         with self.assertRaises(ValueError):
-            layer_view.policy_actions(seed, expected, row, {key: {"0": {}}})
+            layer_view.policy_actions(seed, expected, row, {key: {"4": {}}})
         del expected[key]["7"]
         with self.assertRaises(ValueError):
             layer_view.policy_actions(seed, expected, row, {})

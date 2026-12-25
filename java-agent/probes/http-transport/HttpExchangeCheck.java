@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit;
 
 public class HttpExchangeCheck {
   public static void main(String[] args) throws Exception {
-    boolean monitor = args[1].equals("monitor");
+    boolean monitor = args[0].equals("monitor");
     ExecutorService workers = Executors.newCachedThreadPool();
     CountDownLatch go = new CountDownLatch(1);
     try (HttpTransportCheck.Fixture fixture = new HttpTransportCheck.Fixture()) {
@@ -26,10 +26,10 @@ public class HttpExchangeCheck {
           .timeout(Duration.ofSeconds(8)).build();
       CompletableFuture<HttpResponse<String>> selected;
       CompletableFuture<HttpResponse<String>> fixed;
-      try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope(args[0], request.uri().toString())) {
+      try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope(request.uri().toString())) {
         selected = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
       }
-      try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope(args[0], "weekly")) {
+      try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope("weekly")) {
         fixed = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
       }
       go.countDown();

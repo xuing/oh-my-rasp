@@ -151,8 +151,8 @@ public final class HostReadPath {
           "^/(?:etc/(?:passwd|shadow|issue)|proc/self/(?:environ|cmdline)|root/\\.ssh/(?:id_rsa|authorized_keys)|home/[^/]+/\\.ssh/id_rsa)$");
 
   /**
-   * Whether {@code location} (a {@link #location}) is a host file every line blocks a read of, inside or outside an
-   * HTTP request: account databases, the process environment and command line, SSH keys.
+   * Whether {@code location} (a {@link #location}) is a host file whose read is blocked outside an HTTP request as
+   * well as inside one: account databases, the process environment and command line, SSH keys.
    */
   public static boolean isProtectedHostFile(String location) {
     return location != null && PROTECTED_HOST_FILE.matcher(location).matches();

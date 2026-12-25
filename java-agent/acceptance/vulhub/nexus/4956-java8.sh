@@ -14,7 +14,8 @@ repo_root="$(cd -- "${script_dir}/../../../.." && pwd)"
 agent_root="${repo_root}/java-agent"
 # shellcheck source=acceptance/lib/agent-build.sh
 source "${agent_root}/acceptance/lib/agent-build.sh"
-agent_jar="$(ohmyrasp_agent_jar "${agent_root}/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+source "${agent_root}/acceptance/lib/events.sh"
+agent_jar="$(ohmyrasp_agent_jar "${agent_root}/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 work_dir="${OHMYRASP_VULHUB_NEXUS_4956_WORK_DIR:-/tmp/ohmyrasp-nexus4956}"
 baseline_response="${work_dir}/baseline-passwd.txt"
 protected_response="${work_dir}/protected-passwd.txt"
@@ -66,16 +67,12 @@ send_traversal() {
     "http://127.0.0.1:${port}${traversal_path}"
 }
 
-sensitive_read_block_count() {
-  grep -Ec '"algorithm":"(java8_request_path_confusion|java8_file_sensitive_read)".*"action":"block"' "${protected_log}" 2>/dev/null || true
-}
-
 if [[ ! -f "${admin_password_file}" ]]; then
   echo "missing Nexus admin password fixture: ${admin_password_file}" >&2
   exit 1
 fi
 
-ohmyrasp_build :agents:java8:agentJava8Jar >/dev/null
+ohmyrasp_build :agents:all:agentAllJar >/dev/null
 
 rm -rf "${work_dir}"
 mkdir -p "${protected_logs}"
@@ -90,24 +87,24 @@ docker run -d \
 docker run -d \
   --name "${protected_name}" \
   -p "${protected_port}:8081" \
-  -v "${agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+  -v "${agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "${protected_logs}:/opt/ohmyrasp/logs" \
   -v "${admin_password_file}:/nexus-data/admin.password:ro" \
-  -e "INSTALL4J_ADD_VM_PARAMS=-Xms2703m -Xmx2703m -XX:MaxDirectMemorySize=2703m -Djava.util.prefs.userRoot=/nexus-data/javaprefs -javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+  -e "INSTALL4J_ADD_VM_PARAMS=-Xms2703m -Xmx2703m -XX:MaxDirectMemorySize=2703m -Djava.util.prefs.userRoot=/nexus-data/javaprefs -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
   "${image}" >/dev/null
 
 wait_for_http "${baseline_port}" "${baseline_name}"
 wait_for_http "${protected_port}" "${protected_name}"
 
-if ! grep -q '"file_hook":"installed"' "${protected_log}"; then
-  echo "protected Nexus Java8 agent did not report installed file hook" >&2
+if ! ohmyrasp_agent_started "${protected_log}"; then
+  echo "missing agent start event in the protected Nexus container" >&2
   cat "${protected_log}" >&2 || true
   exit 1
 fi
 
 read_home "${protected_port}" "${protected_home}"
 
-if grep -q '"event":"ohmyrasp-detection"' "${protected_log}"; then
+if grep -q '"kind":"detection"' "${protected_log}"; then
   echo "protected Nexus logged a detection before the traversal request" >&2
   cat "${protected_log}" >&2
   exit 1
@@ -121,23 +118,8 @@ if [[ "${baseline_status}" != "200" ]] || ! grep -q '^root:x:0:0:' "${baseline_r
   exit 1
 fi
 
-before_count="$(sensitive_read_block_count)"
 protected_status="$(send_traversal "${protected_port}" "${protected_response}")"
-for _ in $(seq 1 20); do
-  after_count="$(sensitive_read_block_count)"
-  if [[ "${after_count}" -gt "${before_count}" ]]; then
-    break
-  fi
-  sleep 1
-done
-
-after_count="$(sensitive_read_block_count)"
-if [[ "${after_count}" -le "${before_count}" ]]; then
-  echo "missing java8_file_sensitive_read block event for Nexus CVE-2024-4956; status=${protected_status}" >&2
-  cat "${protected_log}" >&2 || true
-  cat "${protected_response}" >&2 || true
-  exit 1
-fi
+ohmyrasp_expect_block "${protected_log}" "Nexus CVE-2024-4956" readFile_unwanted
 
 if grep -q '^root:x:0:0:' "${protected_response}"; then
   echo "protected Nexus CVE-2024-4956 traversal disclosed /etc/passwd despite RASP; status=${protected_status}" >&2

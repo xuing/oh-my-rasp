@@ -11,9 +11,10 @@ protected_port="${OHMYRASP_VULHUB_COLDFUSION_3066_PROTECTED_PORT:-19612}"
 marker="${OHMYRASP_VULHUB_COLDFUSION_3066_MARKER:-/tmp/ohmyrasp-coldfusion-3066-success}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+source acceptance/lib/events.sh
 # shellcheck source=acceptance/lib/attack-tools.sh
 source acceptance/lib/attack-tools.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 ysoserial_dir="${OHMYRASP_YSOSERIAL_DIR:-/tmp/ohmyrasp-ysoserial}"
 coldfusionpwn_dir="${OHMYRASP_COLDFUSIONPWN_DIR:-/tmp/ohmyrasp-ColdFusionPwn}"
 baseline_dir="logs/vulhub-coldfusion-11u3-3066-java8-baseline"
@@ -84,11 +85,11 @@ start_baseline() {
 start_protected() {
   docker run -d --name "$protected_name" \
     -p "${protected_port}:8500" \
-    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
     -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
     --entrypoint sh \
     "$image" \
-    -lc 'sed -i "s#^java.args=#java.args=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true #" /opt/coldfusion11/cfusion/bin/jvm.config && /opt/coldfusion11/cfusion/bin/coldfusion start && exec tail -F /opt/coldfusion11/cfusion/logs/coldfusion-out.log' \
+    -lc 'sed -i "s#^java.args=#java.args=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true #" /opt/coldfusion11/cfusion/bin/jvm.config && /opt/coldfusion11/cfusion/bin/coldfusion start && exec tail -F /opt/coldfusion11/cfusion/logs/coldfusion-out.log' \
     >/dev/null
 }
 
@@ -104,7 +105,7 @@ wait_for_coldfusion() {
     startup="yes"
     if [[ "$require_startup" == "true" ]]; then
       startup="no"
-      grep -Fq '"event":"ohmyrasp-java8-agent-start"' "$protected_log" && startup="yes"
+      ohmyrasp_agent_started "$protected_log" && startup="yes"
     fi
     printf 'ready_attempt=%s status=%s startup=%s\n' "$attempt" "$status" "$startup" \
       >> "${dir}/attempts.log"
@@ -135,38 +136,11 @@ send_amf_payload() {
 }
 
 assert_protected_startup_quiet() {
-  if ! grep -Fq '"deserialization_hook":"installed"' "$protected_log"; then
-    cat "$protected_log" >&2 || true
-    echo "missing Java 8 deserialization hook startup marker in protected ColdFusion" >&2
-    exit 1
-  fi
-  if grep -Fq '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -Fq '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2
     echo "protected ColdFusion produced a detection before AMF exploit traffic" >&2
     exit 1
   fi
-}
-
-deserialization_or_command_block_count() {
-  grep -Ec '("hook":"ObjectInputStream\.resolveClass".*"algorithm":"java8_deserialization_gadget_class"|"hook":"Runtime\.exec\(String\)".*"algorithm":"java8_command_execution_exploit_primitive").*"action":"block"' \
-    "$protected_log" 2>/dev/null || true
-}
-
-wait_for_exploit_block() {
-  local previous="$1"
-  local count
-  for attempt in $(seq 1 30); do
-    count="$(deserialization_or_command_block_count)"
-    if (( count > previous )); then
-      printf 'exploit_block_attempt=%s count=%s\n' "$attempt" "$count" \
-        >> "${protected_dir}/attempts.log"
-      return
-    fi
-    sleep 1
-  done
-  cat "$protected_log" >&2 || true
-  echo "missing java8_deserialization_gadget_class or java8_command_execution_exploit_primitive block event for ColdFusion CVE-2017-3066" >&2
-  exit 1
 }
 
 run_baseline() {
@@ -209,24 +183,18 @@ run_protected() {
   assert_protected_startup_quiet
   docker exec "$protected_name" sh -lc "rm -f '${marker}'" >/dev/null
 
-  local previous_count status
-  previous_count="$(deserialization_or_command_block_count)"
+  local status
   status="$(send_amf_payload "$protected_port" "${protected_dir}/amf.response")"
   printf 'protected_amf_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
-  wait_for_exploit_block "$previous_count"
+  ohmyrasp_expect_block "$protected_log" "ColdFusion CVE-2017-3066" deserialization_gadget
   if docker exec "$protected_name" test -f "$marker"; then
     docker exec "$protected_name" ls -l "$marker" >&2 || true
     echo "protected ColdFusion CVE-2017-3066 marker was created despite block" >&2
     exit 1
   fi
-  if ! grep -Eq 'org\.apache\.commons\.beanutils\.BeanComparator|Java deserialization reached a Java 8 process sink' "$protected_log"; then
-    cat "$protected_log" >&2 || true
-    echo "ColdFusion CVE-2017-3066 block event did not identify the AMF deserialization gadget or process sink" >&2
-    exit 1
-  fi
 }
 
-ohmyrasp_build :agents:java8:agentJava8Jar >/dev/null
+ohmyrasp_build :agents:all:agentAllJar >/dev/null
 
 rm -rf "$baseline_dir" "$protected_dir" "$payload_dir"
 mkdir -p "$baseline_dir" "$protected_dir" "$payload_dir"

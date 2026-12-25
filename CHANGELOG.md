@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **One Java agent for every Java version.** The separate agents for Java 8, 11, 17 and 21 are now one agent in one JAR, for Java 8 and every later version. Java 21 and later keep the agent they had, and Java 8, 11 and 17 get the same one ([Agent](docs/agent.md)). What to change:
+  - Attach `ohmyrasp-agent-all.jar`. The JARs for one Java version are no longer published: `ohmyrasp-agent-java8.jar`, `ohmyrasp-agent-java11.jar`, `ohmyrasp-agent-java17.jar` and `ohmyrasp-agent-java21.jar`.
+  - On a shirudo host, install the `ohmyrasp` package, and uninstall `ohmyrasp-java8`, `ohmyrasp-java11`, `ohmyrasp-java17` or `ohmyrasp-java21` if the host has one. These packages and their JARs (`ohmyrasp-java8.jar` and so on) are no longer published. To build the package yourself, run `deploy/shirudo/ohmyrasp/build.sh`; `deploy/shirudo/build-all.sh` is gone ([Shirudo Java upatch](deploy/shirudo/README.md)).
+  - To see whether a JVM runs the agent, read the system property `ohmyrasp.agent.state`: `starting`, `installed` or `failed`, with no name of an agent after it. The property `ohmyrasp.agent.line` is gone.
+  - The agent JAR now contains classes of [JvmDowngrader](https://github.com/unimined/JvmDowngrader), under the LGPL-2.1, in `io/ohmyrasp/agent/lowered/`. They stand in for library methods that Java 8 lacks. If you redistribute the JAR, keep the `META-INF/NOTICE` and `META-INF/licenses/LGPL-2.1.txt` it carries ([NOTICE](NOTICE)).
+  - On Java 8, 11 and 17, check your settings. The agent now reads its `-javaagent` arguments there too, so a `mode=block` that had no effect now blocks. The settings `ohmyrasp.java8.log`, `ohmyrasp.java8.block` and `OHMYRASP_JAVA8_BLOCK`, and the same ones for Java 11 and 17, are gone: use `ohmyrasp.log` and `ohmyrasp.mode`. With no log setting, events go to `/tmp/ohmyrasp-events.jsonl` and no longer to `stderr`.
+  - A policy from the control plane now applies in full on Java 8, 11 and 17: its rules decide which findings are reported and blocked, as they did on Java 21. Those agents did not read which rules a policy selects before. Review the policies assigned to them.
+  - Events from Java 8, 11 and 17 name a rule without the Java version: `java8_jndi_remote_lookup` is now `jndi_disable_all`. Policies and switches that use an old name still work. A dashboard or a filter on events needs the new name. The agent calls itself `java21` on every Java version, in its start event and on the console's instance page; the version of the JVM stands next to it.
+  - On Java 8, 11 and 17, some findings are gone. The agent knows a request from `HttpServlet.service` or WebFlux's handler on, and no longer from Tomcat's valves, Shiro's filter or Jersey's runtime. Rules that match request input therefore do not see code that runs in a servlet filter, such as a Struts 2 action ([Known limitations](docs/detection.md#known-limitations)). A process start is no longer a finding for its caller alone when that is a deserializer, a database's Java routine, an XXL-JOB shell job or GeoServer's Jiffle; the checks of the deserialized classes, the SQL, the script text and the command itself remain. The file name Jersey reads from a multipart part, the entry names 7-Zip JBinding returns and the table name in SkyWalking's log query are no longer checked.
+  - Six known attacks that the agents for Java 8 and 11 stopped now get through: Tomcat CVE-2020-1938 over AJP (Ghostcat), ActiveMQ CVE-2022-41678 with its Log4j2 payload, Flink CVE-2020-17518, Metabase CVE-2023-38646, HugeGraph CVE-2024-43441, and shell jobs sent to an XXL-JOB executor. [Known limitations](docs/detection.md#known-limitations) gives the reason for each. If you rely on the agent against one of them, keep 0.5.0 on that JVM, or close the hole in the application before you upgrade.
+
 ## [0.5.0] - 2026-12-22
 
 ### Highlights

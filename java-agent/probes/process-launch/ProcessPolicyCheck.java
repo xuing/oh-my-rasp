@@ -12,13 +12,13 @@ public class ProcessPolicyCheck {
   }
 
   public static void main(String[] args) throws Exception {
-    int rounds = args.length > 2 ? Integer.parseInt(args[2]) : 1;
+    int rounds = args.length > 1 ? Integer.parseInt(args[1]) : 1;
     Method invoke = ProcessBuilder.class.getMethod("start");
     for (String mode : Arrays.asList("broad", "log", "block")) {
       install(mode.equals("broad") ? "\"hook\":\"command\"" : "\"algorithm\":\"command_reflect\"",
           mode.equals("broad") ? "block" : mode);
       for (int round = 0; round < rounds; round++) {
-        try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope("main", "weekly")) {
+        try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope("weekly")) {
           ProcessLaunchCheck.class.getMethod("ordinary").invoke(null);
           boolean denied = false;
           try {

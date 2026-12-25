@@ -35,7 +35,7 @@ public final class AgentPolicy {
       int canaryPercent,
       List<PolicyRule> rules,
       PolicyConfig config, String rawJson) {
-    this.declarativeRules = DeclarativeRuleEngine.fromControlAndPolicy(null, rawJson);
+    this.declarativeRules = DeclarativeRuleEngine.fromPolicy(rawJson);
     this.loaded = loaded;
     this.version = version;
     this.status = status == null ? "" : status;

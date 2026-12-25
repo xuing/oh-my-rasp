@@ -61,7 +61,7 @@ public final class SparkReleaseServletCheck extends SubmitRequestServlet {
       try {
         servlet.doPost(request(member), response);
       } catch (RuntimeException e) {
-        if (!e.getClass().getSimpleName().endsWith("RaspBlockException")) throw e;
+        if (!e.getClass().getSimpleName().equals("OhMyRaspBlockException")) throw e;
         blocked = true;
       }
       boolean expected = !member && "block".equals(args[0]);

@@ -177,42 +177,6 @@ public final class SemanticConfig {
       String[] uriAllowlist,
       String[] uriExcludelist,
       Integer expectedDaemonUid,
-      boolean transportPinned) {
-    this(
-        enabled,
-        endpoint,
-        unixSocket,
-        token,
-        blockThreshold,
-        logThreshold,
-        timeoutMs,
-        failClosed,
-        triggerMode,
-        requireSuspicious,
-        enabledHooksMask,
-        uriAllowlist,
-        uriExcludelist,
-        expectedDaemonUid,
-        transportPinned,
-        null,
-        false);
-  }
-
-  public SemanticConfig(
-      boolean enabled,
-      String endpoint,
-      String unixSocket,
-      String token,
-      double blockThreshold,
-      double logThreshold,
-      int timeoutMs,
-      boolean failClosed,
-      int triggerMode,
-      boolean requireSuspicious,
-      int enabledHooksMask,
-      String[] uriAllowlist,
-      String[] uriExcludelist,
-      Integer expectedDaemonUid,
       boolean transportPinned,
       String bootstrapPath,
       boolean bootstrapExplicit) {
@@ -803,28 +767,20 @@ public final class SemanticConfig {
 
   /**
    * Resolves the effective managed {@link SemanticConfig} from a polled {@code control.json}
-   * projection and startup config:
+   * projection and startup config. The caller has already refused a control file that fails the
+   * trust checks, so an untrusted local file cannot redirect evaluations or inject a broker token.
    *
    * <ul>
-   *   <li>If {@code control.json} fails trust verification ({@code !trustedControlFile}), the
-   *       control projection is ignored completely so an untrusted local file cannot redirect
-   *       evaluations or inject a broker token.
    *   <li>If startup pinned a trusted bootstrap transport ({@code startup.transportPinned}), only
    *       mutable detection policy fields are merged from {@code fromControl}; bootstrap transport
    *       and token stay immutable.
-   *   <li>Otherwise, a trusted {@code fromControl} projection takes effect with {@code
-   *       startup.expectedDaemonUid} preserved.
+   *   <li>Otherwise, {@code fromControl} takes effect with {@code startup.expectedDaemonUid}
+   *       preserved.
    * </ul>
    */
   public static SemanticConfig resolveManaged(
-      SemanticConfig fromControl,
-      SemanticConfig startup,
-      boolean trustedControlFile,
-      BootstrapInfo liveBootstrap) {
+      SemanticConfig fromControl, SemanticConfig startup, BootstrapInfo liveBootstrap) {
     SemanticConfig base = startup == null ? DISABLED : startup;
-    if (!trustedControlFile) {
-      return base;
-    }
     SemanticConfig policySource = fromControl != null ? fromControl : base;
     SemanticConfig merged;
     if (base.bootstrapExplicit) {
@@ -841,16 +797,6 @@ public final class SemanticConfig {
       merged = base.withPolicyFrom(policySource).withBootstrapTransport(null);
     }
     return merged.withExpectedDaemonUid(base.expectedDaemonUid);
-  }
-
-  public static SemanticConfig resolveManaged(
-      SemanticConfig fromControl, SemanticConfig startup, boolean trustedControlFile) {
-    SemanticConfig base = startup == null ? DISABLED : startup;
-    BootstrapInfo fallback =
-        (base.endpoint != null || base.unixSocket != null) && base.token != null
-            ? new BootstrapInfo(base.endpoint, base.unixSocket, base.token)
-            : null;
-    return resolveManaged(fromControl, base, trustedControlFile, fallback);
   }
 
   /**

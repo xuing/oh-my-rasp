@@ -19,8 +19,8 @@ class FieldTest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name).resolve()
-        self.jar = self.folder / "prior.jar"
-        self.jar.write_bytes(b"historical")
+        self.jar = self.folder / "reference.jar"
+        self.jar.write_bytes(b"reference")
         self.archive = self.folder / "records.tar.zst"
         self.case = "advisory/example/list.sh"
         self.rule = "java8_request_expression_parameter"
@@ -38,14 +38,15 @@ class FieldTest(unittest.TestCase):
         import subprocess
         subprocess.run(["zstd", "-q", "-f", str(self.archive), "-o", str(self.folder / "compressed")], check=True)
         (self.folder / "compressed").replace(self.archive)
-        jar = digest(self.jar.read_bytes())
+        jar = digest(b"the older agent that wrote the log")
         source = dict(log_sha256=digest(raw), summary_sha256=digest(summary), fingerprint="a" * 24,
                       status="failed", decisions=runner_findings.observations(raw))
         runner = dict(schema=1, jar_sha256=jar, archive_sha256=digest(self.archive.read_bytes()),
                       shards=[digest(summary)], cases={self.case: source})
-        self.fixture = dict(cases={self.case: dict(status="failed", observations=[self.rule + "|"],
+        self.fixture = dict(reference_sha256=digest(self.jar.read_bytes()),
+                            cases={self.case: dict(status="failed", observations=[self.rule + "|"],
                              historical_runner=dict(jar_sha256=jar, fingerprint="a" * 24))},
-                            expected={self.rule+"|":{"0":[True, "request_expression_parameter"]}},
+                            expected={self.rule+"|":{"4":[True, "request_expression_parameter"]}},
                             runner_findings=runner, detectors=dict(schema=1, cases={self.case: dict(checks=[], gaps=[])},
                                                                  inputs={}))
         home = patch.object(fields.project_storage, "project_path", return_value=self.folder)
@@ -53,7 +54,7 @@ class FieldTest(unittest.TestCase):
         self.addCleanup(home.stop)
 
     @staticmethod
-    def reproduce(java, jar, inputs):
+    def reproduce(java, jar, inputs, classes=None):
         return {k: v[3] for k, v in inputs.items()}
 
     def attach(self, test=None):
@@ -69,12 +70,12 @@ class FieldTest(unittest.TestCase):
             result, detail = replay.replay("java", self.jar, self.fixture, [self.case], None)
             self.assertEqual(2, detail["distinct_inputs"])
             self.assertEqual(2, result[self.case]["occurrences"])
-            self.assertIn("name\tprivate report", [v[2] for v in checker.call_args.args[-1].values()])
+            self.assertIn("name\tprivate report", [v[2] for v in checker.call_args.args[2].values()])
             self.assertNotIn("private report", json.dumps(result))
 
     def test_candidate_mismatch_is_retained_even_if_old_rule_reproduces(self):
         self.attach()
-        with patch.object(replay, "run", side_effect=lambda j, b, samples: dict.fromkeys(samples, "-")):
+        with patch.object(replay, "run", side_effect=lambda j, b, samples, *_: dict.fromkeys(samples, "-")):
             cases, _ = replay.replay("java", self.jar, self.fixture, [self.case], None)
         self.assertEqual(1, len(cases[self.case]["changed"]))
 
@@ -96,6 +97,11 @@ class FieldTest(unittest.TestCase):
         self.assertEqual({}, selected)
         self.assertEqual({}, fields.resolve(self.fixture))
         self.assertEqual([[self.rule, "incomplete", 2]], self.fixture["detectors"]["cases"][self.case]["gaps"])
+
+    def test_only_the_reference_jar_may_confirm_the_fields(self):
+        self.jar.write_bytes(b"another build")
+        with self.assertRaisesRegex(ValueError, "reference JAR"):
+            self.attach()
 
     def test_false_positive_in_the_original_control_stops_import(self):
         with self.assertRaises(ValueError):

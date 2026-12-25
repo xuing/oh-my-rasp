@@ -12,7 +12,7 @@ public final class AgentReach {
   private AgentReach() {}
 
   /**
-   * Whether {@code loader} resolves both {@link HookActivation} and the hooks facade the line's injected code
+   * Whether {@code loader} resolves both {@link HookActivation} and the hooks facade the injected code
    * calls ({@code facadeClass}, binary name) to the agent's own Class objects. A loader that resolves one but not
    * the other would run half-wired injected code, so it does not reach the agent.
    */

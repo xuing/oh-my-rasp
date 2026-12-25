@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""The advisories the universal package lists as `fixes`, and what backs each of them.
+"""The advisories the `ohmyrasp` package lists as `fixes`, and what backs each of them.
 
 deploy/shirudo/fixes.toml names each advisory ID with the Vulhub acceptance script that shows the
 agent stopping its exploit. gen-readmes.py writes the `fixes = [...]` line of
 deploy/shirudo/ohmyrasp/Beefile from that file and fails its --check when the Beefile differs or
 when an entry no longer holds. An entry holds when:
 
-  - `replayed` is an ISO date in UTC, not in the future, and `replayed_with` names the universal JAR
+  - `replayed` is an ISO date in UTC, not in the future, and `replayed_with` names the agent JAR
     (`ohmyrasp-agent-all.jar` or `ohmyrasp.jar`): the date of the last replay-fixes.sh run against it;
   - the ID is one shirudo accepts (1 to 255 bytes of letters, digits, `.`, `_`, `:`, `-`), listed once,
     and there are at most 16 entries;
@@ -47,7 +47,6 @@ import acceptance_scripts  # noqa: E402
 
 FIXES_FILE = SHIRUDO_DIR / "fixes.toml"
 BEEFILE = SHIRUDO_DIR / "ohmyrasp" / "Beefile"
-PER_LINE_PACKAGES = ("ohmyrasp-java8", "ohmyrasp-java11", "ohmyrasp-java17", "ohmyrasp-java21")
 
 MAX_FIXES = 16  # shirudo's limit per upatch
 ID_FORM = re.compile(r"[A-Za-z0-9._:-]{1,255}")
@@ -159,7 +158,7 @@ def entry_problems(entry: Entry, rows: list[str], docs) -> tuple[list[str], dict
 
 
 def check(compare_beefile: bool = True) -> tuple[list[str], dict[str, dict[str, Evidence]]]:
-    """Problems with fixes.toml, the Beefiles and the entries, and the evidence found per entry.
+    """Problems with fixes.toml, the Beefile and the entries, and the evidence found per entry.
 
     gen-readmes.py passes compare_beefile=False: it reports a Beefile that differs as a stale file."""
     problems: list[str] = []
@@ -188,7 +187,7 @@ def fixes_line(entries: list[Entry] | None = None) -> str:
 
 
 def render_beefile(text: str) -> str:
-    """The universal package's Beefile with its `fixes` line written from fixes.toml."""
+    """The package's Beefile with its `fixes` line written from fixes.toml."""
     line = fixes_line()
     lines = text.split("\n")
     at = [i for i, l in enumerate(lines) if re.match(r"fixes\s*=", l)]
@@ -208,10 +207,6 @@ def beefile_problems(compare: bool = True) -> list[str]:
     if compare and current != render_beefile(current):
         problems.append(f"{BEEFILE.relative_to(REPO_ROOT)}: its `fixes` line differs from {FIXES_FILE.name}"
                         " (python3 deploy/shirudo/gen-readmes.py writes it)")
-    for pkg in PER_LINE_PACKAGES:
-        text = (SHIRUDO_DIR / pkg / "Beefile").read_text(encoding="utf-8")
-        if re.search(r"^\s*fixes\s*=", text, re.M):
-            problems.append(f"deploy/shirudo/{pkg}/Beefile: a per-line package carries no `fixes`")
     return problems
 
 

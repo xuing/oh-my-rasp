@@ -9,7 +9,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * A MySQL-family JDBC URL that makes the driver deserialize what the server sends, the same rule on every agent line.
+ * A MySQL-family JDBC URL that makes the driver deserialize what the server sends.
  *
  * <p>Connector/J deserializes a {@code BLOB} result only with {@code autoDeserialize} on, and the server's bytes
  * reach that code at connect time only through one of two chains: {@code ServerStatusDiffInterceptor} named as a
@@ -18,7 +18,7 @@ import java.util.Map;
  * interceptor of its own, or none, does not match.
  *
  * <p>The URL is read with the drivers' own grammar, checked against Connector/J 8.0.33 and 5.1.49 and the MariaDB
- * Connector/J release the primary's build file names ({@code MysqlDeserializationUrlDriverTest} uses their parsers
+ * Connector/J release the agent's build file names ({@code MysqlDeserializationUrlDriverTest} uses their parsers
  * as the oracle):
  * {@code scheme//authority[/database][?properties][#fragment]}. The authority ends at the first {@code /}, {@code ?}
  * or {@code #} and is a comma list of hosts outside parentheses and brackets; a host is
@@ -29,9 +29,8 @@ import java.util.Map;
  * drivers differ the rule takes either reading: the query cut at {@code #} (8.0) and not (5.1), each host's overrides
  * and the properties alone, keys compared ignoring case.
  *
- * <p>The event carries {@link #evidence}, never the URL: the driver, the first host as the driver names it (only when
- * it reads as a host name or address, so never user information or a key's value) and the options. Java 8 source with
- * no lambdas: the backport lines call it from their hooks.
+ * <p>The event never carries the URL, only the {@link #driver}, the first {@link #host} as the driver names it (when it
+ * reads as a host name or address, so never user information or a key's value) and the {@link #trigger}.
  */
 public final class MysqlDeserializationUrl {
   private static final Charset UTF_8 = Charset.forName("UTF-8");
@@ -122,11 +121,6 @@ public final class MysqlDeserializationUrl {
       }
     }
     return "";
-  }
-
-  /** What an event says about {@code url} instead of the URL: the driver, the first host and the trigger. */
-  public static String evidence(String url) {
-    return "driver=" + driver(url) + " host=" + host(url) + " options=" + trigger(url);
   }
 
   private static String triggerOf(Map<String, String> options) {

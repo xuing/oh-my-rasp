@@ -13,10 +13,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * End-to-end verification of primary process-launch hooks migrated onto {@link
- * io.ohmyrasp.agent.decision.DecisionCore}: OFF, monitor, block, per-algorithm disable (by
- * canonical ID and backport alias), {@code outside_request=log}, and always-block exploit
- * signatures.
+ * The process-launch hooks with {@link io.ohmyrasp.agent.decision.DecisionCore} behind them: off, monitor, block,
+ * a rule switched off by its canonical ID and by an alias, {@code outside_request=log}, and the signatures that
+ * always block.
  */
 final class ProcessDecisionCoreTest {
 
@@ -59,7 +58,7 @@ final class ProcessDecisionCoreTest {
   }
 
   @Test
-  void processLaunchHonorsAlgorithmSwitchesByCanonicalIdAndExactBackportAlias() {
+  void processLaunchHonorsAlgorithmSwitchesByCanonicalIdAndExactAlias() {
     ProcessBuilder exploit = new ProcessBuilder("cat", "/etc/passwd");
     ProcessBuilder benignCmd = new ProcessBuilder("echo", "ok");
     List<String> solrStack = List.of("org.apache.solr.core.RunExecutableListener");
@@ -71,13 +70,13 @@ final class ProcessDecisionCoreTest {
     assertDoesNotThrow(() -> OhMyRaspHooks.beforeRuntimeExecArray(new String[] {"cat", "/etc/passwd"}));
     assertThrows(OhMyRaspBlockException.class, () -> OhMyRaspHooks.beforeProcessBuilderStart(benignCmd, solrStack));
 
-    // Disabling the umbrella backport rule id does not alias-disable primary command_common.
+    // command_execution_exploit_primitive is no alias of command_common: switching it off leaves that rule on.
     assertTrue(
         AgentRuntime.get()
             .apply("{\"mode\":\"block\",\"algorithms\":{\"java8_command_execution_exploit_primitive\":false}}"));
     assertThrows(OhMyRaspBlockException.class, () -> OhMyRaspHooks.beforeProcessBuilderStart(exploit));
 
-    // Disabling a 1:1 backport alias (java8_command_execution_shell_meta -> command_userinput) suppresses command_userinput.
+    // java8_command_execution_shell_meta is an alias of command_userinput: switching it off suppresses that rule.
     assertTrue(
         AgentRuntime.get()
             .apply("{\"mode\":\"block\",\"algorithms\":{\"java8_command_execution_shell_meta\":false}}"));

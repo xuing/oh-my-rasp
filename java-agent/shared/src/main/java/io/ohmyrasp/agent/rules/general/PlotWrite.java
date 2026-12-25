@@ -6,9 +6,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Content evidence belongs to a successfully opened stream, across thread handoffs. The backport file transformers
- * call it from {@code FileOutputStream}: while the hooks are off every entry returns at once, so no stream is
- * registered and no write is scanned, and nothing here throws into the application's write.
+ * Content evidence belongs to a successfully opened stream, across thread handoffs. While the hooks are off every
+ * entry returns at once, so no stream is registered and no write is scanned, and nothing here throws into the
+ * application's write.
  */
 public final class PlotWrite {
   private static final int WINDOW = 8192;

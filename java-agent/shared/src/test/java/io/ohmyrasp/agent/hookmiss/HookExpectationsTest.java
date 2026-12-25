@@ -17,13 +17,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * What the agent accepts as its expectation table: a complete, well formed table of the family asked for, read
+ * What the agent accepts as its expectation table: a complete, well formed table of the name asked for, read
  * from the agent's own JAR; anything else leaves the report off.
  */
 final class HookExpectationsTest {
   private static final String ROW = "SqlHookModule a/B report m(I)V=hook,other n()Ljava/lang/String;=hook\n";
 
-  /** The text of a generated table of {@code family} with these rows. */
+  /** The text of a generated table named {@code family} with these rows. */
   private static String generated(String family, String rows) {
     String body = "# comment\n#! family " + family + "\n" + rows;
     int count = rows.isEmpty() ? 0 : rows.split("\n").length;
@@ -34,7 +34,7 @@ final class HookExpectationsTest {
   void aGeneratedTableIsReadWithItsCallees() {
     HookExpectations table = HookExpectations.parseVerified(generated("primary", ROW), "primary");
 
-    HookExpectation pair = table.forUnit("SqlHookModule").get("a/B");
+    HookExpectation pair = table.forClass("a/B")[0];
     assertArrayEquals(new String[] {"m(I)V", "n()Ljava/lang/String;"}, pair.methods);
     assertArrayEquals(new String[] {"hook", "other"}, pair.callees[0]);
     assertArrayEquals(new String[] {"hook"}, pair.callees[1]);
@@ -59,14 +59,9 @@ final class HookExpectationsTest {
   }
 
   @Test
-  void aTableOfAnotherFamilyOrWithAUnitOfAnotherFamilyIsRejected() {
-    assertThrows(IllegalArgumentException.class, () -> HookExpectations.parseVerified(generated("backport", ROW), "primary"),
-        "the backport table where the primary's was asked for");
-    assertThrows(IllegalArgumentException.class,
-        () -> HookExpectations.parseVerified(generated("primary", "Java{N}JdbcTransformer a/B report m()V=hook\n"), "primary"),
-        "a backport unit in the primary table");
-    assertThrows(IllegalArgumentException.class,
-        () -> HookExpectations.parseVerified(generated("backport", ROW), "backport"), "a primary unit in the backport table");
+  void aTableOfAnotherNameOrWithoutItsNameLineFirstIsRejected() {
+    assertThrows(IllegalArgumentException.class, () -> HookExpectations.parseVerified(generated("other", ROW), "primary"),
+        "another table where primary was asked for");
     assertThrows(IllegalArgumentException.class,
         () -> HookExpectations.parseVerified("SqlHookModule a/B report m()V=hook\n#! family primary\n#! end rows=1 sha256=x\n", "primary"));
   }
@@ -93,11 +88,8 @@ final class HookExpectationsTest {
   }
 
   @Test
-  void theShippedTablesAreCompleteForTheirFamilies() throws Exception {
-    for (String family : Arrays.asList("primary", "backport")) {
-      HookExpectations table = HookExpectations.load(family);
-      assertTrue(table.size() > 100, family);
-    }
+  void theShippedTableIsComplete() throws Exception {
+    assertTrue(HookExpectations.load("primary").size() > 100);
   }
 
   @Test
@@ -106,11 +98,11 @@ final class HookExpectationsTest {
     writeJar(jar, HookExpectations.RESOURCE_DIRECTORY + "primary.txt", generated("primary", ROW));
     assertEquals(1, HookExpectations.load("primary", jar.toFile()).size());
 
-    assertThrows(IOException.class, () -> HookExpectations.load("backport", jar.toFile()), "the JAR holds no table of that family");
+    assertThrows(IOException.class, () -> HookExpectations.load("other", jar.toFile()), "the JAR holds no table of that name");
 
-    Path wrongFamily = dir.resolve("wrong.jar");
-    writeJar(wrongFamily, HookExpectations.RESOURCE_DIRECTORY + "primary.txt", generated("backport", ROW));
-    assertThrows(IllegalArgumentException.class, () -> HookExpectations.load("primary", wrongFamily.toFile()));
+    Path wrongName = dir.resolve("wrong.jar");
+    writeJar(wrongName, HookExpectations.RESOURCE_DIRECTORY + "primary.txt", generated("other", ROW));
+    assertThrows(IllegalArgumentException.class, () -> HookExpectations.load("primary", wrongName.toFile()));
 
     Path large = dir.resolve("large.jar");
     writeJar(large, HookExpectations.RESOURCE_DIRECTORY + "primary.txt",

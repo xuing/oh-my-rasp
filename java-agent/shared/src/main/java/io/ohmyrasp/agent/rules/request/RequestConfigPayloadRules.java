@@ -40,8 +40,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Shared scheduler, dynamic-script-config, template loader/parameter, typed-parameter/XML gadget,
- * and remote resource/import/repository request rules. Plain Java 8 with zero {@code invokedynamic}.
+ * Request rules on scheduler jobs, dynamic script configuration, templates, typed parameters, XML gadgets, and remote
+ * resources, imports and repositories.
  */
 public final class RequestConfigPayloadRules {
   private static final Pattern SCHEDULER_JOB_CONTROL_PATH =
@@ -311,10 +311,6 @@ public final class RequestConfigPayloadRules {
             "request_scheduler_shell_job",
             90,
             "Request dispatches a scheduler job with shell-backed source",
-            "job",
-            abbreviate(
-                "uri=" + request.uri() + " type=" + type[1] + " sourceParameter=" + source[0],
-                1200),
             "typeParameter", type[0], "typeValue", abbreviate(type[1], 300), "sourceParameter", source[0], "sourceLength", String.valueOf(source[1].length()));
       }
     }
@@ -343,11 +339,7 @@ public final class RequestConfigPayloadRules {
           "request_scheduler_shell_job",
           90,
           "Request dispatches a scheduler job with shell-backed source",
-          "job",
-          abbreviate(
-              "uri=" + request.uri() + " type=" + typeField.value + " sourceParameter=body." + sourceField.name,
-              1200),
-            "typeParameter", RequestTextUtil.bodyField(typeField.name), "typeValue", abbreviate(typeField.value, 300), "sourceParameter", RequestTextUtil.bodyField(sourceField.name), "sourceLength", String.valueOf(sourceField.value.length()));
+          "typeParameter", RequestTextUtil.bodyField(typeField.name), "typeValue", abbreviate(typeField.value, 300), "sourceParameter", RequestTextUtil.bodyField(sourceField.name), "sourceLength", String.valueOf(sourceField.value.length()));
     }
     return null;
   }
@@ -370,11 +362,7 @@ public final class RequestConfigPayloadRules {
               "request_dynamic_script_config",
               90,
               "Request submits dynamic script configuration with runtime execution",
-              "config",
-              abbreviate(
-                  "uri=" + request.uri() + " parameter=" + entry.getKey() + " engine=" + engine,
-                  1200),
-            "parameter", entry.getKey(), "engine", engine, "sourceLength", String.valueOf(matched.length()));
+              "parameter", entry.getKey(), "engine", engine, "sourceLength", String.valueOf(matched.length()));
         }
       }
     }
@@ -393,8 +381,6 @@ public final class RequestConfigPayloadRules {
             "request_dynamic_script_config",
             90,
             "Request submits dynamic script configuration with runtime execution",
-            "config",
-            abbreviate("uri=" + request.uri() + " parameter=body." + f.name + " engine=" + engine, 1200),
             "parameter", RequestTextUtil.bodyField(f.name), "engine", engine, "sourceLength", String.valueOf(matched.length()));
       }
     }
@@ -422,11 +408,7 @@ public final class RequestConfigPayloadRules {
                 "request_template_loader_enable",
                 88,
                 "Request enables parameter-loaded template resources",
-                "template",
-                abbreviate(
-                    "uri=" + request.uri() + " source=parameter parameter=" + entry.getKey() + " engine=" + engine,
-                    1200),
-            "source", "parameter", "parameter", entry.getKey(), "engine", engine, "sourceLength", String.valueOf(val.length()));
+                "source", "parameter", "parameter", entry.getKey(), "engine", engine, "sourceLength", String.valueOf(val.length()));
           }
         }
       }
@@ -446,9 +428,7 @@ public final class RequestConfigPayloadRules {
         "request_template_loader_enable",
         88,
         "Request enables parameter-loaded template resources",
-        "template",
-        abbreviate("uri=" + request.uri() + " source=body parameter=body." + bodyField + " engine=" + engine, 1200),
-            "source", "body", "parameter", RequestTextUtil.bodyField(bodyField), "engine", engine, "sourceLength", String.valueOf(request.body().length()));
+        "source", "body", "parameter", RequestTextUtil.bodyField(bodyField), "engine", engine, "sourceLength", String.valueOf(request.body().length()));
   }
 
   public static RequestRuleMatch templateParameter(HttpRequestView request) {
@@ -480,9 +460,7 @@ public final class RequestConfigPayloadRules {
               "request_template_parameter",
               90,
               "Request parameter carries a runtime template payload",
-              "template",
-              abbreviate("uri=" + request.uri() + " parameter=" + entry.getKey() + " engine=" + engine, 1200),
-            "parameter", entry.getKey(), "engine", engine, "sourceLength", String.valueOf(value.length()));
+              "parameter", entry.getKey(), "engine", engine, "sourceLength", String.valueOf(value.length()));
         }
       }
     }
@@ -507,8 +485,6 @@ public final class RequestConfigPayloadRules {
             "request_template_parameter",
             90,
             "Request parameter carries a runtime template payload",
-            "template",
-            abbreviate("uri=" + request.uri() + " parameter=body." + f.name + " engine=" + engine, 1200),
             "parameter", RequestTextUtil.bodyField(f.name), "engine", engine, "sourceLength", String.valueOf(f.value.length()));
       }
     }
@@ -535,11 +511,7 @@ public final class RequestConfigPayloadRules {
               "request_typed_parameter_deserialization",
               92,
               "Request parameter declares a dangerous Java binding type",
-              "parameter",
-              abbreviate(
-                  "uri=" + request.uri() + " parameter=" + typed[0] + " class=" + typed[1],
-                  1200),
-            "parameter", typed[0], "class", typed[1], "valueLength", String.valueOf(value.length()));
+              "parameter", typed[0], "class", typed[1], "valueLength", String.valueOf(value.length()));
         }
       }
     }
@@ -582,10 +554,6 @@ public final class RequestConfigPayloadRules {
             "request_xml_polymorphic_gadget",
             93,
             "XML request payload declares a dangerous polymorphic gadget type",
-            "xml",
-            abbreviate(
-                "uri=" + request.uri() + " class=" + bestClass + " source=" + bestSource + " bodyLength=" + body.length(),
-                1200),
             "class", bestClass, "source", bestSource, "bodyLength", String.valueOf(body.length()));
       }
     }
@@ -611,11 +579,7 @@ public final class RequestConfigPayloadRules {
               "request_remote_content_stream",
               88,
               "Request enables or uses unsafe remote content streaming",
-              "stream",
-              abbreviate(
-                  "uri=" + request.uri() + " mode=stream-url parameter=" + entry.getKey() + " scheme=" + scheme,
-                  1200),
-            "mode", "stream-url", "parameter", entry.getKey(), "scheme", scheme, "sourceLength", String.valueOf(values.get(i).length()));
+              "mode", "stream-url", "parameter", entry.getKey(), "scheme", scheme, "sourceLength", String.valueOf(values.get(i).length()));
         }
       }
     }
@@ -627,9 +591,7 @@ public final class RequestConfigPayloadRules {
           "request_remote_content_stream",
           88,
           "Request enables or uses unsafe remote content streaming",
-          "stream",
-          abbreviate("uri=" + request.uri() + " mode=enable-config parameter=body", 1200),
-            "mode", "enable-config", "parameter", "body", "scheme", "remote-streaming", "sourceLength", String.valueOf(request.body().length()));
+          "mode", "enable-config", "parameter", "body", "scheme", "remote-streaming", "sourceLength", String.valueOf(request.body().length()));
     }
     for (Map.Entry<String, List<String>> entry : request.parameters().entrySet()) {
       String norm = normalizeParameterName(entry.getKey());
@@ -649,9 +611,7 @@ public final class RequestConfigPayloadRules {
               "request_remote_content_stream",
               88,
               "Request enables or uses unsafe remote content streaming",
-              "stream",
-              abbreviate("uri=" + request.uri() + " mode=enable-config parameter=" + entry.getKey(), 1200),
-            "mode", "enable-config", "parameter", entry.getKey(), "scheme", "remote-streaming", "sourceLength", String.valueOf(val.length()));
+              "mode", "enable-config", "parameter", entry.getKey(), "scheme", "remote-streaming", "sourceLength", String.valueOf(val.length()));
         }
       }
     }
@@ -718,18 +678,7 @@ public final class RequestConfigPayloadRules {
         "request_remote_import_script_write",
         90,
         "Request imports remote content into a server-side script target",
-        "import",
-        abbreviate(
-            "uri="
-                + request.uri()
-                + " sourceParameter="
-                + sourceParam
-                + " targetParameter="
-                + targetParam
-                + " targetType="
-                + targetType,
-            1200),
-            "sourceParameter", sourceParam, "targetParameter", targetParam, "targetType", targetType, "remoteSourceCount", String.valueOf(remoteSources));
+        "sourceParameter", sourceParam, "targetParameter", targetParam, "targetType", targetType, "remoteSourceCount", String.valueOf(remoteSources));
   }
 
   public static RequestRuleMatch repositoryWebrootWrite(HttpRequestView request) {
@@ -761,11 +710,7 @@ public final class RequestConfigPayloadRules {
               "request_repository_webroot_write",
               90,
               "Request configures repository persistence into a web-executable location",
-              "repository",
-              abbreviate(
-                  "uri=" + request.uri() + " parameter=" + entry.getKey() + " targetType=" + scriptType,
-                  1200),
-            "parameter", entry.getKey(), "targetType", scriptType, "locationType", "webroot", "valueLength", String.valueOf(values.get(i).length()));
+              "parameter", entry.getKey(), "targetType", scriptType, "locationType", "webroot", "valueLength", String.valueOf(values.get(i).length()));
         }
       }
     }
@@ -778,11 +723,7 @@ public final class RequestConfigPayloadRules {
               "request_repository_webroot_write",
               90,
               "Request configures repository persistence into a web-executable location",
-              "repository",
-              abbreviate(
-                  "uri=" + request.uri() + " parameter=body." + f.name + " targetType=" + scriptType,
-                  1200),
-            "parameter", RequestTextUtil.bodyField(f.name), "targetType", scriptType, "locationType", "webroot", "valueLength", String.valueOf(f.value.length()));
+              "parameter", RequestTextUtil.bodyField(f.name), "targetType", scriptType, "locationType", "webroot", "valueLength", String.valueOf(f.value.length()));
         }
       }
     }

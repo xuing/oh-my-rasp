@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import offline_acceptance as replay
+from policy_comparison import SCENARIOS
 
 
 class AcceptanceTest(unittest.TestCase):
@@ -19,12 +20,14 @@ class AcceptanceTest(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.jar = self.root / "agent.jar"
         self.jar.write_bytes(b"reference")
-        self.golden = {"rule|": {str(i): [True, "rule", "LOG"] for i in range(8)}}
+        self.golden = {"rule|": {i: [True, "rule", "LOG"] for i in SCENARIOS}}
+        # Packs from December 2026 also hold the decisions 0 to 3 of an agent that no longer exists.
+        recorded = {"rule|": {str(i): [True, "rule", "LOG"] for i in range(8)}}
         self.pack = {
             "schema": 1, "reference_sha256": replay.sha(b"reference"), "smoke": {},
             "cases": {"app/report": {"status": "recorded-only", "paired": True, "tests": 2, "blocked": 0, "observations": ["rule|"]},
                       "advisory/example": {"status": "passed", "observations": [], "shared_sources": True}},
-            "expected": self.golden,
+            "expected": recorded,
         }
 
     def run_cases(self, cases, table, gate="behavior", rule=None, measurements=None, group=None):
@@ -225,7 +228,7 @@ class AcceptanceTest(unittest.TestCase):
         self.assertEqual(2, self.run_cases(["advisory/example"], {}, gate="replay")[0])
 
     def test_unrecognized_rule_cannot_pass_replay_by_agreeing_with_itself(self):
-        unknown = {"rule|": {str(i): [False, "rule", "LOG"] for i in range(8)}}
+        unknown = {"rule|": {i: [False, "rule", "LOG"] for i in SCENARIOS}}
         self.pack["expected"] = unknown
         code, result = self.run_cases(["app/report"], unknown, gate="replay")
         self.assertEqual(2, code)

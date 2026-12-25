@@ -33,7 +33,7 @@ public class GeneratedOutputCheck {
           }
           Files.write(file, "previous".getBytes(StandardCharsets.UTF_8));
           boolean denied = false;
-          try (HttpTransportCheck.Scope ignored = new HttpTransportCheck.Scope("main", input)) {
+          try (HttpTransportCheck.Scope ignored = new HttpTransportCheck.Scope(input)) {
             output.write(file, content);
           } catch (Exception failure) {
             if (!HttpTransportCheck.blocked(failure)) throw failure;

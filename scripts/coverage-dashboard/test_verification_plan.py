@@ -246,7 +246,7 @@ class PlanTest(TestCase):
             path = folder / (offline.sha(raw)+".json")
             path.write_bytes(raw)
             args = SimpleNamespace(pack=path, jar=jar, rule=None, case=[name], gate="behavior", java="java")
-            with patch.object(detector_replay, "run", side_effect=lambda _j,_b,table: {k:"-" for k in table}) as run, \
+            with patch.object(detector_replay, "run", side_effect=lambda _j,_b,table,*_: {k:"-" for k in table}) as run, \
                  patch.object(offline, "policy_table") as policy, \
                  patch.object(offline.archive_reads, "replay", return_value={}) as hooks:
                 for step in ("examples", "full", "components"):

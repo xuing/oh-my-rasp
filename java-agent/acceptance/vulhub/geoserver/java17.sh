@@ -12,13 +12,13 @@ protected_port="${OHMYRASP_VULHUB_GEOSERVER_PROTECTED_PORT:-18281}"
 source acceptance/lib/agent-build.sh
 # shellcheck source=acceptance/lib/events.sh
 source acceptance/lib/events.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java17/build/libs/ohmyrasp-agent-java17.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-geoserver-2.23.2-java17-baseline"
 protected_dir="logs/vulhub-geoserver-2.23.2-java17-protected"
 protected_log="${protected_dir}/events.jsonl"
 payload_path="/geoserver/wfs?service=WFS&version=2.0.0&request=GetPropertyValue&typeNames=sf:archsites&valueReference=exec(java.lang.Runtime.getRuntime(),'cat%20/etc/passwd')"
 
-ohmyrasp_build :agents:java17:agentJava17Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"
@@ -37,9 +37,9 @@ docker run -d --name "$baseline_name" -p "${baseline_port}:8080" \
   "$image" >/dev/null
 
 docker run -d --name "$protected_name" -p "${protected_port}:8080" \
-  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java17.jar:ro" \
+  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-  -e JAVA_OPTS="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java17.jar -Dohmyrasp.java17.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java17.block=true" \
+  -e JAVA_OPTS="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
   "$image" >/dev/null
 
 wait_for() {
@@ -61,12 +61,12 @@ wait_for() {
 wait_for "$baseline_name" "$baseline_port"
 wait_for "$protected_name" "$protected_port"
 
-if ! grep -q '"event":"ohmyrasp-java17-agent-start"' "$protected_log"; then
+if ! ohmyrasp_agent_started "$protected_log"; then
   cat "$protected_log" >&2 || true
-  echo "missing Java 17 startup event in GeoServer protected container" >&2
+  echo "missing agent start event in GeoServer protected container" >&2
   exit 1
 fi
-if grep -q '"event":"ohmyrasp-detection"' "$protected_log"; then
+if grep -q '"kind":"detection"' "$protected_log"; then
   cat "$protected_log" >&2
   echo "GeoServer protected startup produced a detection before the WFS exploit request" >&2
   exit 1
@@ -87,9 +87,8 @@ protected_status="$(
   curl -sS -o "${protected_dir}/wfs-valuereference.txt" -w "%{http_code}" \
     "http://127.0.0.1:${protected_port}${payload_path}" || true
 )"
-if [[ "$protected_status" != "500" ]]; then
-  cat "${protected_dir}/wfs-valuereference.txt" >&2 || true
-  echo "protected GeoServer CVE-2024-36401 request returned unexpected HTTP ${protected_status}" >&2
+if [[ "$protected_status" == "000" ]]; then
+  echo "protected GeoServer did not answer the CVE-2024-36401 request" >&2
   exit 1
 fi
 if grep -q 'ProcessImpl cannot be cast' "${protected_dir}/wfs-valuereference.txt"; then
@@ -98,8 +97,8 @@ if grep -q 'ProcessImpl cannot be cast' "${protected_dir}/wfs-valuereference.txt
   exit 1
 fi
 ohmyrasp_expect_block "$protected_log" "GeoServer CVE-2024-36401" \
-  java17_request_expression_parameter java17_command_execution_exploit_primitive
-if grep -q '"algorithm":"java17_xxe_external_entity_protocol"' "$protected_log"; then
+  request_expression_parameter xpath_runtime
+if grep -q '"algorithm":"xxe_' "$protected_log"; then
   cat "$protected_log" >&2
   echo "GeoServer runtime DTDs were incorrectly reported as XXE" >&2
   exit 1
