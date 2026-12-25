@@ -26,11 +26,16 @@ final class ArrivalHookModule extends HookTable {
       "*io/netty/handler/ssl/ReferenceCountedOpenSslEngine", UNWRAP_SEVERAL,
       "*org/conscrypt/ConscryptEngine", UNWRAP_SEVERAL);
 
+  private static final String ASYNCHRONOUS = "sun/nio/ch/AsynchronousSocketChannelImpl";
+  private static final String HANDLER = "Ljava/nio/channels/CompletionHandler;";
+
   ArrivalHookModule() {
     String accept = "afterAccept(Ljava/lang/Object;)V";
     after("java/net/ServerSocket.implAccept(Ljava/net/Socket;)V", accept, 0);
     after("sun/nio/ch/ServerSocketChannelImpl.accept()Ljava/nio/channels/SocketChannel;", accept, RESULT);
     after("sun/nio/ch/ServerSocketChannelImpl.blockingAccept(J)Ljava/nio/channels/SocketChannel;", accept, RESULT);
+
+    after(ASYNCHRONOUS + ".<init>(Lsun/nio/ch/AsynchronousChannelGroupImpl;Ljava/io/FileDescriptor;Ljava/net/InetSocketAddress;)V", accept, THIS);
 
     String bytes = "afterReceive(ILjava/lang/Object;[BI)V";
     after("sun/nio/ch/SocketChannelImpl.read(Ljava/nio/ByteBuffer;)I", "afterReceive(ILjava/lang/Object;Ljava/nio/ByteBuffer;)V", RESULT, THIS, 0);
@@ -75,6 +80,7 @@ final class ArrivalHookModule extends HookTable {
 
   @Override
   public MethodVisitor add(Target method, MethodVisitor visitor) {
+    if (method.type().name().equals(ASYNCHRONOUS) && method.name().equals("read")) return asynchronous(method, visitor);
     if (!method.signature().equals(filling(method.type().name()))) return super.add(method, visitor);
     int first = Type.getArgumentTypes(method.descriptor()).length - 3;
     return new EntryAdvice(method, visitor) {
@@ -99,6 +105,33 @@ final class ArrivalHookModule extends HookTable {
         loadArg(first + 1);
         loadLocal(positions);
         invokeHook("afterReceive(Ljava/lang/Object;[Ljava/nio/ByteBuffer;ILjava/lang/Object;)V");
+      }
+    };
+  }
+
+  /** The program gets our handler, or our answer, in place of its own. Every read with a handler goes through the one that is private. */
+  private static MethodVisitor asynchronous(Target method, MethodVisitor visitor) {
+    boolean isAnswered = method.signature().equals("read(Ljava/nio/ByteBuffer;)Ljava/util/concurrent/Future;");
+    int handler = Type.getArgumentTypes(method.descriptor()).length - 1;
+    boolean isHandled = method.descriptor().startsWith("(ZLjava/nio/ByteBuffer;[Ljava/nio/ByteBuffer;J") && method.descriptor().contains(HANDLER + ")");
+    return !isAnswered && !isHandled ? visitor : new EntryAdvice(method, visitor) {
+      @Override
+      protected void onMethodEnter() {
+        if (!isHandled) return;
+        loadThis();
+        loadArg(1);
+        loadArg(2);
+        loadArg(handler);
+        invokeHook("beforeReceive(Ljava/lang/Object;Ljava/nio/ByteBuffer;[Ljava/nio/ByteBuffer;" + HANDLER + ")" + HANDLER);
+        storeArg(handler);
+      }
+
+      @Override
+      protected void onMethodExit(int opcode) {
+        if (!isAnswered || opcode == ATHROW) return;
+        loadThis();
+        loadArg(0);
+        invokeHook("afterReceive(Ljava/util/concurrent/Future;Ljava/lang/Object;Ljava/nio/ByteBuffer;)Ljava/util/concurrent/Future;");
       }
     };
   }

@@ -19,10 +19,12 @@ import java.net.URL;
 import java.net.URLConnection;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
+import java.nio.channels.CompletionHandler;
 import java.nio.CharBuffer;
 import java.security.Key;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.Future;
 import java.util.function.UnaryOperator;
 import static io.ohmyrasp.agent.hook.HookActivation.inactive;
 
@@ -73,6 +75,8 @@ public final class OhMyRaspHooks {
   public static void afterReceive(int count, Object from, ByteBuffer buffer) { if (!inactive()) Operations.received(from, buffer, count); }
   public static void beforeNettyRead(Object pipeline, Object message) { if (!inactive()) Operations.receivedByNetty(pipeline, message); }
   public static Object beforeReceive(Object from, ByteBuffer[] buffers, int offset, int length) { return inactive() ? null : Operations.receiving(from, buffers, offset, length); }
+  public static CompletionHandler<?, ?> beforeReceive(Object from, ByteBuffer one, ByteBuffer[] several, CompletionHandler<?, ?> own) { return inactive() ? own : Operations.receiving(from, one, several, own); }
+  public static Future<?> afterReceive(Future<?> own, Object from, ByteBuffer buffer) { return inactive() ? own : Operations.receiving(from, buffer, own); }
   public static void afterReceive(Object from, ByteBuffer[] buffers, int offset, Object token) { if (token != null && !inactive()) Operations.received(from, buffers, offset, token); }
 
   // ---- Programs, and code from elsewhere ----

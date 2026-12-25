@@ -16,6 +16,7 @@ import java.net.Socket;
 import java.net.SocketAddress;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
+import java.nio.channels.AsynchronousSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
@@ -165,6 +166,10 @@ public final class Arrivals {
       this.isOfNetty = isOfNetty;
     }
 
+    synchronized boolean hasReceived() {
+      return received > 0;
+    }
+
     /** The same connection as others see it who read it in another form. */
     Connection within() {
       return new Connection(client, isHere, port, isOfNetty);
@@ -266,6 +271,9 @@ public final class Arrivals {
       } else if (connection instanceof SocketChannel channel) {
         client = channel.getRemoteAddress();
         own = channel.getLocalAddress();
+      } else if (connection instanceof AsynchronousSocketChannel channel) {
+        client = channel.getRemoteAddress();
+        own = channel.getLocalAddress();
       }
     } catch (IOException gone) {
       // It is closed already, and nothing will be read from it.
@@ -344,10 +352,12 @@ public final class Arrivals {
 
   private static Connection connectionOf(Object from) {
     Connection known = CONNECTIONS.get(from);
-    if (known != null || !(from instanceof SSLEngine engine) || engine.getUseClientMode()) return known;
-    // The bytes that it decrypts were read by this thread just now.
+    if (known != null && known.hasReceived() || !(from instanceof SSLEngine engine) || engine.getUseClientMode()) return known;
+    // The bytes that it decrypts were read by this thread just now. While both sides still greet each other, another one may do that.
     Arrival encrypted = here();
-    return CONNECTIONS.putIfAbsent(engine, encrypted == null || !encrypted.connection.secret ? new Connection(null, null, false) : encrypted.connection.within());
+    Connection found = encrypted == null || !encrypted.connection.secret ? new Connection(null, null, false) : encrypted.connection.within();
+    CONNECTIONS.put(engine, found);
+    return found;
   }
 
   /** A stretch of {@code buffer}. The casts are for Java 8, where these methods return something else. */
