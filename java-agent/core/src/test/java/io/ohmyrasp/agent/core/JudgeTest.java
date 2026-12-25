@@ -645,6 +645,10 @@ class JudgeTest {
       redirect("http://evil.example/", "10.1.2.3").sends("query url", "http://evil.example/").isBlocked(Choice.CONNECT_PRIVATE);
       // The place where the whole company logs in has a name that everybody may send.
       connect("https://login.corp.example/token", "192.168.0.9").sends("query iss", "https://login.corp.example").isRecorded(Choice.CONNECT_PRIVATE);
+      // A name that only the network knows leads there too. Who did not log in has nothing to ask at that place.
+      connect("tcp://geo-db:18080", "172.18.0.3").sends("form url", "http://geo-db:18080/x").byStranger().isBlocked(Choice.CONNECT_PRIVATE);
+      connect("tcp://geo-db:18080", "172.18.0.3").sends("form url", "http://geo-db:18080/x").isRecorded(Choice.CONNECT_PRIVATE);
+      connect("tcp://db.corp.example:5432", "192.168.0.9").sends("form host", "db.corp.example").byStranger().isRecorded(Choice.CONNECT_PRIVATE);
       connect("http://10.1.2.3:8080/job/build").sends("form webhook", "http://10.1.2.3:8080/job/build").fromNearby().isAllowed();
       connect("http://10.1.2.3:8080/job/build").sends("form webhook", "http://10.1.2.3:8080/job/build").byUser().isRecorded(Choice.CONNECT_PRIVATE);
       connect("http://127.0.0.1:8080/admin").sends("query url", "http://127.0.0.1:8080/admin").fromNearby().isBlocked(Choice.CONNECT_INSIDE);

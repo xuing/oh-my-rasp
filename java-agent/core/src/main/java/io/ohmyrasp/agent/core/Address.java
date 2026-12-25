@@ -22,14 +22,9 @@ public final class Address {
     return host(url).isEmpty() ? Places.choosesFile(url, part) : choosesHost(url, part);
   }
 
-  /**
-   * Where the connection goes: the address that the host resolved to, or the host itself while that is not known. A single
-   * word stays a word, because only the network's own list of names knows it, so it says no more than which service is meant.
-   * That is no excuse for a word that means this machine.
-   */
+  /** Where the connection goes: the address that the host resolved to, or the host itself while that is not known. */
   static String destination(String url, String resolved) {
-    String host = host(url);
-    return resolved != null && (host.indexOf('.') > 0 || isInside(resolved)) ? resolved : host;
+    return resolved != null ? resolved : host(url);
   }
 
   /** Whether the location is fetched the way documents are. */

@@ -40,15 +40,15 @@ public final class BootstrapAgentFailureMain {
     }
   }
 
-  /** A stream that Spring puts around a body. No recorded version has this {@code read}, and the agent adds no call to it: a hook miss. */
-  static final String STREAM = "org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream";
+  /** The class in which fastjson looks for types. No recorded version has this {@code loadClass}, and the agent adds no call to it: a hook miss. */
+  static final String TYPES = "com/alibaba/fastjson/util/TypeUtils";
 
   private BootstrapAgentFailureMain() {}
 
-  static byte[] changedStream() {
+  static byte[] changedTypes() {
     ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS | ClassWriter.COMPUTE_FRAMES);
-    writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, STREAM, null, "java/lang/Object", null);
-    MethodVisitor method = writer.visitMethod(Opcodes.ACC_PUBLIC, "read",
+    writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, TYPES, null, "java/lang/Object", null);
+    MethodVisitor method = writer.visitMethod(Opcodes.ACC_PUBLIC, "loadClass",
         "(Ljava/time/Duration;)Ljava/lang/Object;", null, null);
     method.visitCode();
     method.visitInsn(Opcodes.ACONST_NULL);
@@ -90,7 +90,7 @@ public final class BootstrapAgentFailureMain {
                     if (loadsAMiss) {
                       for (ClassFileTransformer transformer : List.copyOf(registered)) {
                         try {
-                          transformer.transform(application, STREAM, null, null, changedStream());
+                          transformer.transform(application, TYPES, null, null, changedTypes());
                         } catch (Exception e) {
                           throw new IllegalStateException(e);
                         }

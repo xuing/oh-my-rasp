@@ -105,10 +105,11 @@ public final class Judge {
       case CONNECT_INSIDE -> isHere && !Address.choosesProtocol(text, part) ? Action.ALLOW
           : isSetting || seen.operation() instanceof Connect connect
               && (caller != Request.Caller.STRANGER && !connect.isAsked(part) || connect.isBackTo(request, part)) ? Action.RECORD : Action.BLOCK;
-      // A client in the same network could go there itself. One from outside may know a name in it, such as the place where
-      // the whole company logs in, but it does not know the numbers.
+      // A client in the same network could go there itself. One from outside does not know the numbers there. It may know a
+      // name, such as the place where the whole company logs in, but a stranger has nothing to ask at it.
       case CONNECT_PRIVATE -> letIn ? Action.RECORD : request == null || request.from() != Request.From.FAR ? Action.ALLOW
-          : seen.operation() instanceof Connect connect && connect.isByName() ? Action.RECORD : Action.BLOCK;
+          : seen.operation() instanceof Connect connect && connect.isByName()
+              && (caller != Request.Caller.STRANGER || !connect.isAsked(part)) ? Action.RECORD : Action.BLOCK;
       // A program that asks itself for a page has no login to get past.
       case MISLEAD_CHECK -> isHere ? Action.ALLOW : Action.BLOCK;
       // Many products have a console for statements and a login of their own that we cannot read. Some servers are asked in
