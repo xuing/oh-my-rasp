@@ -5,12 +5,13 @@
     "fields": "把条目名称、解压目录及实际写入位置对应起来。",
     "limit": "只看压缩包名称不能判定条目写入位置。",
     "methods": [
-      "clearArchiveEntry",
       "afterZipEntryRead",
       "afterZipLookup",
+      "beforeMember",
       "closeArchiveReader"
     ],
     "older_methods": [
+      "clearArchiveEntry",
       "afterArchiveEntry",
       "afterArchiveEntryName"
     ]

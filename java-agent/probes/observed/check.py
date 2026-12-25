@@ -1,0 +1,153 @@
+"""Use libraries as their documentation shows, and compare what the agent saw with what they did.
+
+The agent can only judge what it is shown. Every use runs with ordinary input under the agent that writes down all
+operations, and says itself which of them should be there: the kind, the text, and the content that asked for it. The
+libraries and their versions are in libraries.toml.
+"""
+import argparse
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+import gzip
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import tomllib
+from urllib.parse import unquote_plus
+import zlib
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "common"))
+from agent_jvm import java_major  # noqa: E402
+
+FRAME = ("Observed", "Use")
+SECONDS = 300
+
+
+@dataclass(frozen=True)
+class Use:
+    library: str
+    type: str  # the class that uses it, inside the class of its family
+
+    @property
+    def family(self) -> str:
+        return self.type.split("$")[0]
+
+    @property
+    def name(self) -> str:
+        return f"{self.library}-{self.type.split('$')[1]}"
+
+
+def uses_on(java: int) -> list[Use]:
+    libraries = tomllib.loads((HERE / "libraries.toml").read_text())["library"]
+    return [Use(each["name"], type) for each in libraries if each.get("since", 8) <= java <= each.get("until", 99) for type in each["uses"]]
+
+
+def compile_uses(family: str, uses: list[Use], stage: Path, classes: Path):
+    """The first version of a library that is listed is the one that its uses are compiled with."""
+    jars = [str(stage / library / "*") for library in dict.fromkeys(each.library for each in uses)]
+    sources = [HERE / f"{name}.java" for name in (*FRAME, family)]
+    run = subprocess.run(["javac", "-nowarn", "-proc:none", "-encoding", "UTF-8", "-cp", os.pathsep.join(jars), "-d", classes, *sources],
+                         capture_output=True, text=True)
+    if run.returncode:
+        raise SystemExit(f"{family} does not compile:\n{run.stdout}{run.stderr}")
+
+
+def recorded(file: Path) -> dict[str, list[dict]]:
+    """What the agent saw in each use. A use begins where the program wrote its first file."""
+    found, current = defaultdict(list), None
+    try:
+        with gzip.open(file, "rt", encoding="ascii") as lines:
+            for line in lines:
+                seen = json.loads(line)
+                if seen["operation"] == "UseFile" and seen["texts"][0].endswith("/begin"):
+                    current = Path(seen["texts"][0]).parent.name
+                elif current:
+                    found[current].append(seen)
+    except (EOFError, zlib.error):  # the program ends without closing it
+        pass
+    return found
+
+
+def is_it(seen: dict, operation: str, detail: str | None, text: str, by: str | None, content: str | None) -> bool:
+    asked = seen["content"] or {"kind": None, "text": None}
+    return (seen["operation"] == operation and (seen["detail"] or "").startswith(detail or "") and seen["texts"][0] == text
+            and asked["kind"] == by and (content is None or asked["text"] == content))
+
+
+def shown(seen: dict) -> str:
+    content = seen["content"]
+    return (f"{seen['operation']} {seen['detail'] or ''} {seen['texts'][0]!r}" + (f" for {content['kind']} {content['text']!r}" if content else "")
+            + f"  at {next((frame for frame in seen['stack'] if not frame.startswith('jdk ')), '')}")
+
+
+def run_family(family: str, uses: list[Use], recording: Path, stage: Path, work: Path) -> list[tuple[str, list, list, bool, str]]:
+    """For each use what it says, what was seen, whether it worked, and what the program wrote to its error stream."""
+    work.mkdir()
+    classes, places = work / "classes", work / "uses"
+    classes.mkdir()
+    places.mkdir()
+    compile_uses(family, uses, stage, classes)
+    log = work / "operations.jsonl.gz"
+    # The checks of the class loader find what the agent adds to a class in the wrong way.
+    command = ["java", "-Xverify:all", f"-javaagent:{recording}", "-Dohmyrasp.standalone=true", "-Dohmyrasp.control=none", "-Dohmyrasp.mode=monitor",
+               f"-Dohmyrasp.log={work / 'events.jsonl'}", f"-Dohmyrasp.record={log}", "-cp", classes, "Observed", places]
+    for each in uses:
+        command += [each.name, each.type, stage / each.library]
+    run = subprocess.run(command, cwd=work, capture_output=True, text=True, timeout=SECONDS)
+    said, current = defaultdict(list), None
+    for line in run.stdout.splitlines():
+        if line.startswith("use "):
+            current = line[4:]
+        elif current and re.fullmatch(r"seen( (-|=\S*)){5}", line):
+            said[current].append(tuple(None if word == "-" else unquote_plus(word[1:]) for word in line.split()[1:]))
+        elif current and line == "failed":
+            said[current].append(None)
+    found = recorded(log)
+    return [(each.name, [step for step in said[each.name] if step], found[each.name],
+             each.name in said and None not in said[each.name], run.stderr) for each in uses]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("agent", type=Path, help="not used: the recording agent is this one with a recorder in it")
+    parser.add_argument("--recording", type=Path, required=True, help="the agent that writes down what it sees")
+    parser.add_argument("--libraries", type=Path, required=True, help="directory with a directory for each library")
+    parser.add_argument("--only", default="", help="a regular expression for the family and the name of a use")
+    parser.add_argument("--show", action="store_true", help="print every operation that was seen")
+    args = parser.parse_args()
+    families = defaultdict(list)
+    for each in uses_on(java_major()):
+        if re.search(args.only, f"{each.family} {each.name}"):
+            families[each.family].append(each)
+    failed = steps = 0
+    with tempfile.TemporaryDirectory(prefix="observed-") as tmp, ThreadPoolExecutor(4) as pool:
+        work = Path(tmp).resolve()
+        runs = {family: pool.submit(run_family, family, uses, args.recording.resolve(strict=True), args.libraries.resolve(strict=True), work / family)
+                for family, uses in families.items()}
+        for family, running in runs.items():
+            for name, said, found, worked, errors in running.result():
+                missing = [step for step in said if not any(is_it(seen, *step) for seen in found)]
+                steps += len(said)
+                good = worked and said and not missing
+                failed += not good
+                print(f"{'ok  ' if good else 'FAIL'} {family} {name}: {len(said) - len(missing)} of {len(said)} operations", flush=True)
+                if not worked:
+                    print(f"    it does not work:\n{errors[errors.find(name + ' failed'):][:1500]}")
+                kinds = {step[0] for step in missing}
+                for step in missing:
+                    print(f"    not seen: {step[0]} {step[1] or ''} {step[2]!r}" + (f" for {step[3]} {step[4]!r}" if step[3] else ""))
+                for seen in found:
+                    if args.show or seen["operation"] in kinds and seen["texts"][0].startswith((str(work), "http", "tcp")) or seen["operation"] in kinds - {"UseFile"}:
+                        print(f"      seen: {shown(seen)[:400]}")
+    print(f"{sum(map(len, families.values()))} uses, {steps} operations")
+    if failed:
+        raise SystemExit(f"{failed} use(s) failed")
+
+
+if __name__ == "__main__":
+    main()

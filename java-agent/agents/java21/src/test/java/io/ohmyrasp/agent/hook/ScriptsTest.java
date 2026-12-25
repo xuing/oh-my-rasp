@@ -135,6 +135,24 @@ class ScriptsTest extends ProgramTest {
     allowed(() -> OhMyRaspHooks.beforeWrite("/srv/data/../other/job"));
   }
 
+  /** A member as a library calls it that reads archives by itself. */
+  public record Member(String getFileName) {}
+
+  @Test
+  void aMemberCountsUntilTheProgramGoesOnInTheArchive() {
+    var archive = new Object();
+    OhMyRaspHooks.beforeMember(new Member("../../home/shop/notes.txt"), archive);
+    // To write the file, the program needs a class for the first time, which comes out of another archive.
+    OhMyRaspHooks.afterZipLookup(new Object(), "shop/Copy.class", new Object());
+    refused(() -> OhMyRaspHooks.beforeWrite("/srv/data/../../home/shop/notes.txt"));
+    // Some libraries have a new reader for each member.
+    OhMyRaspHooks.beforeMember(new Member("notes.txt"), new Object());
+    allowed(() -> OhMyRaspHooks.beforeWrite("/srv/data/../../home/shop/notes.txt"));
+    OhMyRaspHooks.beforeMember(new Member("../../home/shop/notes.txt"), archive);
+    OhMyRaspHooks.beforeMember(null, archive);
+    allowed(() -> OhMyRaspHooks.beforeWrite("/srv/data/../../home/shop/notes.txt"));
+  }
+
   @Test
   void aDocumentMayNotBringInAPrivateFile() throws Exception {
     var file = java.net.URI.create("file:/etc/passwd").toURL();

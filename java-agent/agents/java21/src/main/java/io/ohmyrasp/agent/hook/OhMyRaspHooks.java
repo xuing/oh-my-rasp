@@ -98,9 +98,9 @@ public final class OhMyRaspHooks {
   public static void beforeContent(String path, byte[] bytes, int from, int count) { if (!inactive()) Operations.fill(path, bytes, from, count); }
   public static void beforeContent(String path, ByteBuffer buffer) { if (!inactive()) Operations.fill(path, buffer); }
 
-  public static void clearArchiveEntry() { if (!inactive()) Unpacking.entry(null, null); }
   public static void afterZipEntryRead(Object entry, Object archive) { if (!inactive()) Unpacking.entry(entry, archive); }
   public static void afterZipLookup(Object stream, String name, Object archive) { if (!inactive()) Unpacking.found(stream, name, archive); }
+  public static void beforeMember(Object member, Object archive) { if (!inactive()) Unpacking.member(member, archive); }
   public static void closeArchiveReader(Object archive) { if (!inactive()) Unpacking.closed(archive); }
 
   // ---- Connections to others ----

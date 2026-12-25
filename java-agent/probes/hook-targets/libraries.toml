@@ -292,6 +292,38 @@ artifact = "js-scriptengine"
 versions = ["20.3.9", "25.5.5.0.3"]
 why = "GraalJS as a script engine: a release for JDK 8 and a late one."
 
+# --- Archives ----------------------------------------------------------------------------------
+
+[[library]]
+group = "org.apache.commons"
+artifact = "commons-compress"
+versions = ["1.4.1", "1.21", "1.28.0"]
+why = "1.4.1 is in many old applications, 1.21 brought TarFile and an expander that opens the file before the member, 1.28 returns typed members."
+
+[[library]]
+group = "org.apache.ant"
+artifact = "ant"
+versions = ["1.7.1", "1.10.15"]
+why = "The oldest under this name that is still deployed, and a late one; their readers of ZIP and TAR never changed their shape."
+
+[[library]]
+group = "org.codehaus.plexus"
+artifact = "plexus-archiver"
+versions = ["2.2"]
+why = "The last line with a reader of its own; from 2.5 on it uses Commons Compress."
+
+[[library]]
+group = "net.lingala.zip4j"
+artifact = "zip4j"
+versions = ["1.3.3", "2.1.4", "2.12.0"]
+why = "1.x has UnzipEngine, 2.x a task for each kind of extraction, whose arguments changed after 2.1."
+
+[[library]]
+group = "com.github.junrar"
+artifact = "junrar"
+versions = ["4.0.0", "7.5.10"]
+why = "4.0 calls the name of a member getFileNameString, 7.x getFileName."
+
 # --- Spring -------------------------------------------------------------------------------------
 
 [[library]]

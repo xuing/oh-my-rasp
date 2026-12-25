@@ -1,0 +1,82 @@
+# The libraries that this probe uses. One [[library]] is one version of one library, with what it needs and nothing else.
+#
+#   name   the directory of its JARs below build/observed-probe, and its name in the output
+#   jars   what Gradle resolves for it, on one line: java-agent/build.gradle.kts reads this file with a line parser
+#   uses   the classes that use it
+#   since  the first Java that this version runs on, when that is later than 8
+#   until  the last one, when it does not run on the newest
+#
+# The first version of a library is the one that its uses are compiled with. The others show that a hook holds for older
+# and newer ones as well, so take the oldest that is still common, and the newest.
+
+# --- Archives ------------------------------------------------------------------------------------
+
+[[library]]
+name = "jdk"
+jars = []
+uses = ["Archives$ZipStream", "Archives$JarOfTheJdk", "Archives$ZipFileSystem"]
+
+[[library]]
+name = "commons-compress-1.28.0"
+jars = ["org.apache.commons:commons-compress:1.28.0", "org.tukaani:xz:1.10"]
+uses = ["Archives$CommonsCompressZipFile", "Archives$CommonsCompressZip", "Archives$CommonsCompressTar", "Archives$CommonsCompressCpio", "Archives$CommonsCompressAr", "Archives$CommonsCompress7z", "Archives$CommonsCompressExpandsZip", "Archives$CommonsCompressExpandsTar"]
+
+[[library]]
+name = "commons-compress-1.21"
+jars = ["org.apache.commons:commons-compress:1.21"]
+uses = ["Archives$CommonsCompressExpandsZip", "Archives$CommonsCompressExpandsTar"]
+
+[[library]]
+name = "commons-compress-1.4.1"
+jars = ["org.apache.commons:commons-compress:1.4.1"]
+uses = ["Archives$CommonsCompressZipFile", "Archives$CommonsCompressZip", "Archives$CommonsCompressTar", "Archives$CommonsCompressCpio", "Archives$CommonsCompressAr"]
+
+[[library]]
+name = "ant-1.10.15"
+jars = ["org.apache.ant:ant:1.10.15"]
+uses = ["Archives$AntUnzip", "Archives$AntUntar"]
+
+[[library]]
+name = "ant-1.7.1"
+jars = ["org.apache.ant:ant:1.7.1"]
+uses = ["Archives$AntUnzip", "Archives$AntUntar"]
+
+[[library]]
+name = "plexus-archiver-4.10.4"
+jars = ["org.codehaus.plexus:plexus-archiver:4.10.4", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Archives$Plexus"]
+
+[[library]]
+name = "plexus-archiver-2.2"
+jars = ["org.codehaus.plexus:plexus-archiver:2.2", "org.codehaus.plexus:plexus-container-default:1.0-alpha-30"]
+uses = ["Archives$Plexus"]
+
+[[library]]
+name = "zip4j-2.12.0"
+jars = ["net.lingala.zip4j:zip4j:2.12.0"]
+uses = ["Archives$Zip4j", "Archives$Zip4jStream"]
+
+[[library]]
+name = "zip4j-2.1.4"
+jars = ["net.lingala.zip4j:zip4j:2.1.4"]
+uses = ["Archives$Zip4j", "Archives$Zip4jStream"]
+
+[[library]]
+name = "zip4j-1.3.3"
+jars = ["net.lingala.zip4j:zip4j:1.3.3"]
+uses = ["Archives$Zip4jBefore2"]
+
+[[library]]
+name = "zt-zip-1.17"
+jars = ["org.zeroturnaround:zt-zip:1.17"]
+uses = ["Archives$ZtZip"]
+
+[[library]]
+name = "junrar-7.5.10"
+jars = ["com.github.junrar:junrar:7.5.10", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Archives$Junrar"]
+
+[[library]]
+name = "junrar-4.0.0"
+jars = ["com.github.junrar:junrar:4.0.0", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Archives$Junrar"]
