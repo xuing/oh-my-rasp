@@ -96,7 +96,7 @@ public final class Findings {
     for (Pattern pattern : HookEmission.policy().compiledPatternsFor(rule)) {
       if (!pattern.matcher(text).find()) continue;
       HookEmission.emit(Detection.log(RuleIds.hookOf(rule), rule, 70, "The text matches a pattern of the policy", request,
-          Map.of(rule.equals("sql_regex") ? "query" : "expression", text, "regex", pattern.pattern(), "decision_basis", "policy_regex")), started);
+          Map.of(rule.equals("sql_regex") ? "query" : "code", text, "regex", pattern.pattern(), "decision_basis", "policy_regex")), started);
       return;
     }
   }
