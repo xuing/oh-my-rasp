@@ -62,7 +62,7 @@ A script generates this table from the hooks, the rules, and the test scripts in
 | Where the agent watches | 20 ASM hook modules (`agents/java21`) | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
 | Detection rules | 39, of which the rule cases show 25 at work on attacks to stop and on look-alikes to allow | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
 | Exploit replay suite | 139 scenarios across 53 [Vulhub](https://github.com/vulhub/vulhub) roots (130 CVEs tracked) | [vulhub-coverage.md](docs/development/vulhub-coverage.md) |
-| Ordinary use that must pass | 98 rule cases on every tested JDK and 35 more operations in the unit tests; stopping one fails the test | [RULE-CASES.md](java-agent/docs/RULE-CASES.md), [ordinary.txt](java-agent/core/src/test/resources/ordinary.txt) |
+| Ordinary use that must pass | 99 rule cases on every tested JDK and 35 more operations in the unit tests; stopping one fails the test | [RULE-CASES.md](java-agent/docs/RULE-CASES.md), [ordinary.txt](java-agent/core/src/test/resources/ordinary.txt) |
 | Supported JVMs | One JAR for JDK 8 and later (`javax.servlet` & `jakarta.servlet`); probes run it on JDK 8, 11, 17, 21, and 25 | [docs/agent.md](docs/agent.md) |
 <!-- END GENERATED metrics -->
 

@@ -99,6 +99,7 @@ OPS = {
     "beans.decode": ({"document"}, {"witness", "returns"}),
     "java.compile": ({"source"}, {"api"}),
     "xpath.evaluate": ({"expression"}, set()),
+    "token.check": ({"secret"}, set()),                       # whether the bearer token of the request is signed with it
     **{op: ({"text"}, set()) for op in LIBRARIES},
 }
 LISTS = ("argv", "env")
