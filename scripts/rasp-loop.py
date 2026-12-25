@@ -121,10 +121,10 @@ def run_scorecard(
         rc_br, out_br, secs_br = run_cmd(["bash", "java-agent/scripts/check-agent.sh", "--line", lines, "benign-app-replay"], env=env)
         steps.append({"name": "benign-app-replay", "ok": rc_br == 0, "seconds": secs_br, "lines": lines, "tail": report_lines(out_br, 10)})
 
-    # 4. Full real-container runtime + Vulhub replay (full mode)
+    # 4. The playground on every Tomcat, and the Vulhub replay (full mode)
     if mode == "full":
-        rc_rb, out_rb, secs_rb = run_cmd(["bash", "java-agent/acceptance/runtime/request-body.sh"], env=env)
-        steps.append({"name": "runtime-request-body", "ok": rc_rb == 0, "seconds": secs_rb, "tail": report_lines(out_rb, 10)})
+        rc_rb, out_rb, secs_rb = run_cmd(["bash", "java-agent/acceptance/runtime/tomcat.sh"], env=env)
+        steps.append({"name": "playground", "ok": rc_rb == 0, "seconds": secs_rb, "tail": report_lines(out_rb, 10)})
 
         if vulhub_root and Path(vulhub_root).is_dir():
             replay_env = {**env, "OHMYRASP_VULHUB_ROOT": vulhub_root}

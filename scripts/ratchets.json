@@ -10,8 +10,8 @@
     "daemon/src/decision/": 32768,
     "daemon/src/uploader.rs": 4678,
     "daemon/src/uploader/": 32768,
-    "java-agent/playgrounds/jakarta/src/main/java/io/ohmyrasp/playground/": 36864,
-    "java-agent/playgrounds/jakarta/src/main/java/io/ohmyrasp/playground/VulnerableServlet.java": 16800
+    "java-agent/playgrounds/javax/src/main/java/io/ohmyrasp/playground/": 8192,
+    "java-agent/playgrounds/javax/src/main/java/io/ohmyrasp/playground/PlaygroundServlet.java": 3641
   },
   "invariants": {
     "hook_registry_instanceof": 0,

@@ -17,7 +17,7 @@ Separates quick local verification (< 1-5 min) from heavy 10+ minute container m
 
   Tier 3 — full (10+ min heavy acceptance / nightly CI):
     Everything in `standard` plus `agent-probes` and `rule-cases` on every JDK the agent is tested
-    on, Tomcat LTS runtime replay (`java25.sh`), and all Vulhub Java targets via `scripts/vulhub_runner.py` (supporting `--shard`, `--resume`, `--filter`).
+    on, the playground on every Tomcat line, and all Vulhub Java targets via `scripts/vulhub_runner.py` (supporting `--shard`, `--resume`, `--filter`).
 """
 from __future__ import annotations
 
@@ -296,13 +296,7 @@ def main(argv: list[str] | None = None) -> int:
                 "All packaged probes on every JDK the agent is tested on",
                 f"java-agent/scripts/check-agent.sh --line {gates.ALL_LINES} all",
             ),
-            Step(
-                "tomcat-java25",
-                "Tomcat 11/10/9 runtime acceptance on JDK 25 (isolated compose project with teardown)",
-                "cd java-agent && COMPOSE_PROJECT_NAME=ohmyrasp-test-full bash -c "
-                "'set -euo pipefail; trap \"docker compose down --remove-orphans >/dev/null 2>&1 || true\" EXIT; "
-                "bash acceptance/runtime/java25.sh'",
-            ),
+            Step("playground", "The playground on every Tomcat line, with and without the agent", "java-agent/acceptance/runtime/tomcat.sh"),
         ])
         if not args.skip_vulhub:
             vh_cmd = [

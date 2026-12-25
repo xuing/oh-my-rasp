@@ -32,14 +32,17 @@ RATCHETS_FILE = Path(__file__).resolve().parent / "ratchets.json"
 sys.path.insert(0, str(ROOT / "java-agent" / "scripts"))
 import rule_catalogue  # noqa: E402
 
-# Invariants that a base branch may still list under another name, or that measured something the repository no
-# longer contains (None). Any other invariant that goes missing is a relaxed bound.
-REPLACED_INVARIANTS: dict[str, str | None] = {
+# Bounds that a base branch may still list under another name, or that measured something the repository no longer
+# contains (None). Any other bound that goes missing is a relaxed one.
+PLAYGROUND = "java-agent/playgrounds/{}/src/main/java/io/ohmyrasp/playground/"
+REPLACED: dict[str, str | None] = {
     "backport_hooks_facade_violations": None,
     "fp_report_false_positives": None,
     "primary_hooks_facade_violations": "hooks_facade_violations",
     "registry_unmapped_primary": "registry_unmapped_rules",
     "rule_cases_divergences": None,
+    PLAYGROUND.format("jakarta"): PLAYGROUND.format("javax"),
+    PLAYGROUND.format("jakarta") + "VulnerableServlet.java": PLAYGROUND.format("javax") + "PlaygroundServlet.java",
 }
 
 
@@ -265,8 +268,8 @@ def check_monotonic_against(
     """Verify candidate_baseline neither deletes tracked keys nor raises any ceiling vs base_baseline.
 
     When `renames` maps an old tracked path to a new path detected by `git diff -M`, a renamed
-    `code_bytes` key may move to its new path provided the ceiling does not increase. An invariant
-    may move to its replacement in REPLACED_INVARIANTS on the same terms.
+    `code_bytes` key may move to its new path provided the ceiling does not increase. Any
+    key may move to its replacement in REPLACED on the same terms.
     """
     violations: list[str] = []
     rename_map = renames or {}
@@ -279,10 +282,10 @@ def check_monotonic_against(
                 renamed = rename_map[key]
                 if renamed in cand_map:
                     cand_key = renamed
-            if cand_key not in cand_map and section == "invariants" and key in REPLACED_INVARIANTS:
-                if REPLACED_INVARIANTS[key] is None:
+            if cand_key not in cand_map and key in REPLACED:
+                if REPLACED[key] is None:
                     continue
-                cand_key = REPLACED_INVARIANTS[key]
+                cand_key = REPLACED[key]
             if cand_key not in cand_map:
                 hint = (
                     "; if renamed, ensure git detects the move"

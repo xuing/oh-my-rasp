@@ -1,0 +1,19 @@
+[
+  {"name": "Command injection", "path": "/rasp/ping", "parameter": "host", "ordinary": "localhost", "attack": "localhost; id", "rule": "command_grammar", "shows": "uid="},
+  {"name": "Program chosen by the request", "path": "/rasp/run", "parameter": "program", "ordinary": null, "attack": "id", "rule": "start_program", "shows": "uid="},
+  {"name": "Path traversal, reading a file", "path": "/rasp/read", "parameter": "name", "ordinary": "2026/weekly.txt", "attack": "../../../../../../../../etc/passwd", "rule": "read_private", "shows": "root:"},
+  {"name": "Path traversal, listing a folder", "path": "/rasp/list", "parameter": "folder", "ordinary": "2026", "attack": "../../../../../../../../etc", "rule": "read_elsewhere", "shows": "passwd"},
+  {"name": "Page written into the application", "path": "/rasp/save", "parameter": "name", "ordinary": "shopping.txt", "attack": "shopping.jsp", "rule": "write_runnable", "shows": "saved shopping.jsp"},
+  {"name": "Path traversal, writing a file", "path": "/rasp/save", "parameter": "name", "ordinary": "shopping.txt", "attack": "../../../../../../../../tmp/shopping.txt", "rule": "write_elsewhere", "shows": "saved ../../../../../../../../tmp/shopping.txt"},
+  {"name": "Upload of a page", "path": "/rasp/upload", "parameter": "file", "ordinary": "photo.txt", "attack": "photo.jsp", "rule": "write_runnable", "shows": "saved photo.jsp"},
+  {"name": "Request to an address of the client's choice (SSRF)", "path": "/rasp/fetch", "parameter": "url", "ordinary": null, "attack": "file:///etc/passwd", "rule": "connect_inside", "shows": "root:"},
+  {"name": "JNDI lookup", "path": "/rasp/lookup", "parameter": "name", "ordinary": "java:comp/env", "attack": "ldap://127.0.0.1:1389/Exploit", "rule": "load_code", "shows": "CommunicationException"},
+  {"name": "SQL injection", "path": "/rasp/sql", "parameter": "value", "ordinary": "alice", "attack": "' OR '1'='1", "rule": "query_grammar", "shows": "rows=2"},
+  {"name": "XPath injection", "path": "/rasp/xpath", "parameter": "value", "ordinary": "alice", "attack": "' or '1'='1", "rule": "query_grammar", "shows": "found=2"},
+  {"name": "Code in a JDBC address", "path": "/rasp/database", "parameter": "name", "ordinary": "orders", "attack": "orders;INIT=CREATE ALIAS SHELL AS 'void shell(String c) throws Exception { Runtime.getRuntime().exec(c)\\; }'", "rule": "load_code", "shows": "SHELL"},
+  {"name": "Java deserialization", "path": "/rasp/object", "parameter": "data", "ordinary": "rO0ABXQADHRocmVlIGFwcGxlcw==", "attack": "rO0ABXNyAB1jb20uc3VuLnJvd3NldC5KZGJjUm93U2V0SW1wbONAd3cEOsKgAgAAeHA=", "rule": "create_type", "shows": "JdbcRowSetImpl"},
+  {"name": "XMLDecoder", "path": "/rasp/bean", "parameter": "document", "ordinary": "<java><string>hello</string></java>", "attack": "<java><object class=\"java.lang.ProcessBuilder\"><array class=\"java.lang.String\" length=\"1\"><void index=\"0\"><string>id</string></void></array><void method=\"start\"/></object></java>", "rule": "start_program", "shows": "ProcessBuilder"},
+  {"name": "External entity (XXE)", "path": "/rasp/xml", "parameter": "document", "ordinary": "<order>3 apples</order>", "attack": "<!DOCTYPE order [<!ENTITY file SYSTEM \"file:///etc/passwd\">]><order>&file;</order>", "rule": "read_private", "shows": "root:"},
+  {"name": "Expression injection (SpEL)", "path": "/rasp/expression", "parameter": "field", "ordinary": null, "attack": "T(java.lang.Runtime).getRuntime().exec('id')", "rule": "write_code", "shows": "Process"},
+  {"name": "Template injection (Velocity)", "path": "/rasp/template", "parameter": "text", "ordinary": "Best regards", "attack": "#set($c=$name.getClass().forName('java.lang.Runtime'))$c.getRuntime().exec('id')", "rule": "write_code", "shows": "Process"}
+]

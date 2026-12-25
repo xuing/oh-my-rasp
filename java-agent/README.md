@@ -59,7 +59,7 @@ For the Shirudo locked daemonless JAR (`ohmyrasp.jar`), `META-INF/ohmyrasp-shiru
 
 - **Unit tests:** `agents/java21/src/test` covers the hooks, what the agent finds out about an operation, events, policy evaluation, `AgentRuntime`, and Shirudo standalone defaults. `core/src/test` covers the judgement, `shared/src/test` the launcher, the shared rules and the recorder of request bodies, and `agents/all/src/test` covers the lowering of lambdas.
 - **Probes:** `scripts/check-agent.sh --line java8 <probe>` runs the packaged JAR on JDK 8; `java11`, `java17`, `java21` and `java25` name the other JDKs, and `--help` lists the probes.
-- **Acceptance suite:** `acceptance/runtime/java25.sh` (Tomcat 11/10/9 on JDK 25), `acceptance/runtime/java{8,11,17,21,25}.sh`, and the `acceptance/vulhub/*/*.sh` scenarios boot real applications and assert detection and blocking. The `runtime/java*.sh` suites still look for the rule names of the earlier agent and fail with the present one.
+- **Acceptance suite:** `acceptance/runtime/tomcat.sh` (the playground on Tomcat 8.5 to 11 and Java 8 to 25) and the `acceptance/vulhub/*/*.sh` scenarios boot real applications and assert detection and blocking.
 - **Ordinary use:** the benign cases in [`docs/RULE-CASES.md`](docs/RULE-CASES.md) and the operations in `core/src/test/resources/ordinary.txt` come close to an attack and must pass. The `benign-app-replay` probe sends ordinary traffic to a servlet application in block mode.
 
 ## Module layout
@@ -84,8 +84,8 @@ java-agent/
 ├── contracts/                        example files the agent and the daemon are both tested against
 ├── probes/                           packaged-agent probes, one directory each; run.py runs them
 ├── rules/                            rule scope descriptions (general.json, product.json)
-├── playgrounds/                     comparative servlet test apps (Jakarta & Javax)
-├── acceptance/                       runtime/ JDK suites, vulhub/<component>/ scenarios, lib/
+├── playgrounds/                     a servlet with a hole at every address, for Tomcat 8.5 to 11
+├── acceptance/                       runtime/ the playground on every Tomcat, vulhub/<component>/ scenarios, lib/
 ├── verification/                     TLA+ model of serialization-filter composition
 ├── scripts/                          generators and ledger checks
 └── docs/                             generated DETECTION-COVERAGE.md, RULE-CASES.md and HOOK-TARGETS.md

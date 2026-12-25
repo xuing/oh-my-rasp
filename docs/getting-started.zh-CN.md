@@ -260,7 +260,7 @@ curl -i -G --data-urlencode "value=' OR '1'='1" \
 curl -s "http://localhost:${OHMYRASP_DAEMON_CONSOLE_PORT:-7070}/api/events?limit=5"
 ```
 
-如果请求返回 `200 rows=1`，说明卷里仍保留着之前运行或在控制台切换时写入的 `monitor` 模式。执行 `docker compose -f docker-compose.daemon.yml down -v` 重置卷即可。
+如果请求返回 `200 rows=2`，说明卷里仍保留着之前运行或在控制台切换时写入的 `monitor` 模式。执行 `docker compose -f docker-compose.daemon.yml down -v` 重置卷即可。
 
 在浏览器中打开 `http://localhost:7070`。daemon 控制台显示攻击日志、运行模式开关，以及触发次数最多的那些检测算法的开关。**Business latency impact** 面板显示单次 hook 调用耗时的分位数，样本来自实时流量（包括演示自带的健康检查）。
 
@@ -281,10 +281,7 @@ docker compose up -d --build
 | 10 | `http://localhost:18082/rasp/ui` | `http://localhost:18083/rasp/ui` |
 | 11 | `http://localhost:18084/rasp/ui` | `http://localhost:18085/rasp/ui` |
 
-`/rasp/ui` 列出 SQL 注入、命令注入、JNDI、反序列化、XXE、文件访问、SSRF 和表达式注入的测试用例。在受保护的端口上，被拦截的用例会跳转到 `/rasp/blocked`，事件写在 `java-agent/logs/tomcat{9,10,11}-protected/events.jsonl`。有两类用例不会被拦截：
-
-- 大多数用例返回 `500` 和 `NoSuchMethodException`。它们调用的是旧版 Agent 的方法，在应用里什么也没做。
-- 如果用例的输入恰好也是靶场自己代码里的默认值，Agent 会把它当成程序自己写的内容放行。`/rasp/file/read?path=/etc/passwd` 就是这样通过的，换成 `/rasp/file/read?path=/etc/shadow` 则会被拦截。
+`/rasp/ui` 列出 SQL 注入、命令注入、JNDI、反序列化、XXE、文件访问、SSRF 和表达式注入的测试用例。每个用例有一个攻击和一个正常请求，发送的内容可以修改。在受保护的端口上，被拦截的攻击会跳转到 `/rasp/blocked`，事件写在 `java-agent/logs/tomcat{9,10,11}-protected/events.jsonl`。
 
 ## 5. 本地开发环境搭建
 

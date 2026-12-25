@@ -261,7 +261,7 @@ Expected result: `HTTP/1.1 302` with `Location: /rasp/blocked?hook=sql&algorithm
 curl -s "http://localhost:${OHMYRASP_DAEMON_CONSOLE_PORT:-7070}/api/events?limit=5"
 ```
 
-If the request returns `200 rows=1`, the volume still holds `monitor` from an earlier run or a console switch. Reset the volume with `docker compose -f docker-compose.daemon.yml down -v`.
+If the request returns `200 rows=2`, the volume still holds `monitor` from an earlier run or a console switch. Reset the volume with `docker compose -f docker-compose.daemon.yml down -v`.
 
 Open `http://localhost:7070` in a browser. The daemon console shows the attack log, a switch for the mode, and switches for the detection algorithms that fired most often. The **Business latency impact** panel shows percentiles of the time that single hook calls took. The samples come from live traffic, including the demo's health check.
 
@@ -282,10 +282,7 @@ docker compose up -d --build
 | 10 | `http://localhost:18082/rasp/ui` | `http://localhost:18083/rasp/ui` |
 | 11 | `http://localhost:18084/rasp/ui` | `http://localhost:18085/rasp/ui` |
 
-`/rasp/ui` lists test cases for SQL and command injection, JNDI, deserialization, XXE, file access, SSRF and expression injection. On a protected port, a blocked case leads to `/rasp/blocked`, and its event is in `java-agent/logs/tomcat{9,10,11}-protected/events.jsonl`. Two kinds of cases are not blocked:
-
-- Most cases answer `500` with `NoSuchMethodException`. They call a method of an earlier agent and do nothing in the application.
-- A case passes when its input is also a default value in the playground's own code, because the agent takes such a text for the program's own. `/rasp/file/read?path=/etc/passwd` passes for this reason; `/rasp/file/read?path=/etc/shadow` is blocked.
+`/rasp/ui` lists test cases for SQL and command injection, JNDI, deserialization, XXE, file access, SSRF and expression injection. Each has an attack and an ordinary request, and you can change what is sent. On a protected port, a blocked attack leads to `/rasp/blocked`, and its event is in `java-agent/logs/tomcat{9,10,11}-protected/events.jsonl`.
 
 ## 5. Local Development Setup
 
