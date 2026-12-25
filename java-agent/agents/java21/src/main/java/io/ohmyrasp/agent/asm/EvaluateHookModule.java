@@ -55,6 +55,7 @@ final class EvaluateHookModule extends HookTable {
         jiffle     it/geosolutions/jaiext/jiffle/JiffleBuilder                  FIRST            script
         script     *ScriptEngine                                                FIRST            eval compile
         script     *ScriptEngineImpl                                            FIRST            eval compile
+        script     */nashorn/internal/runtime/Context                           FIRST            eval
         groovy     groovy/lang/GroovyShell                                      FIRST            evaluate parse
         groovy     groovy/lang/GroovyClassLoader                                GroovyCodeSource parseClass
         javascript org/mozilla/javascript/Context                               FIRST            evaluateString compileString compileFunction

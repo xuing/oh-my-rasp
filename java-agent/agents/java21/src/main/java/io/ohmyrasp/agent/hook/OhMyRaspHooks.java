@@ -109,6 +109,8 @@ public final class OhMyRaspHooks {
   public static void beforeContent(String path, byte[] bytes) { if (!inactive()) Operations.fill(path, bytes, 0, bytes == null ? 0 : bytes.length); }
   public static void beforeContent(String path, byte[] bytes, int from, int count) { if (!inactive()) Operations.fill(path, bytes, from, count); }
   public static void beforeContent(String path, ByteBuffer buffer) { if (!inactive()) Operations.fill(path, buffer); }
+  public static void beforeContent(String path, ByteBuffer[] buffers, int from, int count) { if (!inactive()) Operations.fill(path, buffers, from, count); }
+  public static void beforeContent(String path, String text) { if (!inactive()) Operations.fill(path, text); }
 
   public static void afterZipEntryRead(Object entry, Object archive) { if (!inactive()) Unpacking.entry(entry, archive); }
   public static void afterZipLookup(Object stream, String name, Object archive) { if (!inactive()) Unpacking.found(stream, name, archive); }

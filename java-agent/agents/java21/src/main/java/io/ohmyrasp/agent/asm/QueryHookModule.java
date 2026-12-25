@@ -26,7 +26,8 @@ final class QueryHookModule extends HookTable {
         LDAP       org/apache/directory/api/ldap/model/filter/FilterParser          FIRST   parse
         LDAP       org/apache/directory/api/ldap/model/message/SearchRequestImpl    FIRST   setFilter
         LDAP       org/ldaptive/filter/FilterParser                                 FIRST   parse
-        XPATH      com/sun/org/apache/xpath/internal/jaxp/XPath*                    FIRST   evaluate compile
+        XPATH      com/sun/org/apache/xpath/internal/jaxp/XPath*                    FIRST   evaluate evaluateExpression compile
+        XPATH      com/sun/org/apache/xpath/internal/domapi/XPathEvaluatorImpl      FIRST   createExpression
         XPATH      org/apache/xpath/jaxp/XPath*                                     FIRST   evaluate compile
         XPATH      org/apache/xpath/XPathAPI                                        FIRST   eval
         XPATH      org/apache/xpath/CachedXPathAPI                                  FIRST   eval
