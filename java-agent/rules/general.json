@@ -19,7 +19,7 @@
     "known_attack": "The operation is one that no application needs: a shell connected to another machine, a lookup at a service that tells attackers their attack works, a chart that runs a command when it is drawn, or a database driver told to run a script from elsewhere.",
     "command_semantic_decision": "The optional decision model judged a suspicious command, from its arguments and the request, to be an attack.",
     "deserialization_semantic_decision": "The optional decision model judged a suspicious deserialization, from the class and the request, to be an attack.",
-    "eval_regex": "Code the application evaluates matches a regular expression from the policy, or the built-in one for code hidden by encoding. Checked only when the policy has a rule for it.",
+    "eval_regex": "Code the application evaluates matches a regular expression from the policy. Checked only when the policy has a rule for it.",
     "expression_semantic_decision": "The optional decision model judged a suspicious expression or script, from its text and the request, to be an attack.",
     "fileUpload_semantic_decision": "The optional decision model judged a suspicious file upload, from the file name and the request, to be an attack.",
     "jndi_semantic_decision": "The optional decision model judged a suspicious JNDI lookup, from the name and the request, to be an attack.",
