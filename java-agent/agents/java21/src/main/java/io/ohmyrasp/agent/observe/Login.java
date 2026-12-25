@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.observe;
 import io.ohmyrasp.agent.core.Request.Caller;
 import java.lang.ref.WeakReference;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -17,9 +18,12 @@ public final class Login {
   // Products with a login of their own keep whom they let in under a name of their own. One belongs here when the product sets
   // it only after it has checked who the client is, and never for a guest.
   private static final Set<String> IN_SESSION = Set.of("userLogin" /* OFBiz */);
-  /** These look the client up again for each request. */
-  private static final Set<String> IN_REQUEST = Set.of("XXL_JOB_LOGIN_IDENTITY" /* XXL-JOB 2 */, "xxl_sso_user" /* XXL-SSO, as in XXL-JOB 3 */,
-      "session.user" /* DolphinScheduler */);
+  /** These look the client up again for each request. The calls lead from what they keep there to him. */
+  private static final Map<String, String[]> IN_REQUEST = Map.of(
+      "XXL_JOB_LOGIN_IDENTITY" /* XXL-JOB 2 */, new String[0],
+      "xxl_sso_user" /* XXL-SSO, as in XXL-JOB 3 */, new String[0],
+      "session.user" /* DolphinScheduler */, new String[0],
+      "org.apache.solr.servlet.HttpSolrCall" /* Solr */, new String[] {"getReq", "getUserPrincipal"});
 
   private Login() {}
 
@@ -110,7 +114,10 @@ public final class Login {
 
   /** Struts takes a name that it does not know for an expression, so we only ask for one that is there. */
   private static boolean isInRequest(Object request) {
-    for (String name : Ask.names(request, "getAttributeNames")) if (IN_REQUEST.contains(name) && Ask.with(request, "getAttribute", name) != null) return true;
+    for (String name : Ask.names(request, "getAttributeNames")) {
+      String[] calls = IN_REQUEST.get(name);
+      if (calls != null && Ask.of(Ask.with(request, "getAttribute", name), calls) != null) return true;
+    }
     return false;
   }
 

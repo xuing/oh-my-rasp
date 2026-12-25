@@ -90,6 +90,17 @@ class CallerTest extends ProgramTest {
     assertEquals(Caller.NOT_KNOWN, caller(page().header("Cookie", name + "=7b7d").with(name, "alice")));
   }
 
+  /** What Solr keeps in each request that it answers. */
+  public record SolrCall(Object getReq) {}
+
+  /** Solr puts his name around the request for its own use, after it compared his password. */
+  @Test
+  void solrKnowsHim() {
+    String name = "org.apache.solr.servlet.HttpSolrCall";
+    assertEquals(Caller.LET_IN, caller(page().attribute(name, new SolrCall(new FakeRequest.Wrapper(page(), "alice")))));
+    assertEquals(Caller.NOT_KNOWN, caller(page().attribute(name, new SolrCall(page())).with("getReq", "alice")));
+  }
+
   /** As in Struts, which evaluates the name of an attribute that it does not have. */
   public record Evaluating(FakeRequest getRequest) {
     public Enumeration<String> getAttributeNames() {

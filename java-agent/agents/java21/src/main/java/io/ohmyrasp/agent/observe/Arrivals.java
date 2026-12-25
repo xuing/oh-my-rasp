@@ -23,6 +23,7 @@ import java.nio.channels.AsynchronousSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
@@ -453,12 +454,18 @@ public final class Arrivals {
 
   /** The program has answered {@code request}, and its login still knows the client. */
   static void answered(Object request, boolean isAwaited) {
-    // Nobody sets anything up by looking at a page.
+    // Nobody sets anything up by looking at a page. But the program may go on with it, and fetch what it names.
     boolean looks = Ask.text(request, "getMethod").equals("GET");
-    if (!any() || looks && !isAwaited || !(served(request) instanceof Arrival message)) return;
+    if (!any() || looks && !isAwaited && !namesAddress() || !(served(request) instanceof Arrival message)) return;
     Caller client = Login.caller(request);
     if (looks) message.known(client);
     else message.answered(client);
+  }
+
+  /** Whether the request that this thread serves names a whole address. Few pages do, so it costs little to ask who wants to see one. */
+  private static boolean namesAddress() {
+    for (List<String> values : OhMyRaspHooks.currentRequest().parameters().values()) for (String value : values) if (value.contains("://")) return true;
+    return false;
   }
 
   /** What this thread read last, or null. */

@@ -139,6 +139,22 @@ class ConnectionsTest extends ProgramTest {
     assertEquals(List.of("connect_private " + (isLetIn ? "log" : "block")), events());
   }
 
+  /** As Solr copies an index: it answers at once, and a thread of its own goes there. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aThreadThatGoesOnAfterTheAnswerKnowsWhatTheLoginSaid(boolean isLetIn) {
+    String machine = "http://10.0.0." + (isLetIn ? 35 : 36) + "/index";
+    String page = "/copy?from=" + machine.replace(":", "%3A").replace("/", "%2F");
+    arrives("netty", "GET " + page + " HTTP/1.1\r\nHost: shop\r\n\r\n");
+    serve(FakeRequest.get(page).from("192.0.2.1", 4711).user(isLetIn ? "alice" : null), () -> {});
+    CompletableFuture.runAsync(() -> {
+      Executable goes = () -> OhMyRaspHooks.beforeUrlOpen(URI.create(machine).toURL());
+      if (isLetIn) allowed(goes);
+      else refused(goes);
+    }).join();
+    assertEquals(List.of("connect_private " + (isLetIn ? "log" : "block")), events());
+  }
+
   /** As in STOMP, where a client says which host it speaks to. */
   @Test
   void everyMachineCallsItselfLocalhost() {
