@@ -5,6 +5,8 @@ import io.ohmyrasp.agent.core.Tokens.Kind;
 import io.ohmyrasp.agent.core.Tokens.Token;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Cuts a text into the tokens of its language, from the front. White space separates tokens and is not one. An end that is
@@ -13,6 +15,8 @@ import java.util.List;
 final class Lexer {
   /** What a template of the usual kind has in front of an expression, and most languages in the middle of a text. */
   private static final String[] HOLES = {"${", "#{"};
+  /** What a browser compares a text with. It stands where a script wants a value, and nothing in it is a text of its own. */
+  private static final Pattern PATTERN = Pattern.compile("(?<=(?:[(,=:\\[!&|?{;*%~^<>]|(?<!\\+)\\+|(?<!-)-|\\b(?:return|typeof|case|in|void))\\s{0,9})/(?:[^/\\\\\\[\n\r]|\\\\.|\\[(?:[^\\]\\\\\n\r]|\\\\.)*+\\])++/");
   /** So many characters a name has at most. */
   private static final int NAME = 128;
   /** Nobody writes texts so deep in the code of others, or so many pieces of code without their ends. */
@@ -42,10 +46,14 @@ final class Lexer {
       return list;
     }
     for (int at = 0; at < text.length(); ) {
-      boolean isBlank = Character.isWhitespace(text.charAt(at)) && !(text.charAt(at) == '\n' && language.use == Use.COMMANDS);
-      at = isBlank ? at + 1 : next(at);
+      at = isBlank(text.charAt(at)) ? at + 1 : next(at);
     }
     return list;
+  }
+
+  /** A command ends with its line, and a browser takes a few more signs for a blank. */
+  private boolean isBlank(char c) {
+    return Character.isWhitespace(c) ? c != '\n' || language.use != Use.COMMANDS : language == Language.PAGE && (Character.isSpaceChar(c) || c == '\ufeff');
   }
 
   private int add(Kind kind, int from, int to, boolean closed) {
@@ -123,17 +131,22 @@ final class Lexer {
     char c = text.charAt(from);
     for (String opening : language.lineComments) {
       if (!text.startsWith(opening, from) || language.use == Use.COMMANDS && !startsWord(from)) continue;
-      int end = text.indexOf('\n', from);
-      return add(Kind.COMMENT, from, end < 0 ? text.length() : end, true);
+      int end = from;
+      while (end < text.length() && !language.endsLine(text.charAt(end))) end++;
+      return add(Kind.COMMENT, from, end, true);
     }
     if (language.blockComments && text.startsWith("/*", from)) {
       int end = text.indexOf("*/", from + 2);
       return add(Kind.COMMENT, from, end < 0 ? text.length() : end + 2, end >= 0);
     }
+    if (c == '/' && language == Language.PAGE) {
+      Matcher pattern = PATTERN.matcher(text).region(from, text.length()).useTransparentBounds(true);
+      if (pattern.lookingAt()) return add(Kind.TEXT, from, pattern.end(), true);
+    }
     if (language.quotes.indexOf(c) >= 0 || c == '/' && language.use == Use.LINES && isPattern(from)) return literal(from);
     int end = language == Language.SQL ? endInDialect(from) : -1;
     if (end > 0) return add(Kind.LITERAL, from, end, true);
-    boolean escapes = language == Language.SHELL;
+    boolean escapes = language == Language.SHELL || language == Language.PAGE;
     if (language.inWord(c) || escapes && c == '\\') {
       int to = from;
       while (to < text.length() && (language.inWord(text.charAt(to)) || escapes && text.charAt(to) == '\\')) to += escapes && text.charAt(to) == '\\' ? 2 : 1;
@@ -155,10 +168,11 @@ final class Lexer {
     boolean triple = language.use == Use.LINES && quote != '/' && text.startsWith(String.valueOf(new char[] {quote, quote, quote}), from);
     int size = triple ? 3 : 1;
     int said = from;
-    for (int at = from + size; at < text.length(); at++) {
+    boolean isLine = language == Language.PAGE && quote != '`';
+    for (int at = from + size; at < text.length() && !(isLine && "\n\r".indexOf(text.charAt(at)) >= 0); at++) {
       char c = text.charAt(at);
       if (c == '\\' && backslash) {
-        at++;
+        at += isLine && text.startsWith("\r\n", at + 1) ? 2 : 1;
       } else if (c == quote) {
         boolean twice = at + 1 < text.length() && text.charAt(at + 1) == quote;
         if (triple && !(twice && at + 2 < text.length() && text.charAt(at + 2) == quote)) continue;
@@ -171,6 +185,8 @@ final class Lexer {
         at = end - 1;
       }
     }
+    // A browser gives up on a text that does not end in its line. Mostly such a quote stands in a pattern.
+    if (language == Language.PAGE) return add(Kind.SYMBOL, from, from + 1, true);
     return said < text.length() ? add(Kind.LITERAL, said, text.length(), false) : said;
   }
 

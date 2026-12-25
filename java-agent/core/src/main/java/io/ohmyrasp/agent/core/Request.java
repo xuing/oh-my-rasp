@@ -32,6 +32,11 @@ public interface Request {
     return 0;
   }
 
+  /** Whose page made the client send it, as far as the client says. */
+  default Cause cause() {
+    return Cause.NOT_KNOWN;
+  }
+
   /** @param place where the text was, such as {@code parameter id} or {@code header referer} */
   record Input(String place, String text) {
     private static final Set<String> RETURN_ADDRESSES = Set.of("host", ":authority", "origin", "referer", "forwarded", "x-forwarded-for",
@@ -56,6 +61,14 @@ public interface Request {
     /** How much it tells about the client. Every request has an address, and every page is asked for by one. */
     int weight() {
       return isReturnAddress() ? 0 : "path".equals(place) ? 1 : HEAVIEST;
+    }
+
+    /**
+     * Whether another site can make a browser send it. A link and a form can say what is in the address and in a form, and
+     * nothing else: no header, no cookie, no document.
+     */
+    static boolean isFromLink(String place) {
+      return place != null && (place.startsWith("parameter ") || Set.of("path", "query", "name", "form").contains(place));
     }
 
     static boolean isReturnAddress(String place) {
@@ -89,6 +102,13 @@ public interface Request {
     FAR
   }
 
+  /**
+   * Whose page made the browser send it. When it was one of this site, the person who sees the answer asked for it there. When
+   * it was one of another site, he may not even know. It is not known when he typed the address or opened a link in a mail,
+   * when the browser does not say, and when it is no browser.
+   */
+  enum Cause { THIS_SITE, ANOTHER_SITE, NOT_KNOWN }
+
   /** A request whose facts are all known. */
-  record Known(Index index, Caller caller, From from, boolean isAnswered, boolean isCut, int port) implements Request {}
+  record Known(Index index, Caller caller, From from, boolean isAnswered, boolean isCut, int port, Cause cause) implements Request {}
 }

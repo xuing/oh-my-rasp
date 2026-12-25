@@ -63,12 +63,14 @@ public final class OhMyRaspHooks {
   public static void exitBodyChars(int result, Object[] token, CharBuffer buffer) { if (!inactive() && RequestBodyCapture.exitCharBuffer(result, token, buffer)) RequestHooks.bodyRead(); }
   public static void exitBodyLine(String result, Object[] token) { if (!inactive() && RequestBodyCapture.exitLine(result, token)) RequestHooks.bodyRead(); }
 
-  private static boolean ignoresAnswers() { return inactive() || !AgentRuntime.get().isResponseInspectionEnabled(); }
-  public static void observeResponseBytes(byte[] bytes, int from, int count) { if (!ignoresAnswers()) ResponseHooks.bytes(bytes, from, count); }
-  public static void observeResponseChars(char[] chars, int from, int count) { if (!ignoresAnswers()) ResponseHooks.chars(chars, from, count); }
-  public static void observeResponseString(String text, int from, int count) { if (!ignoresAnswers()) ResponseHooks.text(text, from, count); }
-  public static void observeResponseByteBuffer(ByteBuffer buffer) { if (!ignoresAnswers()) ResponseHooks.buffer(buffer); }
-  public static void beforeResponseFlush() { if (!ignoresAnswers()) ResponseHooks.inspect(); }
+  public static void observeResponseBytes(byte[] bytes, int from, int count) { if (!inactive()) ResponseHooks.bytes(bytes, from, count); }
+  public static void observeResponseByte(int value) { if (!inactive()) ResponseHooks.letter((char) (value & 0xFF)); }
+  public static void observeResponseChars(char[] chars, int from, int count) { if (!inactive()) ResponseHooks.chars(chars, from, count); }
+  public static void observeResponseChar(int value) { if (!inactive()) ResponseHooks.letter((char) value); }
+  public static void observeResponseString(String text, int from, int count) { if (!inactive()) ResponseHooks.text(text, from, count); }
+  public static void observeResponseByteBuffer(ByteBuffer buffer) { if (!inactive()) ResponseHooks.buffer(buffer); }
+  public static void afterResponseReset() { if (!inactive()) ResponseHooks.startAgain(); }
+  public static void beforeResponseFlush() { if (!inactive()) ResponseHooks.inspect(); }
 
   // ---- What comes in on connections that others opened ----
 

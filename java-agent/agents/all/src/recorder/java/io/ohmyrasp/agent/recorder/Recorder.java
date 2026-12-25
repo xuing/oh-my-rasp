@@ -13,6 +13,7 @@ import io.ohmyrasp.agent.core.Operation;
 import io.ohmyrasp.agent.core.Query;
 import io.ohmyrasp.agent.core.Request;
 import io.ohmyrasp.agent.core.Serve;
+import io.ohmyrasp.agent.core.Show;
 import io.ohmyrasp.agent.core.Start;
 import io.ohmyrasp.agent.core.UseFile;
 import io.ohmyrasp.agent.core.Verdict;
@@ -77,7 +78,7 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
     Written written = new Written();
     written.add("a", "body");
     Observation.Known once = new Observation.Known(new Load("x", false), Collections.singletonList(new Frame("a", "b", Frame.Kind.PROGRAM)), Collections.emptySet(),
-        new Request.Known(written.all(), Request.Caller.NOT_KNOWN, Request.From.FAR, false, false, 0),
+        new Request.Known(written.all(), Request.Caller.NOT_KNOWN, Request.From.FAR, false, false, 0, Request.Cause.THIS_SITE),
         new Content(Content.Kind.SCRIPT, "d", false), Collections.singletonList("e"), Collections.singletonList("e"));
     for (boolean again : new boolean[] {false, true}) recorder.line(once, new Verdict(Action.ALLOW, null, null, "", 0, 0, null), "f", again);
     instrumentation.addTransformer(new TestNames());
@@ -196,6 +197,7 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
       if (request.isAnswered()) json.append(",\"answered\":true");
       if (request.isCut()) json.append(",\"cut\":true");
       if (request.port() > 0) json.append(",\"port\":").append(request.port());
+      if (request.cause() != Request.Cause.NOT_KNOWN) json.append(",\"cause\":\"").append(request.cause()).append('"');
       json.append(",\"sent\":[");
       for (Request.Input input : again ? Collections.<Request.Input>emptyList() : request.index().sent()) {
         if (json.charAt(json.length() - 1) != '[') json.append(',');
@@ -302,6 +304,7 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
     if (operation instanceof Load) return ((Load) operation).library() ? "LIBRARY" : ((Load) operation).isSent() ? "SENT" : null;
     if (operation instanceof Include) return (((Include) operation).definition() ? "DEFINITION " : "") + ((Include) operation).base();
     if (operation instanceof Start) return ((Start) operation).argv().size() + (((Start) operation).script() == null ? "" : " SCRIPT");
+    if (operation instanceof Show) return ((Show) operation).from() + " " + ((Show) operation).to();
     return null;
   }
 

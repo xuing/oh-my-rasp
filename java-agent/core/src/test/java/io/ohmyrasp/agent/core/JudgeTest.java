@@ -21,6 +21,7 @@ import static io.ohmyrasp.agent.core.Seen.redirect;
 import static io.ohmyrasp.agent.core.Seen.resolve;
 import static io.ohmyrasp.agent.core.Seen.script;
 import static io.ohmyrasp.agent.core.Seen.serve;
+import static io.ohmyrasp.agent.core.Seen.show;
 import static io.ohmyrasp.agent.core.Seen.sql;
 import static io.ohmyrasp.agent.core.Seen.start;
 import static io.ohmyrasp.agent.core.Seen.startScript;
@@ -402,6 +403,184 @@ class JudgeTest {
     }
   }
 
+  /** A client may fill in what a page says, and may not write what a browser runs in it. */
+  @Nested
+  @DisplayName("Pages that a browser shows")
+  class Shown {
+    private static final String SCRIPT = "<script>document.title='seen'</script>";
+
+    /** The program puts what the client sent as {@code q} into its page as it is. */
+    private static Seen fill(String before, String sent, String after) {
+      return show(before + sent + after).sends("parameter q", sent);
+    }
+
+    @Test
+    void theClientMayNotWriteWhatRuns() {
+      for (String sent : new String[] {
+          SCRIPT, "<ScRiPt\n>document.title='seen'</script >", "<script/x>  document.title=1</script>", "<script src=//evil.example/x.js></script>", "<img src=x onerror=document.title='seen'>",
+          "<svg/onload=document.title=1>", "<svg><script>&#100;ocument.title=1</script>", "<svg><script/><img src=x onerror=document.title=1>", "<svg><style><img src=x onerror=document.title=1>",
+          "<iframe src=//evil.example></iframe>", "<iframe srcdoc='&lt;script&gt;document.title=1&lt;/script&gt;'>", "<object data=//evil.example/x>", "<embed src=//evil.example/x>",
+          "<base href=//evil.example/>", "<a href=javascript:document.title=1>x</a>", "<a href=' JaVa\tscript&colon;document.title=1'>x</a>", "<iframe src='data:text/html,x'>",
+          "<form action=javascript:document.title=1><button>", "<button formaction=javascript:document.title=1>", "<svg><a xlink:href=javascript:document.title=1><text>x",
+          "<a href='java&Tab;script&NewLine;:document.title=1'>x</a>", "<script type=module>document.title=1</script>",
+          "<script type=importmap>{\"imports\":{\"/js/shop.js\":\"//evil.example/x.js\"}}</script>", "<math><title><img src=x onerror=document.title=1>",
+          "<svg><![CDATA[><!--]]><img src=x onerror=document.title=1>-->",
+          "<svg><script href=//evil.example/x.js></script>", "<svg><script xlink:href=//evil.example/x.js></script>", "<x:script xmlns:x='http://www.w3.org/1999/xhtml'>document.title=1</x:script>",
+          "<svg><a><animate attributeName=href dur=1s values='x;javascript:document.title=1' /><text>x</text></a>"}) {
+        fill("<p>Nothing found for ", sent, "</p>").isBlocked(Choice.PAGE_GRAMMAR);
+      }
+      for (String sent : new String[] {
+          "a < b", "O'Neill", "say \"hi\"", "<b>bold</b> and <p class=x>a paragraph</p>", "<a href=https://other.example/>a link</a>", "<img src=/logo.png alt='the logo'>",
+          "<a href='javascript:void(0)' onclick='return false;'>a menu</a>", "<script>", "if (a<b && c>d) f(x);", "<iframe></iframe>", "<once upon=a time='x'>"}) {
+        fill("<script>start()</script><p>Nothing found for ", sent, "</p><script>end()</script>").isAllowed();
+      }
+    }
+
+    @Test
+    void theClientMayNotLeaveTheValueOfAnAttribute() {
+      fill("<input value=\"", "\" onfocus=\"document.title=1\" autofocus x=\"", "\">").isBlocked(Choice.PAGE_GRAMMAR);
+      fill("<input value='", "' autofocus onfocus='document.title=1", "'>").isBlocked(Choice.PAGE_GRAMMAR);
+      fill("<input value=", "x onfocus=document.title=1 autofocus", ">").isBlocked(Choice.PAGE_GRAMMAR);
+      fill("<input ", "autofocus/onfocus=document.title=1", ">").isBlocked(Choice.PAGE_GRAMMAR);
+      fill("<input value=\"", "\">" + SCRIPT, "\">").isBlocked(Choice.PAGE_GRAMMAR);
+      fill("<input value=\"", "' onfocus='document.title=1", "\">").isAllowed();
+      fill("<input value=\"", SCRIPT, "\">").isAllowed();
+      fill("<input value='", "say \"hi\" onfocus=x", "'>").isAllowed();
+      fill("<input value=\"", "javascript:document.title=1", "\">").isAllowed();
+    }
+
+    @Test
+    void theClientMayNotChooseAnAddressThatRuns() {
+      fill("<a href=\"", "javascript:document.title=1", "\">back</a>").isBlocked(Choice.PAGE_GRAMMAR);
+      fill("<a href=\"", "java&#115;cript&#58document.title=1", "\">back</a>").isBlocked(Choice.PAGE_GRAMMAR);
+      for (String sent : new String[] {"//evil.example/x.js", "\\/evil.example/x.js", "/\t/evil.example/x.js", "https:evil.example/x.js", "data:,document.title=1"}) {
+        fill("<script src=\"", sent, "\"></script>").isBlocked(Choice.PAGE_GRAMMAR);
+      }
+      for (String sent : new String[] {"javascript:void(0)", "javascript:void(0);", "javascript:;", "javascript:", "https://other.example/javascript:x", "/orders?sort=(date)"}) {
+        fill("<a href=\"", sent, "\">back</a>").isAllowed();
+      }
+      fill("<iframe src=\"", "https://video.example/7", "\"></iframe>").isAllowed();
+      // The value of this attribute is a page of its own, so a program has to encode it twice.
+      show("<iframe srcdoc=\"&lt;script&gt;document.title=1&lt;/script&gt;\"></iframe>").sends("parameter q", "<script>document.title=1</script>").isBlocked(Choice.PAGE_GRAMMAR);
+      show("<iframe srcdoc=\"&amp;lt;script&amp;gt;document.title=1&amp;lt;/script&amp;gt;\"></iframe>").sends("parameter q", "<script>document.title=1</script>").isAllowed();
+      fill("<script src=\"/js/messages_", "de", ".js\"></script>").isAllowed();
+      for (String sent : new String[] {"https://shop.example/", "why does https://shop.example/js/shop.js not work?"}) {
+        show("<script src=\"https://shop.example/js/shop.js\"></script>").sends("parameter q", sent).isAllowed();
+      }
+    }
+
+    @Test
+    void theClientMayNotLeaveTheValueInAScript() {
+      fill("<script>var q = \"", "\";document.title=1//", "\";</script>").isBlocked(Choice.PAGE_GRAMMAR);
+      fill("<script>var q = '", "'-f(1)-'", "';</script>").isBlocked(Choice.PAGE_GRAMMAR);
+      fill("<script>var id = ", "1;document.title=1", ";</script>").isBlocked(Choice.PAGE_GRAMMAR);
+      fill("<script>var id = ", "start`1`", ";</script>").isBlocked(Choice.PAGE_GRAMMAR);
+      fill("<script>var q = `", "${document.title=1}", "`;</script>").isBlocked(Choice.PAGE_GRAMMAR);
+      fill("<script>var q = \"", "</script>" + SCRIPT, "\";</script>").isBlocked(Choice.PAGE_GRAMMAR);
+      // A call needs no word before the bracket, and it is enough to say where the browser goes next.
+      for (String sent : new String[] {"'-(0,f)(1)-'", "'-[f][0](1)-'", "'-f?.(1)-'", "'-(f)`1`-'", "'-f/**/(1)-'", "',location=name,x='", "'\nlocation=name\n'"}) {
+        fill("<script>var q = '", sent, "';</script>").isBlocked(Choice.PAGE_GRAMMAR);
+      }
+      for (String sent : new String[] {"(0,f)(1)", "1,location=name", "1\nonerror=eval\nthrow name", "1,{a:location}={a:name}", "x\nlocation=name", "1\nvar location=name"}) {
+        fill("<script>var id = ", sent, ";</script>").isBlocked(Choice.PAGE_GRAMMAR);
+        fill("<script>start(); ", sent, "(7);</script>").isBlocked(Choice.PAGE_GRAMMAR);
+      }
+      // What he writes behind the end of the script does not hide what he wrote in it.
+      String more = "</script><p>and much else that does nothing</p>";
+      fill("<script>var q = \"", "\";f(1)" + more, "\";</script>").isBlocked(Choice.PAGE_GRAMMAR);
+      fill("<script>var id = ", "f(1)" + more, ";</script>").isBlocked(Choice.PAGE_GRAMMAR);
+      fill("<script>var q = \"", "f(x); document.title=1", "\";</script>").isAllowed();
+      fill("<script>var q = `", "f(x) for $5", "`;</script>").isAllowed();
+      // This breaks the script, and a browser runs nothing of it.
+      for (String sent : new String[] {"O'Neill (Bob); 5' 10\"", "the dogs' bed (large)", "5' 10\" (oak)"}) fill("<script>var q = '", sent, "';</script>").isAllowed();
+      fill("<script>var q = '", "'in f(1)in'", "';</script>").isBlocked(Choice.PAGE_GRAMMAR);
+      // To a browser a slash may begin a pattern, and then what looks like a text or a comment behind it is none.
+      for (String sent : new String[] {"'-/\"/-f(1)//\"", "'+/x//f(1)//", "'+typeof/**//x//f(1)//", "'\nf\n-->\n(1)//"}) {
+        fill("<script>var q = '", sent, "';</script>").isBlocked(Choice.PAGE_GRAMMAR);
+      }
+      fill("<script>var w = (a + b) / 2, q = '", "f(x); \"y\" / 2", "', c = d / 2;</script>").isAllowed();
+      // It knows more blanks and more ways to write a name than others do, and a text of it may go on in the next line.
+      for (String sent : new String[] {"'-f\u00a0(1)-'", "'-f\ufeff(1)-'", "'-\\u{66}(1)-'", "'+'\\\r\n'-f(1)-'", "'\nimport\"//evil.example/x.js\"//"}) {
+        fill("<script type=\"module\">var q = '", sent, "';</script>").isBlocked(Choice.PAGE_GRAMMAR);
+      }
+      // A comment ends with its line, and a browser knows more ends than other readers do.
+      for (String end : new String[] {"\n", "\r", "\u2028", "\u2029"}) fill("<script>// asked for ", "x" + end + "document.title=1", "\n</script>").isBlocked(Choice.PAGE_GRAMMAR);
+      fill("<script>// asked for ", "x document.title=1", "\n</script>").isAllowed();
+      fill("<script>var ids = [", "1, 2, 3", "];</script>").isAllowed();
+      fill("<script>var filter = ", "{\"name\": \"f(x);\", \"open\": true}", ";</script>").isAllowed();
+      fill("<script>var e = s.replace(/[\"/]/g, \"\"); var q = \"", "f(x)", "\";</script>").isAllowed();
+      // Nobody runs a template or data.
+      fill("<script type=\"text/x-template\"><p>It's ", "f(x);y", "</p></script>").isAllowed();
+    }
+
+    @Test
+    void theClientMayNotLeaveTheValueInAHandler() {
+      // A browser undoes the entities before it runs a handler, and the percent signs before it runs an address.
+      show("<a onclick=\"find('&#39;);document.title=1//')\">x</a>").sends("parameter q", "');document.title=1//").isBlocked(Choice.PAGE_GRAMMAR);
+      fill("<a href=\"javascript:find('", "%27);document.title=1//", "')\">x</a>").isBlocked(Choice.PAGE_GRAMMAR);
+      show("<a onclick=\"find('O&#39;Neill')\">x</a>").sends("parameter q", "O'Neill").isAllowed();
+      fill("<a onclick=\"find('", "f(x);y", "')\">x</a>").isAllowed();
+    }
+
+    @Test
+    void whatABrowserTakesForTextMayHoldTags() {
+      fill("<title>", SCRIPT, "</title>").isAllowed();
+      fill("<textarea>", SCRIPT, "</textarea>").isAllowed();
+      fill("<!-- ", SCRIPT, " -->").isAllowed();
+      fill("<title>", "</title>" + SCRIPT, "</title>").isBlocked(Choice.PAGE_GRAMMAR);
+      fill("<textarea>", "</TEXTAREA x='>'>" + SCRIPT, "</textarea>").isBlocked(Choice.PAGE_GRAMMAR);
+      fill("<!-- ", "-->" + SCRIPT, " -->").isBlocked(Choice.PAGE_GRAMMAR);
+      fill("<!-- ", "--!>" + SCRIPT, " -->").isBlocked(Choice.PAGE_GRAMMAR);
+      fill("<p>", "<!-->" + SCRIPT, "</p>").isBlocked(Choice.PAGE_GRAMMAR);
+      fill("<p>", "</ x='>" + SCRIPT, "</p>").isBlocked(Choice.PAGE_GRAMMAR);
+      fill("<p>", "<?x='>" + SCRIPT, "</p>").isBlocked(Choice.PAGE_GRAMMAR);
+      fill("<p>", "<a='>" + SCRIPT, "</p>").isBlocked(Choice.PAGE_GRAMMAR);
+    }
+
+    /** People look for code, and programs that encode it have scripts of their own. */
+    @Test
+    void theProgramsOwnScriptsMayBeginLikeWhatWasSent() {
+      String own = "<base href=\"/\"><a onclick=\"go()\">x</a><script>if (go) document.getElementById('q').focus()</script><script src=\"/js/jquery.js\"></script><script type=\"text/javascript\">$(document).ready(function(){ init() })</script>";
+      for (String sent : new String[] {"<script>", SCRIPT, "<script>var</script>", "<script src=\"/js/jquery-ui.js\"></script>",
+          "why does <script type=\"text/javascript\">$(document).ready(function(){ $('#a').hide() })</script> fail?", "<a href=\"/shop\" onclick=\"go(5)\">shop</a>",
+          "var q = document.querySelector('#q'); q.value = ''; document.getElementById('q').focus()"}) {
+        show(own + "<p>Nothing found for " + sent.replace("<", "&lt;") + "</p>").sends("parameter q", sent).isAllowed();
+      }
+      String much = "<script>(function($) { var self = this; for (i=0;i<9;i++) go(Math.random()); at = new Date(); })(jQuery);</script>";
+      for (String sent : new String[] {"var self = this", "self = this;", "(i=0;", "Math.random()", "new Date()"}) show(much + "<p>" + sent + "</p>").sends("parameter q", sent).isAllowed();
+      // The program wrote a sign in another way, or took a word out, and the browser runs the rest.
+      show("<p><script>document.title=1//&#39;</script></p>").sends("parameter q", "<script>document.title=1//'</script>").isBlocked(Choice.PAGE_GRAMMAR);
+      show("<p><script>document.title=1//x</script></p>").sends("parameter q", "<script>document.title=1//alertx</script>").isBlocked(Choice.PAGE_GRAMMAR);
+      show("<p><script>document.title=1</script></p>").sends("parameter q", "<scr<script>ipt>document.title=1</script>").isBlocked(Choice.PAGE_GRAMMAR);
+    }
+
+    @Test
+    void onlyWhatALinkOrAFormCanSendCounts() {
+      for (String place : new String[] {"path", "query", "form", "parameter q", "name"}) show("<p>" + SCRIPT + "</p>").sends(place, SCRIPT).isBlocked(Choice.PAGE_GRAMMAR);
+      for (String place : new String[] {"body", "member q", "cookie q", "header referer", "header user-agent"}) show("<p>" + SCRIPT + "</p>").sends(place, SCRIPT).isAllowed();
+    }
+
+    /** A program may take the query apart by itself, and then nobody knows what it calls a value. */
+    @Test
+    void aValueInAQueryIsOneToo() {
+      show("<script>var id=1,location=name;</script>").sends("query", "page=2&id=1,location=name&sort=price").isBlocked(Choice.PAGE_GRAMMAR);
+      show("<script>go(location=name)</script>").sends("query", "page=2&id=location=name&sort=price").isBlocked(Choice.PAGE_GRAMMAR);
+      show("<script src=\"//evil.example/x.js\"></script>").sends("query", "page=2&theme=//evil.example/x.js&sort=price").isBlocked(Choice.PAGE_GRAMMAR);
+      // In a query a plus sign is a blank.
+      show("<p><script src=//evil.example/x.js></script></p>").sends("query", "page=2&q=%3Cscript+src%3D//evil.example/x.js%3E%3C/script%3E&sort=price").isBlocked(Choice.PAGE_GRAMMAR);
+      // Between a name and its value stands the same sign.
+      show("<script>go(a=s.createElement(o),m=s.getElementsByTagName(o)[0])</script>").sends("query", "a=s&m=s&q=<b>").isAllowed();
+    }
+
+    @Test
+    void whoAskedForThePageInTheSiteItselfSeesWhatHeWrote() {
+      fill("<p>", SCRIPT, "</p>").causedBy(Request.Cause.THIS_SITE).isRecorded(Choice.PAGE_GRAMMAR);
+      fill("<p>", SCRIPT, "</p>").causedBy(Request.Cause.ANOTHER_SITE).isBlocked(Choice.PAGE_GRAMMAR);
+      // He is the one whom the script would hurt.
+      fill("<p>", SCRIPT, "</p>").byUser().isBlocked(Choice.PAGE_GRAMMAR);
+    }
+  }
+
   @Nested
   @DisplayName("Queries")
   class Queries {
@@ -412,6 +591,8 @@ class JudgeTest {
       sql("SELECT * FROM users WHERE id = 1 UNION SELECT password FROM admin").sends("query id", "1 UNION SELECT password FROM admin")
           .isBlocked(Choice.QUERY_GRAMMAR);
       sql("SELECT * FROM users WHERE id = 1 or 1").sends("query id", "1 or 1").isBlocked(Choice.QUERY_GRAMMAR);
+      // A server that the agent cannot ask for parameters gives it the query alone.
+      sql("SELECT * FROM users WHERE id = 1 or 1=1").sends("query", "page=2&id=1+or+1%3D1").isBlocked(Choice.QUERY_GRAMMAR);
       sql("SELECT * FROM users WHERE id = 1 AND sleep(5)").sends("query id", "1 AND sleep(5)").isBlocked(Choice.QUERY_GRAMMAR);
       sql("SELECT * FROM users WHERE name = 'admin'-- ' AND password = 'x'").sends("form user", "admin'-- ").isBlocked(Choice.QUERY_GRAMMAR);
       sql("SELECT * FROM t ORDER BY (CASE WHEN 1=1 THEN id ELSE name END)").sends("query sort", "(CASE WHEN 1=1 THEN id ELSE name END)")

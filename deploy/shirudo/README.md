@@ -26,7 +26,7 @@ A JVM that is given the agent more than once runs it once. The first copy the JV
 
 ## What the package contains
 
-The agent has **21** hook modules and **39** rules, which [DETECTION-COVERAGE.md](../../java-agent/docs/DETECTION-COVERAGE.md) lists. **123** Vulhub acceptance scripts run the exploit on a supported JVM.
+The agent has **21** hook modules and **39** rules, which [DETECTION-COVERAGE.md](../../java-agent/docs/DETECTION-COVERAGE.md) lists. **124** Vulhub acceptance scripts run the exploit on a supported JVM.
 
 The [rule cases](../../java-agent/docs/RULE-CASES.md) run ordinary operations that look like an attack next to the attacks, on every tested Java version. The tests fail when the agent stops one.
 
@@ -73,6 +73,7 @@ A rule works without a policy unless its text says otherwise. The optional decis
 | **Something only attackers do** | The operation is one that no application needs: a shell connected to another machine, a lookup at a service that tells attackers their attack works, a chart that runs a command when it is drawn, or a database driver told to run a script from elsewhere. |
 | **Code loaded from a place chosen outside** | The application is about to load code, or an object that brings its own code, from a place that a request or content such as a log message named: a remote class, a directory lookup, a native library, a script for a database. |
 | **Path that misleads a login** | The path of a request is written so that a login takes it for one page and the server opens another, or a request makes the application hand it on to a page that the server hides. |
+| **Script in a page from outside** | Text from the address or a form of a request stands in the page that answers it, in a place where the visitor's browser runs it: as a script, as code of a tag, or as a tag that loads another page. When a page of the same site sent the request, it is only recorded. |
 | **Query changed from outside** | Text from a request is more than a value in a query: it adds a condition, a clause or another statement. |
 | **Read outside the chosen folder** | A request makes the application read or list something outside the folder the application chose. |
 | **Private file read** | A request, or content such as an XML document, makes the application read a file that belongs to the operating system or keeps secrets. |
@@ -89,7 +90,6 @@ A rule works without a policy unless its text says otherwise. The optional decis
 | **Code written by a request** | Text from a request is about to run as code: it calls methods, names classes or creates objects in an expression, a template, a script or Java source. |
 | **Change outside the chosen folder** | A request, or an archive that is being unpacked, makes the application write or delete a file outside the folder the application chose. |
 | **File that the server will run** | A request named a file that this server runs when somebody asks for it, such as a JSP page. |
-| **Script in request input** | A request parameter holds script or markup that could run in a visitor's browser. The rule reads the request only and does not confirm that a page shows it. Checked only when the policy has a rule for it. |
 
 ### Blocking Semantics
 

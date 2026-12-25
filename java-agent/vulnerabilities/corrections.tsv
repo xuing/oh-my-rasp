@@ -34,8 +34,11 @@ CVE-2013-4021	data picks a file	file read
 CVE-2013-4022	secret in the open	secret shown	
 CVE-2013-4091	secret in the open	secret shown	
 CVE-2013-4098	text run by the browser	script in the browser	
+CVE-2013-4152	XML that loads something	XML entity loaded	
 CVE-2013-4831	permission not checked	forbidden action	
 CVE-2013-6288	not Java		An extension of TYPO3 for Apache Solr, written in PHP.
+CVE-2013-6429	XML that loads something	XML entity loaded	
+CVE-2014-0054	XML that loads something	XML entity loaded	
 CVE-2014-2514	permission not checked	forbidden action	
 CVE-2014-5504	identity not proven	login passed	
 CVE-2014-8036	permission not checked	forbidden action	
@@ -45,6 +48,7 @@ CVE-2016-0330	identity not proven	login passed
 CVE-2016-0888	permission not checked	forbidden action	
 CVE-2016-2996	data picks a file	file written	
 CVE-2016-3643	not Java		A setting of sudo on the machine.
+CVE-2016-4371	data picks an address	request to another server	
 CVE-2016-5890	permission not checked	forbidden action	
 CVE-2016-6877	request forged through a browser	browser sent elsewhere	
 CVE-2017-1504	weak cryptography	secret shown	
@@ -57,7 +61,7 @@ CVE-2018-1256	identity not proven	login passed
 CVE-2018-1270	text run as code	code run in the JVM	The selector of a STOMP subscription is evaluated as SpEL.
 CVE-2018-1275	text run as code	code run in the JVM	The selector of a STOMP subscription is evaluated as SpEL.
 CVE-2018-1457	not disclosed	login passed	
-CVE-2018-2424	text run by the browser	script in the browser	
+CVE-2018-2424	text run by the browser	script built in the browser	
 CVE-2018-6505	identity not proven	file read	
 CVE-2018-10832	XML that loads something	outside a server	
 CVE-2018-19530	object rebuilt from data	object built from data	
@@ -68,6 +72,7 @@ CVE-2019-4716	not Java		The server that is attacked, TM1, is a native program.
 CVE-2019-6515	identity not proven	file read	
 CVE-2019-9612	data picks a file	file uploaded	
 CVE-2019-12426	identity not proven	secret shown	
+CVE-2019-16553	request forged through a browser	browser sent elsewhere	
 CVE-2019-1010234	text in a system command	program started	
 CVE-2020-3345	text run by the browser	script in the browser	
 CVE-2020-3952	not Java		The directory service of vCenter is written in C.
@@ -97,9 +102,11 @@ CVE-2022-22960	not Java		A script of the machine has the wrong permissions.
 CVE-2022-24336	identity not proven	login passed	
 CVE-2022-26143	not Java		A driver for telephones that answers over UDP.
 CVE-2022-27924	not Java		The proxy in front, nginx, passes the text on to memcached.
+CVE-2022-34812	request forged through a browser	browser sent elsewhere	
 CVE-2022-36950	data changes a setting	code run in the JVM	
 CVE-2022-41352	not Java		A mail is unpacked by cpio, which the mail filter starts.
 CVE-2023-29261	secret in the open	secret shown	
+CVE-2023-32264	request forged through a browser	browser sent elsewhere	
 CVE-2023-32697	text run as code	code run in the JVM	The JDBC address names an extension that the driver loads.
 CVE-2023-38988	permission not checked	forbidden action	
 CVE-2023-49070	object rebuilt from data	object built from data	XML-RPC rebuilds serialized objects.
@@ -112,6 +119,7 @@ CVE-2024-45519	not Java		The service that takes mails is written in C.
 CVE-2024-49579	text run by the browser	script in the browser	
 CVE-2024-55952	data changes a setting	code run in the JVM	
 CVE-2025-41244	not Java		Scripts of VMware Tools on the machine.
+CVE-2025-42985	text run by the browser	script in the browser	
 CVE-2026-1281	not Java		A script for Bash that the web server Apache starts.
 CVE-2026-1340	not Java		A script for Bash that the web server Apache starts.
 CVE-2026-18875	identity not proven	login passed	
@@ -124,8 +132,10 @@ CVE-2026-20282	data picks a file	file written
 CVE-2026-24858	not Java		The login for all products of the vendor is not a Java program.
 CVE-2026-40967	text in a database query	NoSQL query	
 CVE-2026-41042	data changes a setting	code run in the JVM	
+CVE-2026-57283	request forged through a browser	browser sent elsewhere	
 CVE-2026-59310	not Java		The service that takes log messages is a native program.
 CVE-2026-59650	weak cryptography	secret shown	
+CVE-2026-63373	request forged through a browser	browser sent elsewhere	
 CVE-2026-65831	permission not checked	code run in the JVM	
 CVE-2026-67341	permission not checked	code run in the JVM	
 CVE-2026-68481	identity not proven	login passed	

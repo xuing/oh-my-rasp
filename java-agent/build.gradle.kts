@@ -100,10 +100,13 @@ tasks.register<Sync>("stageReplayJdbc") {
 // because Dependabot would move all lines of a library to the newest one.
 tasks.register<Sync>("stageEntrancesProbe") {
     val servers = mapOf(
+        "tomcat8.5" to ("org.apache.tomcat.embed:tomcat-embed-core" to "8.5.100"),
         "tomcat9" to ("org.apache.tomcat.embed:tomcat-embed-core" to "9.0.125"),
         "tomcat10" to ("org.apache.tomcat.embed:tomcat-embed-core" to "10.1.63"),
         "tomcat11" to ("org.apache.tomcat.embed:tomcat-embed-core" to "11.0.30"),
         "jetty9" to ("org.eclipse.jetty:jetty-servlet" to "9.4.58.v20250814"),
+        "jetty10" to ("org.eclipse.jetty:jetty-servlet" to "10.0.26"),
+        "jetty11" to ("org.eclipse.jetty:jetty-servlet" to "11.0.26"),
         "jetty12" to ("org.eclipse.jetty.ee10:jetty-ee10-servlet" to "12.0.42"),
         "undertow2.2" to ("io.undertow:undertow-servlet" to "2.2.41.Final"),
         "undertow2.3" to ("io.undertow:undertow-servlet" to "2.3.27.Final"),
@@ -111,6 +114,9 @@ tasks.register<Sync>("stageEntrancesProbe") {
     for ((server, library) in servers) {
         val (name, version) = library
         into(server) { from(rootProject.configurations.detachedConfiguration(rootProject.dependencies.create("$name:$version"))) }
+        // What pages are written with stands apart, because other probes use these servers too.
+        val pages = listOfNotNull("org.freemarker:freemarker:2.3.33", if (server.startsWith("tomcat")) "${name.replace("core", "jasper")}:$version" else null)
+        into("$server-pages") { from(rootProject.configurations.detachedConfiguration(*pages.map { rootProject.dependencies.create(it) }.toTypedArray())) }
     }
     into(layout.buildDirectory.dir("entrances-probe"))
 }

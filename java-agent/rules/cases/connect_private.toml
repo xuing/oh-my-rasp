@@ -33,6 +33,22 @@ args = { url = "http://10.1.2.3:8080/internal" }
 request = { client = "let-in", uri = "/fetch", params = { url = "http://10.1.2.3:8080/internal" } }
 
 [[case]]
+name = "form-that-a-page-of-another-site-sends-in-his-name"
+kind = "attack"
+op = "net.open"
+args = { url = "http://10.1.2.3:8080/internal" }
+request = { client = "let-in", method = "POST", uri = "/fetch", headers = { Sec-Fetch-Site = "cross-site" }, params = { url = "http://10.1.2.3:8080/internal" } }
+
+[[case]]
+name = "front-end-at-another-address"
+kind = "attack"
+expect = "log"
+why = "The pages of a product may be at another address than the product. A browser sends JSON there only when the product has allowed that, so the administrator who looks at the page wants it."
+op = "net.open"
+args = { url = "http://10.1.2.3:8080/internal" }
+request = { client = "let-in", uri = "/fetch", headers = { Sec-Fetch-Site = "cross-site" }, json = { url = "http://10.1.2.3:8080/internal" } }
+
+[[case]]
 name = "benign-client-in-the-same-network"
 kind = "benign"
 # It could go there itself.

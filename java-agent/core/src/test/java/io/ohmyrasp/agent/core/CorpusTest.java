@@ -91,7 +91,7 @@ final class CorpusTest {
    */
   private static Observation.Known fromAfar(Observation.Known seen) {
     if (!(seen.request() instanceof Request.Known sent)) return seen;
-    var request = new Request.Known(sent.index(), sent.caller(), Request.From.FAR, sent.isAnswered(), sent.isCut(), sent.port());
+    var request = new Request.Known(sent.index(), sent.caller(), Request.From.FAR, sent.isAnswered(), sent.isCut(), sent.port(), sent.cause());
     return new Observation.Known(seen.operation(), seen.stack(), seen.silent(), request, seen.content(), seen.literals(), seen.runningLiterals());
   }
 

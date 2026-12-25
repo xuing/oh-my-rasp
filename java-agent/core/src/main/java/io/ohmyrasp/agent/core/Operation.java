@@ -6,13 +6,15 @@ import java.util.List;
  * Something a Java program is about to do to the world outside its own memory. The list is short and closed, because the
  * platform offers no other ways. Each operation says which texts it consists of and what a part of such a text decides.
  */
-public sealed interface Operation permits Start, Query, Evaluate, UseFile, Connect, Load, Include, Database, Create, Assign, Serve, Resolve {
+public sealed interface Operation permits Start, Query, Evaluate, UseFile, Connect, Load, Include, Database, Create, Assign, Serve, Resolve, Show {
 
   /** The texts that say what to do. */
   List<String> texts();
 
   /** What somebody decides who chooses the operation itself, or null when that is harmless. */
-  Choice whole();
+  default Choice whole() {
+    return null;
+  }
 
   /** What {@code part} of text number {@code index} decides, or null when it only fills in a value. */
   Choice decidedBy(int index, Part part);
@@ -90,7 +92,9 @@ public sealed interface Operation permits Start, Query, Evaluate, UseFile, Conne
     /** Pieces of it as well, which a program gets when it splits a list. */
     PIECES,
     /** Any stretch that both have in common as well. That finds text the program cut or decoded in part, and costs more. */
-    STRETCHES
+    STRETCHES,
+    /** Such stretches, and no piece by itself. Whoever asks about code sends pieces that are in the code of others, too. */
+    WHOLE
   }
 
   /** What to look for in text number {@code index}. Operations that are done all the time leave out the last. */

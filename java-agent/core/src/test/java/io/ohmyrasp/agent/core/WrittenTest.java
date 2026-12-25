@@ -7,6 +7,8 @@ import static io.ohmyrasp.agent.core.Seen.sql;
 import static io.ohmyrasp.agent.core.Seen.start;
 import static io.ohmyrasp.agent.core.Seen.template;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.ohmyrasp.agent.core.Request.Input;
@@ -122,6 +124,15 @@ class WrittenTest {
     written.addHeader("authorization", "Basic " + Base64.getEncoder().encodeToString("7 or 7=7:x".getBytes(StandardCharsets.UTF_8)));
     assertTrue(written.all().inputs().containsAll(List.of(new Input("path", "1 or 1=1"), new Input("name", "2 or 2=2"), new Input("parameter 2 or 2=2", "3 or 3=3"),
         new Input("body", "4 or 4=4"), new Input("header user-agent", "5 or 5=5"), new Input("header authorization", "6 or 6=6"), new Input("header authorization", "7 or 7=7"))));
+  }
+
+  /** A program that reads the query by itself takes a plus sign for a blank. Elsewhere it is one. */
+  @Test
+  void aPlusSignInAQueryIsABlank() {
+    var written = new Written();
+    written.add("query", "id=1+or+1%3D1&page=2");
+    assertTrue(texts(written).contains("id=1 or 1=1&page=2"));
+    assertFalse(parameter("1+or+1=1").contains("1 or 1=1"));
   }
 
   /** A client that nests something deeply uses up the stack of whoever reads it level by level. */

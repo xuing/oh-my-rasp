@@ -150,6 +150,9 @@ public final class Judge {
           : operation instanceof Connect to && (to.isByName() ? !isStranger || !to.isAsked(part) : !isStranger && !to.isAsked(part)) ? Action.RECORD : Action.BLOCK;
       // A program that asks itself for a page has no login to get past.
       case MISLEAD_CHECK -> isHere ? Action.ALLOW : Action.BLOCK;
+      // Who writes a page for a web site looks at it before others do. He sees what he typed himself. Whoever follows a link of
+      // somebody else sees what that one wrote, and then it does not matter whether the program let him in.
+      case PAGE_GRAMMAR -> request != null && request.cause() == Request.Cause.THIS_SITE ? Action.RECORD : Action.BLOCK;
       // Many products have a console for statements and a login of their own that we cannot read. Some servers are asked in
       // a programming language, as others are in SQL, and some are there to run the programs that people send them. What a
       // script then does is judged by itself.

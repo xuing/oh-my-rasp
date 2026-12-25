@@ -168,6 +168,10 @@ final class Recording {
         yield text.startsWith("dns://") ? new Resolve(text.substring(6)) : new Connect(text, "null".equals(address) ? null : address, redirected);
       }
       case "Resolve" -> new Resolve(text);
+      case "Show" -> {
+        String[] places = detail.split(" ");
+        yield new Show(text, Integer.parseInt(places[0]), Integer.parseInt(places[1]));
+      }
       case "Serve" -> new Serve(text, detail == null ? Serve.By.CLIENT : Serve.By.valueOf(detail));
       case "Load" -> new Load(text, "LIBRARY".equals(detail), "SENT".equals(detail));
       case "Include" -> {
@@ -205,11 +209,12 @@ final class Recording {
     Index index = LAST.get().getValue();
     var caller = (String) json.get("caller");
     if (json.get("distant") instanceof Boolean distant) { // recorded before anybody asked for more
-      return caller.equals("ITSELF") ? new Request.Known(index, Request.Caller.NOT_KNOWN, Request.From.HERE, false, false, 0)
-          : new Request.Known(index, Request.Caller.valueOf(caller), distant ? Request.From.FAR : Request.From.NEAR, false, false, 0);
+      return caller.equals("ITSELF") ? new Request.Known(index, Request.Caller.NOT_KNOWN, Request.From.HERE, false, false, 0, Request.Cause.NOT_KNOWN)
+          : new Request.Known(index, Request.Caller.valueOf(caller), distant ? Request.From.FAR : Request.From.NEAR, false, false, 0, Request.Cause.NOT_KNOWN);
     }
     return new Request.Known(index, Request.Caller.valueOf(caller), Request.From.valueOf((String) json.get("from")), json.get("answered") != null,
-        json.get("cut") != null, json.get("port") instanceof Number port ? port.intValue() : 0);
+        json.get("cut") != null, json.get("port") instanceof Number port ? port.intValue() : 0,
+        json.get("cause") instanceof String cause ? Request.Cause.valueOf(cause) : Request.Cause.NOT_KNOWN);
   }
 
   private static Content content(Map<?, ?> json) {

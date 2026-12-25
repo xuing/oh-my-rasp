@@ -24,6 +24,7 @@ public enum Choice {
   WRITE_CODE(Data.MAY, "what a piece of code does"),
   QUERY_GRAMMAR(Data.MAY, "the grammar of a query"),
   MISLEAD_CHECK(Data.MAY, "a page other than the one that a login takes it for"),
+  PAGE_GRAMMAR(Data.MAY, "what a browser runs in a page"),
   /** Refused whoever decided it. */
   KNOWN_ATTACK(Data.MAY_NOT, "something that only attackers do");
 

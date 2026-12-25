@@ -165,6 +165,9 @@ rules accepts either.
     `acceptance/vulhub/metersphere/45788-java8.sh` and
     `acceptance/vulhub/skywalking/java8.sh`.
 
+- **`page_grammar`.** A link or a form writes what a browser runs in a page.
+  - `acceptance/vulhub/activemq/8006-java8.sh`.
+
 - **`known_attack`.** Something that only attackers do.
   - `acceptance/vulhub/tomcat/1938-java8.sh`.
 

@@ -67,7 +67,7 @@ final class Inputs extends Sent {
     parameters = context.parameters();
     for (Map.Entry<String, List<String>> each : parameters.entrySet()) if (before.get(each.getKey()) != each.getValue()) written.addParameter(each.getKey(), each.getValue());
     List<RequestBodySnapshot> pieces = context.bodyPieces();
-    for (int i = body == null ? 0 : pieces.indexOf(body) + 1; i < pieces.size(); i++) addBody(written, body = pieces.get(i));
+    for (int i = body == null ? 0 : pieces.indexOf(body) + 1; i < pieces.size(); i++) addBody(written, body = pieces.get(i), context.headers().get("content-type"));
     if (answers != Answers.size()) Answers.addTo(written, context);
     answers = Answers.size();
     while (openedBefore < opened.size()) written.add("decrypted", opened.get(openedBefore++));
@@ -103,6 +103,7 @@ final class Inputs extends Sent {
 
   @Override
   public Caller caller() {
+    if (isForged(context.method(), context.headers())) return Caller.STRANGER;
     boolean serves = ServedRequest.is(context);
     Caller caller = Login.caller(serves ? ServedRequest.object() : null);
     if (serves) context.setCaller(caller);
@@ -119,6 +120,11 @@ final class Inputs extends Sent {
   @Override
   public int port() {
     return context.ownPort();
+  }
+
+  @Override
+  public Cause cause() {
+    return cause(context.headers());
   }
 
   @Override

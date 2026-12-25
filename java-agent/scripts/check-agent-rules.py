@@ -31,8 +31,8 @@ CORE = Path("core/src/main/java/io/ohmyrasp/agent/core")
 # the same for every product. Start knows variables such as GIT_SSH, and Address the names that clouds give to metadata.
 CORE_KNOWS_PRODUCTS = frozenset({
     "CommandLine", "Places", "Database", "KnownAttack", "Query", "Platform", "WebPath", "Start", "Address"})
-# So much one person can still read in a day. Most of it says how things are written: requests, paths, addresses and languages.
-CORE_MAX_LINES = 3600
+# So much one person can still read in a day. Most of it says how things are written: requests, paths, addresses, languages and pages.
+CORE_MAX_LINES = 3900
 # Methods of OhMyRaspHooks that no injected code calls.
 NOT_HOOKS = frozenset({"installPolicy", "currentRequest", "blockingEnabled"})
 # The sources of the classes the agent loads before the application starts.

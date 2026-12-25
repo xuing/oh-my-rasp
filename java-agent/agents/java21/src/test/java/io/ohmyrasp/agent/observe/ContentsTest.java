@@ -43,6 +43,11 @@ public class ContentsTest {
       public From from() {
         return From.FAR;
       }
+
+      @Override
+      public Cause cause() {
+        return Cause.NOT_KNOWN;
+      }
     };
   }
 

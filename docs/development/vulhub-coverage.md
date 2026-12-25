@@ -168,6 +168,13 @@ its script ran again after it. The unticked ones are under
   the same MBean. The password is changed because the agent records a login
   with the shipped `admin:admin`. With the agent, `load_code` stops the remote configuration on
   both versions, and the DTDs of the JSP tag libraries are not reported.
+- [x] **ActiveMQ CVE-2018-8006, Java 8.**
+  `acceptance/vulhub/activemq/8006-java8.sh` starts `rmohr/activemq:5.15.4`,
+  because no ActiveMQ of Vulhub has the fault. The console shows by what its
+  list of queues is filtered, once in the text of the page and once in a field.
+  The baseline sends a `<script>` and an `onfocus` in `QueueFilter` back as they
+  are. With the agent, `page_grammar` stops both pages, and the list with the
+  filter `orders < 5` looks the same as without it.
 - [x] **ActiveMQ CVE-2022-41678, Java 11.**
   `acceptance/vulhub/activemq/java11.sh` starts `vulhub/activemq:5.17.3`
   baseline/protected containers for ActiveMQ CVE-2022-41678. The baseline
@@ -1333,6 +1340,7 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 - [x] ActiveMQ - CVE-2015-5254 object message browse deserialization (`deserialization_activemq_cve_2015_5254_object_message_browse`; real Java7 legacy boundary: `acceptance/vulhub/activemq/5254-java7-legacy.sh`)
 - [x] ActiveMQ - CVE-2023-46604 OpenWire protocol class loading (`deserialization_activemq_cve_2023_46604_openwire_protocol_class`; real Java11 acceptance: `acceptance/vulhub/activemq/46604-java11.sh` blocks `create_type`)
 - [x] ActiveMQ - CVE-2016-3088 fileserver PUT/MOVE webroot write (`fileUpload_activemq_fileserver_move`; real Java7 legacy boundary: `acceptance/vulhub/activemq/3088-java7-legacy.sh`)
+- [x] ActiveMQ - CVE-2018-8006 script in the filter of the list of queues (real Java8 acceptance: `acceptance/vulhub/activemq/8006-java8.sh` blocks `page_grammar`)
 - [x] ActiveMQ - CVE-2022-41678 Jolokia Log4j2 `setConfigText` webroot write (`jmx_activemq_jolokia_file_write`; real Java11 acceptance: `acceptance/vulhub/activemq/java11.sh` blocks `write_runnable`)
 - [x] ActiveMQ - CVE-2022-41678 Jolokia JFR `FlightRecorder.copyTo` webroot write (`jmx_activemq_cve_2022_41678_jfr_copyto_webshell`; real Java11 acceptance: `acceptance/vulhub/activemq/java11.sh` blocks `write_runnable`)
 - [x] ActiveMQ - CVE-2024-32114 plus CVE-2026-34197 Jolokia `addNetworkConnector` brokerConfig RCE chain (`jmx_activemq_jolokia_broker_config`; real Java17 acceptance: `acceptance/vulhub/activemq/java17.sh` blocks `load_code`)

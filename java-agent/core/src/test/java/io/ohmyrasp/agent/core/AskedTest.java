@@ -21,7 +21,7 @@ class AskedTest {
   }
 
   private Choice in(Operation operation) {
-    return Judge.asked(new Request.Known(written.all(), Caller.NOT_KNOWN, From.FAR, false, false, 0), operation).choice();
+    return Judge.asked(new Request.Known(written.all(), Caller.NOT_KNOWN, From.FAR, false, false, 0, Request.Cause.NOT_KNOWN), operation).choice();
   }
 
   private static Operation start(String... argv) {

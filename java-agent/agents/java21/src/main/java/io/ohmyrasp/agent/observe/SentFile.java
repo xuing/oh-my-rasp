@@ -72,4 +72,9 @@ final class SentFile extends Sent {
   public boolean isAnswered() {
     return message.isAnswered();
   }
+
+  @Override
+  public Cause cause() {
+    return message.cause();
+  }
 }

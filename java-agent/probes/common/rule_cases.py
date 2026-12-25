@@ -86,6 +86,8 @@ OPS = {
     "file.rename": ({"source", "destination"}, {"api"}),
     "file.link": ({"source", "destination"}, {"type"}),
     "request.forward": ({"path"}, set()),
+    # type is text/html, and an empty one means that the program names none. pieces: how many letters it writes at once.
+    "page.show": ({"page"}, {"type", "disposition", "pieces"}),
     "jndi.lookup": ({"name"}, set()),
     "net.open": ({"url"}, set()),
     "classloader.remote": ({"url", "class"}, set()),

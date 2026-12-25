@@ -89,7 +89,7 @@ public record Evaluate(String text, Language language) implements Operation {
       case '(' -> isCall;
       case '@', '#', ';' -> part.covers(token.from(), after.to());
       // A page that is asked for with size=20 did not write the size=20 of a script.
-      case '=' -> !isComparison(token.from()) && part.covers(before.from(), token.to()) && (part.covers(0, text.length()) || !isPlain(tokens, i - 1));
+      case '=' -> !tokens.isComparison(token.from()) && part.covers(before.from(), token.to()) && (part.covers(0, text.length()) || !isPlain(tokens, i - 1));
       default -> false;
     };
   }
@@ -105,22 +105,13 @@ public record Evaluate(String text, Language language) implements Operation {
     return text.substring(before.to(), name.from()).indexOf('\n') >= 0 || before.kind() == Kind.SYMBOL && ")]".indexOf(text.charAt(before.from())) < 0;
   }
 
-  /** Whether token number {@code i} is a word like any other, and no variable or last step of a path such as {@code user.admin}. */
+  /** Whether token number {@code i} is a word like any other. A shop may well say {@code $name}, and people do not. */
   private boolean isPlain(Tokens tokens, int i) {
-    if (i < 0) return true;
-    Token word = tokens.list().get(i);
-    return word.kind() == Kind.WORD && text.charAt(word.from()) != '$' && (i == 0 || ".#".indexOf(text.charAt(tokens.list().get(i - 1).from())) < 0);
+    return i < 0 || tokens.isName(i) && text.charAt(tokens.list().get(i).from()) != '$';
   }
 
   @Override
   public boolean isKnownAttack() {
     return KnownAttack.isChartThatStartsAProgram(text);
-  }
-
-  private boolean isComparison(int equals) {
-    if (equals > 0 && "=!<>~".indexOf(text.charAt(equals - 1)) >= 0) return true;
-    char next = equals + 1 < text.length() ? text.charAt(equals + 1) : ' ';
-    // JEXL asks like that whether a text begins or ends with another one. Elsewhere a name goes on behind a dollar sign.
-    return "=~^".indexOf(next) >= 0 || next == '$' && (equals + 2 >= text.length() || " '\"".indexOf(text.charAt(equals + 2)) >= 0);
   }
 }

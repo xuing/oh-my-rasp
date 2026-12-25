@@ -2,7 +2,7 @@
 
 > **Generated** by `java-agent/vulnerabilities/cards.py` from `cards.toml`, `cells.tsv` and `exploited.tsv` in that directory; do not edit.
 
-A script reads the public databases and lists every known vulnerability that is about Java: 37,416 on 2026-12-25. For 3,096 of them an exploit is public, and 324 have been used in real attacks, according to the American agency CISA. [How the list is made](../vulnerabilities/README.md) also says how to look up one of them.
+A script reads the public databases and lists every known vulnerability that is about Java: 37,416 on 2026-12-26. For 3,096 of them an exploit is public, and 324 have been used in real attacks, according to the American agency CISA. [How the list is made](../vulnerabilities/README.md) also says how to look up one of them.
 
 Each vulnerability has two labels: the mistake that caused it, and the operation in which it ends, such as a program that is started. The agent stands in the JVM and sees operations. So the vulnerabilities that end in the same operation have one answer, and that answer is a card. A card says why this kind of vulnerability happens, what stops it, why that holds for a product that nobody has heard of, what ordinary programs do that looks the same, and which tests show both.
 
@@ -10,28 +10,30 @@ The agent asks one question: who wrote the part of the text that decided what ha
 
 ## Overview
 
-11 cards rest on that principle and hold 10,284 of the 37,416 vulnerabilities. For the others no principle is known that would tell the attack from ordinary work, and the card says why. That a card has a principle does not mean that each of its vulnerabilities is stopped: every card also says what it cannot do.
+13 cards rest on that principle and hold 14,748 of the 37,416 vulnerabilities. For the others no principle is known that would tell the attack from ordinary work, and the card says why. That a card has a principle does not mean that each of its vulnerabilities is stopped: every card also says what it cannot do.
 
 | Card | Rests on the principle | Known | Public exploit | Exploited |
 |---|---|---:|---:|---:|
-| [Text runs as code in the JVM](#code) | yes | 1,931 | 333 | 53 |
+| [Text from a request runs as a script in somebody's browser](#script) | yes | 4,411 | 381 | 6 |
+| [Text runs as code in the JVM](#code) | yes | 1,918 | 333 | 53 |
 | [A file is read](#read) | yes | 1,675 | 344 | 33 |
 | [A query asks for something else](#query) | yes | 1,651 | 383 | 5 |
 | [A file is written, uploaded or deleted](#write) | yes | 1,248 | 240 | 34 |
 | [Objects are built from data](#objects) | yes | 1,062 | 154 | 50 |
 | [A program is started](#program) | yes | 813 | 153 | 28 |
-| [An XML document loads something](#document) | yes | 790 | 80 | 10 |
-| [The server connects where a client sends it](#address) | yes | 763 | 63 | 9 |
+| [An XML document loads something](#document) | yes | 793 | 80 | 10 |
+| [The server connects where a client sends it](#address) | yes | 764 | 63 | 9 |
 | [The login and the program read one path in two ways](#misread) | yes | 235 | 21 | 18 |
 | [Data reaches a setting](#settings) | yes | 63 | 7 | 3 |
+| [Another site sends a request in somebody's name](#forged) | yes | 62 | 11 | 1 |
 | [A look-up fetches code](#lookup) | yes | 53 | 15 | 7 |
-| [Text runs as a script in somebody's browser](#script) | no | 6,766 | 432 | 12 |
 | [The source does not say what is wrong](#undisclosed) | no | 6,074 | 143 | 0 |
-| [Nobody checks who asks, or what he may do](#who) | no | 6,030 | 292 | 39 |
+| [Nobody checks who asks, or what he may do](#who) | no | 6,042 | 292 | 39 |
 | [A secret lies open](#secret) | no | 3,109 | 177 | 7 |
+| [A stored text, or the page itself, brings a script into somebody's browser](#stored-script) | no | 2,356 | 51 | 6 |
 | [Work without end](#work) | no | 2,184 | 69 | 1 |
-| [Another site uses somebody's browser](#forged) | no | 1,500 | 95 | 3 |
-| [A secret can be guessed or computed](#cryptography) | no | 446 | 10 | 0 |
+| [Another site uses somebody's browser](#led-elsewhere) | no | 1,433 | 84 | 2 |
+| [A secret can be guessed or computed](#cryptography) | no | 447 | 10 | 0 |
 | [Not in a server](#outside) | no | 423 | 48 | 12 |
 | [A memory error below Java](#native) | no | 230 | 23 | 0 |
 | [Text breaks out of a log, a header, a mail or a table](#format) | no | 211 | 11 | 0 |
@@ -75,7 +77,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### Text runs as code in the JVM
 
-1,931 known, 53 exploited. Causes: text run as code (986), not disclosed (575), permission not checked (221), identity not proven (85), data changes a setting (24), check and use disagree (24), weak cryptography (10), not sorted (6).
+1,918 known, 53 exploited. Causes: text run as code (986), not disclosed (575), permission not checked (212), identity not proven (82), data changes a setting (24), check and use disagree (24), weak cryptography (9), not sorted (6).
 
 **Why it happens.** The program hands text to an engine for expressions, templates or scripts, or to a compiler, and a piece of that text comes from a request: a header, the name of a parameter, a step of the path, an error message that is evaluated once more. The engine does what the text says, and most engines reach every class of the JVM.
 
@@ -176,7 +178,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### An XML document loads something
 
-790 known, 10 exploited. Causes: XML that loads something (790).
+793 known, 10 exploited. Causes: XML that loads something (793).
 
 **Why it happens.** XML lets a document name a file or an address, and the parser puts what it finds there into the text. Parsers do so unless the program forbids it.
 
@@ -201,7 +203,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### The server connects where a client sends it
 
-763 known, 9 exploited. Causes: data picks an address (669), permission not checked (92), identity not proven (2).
+764 known, 9 exploited. Causes: data picks an address (670), permission not checked (92), identity not proven (2).
 
 **Why it happens.** The program fetches something from an address in a request: a picture, a feed, the answer of a web hook. The server stands inside the network. So a client from outside reaches machines through it that he cannot reach himself.
 
@@ -326,7 +328,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### Nobody checks who asks, or what he may do
 
-6,030 known, 39 exploited. Causes: permission not checked (3,347), identity not proven (2,683).
+6,042 known, 39 exploited. Causes: permission not checked (3,356), identity not proven (2,686).
 
 **Why it happens.** A page asks for no login. Or it believes a header or a token that anybody can make, or a password that every copy is delivered with. Or it knows who asks and forgets to look whether he may.
 
@@ -344,37 +346,88 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 <a id="script"></a>
 
-### Text runs as a script in somebody's browser
+### Text from a request runs as a script in somebody's browser
 
-6,766 known, 12 exploited. Causes: text run by the browser (6,766).
+4,411 known, 6 exploited. Causes: text run by the browser (4,411).
 
-**Why it happens.** The program puts text from one client into a page for another and does not write `<` as `&lt;`. The browser takes the text for a part of the page and runs the script in it.
+**Why it happens.** The program puts text from a request into the page that answers it and does not write `<` as `&lt;`. The browser takes the text for a part of the page and runs the script in it. So an attacker sends somebody a link, or has a page of his own send a form, and his script runs with the login of whoever opens it.
 
-**What one has to know.** The finished page and the place of the text in it, how the browser of the reader will read it, and whether the program meant to allow markup there.
+**What one has to know.** What the program writes into the page, read as a browser reads it: where a tag begins, where the value of an attribute ends, what a script is. Which text came with a link or a form. And whether a page of the same site caused the request, which the browser says in a header.
 
-**Why no principle stops it.** The server only sends text. Whether it runs is decided later, by a browser on another machine, and depends on the place: between two tags, in an attribute, in a script. Many programs take markup on purpose, such as mail, wikis and editors for web sites. And when a stored text is shown, the client who sent it is long gone.
+**What stops it.** A client may fill in a value of a page, and only the program may write its grammar. The agent reads the page while the program writes it, and looks at every place where a browser runs something: a script, a handler such as `onclick`, an address that begins with `javascript:`, a tag that loads a script or another page. When text from a link or a form wrote what makes the place run, no more of the page goes out. When a page of the same site caused the request, somebody sees what he typed himself, and that is only recorded.
 
-**What is done instead.** There is an optional rule, `xss_userinput`, that looks for markup in parameters. It is off unless a policy names it, and it does not know whether any page shows the text. What somebody then does on the server with a stolen login is judged like everything that a logged-in person does.
+**Why this holds for an unknown product.** Every page goes from the program to the server, whatever library made it, and there the agent stands. How a browser reads a page is the same for all of them.
 
-**What ordinary programs do.** A comment that says `a < b`, a mail with pictures, an article that is written in HTML.
+**What ordinary programs do.** A search for `a < b`, `O'Neill` or `<script>` that the page shows encoded, next to scripts of its own. A text with `<b>` and a link. An editor who looks at the page that he is writing, with a film in an `<iframe>`. An address such as `javascript:void(0)`.
 
-**Shown for attacks**, rules `xss_userinput`: [`xss_userinput::parameter-with-a-script`](../rules/cases/xss_userinput.toml).
+**What is not stopped.**
 
-**Shown for ordinary programs**: [`xss_userinput::benign-text-with-signs`](../rules/cases/xss_userinput.toml).
+- Most descriptions here do not say how the text gets into the page. Some of these are about a text that was [stored before](#stored-script), and that is not stopped.
+- The agent sees pages that Tomcat, Jetty and Undertow send from the thread that serves the request. It does not see those of servers on Netty, such as WebFlux and Vert.x.
+- Whoever can leave a link in the site itself gets around the rule. The request comes from a page of the same site then, and is only recorded.
+- A client who names only the host from which a page loads its script is not stopped, because the page may well name the same host itself.
+- Where the program puts a value into a script without quotes, the client may call a function of the page without arguments, as in `init()`. Many pages hold such a call themselves, and people search for it.
+
+**Shown for attacks**, rules `page_grammar`: [`activemq/8006-java8.sh`](../acceptance/vulhub/activemq/8006-java8.sh), [`probes/entrances`](../probes/entrances/), [`page_grammar::script-in-a-text`](../rules/cases/page_grammar.toml), [`page_grammar::value-that-closes-its-attribute`](../rules/cases/page_grammar.toml), [`page_grammar::address-of-a-link-that-is-code`](../rules/cases/page_grammar.toml), [`page_grammar::value-that-ends-the-text-of-a-script`](../rules/cases/page_grammar.toml), [`page_grammar::value-that-says-where-the-browser-goes`](../rules/cases/page_grammar.toml), [`page_grammar::script-that-is-loaded-from-elsewhere`](../rules/cases/page_grammar.toml), [`page_grammar::form-that-another-site-sends-for-somebody-who-logged-in`](../rules/cases/page_grammar.toml).
+
+**Shown for ordinary programs**: [`page_grammar::benign-search-for-a-script-in-a-page-with-scripts`](../rules/cases/page_grammar.toml), [`page_grammar::benign-comparison`](../rules/cases/page_grammar.toml), [`page_grammar::benign-name-that-breaks-a-script`](../rules/cases/page_grammar.toml), [`page_grammar::benign-text-with-markup`](../rules/cases/page_grammar.toml), [`page_grammar::benign-address-that-does-nothing`](../rules/cases/page_grammar.toml), [`page_grammar::benign-search-for-a-line-of-the-page`](../rules/cases/page_grammar.toml), [`page_grammar::editor-who-looks-at-a-page-before-others-do`](../rules/cases/page_grammar.toml) (only recorded).
+
+<a id="stored-script"></a>
+
+### A stored text, or the page itself, brings a script into somebody's browser
+
+2,356 known, 6 exploited. Causes: text run by the browser (2,356).
+
+**Why it happens.** Somebody writes a name, a comment or a mail with markup in it, and the program shows it later in a page for somebody else. Or the page that the server sends is harmless, and a script of the page takes a text from the address and writes it into the page.
+
+**What one has to know.** Of a stored text, who wrote it and whether the program meant to let him write markup. Of the other kind, what a browser makes of the page after it has arrived.
+
+**Why no principle stops it.** When a stored text is shown, the client who sent it is long gone, and the request that gets the page says nothing about it. The text does not tell either, because many programs take markup on purpose, such as mail, wikis and editors for web sites. What a page builds in the browser never passes the server. Often the text stands behind the `#` of the address, and a browser does not even send that part.
+
+**What is done instead.** Nothing in the page. What somebody then does on the server with a stolen login is judged like everything that a logged-in person does.
+
+**What ordinary programs do.** A mail with pictures, an article that is written in HTML, a page whose script shows a word from its address.
+
+**No test for ordinary programs**: The agent refuses nothing here, so it cannot refuse anything ordinary.
 
 <a id="forged"></a>
 
+### Another site sends a request in somebody's name
+
+62 known, 1 exploited. Causes: request forged through a browser (62).
+
+**Why it happens.** A browser sends the cookies of a site along, whoever caused the request. So a page of an attacker can have the browser of a logged-in person send a form to a console, and the program runs the script in it as if that person had written it.
+
+**What one has to know.** What the program does for the request, and whether a page of another site caused it. The browser says that in the header `Sec-Fetch-Site`.
+
+**What stops it.** Some products let a logged-in person do what nobody else may, such as run a script or name a server inside the network. The agent only records that. But it holds for what the person wants. When the browser says that another site sent the form, the agent takes the client for a stranger, and what a stranger may not decide is refused.
+
+**Why this holds for an unknown product.** The header comes from the browser and not from the program. What a stranger may not decide stands on the other cards, and none of them has to know the product.
+
+**What ordinary programs do.** A payment service that sends somebody back with a form. A front end that is hosted at another address than the server that it asks.
+
+**What is not stopped.**
+
+- A link counts as the wish of whoever follows it, because sites link to each other, also with a query in the address. Some programs, among them plugins of Jenkins, run a script on such a request as well.
+- Browsers send this header only to sites with HTTPS and to the machine itself. Without it the request counts as the wish of the person.
+
+**Shown for attacks**, rules `connect_private`, `write_code`: [`write_code::script-console-that-a-page-of-another-site-asks`](../rules/cases/write_code.toml), [`connect_private::form-that-a-page-of-another-site-sends-in-his-name`](../rules/cases/connect_private.toml).
+
+**Shown for ordinary programs**: [`query_grammar::benign-form-with-which-a-payment-service-sends-somebody-back`](../rules/cases/query_grammar.toml), [`connect_private::front-end-at-another-address`](../rules/cases/connect_private.toml) (only recorded).
+
+<a id="led-elsewhere"></a>
+
 ### Another site uses somebody's browser
 
-1,500 known, 3 exploited. Causes: request forged through a browser (1,500).
+1,433 known, 2 exploited. Causes: request forged through a browser (1,433).
 
-**Why it happens.** A browser sends the cookies of a site along, whoever caused the request. So a page of an attacker can have a logged-in person change a password without knowing it. Or the program sends a browser on to an address that stands in a link.
+**Why it happens.** A page of an attacker has the browser of a logged-in person change a password without his knowing it, or has a plugin of Jenkins log in at the attacker's own server with a password that Jenkins keeps. Or it shows the program in a frame and lets him click on what he does not see. Or the program sends a browser on to an address that stands in a link.
 
 **What one has to know.** Whether the person wanted this request, and which requests of this program change something.
 
-**Why no principle stops it.** The request is real. It comes from the right browser with the right login, and only the person knows that he did not mean it. Links from one site to another are what the web is made of, also those that go on to a third, as every login at another site does.
+**Why no principle stops it.** The request is real. It comes from the right browser with the right login, and what it changes are data of the program, about which only the program knows. A connection to a public address is what every web hook makes. And links from one site to another are what the web is made of, also those that go on to a third, as every login at another site does.
 
-**What is done instead.** Nothing. What the request makes the server do is judged as the work of the logged-in person.
+**What is done instead.** Nothing. A form of another site that has the server itself do something, such as run a script, is held by the card [before this one](#forged).
 
 **What ordinary programs do.** Every link and every form that leads from one site to another.
 
@@ -402,7 +455,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 ### A secret can be guessed or computed
 
-446 known, 0 exploited. Causes: weak cryptography (446).
+447 known, 0 exploited. Causes: weak cryptography (447).
 
 **Why it happens.** A token is made from numbers that can be foretold, a password is kept with an old method that can be undone, or a comparison takes longer the more characters are right.
 
@@ -555,11 +608,11 @@ These are about Java and stand in the [catalogue of CISA](https://www.cisa.gov/k
 | Answer | Vulnerabilities | What it means |
 |---|---:|---|
 | [Shown with the product itself](#answer-scenario) | 44 | A script attacks the vulnerable product without the agent, which succeeds, and with it, which fails. |
-| [The same operation is stopped in a test](#answer-card) | 156 | The product itself was not attacked here. The test makes the operation that the description names, with a request of the same form. |
+| [The same operation is stopped in a test](#answer-card) | 160 | The product itself was not attacked here. The test makes the operation that the description names, with a request of the same form. |
 | [Stopped in one way and not in another](#answer-partly) | 13 | The reason says which way is left. |
 | [Only recorded](#answer-recorded) | 6 | The agent sees the operation and writes an event. It does not stop it, because ordinary use looks the same. |
-| [Not stopped](#answer-none) | 87 | The harm is done without an operation that somebody from outside decided, as far as the agent can tell. |
-| [Not known](#answer-unknown) | 18 | What is public does not say enough about the operation. |
+| [Not stopped](#answer-none) | 81 | The harm is done without an operation that somebody from outside decided, as far as the agent can tell. |
+| [Not known](#answer-unknown) | 20 | What is public does not say enough about the operation. |
 
 <a id="answer-scenario"></a>
 
@@ -656,7 +709,9 @@ These are about Java and stand in the [catalogue of CISA](https://www.cisa.gov/k
 | CVE-2025-8876 | N-able N-central | [A program is started](#program) | [`command_grammar::the-same-from-somebody-who-logged-in`](../rules/cases/command_grammar.toml) | A value from somebody who logged in goes on with a command. |
 | CVE-2025-8875 | N-able N-central | [Objects are built from data](#objects) | [`create_type::object-stream-outside-a-request`](../rules/cases/create_type.toml) | The vendor does not say how the stream gets in. It is judged where it is rebuilt. |
 | CVE-2025-4632 | Samsung MagicINFO 9 Server | [A file is written, uploaded or deleted](#write) | [`write_elsewhere::name-that-climbs-out-of-the-uploads`](../rules/cases/write_elsewhere.toml) | It is the way of CVE-2024-7399 with a bypass of its first fix. |
+| CVE-2025-4576 | Liferay Portal and DXP | [Text from a request runs as a script in somebody's browser](#script) | [`page_grammar::script-in-a-text`](../rules/cases/page_grammar.toml) | A parameter is shown without being encoded. |
 | CVE-2025-4428 | Ivanti Endpoint Manager Mobile (EPMM) | [Text runs as code in the JVM](#code) | [`write_code::text-that-becomes-part-of-a-template`](../rules/cases/write_code.toml) | A parameter becomes part of a message in which expressions are run. |
+| CVE-2025-4388 | Liferay Portal and DXP | [Text from a request runs as a script in somebody's browser](#script) | [`page_grammar::script-in-a-text`](../rules/cases/page_grammar.toml) | A parameter is shown without being encoded. |
 | CVE-2025-2776 | SysAid On-Prem | [An XML document loads something](#document) | [`read_private::entity-of-a-document-in-the-body`](../rules/cases/read_private.toml) | The document is the body of a request that names the address of the server. |
 | CVE-2025-2775 | SysAid On-Prem | [An XML document loads something](#document) | [`read_private::entity-of-a-document-in-the-body`](../rules/cases/read_private.toml) | The document is the body of the request with which a machine reports to the server. |
 | CVE-2024-57728 | SimpleHelp | [A file is written, uploaded or deleted](#write) | [`write_elsewhere::archive-entry-that-climbs-out`](../rules/cases/write_elsewhere.toml) | An administrator uploads an archive whose entries climb out. |
@@ -679,6 +734,7 @@ These are about Java and stand in the [catalogue of CISA](https://www.cisa.gov/k
 | CVE-2023-38205 | Adobe ColdFusion | [The login and the program read one path in two ways](#misread) | [`mislead_check::two-dots-that-a-name-follows`](../rules/cases/mislead_check.toml) | The server leaves out two dots that stand before a name, and the check does not. |
 | CVE-2023-38203 | Adobe ColdFusion | [Objects are built from data](#objects) | [`coldfusion/29300-java11.sh`](../acceptance/vulhub/coldfusion/29300-java11.sh) | It is the way of CVE-2023-29300 past its first fix. |
 | CVE-2023-38035 | Ivanti Sentry | [A program is started](#program) | [`start_program::call-in-bytes-names-the-program`](../rules/cases/start_program.toml), [`run_script::command-in-a-call-of-hessian`](../rules/cases/run_script.toml) | The message is a call in bytes, and one text in it is the command. |
+| CVE-2023-37580 | Synacor Zimbra Collaboration Suite (ZCS) | [Text from a request runs as a script in somebody's browser](#script) | [`page_grammar::value-that-closes-its-attribute`](../rules/cases/page_grammar.toml) | The parameter of a link is shown in a field of a form without being encoded. |
 | CVE-2023-35081 | Ivanti Endpoint Manager Mobile (EPMM) | [A file is written, uploaded or deleted](#write) | [`write_elsewhere::somebody-who-logged-in-climbs-out-too`](../rules/cases/write_elsewhere.toml) | An administrator names the file, and it climbs out of its directory. |
 | CVE-2023-29298 | Adobe ColdFusion | [The login and the program read one path in two ways](#misread) | [`known_attack::administration-behind-two-slashes`](../rules/cases/known_attack.toml) | The path of the administration begins with two slashes. Ordinary paths do that, too, so this is refused for the product by its name. |
 | CVE-2023-27350 | PaperCut MF/NG | [Text runs as code in the JVM](#code) | [`JudgeTest.Code.aScriptFromOutsideStaysOneWhenItRunsLater`](../core/src/test/java/io/ohmyrasp/agent/core/JudgeTest.java) | A page of the installation lets anybody in, and that passes. The script that he then stores is recorded, and the program that it starts is refused. |
@@ -694,6 +750,7 @@ These are about Java and stand in the [catalogue of CISA](https://www.cisa.gov/k
 | CVE-2022-35405 | Zoho ManageEngine | [Objects are built from data](#objects) | [`create_type::object-stream-with-compiled-templates`](../rules/cases/create_type.toml) | The stream stands in an XML-RPC message, in Base64. |
 | CVE-2022-33891 | Apache Spark | [A program is started](#program) | [`command_grammar::address-goes-on-with-a-command`](../rules/cases/command_grammar.toml) | A parameter for the name of a user goes on with a command. |
 | CVE-2022-29464 | WSO2 Multiple Products | [A file is written, uploaded or deleted](#write) | [`write_elsewhere::name-that-climbs-out-of-the-uploads`](../rules/cases/write_elsewhere.toml), [`write_runnable::upload-with-the-name-of-a-page`](../rules/cases/write_runnable.toml) | The name of a part of the form climbs out to the directory of the applications and is that of a page. |
+| CVE-2022-27926 | Synacor Zimbra Collaboration Suite (ZCS) | [Text from a request runs as a script in somebody's browser](#script) | [`page_grammar::script-in-a-text`](../rules/cases/page_grammar.toml) | A page that needs no login shows parameters of the link without encoding them. |
 | CVE-2022-27925 | Synacor Zimbra Collaboration Suite (ZCS) | [A file is written, uploaded or deleted](#write) | [`write_elsewhere::archive-entry-that-climbs-out`](../rules/cases/write_elsewhere.toml) | The upload is an archive whose entries climb out of the directory in which it is unpacked. |
 | CVE-2022-26352 | dotCMS | [A file is written, uploaded or deleted](#write) | [`write_elsewhere::name-that-climbs-out-of-the-uploads`](../rules/cases/write_elsewhere.toml) | The name of a part of the form climbs out of the directory for temporary files. |
 | CVE-2022-26134 | Atlassian Confluence Server/Data Center | [Text runs as code in the JVM](#code) | [`write_code::path-of-the-request`](../rules/cases/write_code.toml) | The path of the request is read as an expression. |
@@ -833,45 +890,39 @@ These are about Java and stand in the [catalogue of CISA](https://www.cisa.gov/k
 | CVE-2026-18577 | N-able N-central | [Nobody checks who asks, or what he may do](#who) | It is the way of CVE-2026-18556 past its fix. |
 | CVE-2026-18556 | N-able N-central | [Nobody checks who asks, or what he may do](#who) | Another way into the product does not ask for a login. |
 | CVE-2026-5430 | WSO2 Multiple Products | [Nobody checks who asks, or what he may do](#who) | The product accepts a token that is signed in a way it does not know. |
-| CVE-2025-66376 | Synacor Zimbra Collaboration Suite (ZCS) | [Text runs as a script in somebody's browser](#script) | A mail is shown without being cleaned. |
+| CVE-2025-66376 | Synacor Zimbra Collaboration Suite (ZCS) | [A stored text, or the page itself, brings a script into somebody's browser](#stored-script) | A mail is shown without being cleaned. |
 | CVE-2025-54309 | CrushFTP | [Nobody checks who asks, or what he may do](#who) | The product believes a message of another protocol without looking at its proof. |
 | CVE-2025-48928 | TeleMessage TM SGNL | [Nobody checks who asks, or what he may do](#who) | It is the memory of CVE-2025-48927, in which passwords stand. |
 | CVE-2025-48927 | TeleMessage TM SGNL | [Nobody checks who asks, or what he may do](#who) | An address that shows the whole memory is open to everybody. The product writes that file itself. |
-| CVE-2025-48700 | Synacor Zimbra Collaboration Suite (ZCS) | [Text runs as a script in somebody's browser](#script) | A mail is shown without being cleaned. |
+| CVE-2025-48700 | Synacor Zimbra Collaboration Suite (ZCS) | [A stored text, or the page itself, brings a script into somebody's browser](#stored-script) | A mail is shown without being cleaned. |
 | CVE-2025-47729 | TeleMessage TM SGNL | [A secret lies open](#secret) | The server keeps readable copies of messages, other than promised. That is no operation. |
 | CVE-2025-40602 | SonicWall SMA1000 appliance | [Nobody checks who asks, or what he may do](#who) | The attacker is on the machine already, and a program of it does not ask what he may do. |
 | CVE-2025-40536 | SolarWinds Web Help Desk | [Nobody checks who asks, or what he may do](#who) | A page that is open to everybody leads to functions that are not. What follows is CVE-2025-40551. |
 | CVE-2025-34026 | Versa Concerto | [Nobody checks who asks, or what he may do](#who) | The web server in front lets addresses pass that show what is in the memory. |
 | CVE-2025-31161 | CrushFTP | [Nobody checks who asks, or what he may do](#who) | A signed request is believed before the signature is looked at. |
-| CVE-2025-27915 | Synacor Zimbra Collaboration Suite (ZCS) | [Text runs as a script in somebody's browser](#script) | A calendar in a mail is shown without being encoded. |
-| CVE-2025-4576 | Liferay Portal and DXP | [Text runs as a script in somebody's browser](#script) | A parameter is shown without being encoded. |
+| CVE-2025-27915 | Synacor Zimbra Collaboration Suite (ZCS) | [A stored text, or the page itself, brings a script into somebody's browser](#stored-script) | A calendar in a mail is shown without being encoded. |
 | CVE-2025-4427 | Ivanti Endpoint Manager Mobile (EPMM) | [Nobody checks who asks, or what he may do](#who) | The page is reached without a login. The expression that the request then brings is CVE-2025-4428, and that is refused. |
-| CVE-2025-4388 | Liferay Portal and DXP | [Text runs as a script in somebody's browser](#script) | A parameter is shown without being encoded. |
 | CVE-2024-57726 | SimpleHelp | [Nobody checks who asks, or what he may do](#who) | Somebody with few rights creates a key with many. The product's own code does that. |
 | CVE-2024-39717 | Versa Director | [A file is written, uploaded or deleted](#write) | An administrator uploads a file that ends in .png and holds code. The agent sees an ordinary image being stored. |
 | CVE-2024-28987 | SolarWinds Web Help Desk | [Nobody checks who asks, or what he may do](#who) | A user and his password stand in the code of the product. The rule for such passwords does not know them. |
-| CVE-2024-27443 | Synacor Zimbra Collaboration Suite (ZCS) | [Text runs as a script in somebody's browser](#script) | A header of a mail is shown without being encoded. |
-| CVE-2024-25608 | Liferay Portal and DXP | [Another site uses somebody's browser](#forged) | The server sends the browser to an address that the client named. |
+| CVE-2024-27443 | Synacor Zimbra Collaboration Suite (ZCS) | [A stored text, or the page itself, brings a script into somebody's browser](#stored-script) | A header of a mail is shown without being encoded. |
+| CVE-2024-25608 | Liferay Portal and DXP | [Another site uses somebody's browser](#led-elsewhere) | The server sends the browser to an address that the client named. |
 | CVE-2023-46747 | F5 BIG-IP Configuration Utility | [The login and the program read one path in two ways](#misread) | The web server in front and the Java server disagree where a request ends. The agent sees only what arrives. |
 | CVE-2023-45648 | Apache Tomcat | [The login and the program read one path in two ways](#misread) | The server takes one request for two. The agent sees both as requests. |
 | CVE-2023-44487 | IETF HTTP/2 | [Work without end](#work) | The client opens requests and takes them back. The agent does not count requests. |
-| CVE-2023-37580 | Synacor Zimbra Collaboration Suite (ZCS) | [Text runs as a script in somebody's browser](#script) | A parameter is shown without being encoded. |
 | CVE-2023-35082 | Ivanti Endpoint Manager Mobile (EPMM) and MobileIron Core | [Nobody checks who asks, or what he may do](#who) | An older name of the interface stands in the path and needs no login. It is an ordinary path. |
 | CVE-2023-35078 | Ivanti Endpoint Manager Mobile (EPMM) | [Nobody checks who asks, or what he may do](#who) | An older name of the interface stands in the path and needs no login. It is an ordinary path. |
-| CVE-2023-34192 | Synacor Zimbra Collaboration Suite (ZCS) | [Text runs as a script in somebody's browser](#script) | A parameter is shown without being encoded. |
 | CVE-2023-27351 | PaperCut NG/MF | [Nobody checks who asks, or what he may do](#who) | A filter for the login decides wrongly. No operation tells. |
 | CVE-2023-22518 | Atlassian Confluence Data Center and Server | [Nobody checks who asks, or what he may do](#who) | A page that restores a backup does not ask for a login. Restoring is what it is for. |
-| CVE-2023-2533 | PaperCut NG/MF | [Another site uses somebody's browser](#forged) | The browser of an administrator sends the request, so it is his. |
+| CVE-2023-2533 | PaperCut NG/MF | [Another site sends a request in somebody's name](#forged) | A page of the attacker opens links that change settings and store a script. The agent takes a link for the wish of whoever follows it, and the script runs later, when somebody prints. |
 | CVE-2022-43939 | Hitachi Vantara Pentaho Business Analytics (BA) Server | [The login and the program read one path in two ways](#misread) | The path ends in the name of a file that is open to everybody. It holds nothing that an ordinary path does not hold. |
-| CVE-2022-27926 | Synacor Zimbra Collaboration Suite (ZCS) | [Text runs as a script in somebody's browser](#script) | A parameter is shown without being encoded. |
 | CVE-2022-26138 | Atlassian Confluence | [Nobody checks who asks, or what he may do](#who) | An extension creates a user with a password that is the same everywhere. The rule for such passwords does not know it. |
-| CVE-2022-24682 | Synacor Zimbra Collaborate Suite (ZCS) | [Text runs as a script in somebody's browser](#script) | A value in a calendar is shown without being encoded. |
 | CVE-2022-3236 | Sophos Firewall | [Text runs as code in the JVM](#code) | The Java part passes the values on to a script in Perl, as far as known, and that runs them. |
 | CVE-2022-1388 | F5 BIG-IP | [The login and the program read one path in two ways](#misread) | A header is taken away on the way between two servers, and the second takes the client for one of its own machine. The command that follows is run by a native program. |
 | CVE-2022-1040 | Sophos Firewall | [The login and the program read one path in two ways](#misread) | As far as known two readers of the same JSON disagree about a name that holds a control character. The agent does not compare readers. |
 | CVE-2021-44077 | Zoho ManageEngine ServiceDesk Plus (SDP) / SupportCenter Plus | [A file is written, uploaded or deleted](#write) | The upload has the name of a program that the product itself starts, so nothing in the later start is the client's word. An uploaded .exe is not among the files that a server is known to run. |
 | CVE-2021-37415 | Zoho ManageEngine ServiceDesk Plus (SDP) | [Nobody checks who asks, or what he may do](#who) | A few addresses do not ask for a login. |
-| CVE-2021-26829 | OpenPLC ScadaBR | [Text runs as a script in somebody's browser](#script) | A setting is shown without being encoded. |
+| CVE-2021-26829 | OpenPLC ScadaBR | [A stored text, or the page itself, brings a script into somebody's browser](#stored-script) | A setting is shown without being encoded. |
 | CVE-2021-22986 | F5 BIG-IP and BIG-IQ Centralized Management | [Nobody checks who asks, or what he may do](#who) | An empty token gets past the login. The command that follows is run by a native program. |
 | CVE-2021-22506 | Micro Focus Access Manager | [A secret lies open](#secret) | A setting makes the product show too much. |
 | CVE-2021-21975 | VMware vRealize Operations Manager API | [The server connects where a client sends it](#address) | The server connects to a machine of the attacker and brings its own password along. A connection to a server elsewhere is ordinary. |
@@ -880,7 +931,7 @@ These are about Java and stand in the [catalogue of CISA](https://www.cisa.gov/k
 | CVE-2020-6287 | SAP NetWeaver | [Nobody checks who asks, or what he may do](#who) | A page of the installation creates an administrator without asking who wants him. That is what the page is for. |
 | CVE-2020-6207 | SAP Solution Manager | [A program is started](#program) | The server hands the script to agents on other machines, and they run it. An agent of ours in them sees only the word of their own server. |
 | CVE-2020-4427 | IBM Data Risk Manager | [Nobody checks who asks, or what he may do](#who) | The product believes a request that says a login took place elsewhere. |
-| CVE-2018-6882 | Synacor Zimbra Collaboration Suite (ZCS) | [Text runs as a script in somebody's browser](#script) | A header of an attachment is shown without being encoded. |
+| CVE-2018-6882 | Synacor Zimbra Collaboration Suite (ZCS) | [A stored text, or the page itself, brings a script into somebody's browser](#stored-script) | A header of an attachment is shown without being encoded. |
 | CVE-2016-2388 | SAP NetWeaver | [A secret lies open](#secret) | A page shows the names of users. |
 | CVE-2015-5317 | Jenkins User Interface (UI) | [A secret lies open](#secret) | A page shows names to people who may not see them. |
 | CVE-2015-4902 | Oracle Java SE | [Not in a server](#outside) | A program from a page leaves its sandbox on the client. No server takes part. |
@@ -895,7 +946,7 @@ These are about Java and stand in the [catalogue of CISA](https://www.cisa.gov/k
 | CVE-2012-5076 | Oracle Java SE | [Not in a server](#outside) | A program from a page leaves its sandbox on the client. No server takes part. |
 | CVE-2012-4681 | Oracle Java SE | [Not in a server](#outside) | A program from a page leaves its sandbox on the client. No server takes part. |
 | CVE-2012-1723 | Oracle Java SE | [Not in a server](#outside) | A program from a page leaves its sandbox on the client. No server takes part. |
-| CVE-2012-0518 | Oracle Fusion Middleware | [Another site uses somebody's browser](#forged) | The server sends the browser to an address that the client named. |
+| CVE-2012-0518 | Oracle Fusion Middleware | [Another site uses somebody's browser](#led-elsewhere) | The server sends the browser to an address that the client named. |
 | CVE-2012-0507 | Oracle Java SE | [Not in a server](#outside) | A program from a page leaves its sandbox on the client. No server takes part. |
 | CVE-2011-3544 | Oracle Java SE JDK and JRE | [Not in a server](#outside) | A program from a page leaves its sandbox on the client. No server takes part. |
 | CVE-2010-1428 | Red Hat JBoss | [A secret lies open](#secret) | A request with another method gets past the login and is shown what the page is for. |
@@ -921,6 +972,8 @@ These are about Java and stand in the [catalogue of CISA](https://www.cisa.gov/k
 | CVE-2025-20337 | Cisco Identity Services Engine | [A program is started](#program) | As far as known the value reaches a shell script as an argument, and the script makes a command of it. The agent sees only an argument. |
 | CVE-2025-20281 | Cisco Identity Services Engine | [A program is started](#program) | As far as known the value reaches a shell script as an argument, and the script makes a command of it. The agent sees only an argument. |
 | CVE-2024-21287 | Oracle Agile Product Lifecycle Management (PLM) | [A file is read](#read) | The vendor says only that files can be read without a login. |
+| CVE-2023-34192 | Synacor Zimbra Collaboration Suite (ZCS) | [Text from a request runs as a script in somebody's browser](#script) | Whether the script comes back in the answer to the same request or is kept with the draft is not public. |
+| CVE-2022-24682 | Synacor Zimbra Collaborate Suite (ZCS) | [Text from a request runs as a script in somebody's browser](#script) | A link brings markup inside a value of the calendar, and it is decoded again. Whether the server does that or a script of the page is not public. |
 | CVE-2021-1497 | Cisco HyperFlex HX | [A program is started](#program) | As far as known another program than the Java server puts this command together. |
 | CVE-2020-12271 | Sophos SFOS | [A query asks for something else](#query) | As far as known the Java part passes the values on to a script in Perl, and that puts the query together. |
 | CVE-2013-3993 | IBM InfoSphere BigInsights | [A file is read](#read) | The vendor says only that a parameter names the file. |

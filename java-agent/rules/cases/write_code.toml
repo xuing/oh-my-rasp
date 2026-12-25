@@ -142,6 +142,14 @@ args = { text = "def names = ['b', 'a']; names.sort().join(', ')" }
 request = { client = "let-in", method = "POST", uri = "/script", params = { script = "def names = ['b', 'a']; names.sort().join(', ')" } }
 
 [[case]]
+name = "script-console-that-a-page-of-another-site-asks"
+kind = "attack"
+# He only looks at that page. His browser adds his login to the form that it sends.
+op = "groovy.evaluate"
+args = { text = "def names = ['b', 'a']; names.sort().join(', ')" }
+request = { client = "let-in", method = "POST", uri = "/script", headers = { Sec-Fetch-Site = "cross-site" }, params = { script = "def names = ['b', 'a']; names.sort().join(', ')" } }
+
+[[case]]
 name = "script-for-a-program-without-a-login"
 kind = "attack"
 expect = "log"

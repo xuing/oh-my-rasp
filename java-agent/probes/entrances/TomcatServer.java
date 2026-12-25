@@ -1,9 +1,11 @@
 import org.apache.catalina.Context;
 import org.apache.catalina.startup.Tomcat;
+import org.apache.jasper.servlet.JasperInitializer;
+import org.apache.jasper.servlet.JspServlet;
 import org.apache.tomcat.util.descriptor.web.FilterDef;
 import org.apache.tomcat.util.descriptor.web.FilterMap;
 
-/** The application on Tomcat 9, 10.1 and 11. */
+/** The application on Tomcat 8.5, 9, 10.1 and 11. */
 public final class TomcatServer {
     public static void main(String[] args) throws Exception {
         Tomcat server = new Tomcat();
@@ -38,6 +40,11 @@ public final class TomcatServer {
         context.addServletMappingDecoded("/later", "later");
         Tomcat.addServlet(context, "card", new App.Card());
         context.addServletMappingDecoded("/card", "card");
+        Tomcat.addServlet(context, "show", new App.Show());
+        context.addServletMappingDecoded("/show/*", "show");
+        Tomcat.addServlet(context, "jsp", new JspServlet());
+        context.addServletMappingDecoded("*.jsp", "jsp");
+        context.addServletContainerInitializer(new JasperInitializer(), null);
         server.start();
         App.serve(server.getConnector().getLocalPort());
     }

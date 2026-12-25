@@ -181,4 +181,16 @@ record Tokens(String text, Language language, List<Token> list) {
     return token.to - token.from == word.length() && text.regionMatches(true, token.from, word, 0, word.length());
   }
 
+  /** Whether token number {@code at} is a word, and not the last step of a path such as {@code user.admin}. */
+  boolean isName(int at) {
+    return list.get(at).kind == Kind.WORD && (at == 0 || ".#".indexOf(text.charAt(list.get(at - 1).from)) < 0);
+  }
+
+  /** Whether the equals sign at {@code equals} compares, and does not set anything. */
+  boolean isComparison(int equals) {
+    if (equals > 0 && "=!<>~".indexOf(text.charAt(equals - 1)) >= 0) return true;
+    char next = equals + 1 < text.length() ? text.charAt(equals + 1) : ' ';
+    // JEXL asks like that whether a text begins or ends with another one. Elsewhere a name goes on behind a dollar sign.
+    return "=~^".indexOf(next) >= 0 || next == '$' && (equals + 2 >= text.length() || " '\"".indexOf(text.charAt(equals + 2)) >= 0);
+  }
 }

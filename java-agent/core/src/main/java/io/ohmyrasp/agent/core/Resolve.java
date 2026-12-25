@@ -11,11 +11,6 @@ public record Resolve(String host) implements Operation {
   }
 
   @Override
-  public Choice whole() {
-    return null;
-  }
-
-  @Override
   public Choice decidedBy(int index, Part part) {
     return null;
   }

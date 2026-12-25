@@ -102,6 +102,17 @@ class ArrivalsTest {
     assertTrue(!textsAt("path").contains("/first"));
   }
 
+  /** The program answers and does the work later. What its login said by then was about whoever looked at a page of another site. */
+  @Test
+  void aFormOfAnotherSiteDoesNotSpeakForWhomTheProgramLetIn() {
+    for (String site : List.of("same-origin", "cross-site")) {
+      new Client().sends("POST /jobs HTTP/1.1\r\nHost: shop\r\nSec-Fetch-Site: " + site
+          + "\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 10\r\n\r\ncommand=id");
+      Arrivals.here().answered(Request.Caller.LET_IN);
+      assertEquals(site.equals("cross-site") ? Request.Caller.STRANGER : Request.Caller.LET_IN, Arrivals.here().caller());
+    }
+  }
+
   @Test
   void textsAreFoundInAProtocolThatNobodyKnows() {
     byte[] message = {0, 0, 0, 40, 1, 7, 'c', 'o', 'm', 'm', 'a', 'n', 'd', 0, 9, 'u', 'n', 'a', 'm', 'e', ' ', '-', 'a', 'v', 0, 2, 'i', 'd', (byte) 0xFF, 3, 'a', 'b', 'c'};

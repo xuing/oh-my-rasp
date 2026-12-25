@@ -14,14 +14,15 @@ probe runs every case on every Java version that the agent is tested on. How to 
 | [change_settings](../rules/cases/change_settings.toml) | 4 | 4 | 0 | 3 |
 | [command_grammar](../rules/cases/command_grammar.toml) | 11 | 11 | 0 | 5 |
 | [connect_inside](../rules/cases/connect_inside.toml) | 6 | 5 | 1 | 5 |
-| [connect_private](../rules/cases/connect_private.toml) | 4 | 2 | 2 | 2 |
+| [connect_private](../rules/cases/connect_private.toml) | 6 | 3 | 3 | 2 |
 | [create_type](../rules/cases/create_type.toml) | 7 | 7 | 0 | 7 |
 | [deploy](../rules/cases/deploy.toml) | 3 | 2 | 1 | 2 |
 | [eval_regex](../rules/cases/eval_regex.toml) | 1 | 1 | 0 | 1 |
 | [known_attack](../rules/cases/known_attack.toml) | 12 | 12 | 0 | 6 |
 | [load_code](../rules/cases/load_code.toml) | 11 | 11 | 0 | 7 |
 | [mislead_check](../rules/cases/mislead_check.toml) | 10 | 10 | 0 | 8 |
-| [query_grammar](../rules/cases/query_grammar.toml) | 9 | 7 | 2 | 6 |
+| [page_grammar](../rules/cases/page_grammar.toml) | 20 | 18 | 2 | 20 |
+| [query_grammar](../rules/cases/query_grammar.toml) | 9 | 7 | 2 | 7 |
 | [read_elsewhere](../rules/cases/read_elsewhere.toml) | 6 | 6 | 0 | 6 |
 | [read_private](../rules/cases/read_private.toml) | 10 | 10 | 0 | 5 |
 | [request_default_credential](../rules/cases/request_default_credential.toml) | 2 | 0 | 2 | 2 |
@@ -31,17 +32,19 @@ probe runs every case on every Java version that the agent is tested on. How to 
 | [run_script](../rules/cases/run_script.toml) | 7 | 5 | 2 | 4 |
 | [sql_regex](../rules/cases/sql_regex.toml) | 1 | 1 | 0 | 1 |
 | [start_program](../rules/cases/start_program.toml) | 11 | 9 | 2 | 6 |
-| [write_code](../rules/cases/write_code.toml) | 19 | 17 | 2 | 12 |
+| [write_code](../rules/cases/write_code.toml) | 20 | 18 | 2 | 12 |
 | [write_elsewhere](../rules/cases/write_elsewhere.toml) | 9 | 8 | 1 | 5 |
 | [write_runnable](../rules/cases/write_runnable.toml) | 17 | 15 | 2 | 6 |
-| [xss_userinput](../rules/cases/xss_userinput.toml) | 1 | 1 | 0 | 1 |
 
 ## Attacks that are not stopped
 
 - `connect_inside::only-the-host-is-from-the-request`: Products are told the host of their mail server and their database, and many of those run on the same machine. The program says there what it says to every server.
 - `connect_private::only-the-host-is-from-somebody-whose-login-is-not-known`: Products that watch machines or read databases are told where those are, and many have a login that the agent cannot read. The program says there what it says to every machine.
 - `connect_private::somebody-who-logged-in-from-far-away`: Products that watch or combine other services are told by their administrators where those are.
+- `connect_private::front-end-at-another-address`: The pages of a product may be at another address than the product. A browser sends JSON there only when the product has allowed that, so the administrator who looks at the page wants it.
 - `deploy::manager-for-somebody-who-logged-in`: The manager of a server is there to add applications for its administrators.
+- `page_grammar::editor-who-looks-at-a-page-before-others-do`: A page of this site sent it, so he sees what he typed himself.
+- `page_grammar::editor-on-a-site-without-a-certificate`: Browsers do not say Sec-Fetch-Site there. The form came from the host that it was sent to, behind a server that calls this one by another name.
 - `query_grammar::query-console-for-somebody-who-logged-in`: A console for a database is there to send the queries that its user writes.
 - `query_grammar::query-for-a-program-without-a-login`: A server that is asked in SQL gets whole queries from its clients, and nothing says that this one may not ask.
 - `request_default_credential::password-that-tomcat-was-delivered-with`: The password is right, and the owner may be the one who uses it. He should hear of it and change it.

@@ -246,7 +246,7 @@ final class Arrival extends Sent {
     if (http() instanceof Http request) {
       addParameters(written, context().parameters());
       addHead(written, context(), request.path, request.query);
-      for (RequestBodySnapshot body : context().bodyPieces()) addBody(written, body);
+      for (RequestBodySnapshot body : context().bodyPieces()) addBody(written, body, request.headers.get("content-type"));
     } else {
       for (String text : Strings.in(bytes, size)) written.addMessage(text);
     }
@@ -295,8 +295,13 @@ final class Arrival extends Sent {
     return known;
   }
 
+  private synchronized boolean isForged() {
+    return http() instanceof Http request && isForged(request.method, request.headers);
+  }
+
   @Override
   public Caller caller() {
+    if (isForged()) return Caller.STRANGER;
     if (answered == null && !connection.speaksHttp && from() != From.FAR) return Caller.PEER;
     // Where this thread serves a request, the login speaks of the one who sent that.
     return orBySecret(answered != null ? answered : ServedRequest.object() == null ? Login.caller(null) : Caller.NOT_KNOWN);
@@ -307,6 +312,11 @@ final class Arrival extends Sent {
     // A server in front of this one, on the same machine, speaks HTTP and does not always say for whom.
     if (connection.isHere && !connection.speaksHttp) return From.HERE;
     return from(address(), http() instanceof Http request ? request.headers : Map.of());
+  }
+
+  @Override
+  public synchronized Cause cause() {
+    return http() instanceof Http request ? cause(request.headers) : Cause.NOT_KNOWN;
   }
 
   /** Of a file or of what no language is written in nobody expects to see all. */

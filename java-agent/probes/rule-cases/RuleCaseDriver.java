@@ -11,6 +11,7 @@ import java.io.InputStreamReader;
 import java.io.ObjectInputStream;
 import java.io.ObjectStreamClass;
 import java.io.OutputStream;
+import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.io.StringReader;
 import java.io.StringWriter;
@@ -56,7 +57,6 @@ import javax.servlet.ServletInputStream;
 import javax.servlet.ServletOutputStream;
 import javax.servlet.ServletRequest;
 import javax.servlet.ServletResponse;
-import javax.servlet.WriteListener;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletRequestWrapper;
@@ -102,7 +102,7 @@ public class RuleCaseDriver extends HttpServlet {
       RuleCaseDriver servlet = new RuleCaseDriver();
       RESULT.put("handler", "no");
       try {
-        servlet.service((ServletRequest) (current = new CaseRequest()), (ServletResponse) response());
+        servlet.service((ServletRequest) (current = new CaseRequest()), (ServletResponse) (answer = response()));
         RESULT.put("entry", "passed");
       } catch (Throwable thrown) {
         RESULT.put("entry", blockedBy(thrown) ? "blocked" : "error");
@@ -158,6 +158,7 @@ public class RuleCaseDriver extends HttpServlet {
 
   private static Throwable blocked;
   private static CaseRequest current;
+  private static HttpServletResponse answer;
 
   /** Reads the body as programs do: byte by byte to its end, or into an array and not past the length that was announced. */
   private static void readBody() {
@@ -277,6 +278,7 @@ public class RuleCaseDriver extends HttpServlet {
     if ("file.delete".equals(op)) return fileDelete(spec("path"));
     if ("file.rename".equals(op)) return fileRename(spec("source"), spec("destination"));
     if ("file.link".equals(op)) return fileLink(spec("source"), spec("destination"));
+    if ("page.show".equals(op)) return pageShow(spec("page"));
     if ("request.forward".equals(op)) return "found " + current.getRequestDispatcher(spec("path"));
     if ("jndi.lookup".equals(op)) return "returned " + typeOf(new InitialContext().lookup(spec("name")));
     if ("net.open".equals(op)) return netOpen(spec("url"));
@@ -358,6 +360,25 @@ public class RuleCaseDriver extends HttpServlet {
     } else throw new IllegalArgumentException("file api " + api);
     if (!target.isFile()) throw new IOException("file not written: " + path);
     return "wrote " + bytes.length + " bytes";
+  }
+
+  /** Answers with a page, as one text or as a template engine writes it: in pieces of three letters, or letter by letter. */
+  private static String pageShow(String page) throws IOException {
+    answer.setContentType(SPEC.containsKey("type") ? spec("type") : "text/html;charset=UTF-8");
+    if (SPEC.containsKey("disposition")) answer.setHeader("Content-Disposition", spec("disposition"));
+    if (!SPEC.containsKey("pieces")) {
+      PrintWriter writer = answer.getWriter();
+      writer.print(page);
+      writer.flush();
+      return "shown";
+    }
+    byte[] bytes = page.getBytes(StandardCharsets.UTF_8);
+    int size = Integer.parseInt(spec("pieces"));
+    for (int from = 0; from < bytes.length; from += size) {
+      if (size == 1) answer.getOutputStream().write(bytes[from]);
+      else answer.getOutputStream().write(bytes, from, Math.min(size, bytes.length - from));
+    }
+    return "shown";
   }
 
   private static String fileList(String path) throws IOException {
@@ -614,12 +635,19 @@ public class RuleCaseDriver extends HttpServlet {
   }
 
   private static HttpServletResponse response() {
-    final PrintWriter writer = new PrintWriter(new StringWriter());
+    final ServletOutputStream stream = new server.HttpOutput();
+    final PrintWriter writer = new PrintWriter(new OutputStreamWriter(stream, StandardCharsets.UTF_8));
+    final Map<String, String> headers = new TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
     return new HttpServletResponseWrapper((HttpServletResponse) stub(HttpServletResponse.class)) {
       @Override public void sendRedirect(String location) { RESULT.put("redirect", location); }
       @Override public PrintWriter getWriter() { return writer; }
-      @Override public ServletOutputStream getOutputStream() { return discard(); }
+      @Override public ServletOutputStream getOutputStream() { return stream; }
       @Override public int getStatus() { return 200; }
+      @Override public void setHeader(String name, String value) { headers.put(name, value); }
+      @Override public String getHeader(String name) { return headers.get(name); }
+      @Override public void setContentType(String type) { headers.put("Content-Type", type); }
+      @Override public String getContentType() { return headers.get("Content-Type"); }
+      @Override public String getCharacterEncoding() { return "UTF-8"; }
     };
   }
 
@@ -650,14 +678,6 @@ public class RuleCaseDriver extends HttpServlet {
       @Override public boolean isFinished() { return position >= bytes.length; }
       @Override public boolean isReady() { return true; }
       @Override public void setReadListener(ReadListener listener) { }
-    };
-  }
-
-  private static ServletOutputStream discard() {
-    return new ServletOutputStream() {
-      @Override public void write(int b) { }
-      @Override public boolean isReady() { return true; }
-      @Override public void setWriteListener(WriteListener listener) { }
     };
   }
 

@@ -13,6 +13,7 @@ import io.ohmyrasp.agent.core.Operation;
 import io.ohmyrasp.agent.core.Query;
 import io.ohmyrasp.agent.core.Resolve;
 import io.ohmyrasp.agent.core.Serve;
+import io.ohmyrasp.agent.core.Show;
 import io.ohmyrasp.agent.core.Start;
 import io.ohmyrasp.agent.core.UseFile;
 import io.ohmyrasp.agent.core.Verdict;
@@ -30,6 +31,8 @@ import java.util.regex.Pattern;
 public final class Findings {
   private static final String[] RULES = new String[Choice.values().length];
   private static final int[] ORDINALS = new int[RULES.length];
+  /** Letters of a page that an event shows of what was decided, and on each side of that. */
+  private static final int EXCERPT = 200;
 
   static {
     for (Choice choice : Choice.values()) {
@@ -58,11 +61,12 @@ public final class Findings {
       askCustomer(operation, request, started);
       return;
     }
+    if (operation instanceof Show) verdict = excerpt(verdict);
     Map<String, String> details = new LinkedHashMap<>();
     details.put("decision_basis", basis(verdict, content));
     if (verdict.place() != null) details.put(BodyEvidence.PARAMETER, name(verdict.place()));
     // The core also looks at the suffix of a file and at what goes into it. The path that a reader gets is only the path.
-    details.put(operand(operation), operation instanceof UseFile file ? file.path() : String.join(" ", operation.texts()));
+    details.put(operand(operation), operation instanceof UseFile file ? file.path() : operation instanceof Show ? verdict.text() : String.join(" ", operation.texts()));
     details.put("decided", verdict.part());
     int rule = verdict.choice().ordinal();
     Detection finding = Detection.log(RuleIds.hookOf(RULES[rule]), RULES[rule], 95, verdict.explain(), request, details);
@@ -72,6 +76,14 @@ public final class Findings {
     }
     HookEmission.emitAdvisoryLog(finding);
     askCustomer(operation, request, started);
+  }
+
+  /** The same with less around it. The script of a page can be longer than all that anybody reads. */
+  private static Verdict excerpt(Verdict verdict) {
+    int to = Math.min(verdict.to(), verdict.from() + EXCERPT);
+    int from = Math.max(0, verdict.from() - EXCERPT);
+    String text = verdict.text().substring(from, Math.min(verdict.text().length(), to + EXCERPT));
+    return new Verdict(verdict.action(), verdict.choice(), verdict.author(), text, verdict.from() - from, to - from, verdict.place());
   }
 
   /** The agent lets this pass. What a customer added may still stop it. */
@@ -104,6 +116,7 @@ public final class Findings {
     if (operation instanceof Assign) return "property";
     if (operation instanceof Resolve) return "host";
     if (operation instanceof Evaluate) return "expression";
+    if (operation instanceof Show) return "page";
     return "url";
   }
 

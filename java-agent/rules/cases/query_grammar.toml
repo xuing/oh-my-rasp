@@ -76,6 +76,13 @@ args = { text = "SELECT * FROM people WHERE name = 'Anna'" }
 request = { uri = "/people", params = { name = "Anna" } }
 
 [[case]]
+name = "benign-form-with-which-a-payment-service-sends-somebody-back"
+kind = "benign"
+op = "h2.execute"
+args = { text = "SELECT * FROM people WHERE name = 'Anna'" }
+request = { client = "let-in", method = "POST", uri = "/paid", headers = { Sec-Fetch-Site = "cross-site" }, params = { name = "Anna", paid = "12.50" } }
+
+[[case]]
 name = "benign-name-with-a-quote-that-the-program-doubles"
 kind = "benign"
 op = "h2.execute"

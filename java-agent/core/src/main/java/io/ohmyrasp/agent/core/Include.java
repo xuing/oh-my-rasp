@@ -16,12 +16,6 @@ public record Include(String location, String base, boolean definition) implemen
     return List.of(location);
   }
 
-  /** Every reference was named by a document, so this says nothing. */
-  @Override
-  public Choice whole() {
-    return null;
-  }
-
   @Override
   public Choice decidedBy(int index, Part part) {
     if (isBeside()) return null;

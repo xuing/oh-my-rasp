@@ -1,10 +1,15 @@
+import freemarker.template.Configuration;
+import freemarker.template.Template;
+import freemarker.template.TemplateException;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.PrintWriter;
 import java.io.Reader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.util.Collections;
 import javax.servlet.AsyncContext;
 import javax.servlet.Filter;
 import javax.servlet.FilterChain;
@@ -135,6 +140,57 @@ public final class App {
             String text = "{\"card\": \"" + request.getParameter("id") + "\"} read";
             if (request.getParameter("bytes") == null) response.getWriter().print(text);
             else response.getOutputStream().write(text.getBytes("UTF-8"));
+        }
+    }
+
+    /** Shows what somebody looked for as he wrote it. Programs write pages in all these ways. */
+    public static final class Show extends HttpServlet {
+        private static final String PAGE = "<html><body><script>var page = 'show';</script>\n<h1>\u641c\u7d22</h1><#list [1, 2] as i><a onclick=\"go(${i})\">${i}</a></#list>"
+            + "<p>Nothing found for ${q}</p></body></html> read";
+
+        @Override protected void service(HttpServletRequest request, HttpServletResponse response) throws IOException, ServletException {
+            response.setContentType("text/html;charset=UTF-8");
+            String q = request.getParameter("q");
+            String page = PAGE.replaceAll("<#.*#list>", "").replace("${q}", q);
+            switch (request.getPathInfo()) {
+                case "/bytes":
+                    response.getOutputStream().write(page.getBytes("UTF-8"));
+                    break;
+                case "/letters":
+                    for (char c : page.toCharArray()) response.getWriter().write(c);
+                    break;
+                case "/single-bytes":
+                    for (byte b : page.getBytes("UTF-8")) response.getOutputStream().write(b);
+                    break;
+                case "/template":
+                    try {
+                        new Template("show", PAGE, new Configuration(Configuration.VERSION_2_3_33)).process(Collections.singletonMap("q", q), response.getWriter());
+                    } catch (TemplateException broken) {
+                        throw new ServletException(broken);
+                    }
+                    break;
+                case "/half":
+                    fill(response.getWriter());
+                    response.getWriter().print(page);
+                    break;
+                case "/caught":
+                    fill(response.getWriter());
+                    for (String half : page.split("(?<=</scr)")) {
+                        try {
+                            response.getWriter().print(half);
+                        } catch (RuntimeException broken) {
+                            response.getWriter().print("ipt> read");
+                        }
+                    }
+                    break;
+                default:
+                    response.getWriter().print(page);
+            }
+        }
+
+        /** So much does not fit into the buffer of a server. The beginning has left when the rest is written. */
+        private static void fill(PrintWriter page) {
+            for (int i = 0; i < 9999; i++) page.print("<p>a paragraph</p>\n");
         }
     }
 

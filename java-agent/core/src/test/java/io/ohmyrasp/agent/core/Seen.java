@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -9,7 +10,7 @@ import java.util.Set;
 
 /** Builds an observation the way one would describe it, and checks what the judge makes of it. */
 final class Seen {
-  private final Operation operation;
+  private final List<? extends Operation> operations;
   private final List<Frame> stack = new ArrayList<>();
   private final Set<String> silent = new HashSet<>();
   private final List<Request.Input> inputs = new ArrayList<>();
@@ -22,9 +23,14 @@ final class Seen {
   private boolean isAnswered;
   private boolean isCut;
   private int port;
+  private Request.Cause cause = Request.Cause.NOT_KNOWN;
 
   private Seen(Operation operation) {
-    this.operation = operation;
+    this(List.of(operation));
+  }
+
+  private Seen(List<? extends Operation> operations) {
+    this.operations = operations;
   }
 
   static Seen start(String... argv) {
@@ -152,6 +158,13 @@ final class Seen {
     return new Seen(new Serve(path, Serve.By.PROGRAM));
   }
 
+  /** Sends a page to a browser, which may run something in several places. */
+  static Seen show(String page) {
+    var places = new ArrayList<Show>();
+    new Markup(places::add).read(page);
+    return new Seen(places);
+  }
+
   static Seen database(String url) {
     return new Seen(new Database(url));
   }
@@ -169,6 +182,12 @@ final class Seen {
 
   Seen serving() {
     serving = true;
+    return this;
+  }
+
+  /** A page of this site, or of another one, made the browser send the request. */
+  Seen causedBy(Request.Cause cause) {
+    this.cause = cause;
     return this;
   }
 
@@ -285,9 +304,18 @@ final class Seen {
     return this;
   }
 
+  /** What is said of the operation, or of the worst one. */
   Verdict judged() {
     Content interpreted = content == null || content.text() == null || content.outside() ? content : new Content(content.kind(), content.text(), isSent(content.text()));
-    return Judge.judge(new Observation.Known(operation, stack, silent, serving ? new Request.Known(sent(), caller, from, isAnswered, isCut, port) : null, interpreted, literals, running));
+    Request request = serving ? new Request.Known(sent(), caller, from, isAnswered, isCut, port, cause) : null;
+    Verdict worst = null;
+    for (Operation operation : operations) {
+      Verdict verdict = Judge.judge(new Observation.Known(operation, stack, silent, request, interpreted, literals, running));
+      // The agent looks at a page only when these two say so.
+      if (operation instanceof Show && verdict.action() != Action.ALLOW) assertTrue(sent().mayRun() && sent().mayShare(operation.texts().get(0)), "nobody looks at " + operation);
+      if (worst == null || verdict.action().compareTo(worst.action()) > 0) worst = verdict;
+    }
+    return worst == null ? Verdict.NOTHING : worst;
   }
 
   private Index sent() {

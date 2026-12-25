@@ -8,7 +8,9 @@ import io.ohmyrasp.agent.http.RequestBodySnapshot;
 import io.ohmyrasp.agent.model.RequestContext;
 import java.lang.ref.SoftReference;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * What somebody outside sent to this program, each fact worked out when somebody asks for it. What was taken apart can be
@@ -19,6 +21,7 @@ abstract class Sent implements Request {
   private static final int LONG = 1024;
   /** As much is kept of a message in a language that we do not know. */
   static final int MOST_UNKNOWN = 1 << 16;
+  private static final Set<String> FORM = Set.of("application/x-www-form-urlencoded", "multipart/form-data", "text/plain");
   private static final SoftReference<Written> NOTHING = new SoftReference<>(null);
 
   private volatile SoftReference<Written> written = NOTHING;
@@ -40,11 +43,28 @@ abstract class Sent implements Request {
     for (Map.Entry<String, List<String>> each : parameters.entrySet()) written.addParameter(each.getKey(), each.getValue());
   }
 
-  static void addBody(Written written, RequestBodySnapshot body) {
-    addParameters(written, body.values().parameters());
-    if (body.isText()) written.add("body", body.text());
+  /** @param type the type that the request names, by which a form can be told from a document that only a program sends */
+  static void addBody(Written written, RequestBodySnapshot body, String type) {
+    boolean isForm = isForm(type);
+    String all = isForm ? "form" : "body";
+    for (Map.Entry<String, List<String>> each : body.values().parameters().entrySet()) {
+      String name = each.getKey();
+      if (isForm && !name.isEmpty()) written.addParameter(name, each.getValue());
+      else addMember(written, name, name.isEmpty() ? all : "member " + name, each.getValue());
+    }
+    if (body.isText()) written.add(all, body.text());
     byte[] bytes = body.bytes();
     for (String text : Strings.in(bytes, Math.min(bytes.length, MOST_UNKNOWN))) written.addMessage(text);
+  }
+
+  private static void addMember(Written written, String name, String place, List<String> values) {
+    written.add("member", name);
+    for (String value : values) written.add(place, value);
+  }
+
+  /** Whether a page can have a form that sends a body of this type. */
+  static boolean isForm(String type) {
+    return type != null && FORM.contains(type.split(";", 2)[0].trim().toLowerCase(Locale.ROOT));
   }
 
   /** Takes the message apart, as far as it has come in. */
@@ -115,6 +135,29 @@ abstract class Sent implements Request {
       }
     }
     return Address.isInside(address) && isAskedDirectly(headers) ? From.SEEMS_HERE : From.NEAR;
+  }
+
+  /** Whose page made the browser send a request with these headers. */
+  static Cause cause(Map<String, String> headers) {
+    String site = headers.get("sec-fetch-site");
+    if (site != null) return site.equals("same-origin") ? Cause.THIS_SITE : site.equals("cross-site") ? Cause.ANOTHER_SITE : Cause.NOT_KNOWN;
+    // It says that only to a site with a certificate. Others are told the address of the page. When that is another one, a
+    // server in front of this one may have changed the name by which the browser called us.
+    String page = Address.host(headers.getOrDefault("origin", headers.getOrDefault("referer", "")));
+    String names = headers.getOrDefault("host", "") + ',' + headers.getOrDefault("x-forwarded-host", "");
+    for (String name : names.split(",")) if (!page.isEmpty() && page.equalsIgnoreCase(Address.host("http://" + name.trim()))) return Cause.THIS_SITE;
+    return Cause.NOT_KNOWN;
+  }
+
+  /**
+   * Whether a page of another site may have sent this in the name of somebody who knows nothing of it. The browser adds his
+   * login to every form. What no form can send, or what holds a token that only a page of the program's own knows, it sends
+   * for another site only when the program has allowed that.
+   */
+  static boolean isForged(String method, Map<String, String> headers) {
+    String type = headers.getOrDefault("content-type", "");
+    return method.equals("POST") && (type.isEmpty() || isForm(type)) && cause(headers) == Cause.ANOTHER_SITE
+        && !headers.getOrDefault("authorization", "").regionMatches(true, 0, "bearer ", 0, 7);
   }
 
   /** Whether the client calls this machine by a name that only holds on it, and nothing looks as if another server passed that on. */

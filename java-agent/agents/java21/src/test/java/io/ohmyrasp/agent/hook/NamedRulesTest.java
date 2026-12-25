@@ -103,15 +103,15 @@ class NamedRulesTest extends ProgramTest {
   }
 
   @Test
-  void scannersAndMarkupOnlyInterestWhoeverAsksForThem() {
-    var scan = FakeRequest.get("/find?name=%3Cscript%3E").header("User-Agent", "sqlmap/1.8");
+  void scannersOnlyInterestWhoeverAsksForThem() {
+    var scan = FakeRequest.get("/find").header("User-Agent", "sqlmap/1.8");
     serve(scan, () -> {});
     assertEquals(List.of(), events());
-    Installation.hasPolicy("block", "{\"algorithm\":\"request_scanner\",\"action\":\"log\"},{\"algorithm\":\"xss_userinput\",\"action\":\"block\"}");
+    Installation.hasPolicy("block", "{\"algorithm\":\"request_scanner\",\"action\":\"log\"}");
     serve(scan, () -> {});
-    assertEquals(List.of("request_scanner log", "xss_userinput block"), events());
-    serve(FakeRequest.get("/find?name=conclusion%3D1").header("User-Agent", "Mozilla/5.0"), () -> {});
-    assertEquals(2, events().size());
+    assertEquals(List.of("request_scanner log"), events());
+    serve(FakeRequest.get("/find").header("User-Agent", "Mozilla/5.0"), () -> {});
+    assertEquals(1, events().size());
   }
 
   // ---- Who may have a cluster run something ----

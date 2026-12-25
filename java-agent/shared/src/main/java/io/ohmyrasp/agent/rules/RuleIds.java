@@ -32,6 +32,7 @@ public final class RuleIds {
     "known_attack",
     "load_code",
     "mislead_check",
+    "page_grammar",
     "query_grammar",
     "read_elsewhere",
     "read_private",
@@ -53,7 +54,6 @@ public final class RuleIds {
     "write_elsewhere",
     "write_runnable",
     "writeFile_semantic_decision",
-    "xss_userinput",
     "xxe_semantic_decision",
   };
 
@@ -74,6 +74,7 @@ public final class RuleIds {
     "attack",
     "classloader",
     "request",
+    "xss",
     "sql",
     "readfile",
     "readfile",
@@ -95,15 +96,14 @@ public final class RuleIds {
     "writefile",
     "writefile",
     "writefile",
-    "request",
     "xxe",
   };
 
   private static final boolean[] DEFAULT_POLICY = {
     true, true, true, false, true, true, true, true, false, false,
-    false, false, false, true, true, true, true, true, true, false,
-    false, false, false, false, false, true, false, false, true, false,
-    false, false, true, true, true, true, false, true, false,
+    false, false, false, true, true, true, true, true, true, true,
+    false, false, false, false, false, false, true, false, false, true,
+    false, false, false, true, true, true, true, false, false,
   };
 
   private static final String[] ALIAS_KEYS = {
@@ -303,6 +303,8 @@ public final class RuleIds {
     "java8_request_path_confusion",
     "java11_request_path_confusion",
     "java17_request_path_confusion",
+    "xss_echo",
+    "xss_userinput",
     "request_ogc_filter_sql_injection",
     "java8_request_ogc_filter_sql_injection",
     "java11_request_ogc_filter_sql_injection",
@@ -501,7 +503,6 @@ public final class RuleIds {
     "writefile_ntfs",
     "writefile_reflect",
     "writefile_script",
-    "xss_echo",
   };
 
   private static final int[] ALIAS_ORDINALS = {
@@ -518,20 +519,20 @@ public final class RuleIds {
     14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14,
     14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14,
     14, 14, 14, 14, 14, 14, 14, 15, 15, 15, 15, 15, 15, 15, 15,
-    15, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
-    16, 16, 16, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17,
-    17, 17, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18,
-    18, 18, 18, 18, 18, 18, 18, 18, 18, 20, 20, 20, 21, 21, 21,
-    22, 22, 22, 23, 23, 23, 24, 24, 24, 28, 28, 28, 28, 32, 32,
-    32, 32, 32, 32, 32, 32, 32, 33, 33, 33, 33, 33, 33, 33, 33,
-    33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33,
-    33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33,
-    33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33,
-    33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33,
-    33, 33, 33, 33, 33, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34,
+    15, 16, 16, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17,
+    17, 17, 17, 17, 17, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18,
+    18, 18, 18, 18, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
+    19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 21, 21, 21, 22,
+    22, 22, 23, 23, 23, 24, 24, 24, 25, 25, 25, 29, 29, 29, 29,
+    33, 33, 33, 33, 33, 33, 33, 33, 33, 34, 34, 34, 34, 34, 34,
+    34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34,
+    34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34,
+    34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34,
+    34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34,
     34, 34, 34, 34, 34, 34, 34, 35, 35, 35, 35, 35, 35, 35, 35,
-    35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35,
-    35, 35, 35, 35, 37,
+    35, 35, 35, 35, 35, 35, 35, 35, 35, 36, 36, 36, 36, 36, 36,
+    36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36,
+    36, 36, 36, 36, 36, 36,
   };
 
   private static final Map<String, Integer> ORDINALS = buildOrdinals();

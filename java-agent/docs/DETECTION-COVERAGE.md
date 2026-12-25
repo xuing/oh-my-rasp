@@ -11,7 +11,7 @@
 | Hook modules (places where the agent watches) | 21 |
 | Rules | 39 |
 | Rules that the rule cases show at work | 25 |
-| End-to-end vulnerability acceptance scenarios | 139 |
+| End-to-end vulnerability acceptance scenarios | 140 |
 
 ## Where the agent watches
 
@@ -37,7 +37,7 @@ The modules that `HookRegistry` installs. Each adds calls to the methods that ca
 | `IncludeHookModule` | A document makes the program that reads it open something else: an entity of XML, a schema, another stylesheet, a picture, or an attachment of a message. |
 | `ManageHookModule` | The management interface of the platform calls an operation of some bean. |
 | `ForwardHookModule` | A program hands a request on to another page of its own, or includes one, by asking for it by its path. Every server answers the same standard method, and only there is the path still as the program wrote it. |
-| `ResponseHookModule` | What a server writes into an answer. Only policies that look at answers need it, and a hook returns at once without one. |
+| `ResponseHookModule` | What a server writes into an answer. None of these methods calls another one. |
 | `KnownBugHookModule` | Bugs of the platform and of libraries that do their harm without any operation we could judge. Each is stopped where it is. |
 | `NamedRuleHookModule` | Methods of single products whose holes nothing general can see. Each has a rule of its own. |
 
@@ -66,6 +66,7 @@ real application. Stored policies may still use the older names in the [registry
 | `known_attack`<br>Something only attackers do | The operation is one that no application needs: a shell connected to another machine, a lookup at a service that tells attackers their attack works, a chart that runs a command when it is drawn, or a database driver told to run a script from elsewhere. | [cases](../rules/cases/known_attack.toml), 2 acceptance scripts |
 | `load_code`<br>Code loaded from a place chosen outside | The application is about to load code, or an object that brings its own code, from a place that a request or content such as a log message named: a remote class, a directory lookup, a native library, a script for a database. | [cases](../rules/cases/load_code.toml), [libraries](../probes/libraries/), [own-servers](../probes/own-servers/), [platform](../probes/platform/), 11 acceptance scripts |
 | `mislead_check`<br>Path that misleads a login | The path of a request is written so that a login takes it for one page and the server opens another, or a request makes the application hand it on to a page that the server hides. | [cases](../rules/cases/mislead_check.toml), [entrances](../probes/entrances/), 12 acceptance scripts |
+| `page_grammar`<br>Script in a page from outside | Text from the address or a form of a request stands in the page that answers it, in a place where the visitor's browser runs it: as a script, as code of a tag, or as a tag that loads another page. When a page of the same site sent the request, it is only recorded. | [cases](../rules/cases/page_grammar.toml), [entrances](../probes/entrances/), 1 acceptance script |
 | `query_grammar`<br>Query changed from outside | Text from a request is more than a value in a query: it adds a condition, a clause or another statement. | [cases](../rules/cases/query_grammar.toml), [libraries](../probes/libraries/), [platform](../probes/platform/), 3 acceptance scripts |
 | `read_elsewhere`<br>Read outside the chosen folder | A request makes the application read or list something outside the folder the application chose. | [cases](../rules/cases/read_elsewhere.toml), [entrances](../probes/entrances/), [platform](../probes/platform/) |
 | `read_private`<br>Private file read | A request, or content such as an XML document, makes the application read a file that belongs to the operating system or keeps secrets. | [cases](../rules/cases/read_private.toml), [entrances](../probes/entrances/), [libraries](../probes/libraries/), [own-servers](../probes/own-servers/), [platform](../probes/platform/), [reactive-context](../probes/reactive-context/), 11 acceptance scripts |
@@ -87,12 +88,11 @@ real application. Stored policies may still use the older names in the [registry
 | `write_elsewhere`<br>Change outside the chosen folder | A request, or an archive that is being unpacked, makes the application write or delete a file outside the folder the application chose. | [cases](../rules/cases/write_elsewhere.toml), [entrances](../probes/entrances/), [platform](../probes/platform/), 3 acceptance scripts |
 | `write_runnable`<br>File that the server will run | A request named a file that this server runs when somebody asks for it, such as a JSP page. | [cases](../rules/cases/write_runnable.toml), [platform](../probes/platform/), 6 acceptance scripts |
 | `writeFile_semantic_decision`<br>File write judged by the decision model | The optional decision model judged a suspicious file write, from the path and the request, to be an attack. | - |
-| `xss_userinput`<br>Script in request input | A request parameter holds script or markup that could run in a visitor's browser. The rule reads the request only and does not confirm that a page shows it. Checked only when the policy has a rule for it. | [cases](../rules/cases/xss_userinput.toml) |
 | `xxe_semantic_decision`<br>XML entity judged by the decision model | The optional decision model judged a suspicious external reference in an XML document, from its address and the request, to be an attack. | - |
 
 ## Real applications
 
-123 of the 139 acceptance scripts attack a real application on a JVM that the agent supports.
+124 of the 140 acceptance scripts attack a real application on a JVM that the agent supports.
 The other 16 show a boundary and no block: the 14 for Java 6 and 7 show the agent skipping an old JVM,
 which then runs unprotected, and the setup or licence scripts show an attack that the application's own setup holds up.
 

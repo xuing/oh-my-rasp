@@ -22,6 +22,8 @@ public enum Language {
   SCRIPT(Use.LINES, "'\"`", List.of("`", "\"/"), false, true, new String[] {"//"}, true, "$"),
   /** Those in which a hash sign begins a comment, as in Python, which has no code in texts, and Ruby, which has. */
   SCRIPT_HASH(Use.LINES, "'\"`", List.of("", "\"`/"), false, true, new String[] {"#"}, false, "$"),
+  /** What a browser runs. A text in quotes ends with its line. */
+  PAGE(Use.PAGE, "'\"`", List.of(""), false, true, new String[] {"//", "<!--"}, true, "$"),
   /** What a compiler makes a class of. It may have as many lines as the program itself. */
   JAVA(Use.LINES, "'\"", List.of(""), false, true, new String[] {"//"}, true, "$"),
   /** Text for a reader with expressions in it, each behind a dollar or a hash sign, or in a tag such as {@code <% %>}. */
@@ -38,8 +40,8 @@ public enum Language {
   /** The command interpreter of Windows. */
   WINDOWS_SHELL(Use.COMMANDS, "\"", List.of(""), false, false, new String[0], false, "/.-+:=,@~*?[]{}!'$\\#`");
 
-  /** What a text in the language is: something with values in it, the lines of a program, commands, or text for a reader. */
-  enum Use { VALUES, LINES, COMMANDS, TEXT }
+  /** What a text in the language is: something with values in it, the lines of a program, commands, text for a reader, or a script in a page. */
+  enum Use { VALUES, LINES, COMMANDS, TEXT, PAGE }
 
   final Use use;
   /** Characters that open a literal and close it again. */
@@ -89,6 +91,11 @@ public enum Language {
   /** Whether running code is what an engine for the language is there for. Whoever wrote a text in it may have asked for that. */
   public boolean isScript() {
     return this == SCRIPT || this == SCRIPT_HASH;
+  }
+
+  /** A browser knows more signs that end a line. */
+  boolean endsLine(char c) {
+    return c == '\n' || this == PAGE && "\r\u2028\u2029".indexOf(c) >= 0;
   }
 
   boolean inWord(char c) {

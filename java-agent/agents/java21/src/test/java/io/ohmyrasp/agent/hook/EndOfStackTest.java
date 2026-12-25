@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.hook;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import example.Program;
@@ -35,6 +36,7 @@ class EndOfStackTest extends ProgramTest {
   private static final String EXPRESSION = "@java.lang.Runtime@getRuntime().exec('id')";
   private static final String DIRECTORY = "ldap://192.0.2.9/a";
   private static final String LIBRARY = "/tmp/upload/a.so";
+  private static final String SCRIPT = "<script>document.title='seen'</script>";
 
   private static int left;
 
@@ -64,12 +66,29 @@ class EndOfStackTest extends ProgramTest {
     return most;
   }
 
+  /** Something that a program does so many calls further down. */
+  private interface Deep {
+    boolean goesWell(int calls) throws Throwable;
+  }
+
+  /** Does {@code work} from the end of the stack upwards, until there is room for all of it. */
+  private static void fromTheEnd(Deep work) throws Throwable {
+    int start;
+    do {
+      start = most() + 100;
+      int inARow = 0;
+      for (int calls = start; inARow < ENOUGH; calls--) {
+        assertTrue(calls > 0, "it never goes well");
+        inARow = work.goesWell(calls) ? inARow + 1 : 0;
+      }
+      // When the JVM has made the calls smaller meanwhile, the end was further down.
+    } while (most() > start);
+  }
+
   /** What becomes of {@code work} from the end of the stack upwards, until {@code expected} is all that happens. */
   private static Map<String, Integer> everywhere(Executable work, String expected) throws Throwable {
     var became = new LinkedHashMap<String, Integer>();
-    int inARow = 0;
-    for (int calls = most() + 100; inARow < ENOUGH; calls--) {
-      assertTrue(calls > 0, () -> "it never went well everywhere: " + became);
+    fromTheEnd(calls -> {
       String result = "passed";
       try {
         below(calls, work);
@@ -77,8 +96,8 @@ class EndOfStackTest extends ProgramTest {
         result = failure.getClass().getSimpleName();
       }
       became.merge(result, 1, Integer::sum);
-      inARow = result.equals(expected) ? inARow + 1 : 0;
-    }
+      return result.equals(expected);
+    });
     return became;
   }
 
@@ -97,7 +116,7 @@ class EndOfStackTest extends ProgramTest {
     if (failed.get() != null) throw failed.get();
   }
 
-  private static Map<String, Executable> attacks() throws Exception {
+  private Map<String, Executable> attacks() throws Exception {
     var url = new URL(ADDRESS);
     var attacks = new LinkedHashMap<String, Executable>();
     attacks.put("start", () -> OhMyRaspHooks.beforeStart(new String[] {"sh", "-c", COMMAND}));
@@ -109,13 +128,17 @@ class EndOfStackTest extends ProgramTest {
     attacks.put("evaluate", () -> OhMyRaspHooks.beforeEvaluate("ognl", EXPRESSION));
     attacks.put("look up", () -> OhMyRaspHooks.beforeLookup(DIRECTORY));
     attacks.put("load a library", () -> OhMyRaspHooks.beforeLibrary(LIBRARY));
+    attacks.put("show", () -> {
+      OhMyRaspHooks.afterResponseReset();
+      response.write("<p>Nothing found for " + SCRIPT + "</p>");
+    });
     return attacks;
   }
 
   @Test
   void anAttackIsRefusedOrFailsWhereverItIs() throws Throwable {
     var request = FakeRequest.form("/do").with("command", COMMAND).with("file", FILE).with("url", ADDRESS).with("name", QUERY)
-        .with("expression", EXPRESSION).with("directory", DIRECTORY).with("library", LIBRARY);
+        .with("expression", EXPRESSION).with("directory", DIRECTORY).with("library", LIBRARY).with("q", SCRIPT);
     inThread(() -> serve(request, () -> {
       request.getParameterMap();
       // The start of the agent loads and sets up every class that this uses. Here the first ones do.
@@ -146,6 +169,31 @@ class EndOfStackTest extends ProgramTest {
     }));
   }
 
+  /** The program catches the error further up and goes on with its page. The browser never got the tag that failed. */
+  @Test
+  void whatFollowsATagThatFailedIsNotAPartOfIt() throws Throwable {
+    var request = FakeRequest.form("/find").with("q", "boots").with("text", SCRIPT);
+    inThread(() -> serve(request, () -> {
+      request.getParameterMap();
+      fromTheEnd(calls -> {
+        OhMyRaspHooks.afterResponseReset();
+        boolean isWhole = isWritten(calls, "<a onclick=\"show('boots')\">");
+        assertFalse(isWritten(0, SCRIPT), calls + " calls down");
+        return isWhole;
+      });
+    }));
+  }
+
+  /** The program writes {@code piece} so many calls further down. @return whether it goes to the browser */
+  private boolean isWritten(int calls, String piece) throws Throwable {
+    try {
+      below(calls, () -> response.write(piece));
+      return true;
+    } catch (StackOverflowError | OhMyRaspBlockException failed) {
+      return false;
+    }
+  }
+
   /** Two objects that show each other do that until the stack is used up, wherever they are asked. */
   public static final class Circle {
     @Override public String toString() {
@@ -170,8 +218,7 @@ class EndOfStackTest extends ProgramTest {
     byte[] body = "{\"name\": \"a value\", \"file\": \"/etc/shadow\"}".getBytes(StandardCharsets.UTF_8);
     inThread(() -> Program.does(() -> {
       assertTrue(isReadAsAWhole(body, 0));
-      int whole = 0;
-      for (int calls = most() + 100; whole < ENOUGH; calls--) whole = isReadAsAWhole(body, calls) ? whole + 1 : 0;
+      fromTheEnd(calls -> isReadAsAWhole(body, calls));
     }));
   }
 

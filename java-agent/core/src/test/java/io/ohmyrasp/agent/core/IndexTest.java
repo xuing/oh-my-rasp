@@ -56,6 +56,17 @@ class IndexTest {
     assertEquals(List.of("a: 1 or 1=1"), found("where id = " + query, Look.PIECES));
   }
 
+  /** Most requests are like these, and then nobody looks at the page. {@link Seen} checks the others. */
+  @Test
+  void whatOnlySaysSomethingRunsNothingInAPage() {
+    for (String sent : new String[] {"red shoes", "size=42&color=red&on_sale&sort=-price", "user-id=7&x-token=YWJj/w==", "/shop/items/7.html", "2026-12-26T10:15:30+01:00", "bob@shop.example", "Zo\u00eb Fran\u00e7ois-No\u00ebl"}) {
+      index.add("query", sent);
+      assertFalse(index.ready().mayRun(), sent);
+    }
+    index.add("header referer", "<script>");
+    assertFalse(index.ready().mayRun());
+  }
+
   @Test
   void theLongestValueExplainsWhatTheOthersDo() {
     String beginning = "x".repeat(70);

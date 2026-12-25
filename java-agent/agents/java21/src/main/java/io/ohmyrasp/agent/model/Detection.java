@@ -13,7 +13,7 @@ public record Detection(
     String message,
     RequestContext request,
     Map<String, String> details) {
-  private static final Set<String> EXPLICIT = Set.of("request_scanner", "xss_userinput", "response_dataLeak", "sql_regex", "eval_regex");
+  private static final Set<String> EXPLICIT = Set.of("request_scanner", "response_dataLeak", "sql_regex", "eval_regex");
 
   public static Detection log(
       String hook,

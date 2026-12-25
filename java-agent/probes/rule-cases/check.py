@@ -500,7 +500,7 @@ def main():
         classes, remote = work / "classes", work / "remote"
         api = api_jar("javax", work, args.api_dir)
         jars = os.pathsep.join(map(str, [api, *args.libraries.glob("*/*.jar")]))
-        for output, sources, options in ((classes, [*HERE.glob("*.java"), *HERE.glob("library/*.java"), *HERE.glob("fixture/ldap/*.java")], ["-cp", jars]),
+        for output, sources, options in ((classes, [*HERE.glob("*.java"), *HERE.glob("library/*.java"), *HERE.glob("fixture/ldap/*.java"), *HERE.glob("fixture/server/*.java")], ["-cp", jars]),
                                          (remote, [HERE / "remote/RemoteGreeting.java"], []),
                                          (work / "stranger", HERE.glob("fixture/stranger/*.java"), [])):
             output.mkdir()
