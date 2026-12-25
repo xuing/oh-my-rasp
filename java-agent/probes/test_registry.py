@@ -68,7 +68,7 @@ class RegistryTest(unittest.TestCase):
         # the build job fetches once and the rows read from disk.
         for probe in self.probes.values():
             text = (JAVA_AGENT / "probes" / probe.id / "check.py").read_text()
-            if "urlopen" in text:
+            if "https://repo" in text:
                 self.assertTrue(any(fixture.stage for fixture in probe.fixtures),
                                 f"{probe.id}: check.py downloads but probe.toml has no fixture with `stage`")
 
