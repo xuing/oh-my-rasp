@@ -11,7 +11,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 /** The directories from which the servers in this process run what somebody asks for, as far as we have seen. */
 final class WebRoots {
-  private static final List<Path> SEEN = new CopyOnWriteArrayList<>();
+  static final List<Path> SEEN = new CopyOnWriteArrayList<>();
 
   private WebRoots() {}
 

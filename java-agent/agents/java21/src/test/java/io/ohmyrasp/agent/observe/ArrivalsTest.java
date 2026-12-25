@@ -131,7 +131,7 @@ class ArrivalsTest {
 
   @Test
   void whatIsEncryptedIsNotKeptAndOldMessagesMakeRoom() {
-    var hello = new byte[64];
+    byte[] hello = "  the-name-of-a-server.example".getBytes(StandardCharsets.UTF_8);
     hello[0] = 0x16;
     hello[1] = 3;
     new Client().sends(hello);

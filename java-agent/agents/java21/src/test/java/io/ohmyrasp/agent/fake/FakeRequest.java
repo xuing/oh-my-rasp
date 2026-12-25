@@ -29,6 +29,7 @@ public class FakeRequest {
   private boolean later;
   private Object user;
   private Object session;
+  private Object application;
 
   private FakeRequest(String method, String address) {
     int question = address.indexOf('?');
@@ -97,6 +98,12 @@ public class FakeRequest {
     return this;
   }
 
+  /** The application that the server runs it in. */
+  public FakeRequest in(Object application) {
+    this.application = application;
+    return this;
+  }
+
   // What the program calls.
 
   public String getParameter(String name) {
@@ -143,6 +150,7 @@ public class FakeRequest {
   public boolean isAsyncStarted() { return later; }
   public Object getUserPrincipal() { return user; }
   public Object getSession(boolean create) { return session; }
+  public Object getServletContext() { return application; }
 
   /** The program puts an object of its own around a request. */
   public static final class Wrapper {

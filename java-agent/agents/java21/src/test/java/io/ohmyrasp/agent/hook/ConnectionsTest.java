@@ -13,8 +13,10 @@ import java.net.URLConnection;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -141,6 +143,7 @@ class ConnectionsTest extends ProgramTest {
     CompletableFuture.runAsync(() -> {
       OhMyRaspHooks.afterRetry(second, first);
       refused(() -> OhMyRaspHooks.afterRedirect(third, second, URI.create("http://192.0.2.9/a"), URI.create("http://169.254.169.254/latest/")));
+      refused(() -> OhMyRaspHooks.beforeExchangeConnect(third, URI.create("http://192.0.2.9/a"), new InetSocketAddress("169.254.169.254", 80)));
       refused(() -> OhMyRaspHooks.beforeExchangeConnect(second, URI.create("http://192.0.2.9/a"), new InetSocketAddress("169.254.169.254", 80)));
       allowed(() -> OhMyRaspHooks.beforeExchangeConnect(new Object(), URI.create("http://192.0.2.9/a"), new InetSocketAddress("169.254.169.254", 80)));
     }).join();
@@ -162,6 +165,43 @@ class ConnectionsTest extends ProgramTest {
         else allowed(() -> OhMyRaspHooks.beforeRead("/etc/passwd"));
       });
     }
+  }
+
+  @Test
+  void whereANamedServerSendsTheProgramOnToAnswersForItToo() throws Exception {
+    byte[] answer = "job=/etc/passwd\n".getBytes(StandardCharsets.UTF_8);
+    URL named = URI.create("http://192.0.2.9/jobs").toURL();
+    URL next = URI.create("http://192.0.2.10/jobs").toURL();
+    var connection = new URLConnection(next) {
+      @Override
+      public void connect() {}
+    };
+    serve(FakeRequest.get("/fetch?from=http://192.0.2.9/jobs"), () -> {
+      var stream = new Object();
+      allowed(() -> OhMyRaspHooks.beforeRedirect(connection, next, named));
+      OhMyRaspHooks.afterAnswer(stream, connection);
+      OhMyRaspHooks.afterAnswerRead(answer.length, stream, answer, 0);
+      refused(() -> OhMyRaspHooks.beforeRead("/etc/passwd"));
+    });
+  }
+
+  @Test
+  void membersOfAClusterOnOneMachineMayNameIt() {
+    byte[] message = "join 127.0.0.1:3888 now".getBytes(StandardCharsets.UTF_8);
+    // Who connects to an address of his own machine comes from that address.
+    for (boolean here : new boolean[] {true, false}) {
+      var channel = new Channel("server", here ? new InetSocketAddress("10.0.0.7", 4711) : new InetSocketAddress("10.0.0.8", 4711), HERE);
+      OhMyRaspHooks.afterNativeReceive(message.length, channel, ByteBuffer.wrap(message));
+      Executable connects = () -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress("127.0.0.1", 3888));
+      if (here) allowed(connects);
+      else refused(connects);
+    }
+  }
+
+  @Test
+  void aDirectoryMayHaveManyPlacesAndEachCounts() {
+    serve(FakeRequest.get("/login?mirror=ldap://192.0.2.9/users"), () -> refused(() -> OhMyRaspHooks.beforeDirectory(
+        Map.of("java.naming.provider.url", "ldap://directory.corp/users ldap://192.0.2.9/users"))));
   }
 
   @Test

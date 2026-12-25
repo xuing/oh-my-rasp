@@ -82,6 +82,8 @@ class RequestTest extends ProgramTest {
     assertEquals("header x-file", place());
     serve(FakeRequest.get("/show").header("Cookie", "id=17; file=%2Fetc%2Fpasswd"), () -> refused(() -> read(FILE)));
     assertEquals("cookie file", place());
+    serve(FakeRequest.get("/show").header("Cookie", "id=17", "file=" + FILE), () -> refused(() -> read(FILE)));
+    assertEquals("cookie file", place());
     serve(FakeRequest.get("/show" + FILE), () -> refused(() -> read(FILE)));
     assertEquals("path", place());
   }
@@ -188,6 +190,15 @@ class RequestTest extends ProgramTest {
     })));
     assertFalse(OhMyRaspHooks.currentRequest().active());
     allowed(() -> read(FILE));
+  }
+
+  @Test
+  void whatARequestLeftBehindDoesNotChangeWhatIsToldLater() throws Exception {
+    var json = FakeRequest.post("/save", "application/json", "{\"name\":\"canary-17\"}");
+    serve(json, () -> json.readBody(4096));
+    // An event for a request with a body leaves out what may come from there. This one has nothing to do with it.
+    refused(() -> OhMyRaspHooks.beforeEntity(java.net.URI.create("file:/etc/passwd").toURL(), "a", null));
+    assertTrue(log().contains("\"url\":\"file:/etc/passwd\""), log());
   }
 
   @Test

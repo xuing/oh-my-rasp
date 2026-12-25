@@ -201,9 +201,17 @@ class NamedRulesTest extends ProgramTest {
     for (String kind : List.of("Bank Card", "Mobile Number", "Identity Card")) assertTrue(log().contains("\"kind\":\"" + kind + "\""), log());
     assertFalse(log().contains("4111") || log().contains("13800138000") || log().contains("110105"), log());
 
+    // The program does not send an answer off by itself. The server does when the request is over.
+    Object entered = OhMyRaspHooks.enterRequest(FakeRequest.get("/me"), new FakeResponse("application/json"));
+    var answer = CARD.getBytes(StandardCharsets.UTF_8);
+    OhMyRaspHooks.observeResponseBytes(answer, 0, answer.length);
+    refused(() -> OhMyRaspHooks.exitRequest(entered));
+    assertFalse(OhMyRaspHooks.currentRequest().active());
+    assertEquals(4, events().size());
+
     allowed(() -> answers(new FakeResponse("application/json"), CARD.replace("1111 1111\"", "1111 1112\"")));
     allowed(() -> answers(new FakeResponse("text/csv"), CARD));
     allowed(() -> answers(new FakeResponse("image/png"), CARD));
-    assertEquals(3, events().size());
+    assertEquals(4, events().size());
   }
 }

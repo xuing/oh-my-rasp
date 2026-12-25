@@ -93,6 +93,15 @@ class ScriptsTest extends ProgramTest {
   }
 
   @Test
+  void anEngineThatSaysNothingIsNotBlamedForWhatAnotherRequestRan() {
+    serve(FakeRequest.get("/page"), () -> runs("ognl", "@demo.Tools@start('uptime')", () -> {}));
+    serve(FakeRequest.get("/page"), () -> allowed(() -> Engine.evaluate(() -> {
+      uptime();
+      return null;
+    })));
+  }
+
+  @Test
   void whoWasLetInMayUseTheConsole() {
     var sent = FakeRequest.form("/console").with("script", SCRIPT).user("admin");
     serve(sent, () -> allowed(() -> runs("groovy", sent.getParameter("script"), ScriptsTest::uptime)));
