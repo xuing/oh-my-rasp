@@ -35,22 +35,26 @@ public final class Judge {
     // Nobody that we know wrote it. A name out of a database looks like that, and so does what a client sent in a form that
     // we cannot read. When it matters what is about to happen, a person should look at it, unless the program let the client in.
     if (verdict.author() == Author.UNKNOWN && isTrusted()) verdict = look(false, (text, i) -> Part.split(text, i, seen, true));
-    // The longest text explains a part best, so a client could hide what it decided behind a longer text that decides nothing,
-    // or that it may say. Nothing that it adds may make it look better. So each value has a say of its own, too.
-    if (verdict.action() != Action.BLOCK && request != null) {
-      Verdict each = look(false, (text, i) -> Part.each(text, i, seen));
-      if (each.action().compareTo(verdict.action()) > 0) verdict = each;
-    }
+    verdict = lookAtEach(verdict);
     // Nobody's text was found. The operation itself may still have been chosen by data.
     Choice whole = operation.whole();
     if (verdict.action() != Action.BLOCK && whole != null && whole.when(Author.CONTENT) == Action.BLOCK && nobodyNames(seen)) {
       String all = String.join(" ", operation.texts());
-      Author author = seen.content() instanceof Content content ? content.author() : Author.CONTENT;
-      verdict = stronger(verdict, whole, new Part(author, 0, all.length(), null, null), all);
+      verdict = stronger(verdict, whole, new Part(seen.content() instanceof Content content ? content.author() : Author.CONTENT, 0, all.length(), null, null), all);
     }
     if (verdict.action() == Action.BLOCK || !operation.isKnownAttack()) return verdict;
     String all = String.join(" ", operation.texts());
     return new Verdict(Action.BLOCK, Choice.KNOWN_ATTACK, Author.UNKNOWN, all, 0, all.length(), null);
+  }
+
+  /**
+   * The longest text explains a part best, so a client could hide what it decided behind a longer text that decides nothing, or
+   * that it may say. Nothing that it adds may make it look better. So each value has a say of its own, too.
+   */
+  private Verdict lookAtEach(Verdict verdict) {
+    if (verdict.action() == Action.BLOCK || request == null) return verdict;
+    Verdict each = look(false, (text, i) -> Part.each(text, i, seen));
+    return verdict.choice() == null || each.action().compareTo(verdict.action()) > 0 ? each : verdict;
   }
 
   /** Whom this is done for. The program has to look that up, so it is asked once, and only when something depends on it. */
@@ -71,7 +75,8 @@ public final class Judge {
    */
   public static Verdict asked(Request request, Operation operation) {
     var seen = new Observation.Known(operation, List.of(), Set.of(), request, null, List.of(), List.of());
-    return new Judge(seen).look(false, (text, i) -> Part.split(text, i, seen, false));
+    var judge = new Judge(seen);
+    return judge.lookAtEach(judge.look(false, (text, i) -> Part.split(text, i, seen, false)));
   }
 
   /** Whether the program's own code holds what makes the file run: its suffix, or the whole path. */

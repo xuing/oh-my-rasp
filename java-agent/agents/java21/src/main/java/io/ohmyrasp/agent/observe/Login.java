@@ -122,7 +122,10 @@ public final class Login {
   private static boolean isInRequest(Object request) {
     for (String name : Ask.names(request, "getAttributeNames")) {
       String[] calls = IN_REQUEST.get(name);
-      if (calls != null && Ask.of(Ask.with(request, "getAttribute", name), calls) != null) return true;
+      if (calls == null) continue;
+      Object kept = Ask.with(request, "getAttribute", name);
+      // Whoever speaks AJP with an old Tomcat adds attributes as he likes, but only texts.
+      if (!(kept instanceof String) && Ask.of(kept, calls) != null) return true;
     }
     return false;
   }

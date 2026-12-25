@@ -8,6 +8,7 @@ import io.ohmyrasp.agent.core.Frame;
 import io.ohmyrasp.agent.core.Judge;
 import io.ohmyrasp.agent.core.Observation;
 import io.ohmyrasp.agent.core.Operation;
+import io.ohmyrasp.agent.core.Request.Caller;
 import io.ohmyrasp.agent.core.Show;
 import io.ohmyrasp.agent.core.UseFile;
 import io.ohmyrasp.agent.core.Verdict;
@@ -136,10 +137,11 @@ final class Live implements Observation {
   /**
    * Whether a person should hear of {@code found}, which is only noted. Of what nobody can explain, one finding for each
    * place in the program is enough, and none when its settings mention the first word. A timer goes again and again where
-   * somebody once sent it. That is the program's own from then on.
+   * somebody once sent it. That is the program's own from then on when he may ask for it. Otherwise he could ask for less
+   * first, and then for more.
    */
   boolean isNews(Verdict found) {
-    if (isLate) Habits.add(operation);
+    if (isLate && request.caller() == Caller.LET_IN) Habits.add(operation);
     if (found.author() != Author.UNKNOWN) return !isLate || Habits.isNews(List.of(found.choice(), operation.shape()));
     var place = new ArrayList<Object>(4);
     place.add(found.choice());

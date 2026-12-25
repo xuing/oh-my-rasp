@@ -223,7 +223,7 @@ class ArrivalsTest {
       CompletableFuture.runAsync(() -> {
         Arrivals.goOn(null);
         decrypts(engine, asksFor("lamp"));
-        assertTrue(Arrivals.here().isFrom(client.getLocalPort()));
+        assertEquals(Arrival.FITS, Arrivals.here().fits(client.getLocalPort(), "127.0.0.1", "/"));
         assertEquals(server.getLocalPort(), Arrivals.here().port());
       }).join();
     }

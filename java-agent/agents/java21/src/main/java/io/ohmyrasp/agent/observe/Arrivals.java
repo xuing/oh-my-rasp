@@ -23,8 +23,10 @@ import java.nio.channels.AsynchronousSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -435,16 +437,18 @@ public final class Arrivals {
   private static Arrival served(Object request) {
     Arrival here = here();
     if (!(Ask.of(request, "getRemotePort") instanceof Integer port)) return here;
+    String address = Address.plain(Ask.text(request, "getRemoteAddr"));
     String page = Ask.text(request, "getRequestURI");
-    if (here != null && here.isFrom(port) && here.asksFor(page)) return here;
-    Arrival other = null;
+    int most = here == null ? 0 : here.fits(port, address, page);
+    Arrival best = most == 0 ? null : here;
     for (Arrival message : lately()) {
-      if (!message.isFrom(port)) continue;
-      if (message.asksFor(page)) return message;
-      // The program may have handed the request on to another page.
-      if (other == null) other = message;
+      if (most == Arrival.FITS) break;
+      int fits = message.fits(port, address, page);
+      if (fits <= most) continue;
+      most = fits;
+      best = message;
     }
-    return other;
+    return best;
   }
 
   /** The program's login said who sent {@code request}. Threads that help with it may not be able to ask. */
@@ -496,7 +500,11 @@ public final class Arrivals {
     if (all != null) all.changed(message);
   }
 
-  /** The message that asked for {@code operation}, other than the one with what this thread serves, or null when none did. */
+  /**
+   * The message that asked for {@code operation}, other than the one with what this thread serves, or null when none did. Of
+   * several it is the one that asked for the most, so that nobody hides one behind another. But what the program does for
+   * somebody who may ask, nobody else can have stopped by naming it.
+   */
   static Arrival behind(Operation operation) {
     if (!any()) return null;
     Together all = together.get();
@@ -504,16 +512,27 @@ public final class Arrivals {
     // A program does thousands of things of which nobody outside knows, and this is much less work than to ask each message.
     if (!all.names(operation)) return null;
     Arrival served = served(ServedRequest.object());
-    Arrival allowed = null;
+    Arrival first = null;
+    Verdict most = Verdict.NOTHING;
+    var others = new LinkedHashMap<Arrival, Verdict>();
     long now = System.nanoTime();
     for (Arrival message : lately()) {
       if (message == served || message.age(now) > LATELY_ENDS) continue;
       Verdict asked = Judge.asked(message, operation);
+      if (asked.choice() == null) continue;
       // Every machine calls itself localhost. A message that has the name too, and no more of the address, asked for nothing.
       if (asked.action() == Action.RECORD && asked.choice() == Choice.CONNECT_INSIDE && Address.isInside(asked.part())) continue;
-      if (asked.action() != Action.ALLOW) return message;
-      if (asked.choice() != null && allowed == null) allowed = message;
+      if (first == null || asked.action().compareTo(most.action()) > 0) {
+        first = message;
+        most = asked;
+      }
+      if (asked.action() != Action.BLOCK) others.put(message, asked);
     }
-    return allowed;
+    if (most.action() != Action.BLOCK) return first;
+    for (Map.Entry<Arrival, Verdict> other : others.entrySet()) {
+      Verdict asked = other.getValue();
+      if (asked.text().equals(most.text()) && asked.from() <= most.from() && asked.to() >= most.to() && other.getKey().caller() == Caller.LET_IN) return other.getKey();
+    }
+    return first;
   }
 }

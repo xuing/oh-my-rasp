@@ -146,6 +146,15 @@ class AddressTest {
     for (String sent : new String[] {"10.0.5", "167772165", "10.0.5:9200"}) connect("tcp://10.0.0.5:9200", "10.0.0.5").sends("query host", sent).byStranger().isBlocked(Choice.CONNECT_PRIVATE);
   }
 
+  @Test
+  void anotherHostMayBeginLikeThisOne() {
+    for (String other : new String[] {"http://10.0.0.51/x", "10.0.0.51", "10.0.0.5.example", "10.0.0.5x"}) connect("tcp://10.0.0.5:80", "10.0.0.5").sends("query host", other).byStranger().isAllowed();
+    connect("tcp://db.corp.example:80", "10.0.0.5").sends("query host", "http://db.corp.example.com/").byStranger().isAllowed();
+    for (String same : new String[] {"http://10.0.0.5/x", "10.0.0.5.", "10.0.0.5. Hurry", "10.0.0.5_8080", "10.0.0.5-10.0.0.9", "10.0.0.51, 10.0.0.5", "http://10.0.0.51/?to=10.0.0.5:80"}) {
+      connect("tcp://10.0.0.5:80", "10.0.0.5").sends("query host", same).byStranger().isBlocked(Choice.CONNECT_PRIVATE);
+    }
+  }
+
   /** A port is a number, and a client that keeps it as one opens port 9200. */
   @Test
   void aZeroBeforeThePortChangesNothing() {

@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.observe;
 
+import io.ohmyrasp.agent.core.Address;
 import io.ohmyrasp.agent.core.Written;
 import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.http.Packed;
@@ -30,6 +31,8 @@ final class Arrival extends Sent {
   /** How long to wait for the thread that serves this, and for one that does nothing meanwhile. It may wait for us. */
   private static final long PATIENCE = 1_000_000_000L;
   private static final long LITTLE_PATIENCE = 50_000_000L;
+  /** All that can speak for a message being a request that a servlet container names. */
+  static final int FITS = 4;
   /** No method has a longer name. */
   private static final int LONGEST_NAME = 16;
 
@@ -51,6 +54,8 @@ final class Arrival extends Sent {
   private volatile Caller known;
   /** The same when the program had answered, or null while it had not. */
   private volatile Caller answered;
+  /** Whether somebody has waited for one of them already. That was long enough. */
+  private volatile boolean isWaitedFor;
   /** What the program found when it decrypted something in here. */
   private final Queue<String> opened = new ConcurrentLinkedQueue<>();
   private SoftReference<Http> http = nothing();
@@ -107,8 +112,14 @@ final class Arrival extends Sent {
     return Arrays.copyOf(bytes, end.readHead(bytes, size));
   }
 
-  boolean isFrom(int port) {
-    return connection.client != null && connection.client.getPort() == port;
+  /**
+   * How much speaks for this being the request for {@code page} that came from {@code port} at {@code address}, or 0 when it
+   * is not. Two clients may have the same port. But a server in front of this one may make the program believe in another
+   * address than ours, and the program may have handed the request on to another page.
+   */
+  int fits(int port, String address, String page) {
+    if (connection.client == null || connection.client.getPort() != port) return 0;
+    return 1 + (Address.plain(address()).equals(address) ? 2 : 0) + (asksFor(page) ? 1 : 0);
   }
 
   /** Whether this may be the request for {@code page}. Over HTTP/2 a client sends many at the same time. */
@@ -312,16 +323,26 @@ final class Arrival extends Sent {
   public Caller caller() {
     if (isForged()) return Caller.STRANGER;
     if (answered == null && !connection.speaksHttp && from() != From.FAR) return Caller.PEER;
-    // Where this thread serves a request, the login speaks of the one who sent that.
-    Caller here = answered != null || ServedRequest.object() != null ? Caller.NOT_KNOWN : Login.caller(null);
-    if (here != Caller.NOT_KNOWN) return orBySecret(here);
-    awaitLogin();
-    return orBySecret(answered != null ? answered : known != null ? known : here);
+    Caller client = known();
+    // Where this thread serves a request, the login speaks of the one who sent that. Where it does not, it may still know
+    // somebody for whom it worked before, so what was said of this message counts more.
+    if (client == Caller.NOT_KNOWN && answered == null && ServedRequest.object() == null) client = Login.caller(null);
+    if (client == Caller.NOT_KNOWN) {
+      awaitLogin();
+      client = known();
+    }
+    return orBySecret(client);
+  }
+
+  private Caller known() {
+    Caller last = answered != null ? answered : known;
+    return last == null ? Caller.NOT_KNOWN : last;
   }
 
   /** Only the thread that serves this can ask the login, and one that helps it may be faster. */
   private void awaitLogin() {
-    if (connection.client == null) return;
+    if (connection.client == null || isWaitedFor) return;
+    isWaitedFor = true;
     long started = System.nanoTime();
     long worked = started;
     for (long now = started; answered == null && known != Caller.LET_IN && now - started < PATIENCE && now - worked < LITTLE_PATIENCE; now = System.nanoTime()) {
