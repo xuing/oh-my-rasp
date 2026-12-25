@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.core;
 
 import static io.ohmyrasp.agent.core.Seen.connect;
 import static io.ohmyrasp.agent.core.Seen.database;
+import static io.ohmyrasp.agent.core.Seen.path;
 import static io.ohmyrasp.agent.core.Seen.read;
 import static io.ohmyrasp.agent.core.Seen.resolve;
 import static io.ohmyrasp.agent.core.Seen.serve;
@@ -93,6 +94,20 @@ class TablesTest {
       String[] words = line.split(" ");
       assertTrue(new Written("1&" + words[0] + ";1").all().knows('1' + words[1] + '1'), line);
     }
+  }
+
+  @Test
+  void whoeverWasLetInMayTypeAnyStatement() {
+    for (String typed : examples("statement")) sql("explain " + typed).sends("form sql", typed).byUser().isRecorded(Choice.QUERY_GRAMMAR);
+    String typed = "select a, b from t";
+    for (String before : examples("before")) sql(before + ' ' + typed).sends("form sql", typed).byUser().isRecorded(Choice.QUERY_GRAMMAR);
+    sql("select * from t where a in (" + typed).sends("form sql", typed).byUser().isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
+  @Test
+  void whoeverAsksForAPlaceInADocumentMayUseItsFunctions() {
+    for (String name : examples("function")) path("//city[" + name + "(a) = 1]").sends("query field", "//city[" + name + "(a) = 1]").isAllowed();
+    path("//city[run(a) = 1]").sends("query field", "//city[run(a) = 1]").isBlocked(Choice.WRITE_CODE);
   }
 
   @Test

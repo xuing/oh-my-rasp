@@ -287,6 +287,36 @@ web-inf
 meta-inf
 boot-inf
 
+== statement: somebody who was let in typed it, and the program asks for the plan of it
+select a from t
+with x as (select 1) select * from x
+insert into t values (1)
+update t set a = 1
+delete from t where a = 1
+merge into t using s on (a = b) when matched then delete
+replace into t values (1)
+create table t (a int)
+alter table t add a int
+drop table t
+truncate table t
+show tables
+describe t
+desc t
+values (1, 2)
+call f(1)
+use shop
+set a = 1
+
+== before: the program writes this in front of a statement that somebody typed
+explain
+explain analyze
+explain query plan
+explain plan for
+create view v as
+select * from (
+select * from t join (
+with x as (
+
 == query: these words of a query run code or write a file
 create alias
 create aggregate
@@ -315,6 +345,39 @@ sp_execute_external_script
 java source
 dbms_scheduler
 dbms_java
+
+== function: whoever asks for a place in a document may use it
+last
+position
+count
+id
+local-name
+namespace-uri
+name
+string
+concat
+starts-with
+contains
+substring
+substring-before
+substring-after
+string-length
+normalize-space
+translate
+boolean
+not
+true
+false
+lang
+number
+sum
+floor
+ceiling
+round
+text
+node
+comment
+processing-instruction
 
 == database switch: this option of a driver lets the database server reach into the program
 autodeserialize
