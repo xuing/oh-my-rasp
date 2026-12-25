@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.core;
 
 import java.lang.management.ManagementFactory;
+import java.lang.reflect.Field;
 import java.util.AbstractList;
 import java.util.AbstractMap;
 import java.util.AbstractSet;
@@ -132,11 +133,18 @@ public final class Broken {
     };
   }
 
-  /** The constant that follows {@code value} in its enumeration. */
+  /** The constant that follows {@code value} in its enumeration. While that is being loaded, only its first ones are there. */
   static <E extends Enum<E>> E other(int place, E value) {
     if (!at(place)) return value;
-    E[] all = value.getDeclaringClass().getEnumConstants();
-    return all[(value.ordinal() + 1) % all.length];
+    var there = new ArrayList<E>();
+    for (Field each : value.getDeclaringClass().getFields()) {
+      try {
+        if (each.isEnumConstant() && each.get(null) != null) there.add(value.getDeclaringClass().cast(each.get(null)));
+      } catch (IllegalAccessException impossible) {
+        throw new IllegalStateException(impossible);
+      }
+    }
+    return there.get((there.indexOf(value) + 1) % there.size());
   }
 
   static <E extends Enum<E>> E some(int place, Class<E> type, E nothing) {

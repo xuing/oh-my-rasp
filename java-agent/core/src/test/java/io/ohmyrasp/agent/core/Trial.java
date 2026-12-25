@@ -8,6 +8,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import org.junit.platform.engine.DiscoverySelector;
 import org.junit.platform.engine.TestExecutionResult;
 import org.junit.platform.engine.discovery.DiscoverySelectors;
@@ -56,7 +57,8 @@ public final class Trial {
     for (int line = 0; line < seen.size(); line++) {
       Broken.reached = new BitSet(places);
       Broken.begin();
-      verdicts[line] = judge(seen.get(line));
+      Observation.Known one = seen.get(line);
+      verdicts[line] = judge(() -> one);
       askedByLine[line] = Broken.asked;
       for (int place = Broken.reached.nextSetBit(0); place >= 0; place = Broken.reached.nextSetBit(place + 1)) reached.get(place).add(line);
     }
@@ -82,7 +84,7 @@ public final class Trial {
       for (int i = 0; i < linesAt[place].length && noticed < 0; i++) {
         int line = linesAt[place][i];
         Broken.begin(askedByLine[line]);
-        if (!judge(seen.get(line)).equals(verdicts[line])) noticed = line;
+        if (!judge(() -> seen.get(line)).equals(verdicts[line])) noticed = line;
       }
       return new Object[] {failed, noticed};
     } finally {
@@ -106,7 +108,7 @@ public final class Trial {
    * another one was, would count for this one.
    */
   private static void forget() {
-    Tokens.of("", Language.SQL);
+    Tokens.LAST.remove();
   }
 
   /** All unit tests, and what each takes when nothing is broken, as {@link #start} found it. */
@@ -133,8 +135,7 @@ public final class Trial {
     String failed = failing(takenByTest.keySet());
     int noticed = -1;
     for (int line = 0; line < lines.size() && noticed < 0; line++) {
-      Broken.begin(ANY);
-      if (!judge(Recording.observation(lines.get(line))).equals(unbroken.get(line))) noticed = line;
+      if (!verdict(lines.get(line)).equals(unbroken.get(line))) noticed = line;
     }
     return new Object[] {failed, noticed};
   }
@@ -150,7 +151,7 @@ public final class Trial {
     Observation.Known observation = Recording.observation(line);
     Broken.reached = new BitSet();
     Broken.begin();
-    String verdict = judge(observation);
+    String verdict = judge(() -> observation);
     BitSet asking = Broken.reached;
     long asked = Broken.asked;
     Broken.reached = null;
@@ -165,7 +166,7 @@ public final class Trial {
       forget();
       Broken.on = place;
       Broken.begin(asked);
-      if (!judge(observation).equals(verdict)) noticed.set(place);
+      if (!judge(() -> observation).equals(verdict)) noticed.set(place);
     }
     Broken.on = -1;
     Broken.begin();
@@ -179,13 +180,16 @@ public final class Trial {
 
   public static String verdict(Map<String, Object> line) {
     Broken.begin(ANY);
-    return judge(Recording.observation(line));
+    return judge(() -> Recording.observation(line));
   }
 
-  /** The verdict as a recording writes it. A judgement that fails or does not end has a verdict of its own. */
-  private static String judge(Observation.Known observation) {
+  /**
+   * The verdict as a recording writes it. A judgement that fails or does not end has a verdict of its own, and so has one
+   * that already fails while it reads the request.
+   */
+  private static String judge(Supplier<Observation.Known> observation) {
     try {
-      return Recording.verdict(Judge.judge(observation));
+      return Recording.verdict(Judge.judge(observation.get()));
     } catch (RuntimeException | LinkageError | StackOverflowError | Broken.TooLong broken) {
       return broken.getClass().getSimpleName();
     }

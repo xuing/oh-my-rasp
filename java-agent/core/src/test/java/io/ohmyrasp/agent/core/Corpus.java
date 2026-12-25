@@ -140,8 +140,11 @@ final class Corpus {
       }
       return null;
     })));
-    for (Future<?> each : waiting) each.get();
-    workers.shutdown();
+    try {
+      for (Future<?> each : waiting) each.get();
+    } finally {
+      workers.shutdownNow();
+    }
     Files.write(corpus.resolve("summary.txt"), maker.summary(files));
   }
 
