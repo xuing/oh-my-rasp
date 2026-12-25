@@ -644,7 +644,7 @@ uses = ["Fetches$Apache4", "Fetches$Apache4First"]
 [[library]]
 name = "httpclient-4.0.3"
 jars = ["org.apache.httpcomponents:httpclient:4.0.3"]
-uses = ["Fetches$Apache4First"]
+uses = ["Fetches$Apache40"]
 
 [[library]]
 name = "httpasyncclient-4.1.5"
@@ -692,6 +692,16 @@ jars = ["com.squareup.okhttp3:okhttp-jvm:5.5.1"]
 uses = ["Fetches$OkHttp"]
 
 [[library]]
+name = "okhttp3-with-server-4.12.0"
+jars = ["com.squareup.okhttp3:okhttp:4.12.0", "com.squareup.okhttp3:mockwebserver:4.12.0"]
+uses = ["Fetches$OkHttpOverHttp2"]
+
+[[library]]
+name = "httpclient5-with-server-5.7"
+jars = ["org.apache.httpcomponents.client5:httpclient5:5.7", "com.squareup.okhttp3:mockwebserver:4.12.0", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Fetches$Apache5OverHttp2"]
+
+[[library]]
 name = "jetty-client-9.4.58"
 jars = ["org.eclipse.jetty:jetty-client:9.4.58.v20250814"]
 uses = ["Fetches$Jetty"]
@@ -699,7 +709,7 @@ uses = ["Fetches$Jetty"]
 [[library]]
 name = "jetty-client-12.1.16"
 jars = ["org.eclipse.jetty:jetty-client:12.1.16", "org.slf4j:slf4j-nop:2.0.17"]
-uses = ["Fetches$Jetty"]
+uses = ["FetchesSince17$Jetty"]
 since = 17
 
 [[library]]
@@ -731,7 +741,7 @@ uses = ["Fetches$AsyncHttpClientOfNing"]
 [[library]]
 name = "vertx-4.5.38"
 jars = ["io.vertx:vertx-web-client:4.5.38"]
-uses = ["Fetches$Vertx", "Fetches$VertxWeb"]
+uses = ["Fetches$VertxWeb"]
 
 [[library]]
 name = "vertx-3.9.16"
@@ -741,18 +751,18 @@ uses = ["Fetches$VertxWeb"]
 [[library]]
 name = "vertx-5.2.5"
 jars = ["io.vertx:vertx-core:5.2.5"]
-uses = ["Fetches$Vertx"]
+uses = ["FetchesSince11$Vertx"]
 since = 11
 
 [[library]]
 name = "jersey-2.48"
 jars = ["org.glassfish.jersey.core:jersey-client:2.48", "org.glassfish.jersey.inject:jersey-hk2:2.48"]
-uses = ["Fetches$JaxRs"]
+uses = ["Fetches$Jersey"]
 
 [[library]]
 name = "resteasy-3.15.6"
 jars = ["org.jboss.resteasy:resteasy-client:3.15.6.Final"]
-uses = ["Fetches$JaxRs"]
+uses = ["Fetches$RestEasy"]
 
 [[library]]
 name = "google-http-client-2.1.1"
@@ -777,7 +787,7 @@ uses = ["Fetches$Unirest3"]
 [[library]]
 name = "unirest-4.14.0"
 jars = ["com.konghq:unirest-java-core:4.14.0"]
-uses = ["Fetches$Unirest4"]
+uses = ["FetchesSince11$Unirest4"]
 since = 11
 
 [[library]]
@@ -787,10 +797,11 @@ uses = ["Fetches$Hutool"]
 
 [[library]]
 name = "hutool-4.0.12"
-jars = ["cn.hutool:hutool-http:4.0.12"]
+jars = ["cn.hutool:hutool-http:4.0.12", "javax.activation:activation:1.1.1"]
 uses = ["Fetches$Hutool"]
+until = 8
 
 [[library]]
 name = "forest-1.8.1"
-jars = ["com.dtflys.forest:forest-core:1.8.1"]
+jars = ["com.dtflys.forest:forest-core:1.8.1", "com.alibaba:fastjson:1.2.83"]
 uses = ["Fetches$Forest"]

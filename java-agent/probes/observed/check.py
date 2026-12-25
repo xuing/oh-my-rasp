@@ -78,6 +78,13 @@ def compile_uses(family: str, uses: list[Use], stage: Path, classes: Path):
         raise SystemExit(f"{family} does not compile:\n{run.stdout}{run.stderr}")
 
 
+def make_key(keys: Path) -> list[str]:
+    """A key for servers on this machine, and what makes Java trust it."""
+    subprocess.run(["keytool", "-genkeypair", "-alias", "here", "-keyalg", "RSA", "-keysize", "2048", "-dname", "CN=localhost", "-ext", "san=dns:localhost,ip:127.0.0.1",
+                    "-storetype", "PKCS12", "-keystore", keys, "-storepass", "not a secret", "-keypass", "not a secret"], check=True, capture_output=True)
+    return [f"-Djavax.net.ssl.trustStore={keys}", "-Djavax.net.ssl.trustStorePassword=not a secret"]
+
+
 def recorded(file: Path) -> dict[str, list[dict]]:
     """What the agent saw in each use. A use begins where the program wrote its first file."""
     found, current = defaultdict(list), None
@@ -116,14 +123,14 @@ def answered(lines):
         yield line
 
 
-def run_program(uses: list[Use], classes: Path, recording: Path, stage: Path, work: Path) -> list[tuple[str, list, list, bool, str]]:
+def run_program(uses: list[Use], classes: Path, recording: Path, stage: Path, options: list[str], work: Path) -> list[tuple[str, list, list, bool, str]]:
     """For each use what it says, what was seen, whether it worked, and what the program wrote to its error stream."""
     places = work / "uses"
     places.mkdir(parents=True)
     log = work / "operations.jsonl.gz"
     # The checks of the class loader find what the agent adds to a class in the wrong way.
     command = ["java", "-Xverify:all", f"-javaagent:{recording}", "-Dohmyrasp.standalone=true", "-Dohmyrasp.control=none", "-Dohmyrasp.mode=monitor",
-               f"-Dohmyrasp.log={work / 'events.jsonl'}", f"-Dohmyrasp.record={log}", "-cp", classes, "Observed", places]
+               f"-Dohmyrasp.log={work / 'events.jsonl'}", f"-Dohmyrasp.record={log}", *options, "-cp", classes, "Observed", places]
     for each in uses:
         command += [each.name, each.type, stage / each.library]
     said, current = defaultdict(list), None
@@ -165,7 +172,8 @@ def main():
         classes = {family: work / family for family in families}
         for compiled in [pool.submit(compile_uses, family, [each for each in every if each.family == family], stage, classes[family]) for family in families]:
             compiled.result()
-        runs = [(family, pool.submit(run_program, program, classes[family], recording, stage, work / f"{family}-{i}"))
+        options = make_key(work / "keys")
+        runs = [(family, pool.submit(run_program, program, classes[family], recording, stage, options, work / f"{family}-{i}"))
                 for family, uses in families.items() for i, program in enumerate(programs(uses))]
         for family, running in runs:
             for name, said, found, worked, errors in running.result():
