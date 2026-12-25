@@ -116,8 +116,6 @@ UseFile.inPath: without ')' in "\"'<>|,;&?=()#"
 UseFile.inPath: without '#' in "\"'<>|,;&?=()#"
 WebPath.decode: without "%U"
 
-== A property of one language in the table of Language (what quotes, comments and escapes it has) that no test and no recorded operation depends on.
-
 == The edge of a comparison (< against <=): the two differ only when both sides are equal, and no test and no recorded operation puts them there. Not looked at one by one; some of these edges cannot be reached at all.
 Address.choosesProtocol: edge of scheme <= 1
 Address.destination: edge of host.indexOf('.') > 0
