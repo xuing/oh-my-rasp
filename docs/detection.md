@@ -61,6 +61,15 @@ This is the whole policy. Each line is also the name of a rule, the one you see 
 
 The program may decide everything, and so may an author the agent cannot name: it blames nobody without evidence. When nobody can explain something grave, such as which program starts, the agent records it once for each place in the program. Content may do what documents and scripts are for, which is to read, to ask and to compute. It may not run programs or change the machine.
 
+The path of a request is read twice: first by the login, then by the server that looks for the page. `mislead_check` stops a path that the two may read differently, because an ordinary client does not write one:
+
+- a step `.` or `..`, encoded or not, and a control character
+- an encoded letter or digit, as in `/%61dmin`
+- a name that begins with two dots, as in `/..admin`
+- a parameter without a name, as in `/admin;.js`, and one that makes the path end like a file that everybody may read, as in `/admin;x.css`
+
+If a tool or a script of your own asks for such an address, write the path without them.
+
 Two checks do not need the author.
 
 - **Reflection.** Code that calls a method holds the method's name. If no code on the stack holds the name of the platform method that is about to run, some data chose it. The agent then treats the operation as decided by content. That is how it stops an engine or a gadget chain it has never heard of.
@@ -213,6 +222,7 @@ On x86-64 processors with AVX-512, some input makes `java.util.Base64` write out
 - **The agent keeps the first four megabytes of a request.** When a client sent more, the agent does not know the rest. It then blocks what nobody can explain and what is dangerous whoever wrote it, such as a started program or a whole script. It does not block an SQL statement that nobody can explain, because programs bring those all the time. Limit the size of a request in the server.
 - **Old build agents of Jenkins ask the controller for its files.** When a plugin needs a library on a build agent from before August 2024, that agent fetches the JAR from the controller by its path. That is the operation of CVE-2024-43044, so `read_private` blocks it. Give the build agents a newer `agent.jar`. Jenkins itself does not support the old ones any more.
 - **The JVM's class path comes before the agent JAR.** The JVM appends a `-javaagent` JAR to the end of the application class path and loads its entry class by name. Whoever controls the class path or the options of the JVM can replace or disable the agent, also a locked one. See [which JAR to attach](agent.md#which-jar-to-attach).
+- **What goes around Java's own methods is not seen.** A native library, the foreign function API and `sun.misc.Unsafe` reach the operating system by themselves. The agent knows three libraries that start programs that way: NuProcess, jnr-posix and pty4j. It does not judge connections over Unix domain sockets and SCTP.
 - **Java 6 and 7 are not supported.** The agent prints a line and the JVM runs without protection.
 - **Real attacks that are not stopped yet** are listed in [Known vulnerabilities](../java-agent/docs/VULNERABILITIES.md#what-should-be-stopped-and-is-not), each with its request. The same page says for every kind of vulnerability what the agent cannot do. The attacks that a script cannot set up stand in the Vulhub ledger under [setup boundaries](development/vulhub-coverage.md#setup-boundaries).
 
