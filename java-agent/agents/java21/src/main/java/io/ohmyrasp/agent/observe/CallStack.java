@@ -25,7 +25,18 @@ record CallStack(List<Frame> frames, List<Code> code) {
       code.add(here);
       return frames.size() < DEPTH;
     });
+    int script = 0;
+    while (script < code.size() && (code.get(script).kind != Frame.Kind.GENERATED || !code.get(script).isScript())) script++;
+    if (script < code.size()) countLibraryAsPlatform(frames, code, script);
     return new CallStack(frames, code);
+  }
+
+  /** What the platform is to Java code, the library of its language is to a script. What it does was asked for by the script. */
+  private static void countLibraryAsPlatform(List<Frame> frames, List<Code> code, int script) {
+    for (int i = 0; i < script; i++) {
+      Frame frame = frames.get(i);
+      if (code.get(i).isLibraryOf(code.get(script))) frames.set(i, new Frame(frame.type(), frame.method(), Frame.Kind.PLATFORM));
+    }
   }
 
   Code codeOf(Frame frame) {

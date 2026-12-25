@@ -413,6 +413,12 @@ class JudgeTest {
       String script = "['to','uch'].join('').execute()";
       start("touch").through("jdk java.lang.Runtime.exec", "!file org.codehaus.groovy.reflection.CachedMethod.invoke", "made Script1.run")
           .interprets(Content.Kind.SCRIPT, script).sends("body gremlin", script).isBlocked(Choice.START_PROGRAM);
+      // The language has a method for it, and the program's own code happens to hold the same word.
+      start("id").through("jdk java.lang.Runtime.exec", "jdk org.codehaus.groovy.runtime.ProcessGroovyMethods.execute", "made Script1.run").writes("id")
+          .interprets(Content.Kind.SCRIPT, "'id'.execute()").sends("form groovyProgram", "'id'.execute()").isBlocked(Choice.START_PROGRAM);
+      // The script asked the program for something, and the program does that in its own way.
+      start("git", "status").through("jdk java.lang.Runtime.exec", "file org.product.Git.status", "made Script1.run").writes("git", "status")
+          .interprets(Content.Kind.SCRIPT, "git.status()").sends("form script", "git.status()").isAllowed();
     }
 
     @Test
