@@ -188,7 +188,7 @@ public final class Arrivals {
       if (received == 0) {
         int at = piece.position();
         secret = piece.remaining() > 2 && piece.get(at) == 0x16 && piece.get(at + 1) == 3;
-        own = OwnConnections.has(client);
+        own = OwnConnections.has(client, port);
       }
       if (own || secret) {
         received++;

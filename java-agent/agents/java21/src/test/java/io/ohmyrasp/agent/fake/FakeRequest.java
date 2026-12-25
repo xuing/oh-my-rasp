@@ -27,6 +27,7 @@ public class FakeRequest {
   private String type = "REQUEST";
   private String address = "192.0.2.1";
   private int port = 1;
+  private int ownPort;
   private boolean later;
   private Object user;
   private Object session;
@@ -84,6 +85,12 @@ public class FakeRequest {
   public FakeRequest from(String address, int port) {
     this.address = address;
     this.port = port;
+    return this;
+  }
+
+  /** @param port the one on which the program listens */
+  public FakeRequest to(int port) {
+    ownPort = port;
     return this;
   }
 
@@ -152,6 +159,7 @@ public class FakeRequest {
   public String getDispatcherType() { return type; }
   public String getRemoteAddr() { return address; }
   public int getRemotePort() { return port; }
+  public int getLocalPort() { return ownPort; }
   public String getContentType() { return getHeader("Content-Type"); }
   public int getContentLength() { return headers.containsKey("Content-Length") ? body.length : -1; }
   public String getCharacterEncoding() { return null; }

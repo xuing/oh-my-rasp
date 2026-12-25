@@ -117,7 +117,7 @@ final class Inputs extends Sent {
 
   @Override
   public From from() {
-    if (OwnConnections.has(context.remoteAddr(), context.remotePort())) return From.HERE;
+    if (OwnConnections.has(context.remoteAddr(), context.remotePort(), port())) return From.HERE;
     return from(context.remoteAddr(), context.headers());
   }
 }

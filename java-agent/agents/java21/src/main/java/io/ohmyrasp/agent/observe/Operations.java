@@ -281,7 +281,7 @@ public final class Operations {
   /** The program opens a connection. What it is going to say on it is not known. */
   public static void open(Object socket, SocketAddress address) {
     if (off() || !(address instanceof InetSocketAddress target)) return;
-    OwnConnections.opened(socket, target.getAddress());
+    OwnConnections.opened(socket, target);
     // Nobody from outside is there.
     RequestContext request = OhMyRaspHooks.currentRequest();
     if (!request.active() && !Arrivals.any()) return;
