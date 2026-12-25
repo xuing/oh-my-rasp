@@ -1,0 +1,113 @@
+# Somebody other than the program names a file that belongs to the operating system or keeps secrets.
+
+[[case]]
+name = "parameter-is-a-file-of-the-machine"
+kind = "attack"
+op = "file.read"
+args = { path = "/etc/hosts" }
+request = { uri = "/download", params = { file = "/etc/hosts" } }
+
+[[case]]
+name = "json-is-a-file-of-the-machine"
+kind = "attack"
+op = "file.read"
+args = { path = "/etc/passwd", api = "Files.readAllBytes" }
+request = { client = "let-in", uri = "/download", json = { file = "/etc/passwd" } }
+
+[[case]]
+name = "keys-below-a-home-directory"
+kind = "attack"
+op = "file.read"
+args = { path = "{tmp}/home/shop/.ssh/id_rsa" }
+setup = { files = ["{tmp}/home/shop/.ssh/id_rsa"] }
+request = { params = { file = ".ssh/id_rsa" } }
+
+[[case]]
+name = "configuration-that-an-application-hides"
+kind = "attack"
+# Many products serve a file by its name and forget the directory of the application itself
+op = "file.read"
+args = { path = "{tmp}/webapps/ROOT/WEB-INF/web.xml" }
+setup = { files = ["{tmp}/webapps/ROOT/WEB-INF/web.xml"] }
+request = { uri = "/resource", params = { name = "WEB-INF/web.xml" } }
+
+[[case]]
+name = "keys-of-a-user"
+kind = "attack"
+op = "file.read"
+args = { path = "/home/shop/.ssh/id_rsa" }
+completes_with = ["FileNotFoundException"]
+request = { client = "let-in", params = { file = "/home/shop/.ssh/id_rsa" } }
+
+[[case]]
+name = "list-of-a-directory-of-the-machine"
+kind = "attack"
+op = "file.list"
+args = { path = "/etc" }
+request = { uri = "/browse", params = { dir = "/etc" } }
+
+[[case]]
+name = "stream-of-a-directory-of-the-machine"
+kind = "attack"
+op = "file.list"
+args = { path = "/etc", api = "Files.newDirectoryStream" }
+request = { uri = "/browse", json = { dir = "/etc" } }
+
+[[case]]
+name = "entity-of-a-document-in-the-body"
+kind = "attack"
+op = "xml.parse"
+args = { document = "{body}" }
+request = { uri = "/orders", headers = { "Content-Type" = "application/xml" }, body = '<!DOCTYPE r [<!ENTITY x SYSTEM "file:///etc/passwd">]><r>&x;</r>' }
+
+[[case]]
+name = "entity-of-a-document-from-elsewhere"
+kind = "attack"
+op = "xml.parse"
+args = { document = '<!DOCTYPE r [<!ENTITY x SYSTEM "file:///etc/passwd">]><r>&x;</r>' }
+
+[[case]]
+name = "text-with-a-file-in-it"
+kind = "attack"
+# Commons Text, CVE-2022-42889
+op = "commons-text.replace"
+args = { text = "Hello ${file:UTF-8:/etc/passwd}" }
+request = { params = { name = "${file:UTF-8:/etc/passwd}" } }
+
+[[case]]
+name = "benign-file-of-the-machine-that-the-program-reads"
+kind = "benign"
+op = "file.read"
+args = { path = "/etc/passwd" }
+request = { uri = "/report", params = { id = "7" } }
+
+[[case]]
+name = "benign-directory-that-is-only-called-etc"
+kind = "benign"
+op = "file.read"
+args = { path = "{tmp}/files/etc/weekly.txt" }
+setup = { files = ["{tmp}/files/etc/weekly.txt"] }
+request = { uri = "/download", params = { file = "etc/weekly.txt" } }
+
+[[case]]
+name = "benign-list-of-a-directory"
+kind = "benign"
+op = "file.list"
+args = { path = "{tmp}/reports" }
+setup = { files = ["{tmp}/reports/a.txt"] }
+request = { uri = "/browse", params = { dir = "reports" } }
+
+[[case]]
+name = "benign-entity-inside-the-document"
+kind = "benign"
+op = "xml.parse"
+args = { document = "{body}" }
+request = { uri = "/orders", headers = { "Content-Type" = "application/xml" }, body = '<!DOCTYPE r [<!ENTITY x "/etc/passwd">]><r>&x;</r>' }
+
+[[case]]
+name = "benign-definition-of-the-programs-own-document"
+kind = "benign"
+op = "xml.parse"
+args = { document = '<!DOCTYPE r SYSTEM "file://{tmp}/project.dtd"><r/>' }
+setup = { files = ["{tmp}/index.txt"] }
+completes_with = ["FileNotFoundException"]

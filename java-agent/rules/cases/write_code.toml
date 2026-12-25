@@ -1,0 +1,197 @@
+# The request writes a piece of code that the program evaluates, when it was only asked for a value.
+
+[[case]]
+name = "expression-in-a-header"
+kind = "attack"
+# Spring Cloud Function, CVE-2022-22963
+op = "spel.evaluate"
+args = { text = "T(java.lang.Runtime).getRuntime().exec('id')" }
+request = { method = "POST", uri = "/functionRouter", headers = { "spring.cloud.function.routing-expression" = "T(java.lang.Runtime).getRuntime().exec('id')" } }
+
+[[case]]
+name = "value-that-goes-on-as-code"
+kind = "attack"
+op = "spel.evaluate"
+args = { text = "name + ' (' + T(java.lang.System).getenv() + ')'" }
+request = { client = "let-in", params = { field = "T(java.lang.System).getenv()" } }
+
+[[case]]
+name = "name-of-a-parameter"
+kind = "attack"
+# Struts, S2-016
+op = "ognl.evaluate"
+args = { text = "#a=@java.lang.Runtime@getRuntime().exec('id')" }
+request = { uri = "/index.action", params = { "redirect:${#a=@java.lang.Runtime@getRuntime().exec('id')}" = "1" } }
+
+[[case]]
+name = "path-of-the-request"
+kind = "attack"
+# Confluence, CVE-2022-26134
+op = "ognl.evaluate"
+args = { text = "@java.lang.Runtime@getRuntime().exec(\"id\")" }
+request = { uri = "/%24%7B%40java.lang.Runtime%40getRuntime%28%29.exec%28%22id%22%29%7D/" }
+
+[[case]]
+name = "calls-that-open-the-sandbox-of-the-framework"
+kind = "attack"
+# Struts, S2-061
+op = "ognl.evaluate"
+args = { text = "(#u=#attr['struts.valueStack'].context['container']).(#u.setExcludedClasses(''))" }
+request = { uri = "/index.action", params = { id = "%{(#u=#attr['struts.valueStack'].context['container']).(#u.setExcludedClasses(''))}" } }
+
+[[case]]
+name = "path-of-a-change-in-json"
+kind = "attack"
+# Spring Data REST, CVE-2017-8046
+op = "spel.evaluate"
+args = { text = "T(java.lang.Runtime).getRuntime().exec(new java.lang.String(new byte[]{105,100})).lastname" }
+request = { method = "PATCH", uri = "/customers/1", headers = { "Content-Type" = "application/json-patch+json" }, body = '[{"op":"replace","path":"T(java.lang.Runtime).getRuntime().exec(new java.lang.String(new byte[]{105,100}))/lastname","value":"x"}]' }
+
+[[case]]
+name = "selector-of-a-subscription"
+kind = "attack"
+# Spring Messaging, CVE-2018-1270
+op = "spel.evaluate"
+args = { text = "T(java.lang.Runtime).getRuntime().exec('touch /tmp/success')" }
+request = { uri = "/gs-guide-websocket/123/abc/xhr_send", headers = { "Content-Type" = "application/json" }, body = '''["SUBSCRIBE\nid:sub-0\ndestination:/topic/greetings\nselector:T(java.lang.Runtime).getRuntime().exec('touch /tmp/success')\n\n\u0000"]''' }
+
+[[case]]
+name = "property-name-with-a-function"
+kind = "attack"
+# GeoServer, CVE-2024-36401
+op = "jxpath.evaluate"
+args = { text = "exec(java.lang.Runtime.getRuntime(),'id')" }
+request = { uri = "/geoserver/wfs", params = { request = "GetPropertyValue", valueReference = "exec(java.lang.Runtime.getRuntime(),'id')" } }
+
+[[case]]
+name = "template-in-a-parameter"
+kind = "attack"
+# Solr, CVE-2019-17558
+op = "velocity.render"
+args = { text = "#set($x='') #set($rt=$x.class.forName('java.lang.Runtime')) $rt.getRuntime().exec('id')" }
+request = { uri = "/solr/demo/select", params = { wt = "velocity", "v.template.custom" = "#set($x='') #set($rt=$x.class.forName('java.lang.Runtime')) $rt.getRuntime().exec('id')" } }
+
+[[case]]
+name = "text-that-becomes-part-of-a-template"
+kind = "attack"
+op = "velocity.render"
+args = { text = "<h1>Hello $person.name</h1> $person.class.forName('java.lang.Runtime')" }
+request = { client = "let-in", json = { signature = "$person.class.forName('java.lang.Runtime')" } }
+
+[[case]]
+name = "range-of-a-chart"
+kind = "attack"
+# OpenTSDB, CVE-2020-35476
+op = "file.write"
+args = { path = "{tmp}/charts/chart.gnuplot", content = "set terminal png\nset yrange [0:`id`;system('id')]\n", api = "Files.write" }
+request = { uri = "/q", params = { yrange = "[0:`id`;system('id')]" } }
+
+[[case]]
+name = "script-of-somebody-who-is-not-logged-in"
+kind = "attack"
+# Jenkins, CVE-2018-1000861
+op = "groovy.evaluate"
+args = { text = "public class x { public x(){ \"id\".execute() } }" }
+request = { client = "stranger", uri = "/securityRealm/user/admin/descriptorByName/checkScript", params = { value = "public class x { public x(){ \"id\".execute() } }" } }
+
+[[case]]
+name = "value-that-goes-on-in-a-script"
+kind = "attack"
+op = "rhino.evaluate"
+args = { text = "var rate = 1; java.lang.System.exit(1); rate * 100" }
+request = { client = "let-in", params = { rate = "1; java.lang.System.exit(1)" } }
+
+[[case]]
+name = "source-of-a-class"
+kind = "attack"
+op = "java.compile"
+args = { source = "public class Generated { public void run() throws Exception { Runtime.getRuntime().exec(\"id\"); } }" }
+request = { method = "POST", uri = "/compile", params = { source = "public class Generated { public void run() throws Exception { Runtime.getRuntime().exec(\"id\"); } }" } }
+
+[[case]]
+name = "script-console-for-somebody-who-logged-in"
+kind = "attack"
+expect = "log"
+why = "A product with a script console runs what its administrators write. What the script then does is judged by itself."
+op = "groovy.evaluate"
+args = { text = "def names = ['b', 'a']; names.sort().join(', ')" }
+request = { client = "let-in", method = "POST", uri = "/script", params = { script = "def names = ['b', 'a']; names.sort().join(', ')" } }
+
+[[case]]
+name = "script-for-a-program-without-a-login"
+kind = "attack"
+expect = "log"
+why = "Some servers are asked in a programming language, as others are in SQL. Nothing says that this client may not. A program that the script starts is stopped."
+op = "rhino.evaluate"
+args = { text = "var a = [3, 1, 2]; a.sort().join()" }
+request = { method = "POST", uri = "/query", params = { q = "var a = [3, 1, 2]; a.sort().join()" } }
+
+[[case]]
+name = "benign-name-of-a-property"
+kind = "benign"
+op = "spel.evaluate"
+args = { text = "address.city" }
+request = { params = { sort = "address.city" } }
+
+[[case]]
+name = "benign-name-of-a-property-for-another-library"
+kind = "benign"
+op = "ognl.evaluate"
+args = { text = "address.city" }
+request = { uri = "/geoserver/wfs", params = { valueReference = "address.city" } }
+
+[[case]]
+name = "benign-value-in-quotes"
+kind = "benign"
+op = "spel.evaluate"
+args = { text = "name == 'exec(id); new Date()'" }
+request = { params = { name = "exec(id); new Date()" } }
+
+[[case]]
+name = "benign-value-in-a-calculation"
+kind = "benign"
+op = "ognl.evaluate"
+args = { text = "age * 233 > 1000" }
+request = { params = { factor = "233" } }
+
+[[case]]
+name = "benign-expression-of-the-program"
+kind = "benign"
+op = "spel.evaluate"
+args = { text = "T(java.lang.Math).max(age, 18)" }
+request = { params = { age = "18" } }
+
+[[case]]
+name = "benign-text-in-a-template"
+kind = "benign"
+op = "freemarker.render"
+args = { text = "<h1>Hello ${person.name}</h1> Prices in $ (excl. tax); see exec summary" }
+request = { params = { text = "Prices in $ (excl. tax); see exec summary" } }
+
+[[case]]
+name = "benign-template-of-the-program"
+kind = "benign"
+op = "velocity.render"
+args = { text = "#set($title = 'hello')$title $person.name.toUpperCase()" }
+request = { params = { title = "hello" } }
+
+[[case]]
+name = "benign-text-with-a-date"
+kind = "benign"
+op = "commons-text.replace"
+args = { text = "Hello ${date:yyyy}" }
+request = { params = { name = "${date:yyyy}" } }
+
+[[case]]
+name = "benign-range-of-a-chart"
+kind = "benign"
+op = "file.write"
+args = { path = "{tmp}/charts/chart.gnuplot", content = "set terminal png\nset yrange [0:100]\n", api = "Files.write" }
+request = { uri = "/q", params = { yrange = "[0:100]" } }
+
+[[case]]
+name = "benign-class-that-the-program-compiles"
+kind = "benign"
+op = "java.compile"
+args = { source = "public class Generated { public void run() throws Exception { Runtime.getRuntime().exec(\"id\"); } }", api = "file-object" }
+request = { params = { id = "7" } }

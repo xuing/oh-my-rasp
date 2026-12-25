@@ -1,0 +1,21 @@
+# A tool that looks for holes says its name. Only a policy asks for this rule.
+
+[[case]]
+name = "sqlmap"
+kind = "attack"
+request = { uri = "/orders", headers = { User-Agent = "sqlmap/1.8#stable (https://sqlmap.org)" } }
+
+[case.control.policy]
+version = 1
+status = "active"
+rules = [{ id = "a", hook = "request", algorithm = "request_scanner", action = "block" }]
+
+[[case]]
+name = "benign-browser"
+kind = "benign"
+request = { uri = "/orders" }
+
+[case.control.policy]
+version = 1
+status = "active"
+rules = [{ id = "a", hook = "request", algorithm = "request_scanner", action = "block" }]

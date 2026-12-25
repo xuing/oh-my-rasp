@@ -1,0 +1,23 @@
+# The customer has a pattern that he never wants to see in a query.
+
+[[case]]
+name = "query-with-the-pattern"
+kind = "attack"
+op = "h2.execute"
+args = { text = "SELECT name FROM people LIMIT 50000" }
+
+[case.control.policy]
+version = 1
+status = "active"
+rules = [{ id = "a", hook = "sql", algorithm = "sql_regex", action = "block", expression = "query matches \"LIMIT [0-9]{5,}\"" }]
+
+[[case]]
+name = "benign-query-without-it"
+kind = "benign"
+op = "h2.execute"
+args = { text = "SELECT name FROM people LIMIT 50" }
+
+[case.control.policy]
+version = 1
+status = "active"
+rules = [{ id = "a", hook = "sql", algorithm = "sql_regex", action = "block", expression = "query matches \"LIMIT [0-9]{5,}\"" }]
