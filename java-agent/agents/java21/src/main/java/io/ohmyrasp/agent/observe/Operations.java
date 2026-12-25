@@ -215,9 +215,21 @@ public final class Operations {
     String name = Ask.text(path);
     Sent request = sent();
     if (use == UseFile.Use.READ && request == null) Settings.opened(name);
-    UseFile.Kept kept = use == UseFile.Use.WRITE && isRun(name) ? UseFile.Kept.TO_RUN
-        : request != null && request.index().namesFiles() ? OwnRights.run((PrivilegedAction<UseFile.Kept>) () -> Keeping.at(name)) : UseFile.Kept.NOT_KNOWN;
-    judge(new UseFile(name, use, kept), member == null ? null : new Content(Content.Kind.ARCHIVE, member, false));
+    judge(new UseFile(name, use, kept(name, use, request)), member == null ? null : new Content(Content.Kind.ARCHIVE, member, false));
+  }
+
+  /**
+   * What {@code file} is kept for. A failure of ours has to end here: a class of the platform may open the file to set itself
+   * up, and could never be used again.
+   */
+  private static UseFile.Kept kept(String file, UseFile.Use use, Sent request) {
+    try {
+      if (use == UseFile.Use.WRITE && isRun(file)) return UseFile.Kept.TO_RUN;
+      if (request != null && request.index().namesFiles()) return OwnRights.run((PrivilegedAction<UseFile.Kept>) () -> Keeping.at(file));
+    } catch (RuntimeException | Error failure) {
+      Findings.failed("UseFile", failure);
+    }
+    return UseFile.Kept.NOT_KNOWN;
   }
 
   private static boolean isRun(String file) {
