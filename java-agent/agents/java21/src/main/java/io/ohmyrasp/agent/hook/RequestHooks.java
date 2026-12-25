@@ -9,6 +9,7 @@ import io.ohmyrasp.agent.observe.Operations;
 import io.ohmyrasp.agent.runtime.OwnRights;
 import java.security.PrivilegedAction;
 import java.util.List;
+import java.util.Set;
 
 /** What a request goes through: it comes in, the program reads its parameters and its body, and it is answered. */
 final class RequestHooks {
@@ -61,7 +62,8 @@ final class RequestHooks {
     RequestContext context = scope.context;
     String type = context.dispatcherType();
     if (type == null || type.equals("REQUEST")) Operations.enter(context, includedPage(scope.request));
-    inspect(context);
+    NamedRules.arrived(context);
+    inspect(context, context.inputParameters().keySet());
     SemanticHooks.probeRequest("HttpServlet.service", context, true);
   }
 
@@ -79,10 +81,10 @@ final class RequestHooks {
     return Ask.with(request, "getAttribute", name) instanceof String value ? value : "";
   }
 
-  /** Looks at everything that is known of the request. It is asked again whenever the program has read more. */
-  private static void inspect(RequestContext context) {
-    Operations.request(context);
-    NamedRules.inspect(context);
+  /** Looks at the parameters {@code names}, which the program has just read. */
+  private static void inspect(RequestContext context, Set<String> names) {
+    Operations.request(context, names);
+    NamedRules.read(context, names);
   }
 
   /** The request that is served here, with all that the program has read of it by now. */
@@ -100,8 +102,9 @@ final class RequestHooks {
     scope.refuseAgain();
     if (HookEmission.detectionDisabled()) return;
     try {
-      if (!OwnRights.run((PrivilegedAction<Boolean>) () -> scope.learn(receiver, name, result))) return;
-      inspect(scope.context);
+      Set<String> names = OwnRights.run((PrivilegedAction<Set<String>>) () -> scope.learn(receiver, name, result));
+      if (names.isEmpty()) return;
+      inspect(scope.context, names);
       SemanticHooks.probeRequest("HttpServlet.service", scope.context, false);
     } catch (OhMyRaspBlockException refused) {
       throw refuse(scope, refused);
@@ -139,7 +142,7 @@ final class RequestHooks {
     scope.context.observeBody(read);
     if (!body.evaluate()) return;
     try {
-      inspect(scope.context);
+      inspect(scope.context, scope.context.inputParameters().keySet());
       SemanticHooks.probeRequest("HttpServlet.service", scope.context, false);
       if (read.isText()) SemanticHooks.probeRequestBody(scope.context, read.text());
     } catch (OhMyRaspBlockException refused) {

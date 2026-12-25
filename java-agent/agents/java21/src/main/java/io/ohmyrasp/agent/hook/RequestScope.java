@@ -69,8 +69,10 @@ final class RequestScope {
 
   private static RequestContext contextOf(Object request) {
     Object type = Ask.of(request, "getDispatcherType");
-    // The same request once more, and we know what the program has read of it already.
-    if (type != null && !type.toString().equals("REQUEST") && LATER.remove(request) instanceof RequestContext known) return known;
+    // The same request once more, and we know what the program has read of it already. Or it is another request, and the
+    // server uses an old object for it.
+    RequestContext known = LATER.remove(request);
+    if (known != null && type != null && !type.toString().equals("REQUEST")) return known;
     String query = Ask.text(request, "getQueryString");
     return new RequestContext(Ask.text(request, "getMethod"), Ask.text(request, "getRequestURI"), query, ServletQueryParameters.parse(query), headersOf(request))
         .withRemoteAddr(Ask.text(request, "getRemoteAddr"))
@@ -124,10 +126,10 @@ final class RequestScope {
    * The program asked {@code receiver} for the parameter {@code name}, or for all of them, and got {@code result}. What it
    * got is what the client sent, read as the program reads it.
    *
-   * @return whether we did not know that yet
+   * @return the names of what it got, or none when we knew all of it
    */
-  boolean learn(Object receiver, String name, Object result) {
-    if (result == null || !isMine(receiver)) return false;
+  Set<String> learn(Object receiver, String name, Object result) {
+    if (result == null || !isMine(receiver)) return Set.of();
     var got = new LinkedHashMap<String, List<String>>();
     if (name != null) {
       put(name, result, got);
@@ -136,7 +138,7 @@ final class RequestScope {
       lastMap = all;
       lastSize = all.size();
     }
-    return context.learn(got);
+    return context.learn(got) ? got.keySet() : Set.of();
   }
 
   private void put(String name, Object value, Map<String, List<String>> got) {

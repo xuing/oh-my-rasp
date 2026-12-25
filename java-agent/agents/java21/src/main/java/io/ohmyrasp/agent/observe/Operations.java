@@ -474,10 +474,10 @@ public final class Operations {
     if (!off() && page != null && OhMyRaspHooks.currentRequest().active()) judge(new Serve(page, Serve.By.PROGRAM));
   }
 
-  /** The names of a form's fields may be paths into the program's objects. */
-  public static void request(RequestContext request) {
+  /** The program read parameters. Their {@code names} may be paths into its objects. */
+  public static void request(RequestContext request, Set<String> names) {
     if (off() || !request.active()) return;
-    for (String name : request.inputParameters().keySet()) {
+    for (String name : names) {
       if (name.indexOf('.') < 0 && name.indexOf('[') < 0) continue;
       var assign = new Assign(name);
       if (request.isNew(assign)) judge(assign, null, request);
@@ -490,5 +490,7 @@ public final class Operations {
     Answers.forget();
     Contents.forget();
     Unpacking.forget();
+    Lookups.forget();
+    Arrivals.forget();
   }
 }

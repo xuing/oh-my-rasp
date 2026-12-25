@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.observe;
 
 import io.ohmyrasp.agent.platform.Platform;
+import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -73,7 +74,14 @@ public final class Ask {
         method = find(type, name, arguments);
         known.put(key, method == null ? NONE : method);
       }
-      return method instanceof Method callable ? callable.invoke(receiver, arguments) : null;
+      if (!(method instanceof Method callable)) return null;
+      // What the program does to answer us is not what we are here to judge, and it would ask us again.
+      boolean entered = AgentOwnIo.enter();
+      try {
+        return callable.invoke(receiver, arguments);
+      } finally {
+        AgentOwnIo.exit(entered);
+      }
     } catch (InvocationTargetException refused) {
       return null;
     } catch (ReflectiveOperationException | RuntimeException | LinkageError unusable) {

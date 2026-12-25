@@ -25,6 +25,8 @@ final class Written {
   private static final int MOST = 1 << 16;
   /** Words, numbers and names, which rarely decide anything. */
   private static final int MOST_PLAIN = 1 << 12;
+  /** A text of this length is always kept, the whole body among them. A request has no room for many. */
+  private static final int LONG = 1 << 10;
   /** How often a text is taken apart: the document, the expression and the value. */
   private static final int DEEPEST = 3;
   /** A longer text is kept as it is and taken apart, but not changed. */
@@ -66,7 +68,7 @@ final class Written {
   }
 
   private boolean keep(String place, String text) {
-    if (text.length() < 2 || found.size() >= (isPlain(text) ? MOST_PLAIN : MOST)) return false;
+    if (text.length() < 2 || text.length() < LONG && found.size() >= (isPlain(text) ? MOST_PLAIN : MOST)) return false;
     var input = new Input(place, text);
     return seen.add(input) && found.add(input);
   }

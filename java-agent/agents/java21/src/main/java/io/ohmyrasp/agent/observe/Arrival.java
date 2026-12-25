@@ -27,6 +27,7 @@ final class Arrival extends Sent {
   private static final long PAUSE = 1_000_000_000L;
 
   final Arrivals.Connection connection;
+  final SoftReference<Arrival> here = new SoftReference<>(this);
   private final Arrivals.Room room;
   private byte[] bytes = {};
   private int size;
@@ -34,6 +35,7 @@ final class Arrival extends Sent {
   private boolean isRequest;
   private SoftReference<List<Input>> inputs = new SoftReference<>(null);
   private SoftReference<Http> http = new SoftReference<>(null);
+  private SoftReference<RequestContext> context = new SoftReference<>(null);
 
   Arrival(Arrivals.Connection connection, Arrivals.Room room) {
     this.connection = connection;
@@ -65,6 +67,7 @@ final class Arrival extends Sent {
     size += more;
     inputs.clear();
     http.clear();
+    context.clear();
   }
 
   private static boolean isRequest(ByteBuffer piece) {
@@ -122,10 +125,16 @@ final class Arrival extends Sent {
 
   /** The message as the rest of the agent writes a request down. */
   synchronized RequestContext context() {
-    if (!(http() instanceof Http request)) return new RequestContext("", "tcp", "", Map.of(), Map.of()).withRemoteAddr(address());
-    var context = new RequestContext(request.method, request.path, request.query, ServletQueryParameters.parse(request.query), request.headers).withRemoteAddr(address());
-    context.observeBody(request.body);
-    return context;
+    RequestContext known = context.get();
+    if (known != null) return known;
+    if (http() instanceof Http request) {
+      known = new RequestContext(request.method, request.path, request.query, ServletQueryParameters.parse(request.query), request.headers).withRemoteAddr(address());
+      known.observeBody(request.body);
+    } else {
+      known = new RequestContext("", "tcp", "", Map.of(), Map.of()).withRemoteAddr(address());
+    }
+    context = new SoftReference<>(known);
+    return known;
   }
 
   /** A request of HTTP/1. Nothing is checked, because that is what the server does. */

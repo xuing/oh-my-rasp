@@ -53,8 +53,8 @@ final class NamedRules {
 
   private NamedRules() {}
 
-  /** Looks at a request as far as it is known. */
-  static void inspect(RequestContext request) {
+  /** Looks at how a request came in, before the program reads anything of it. */
+  static void arrived(RequestContext request) {
     String agent = request.headerValue("user-agent").trim().toLowerCase(Locale.ROOT);
     if ((agent.equals(NACOS_SERVER) || agent.startsWith(NACOS_SERVER + "/")) && !request.uri().toLowerCase(Locale.ROOT).startsWith(NACOS_REMOVAL)
         && NACOS_CONTROL.matcher(request.uri()).find()) {
@@ -65,44 +65,57 @@ final class NamedRules {
     if (secret != null) {
       report("request_default_jwt_secret", 95, "Bearer JWT is signed with a known default HMAC secret", request, "keyId", secret);
     }
-    if (LOGIN.matcher(request.uri()).find()) reportDeliveredPassword(request, authorization);
+    if (authorization.regionMatches(true, 0, "Basic ", 0, 6)) reportDeliveredPassword(request, "basic", decoded(authorization.substring(6).trim()));
     if (isAskedFor("request_scanner")) {
       for (String scanner : SCANNERS) {
         if (agent.contains(scanner)) report("request_scanner", 90, "Scanner-like user agent detected: " + scanner, request, "userAgent", agent);
       }
     }
-    if (isAskedFor("xss_userinput")) reportMarkup(request);
   }
 
-  private static void reportDeliveredPassword(RequestContext request, String authorization) {
-    boolean basic = authorization.regionMatches(true, 0, "Basic ", 0, 6);
-    String login;
+  /** Looks at the parameters {@code names}, which the program has just read. */
+  static void read(RequestContext request, Set<String> names) {
+    if (hasPassword(names)) reportDeliveredPassword(request, "form", firstOf(USER_FIELDS, request) + ':' + firstOf(PASSWORD_FIELDS, request));
+    if (isAskedFor("xss_userinput")) reportMarkup(request, names);
+  }
+
+  private static String decoded(String login) {
     try {
-      login = basic ? new String(Base64.getDecoder().decode(authorization.substring(6).trim()), StandardCharsets.UTF_8)
-          : firstOf(USER_FIELDS, request) + ':' + firstOf(PASSWORD_FIELDS, request);
+      return new String(Base64.getDecoder().decode(login), StandardCharsets.UTF_8);
     } catch (IllegalArgumentException noSuchLogin) {
-      return;
+      return "";
     }
+  }
+
+  private static boolean hasPassword(Set<String> names) {
+    for (String name : names) if (PASSWORD_FIELDS.contains(field(name)) || USER_FIELDS.contains(field(name))) return true;
+    return false;
+  }
+
+  private static String field(String name) {
+    return name.toLowerCase(Locale.ROOT).replace("_", "").replace("-", "");
+  }
+
+  private static void reportDeliveredPassword(RequestContext request, String mechanism, String login) {
     String known = DELIVERED_PASSWORDS.get(login.toLowerCase(Locale.ROOT));
-    if (known == null) return;
+    if (known == null || !LOGIN.matcher(request.uri()).find()) return;
     report("request_default_credential", 88, "Request uses a known default administrative credential on a control path", addressOf(request),
-        "credentialId", known, "mechanism", basic ? "basic" : "form", "username", login.substring(0, login.indexOf(':')));
+        "credentialId", known, "mechanism", mechanism, "username", login.substring(0, login.indexOf(':')));
   }
 
   private static String firstOf(Set<String> fields, RequestContext request) {
     for (Map.Entry<String, List<String>> parameter : request.inputParameters().entrySet()) {
-      String name = parameter.getKey().toLowerCase(Locale.ROOT).replace("_", "").replace("-", "");
-      if (fields.contains(name) && !parameter.getValue().isEmpty()) return parameter.getValue().get(0).trim();
+      if (fields.contains(field(parameter.getKey())) && !parameter.getValue().isEmpty()) return parameter.getValue().get(0).trim();
     }
     return "";
   }
 
-  private static void reportMarkup(RequestContext request) {
-    for (Map.Entry<String, List<String>> parameter : request.inputParameters().entrySet()) {
-      for (String value : parameter.getValue()) {
+  private static void reportMarkup(RequestContext request, Set<String> names) {
+    for (String name : names) {
+      for (String value : request.inputParameters().getOrDefault(name, List.of())) {
         if (!MARKUP.matcher(value).find()) continue;
         String shown = value.length() <= 200 ? value : value.substring(0, 200);
-        report("xss_userinput", 70, "XSS-like request parameter detected", request, "parameter", parameter.getKey(), "value", shown);
+        report("xss_userinput", 70, "XSS-like request parameter detected", request, "parameter", name, "value", shown);
       }
     }
   }

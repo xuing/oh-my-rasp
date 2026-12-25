@@ -7,6 +7,7 @@ import io.ohmyrasp.agent.core.UseFile;
 import io.ohmyrasp.agent.core.Verdict;
 import io.ohmyrasp.agent.util.WeakOwners;
 import java.io.IOException;
+import java.lang.ref.SoftReference;
 import java.lang.ref.WeakReference;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -38,8 +39,8 @@ public final class Arrivals {
   private static final AtomicLong COUNT = new AtomicLong();
   private static final AtomicLong TAKEN = new AtomicLong();
   private static final WeakOwners<Connection> CONNECTIONS = new WeakOwners<>();
-  /** What this thread read last. */
-  private static final ThreadLocal<Arrival> HERE = new ThreadLocal<>();
+  /** What this thread read last. A server has many threads, and most of them wait, so memory comes first. */
+  private static final ThreadLocal<SoftReference<Arrival>> HERE = new ThreadLocal<>();
 
   private Arrivals() {}
 
@@ -109,7 +110,7 @@ public final class Arrivals {
         last = new WeakReference<>(message = room.message);
         if (!secret) keep(room);
       }
-      HERE.set(message);
+      HERE.set(message.here);
       if (!secret) message.add(piece);
     }
   }
@@ -200,7 +201,7 @@ public final class Arrivals {
     Connection known = CONNECTIONS.get(from);
     if (known != null || !(from instanceof SSLEngine engine) || engine.getUseClientMode()) return known;
     // The bytes that it decrypts were read by this thread just now.
-    Arrival encrypted = HERE.get();
+    Arrival encrypted = here();
     return CONNECTIONS.putIfAbsent(engine, encrypted == null ? new Connection(null, false) : encrypted.connection.within());
   }
 
@@ -218,7 +219,13 @@ public final class Arrivals {
 
   /** What this thread read last, or null. */
   static Arrival here() {
-    return HERE.get();
+    SoftReference<Arrival> last = HERE.get();
+    return last == null ? null : last.get();
+  }
+
+  /** The request that this thread served is answered. */
+  static void forget() {
+    HERE.remove();
   }
 
   /** The message that asked for {@code operation}, or null when none of them has anything to do with it. */
@@ -227,7 +234,7 @@ public final class Arrivals {
     if (count == 0) return null;
     // A program uses files all the time.
     if (operation instanceof UseFile && operation.isHarmless(null)) return null;
-    Arrival here = HERE.get();
+    Arrival here = here();
     if (here != null && Judge.asked(here, operation).choice() != null) return here;
     if (!operation.isTelling() || Habits.has(operation)) return null;
     Arrival allowed = null;

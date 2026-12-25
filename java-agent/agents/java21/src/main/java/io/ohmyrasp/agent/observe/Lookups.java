@@ -34,6 +34,11 @@ public final class Lookups {
     own.next = (own.next + 1) % KEPT;
   }
 
+  /** The request is answered. */
+  static void forget() {
+    LAST.remove();
+  }
+
   /** The host as somebody wrote it. */
   static String nameOf(InetSocketAddress target) {
     String host = target.getHostString();

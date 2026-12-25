@@ -51,10 +51,12 @@ public final class Contents {
     BEGUN.set(new Contents(kind, source, request, stack.get(caller), outer));
   }
 
-  /** The request that this thread served is answered, and with it everything that was interpreted for it. */
+  /** The request that this thread served is answered. What was interpreted for it is over. */
   static void forget() {
     Contents begun = BEGUN.get();
-    while (begun != null && begun.request instanceof Inputs) begun = begun.outer;
+    if (begun == null) return;
+    List<Frame> stack = CallStack.walk().frames();
+    while (begun != null && begun.positionOn(stack, 0) < 0) begun = begun.outer;
     if (begun == null) BEGUN.remove();
     else BEGUN.set(begun);
   }
