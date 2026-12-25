@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -19,7 +20,8 @@ import java.util.TreeSet;
  * <p>{@code RECORDING} is what a complete run with the recorder left: the operations, each with the test class that did
  * it, and {@code classes.tsv} with the seconds of every class. {@code CHOSEN} is the list, one class a line. A class that
  * is on the list stays on it, so a new recording can only add: the next class is always the one that shows the most new
- * kinds for its time. What is printed says what was added, and that is what the weekly run reports.
+ * kinds for its time, and an added class that the later ones made needless is dropped again. What is printed says what
+ * was added, and that is what the weekly run reports.
  *
  * <p>{@code Classes RECORDING CHOSEN RERUN} changes nothing and checks the choice instead: {@code RERUN} is what a run
  * of only the chosen classes left, and the kinds that it did not show are printed.
@@ -72,6 +74,15 @@ final class Classes {
       chosen.add(best);
       added.add(best);
       wanted.removeAll(kinds.get(best));
+    }
+    var shownBy = new HashMap<String, Integer>();
+    for (String each : chosen) kinds.get(each).forEach(kind -> shownBy.merge(kind, 1, Integer::sum));
+    added.sort(Comparator.comparingDouble(each -> -seconds.getOrDefault(each, 1.0)));
+    for (String each : List.copyOf(added)) {
+      if (kinds.get(each).stream().anyMatch(kind -> shownBy.get(kind) == 1)) continue;
+      kinds.get(each).forEach(kind -> shownBy.merge(kind, -1, Integer::sum));
+      chosen.remove(each);
+      added.remove(each);
     }
 
     double time = chosen.stream().mapToDouble(each -> seconds.getOrDefault(each, 1.0)).sum();
