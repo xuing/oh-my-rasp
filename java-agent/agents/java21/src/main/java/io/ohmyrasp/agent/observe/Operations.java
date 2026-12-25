@@ -568,6 +568,24 @@ public final class Operations {
     fill(path, bytes, 0, bytes.length);
   }
 
+  /** @param buffers one text, which may be cut anywhere */
+  public static void fill(String path, ByteBuffer[] buffers, int from, int count) {
+    if (isPlain(path) || off() || buffers == null || from < 0 || count > buffers.length - from) return;
+    int size = 0;
+    for (int i = from; i < from + count; i++) size += buffers[i].remaining();
+    ByteBuffer text = ByteBuffer.allocate(size);
+    for (int i = from; i < from + count; i++) text.put(buffers[i].duplicate());
+    fill(path, text.array(), 0, size);
+  }
+
+  /** @param text a RandomAccessFile writes the lower half of each letter */
+  public static void fill(String path, String text) {
+    if (isPlain(path) || off() || text == null) return;
+    byte[] bytes = new byte[text.length()];
+    for (int i = 0; i < bytes.length; i++) bytes[i] = (byte) text.charAt(i);
+    fill(path, bytes, 0, bytes.length);
+  }
+
   /** Whether the file called {@code path} holds no code. Every line of every log comes by here. */
   private static boolean isPlain(String path) {
     if (path == null || path == plainFile) return true;
