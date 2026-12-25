@@ -80,8 +80,17 @@ final class Seen {
     return new Seen(new Evaluate(text, Language.EXPRESSION));
   }
 
+  static Seen script(String text) {
+    return new Seen(new Evaluate(text, Language.SCRIPT));
+  }
+
   static Seen load(String from) {
     return new Seen(new Load(from, false));
+  }
+
+  /** Starts a program that runs a file which was written while this program ran. */
+  static Seen startScript(String script, String... argv) {
+    return new Seen(new Start(List.of(argv), List.of(), script));
   }
 
   static Seen startWith(String setting, String... argv) {

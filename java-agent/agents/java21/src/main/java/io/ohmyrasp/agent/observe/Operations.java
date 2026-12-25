@@ -86,7 +86,9 @@ public final class Operations {
   }
 
   public static void start(String[] argv) {
-    if (!off()) judge(new Start(List.of(argv), List.of()));
+    if (off()) return;
+    List<String> command = List.of(argv);
+    judge(new Start(command, List.of(), Settings.newScript(Start.scriptOf(command))));
   }
 
   public static void environment(Map<?, ?> variables) {
@@ -269,25 +271,19 @@ public final class Operations {
 
   public static void evaluate(String engine, Object text) {
     if (off() || text == null) return;
-    if (text instanceof String expression) judge(new Evaluate(expression, TEMPLATES.contains(engine) ? Language.TEMPLATE : Language.EXPRESSION));
-    Contents.begin(SCRIPTS.contains(engine) ? Content.Kind.SCRIPT : Content.Kind.EXPRESSION, text);
+    boolean script = SCRIPTS.contains(engine);
+    Language language = script ? Language.SCRIPT : TEMPLATES.contains(engine) ? Language.TEMPLATE : Language.EXPRESSION;
+    if (text instanceof String expression) judge(new Evaluate(expression, language));
+    Contents.begin(script ? Content.Kind.SCRIPT : Content.Kind.EXPRESSION, text);
   }
 
   /** The program writes {@code text} to {@code file}, which matters when the file is code for this server or for another program. */
   public static void generate(Object file, String text) {
     if (off() || file == null || text == null || text.isBlank()) return;
     String path = file.toString();
-    if (UseFile.isRunnable(path)) {
-      judge(new UseFile(path, UseFile.Use.WRITE, WebRoots.serve(path, ServedRequest.object()), text));
-    } else if (UseFile.isScript(path) && !isUpload(text)) {
-      judge(new Evaluate(text, Language.EXPRESSION));
-    }
-  }
-
-  /** A file that the request brought as a whole is an upload. Only text that ends up inside the program's own script can change what it does. */
-  private static boolean isUpload(String text) {
-    Sent sent = sent();
-    return sent != null && sent.brought(text.trim());
+    boolean runnable = UseFile.isRunnable(path);
+    if (!runnable && !UseFile.isScript(path)) return;
+    judge(new UseFile(path, UseFile.Use.WRITE, runnable && WebRoots.serve(path, ServedRequest.object()), text.trim()));
   }
 
   public static void compile(Object source) {

@@ -26,10 +26,7 @@ public final class OhMyRaspTransformer implements ClassFileTransformer {
       Class<?> classBeingRedefined,
       ProtectionDomain protectionDomain,
       byte[] classfileBuffer) {
-    if (className == null || classfileBuffer == null || className.startsWith("io/ohmyrasp/agent/")
-        || io.ohmyrasp.agent.http.RequestBodyVisitor.isOsgiLoader(loader)) {
-      return null;
-    }
+    if (className == null || classfileBuffer == null || className.startsWith("io/ohmyrasp/agent/")) return null;
     // The hook-miss report reads the finished class afterwards and is not part of the transform: see HookMissProbe.
     HookMissProbe probe = null;
     byte[] transformed;

@@ -22,7 +22,8 @@ public final class Judge {
     Choice whole = seen.operation().whole();
     if (whole != null && whole.when(Author.CONTENT) == Action.BLOCK && nobodyNames(seen)) {
       String text = String.join(" ", seen.operation().texts());
-      verdict = stronger(verdict, whole, new Part(Author.CONTENT, 0, text.length(), null, null), text, seen);
+      Author author = seen.content() instanceof Content content ? content.author() : Author.CONTENT;
+      verdict = stronger(verdict, whole, new Part(author, 0, text.length(), null, null), text, seen);
       if (verdict.action() == Action.BLOCK) return verdict;
     }
     if (seen.operation().isKnownAttack()) {
@@ -50,7 +51,7 @@ public final class Judge {
   /** Whether the program's own code holds what makes the file run: its suffix, or the whole path. */
   private static boolean isInCode(Observation seen) {
     List<String> texts = seen.operation().texts();
-    int telling = texts.size() > 1 ? 1 : 0;
+    int telling = seen.operation() instanceof UseFile file && file.isPage() ? 1 : 0;
     for (String literal : seen.literals()) if (literal.endsWith(texts.get(telling)) && seen.operation().mayComeFrom(telling, literal)) return true;
     return false;
   }
@@ -94,9 +95,14 @@ public final class Judge {
           : seen.operation() instanceof Connect connect && connect.isByName() ? Action.RECORD : Action.BLOCK;
       // A program that asks itself for a page has no login to get past.
       case MISLEAD_CHECK -> caller == Request.Caller.ITSELF ? Action.ALLOW : Action.BLOCK;
-      case RUN_SCRIPT, WRITE_CODE, DEPLOY -> letIn && part.covers(0, text.length()) ? Action.RECORD : Action.BLOCK;
-      // Many products have a console for statements and a login of their own that we cannot read.
-      case QUERY_GRAMMAR -> caller != Request.Caller.STRANGER && part.covers(0, text.length()) ? Action.RECORD : Action.BLOCK;
+      // Many products have a console for statements and a login of their own that we cannot read. Some servers are asked in
+      // a programming language, as others are in SQL. What a script then does is judged by itself.
+      case QUERY_GRAMMAR, WRITE_CODE, RUN_SCRIPT, DEPLOY -> {
+        boolean isQuestion = choice == Choice.QUERY_GRAMMAR || seen.operation() instanceof Evaluate code && code.language() == Language.SCRIPT;
+        yield part.covers(0, text.length()) && (letIn || isQuestion && caller != Request.Caller.STRANGER) ? Action.RECORD : Action.BLOCK;
+      }
+      // A product for web sites lets people edit its pages, and knows how their names end.
+      case WRITE_RUNNABLE -> letIn && part.author() == Author.OUTSIDE && isInCode(seen) ? Action.RECORD : Action.BLOCK;
       // A configuration file may name a class that writes a file, and a program cleans up through all kinds of helpers.
       case WRITE_ELSEWHERE -> part.author() == Author.CONTENT && seen.content() == null && !Places.isPrivate(text) ? Action.ALLOW : Action.BLOCK;
       default -> Action.BLOCK;

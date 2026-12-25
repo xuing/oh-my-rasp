@@ -203,7 +203,7 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
     if (operation instanceof Serve) return ((Serve) operation).by().name();
     if (operation instanceof Load) return ((Load) operation).library() ? "LIBRARY" : null;
     if (operation instanceof Include) return (((Include) operation).definition() ? "DEFINITION " : "") + ((Include) operation).base();
-    if (operation instanceof Start) return String.valueOf(((Start) operation).argv().size());
+    if (operation instanceof Start) return ((Start) operation).argv().size() + (((Start) operation).script() == null ? "" : " SCRIPT");
     return null;
   }
 

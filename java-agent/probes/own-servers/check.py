@@ -26,9 +26,11 @@ CASES = {
     "say a word": ("run", "hello"),
     "say a sentence": ("run", "that is all for today"),
     "look up a name": ("look up", "java:comp/env/jdbc/shop"),
+    "fill in a script": ("write a report", "march"),
     "climb": ("read", "../" * 16 + "etc/passwd", "read_elsewhere"),
     "add a command": ("run", "hello; id", "command_grammar"),
     "put in a command": ("run", "$(id)", "command_grammar"),
+    "send a script": ("run a job", "echo today; id", "run_script"),
     "load an object": ("look up", "ldap://127.0.0.1:1/shop", "load_code"),
 }
 

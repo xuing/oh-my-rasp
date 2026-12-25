@@ -111,10 +111,11 @@ public final class OwnServers {
             case "read":
                 return "read " + (Files.readAllBytes(Paths.get("files/" + value)).length > 0);
             case "run":
-                Process process = new ProcessBuilder("sh", "-c", "echo " + value).start();
-                String said = text(process.getInputStream());
-                process.waitFor();
-                return said.trim();
+                return said("sh", "-c", "echo " + value);
+            case "write a report":
+                return script("echo report for " + value);
+            case "run a job":
+                return script(value);
             case "look up":
                 try {
                     return "found " + new InitialContext().lookup(value);
@@ -124,6 +125,19 @@ public final class OwnServers {
             default:
                 throw new IllegalArgumentException(what);
         }
+    }
+
+    private static String script(String text) throws Exception {
+        String file = "files/job-" + System.nanoTime() + ".sh";
+        Files.write(Paths.get(file), text.getBytes("UTF-8"));
+        return said("sh", file);
+    }
+
+    private static String said(String... command) throws Exception {
+        Process process = new ProcessBuilder(command).start();
+        String said = text(process.getInputStream());
+        process.waitFor();
+        return said.trim();
     }
 
     private static String text(InputStream in) throws IOException {

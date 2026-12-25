@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.core;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -7,7 +8,7 @@ import java.util.List;
  *
  * @param path what the program passed, before anything normalised it
  * @param served false when the servers in this process are known not to serve the place, so that nobody can ask for the file
- * @param content what is written to a page that the server runs, or null when it was not seen
+ * @param content what is written to a page that the server runs or to a script for another program, or null when it was not seen
  */
 public record UseFile(String path, Use use, boolean served, String content) implements Operation {
   public UseFile(String path, Use use, boolean served) {
@@ -28,16 +29,19 @@ public record UseFile(String path, Use use, boolean served, String content) impl
 
   /**
    * The path. For a page that the server runs, once more its suffix, because a program often gives an upload a new name
-   * and keeps the suffix, and the code of the page.
+   * and keeps the suffix. Then the code.
    */
   @Override
   public List<String> texts() {
-    if (!isPage()) return List.of(path);
-    String suffix = Places.runnableSuffix(path);
-    return content == null ? List.of(path, suffix) : List.of(path, suffix, content);
+    var texts = new ArrayList<String>(3);
+    texts.add(path);
+    if (isPage()) texts.add(Places.runnableSuffix(path));
+    if (content != null) texts.add(content);
+    return texts;
   }
 
-  private boolean isPage() {
+  /** Whether the server runs the file when somebody asks for it. */
+  boolean isPage() {
     return use == Use.WRITE && served && isRunnable(path);
   }
 
@@ -49,20 +53,30 @@ public record UseFile(String path, Use use, boolean served, String content) impl
 
   @Override
   public Choice decidedBy(int index, Part part) {
-    if (index == 1) {
+    if (index == 1 && isPage()) {
       // The page that the request asked for may end the same way. It counts only when it names the file.
       if (("path".equals(part.place()) || part.isReturnAddress()) && !part.known().contains(Places.name(path))) return null;
       return Places.isApplication(path) ? Choice.DEPLOY : Choice.WRITE_RUNNABLE;
     }
-    if (index == 2) {
-      if (!isCode(content.substring(part.from(), part.to()))) return null;
-      return part.covers(0, content.length()) ? Choice.RUN_SCRIPT : Choice.WRITE_CODE;
-    }
-    if (use == Use.WRITE && Places.isSystemScript(path) && Places.choosesFile(path, part)) return Choice.WRITE_RUNNABLE;
+    if (index > 0) return decidedInCode(part);
+    if (use == Use.WRITE && Places.isSystemScript(path) && Places.choosesFile(path, part) || namesPage(part)) return Choice.WRITE_RUNNABLE;
     if (choosesPrivate(part)) return changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_PRIVATE;
     String piece = path.substring(part.from(), part.to());
     if (!Places.climbs(piece) && (part.known() == null || !Places.climbs(around(part.known(), piece)))) return null;
     return changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_ELSEWHERE;
+  }
+
+  private Choice decidedInCode(Part part) {
+    boolean whole = part.covers(0, content.length());
+    if (isPage()) return !isCode(content.substring(part.from(), part.to())) ? null : whole ? Choice.RUN_SCRIPT : Choice.WRITE_CODE;
+    // Anybody may hand in a script to keep. That matters when it is started. Nobody may add to the program's own.
+    return whole ? null : new Evaluate(content, Language.SCRIPT).decidedBy(0, part);
+  }
+
+  /** Whether the part is the end of the page's name, with more than its suffix. A page that is asked for may only have to be made again. */
+  private boolean namesPage(Part part) {
+    return isPage() && !Places.isApplication(path) && !"path".equals(part.place()) && !part.isReturnAddress()
+        && part.to() == path.length() && part.from() < path.length() - Places.runnableSuffix(path).length();
   }
 
   /**
@@ -95,8 +109,13 @@ public record UseFile(String path, Use use, boolean served, String content) impl
   }
 
   @Override
+  public boolean isKnownAttack() {
+    return content != null && KnownAttack.isChartThatStartsAProgram(content);
+  }
+
+  @Override
   public boolean isRare() {
-    return Places.isMachines(path) || Places.climbs(path);
+    return content != null || Places.isMachines(path) || Places.climbs(path);
   }
 
   @Override

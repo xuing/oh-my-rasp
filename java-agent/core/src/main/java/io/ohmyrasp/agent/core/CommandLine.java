@@ -15,8 +15,20 @@ import java.util.Map;
  */
 record CommandLine(List<String> argv, int program, int script, int lastScript, Language language) {
 
-  /** Programs that only start another one, named by the first argument that is neither an option nor an assignment. */
-  private static final List<String> LAUNCHERS = List.of("env", "nohup", "setsid", "sudo", "nice", "ionice", "stdbuf", "time");
+  /**
+   * Programs that only start another one, named by the first argument that is neither an option nor an assignment. Each with
+   * its options that take a value.
+   */
+  private static final Map<String, List<String>> LAUNCHERS = table("""
+      env -u -C
+      nohup
+      setsid
+      sudo -u -g -h -p -C -r -t
+      nice -n
+      ionice -c -n
+      stdbuf -i -o -e
+      time -f -o
+      """);
 
   private static final List<String> POSIX_SHELLS = List.of("sh", "bash", "dash", "ash", "ksh", "zsh");
 
@@ -66,9 +78,11 @@ record CommandLine(List<String> argv, int program, int script, int lastScript, L
 
   static CommandLine of(List<String> argv) {
     int program = 0;
-    while (program + 1 < argv.size() && LAUNCHERS.contains(name(argv.get(program)))) {
+    while (program + 1 < argv.size() && LAUNCHERS.get(name(argv.get(program))) instanceof List<String> valued) {
       program++;
-      while (program + 1 < argv.size() && (argv.get(program).startsWith("-") || argv.get(program).indexOf('=') > 0)) program++;
+      while (program + 1 < argv.size() && (argv.get(program).startsWith("-") || argv.get(program).indexOf('=') > 0)) {
+        program = Math.min(argv.size() - 1, program + (valued.contains(argv.get(program)) ? 2 : 1));
+      }
     }
     String name = argv.isEmpty() ? "" : name(argv.get(program));
     int last = argv.size() - 1;
@@ -95,6 +109,16 @@ record CommandLine(List<String> argv, int program, int script, int lastScript, L
       }
     }
     return new CommandLine(argv, program, -1, -1, null);
+  }
+
+  /** The file that holds the code, or null when the command holds it, or none is known. */
+  String file() {
+    if (script >= 0 || argv.isEmpty()) return null;
+    String path = argv.get(program);
+    String name = name(path);
+    if (!POSIX_SHELLS.contains(name) && interpreter(name) == null) return path.indexOf('/') < 0 && path.indexOf('\\') < 0 ? null : path;
+    for (int i = program + 1; i < argv.size(); i++) if (!argv.get(i).startsWith("-")) return argv.get(i);
+    return null;
   }
 
   boolean isScript(int index) {

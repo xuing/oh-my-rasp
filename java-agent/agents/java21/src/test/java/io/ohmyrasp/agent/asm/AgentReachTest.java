@@ -1,15 +1,47 @@
 package io.ohmyrasp.agent.asm;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.ohmyrasp.agent.hook.AgentReach;
+import io.ohmyrasp.agent.hook.OhMyRaspHooks;
+import java.lang.reflect.Constructor;
 import org.junit.jupiter.api.Test;
+import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
+import org.objectweb.asm.commons.ClassRemapper;
+import org.objectweb.asm.commons.SimpleRemapper;
 
-/** A transformer leaves bytecode unchanged when the defining loader cannot resolve the agent. */
+/** A transformer leaves bytecode unchanged when the defining loader cannot resolve the agent, and sees to it that it can. */
 final class AgentReachTest {
+  @Test
+  void aLoaderThatOnlyKnowsItsOwnClassesFindsTheAgent() throws Exception {
+    // Under another name, because the agent does not touch its own classes.
+    var original = new ClassWriter(0);
+    try (var file = IsolatingLoader.class.getResourceAsStream("AgentReachTest$IsolatingLoader.class")) {
+      new ClassReader(file).accept(new ClassRemapper(original, new SimpleRemapper(Type.getInternalName(IsolatingLoader.class), "modules/Loader")), 0);
+    }
+    byte[] changed = new OhMyRaspTransformer().transform(AgentReachTest.class.getClassLoader(), "modules/Loader", null, null, original.toByteArray());
+    var definer = new ClassLoader(AgentReachTest.class.getClassLoader()) {
+      Class<?> define(byte[] bytes) {
+        return defineClass("modules.Loader", bytes, 0, bytes.length);
+      }
+    };
+    Constructor<?> constructor = definer.define(changed).getDeclaredConstructor();
+    constructor.setAccessible(true);
+    var loader = (ClassLoader) constructor.newInstance();
+
+    assertFalse(AgentReach.reaches(new IsolatingLoader(), OhMyRaspHooks.class.getName()));
+    assertTrue(AgentReach.reaches(loader, OhMyRaspHooks.class.getName()));
+    assertThrows(ClassNotFoundException.class, () -> loader.loadClass("org.jaxen.BaseXPath"));
+  }
+
   @Test
   void anIsolatingLoaderReceivesTheOriginalClassAndCanInstantiateIt() throws Exception {
     byte[] original = baseXPathClass();
@@ -40,7 +72,7 @@ final class AgentReachTest {
 
   private static final class IsolatingLoader extends ClassLoader {
     IsolatingLoader() {
-      super(AgentReachTest.class.getClassLoader());
+      super(ClassLoader.getSystemClassLoader());
     }
 
     @Override

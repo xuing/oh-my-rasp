@@ -19,6 +19,7 @@ final class SqlHookModule implements HookModule {
     if (matchesClass(context.className())) {
       return true;
     }
+    if (JdbcSqlMethod.connects(context.methodName(), context.descriptor())) return JdbcSqlMethod.isDriver(context.interfaces());
     return context.jdbcImplementation()
         && (context.access() & Opcodes.ACC_STATIC) == 0
         && (JdbcSqlMethod.preparesSql(context.methodName(), context.descriptor())
@@ -54,9 +55,8 @@ final class SqlHookModule implements HookModule {
         }
       };
     }
-    if (className.equals("java/sql/DriverManager")
-        && methodName.equals("getConnection")
-        && descriptor.startsWith("(Ljava/lang/String;")) {
+    if (className.equals("java/sql/DriverManager") && methodName.equals("getConnection") && descriptor.startsWith("(Ljava/lang/String;")
+        || JdbcSqlMethod.connects(methodName, descriptor)) {
       return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
         @Override
         protected void onMethodEnter() {

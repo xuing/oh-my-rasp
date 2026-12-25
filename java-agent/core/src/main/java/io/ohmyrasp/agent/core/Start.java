@@ -9,8 +9,13 @@ import java.util.List;
  * Starts a program.
  *
  * @param settings the variables set for it that can make it run other code, each as {@code NAME=value}
+ * @param script what the file says that the program is going to run, or null when nobody wrote it just now
  */
-public record Start(List<String> argv, List<String> settings) implements Operation {
+public record Start(List<String> argv, List<String> settings, String script) implements Operation {
+  public Start(List<String> argv, List<String> settings) {
+    this(argv, settings, null);
+  }
+
   /** Variables that make a program load a library, run a file or take more options. */
   private static final List<String> VARIABLES = List.of(
       "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_INSERT_LIBRARIES", "BASH_ENV", "ENV", "PROMPT_COMMAND", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS",
@@ -22,11 +27,17 @@ public record Start(List<String> argv, List<String> settings) implements Operati
     return VARIABLES.contains(variable);
   }
 
+  /** The file that holds the script which the command {@code argv} runs, or null. */
+  public static String scriptOf(List<String> argv) {
+    return CommandLine.of(argv).file();
+  }
+
   @Override
   public List<String> texts() {
-    if (settings.isEmpty()) return argv;
+    if (settings.isEmpty() && script == null) return argv;
     var texts = new ArrayList<>(argv);
     texts.addAll(settings);
+    if (script != null) texts.add(script);
     return texts;
   }
 
@@ -37,6 +48,7 @@ public record Start(List<String> argv, List<String> settings) implements Operati
 
   @Override
   public Choice decidedBy(int index, Part part) {
+    if (index == argv.size() + settings.size()) return part.covers(0, script.length()) ? Choice.RUN_SCRIPT : null;
     if (index >= argv.size()) return writesEntry(settings.get(index - argv.size()), part) ? Choice.COMMAND_GRAMMAR : null;
     CommandLine line = CommandLine.of(argv);
     String argument = argv.get(index);
@@ -56,7 +68,8 @@ public record Start(List<String> argv, List<String> settings) implements Operati
   @Override
   public boolean isKnownAttack() {
     for (String argument : argv) if (KnownAttack.isReverseShell(argument) || KnownAttack.namesCallback(argument)) return true;
-    return false;
+    int inline = CommandLine.of(argv).script();
+    return inline >= 0 && KnownAttack.isGlue(argv.get(inline));
   }
 
   /**

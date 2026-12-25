@@ -83,6 +83,7 @@ final class Written {
     addCases(place, text);
     if (isPlain(text)) return;
     if (text.indexOf('\'') >= 0 || text.indexOf('"') >= 0) addCases(place, text.replace("'", "").replace("\"", ""));
+    if (text.indexOf('\r') >= 0) keep(place, text.replace("\r\n", "\n"));
     keep(place, withPlainHost(text));
     addPieces(place, text, ",;|");
     addPieces(place, text, " \t\r\n");

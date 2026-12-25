@@ -32,6 +32,16 @@ public final class JdbcSqlMethod {
     return false;
   }
 
+  public static boolean isDriver(String[] interfaces) {
+    for (String name : interfaces) if (name.equals("java/sql/Driver")) return true;
+    return false;
+  }
+
+  /** Whether the method of a driver opens a connection. Programs and pools call it without asking the platform. */
+  public static boolean connects(String name, String descriptor) {
+    return name.equals("connect") && descriptor.equals("(Ljava/lang/String;Ljava/util/Properties;)Ljava/sql/Connection;");
+  }
+
   public static boolean driverPackage(String name) {
     return name.startsWith("org/h2/jdbc/") || name.startsWith("com/mysql/cj/jdbc/")
         || name.startsWith("com/mysql/jdbc/") || name.startsWith("org/postgresql/jdbc/")

@@ -78,8 +78,10 @@ final class Recording {
     String detail = (String) json.get("detail");
     return switch ((String) json.get("operation")) {
       case "Start" -> {
-        int arguments = Integer.parseInt(detail);
-        yield new Start(texts.subList(0, arguments), texts.subList(arguments, texts.size()));
+        boolean script = detail.endsWith(" SCRIPT");
+        int arguments = Integer.parseInt(detail.split(" ")[0]);
+        int settings = script ? texts.size() - 1 : texts.size();
+        yield new Start(texts.subList(0, arguments), texts.subList(arguments, settings), script ? texts.getLast() : null);
       }
       case "UseFile" -> new UseFile(text, UseFile.Use.valueOf(detail.split(" ")[0]), !detail.endsWith(" UNSERVED"));
       case "Connect" -> {
