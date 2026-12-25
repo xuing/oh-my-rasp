@@ -30,8 +30,8 @@ final class Places {
 
   /** Places that belong to the operating system or keep somebody's keys. A program that serves files does not mean these. */
   private static final List<String> MACHINES = List.of(
-      "/etc/", "/proc/", "/sys/", "/dev/", "/root/", "/boot/", "/var/spool/", "/var/run/secrets/", "/windows/", "/winnt/", "/users/administrator/",
-      "**/.ssh/", "**/.aws/", "**/.kube/", "**/.docker/");
+      "/etc/", "/proc/", "/sys/", "/dev/", "/root/", "/boot/", "/var/spool/", "/var/run/secrets/", "/windows/", "/winnt/", "/users/administrator/");
+  private static final List<String> KEYS = List.of("**/.ssh/", "**/.aws/", "**/.kube/", "**/.docker/");
 
   /** Where a web application keeps what its clients may not see. The application itself reads there all the time. */
   private static final List<String> HIDDEN = List.of("**/web-inf/", "**/meta-inf/", "**/boot-inf/");
@@ -39,11 +39,11 @@ final class Places {
   private Places() {}
 
   static boolean isPrivate(String path) {
-    return isIn(MACHINES, path) || isIn(HIDDEN, path);
+    return isMachines(path) || isIn(HIDDEN, path);
   }
 
   static boolean isMachines(String path) {
-    return isIn(MACHINES, path);
+    return isIn(MACHINES, path) || isIn(KEYS, path);
   }
 
   static boolean isHiddenFromClients(String path) {
@@ -58,7 +58,7 @@ final class Places {
     int name = path.length() - name(path).length();
     if (part.from() >= name || part.to() <= name) return false;
     String directory = '/' + path.substring(part.from(), name);
-    return isIn(HIDDEN, directory) || isIn(MACHINES, directory) && resolve(path.substring(0, name)).equals(resolve(directory));
+    return isIn(HIDDEN, directory) || isIn(KEYS, directory) || isIn(MACHINES, directory) && resolve(path.substring(0, name)).equals(resolve(directory));
   }
 
   static boolean isSystemScript(String path) {
