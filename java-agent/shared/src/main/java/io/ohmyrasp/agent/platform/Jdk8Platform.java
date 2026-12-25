@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.platform;
 
 import java.io.InputStream;
+import java.text.Normalizer;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import sun.misc.JavaLangAccess;
@@ -16,6 +17,12 @@ final class Jdk8Platform extends Platform {
   /** Reads one frame of a filled-in Throwable at a time; null on a JVM that does not offer it. */
   private final JavaLangAccess frames = javaLangAccess();
   private final Frames classes = new Frames();
+
+  Jdk8Platform() {
+    // This Java reads its tables of letters from an archive when it meets the first one outside ASCII. Our hooks would see
+    // that in the middle of our own work, which needs the tables. So they are read now, before any hook acts.
+    Normalizer.normalize("\uff41", Normalizer.Form.NFKC);
+  }
 
   @Override String ownClasses() {
     return "io.ohmyrasp.agent.platform.Jdk8";
