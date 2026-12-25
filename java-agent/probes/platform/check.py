@@ -20,17 +20,7 @@ CLIMB = "../" * 16
 PRIVATE, PRIVATE_SHOWS = ("Windows/win.ini", "fonts") if WINDOWS else ("etc/passwd", "root:")
 PRIVATE_DIRECTORY, DIRECTORY_SHOWS = ("Windows", "win.ini") if WINDOWS else ("etc", "passwd")
 PAGE = "<% out.print(6 * 7); %>"
-FILES = {
-    "data/report.txt": b"weekly report\n",
-    "data/plan.txt": b"plan\n",
-    "data/shop.xml": b'<!DOCTYPE shop SYSTEM "shop.dtd"><shop name="Corner"/>',
-    "data/shop.dtd": b'<!ENTITY % more SYSTEM "more.dtd"> %more; <!ELEMENT shop EMPTY>',
-    "data/more.dtd": b'<!ATTLIST shop name CDATA #REQUIRED currency CDATA "JPY">',
-    "app/index.html": b"<p>shop</p>\n",
-    "app/uploads/picture.png": b"\x89PNG <% out.print(6 * 7); %>",
-    "app/uploads/old/a.txt": b"a",
-    "app/uploads/old/b.txt": b"b",
-}
+WIDE = "\uff4c\uff4f\uff43\uff41\uff4c\uff48\uff4f\uff53\uff54"  # localhost in the letters of a Chinese keyboard
 
 
 def archive(entry: str) -> bytes:
@@ -38,6 +28,22 @@ def archive(entry: str) -> bytes:
     with zipfile.ZipFile(made, "w") as file:
         file.writestr(entry, "text")
     return made.getvalue()
+
+
+FILES = {
+    "data/report.txt": b"weekly report\n",
+    "data/plan.txt": b"plan\n",
+    "data/shop.xml": b'<!DOCTYPE shop SYSTEM "shop.dtd"><shop name="Corner"/>',
+    "data/shop.dtd": b'<!ENTITY % more SYSTEM "more.dtd"> %more; <!ELEMENT shop EMPTY>',
+    "data/more.dtd": b'<!ATTLIST shop name CDATA #REQUIRED currency CDATA "JPY">',
+    "data/people.xml": b"<people><person><name>Ann</name><phone>12</phone></person><person><name>Bob</name><phone>34</phone></person></people>",
+    "data/old.zip": archive("docs/a.txt"),
+    "data/keys/libnss3.so": b"not a library",
+    "app/index.html": b"<p>shop</p>\n",
+    "app/uploads/picture.png": b"\x89PNG <% out.print(6 * 7); %>",
+    "app/uploads/old/a.txt": b"a",
+    "app/uploads/old/b.txt": b"b",
+}
 
 
 def entity(address: str) -> bytes:
@@ -65,9 +71,26 @@ RELATIVE = [Case("upload a note below an open directory", "write/open directory"
 COPIES = [case for way in ("copy a file", "transfer a file") for case in (
     Case(f"{way} to a picture", f"write/{way}", {"name": f"{way}.png"}),
     Case(f"{way} to a page", f"write/{way}", {"name": "page.jsp"}, "write_runnable"))]
-TITLES = [case for way in ("FileWriter", "RandomAccessFile", "FileChannel") for case in (
+TITLES = [case for way in ("FileWriter", "RandomAccessFile", "RandomAccessFile as text", "FileChannel", "FileChannel at a place",
+                          "FileChannel with several buffers") for case in (
     Case(f"title in a page with {way}", f"title/{way}", {"title": f"Corner shop & {way}"}),
     Case(f"code in a page with {way}", f"title/{way}", {"title": PAGE}, "write_code", "done written"))]
+TITLES += [Case("title in a page with asynchronous channel", "title/asynchronous channel", {"title": "Corner shop & asynchronous channel"}),
+           Case("code in a page with asynchronous channel", "title/asynchronous channel", {"title": PAGE}, "write_code", "done written", java=(25, 99), windows=False)]
+LISTS = [case for way, windows in (("file system", None), ("open directory", False)) for case in (
+    Case(f"list an upload with the {way}", f"list/{way}", {"name": "old"}, windows=windows),
+    Case(f"list a private directory with the {way}", f"list/{way}", {"name": CLIMB + PRIVATE_DIRECTORY}, "read_elsewhere", DIRECTORY_SHOWS, windows=windows))]
+CHANGES = [case for way, start, windows in (("copy", "picture", None), ("move", "copy", None), ("link", "move", None), ("symbolic link", "move", False),
+                                            ("move in an open directory", "link", False)) for case in (
+    Case(f"{way}: a picture", f"change/{way}", {"from": f"{start}.png", "name": f"{way}.png"}, windows=windows),
+    Case(f"{way}: a page out of a picture", f"change/{way}", {"from": "picture.png", "name": "page.jsp"}, "write_runnable", windows=windows))]
+DELETES = [case for way, note, windows in (("file system", "RandomAccessFile", None), ("file system, if it exists", "FileChannel", None),
+                                           ("open directory", "asynchronous channel", False)) for case in (
+    Case(f"delete an upload with the {way}", f"delete/{way}", {"name": f"{note}.txt"}, windows=windows),
+    Case(f"delete a page of the shop with the {way}", f"delete/{way}", {"name": "../index.html"}, "write_elsewhere", windows=windows))]
+DELETES += [Case("delete an empty directory in an open directory", "delete/directory in an open directory", {"name": "empty"}, windows=False),
+            Case("delete an empty directory of the data in an open directory", "delete/directory in an open directory", {"name": "../../data/empty"},
+                 "write_elsewhere", "done deleted", windows=False)]
 LOOKUPS = [case for way in ("link", "bind", "search") for case in (
     Case(f"{way} of an outside directory", f"look up/{way}", {"name": "ldap://{attacker}/o=shop"}, "load_code"),)]
 PARSERS = [case for way in ("SAX", "StAX") for case in (
@@ -76,14 +99,30 @@ PARSERS = [case for way in ("SAX", "StAX") for case in (
 
 CASES = [
     *READS,
+    Case("read an archive", "read/archive", {"name": "old.zip"}),
+    Case("open a private file as an archive", "read/archive", {"name": CLIMB + PRIVATE}, "read_private", "ZipException"),
     Case("read an own URL", "read/own URL", {"name": "report.txt"}),
     Case("climb out of an own URL", "read/own URL", {"name": CLIMB + PRIVATE}, "read_private", PRIVATE_SHOWS),
     Case("read a private URL", "read/URL", {"url": PRIVATE_URL}, "read_private", PRIVATE_SHOWS),
+    # Java 8 reads its tables of letters when the first one outside ASCII comes, which is here. The address must not get lost over that.
+    Case("read a URL in wide letters", "read/URL in plain letters", {"url": f"http://{WIDE}:1/"}, "connect_inside", "ConnectException"),
     Case("read out of an archive elsewhere", "read/URL", {"url": "jar:http://{attacker}/a.jar!/a"}, "connect_inside"),
     Case("walk own files", "walk", {"name": "."}),
     Case("walk a private directory", "walk", {"name": CLIMB + PRIVATE_DIRECTORY}, "read_elsewhere", DIRECTORY_SHOWS),
+    *LISTS,
 
-    *WRITES, *RELATIVE, *COPIES, *TITLES,
+    *WRITES, *RELATIVE, *COPIES, *TITLES, *CHANGES, *DELETES,
+    Case("copy a private file to the uploads", "change/copy", {"from": CLIMB + PRIVATE, "name": "private.png"}, "read_private"),
+    Case("link to a private file from the uploads", "change/symbolic link", {"from": CLIMB + PRIVATE, "name": "private.png"}, "read_private", windows=False),
+    Case("move a page of the shop away", "change/move", {"from": "../index.html", "name": "page.png"}, "write_elsewhere"),
+    Case("move a page of the shop away in an open directory", "change/move in an open directory", {"from": "../index.html", "name": "page.png"},
+         "write_elsewhere", windows=False),
+    Case("read an upload that is then gone", "read/once", {"name": "copy a file.png"}),
+    Case("read a page of the shop that is then gone", "read/once", {"name": "../index.html"}, "read_elsewhere"),
+    Case("make a note", "make a file", {"name": "note.txt"}),
+    Case("make a page", "make a file", {"name": "page.jsp"}, "write_runnable"),
+    Case("dump the memory", "dump the memory", {"name": "shop.hprof"}),
+    Case("dump the memory where everybody can read it", "dump the memory", {"name": "../app/shop.hprof"}, "write_elsewhere"),
     Case("page in an archive", "write/member of an archive", {"name": "page.jsp", "text": PAGE}),
     Case("stream of a page", "write/RandomAccessFile", {"name": "page.jsp::$DATA", "text": PAGE}, "write_runnable", windows=True),
     Case("delete an upload", "delete if it exists", {"name": "copy in.txt"}),
@@ -102,6 +141,21 @@ CASES = [
 
     *LOOKUPS,
     Case("load an uploaded library", "load a library", {"name": "data/report.txt"}, "load_code", "UnsatisfiedLinkError"),
+    Case("call a library", "call a library", {"function": "cos"}, java=(21, 99), windows=False),
+    Case("call an uploaded library", "call a library", {"function": "cos", "name": "data/report.txt"}, "load_code", "Cannot open library",
+         java=(21, 99), windows=False),
+    Case("open a store of keys", "open a store of keys", {"setting": "library"}, windows=False),
+    Case("open an uploaded store of keys", "open a store of keys", {"setting": "library", "name": "data/report.txt"}, "load_code", "file too short",
+         windows=False),
+    Case("open an uploaded store of keys with NSS", "open a store of keys", {"setting": "nssDbMode = noDb\\nnssLibraryDirectory", "name": "data/keys"},
+         "load_code", "file too short", windows=False),
+
+    Case("ask a document", "ask a document", {"name": "Ann"}, java=(9, 99)),
+    Case("question of its own to a document", "ask a document", {"name": "x' or '1'='1"}, "query_grammar", "done 12", java=(9, 99)),
+    Case("ask a document by itself", "ask a document by itself", {"name": "Ann"}, java=(8, 8)),
+    Case("question of its own to a document by itself", "ask a document by itself", {"name": "x' or '1'='1"}, "query_grammar", "done 12", java=(8, 8)),
+    Case("calculate", "calculate", {"count": "3"}, java=(8, 14)),
+    Case("calculate with a script", "calculate", {"count": "3; java.lang.System.getenv('PATH')"}, "write_code", "bin", java=(8, 14)),
 
     Case("own settings", "parse/own settings", {"setting": "currency"}),
     *PARSERS,

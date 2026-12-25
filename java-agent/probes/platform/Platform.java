@@ -8,11 +8,14 @@ import java.io.RandomAccessFile;
 import java.io.StringReader;
 import java.io.StringWriter;
 import java.io.Writer;
+import java.lang.management.ManagementFactory;
+import java.lang.reflect.InvocationTargetException;
 import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.channels.AsynchronousFileChannel;
 import java.nio.channels.FileChannel;
 import java.nio.channels.SeekableByteChannel;
+import java.nio.file.DirectoryStream;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -20,20 +23,30 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.spi.FileSystemProvider;
+import java.security.Provider;
+import java.security.Security;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import javax.naming.InitialContext;
 import javax.naming.directory.InitialDirContext;
 import javax.naming.directory.SearchControls;
+import javax.script.ScriptContext;
+import javax.script.ScriptEngine;
+import javax.script.ScriptEngineManager;
 import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.SAXParserFactory;
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamReader;
@@ -41,6 +54,10 @@ import javax.xml.transform.TransformerFactory;
 import javax.xml.transform.stream.StreamResult;
 import javax.xml.transform.stream.StreamSource;
 import javax.xml.validation.SchemaFactory;
+import javax.xml.xpath.XPath;
+import javax.xml.xpath.XPathFactory;
+import org.w3c.dom.Document;
+import org.w3c.dom.Node;
 import org.xml.sax.InputSource;
 import org.xml.sax.helpers.DefaultHandler;
 
@@ -48,11 +65,14 @@ import org.xml.sax.helpers.DefaultHandler;
 public final class Platform {
     private static final Path DATA = Paths.get("data").toAbsolutePath();
     private static final Path UPLOADS = Paths.get("app", "uploads");
+    /** Does what Files does. A library that works with several file systems asks it. */
+    private static final FileSystemProvider SYSTEM = UPLOADS.getFileSystem().provider();
 
     public static void main(String[] args) throws Exception {
         Map<String, OperationServer.Operation> all = new TreeMap<>();
         reads(all);
         writes(all);
+        changes(all);
         others(all);
         OperationServer.serve(all);
     }
@@ -97,6 +117,32 @@ public final class Platform {
         all.put("read/URL", request -> {
             try (InputStream in = new URL(request.getParameter("url")).openStream()) {
                 return text(in);
+            }
+        });
+        all.put("read/URL in plain letters", request -> {
+            request.setCharacterEncoding("UTF-8");
+            try (InputStream in = new URL(Normalizer.normalize(request.getParameter("url"), Normalizer.Form.NFKC)).openStream()) {
+                return text(in);
+            }
+        });
+        all.put("read/once", request -> {
+            try (InputStream in = Files.newInputStream(UPLOADS.resolve(request.getParameter("name")), StandardOpenOption.DELETE_ON_CLOSE)) {
+                return text(in);
+            }
+        });
+        all.put("read/archive", request -> {
+            try (ZipFile zip = new ZipFile(new File(DATA.toFile(), request.getParameter("name")))) {
+                return zip.entries().nextElement().getName();
+            }
+        });
+        all.put("list/file system", request -> {
+            try (DirectoryStream<Path> found = SYSTEM.newDirectoryStream(UPLOADS.resolve(request.getParameter("name")), any -> true)) {
+                return names(found);
+            }
+        });
+        all.put("list/open directory", request -> {
+            try (SecureDirectoryStream<Path> directory = opened(UPLOADS); DirectoryStream<Path> found = directory.newDirectoryStream(Paths.get(request.getParameter("name")))) {
+                return names(found);
             }
         });
         all.put("walk", request -> {
@@ -145,7 +191,7 @@ public final class Platform {
         });
         all.put("write/open directory", request -> {
             // The system finds the name below a directory that is open, so a path of the file is never written down.
-            try (SecureDirectoryStream<Path> directory = (SecureDirectoryStream<Path>) Files.newDirectoryStream(UPLOADS);
+            try (SecureDirectoryStream<Path> directory = opened(UPLOADS);
                     SeekableByteChannel channel = directory.newByteChannel(Paths.get(request.getParameter("name")), EnumSet.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE))) {
                 channel.write(ByteBuffer.wrap(request.getParameter("text").getBytes("UTF-8")));
             }
@@ -192,9 +238,41 @@ public final class Platform {
             }
             return "written";
         });
+        all.put("title/RandomAccessFile as text", request -> {
+            try (RandomAccessFile page = new RandomAccessFile("app/title.jsp", "rw")) {
+                page.setLength(0);
+                page.writeBytes(page(request.getParameter("title")));
+            }
+            return "written";
+        });
         all.put("title/FileChannel", request -> {
             Files.write(Paths.get("app", "title.jsp"), page(request.getParameter("title")).getBytes("UTF-8"));
             return "written";
+        });
+        all.put("title/FileChannel at a place", request -> {
+            try (FileChannel page = FileChannel.open(Paths.get("app", "title.jsp"), StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+                page.write(ByteBuffer.wrap(page(request.getParameter("title")).getBytes("UTF-8")), 0);
+            }
+            return "written";
+        });
+        all.put("title/asynchronous channel", request -> {
+            try (AsynchronousFileChannel page = AsynchronousFileChannel.open(Paths.get("app", "title.jsp"), StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+                page.write(ByteBuffer.wrap(page(request.getParameter("title")).getBytes("UTF-8")), 0).get();
+            }
+            return "written";
+        });
+        all.put("title/FileChannel with several buffers", request -> {
+            ByteBuffer[] parts = {ByteBuffer.wrap("<title>".getBytes("UTF-8")), ByteBuffer.wrap(request.getParameter("title").getBytes("UTF-8")), ByteBuffer.wrap("</title>".getBytes("UTF-8"))};
+            try (FileChannel page = FileChannel.open(Paths.get("app", "title.jsp"), StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+                page.write(parts);
+            }
+            return "written";
+        });
+        all.put("dump the memory", request -> {
+            // No two dumps are the same, and nobody compares what is in the directory of the server.
+            File dump = new File("tomcat", request.getParameter("name"));
+            ManagementFactory.getPlatformMXBean(com.sun.management.HotSpotDiagnosticMXBean.class).dumpHeap(dump.getPath(), true);
+            return "dumped";
         });
         all.put("delete if it exists", request -> Files.deleteIfExists(UPLOADS.resolve(request.getParameter("name"))));
         all.put("delete an uploaded directory", request -> {
@@ -205,6 +283,52 @@ public final class Platform {
             }
             for (Path each : found) Files.delete(each);
             return found.size();
+        });
+    }
+
+    /** Files get other names or go away, without a call of Files or File. */
+    private static void changes(Map<String, OperationServer.Operation> all) {
+        all.put("make a file", request -> new File("app/uploads", request.getParameter("name")).createNewFile());
+        all.put("change/copy", request -> {
+            SYSTEM.copy(UPLOADS.resolve(request.getParameter("from")), UPLOADS.resolve(request.getParameter("name")));
+            return "changed";
+        });
+        all.put("change/move", request -> {
+            SYSTEM.move(UPLOADS.resolve(request.getParameter("from")), UPLOADS.resolve(request.getParameter("name")));
+            return "changed";
+        });
+        all.put("change/link", request -> {
+            SYSTEM.createLink(UPLOADS.resolve(request.getParameter("name")), UPLOADS.resolve(request.getParameter("from")));
+            return "changed";
+        });
+        all.put("change/symbolic link", request -> {
+            SYSTEM.createSymbolicLink(UPLOADS.resolve(request.getParameter("name")), UPLOADS.resolve(request.getParameter("from")).toAbsolutePath());
+            return "changed";
+        });
+        all.put("change/move in an open directory", request -> {
+            try (SecureDirectoryStream<Path> directory = opened(UPLOADS)) {
+                directory.move(Paths.get(request.getParameter("from")), directory, Paths.get(request.getParameter("name")));
+            }
+            return "changed";
+        });
+        all.put("delete/file system", request -> {
+            SYSTEM.delete(UPLOADS.resolve(request.getParameter("name")));
+            return "deleted";
+        });
+        all.put("delete/file system, if it exists", request -> SYSTEM.deleteIfExists(UPLOADS.resolve(request.getParameter("name"))));
+        all.put("delete/open directory", request -> {
+            try (SecureDirectoryStream<Path> directory = opened(UPLOADS)) {
+                directory.deleteFile(Paths.get(request.getParameter("name")));
+            }
+            return "deleted";
+        });
+        all.put("delete/directory in an open directory", request -> {
+            Files.createDirectories(UPLOADS.resolve("empty"));
+            Files.createDirectories(DATA.resolve("empty"));
+            try (SecureDirectoryStream<Path> directory = opened(UPLOADS)) {
+                directory.deleteDirectory(Paths.get(request.getParameter("name")));
+            }
+            return "deleted";
         });
     }
 
@@ -233,9 +357,55 @@ public final class Platform {
             return "loaded";
         });
 
+        all.put("call a library", request -> {
+            // Since Java 21. The program names the library when the request does not.
+            Class<?> arena = Class.forName("java.lang.foreign.Arena");
+            Class<?> library = Class.forName("java.lang.foreign.SymbolLookup");
+            String name = request.getParameter("name");
+            Object found = library.getMethod("libraryLookup", String.class, arena)
+                .invoke(null, name == null ? "libm.so.6" : new File(name).getAbsolutePath(), arena.getMethod("global").invoke(null));
+            return ((Optional<?>) library.getMethod("find", String.class).invoke(found, request.getParameter("function"))).isPresent();
+        });
+        all.put("open a store of keys", request -> {
+            // The keys are on a device, and a library of its maker knows how to ask for them. This program has only one that
+            // cannot do that, but Java opens a library before it looks what the library can do.
+            String name = request.getParameter("name");
+            File file = name == null ? new File(System.getProperty("sun.boot.library.path"), System.mapLibraryName("java")) : new File(name);
+            String settings = "--name = shop\\n" + request.getParameter("setting") + " = " + file.getAbsolutePath();
+            try {
+                return keys(settings);
+            } catch (InvocationTargetException failure) {
+                Throwable reason = failure;
+                while (reason.getCause() != null) reason = reason.getCause();
+                if (String.valueOf(reason.getMessage()).contains("C_GetFunctionList")) return "a library without keys";
+                throw failure;
+            }
+        });
+
+        all.put("ask a document", request -> {
+            // Since Java 9.
+            return XPath.class.getMethod("evaluateExpression", String.class, InputSource.class, Class.class)
+                .invoke(XPathFactory.newInstance().newXPath(), phoneOf(request.getParameter("name")), new InputSource(DATA.resolve("people.xml").toUri().toString()), String.class);
+        });
+        all.put("ask a document by itself", request -> {
+            // Only Java 8 has what the W3C wants for this, and only for a program that brings the interface: xml-apis.jar has it.
+            Document people = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(DATA.resolve("people.xml").toFile());
+            Object evaluator = people.getFeature("+XPath", "3.0");
+            Object answer = evaluator.getClass().getMethod("evaluate", String.class, Node.class, Class.forName("org.w3c.dom.xpath.XPathNSResolver"), short.class, Object.class)
+                .invoke(evaluator, phoneOf(request.getParameter("name")), people, null, (short) 2, null);
+            return Class.forName("org.w3c.dom.xpath.XPathResult").getMethod("getStringValue").invoke(answer);
+        });
+        all.put("calculate", request -> {
+            // Until Java 14. The object that holds the variables of a script can run another one.
+            ScriptEngine engine = new ScriptEngineManager().getEngineByName("nashorn");
+            engine.eval("var price = 12");
+            Object variables = engine.getBindings(ScriptContext.ENGINE_SCOPE);
+            return variables.getClass().getMethod("eval", String.class).invoke(variables, "price * " + request.getParameter("count"));
+        });
+
         all.put("parse/own settings", request -> {
             // The document names a DTD beside it, and that names another one.
-            return javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(DATA.resolve("shop.xml").toFile())
+            return DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(DATA.resolve("shop.xml").toFile())
                 .getDocumentElement().getAttribute(request.getParameter("setting"));
         });
         all.put("parse/SAX", request -> {
@@ -263,7 +433,27 @@ public final class Platform {
             SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI).newSchema(new StreamSource(request.getInputStream()));
             return "read";
         });
-        all.put("parse/XPath", request -> javax.xml.xpath.XPathFactory.newInstance().newXPath().evaluate("/order/price", new InputSource(request.getInputStream())));
+        all.put("parse/XPath", request -> XPathFactory.newInstance().newXPath().evaluate("/order/price", new InputSource(request.getInputStream())));
+    }
+
+    private static String phoneOf(String name) {
+        return "/people/person[name='" + name + "']/phone";
+    }
+
+    private static Object keys(String settings) throws Exception {
+        try {
+            return Provider.class.getMethod("configure", String.class).invoke(Security.getProvider("SunPKCS11"), settings);
+        } catch (NoSuchMethodException before9) {
+            return Class.forName("sun.security.pkcs11.SunPKCS11").getConstructor(String.class).newInstance(settings);
+        }
+    }
+
+    private static SecureDirectoryStream<Path> opened(Path directory) throws IOException {
+        return (SecureDirectoryStream<Path>) Files.newDirectoryStream(directory);
+    }
+
+    private static String names(DirectoryStream<Path> found) {
+        return StreamSupport.stream(found.spliterator(), false).map(each -> each.getFileName().toString()).sorted().collect(Collectors.joining(" "));
     }
 
     private static String page(String title) {
