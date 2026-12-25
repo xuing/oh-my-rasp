@@ -248,11 +248,8 @@ if [[ "$protected_upload_status" =~ ^2 ]]; then
   echo "protected MeterSphere plugin upload unexpectedly returned ${protected_upload_status}" >&2
   exit 1
 fi
-if ! grep -q '"hook":"MultipartUpload.filename".*"algorithm":"fileUpload_java_archive".*"action":"block".*"decision_basis":"archive_upload_denied"' "$protected_log"; then
-  cat "$protected_log" >&2 || true
-  echo "missing policy-backed fileUpload_java_archive block event for MeterSphere plugin upload" >&2
-  exit 1
-fi
+OHMYRASP_EVENT_TEXT='"decision_basis":"archive_upload_denied"' \
+  ohmyrasp_expect_block "$protected_log" "MeterSphere plugin upload" fileUpload_java_archive
 assert_no_protected_plugin_file
 
 custom_method "$protected_port" "touch ${marker}" "${protected_dir}/custom-touch.response" >/dev/null

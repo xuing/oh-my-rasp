@@ -5,11 +5,12 @@ This is the single source of truth for "what OhMyRASP can detect". It is
 derived, not written by hand, so it stays correct as hooks, detectors, and
 acceptance scenarios are added. Re-run it after changing any of:
 
-  * agent/src/main/java/io/ohmyrasp/agent/asm/HookRegistry.java   (hook families)
+  * agents/java21/src/main/java/io/ohmyrasp/agent/asm/HookRegistry.java  (hook families)
   * agents/java21/src/main/java/io/ohmyrasp/agent/detect/       (detector classes)
   * acceptance/vulhub/*/*.sh                                      (verified scenarios)
   * acceptance/runtime/java25.sh  (its required_algorithms array)
-  * probes/*/                    (primary rules a packaged-agent probe names)
+  * probes/*/                    (rules a packaged-agent probe names)
+  * probes/lines.toml            (the JDKs the probes run the JAR on)
   * rules/*.json                 (rule scope descriptions, and the "not_wired" ids)
 
 It also owns the "By the numbers" region of the root README.md and
@@ -18,7 +19,7 @@ README.zh-CN.md, between these markers (one region per file):
   <!-- BEGIN GENERATED metrics (java-agent/scripts/gen-detection-coverage.py) ... -->
   <!-- END GENERATED metrics -->
 
-A primary rule id that no hook module can reach is "not wired" (rules/general.json, checked against the sources by
+A rule id that no hook module can reach is "not wired" (rules/general.json, checked against the sources by
 scripts/test_rule_cases.py). No count here includes one; the report lists them in a section of their own.
 
 Hand-written docs must not restate these counts; link to this report instead.
@@ -32,6 +33,7 @@ import functools
 import json
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 # The docs checker's tests load this file by path, so the sibling module is not importable by default.
@@ -48,7 +50,6 @@ OUT = ROOT / "docs" / "DETECTION-COVERAGE.md"
 REPO = ROOT.parent
 FP_REPORT = ROOT / "docs" / "FALSE-POSITIVE-REPORT.md"
 VULHUB_LEDGER = REPO / "docs" / "development" / "vulhub-coverage.md"
-BACKPORTS = ["agents/java8", "agents/java11", "agents/java17"]
 README_REGIONS = {REPO / "README.md": "en", REPO / "README.zh-CN.md": "zh"}
 REGION_SLUG = "metrics"
 REGION_BEGIN = (
@@ -138,18 +139,18 @@ def jdk25_required_algorithms() -> list[str]:
     """The required_algorithms array of the JDK 25 runtime suite, in script order."""
     script = ACCEPTANCE / "runtime" / "java25.sh"
     required = parse_required_algorithms(script.read_text(encoding="utf-8"), str(script.relative_to(REPO)))
-    if unknown := [r for r in required if r not in rule_catalogue.primary_ids()]:
+    if unknown := [r for r in required if r not in rule_catalogue.rule_ids()]:
         raise ValueError(f"{script.name} requires rules missing a scope description: {unknown}")
     return required
 
 
 def probe_checked_rules() -> dict[str, list[str]]:
-    """Primary rule id -> the packaged-agent probes whose sources name it as a string literal."""
-    primary = rule_catalogue.primary_ids()
+    """Rule id -> the packaged-agent probes whose sources name it as a string literal."""
+    ids = rule_catalogue.rule_ids()
     found: dict[str, set[str]] = {}
     for probe in sorted(p for p in PROBES.iterdir() if (p / "check.py").is_file()):
         for src in (*probe.rglob("*.py"), *probe.rglob("*.java")):
-            for name in set(re.findall(r'"(\w+)"', src.read_text(encoding="utf-8"))) & primary:
+            for name in set(re.findall(r'"(\w+)"', src.read_text(encoding="utf-8"))) & ids:
                 found.setdefault(name, set()).add(probe.name)
     return {name: sorted(probes) for name, probes in sorted(found.items())}
 
@@ -171,15 +172,10 @@ def vulnerability_matrix() -> list[tuple[str, str]]:
     return rows
 
 
-def backport_transformers() -> dict[str, int]:
-    """Distinct ASM transformer classes instantiated by each backport track."""
-    counts: dict[str, int] = {}
-    for track in BACKPORTS:
-        names: set[str] = set()
-        for src in (ROOT / track / "src" / "main" / "java").rglob("*.java"):
-            names.update(re.findall(r"new ([A-Za-z0-9]+Transformer)\(", src.read_text(encoding="utf-8")))
-        counts[track] = len(names)
-    return counts
+def probed_jdks() -> list[str]:
+    """The Java releases the packaged probes run the agent JAR on, oldest first."""
+    rows = tomllib.loads((PROBES / "lines.toml").read_text(encoding="utf-8"))["line"]
+    return [row["jdk"] for row in rows]
 
 
 def vulhub_scope() -> tuple[int, int]:
@@ -221,46 +217,24 @@ def rule_scope_tables() -> list[str]:
     sources = sorted((AGENT / "detect").rglob("*.java")) + sorted((AGENT / "hook").rglob("*.java"))
     source = "\n".join(path.read_text(encoding="utf-8") for path in sources)
     literal = set(re.findall(r'Detection\.log\(\s*(?:"[^"]+"|\w+)\s*,\s*"(\w+)"', source))
-    primary = general["primary"].keys() | product["primary"].keys()
-    if missing := literal - primary:
-        raise ValueError(f"Primary rules missing a scope description: {sorted(missing)}")
+    if missing := literal - rule_catalogue.rule_ids():
+        raise ValueError(f"Rules missing a scope description: {sorted(missing)}")
 
-    families: dict[str, list[str]] = {}
-    for track, names in rule_catalogue.backport_findings().items():
-        for name in sorted(names):
-            family = name.removeprefix(track + "_")
-            names_of = families.setdefault(family, [])
-            if name not in names_of:
-                names_of.append(name)
-    # No check that the three backport lines emit the same rule ids: their decisions are one copy
-    # (shared/.../backport/BackportHooks.java) and rule_catalogue derives each line's ids from it, so the lists
-    # are equal by construction. A line's prefix is pinned by the backport tests (Java8RaspLineTest).
-    documented = general["backports"].keys() | product["backports"].keys()
-    if documented != families.keys():
-        raise ValueError(f"Backport rule scope catalog differs from emitted families: {sorted(documented ^ families.keys())}")
-
-    not_wired = rule_catalogue.not_wired().keys()
-    lines = []
-    for track, title, identifiers in (
-        ("primary", "Primary agent", {key: [key] for key in primary if key not in not_wired}),
-        ("backports", "Backport agents", families),
-    ):
-        lines.extend([f"### {title}", "", "| Algorithm identifier | Cross-product evidence | Product or component dependency |", "|---|---|---|"])
-        for family, names in sorted(identifiers.items()):
-            ids = ", ".join(f"`{name}`" for name in names)
-            lines.append(f"| {ids} | {general[track].get(family, '—')} | {product[track].get(family, '—')} |")
-        lines.append("")
+    lines = ["| Algorithm identifier | Cross-product evidence | Product or component dependency |", "|---|---|---|"]
+    for rule in sorted(rule_catalogue.wired_ids()):
+        lines.append(f"| `{rule}` | {general['primary'].get(rule, '—')} | {product['primary'].get(rule, '—')} |")
+    lines.append("")
     return lines
 
 
 def not_wired_section() -> list[str]:
-    """The "Defined, not wired" section: each primary rule id no hook module can reach, and why."""
+    """The "Defined, not wired" section: each rule id no hook module can reach, and why."""
     not_wired = rule_catalogue.not_wired()
     if not not_wired:
         return [
             "## Defined, not wired",
             "",
-            "None. Every primary rule id in the [general catalog](../rules/general.json) and",
+            "None. Every rule id in the [general catalog](../rules/general.json) and",
             "[product-specific catalog](../rules/product.json) is wired to at least one hook module",
             "(verified statically against the sources by `scripts/test_rule_cases.py`).",
             "",
@@ -274,7 +248,7 @@ def not_wired_section() -> list[str]:
     lines = [
         "## Defined, not wired",
         "",
-        "These primary rule ids have a description in the catalog and code behind them, but no hook module injects a",
+        "These rule ids have a description in the catalog and code behind them, but no hook module injects a",
         "call that reaches that code, so the packaged agent cannot report them on a protected application. Unit",
         "tests call their detectors; the playground servlet and a probe's stub servlet call their `OhMyRaspHooks`",
         "entry methods directly, which is how the suites in the last column reach them. No count in this report or in the README",
@@ -323,8 +297,8 @@ def render() -> str:
     w(f"| Detector capabilities (public `detect*` entry points) | {len(capabilities)} |")
     w(f"| Algorithm signatures asserted in acceptance scripts | {len(algos)} |")
     w(f"| End-to-end vulnerability acceptance scenarios | {len(matrix)} |")
-    w(f"| JDK lines exercised | {len([j for j in by_jdk if j != 'unknown'])} |")
-    w(f"| Primary rule ids defined, not wired (in none of the counts above) | {len(rule_catalogue.not_wired())} |")
+    w(f"| JDK versions the scenarios run on | {len([j for j in by_jdk if j != 'unknown'])} |")
+    w(f"| Rule ids defined, not wired (in none of the counts above) | {len(rule_catalogue.not_wired())} |")
     w("")
 
     w("## Hook families")
@@ -366,10 +340,10 @@ def render() -> str:
 
     w("## Rule scope")
     w("")
-    w("The index covers literal detection IDs in the primary engine and hooks, reviewed computed IDs, and named findings in the Java backports. A row with both columns populated has distinct branches or a product-specific exclusion. General request indicators still need runtime evidence to establish an effect.")
+    w("The index covers the detection IDs written in the detectors and hooks, and reviewed computed IDs. A row with both columns populated has distinct branches or a product-specific exclusion. General request indicators still need runtime evidence to establish an effect.")
     w("")
     if rule_catalogue.not_wired():
-        w("The descriptions live in the [general catalog](../rules/general.json) and [product-specific catalog](../rules/product.json). Scope describes applicability. Policy selection continues to use the exact event ID. The primary table leaves out the rule ids that no hook reaches, which have their own section below.")
+        w("The descriptions live in the [general catalog](../rules/general.json) and [product-specific catalog](../rules/product.json). Scope describes applicability. Policy selection continues to use the exact event ID. The table leaves out the rule ids that no hook reaches, which have their own section below.")
     else:
         w("The descriptions live in the [general catalog](../rules/general.json) and [product-specific catalog](../rules/product.json). Scope describes applicability. Policy selection continues to use the exact event ID.")
     w("")
@@ -404,9 +378,9 @@ def render() -> str:
         w("the detector and the policy work, not that a hook reaches it: "
           + ", ".join(f"`{a}`" for a in skipped_required) + ".")
         w("")
-    w("### Other primary rules a probe checks")
+    w("### Other rules a probe checks")
     w("")
-    w("These primary-agent rules are not in that array. A [packaged-agent probe](../probes/run.py) names each one")
+    w("These rules are not in that array. A [packaged-agent probe](../probes/run.py) names each one")
     w("in its check; the probe runs against the built agent JAR.")
     w("")
     w("| Rule | Probes |")
@@ -419,7 +393,7 @@ def render() -> str:
     w("## Tested vulnerability matrix")
     w("")
     w("End-to-end acceptance scenarios that run a real vulnerable application under")
-    w("the agent. Counts by JDK line:")
+    w("the agent. Counts by JDK version:")
     w("")
     w("| JDK | Scenarios |")
     w("|-----|----------:|")
@@ -431,9 +405,9 @@ def render() -> str:
     scripts = acceptance_scripts.vulhub_scripts(ACCEPTANCE)
     boundary = [s for s in scripts if acceptance_scripts.is_boundary(s, ACCEPTANCE)]
     legacy = [s for s in boundary if "legacy" in s.name.lower()]
-    w(f"{len(scripts) - len(boundary)} of the {len(matrix)} scripts run the exploit against a JVM an agent line supports.")
+    w(f"{len(scripts) - len(boundary)} of the {len(matrix)} scripts run the exploit against a JVM the agent supports.")
     w(f"The other {len(boundary)} show a boundary and no block: the {len(legacy)} `java6-legacy` and `java7-legacy`")
-    w("scripts show an agent line skipping on an old JVM, which then runs unprotected, and the setup or licence")
+    w("scripts show the agent skipping an old JVM, which then runs unprotected, and the setup or licence")
     w("scripts show a payload held behind a setup state.")
     w("")
     w("Top application families by scenario count:")
@@ -465,13 +439,9 @@ def render_metrics(lang: str) -> str:
     algos = len(asserted_algorithms())
     unwired = len(rule_catalogue.not_wired())
     scenarios = len(vulnerability_matrix())
-    transformers = sorted(set(backport_transformers().values()))
     roots, cves = vulhub_scope()
     inputs, fps, categories = fp_overall()
-    tracks = ", ".join(f"`{t.removeprefix('agent-')}`" for t in BACKPORTS)
-    per_backport = (
-        str(transformers[0]) if len(transformers) == 1 else "–".join(map(str, (transformers[0], transformers[-1])))
-    )
+    jdks = probed_jdks()
     coverage = "[DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md)"
     vulhub = "[vulhub-coverage.md](docs/development/vulhub-coverage.md)"
     fp = "[FALSE-POSITIVE-REPORT.md](java-agent/docs/FALSE-POSITIVE-REPORT.md)"
@@ -485,11 +455,11 @@ def render_metrics(lang: str) -> str:
         rows = [
             "| 维度 | 当前状态 | 依据 |",
             "|---|---|---|",
-            f"| 插桩调用点家族 | {hooks} 个 ASM hook 模块（`agents/java21`）；回溯版（{tracks.replace(', ', ' / ')}）各 {per_backport} 个 ASM transformer | {coverage} |",
+            f"| 插桩调用点家族 | {hooks} 个 ASM hook 模块（`agents/java21`） | {coverage} |",
             f"| 检测引擎 | {engine_summary} | {coverage} |",
             f"| 漏洞回放矩阵 | {scenarios} 个场景，覆盖 {roots} 个 [Vulhub](https://github.com/vulhub/vulhub) 组件根（追踪 {cves} 个 CVE） | {vulhub} |",
             f"| 正常语料误报率 | {categories} 类共 {inputs} 条真实构造正常输入，`{fps} / {inputs}` 误报 | {fp} |",
-            f"| 运行时支持 | JDK 8、11、17 各有独立构建，21 和 25 共用主 Agent；兼容 `javax.servlet` 与 `jakarta.servlet` | {agent} |",
+            f"| 运行时支持 | JDK 8 及之后的所有版本共用一个 JAR，自动化探针在 JDK {'、'.join(jdks[:-1])} 和 {jdks[-1]} 上运行它；兼容 `javax.servlet` 与 `jakarta.servlet` | {agent} |",
         ]
     else:
         engine_summary = (
@@ -500,11 +470,11 @@ def render_metrics(lang: str) -> str:
         rows = [
             "| Metric | Value | Source |",
             "|---|---|---|",
-            f"| Instrumented sink families | {hooks} ASM hook modules (`agents/java21`); {per_backport} ASM transformers per backport ({tracks}) | {coverage} |",
+            f"| Instrumented sink families | {hooks} ASM hook modules (`agents/java21`) | {coverage} |",
             f"| Detection engine | {engine_summary} | {coverage} |",
             f"| Exploit replay suite | {scenarios} scenarios across {roots} [Vulhub](https://github.com/vulhub/vulhub) roots ({cves} CVEs tracked) | {vulhub} |",
             f"| Benign corpus precision | `{fps} / {inputs}` false positives across {categories} categories | {fp} |",
-            f"| Supported JVMs | Builds for JDK 8, 11, 17, and a shared JDK 21/25 build (`javax.servlet` & `jakarta.servlet`) | {agent} |",
+            f"| Supported JVMs | One JAR for JDK 8 and later (`javax.servlet` & `jakarta.servlet`); probes run it on JDK {', '.join(jdks[:-1])}, and {jdks[-1]} | {agent} |",
         ]
     return "\n".join([REGION_BEGIN, *rows, REGION_END])
 

@@ -57,22 +57,25 @@ def policy_key(rule, basis):
     return rule + "|" + (basis or "")
 
 
-def invoke(java, jar, keys, mode):
+def invoke(java, jar, keys, mode, classes=None):
+    """`classes` holds a compiled OfflinePolicy, for a Java version that cannot run a source file."""
     records = "".join(key.replace("|", "\t") + "\n" for key in keys)
-    result = subprocess.run([java, "-cp", str(jar), str(HERE / "OfflinePolicy.java"), str(jar), mode],
+    program = ([os.pathsep.join((str(classes), str(jar))), "OfflinePolicy"] if classes
+               else [str(jar), str(HERE / "OfflinePolicy.java")])
+    result = subprocess.run([java, "-cp", *program, str(jar), mode],
                             input=records, text=True, capture_output=True, timeout=40)
     if result.returncode:
         raise ValueError(f"Packaged {mode} replay failed: " + result.stderr[-600:])
     return result.stdout.splitlines()
 
 
-def policy_table(java, jar, keys):
+def policy_table(java, jar, keys, classes=None):
     if not keys:
         return {}
-    return parse_policy_table(invoke(java, jar, sorted(keys), "policy"), keys, "01234567")
+    return parse_policy_table(invoke(java, jar, sorted(keys), "policy", classes), keys)
 
 
-def parse_policy_table(lines, keys, indices):
+def parse_policy_table(lines, keys):
     table = {key: {} for key in keys}
     for line in lines:
         rule, basis, index, known, canonical, outcome = line.split("\t")
@@ -83,7 +86,7 @@ def parse_policy_table(lines, keys, indices):
         policy_comparison.decision(value)
         table[key][index] = value
     for key, rows in table.items():
-        if set(rows) != set(indices):
+        if set(rows) != set(policy_comparison.SCENARIOS):
             raise ValueError("Incomplete policy result for " + key)
     return table
 
@@ -247,8 +250,9 @@ def freeze(args):
     keys = {key for group in (cases, samples) for record in group.values() for key in record["observations"]}
     expected = policy_table(args.java, jar, keys)
     for row in document["policy_comparisons"]:
-        index = 4 * (row["engine"] == "primary") + 2 * row["request"] + row["host_outside_blocks"]
-        if expected[policy_key(row["rule"], row["basis"])][str(index)] != row["candidate"]:
+        index = 4 + 2 * row["request"] + row["host_outside_blocks"]
+        if (row["engine"] == "primary"
+                and expected[policy_key(row["rule"], row["basis"])][str(index)] != row["candidate"]):
             raise ValueError("Reference policy differs from retained policy receipt")
     smoke = smoke_inputs(ref, cases.get("app/spring-boot", {}), digest)
     if classify_smoke(args.java, jar, smoke) != smoke:
@@ -257,8 +261,7 @@ def freeze(args):
     if args.jetty_history:
         if "jetty" not in recipe or jetty_fixture.CASE not in cases:
             raise ValueError("Jetty is missing from the original application roster")
-        archive, historical_jar = args.jetty_history
-        jetty = jetty_fixture.freeze(archive, historical_jar.resolve(strict=True), jar, args.java, recipe["jetty"]["ref"])
+        jetty = jetty_fixture.freeze(args.jetty_history, jar, args.java, recipe["jetty"]["ref"])
     if sha(jar.read_bytes()) != digest:
         raise ValueError("Reference JAR changed while freezing evidence")
     data = cohort_audit.encode(dict(schema=1, reference_sha256=digest, application_ledger_sha256=sha(ledger_raw),
@@ -326,11 +329,12 @@ def check(args, *, return_report=False):
         available = {**cases, **samples}
         cases = {key: available[key] for key in args.case}
     jetty = fixture.get("jetty")
-    check_jetty = jetty and jetty_fixture.CASE in cases and args.rule in (None, jetty_fixture.RULE, "writeFile_script", "file_script_write")
+    check_jetty = (jetty and jetty_fixture.CASE in cases
+                   and args.rule in (None, jetty_fixture.RULE, jetty_fixture.RECORDED, "file_script_write"))
     if args.rule:
         extended = acceptance_layers.for_rule(fixture, args.rule)
         matching = {k for k, outcomes in fixture["expected"].items()
-                    if k.partition("|")[0] == args.rule or outcomes["0"][1] == args.rule}
+                    if k.partition("|")[0] == args.rule or outcomes[policy_comparison.SCENARIOS[0]][1] == args.rule}
         cases = {name: dict(case, observations=[k for k in case["observations"] if k in matching])
                  for name, case in cases.items() if matching.intersection(case["observations"])
                  or name in extended or (check_jetty and name == jetty_fixture.CASE)}
@@ -387,7 +391,7 @@ def check(args, *, return_report=False):
     hook_events_changed = False
     if "jetty" in values:
         outcomes, emitted = values["jetty"]
-        hook_events_changed = emitted != jetty["expected_events"]
+        hook_events_changed = jetty_fixture.differ(jetty["expected_events"], emitted)
         for i, (expected, actual) in enumerate(zip(jetty["expected"], outcomes, strict=True)):
             if actual != expected:
                 hook_differences.append(dict(write=i + 1, expected=expected, candidate=actual))
@@ -410,7 +414,7 @@ def check(args, *, return_report=False):
         policy = "changed" if changed else ("equal" if pairs else "no-input")
         results[name] = dict(policy=policy, behavior=behavior, reference_status=record["status"],
                              reference_run=record.get("run"), rules=sorted({k.partition("|")[0] for k in pairs}),
-                             comparisons=8 * len(pairs), changed_pairs=changed,
+                             comparisons=len(policy_comparison.SCENARIOS) * len(pairs), changed_pairs=changed,
                              shared_sources=record.get("shared_sources", False))
         if name in printed:
             found = printed[name]["decisions"]
@@ -478,7 +482,7 @@ def check(args, *, return_report=False):
     report = dict(replay_counts=dict(replay_counts), gate=args.gate, candidate_sha256=digest, reference_sha256=fixture["reference_sha256"],
                   harness_sha256=sha((HERE / "OfflinePolicy.java").read_bytes()),
                   pack_sha256=args.pack.stem, seconds=round(time.monotonic() - start, 3),
-                  distinct_comparisons=len(current) * 8, policy_counts=dict(Counter(v["policy"] for v in results.values())),
+                  distinct_comparisons=len(current) * len(policy_comparison.SCENARIOS), policy_counts=dict(Counter(v["policy"] for v in results.values())),
                   behavior_counts=dict(Counter(v["behavior"] for v in results.values())),
                   changes={k: v for k, v in changes.items() if v}, cases=results)
     if measured:
@@ -529,8 +533,8 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     make = sub.add_parser("freeze", help="Prepare an immutable local pack from one reference archive")
     make.add_argument("reference", type=Path)
-    make.add_argument("--jetty-history", nargs=2, type=Path, metavar=("CORPUS_TAR_ZST", "HISTORICAL_JAR"),
-                      help="Verify and freeze Devin's Jetty lifecycle regression against both packaged agents")
+    make.add_argument("--jetty-history", type=Path, metavar="CORPUS_TAR_ZST",
+                      help="Verify and freeze Devin's Jetty lifecycle regression with the reference JAR")
     make.add_argument("--cohort", required=True, type=Path, help="Original application roster pinned by the audit")
     make.add_argument("--output-dir", type=Path)
     make.add_argument("--include-samples", action="store_true", help="Include separately selectable, verified supplemental application runs")
@@ -546,7 +550,7 @@ def main():
                                 "for the selected gate, 3 = invalid input, timeout or unavailable harness.")
     run.add_argument("pack", type=Path)
     run.add_argument("--jar", type=Path, default=HERE.parents[1] / "java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar",
-                     help="Universal JAR to test (default: local universal build output, no rebuild)")
+                     help="Agent JAR to test (default: the local build output, no rebuild)")
     run.add_argument("--summary", action="store_true", help="Print a compact summary without raw case data")
     run.add_argument("--measurements", type=Path, help="Use this sealed behavior snapshot only for its measured JAR")
     run.add_argument("--compare-to", type=Path, help="Highlight differences from a sealed full report or latest-layers.json")

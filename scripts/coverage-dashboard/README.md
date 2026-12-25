@@ -40,11 +40,19 @@ python3 "$tool" check "$PACK" --jar "$JAR" --measurements "$PAIRS" --verify beha
 
 Use `--stage` to inspect one [stage](stages.py) and `--group` to select applications or advisories. A complete run with `--publish` updates the dashboard. A selective check with `--record` saves its steps separately. [The command](offline_acceptance.py) documents time limits, options and exit codes in `check --help`.
 
+[The package check](package_policy.py) compares the decisions, saved inputs and archive paths of a pack on every Java version that the probes cover. It needs a directory of full JDKs named by version, such as a copy of `/opt/jdk` from the probe image.
+
+```sh
+python3 scripts/coverage-dashboard/package_policy.py "$PACK" --jar "$JAR" --jdks "$JDKS"
+```
+
+Packs from before 25 December 2026 hold recordings of older agents, whose rule ids start with `java8_`, `java11_` or `java17_`. The agent must still report the inputs they reported and let the others pass. The name of the rule may differ. For later recordings the rule must be the same.
+
 `--verify decision` checks a policy with saved inputs. `--verify detection` needs a verified observation of an alert or block from the current build. `--verify prevention` requires a block in that observation. Neither accepts a past build, an installation check or a combined result for several CVEs.
 
 [Compiler checks](compiler_inputs.py) bind previously reviewed alerts to complete source files from the recorded application revision. The reader treats these files as text. Keep the resulting inputs in the local evidence archive.
 
-For a pack with archived runner findings, [the field reader](detector_fields.py) can verify a complete parameter or SQL string against the original classifier and a benign control. Its index stores hashes. Rechecking requires the same local archive. The reader never evaluates the text or connects to a database. A field match says nothing about whether the current application executed the hook or blocked a request.
+For a pack with archived runner findings, [the field reader](detector_fields.py) can verify a complete parameter or SQL string against the pack's reference agent and a benign control. Its index stores hashes. Rechecking requires the same local archive. The reader never evaluates the text or connects to a database. A field match says nothing about whether the current application executed the hook or blocked a request.
 
 ## Stored evidence
 
@@ -56,7 +64,7 @@ python3 scripts/coverage-dashboard/verify_pairs.py --project "$PROJECT" --build 
 
 `PROJECT` contains the shared `evidence/` and `operations/` directories. Run this command on a compute node when using a cluster. Use the local path to the same project directory on that node.
 
-[Application review](cohort_audit.py) checks original results. [Measurements](application_measurements.py) bind them to the exact build. [Input preparation](detector_inputs.py) and [the history reader](runner_findings.py) retain the source of each comparison. [The package check](package_policy.py) compares decisions across supported runtimes. [The analysis index](acceptance_index.py) supports read-only queries over archived checks.
+[Application review](cohort_audit.py) checks original results. [Measurements](application_measurements.py) bind them to the exact build. [Input preparation](detector_inputs.py) and [the history reader](runner_findings.py) retain the source of each comparison. [The analysis index](acceptance_index.py) supports read-only queries over archived checks.
 
 The server rebuilds `dashboard/progress.sqlite3` and `dashboard/index.html` from the local evidence. The portable HTML opens offline. A complete `--publish` atomically selects the build and report in `evidence/candidates/current-layers.json`. Copying an older file or restoring its timestamp cannot change that selection. If an older archive has several builds and no selection, publish a complete check or start the server with `--default-candidate` and the full SHA-256 of the build to display. Restart the server after upgrading its Python code or SQLite schema.
 

@@ -209,7 +209,7 @@ class CandidateReportTest(unittest.TestCase):
         self.arm["image_manifest"] = "linux-arm64"
         self.assertEqual(self.report("candidate"), (False, "different-image"))
 
-    def test_receipts_must_include_the_requested_jdk_even_on_a_shared_agent_line(self):
+    def test_receipts_must_include_the_requested_jdk_even_if_the_agent_started_on_another(self):
         self.app["java"] = 25
         self.arm["agent"].update(starts={"java21": 1}, startup_versions={"21.0.9": 1})
         self.assertEqual(self.report("candidate"), (False, "target-runtime-not-observed"))

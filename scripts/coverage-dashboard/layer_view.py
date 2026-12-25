@@ -9,6 +9,7 @@ import re
 
 import stages
 import policy_comparison
+from policy_comparison import SCENARIOS
 
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 CURRENT = "current-layers.json"
@@ -130,18 +131,17 @@ def policy_actions(seed, expected, row, changes):
     policy = row["layers"]["policy"]
     if not observations or policy["status"] != "equal":
         return {}
-    require(not policy["differences"] and policy["comparisons"] == len(observations) * 8)
+    require(not policy["differences"] and policy["comparisons"] == len(observations) * len(SCENARIOS))
     require(len(set(observations)) == len(observations))
     require(set(policy["rules"]) == {s.partition("|")[0] for s in observations})
     actions = {}
     for key in observations:
-        require(key not in changes and key in expected and set(expected[key]) == set("01234567"))
+        require(key not in changes and key in expected and set(SCENARIOS) <= set(expected[key]))
         rule = key.partition("|")[0]
         grouped = actions.setdefault(rule, {"request": {}, "background": {}})
-        for index, value in expected[key].items():
-            known, _, action = policy_comparison.decision(value)
+        for index in SCENARIOS:
+            known, _, action = policy_comparison.decision(expected[key][index])
             require(known)
-            # OfflinePolicy encodes request evidence in bit 1 on both engine families.
             group = grouped["request" if int(index) & 2 else "background"]
             group[action] = group.get(action, 0) + 1
     return actions
@@ -349,8 +349,10 @@ def read(pointer, archive, track, *, app_states, run_states):
         if case in printed or "runner-finding" in policy["sources"] or "runner_findings" in row:
             require(case in printed and row["runner_findings"] == printed[case]["decisions"])
             decisions = printed[case]["decisions"]
-            require(policy["sources"].get("runner-finding", 0) == 8 * len(decisions)
-                    and policy["comparisons"] == 8 * len(seed["observations"])
+            # Reports from before 25 December 2026 hold eight decisions for each observation.
+            each = 8 if policy["comparisons"] == 8 * len(seed["observations"]) else len(SCENARIOS)
+            require(policy["sources"].get("runner-finding", 0) == each * len(decisions)
+                    and policy["comparisons"] == each * len(seed["observations"])
                     and policy["rules"] == sorted({k.partition("|")[0] for k in seed["observations"]}))
             if decisions:
                 checked[case]["printed"] = {
@@ -383,12 +385,11 @@ def read(pointer, archive, track, *, app_states, run_states):
 
             require(profile and kind == "app")
             receipt = row["archive_read_hook"]
-            engine = archive_reads.LINES[profile["java"]]
             keys = archive_reads.selected_paths(reference["detectors"], case, profile, seed)
             is_resource = profile.get("source") == "test-resource"
             category = "resource-path" if is_resource else "archive-path"
-            require(receipt["source_java"] == profile["java"] and receipt["engine"] == engine
-                    and receipt["rule"] == archive_reads.rule_id(engine) and receipt["rule"] in hook["rules"]
+            require(receipt["source_java"] == profile["java"]
+                    and receipt["rule"] in archive_reads.receipt_rules(profile["java"]) and receipt["rule"] in hook["rules"]
                     and receipt["comparisons"] == len(keys) == hook["sources"][category]
                     and set(receipt["differences"]) <= keys.keys()
                     and len(receipt["differences"]) <= hook["differences"])

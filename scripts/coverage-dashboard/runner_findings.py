@@ -127,7 +127,7 @@ def validate(fixture):
     return proof["cases"]
 
 
-def attach(fixture, checks, archive, checksum, java, handoff):
+def attach(fixture, checks, archive, checksum, java):
     from offline_acceptance import policy_table, read_bound
 
     source = checks / "retained-policy-comparison/comparison.json"
@@ -136,15 +136,12 @@ def attach(fixture, checks, archive, checksum, java, handoff):
     if not valid_sha(recovery_hash):
         raise ValueError("Invalid recovery digest")
     recovery = json.loads(read_bound(checks / "advisory-observations" / (recovery_hash + ".json"), recovery_hash))
-    if project_storage.file_digest(handoff) != recovery["historical_jar_sha256"]:
-        raise ValueError("Wrong handoff JAR")
     rows = collect(archive_members(archive, checksum), doc["shard_sha256"], recovery, fixture)
     pairs = {key for row in rows.values() for key in row["decisions"]}
-    expected = policy_table(java, handoff, pairs)
     ref = checks.parent / "ohmyrasp-agent-all.jar"
-    if (expected != policy_table(java, ref, pairs) or project_storage.file_digest(ref) != fixture["reference_sha256"]
-            or project_storage.file_digest(handoff) != recovery["historical_jar_sha256"]):
-        raise ValueError("Check the historical and reference decisions before extending this comparison")
+    expected = policy_table(java, ref, pairs)
+    if project_storage.file_digest(ref) != fixture["reference_sha256"]:
+        raise ValueError("Wrong reference JAR")
     for key, value in expected.items():
         if fixture["expected"].setdefault(key, value) != value:
             raise ValueError("Conflicting historical policy")

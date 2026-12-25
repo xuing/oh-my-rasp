@@ -4,7 +4,7 @@ OhMyRASP 是运行在 Java 应用内部的安全软件。你只需在启动 JVM 
 
 挡在应用前面的防火墙只能看到原始请求字节，只能猜测应用会拿它们做什么。OhMyRASP 运行在 JVM 内部，在执行的那一刻直接检查真实参数和调用栈，因此能拦住绕过边界防火墙的攻击。这类软件叫 RASP，全称是运行时应用自我保护。现在这种防护更加必要。AI 工具写代码的速度已经超过了团队审查的速度，[AI agent 也已经能根据公开的漏洞通告写出可用的攻击](https://arxiv.org/abs/2404.08144)。源码修复往往要几天甚至几周才能上线，这段时间里可以在运行中的 JVM 内用 OhMyRASP 拦住利用。
 
-同一个 JAR 可以运行在 Java 8 及之后的所有版本上，每个版本上的规则都相同。agent 用 Java 21 编写，构建时把字节码降级到 Java 8。自动化探针在 JDK 8、11、17、21 和 25 上运行这个 JAR。我们用 [Vulhub 中的全部 Java 漏洞](docs/development/vulhub-coverage.md)以及独立运行时漏洞来验证规则，包括 [Java2Shell](docs/detection.zh-CN.md#base64-avx-512-尾部越界防护cve-2026-114938)、GhostBits、Spring4Shell、Log4Shell、Ghostcat 和 ZipSlip。OhMyRASP 以 Apache License 2.0 开源。
+同一个 JAR 可以运行在 Java 8 及之后的所有版本上，每个版本上的规则都相同。agent 用 Java 21 编写，构建时把字节码降级到 Java 8。自动化探针在 JDK 8、11、17、21 和 25 上运行这个 JAR。我们用 [Vulhub 中的全部 Java 漏洞](docs/development/vulhub-coverage.md)以及独立运行时漏洞来验证规则，包括 [Java2Shell](docs/detection.zh-CN.md#base64-avx-512-尾部越界防护cve-2026-114938)、GhostBits、Spring4Shell、Log4Shell 和 ZipSlip。OhMyRASP 以 Apache License 2.0 开源。
 
 部署 OhMyRASP 之前，先读[边界与取舍](#边界与取舍)。
 
@@ -48,7 +48,7 @@ agent 运行在 `block` 模式时，会拦下阻断规则命中的调用。只�
 
 ## 规则如何测试
 
-仓库用真实利用来测试规则。[`java-agent/acceptance/vulhub/`](java-agent/acceptance/vulhub/) 下的每个脚本对两个 [Vulhub](https://github.com/vulhub/vulhub) 容器跑同一个利用。一个容器不挂 agent，利用必须在那里成功。在另一个容器里，agent 必须拦下利用。Confluence 和 Jira 的 setup-boundary 脚本是例外。CI 每晚运行 Java 8 及更高版本的全部脚本。已覆盖的 Vulhub 目标包括 GhostBits、Spring4Shell、Log4Shell、Ghostcat、ZipSlip、Tomcat Tribes、ActiveMQ Jolokia、DataEase 和 GeoServer RCE。独立探针和规则测试还验证了 [Java2Shell](docs/detection.zh-CN.md#base64-avx-512-尾部越界防护cve-2026-114938) 和 [Elasticsearch LZ4 传输漏洞](docs/detection.zh-CN.md#elasticsearch-lz4-传输块隔离cve-2026-82303)。[`docs/development/vulhub-coverage.md`](docs/development/vulhub-coverage.md) 列出已审计的 Vulhub 快照里的每个 Java 目标及其证据。
+仓库用真实利用来测试规则。[`java-agent/acceptance/vulhub/`](java-agent/acceptance/vulhub/) 下的每个脚本对两个 [Vulhub](https://github.com/vulhub/vulhub) 容器跑同一个利用。一个容器不挂 agent，利用必须在那里成功。在另一个容器里，agent 必须拦下利用。Confluence 和 Jira 的 setup-boundary 脚本是例外。CI 每晚运行 Java 8 及更高版本的全部脚本。已覆盖的 Vulhub 目标包括 GhostBits、Spring4Shell、Log4Shell、ZipSlip、Tomcat Tribes、ActiveMQ Jolokia、DataEase 和 GeoServer RCE。有六个利用 agent 还拦不下，Ghostcat 是其中之一（[已知限制](docs/detection.zh-CN.md#已知限制)）。独立探针和规则测试还验证了 [Java2Shell](docs/detection.zh-CN.md#base64-avx-512-尾部越界防护cve-2026-114938) 和 [Elasticsearch LZ4 传输漏洞](docs/detection.zh-CN.md#elasticsearch-lz4-传输块隔离cve-2026-82303)。[`docs/development/vulhub-coverage.md`](docs/development/vulhub-coverage.md) 列出已审计的 Vulhub 快照里的每个 Java 目标及其证据。
 
 误报方面，[`java-agent/scripts/FpReport.java`](java-agent/scripts/FpReport.java) 把正常输入交给检测器。`benign-app-replay` 探针让普通流量经过一个挂着 agent 的 servlet 应用，agent 处于 `block` 模式。
 
@@ -59,11 +59,11 @@ agent 运行在 `block` 模式时，会拦下阻断规则命中的调用。只�
 <!-- BEGIN GENERATED metrics (java-agent/scripts/gen-detection-coverage.py) — do not edit between markers -->
 | 维度 | 当前状态 | 依据 |
 |---|---|---|
-| 插桩调用点家族 | 37 个 ASM hook 模块（`agents/java21`）；回溯版（`agents/java8` / `agents/java11` / `agents/java17`）各 26 个 ASM transformer | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
-| 检测引擎 | 64 项检测能力，验收脚本中有 208 个算法签名断言（目录中全部规则 ID 均已接入 hook） | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
+| 插桩调用点家族 | 37 个 ASM hook 模块（`agents/java21`） | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
+| 检测引擎 | 64 项检测能力，验收脚本中有 122 个算法签名断言（目录中全部规则 ID 均已接入 hook） | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
 | 漏洞回放矩阵 | 139 个场景，覆盖 53 个 [Vulhub](https://github.com/vulhub/vulhub) 组件根（追踪 130 个 CVE） | [vulhub-coverage.md](docs/development/vulhub-coverage.md) |
 | 正常语料误报率 | 33 类共 416 条真实构造正常输入，`0 / 416` 误报 | [FALSE-POSITIVE-REPORT.md](java-agent/docs/FALSE-POSITIVE-REPORT.md) |
-| 运行时支持 | JDK 8、11、17 各有独立构建，21 和 25 共用主 Agent；兼容 `javax.servlet` 与 `jakarta.servlet` | [docs/agent.zh-CN.md](docs/agent.zh-CN.md) |
+| 运行时支持 | JDK 8 及之后的所有版本共用一个 JAR，自动化探针在 JDK 8、11、17、21 和 25 上运行它；兼容 `javax.servlet` 与 `jakarta.servlet` | [docs/agent.zh-CN.md](docs/agent.zh-CN.md) |
 <!-- END GENERATED metrics -->
 
 ## 架构

@@ -8,7 +8,7 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 
-from cohort_audit import digest, encode
+from cohort_audit import digest, encode, save
 import project_storage
 import runner_findings
 
@@ -104,7 +104,7 @@ def candidates(streams):
 
 
 def bindings(values, pairs, excluded):
-    """A case receives evidence only when the old classifier recognized the saved input."""
+    """A case receives evidence only when the reference agent recognized the saved input."""
     result = defaultdict(Counter)
     for (case, rule, source, positive, negative), times in pairs.items():
         if positive in excluded:
@@ -114,20 +114,20 @@ def bindings(values, pairs, excluded):
     return {case: [[*item, n] for item, n in sorted(counts.items())] for case, counts in result.items()}
 
 
-def attach(fixture, relative, handoff, java):
+def attach(fixture, relative, jar, java):
     import detector_replay
 
-    if ("recorded_fields" in fixture or project_storage.file_digest(handoff) != fixture["runner_findings"]["jar_sha256"]):
-        raise ValueError("Expected the original JAR and an unextended evidence pack")
+    if "recorded_fields" in fixture or project_storage.file_digest(jar) != fixture["reference_sha256"]:
+        raise ValueError("Expected an unextended evidence pack and its reference JAR")
     values, pairs = candidates(archived(fixture, relative))
     if not pairs:
         raise ValueError("No complete observed fields")
-    observed = detector_replay.run(java, handoff, values)
-    if project_storage.file_digest(handoff) != fixture["runner_findings"]["jar_sha256"]:
-        raise ValueError("Historical JAR changed during verification")
+    observed = detector_replay.run(java, jar, values)
+    if project_storage.file_digest(jar) != fixture["reference_sha256"]:
+        raise ValueError("Reference JAR changed during verification")
     if any(observed[negative] != "-" for *_, negative in pairs):
-        raise ValueError("A normal control triggered the original rule")
-    excluded = sorted(k for k, v in values.items() if v[3] != observed[k])
+        raise ValueError("A normal control triggered a rule")
+    excluded = sorted(k for k, v in values.items() if not detector_replay.agrees(v, observed[k]))
     selected = bindings(values, pairs, excluded)
     ext = fixture["detectors"]
     for case, items in selected.items():
@@ -176,18 +176,17 @@ def resolve(fixture):
 
 def main():
     from offline_acceptance import read_bound
-    from recover_advisory_inputs import save
 
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("pack", type=Path)
     cli.add_argument("--archive", type=Path, required=True)
-    cli.add_argument("--handoff-jar", type=Path, required=True)
+    cli.add_argument("--jar", type=Path, required=True, help="The pack's reference JAR")
     cli.add_argument("--java", default="java")
     args = cli.parse_args()
     source = args.pack.resolve(strict=True)
     doc = json.loads(read_bound(source, source.stem))
     relative = args.archive.resolve(strict=True).relative_to(project_storage.project_path("history").resolve())
-    attach(doc, relative.as_posix(), args.handoff_jar.resolve(strict=True), args.java)
+    attach(doc, relative.as_posix(), args.jar.resolve(strict=True), args.java)
     resolve(doc)
     data = encode(doc)
     dest = source.with_name(digest(data) + ".json")

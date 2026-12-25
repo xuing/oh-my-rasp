@@ -97,11 +97,6 @@ detection_count() {
   grep -Fc '"kind":"detection"' "$protected_log" 2>/dev/null || true
 }
 
-internal_forward_block_count() {
-  grep -Ec '"algorithm":"request_internal_forward".*"action":"block"' \
-    "$protected_log" 2>/dev/null || true
-}
-
 wait_for_protected_startup() {
   for attempt in $(seq 1 120); do
     if ohmyrasp_agent_started "$protected_log"; then
@@ -111,24 +106,7 @@ wait_for_protected_startup() {
     sleep 1
   done
   cat "$protected_log" >&2 || true
-  echo "missing Java 17 startup/request-hook marker for protected TeamCity" >&2
-  exit 1
-}
-
-wait_for_internal_forward_block() {
-  local previous="$1"
-  local count
-  for attempt in $(seq 1 30); do
-    count="$(internal_forward_block_count)"
-    if (( count > previous )); then
-      printf 'internal_forward_block_attempt=%s count=%s\n' "$attempt" "$count" \
-        >> "${protected_dir}/attempts.log"
-      return
-    fi
-    sleep 1
-  done
-  cat "$protected_log" >&2 || true
-  echo "missing request_internal_forward block event for TeamCity CVE-2024-27198" >&2
+  echo "missing agent start event for protected TeamCity" >&2
   exit 1
 }
 
@@ -166,7 +144,6 @@ run_baseline() {
 
 run_protected() {
   local status
-  local before
   docker run -d --name "$protected_name" \
     -p "${protected_port}:8111" \
     -e "TEAMCITY_SERVER_OPTS=${teamcity_opts}" \
@@ -191,7 +168,6 @@ run_protected() {
     exit 1
   fi
 
-  before="$(internal_forward_block_count)"
   status="$(curl_status "${protected_dir}/users-blocked.response" \
     "http://127.0.0.1:${protected_port}${exploit_path}")"
   if [[ "$status" == "200" ]] && grep -Fq '<users count=' "${protected_dir}/users-blocked.response"; then
@@ -199,9 +175,9 @@ run_protected() {
     echo "protected TeamCity CVE-2024-27198 still exposed unauthenticated users XML" >&2
     exit 1
   fi
-  wait_for_internal_forward_block "$before"
+  OHMYRASP_EVENT_TEXT='"method":"GET"' \
+    ohmyrasp_expect_block "$protected_log" "TeamCity CVE-2024-27198, reading the users" request_internal_forward
 
-  before="$(internal_forward_block_count)"
   status="$(curl_status "${protected_dir}/create-admin-blocked.response" \
     -H "Content-Type: application/json" \
     --data-binary "@${payload_dir}/protected-user.json" \
@@ -211,7 +187,8 @@ run_protected() {
     echo "protected TeamCity CVE-2024-27198 still accepted unauthenticated admin creation" >&2
     exit 1
   fi
-  wait_for_internal_forward_block "$before"
+  OHMYRASP_EVENT_TEXT='"method":"POST"' \
+    ohmyrasp_expect_block "$protected_log" "TeamCity CVE-2024-27198, creating an administrator" request_internal_forward
 }
 
 mkdir -p "$baseline_dir" "$protected_dir" "$payload_dir"

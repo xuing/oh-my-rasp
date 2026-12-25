@@ -6,10 +6,8 @@ Checked here, with comments and string literals masked out so examples in prose 
   - AgentLauncher uses only java.* imports, names no io.ohmyrasp class outside its package
     declaration, and has no lambda or method reference;
   - preloaded static initialisers do not construct JDK objects that freeze runtime settings;
-  - Java<N>RaspHooks methods are one-statement delegations to BackportHooks;
-  - a test held in one backport line's own src/test starts with its reason;
   - DetectorEngine exposes only the HTTP request-chain methods;
-  - BackportHooks and OhMyRaspHooks methods start inert and stay thin dispatch facades;
+  - OhMyRaspHooks methods start inert and stay thin dispatch facades;
   - acceptance scripts live in the directories the coverage tooling scans.
 
 Run: python3 java-agent/scripts/check-agent-rules.py
@@ -24,16 +22,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LAUNCHER = Path("shared/src/main/java/io/ohmyrasp/agent/launch/AgentLauncher.java")
 DETECTOR_ENGINE = Path("agents/java21/src/main/java/io/ohmyrasp/agent/detect/DetectorEngine.java")
-BACKPORT_HOOKS = Path("shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java")
-PRIMARY_HOOKS = Path("agents/java21/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java")
-PRIMARY_HOOKS_NON_HOOK_EXEMPT = frozenset({
+HOOKS = Path("agents/java21/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java")
+# Methods of OhMyRaspHooks that no injected code calls.
+NOT_HOOKS = frozenset({
     "installPolicy",
     "currentRequest",
     "isDangerousDeserialization",
     "blockingEnabled",
 })
-BACKPORT_LINES = ("8", "11", "17")
-AGENT_LINES = ("8", "11", "17", "21")
+# The sources of the classes the agent loads before the application starts.
+PRELOADED_SOURCES = ("shared/src/main", "shared/src/jdk9", "agents/java21/src/main")
 
 
 @dataclass(frozen=True)
@@ -144,7 +142,7 @@ def check_launcher(root: Path) -> list[Violation]:
                                    f"AgentLauncher imports {match.group(1)}; it may import only java.*"))
     without_package = re.sub(r"(?m)^\s*package\s+io\.ohmyrasp\.agent\.launch\s*;", lambda m: " " * len(m.group(0)), masked, count=1)
     for pattern, message in (
-        (r"io\.ohmyrasp\.", "AgentLauncher names io.ohmyrasp before choosing a line"),
+        (r"io\.ohmyrasp\.", "AgentLauncher names io.ohmyrasp; it must load no class of ours before it has claimed the start"),
         (r"->", "AgentLauncher uses a lambda; keep it plain Java 8 without lambdas"),
         (r"::", "AgentLauncher uses a method reference; keep it plain Java 8"),
     ):
@@ -183,9 +181,7 @@ def static_regions(masked: str) -> list[tuple[int, int]]:
 
 
 def preloaded_files(root: Path) -> list[Path]:
-    starts = [root / "shared" / "src" / "main"]
-    starts += [root / "agents" / f"java{line}" / "src" / "main" for line in AGENT_LINES]
-    return sorted(path for start in starts if start.is_dir() for path in start.rglob("*.java"))
+    return sorted(path for start in PRELOADED_SOURCES for path in (root / start).rglob("*.java"))
 
 
 def check_static_initializers(root: Path) -> list[Violation]:
@@ -208,36 +204,7 @@ METHOD_START = re.compile(
 )
 
 
-def check_hook_delegation(root: Path) -> list[Violation]:
-    found: list[Violation] = []
-    for line in BACKPORT_LINES:
-        rel = Path(f"agents/java{line}/src/main/java/io/ohmyrasp/agent/java{line}/Java{line}RaspHooks.java")
-        path = root / rel
-        if not path.is_file():
-            continue
-        masked = mask_java(path.read_text(encoding="utf-8"))
-        methods = list(METHOD_START.finditer(masked))
-        if not methods:
-            found.append(Violation(rel, 1, f"Java{line}RaspHooks has no public static delegation methods"))
-            continue
-        for match in methods:
-            name = match.group(1)
-            opening = masked.find("{", match.start(), match.end())
-            closing = matching_brace(masked, opening)
-            body = masked[opening + 1:closing].strip()
-            expected = "rethrowIfBlock" if re.fullmatch(rf"rethrowIfJava{line}RaspBlock", name) else name
-            delegation = re.compile(rf"^(?:return\s+)?BackportHooks\.{re.escape(expected)}\s*\([^;]*\)\s*;$", re.S)
-            if not delegation.fullmatch(body):
-                found.append(Violation(rel, line_of(masked, match.start()),
-                                       f"public static method {name} must be one statement delegating to "
-                                       f"BackportHooks.{expected}(...)"))
-    return found
-
-
 INACTIVE_GUARD = re.compile(
-    r"^if\s*\(\s*(?:HookActivation\s*\.\s*)?inactive\s*\(\s*\)\s*\)\s*(?:\{\s*return\b[^;]*;\s*\}|return\b[^;]*;)"
-)
-PRIMARY_INACTIVE_GUARD = re.compile(
     r"^if\s*\(\s*(?:HookActivation\s*\.\s*)?inactive\s*\(\s*\)(?:\s*\|\|\s*respOff\s*\(\s*\))?\s*\)\s*(?:\{\s*return\b[^;]*;\s*\}|return\b[^;]*;)"
 )
 TOKEN_EXIT_GUARD = re.compile(
@@ -268,63 +235,31 @@ def top_level_statement_count(text: str) -> int:
     return count
 
 
-def _check_hooks_facade(
-    root: Path,
-    rel: Path,
-    class_name: str,
-    exempt: frozenset[str],
-    guard_pattern: re.Pattern[str],
-) -> list[Violation]:
-    masked = mask_java((root / rel).read_text(encoding="utf-8"))
+def check_hooks_facade(root: Path) -> list[Violation]:
+    """Every non-empty OhMyRaspHooks entry starts inert and remains a thin dispatch facade."""
+    masked = mask_java((root / HOOKS).read_text(encoding="utf-8"))
     found: list[Violation] = []
     for match in METHOD_START.finditer(masked):
         name = match.group(1)
         opening = masked.find("{", match.start(), match.end())
         closing = matching_brace(masked, opening)
         body = masked[opening + 1:closing].strip()
-        if not body or name in exempt:
+        if not body or name in NOT_HOOKS:
             continue
-        guard = guard_pattern.match(body)
+        guard = INACTIVE_GUARD.match(body)
         if not guard and name.startswith(("after", "exit")):
             guard = TOKEN_EXIT_GUARD.match(body)
         if not guard:
-            found.append(Violation(rel, line_of(masked, match.start()),
-                                   f"{class_name}.{name} must start with `if (inactive()) return ...;` "
+            found.append(Violation(HOOKS, line_of(masked, match.start()),
+                                   f"OhMyRaspHooks.{name} must start with `if (inactive()) return ...;` "
                                    "(or a null-token guard on scope exits) so injected calls stay inert while hooks are off"))
             continue
         remainder = body[guard.end():].strip()
         statements = top_level_statement_count(remainder)
         if CONTROL_FLOW.search(remainder) or statements > 1 or (remainder and statements == 0):
-            found.append(Violation(rel, line_of(masked, match.start()),
-                                   f"{class_name}.{name} must stay a thin dispatch facade: at most one top-level "
+            found.append(Violation(HOOKS, line_of(masked, match.start()),
+                                   f"OhMyRaspHooks.{name} must stay a thin dispatch facade: at most one top-level "
                                    "statement after the inactive guard, with classification logic in a family helper"))
-    return found
-
-
-def check_backport_hooks_facade(root: Path) -> list[Violation]:
-    """Every non-empty BackportHooks entry starts inert and remains a thin dispatch facade."""
-    return _check_hooks_facade(root, BACKPORT_HOOKS, "BackportHooks", frozenset({"initialise"}), INACTIVE_GUARD)
-
-
-def check_primary_hooks_facade(root: Path) -> list[Violation]:
-    """Every non-empty OhMyRaspHooks entry starts inert and remains a thin dispatch facade."""
-    return _check_hooks_facade(root, PRIMARY_HOOKS, "OhMyRaspHooks", PRIMARY_HOOKS_NON_HOOK_EXEMPT, PRIMARY_INACTIVE_GUARD)
-
-
-def check_per_line_tests(root: Path) -> list[Violation]:
-    found: list[Violation] = []
-    for line in BACKPORT_LINES:
-        start = root / "agents" / f"java{line}" / "src" / "test"
-        if not start.is_dir():
-            continue
-        for path in sorted(start.rglob("*.java")):
-            first = path.read_text(encoding="utf-8").split("\n", 1)[0].strip()
-            comment = first.startswith("//") or first.startswith("/*")
-            explains = bool(re.search(r"[A-Za-z]", first[2:].strip())) if comment else False
-            if not explains:
-                rel = path.relative_to(root)
-                found.append(Violation(rel, 1, "a test kept in one line's src/test must start with a comment "
-                                               f"explaining why it only runs on java{line}; shared tests belong in backport-tests/"))
     return found
 
 
@@ -383,8 +318,7 @@ def check_acceptance_layout(root: Path) -> list[Violation]:
 
 
 def check_tree(root: Path = ROOT) -> list[Violation]:
-    return (check_launcher(root) + check_static_initializers(root) + check_hook_delegation(root) +
-            check_backport_hooks_facade(root) + check_primary_hooks_facade(root) + check_per_line_tests(root) +
+    return (check_launcher(root) + check_static_initializers(root) + check_hooks_facade(root) +
             check_detector_engine(root) + check_acceptance_layout(root))
 
 

@@ -1,4 +1,4 @@
-"""Which primary rule ids a hook module can reach, worked out from the primary sources and the shared request classifiers they call.
+"""Which rule ids a hook module can reach, worked out from the agent's sources and the shared request classifiers they call.
 
 A rule id is reached when a method that names it as a string (to build a Detection) can run after some
 hook module injects a call to an OhMyRaspHooks entry method. The map is read, not run:
@@ -395,7 +395,7 @@ def is_reachable(owner: str, name: str) -> bool:
 def emitted_ids(method: Method) -> set[str]:
     """Catalogue ids the method writes as a literal, except where it only compares or selects by one:
     `"id".equals(x)`, `x.equals("id")` and `policy.selectsAlgorithm("id")` build no Detection."""
-    ids = rule_catalogue.primary_ids()
+    ids = rule_catalogue.rule_ids()
     out: set[str] = set()
     for m in re.finditer(r"§(\d+)§", method.body):
         literal = method.table[int(m.group(1))]
@@ -411,7 +411,7 @@ def emitted_ids(method: Method) -> set[str]:
 
 @functools.cache
 def emitters() -> dict[str, set[tuple[str, str, int]]]:
-    """Primary rule id -> the agent methods that build a Detection with it."""
+    """Rule id -> the agent methods that build a Detection with it."""
     found: dict[str, set[tuple[str, str, int]]] = {}
     for method in _agent_methods():
         if method.package in ("detect", "hook"):
@@ -421,7 +421,7 @@ def emitters() -> dict[str, set[tuple[str, str, int]]]:
 
 
 def unreachable_ids() -> dict[str, set[tuple[str, str, int]]]:
-    """Primary rule id -> its emitting methods, for each id no emitter of which is reachable. An id with no
+    """Rule id -> its emitting methods, for each id no emitter of which is reachable. An id with no
     emitter at all (built from a computed string) is not in the result: the check cannot say anything about it."""
     reach = reachable_methods()
     return {rule: keys for rule, keys in sorted(emitters().items()) if not keys & reach}
@@ -476,7 +476,7 @@ BRANCH_CHECKS.update({rule: (lambda: bool(request_body_sources())) for rule in B
 
 
 def reachable_ids() -> set[str]:
-    """Primary ids some hook module can make an agent report, as far as the sources show."""
+    """Rule ids some hook module can make the agent report, as far as the sources show."""
     reach = reachable_methods()
     ids = {rule for rule, keys in emitters().items() if keys & reach}
     for rule, taken in BRANCH_CHECKS.items():
@@ -486,14 +486,14 @@ def reachable_ids() -> set[str]:
     return ids
 
 
-def unreachable_primary_ids() -> set[str]:
-    """Primary ids no hook module can make an agent report: every catalogue id that is not reachable (an id
+def unreported_ids() -> set[str]:
+    """Rule ids no hook module can make the agent report: every rule id that is not reachable (an id
     nothing emits, such as one the catalogue describes but no detector writes, counts)."""
-    return rule_catalogue.primary_ids() - reachable_ids()
+    return rule_catalogue.rule_ids() - reachable_ids()
 
 
 def ids_reported_by(class_name: str, method: str) -> set[str]:
-    """Primary ids the methods called `method` in `class_name` can report, through everything they call."""
+    """Rule ids the methods called `method` in `class_name` can report, through everything they call."""
     by_key, by_owner, _ = _graph()
     reverse: dict[tuple[str, str, int], set[str]] = {}
     for rule, keys in emitters().items():

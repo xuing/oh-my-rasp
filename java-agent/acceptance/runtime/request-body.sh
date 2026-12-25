@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Request bodies on real servlet containers. An application reads a JSON body itself (through the container's
 # input stream, through Tomcat's reader, or through Spring MVC's @RequestBody binding) and puts a field of it into
-# an inline shell program. Without the agent the attack runs; with the primary agent (JDK 21) and with the java17
-# line (JDK 17) it is blocked, and the benign twin passes:
+# an inline shell program. Without the agent the attack runs; with the agent it is blocked, on JDK 21 and on
+# JDK 17, and the benign twin passes:
 #
 #   Tomcat 9.0  (javax)    playground-java17.war         /body/ping, /body/ping-reader, /body/patch
 #   Tomcat 10.1 (jakarta)  playground-java17-jakarta.war  the same
@@ -12,18 +12,19 @@
 #                                                          POST /app/rest/debug/processes only read their body
 #
 # A block is checked for what it leaves: a fresh event that names the rule and carries no text of the body but the
-# one field the rule matched (its input_field and input_value; see docs/detection.md), the status the client gets, and, for a block thrown from inside the application's read (a rule on the body alone),
-# what follows it. Each server runs one worker thread (Jetty a small pool) so that the requests after the block run
-# on the thread that threw it: on the same curl connection a benign request is served (the blocked response was
-# complete, whether the server kept the connection or closed it), a benign body passes with no event, and the same
-# attack is blocked again (the thread's recorder started clean). The status a block gives: the primary redirects to
-# its block page before it throws: Tomcat then answers its own 500 error page in place of the redirect, Jetty and
-# Undertow send the redirect (302); a backport throws, and the container (or Spring's error page) answers 500.
+# one field the rule matched (its input_field and input_value; see docs/detection.md), the status the client gets,
+# and, for a block thrown from inside the application's read (a rule on the body alone), what follows it. Each server
+# runs one worker thread (Jetty a small pool) so that the requests after the block run on the thread that threw it:
+# on the same curl connection a benign request is served (the blocked response was complete, whether the server kept
+# the connection or closed it), a benign body passes with no event, and the same attack is blocked again (the
+# thread's recorder started clean). The status a block gives: the agent redirects to its block page before it
+# throws; Tomcat then answers its own 500 error page in place of the redirect, Jetty and Undertow send the
+# redirect (302).
 #
 # Tomcat runs from Apache's release tarballs (checked against Apache's SHA-512) inside the eclipse-temurin
 # images, which keeps the versions those of probes/hook-targets/libraries.toml. Downloads are kept in
 # ${OHMYRASP_ACCEPTANCE_CACHE:-$HOME/.cache/ohmyrasp-acceptance}; logs and event files in logs/request-body/.
-# OHMYRASP_AGENT_JAR runs every agent scenario with that one JAR (the universal JAR picks the line per JDK).
+# OHMYRASP_AGENT_JAR runs every agent scenario with that JAR.
 # OHMYRASP_REQUEST_BODY_ONLY=<extended regex> runs only the scenarios whose name matches it.
 set -euo pipefail
 
@@ -31,8 +32,7 @@ cd "$(dirname "$0")/../.."
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
 
-primary_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java21/build/libs/ohmyrasp-agent-java21.jar")"
-java17_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java17/build/libs/ohmyrasp-agent-java17.jar")"
+agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 javax_war="$(pwd)/playgrounds/java17/build/libs/playground-java17.war"
 jakarta_war="$(pwd)/playgrounds/java17-jakarta/build/libs/playground-java17-jakarta.war"
 spring_lib="$(pwd)/playgrounds/spring-body/build/install/spring-body/lib"
@@ -44,7 +44,7 @@ port_base="${OHMYRASP_REQUEST_BODY_PORT:-18930}"
 logs="$(pwd)/logs/request-body"
 prefix="ohmyrasp-request-body-$$"
 
-ohmyrasp_build :agents:java21:agentJava21Jar :agents:java17:agentJava17Jar
+ohmyrasp_build :agents:all:agentAllJar
 # The applications build even when OHMYRASP_AGENT_JAR names a prebuilt agent.
 if [[ -n "${OHMYRASP_AGENT_JAR:-}" && "${OHMYRASP_SKIP_AGENT_BUILD:-}" != 1 ]]; then
   OHMYRASP_AGENT_JAR="" ohmyrasp_build :playgrounds:java17:war :playgrounds:java17-jakarta:war \
@@ -262,19 +262,19 @@ debug_attack='{"username":"a","password":"hunter2-Secret","exePath":"id"}'
 patch_attack='[{"op":"replace","path":"T(java.lang.Runtime).getRuntime().exec(new java.lang.String(new byte[]{105,100}))/lastname","value":"vulhub"}]'
 patch_benign='[{"op":"replace","path":"/lastname","value":"vulhub"}]'
 
-# name tomcat-version war jdk-image agent-jar command-rule body-only-rule block-status
+# name tomcat-version war jdk-image agent-jar
 tomcat_scenarios=(
-  "tomcat9-baseline 9.0.124 $javax_war eclipse-temurin:21 - - - -"
-  "tomcat9-primary 9.0.124 $javax_war eclipse-temurin:21 $primary_jar command_userinput request_json_patch_expression 500"
-  "tomcat9-java17 9.0.124 $javax_war eclipse-temurin:17 $java17_jar java17_command_execution_shell_meta - 500"
-  "tomcat10-primary 10.1.62 $jakarta_war eclipse-temurin:21 $primary_jar command_userinput request_json_patch_expression 500"
-  "tomcat10-java17 10.1.62 $jakarta_war eclipse-temurin:17 $java17_jar java17_command_execution_shell_meta - 500"
-  "tomcat11-primary 11.0.29 $jakarta_war eclipse-temurin:21 $primary_jar command_userinput request_json_patch_expression 500"
-  "tomcat11-java17 11.0.29 $jakarta_war eclipse-temurin:17 $java17_jar java17_command_execution_shell_meta - 500"
+  "tomcat9-baseline 9.0.124 $javax_war eclipse-temurin:21 -"
+  "tomcat9-java21 9.0.124 $javax_war eclipse-temurin:21 $agent_jar"
+  "tomcat9-java17 9.0.124 $javax_war eclipse-temurin:17 $agent_jar"
+  "tomcat10-java21 10.1.62 $jakarta_war eclipse-temurin:21 $agent_jar"
+  "tomcat10-java17 10.1.62 $jakarta_war eclipse-temurin:17 $agent_jar"
+  "tomcat11-java21 11.0.29 $jakarta_war eclipse-temurin:21 $agent_jar"
+  "tomcat11-java17 11.0.29 $jakarta_war eclipse-temurin:17 $agent_jar"
 )
 port=$port_base
 for scenario in "${tomcat_scenarios[@]}"; do
-  read -r name version war image jar rule body_rule blocked <<<"$scenario"
+  read -r name version war image jar <<<"$scenario"
   [[ "$jar" == - ]] && jar=""
   if ! [[ "$name" =~ $only ]]; then port=$((port + 1)); continue; fi
   start_tomcat "$name" "$port" "$version" "$war" "$image" "$jar"
@@ -283,45 +283,40 @@ for scenario in "${tomcat_scenarios[@]}"; do
     expect_runs "$name" "$port" /body/ping-reader "$attack"
   else
     expect_passes "$name" "$port" POST /body/ping "$benign" 127.0.0.1
-    expect_blocked "$name" "$port" POST /body/ping "$attack" "$rule" "$blocked"
+    expect_blocked "$name" "$port" POST /body/ping "$attack" command_userinput 500
     expect_passes "$name" "$port" POST /body/ping-reader "$benign" 127.0.0.1
-    expect_blocked "$name" "$port" POST /body/ping-reader "$attack" "$rule" "$blocked"
+    expect_blocked "$name" "$port" POST /body/ping-reader "$attack" command_userinput 500
     expect_passes "$name" "$port" PATCH /body/patch "$patch_benign" patched
-    if [[ "$body_rule" != - ]]; then
-      expect_block_contract "$name" "$port" PATCH /body/patch "$patch_attack" "$body_rule" "$blocked" \
-        /body/ping "$benign" 127.0.0.1
-    fi
+    expect_block_contract "$name" "$port" PATCH /body/patch "$patch_attack" request_json_patch_expression 500 \
+      /body/ping "$benign" 127.0.0.1
   fi
   port=$((port + 1))
 done
 
-# name server jdk-image agent-jar command-rule line-prefix block-status
+# name server jdk-image agent-jar block-status
 spring_scenarios=(
-  "spring-baseline tomcat eclipse-temurin:21 - - - -"
-  "spring-primary tomcat eclipse-temurin:21 $primary_jar command_userinput - 500"
-  "spring-java17 tomcat eclipse-temurin:17 $java17_jar java17_command_execution_shell_meta java17_ 500"
-  "spring-jetty-primary jetty eclipse-temurin:21 $primary_jar command_userinput - 302"
-  "spring-jetty-java17 jetty eclipse-temurin:17 $java17_jar java17_command_execution_shell_meta java17_ 500"
-  "spring-undertow-primary undertow eclipse-temurin:21 $primary_jar command_userinput - 302"
-  "spring-undertow-java17 undertow eclipse-temurin:17 $java17_jar java17_command_execution_shell_meta java17_ 500"
+  "spring-baseline tomcat eclipse-temurin:21 - -"
+  "spring-java21 tomcat eclipse-temurin:21 $agent_jar 500"
+  "spring-java17 tomcat eclipse-temurin:17 $agent_jar 500"
+  "spring-jetty-java21 jetty eclipse-temurin:21 $agent_jar 302"
+  "spring-jetty-java17 jetty eclipse-temurin:17 $agent_jar 302"
+  "spring-undertow-java21 undertow eclipse-temurin:21 $agent_jar 302"
+  "spring-undertow-java17 undertow eclipse-temurin:17 $agent_jar 302"
 )
 for scenario in "${spring_scenarios[@]}"; do
-  read -r name server image jar rule line blocked <<<"$scenario"
+  read -r name server image jar blocked <<<"$scenario"
   [[ "$jar" == - ]] && jar=""
-  [[ "$line" == - ]] && line=""
   if ! [[ "$name" =~ $only ]]; then port=$((port + 1)); continue; fi
   start_spring "$name" "$port" "$server" "$image" "$jar"
   if [[ -z "$jar" ]]; then
     expect_runs "$name" "$port" /ping "$attack"
   else
     expect_passes "$name" "$port" POST /ping "$benign" 127.0.0.1
-    expect_blocked "$name" "$port" POST /ping "$attack" "$rule" "$blocked"
+    expect_blocked "$name" "$port" POST /ping "$attack" command_userinput "$blocked"
     expect_block_contract "$name" "$port" POST /app/rest/debug/processes "$debug_attack" \
-      "${line}request_debug_process_launch" "$blocked" /ping "$benign" 127.0.0.1
-    if [[ -z "$line" ]]; then
-      expect_block_contract "$name" "$port" PATCH /customers/1 "$patch_attack" request_json_patch_expression "$blocked" \
-        /ping "$benign" 127.0.0.1
-    fi
+      request_debug_process_launch "$blocked" /ping "$benign" 127.0.0.1
+    expect_block_contract "$name" "$port" PATCH /customers/1 "$patch_attack" request_json_patch_expression "$blocked" \
+      /ping "$benign" 127.0.0.1
   fi
   port=$((port + 1))
 done

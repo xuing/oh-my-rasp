@@ -148,34 +148,12 @@ wait_for_protected_startup() {
     sleep 1
   done
   cat "$protected_log" >&2 || true
-  echo "missing Java 8 startup/sql-identifier marker for protected SkyWalking OAP" >&2
+  echo "missing agent start event for the protected SkyWalking OAP server" >&2
   exit 1
 }
 
 detection_count() {
   grep -Fc '"kind":"detection"' "$protected_log" 2>/dev/null || true
-}
-
-sql_identifier_block_count() {
-  grep -Ec '"algorithm":"sql_identifier_injection".*"action":"block"' \
-    "$protected_log" 2>/dev/null || true
-}
-
-wait_for_sql_identifier_block() {
-  local previous="$1"
-  local count
-  for attempt in $(seq 1 30); do
-    count="$(sql_identifier_block_count)"
-    if (( count > previous )); then
-      printf 'sql_identifier_block_attempt=%s count=%s\n' "$attempt" "$count" \
-        >> "${protected_dir}/attempts.log"
-      return
-    fi
-    sleep 1
-  done
-  cat "$protected_log" >&2 || true
-  echo "missing sql_identifier_injection block event for SkyWalking 8.3.0" >&2
-  exit 1
 }
 
 verify_image_java8() {
@@ -220,7 +198,6 @@ run_baseline() {
 }
 
 run_protected() {
-  local before_count
   local safe_count
   local status
 
@@ -257,29 +234,20 @@ run_protected() {
     exit 1
   fi
 
-  before_count="$(sql_identifier_block_count)"
-  for attempt in $(seq 1 30); do
-    status="$(post_graphql "$protected_port" "${protected_dir}/malicious-query.json" "${protected_dir}/malicious-${attempt}.response")"
-    printf 'malicious_attempt=%s status=%s\n' "$attempt" "$status" >> "${protected_dir}/attempts.log"
-    if [[ "$status" == "200" ]] \
-      && grep -Fq 'OhMyRASP Java 8 blocked suspicious SQL identifier' "${protected_dir}/malicious-${attempt}.response"; then
-      cp "${protected_dir}/malicious-${attempt}.response" "${protected_dir}/malicious-blocked.response"
-      wait_for_sql_identifier_block "$before_count"
-      if ! grep -Fq '"operand":"identifier, ' "$protected_log" || ! grep -Fq '"input_field":"metricName"' "$protected_log" \
-        || grep -Fiq 'select count' "$protected_log"; then
-        cat "$protected_log" >&2
-        echo "protected SkyWalking event log did not use redacted body-evidence operand format" >&2
-        exit 1
-      fi
-      return
-    fi
-    sleep 2
-  done
-
-  cat "$protected_log" >&2 || true
-  cat "${protected_dir}"/malicious-*.response >&2 || true
-  echo "protected SkyWalking 8.3.0 did not block the metricName SQL identifier injection" >&2
-  exit 1
+  status="$(post_graphql "$protected_port" "${protected_dir}/malicious-query.json" "${protected_dir}/malicious.response")"
+  printf 'malicious status=%s\n' "$status" >> "${protected_dir}/attempts.log"
+  OHMYRASP_EVENT_TEXT='"input_field":"metricName"' \
+    ohmyrasp_expect_block "$protected_log" "SkyWalking 8.3.0 metricName" sql_userinput
+  if grep -Fq 'select count(1) total from' "${protected_dir}/malicious.response"; then
+    cat "${protected_dir}/malicious.response" >&2 || true
+    echo "protected SkyWalking 8.3.0 still answered with the injected SQL statement" >&2
+    exit 1
+  fi
+  if ! grep -Fq '"operand":"sql, ' "$protected_log" || grep -Fiq 'select count' "$protected_log"; then
+    cat "$protected_log" >&2
+    echo "protected SkyWalking event log did not withhold the SQL statement of a request with a body" >&2
+    exit 1
+  fi
 }
 
 rm -rf "$baseline_dir" "$protected_dir"

@@ -14,6 +14,11 @@ def git(command, **fields):
                 action="log", details={**details, **fields})
 
 
+def present(rule, hook, **details):
+    """An event as the agent writes it now: the rule group in `hook`, no Java version in the rule id."""
+    return dict(kind="detection", algorithm=rule, hook=hook, action="log", details=details)
+
+
 class ContextTest(unittest.TestCase):
     def test_commands_are_recognized_by_operation_not_application_or_prefix(self):
         for command, expected in [("/usr/bin/git --version", "git-version"),
@@ -27,6 +32,35 @@ class ContextTest(unittest.TestCase):
         self.assertIsNone(alert_context.operation(git("git --version", argument_count="1")))
         for changes in (dict(hook="other"), dict(action="block"), dict(algorithm="other"), dict(details=None)):
             self.assertIsNone(alert_context.operation({**event, **changes}))
+
+    def test_the_present_agent_records_the_same_operations(self):
+        process = dict(command="git --version", process_operation="ProcessImpl.start", argument_count=2)
+        for event, expected in (
+            (present("script_runtime", "groovy", decision_basis="script_evaluation", **process), "git-version"),
+            (present("java_compile_runtime", "java_compile", source="class A {}", compiler="javac"), "compiler"),
+            (present("jndi_disable_all", "jndi", name="rmi://localhost:1243/jmxrmi", decision_basis="jmx_connector_lookup"), "local-jmx"),
+            (present("fileUpload_multipart_html", "fileUpload", filename="PRIVATE"), "upload-name"),
+            (present("writeFile_script", "writeFile", path="/PRIVATE/webapp/example.jsp", decision_basis="source_webroot"), "webapp-write"),
+            (present("xxe_protocol", "xxe", name="a", systemId="PRIVATE", decision_basis="parser_url_open"), "entity-url"),
+            (present("xxe_protocol", "xxe", name="a", systemId="PRIVATE", decision_basis="local_entity"), "local-entity"),
+        ):
+            with self.subTest(expected=expected):
+                self.assertEqual(expected, alert_context.operation(event))
+                for change in (dict(details={}), dict(action="block"), dict(algorithm="other"), dict(kind="observation")):
+                    self.assertIsNone(alert_context.operation({**event, **change}))
+        # The agent reports an FTP address without saying whether a connection was opened.
+        self.assertIsNone(alert_context.operation(present("ssrf_protocol", "ssrf", url="ftp://example.test/a")))
+
+    def test_the_reason_of_a_present_alert_is_counted_under_its_own_rule(self):
+        event = present("script_runtime", "groovy", decision_basis="script_evaluation", command="git --version",
+                        process_operation="ProcessImpl.start", argument_count=2)
+        raw = json.dumps(event).encode()
+        row = dict(event_line=1, rule="script_runtime", action="log", status="ambiguous")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "events.jsonl"
+            path.write_bytes(raw)
+            group, = alert_context.summarize(path, hashlib.sha256(raw).hexdigest(), [row], {"script_runtime": "script_runtime"})
+        self.assertEqual({"script_evaluation": 1}, group["bases"])
 
     def test_lookups_require_matching_endpoint_and_basis(self):
         record = dict(algorithm="java11_jndi_remote_lookup", action="log", hook="InitialContext.lookup")

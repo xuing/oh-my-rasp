@@ -323,7 +323,7 @@ Mapper hook 在 MyBatis 拼接 `${}` 原始属性替换时记录字符偏移，�
 
 <a id="xmldecoder-object-graphs"></a>**XMLDecoder 对象图**（`xml_decoder_runtime` 与 `xml_decoder_webshell`）。Agent 在方法或构造器调用前观测 `java.beans.XMLDecoder` 文档的调用分支（`Expression.getValue()`、`Statement.execute()`、`MethodElementHandler`/`PropertyElementHandler` 的 `MethodUtil.invoke` 与 `NewElementHandler.getValueObject`）。按目标类型、方法名与参数分类：`ProcessBuilder.start`、`Runtime.exec*` 与 `Method.invoke` 判为运行时执行；在脚本路径上构造 `PrintWriter`/`FileWriter`/`FileOutputStream` 判为脚本写入。先校验目标类型和方法名再读取参数（最多 3 层、64 项），并通过 `DocumentHandler.handleException` hook 重新抛出阻断异常使文档立即中止。不观测 `<field>` 元素。[Rule cases](../java-agent/rules/cases/xml_decoder_runtime.toml)
 
-Fastjson CVE-2017-18349 与 1.2.47 `@type` 绕过、XStream CVE-2021-21351 与 CVE-2021-29505 以及 WebLogic XMLDecoder CVE-2017-10271 均已完成 Java 8 实机验收。
+Fastjson CVE-2017-18349 与 1.2.47 `@type` 绕过，以及 XStream CVE-2021-21351 与 CVE-2021-29505，均有在 Java 8 上运行的 Vulhub 验收脚本。两条 XMLDecoder 规则由 Tomcat 套件覆盖：WebLogic CVE-2017-10271 的 Vulhub 环境运行在 Java 6 上，Agent 不在该版本上运行。
 
 ### JMX 调用参数
 
@@ -350,7 +350,7 @@ Agent 检查 JDK 管理服务器转发给已解析 `DynamicMBean` 的字符串�
 
 ### 密码学默认密钥校验
 
-- **JWT 默认 HMAC 密钥：** Agent 使用已知默认 HMAC 密钥（如 HugeGraph 公开默认密钥）对入站 Bearer JWT 执行真实 HMAC 验签，验签通过即以 95 严重度告警/阻断。
+- **JWT 默认 HMAC 密钥：** Agent 使用已知默认 HMAC 密钥（如 HugeGraph 公开默认密钥）对入站 Bearer JWT 执行真实 HMAC 验签，验签通过即以 95 严重度告警/阻断。该检查需要 Agent 认得的请求，而 HugeGraph 自带的 REST 服务器不提供这样的请求（[已知限制](#已知限制)）。
 - **Apache Shiro 默认 `rememberMe` 密钥：** 使用已知默认 AES 密钥解密加密的 `rememberMe` Cookie，若解密结果以 Java 对象流魔数开头即触发检测（已在 CVE-2016-4437 Java 8 验收中验证）。
 
 ### RMI codebase 选择
@@ -480,7 +480,6 @@ Servlet hook 同时覆盖 `javax.servlet` 与 `jakarta.servlet`，因此同一�
 | Struts2 OGNL 公告（S2-001 起） | Apache Struts2 | Java 8 / 17 |
 | CVE-2022-22965（Spring4Shell） | Spring MVC / Tomcat | Java 8 |
 | CVE-2022-22947 | Spring Cloud Gateway SpEL | Java 8 |
-| CVE-2020-1938（Ghostcat） | Tomcat AJP | Java 8 |
 | CVE-2023-46604 | Apache ActiveMQ OpenWire | Java 11 |
 | CVE-2021-21351、CVE-2021-29505 | XStream gadget | Java 8 |
 | CVE-2020-14882/14883、CVE-2017-10271 | Oracle WebLogic | Java 8 / Java 6 legacy |
@@ -507,6 +506,14 @@ Servlet hook 同时覆盖 `javax.servlet` 与 `jakarta.servlet`，因此同一�
 - **JVM 类路径优先于 Agent JAR：** JVM 将 `-javaagent` JAR 追加在应用类路径末尾并按类名加载入口类。若应用类路径中存在与 Agent 同名的类会先被加载，因此控制 JVM 类路径或参数的用户可替换或禁用 Agent，包括锁定的 `ohmyrasp.jar`：若类路径上有 `ohmyrasp-agent-all.jar`，则由它按自身配置启动。`lock_config` 防护的是 JVM 参数覆盖，而非类路径抢占。详见[选择要挂载的 JAR](agent.zh-CN.md#选择要挂载的-jar)。
 - **不支持 Java 6 与 7：** Agent 面向 Java 8 及以上；在 Java 6 或 7 上会打印跳过行并在无保护下启动（[选择要挂载的 JAR](agent.zh-CN.md#选择要挂载的-jar)）。验收矩阵中的 `java6-legacy` 与 `java7-legacy` 仅记录历史利用基线，不代表 Agent 阻断。
 - **Confluence 初始化边界：** Confluence 需要交互式许可证向导，无法无人值守启动容器，`acceptance/vulhub/confluence/setup-boundaries.sh` 仅探测预期初始化边界。
+- **在 Servlet 之外处理的请求：** Agent 从 `HttpServlet.service` 或 WebFlux 的处理入口起才认得一个请求。在此之前运行的代码没有请求，例如 Filter 或 Struts 2 的 action；不用 Servlet 提供 HTTP 服务的应用也没有请求。依赖请求输入的规则在那里不会命中，[仅请求内](#请求之外)的命中只记录；依据参数或调用栈的规则照常判定。
+- **Agent 拦不下的 Vulhub 攻击：** [Vulhub 账本](development/vulhub-coverage.md#not-blocked-yet)中有六个攻击会成功：
+  - **Tomcat CVE-2020-1938（Ghostcat）：** `request_forged_include_attribute` 读取请求列出的属性。经 AJP 传来的属性不在 Tomcat 列出的名单里，只有按名称去取时才会返回。
+  - **ActiveMQ CVE-2022-41678 的 Log4j2 载荷：** Log4j2 用 `RandomAccessFile` 写出 JSP，而 `writeFile_script` 检查输出流和 `Files` 的方法。同一 CVE 的 Java Flight Recorder 载荷经过 `Files`，会被阻断。
+  - **Flink CVE-2020-17518：** Flink 用 `File.renameTo` 和 `../` 把上传文件移出原目录。移动只有在把图片、文本或归档文件变成服务端脚本时才算命中（`rename_webshell`）。
+  - **Metabase CVE-2023-38646：** H2 从连接属性拿到 `INIT` 脚本，而 `jdbc_h2_init` 读取的是 JDBC URL。H2 随后编译触发器中的 JavaScript，而脚本引擎在 `eval` 处检查。Metabase 也不用 Servlet 提供 HTTP 服务，因此脚本启动的进程只会被记录。
+  - **HugeGraph CVE-2024-43441：** REST 服务器不经过 Servlet 应答，因此 Agent 读不到用公开默认密钥签名的令牌。
+  - **XXL-JOB 的 shell 任务：** 执行器用自己的 Netty 服务器应答，任务不在 Agent 认得的请求里。用 shell 运行一个脚本文件本身不算命中。
 - **请求体覆盖缺口：** 详见[请求体](#请求体)。未覆盖情形包括：应用从未读取的请求体、起始位置超过 8192 字节的字段、multipart/二进制/未知类型/带 `Content-Encoding` 请求体、跨线程读取（如 `ReadListener` 或 `AsyncContext.start`）、非 Servlet 请求体（含 [Spring WebFlux 请求归因](#spring-webflux-请求归因)）、未读至 EOF 且后续无其他 hook 的分块体，以及第 16 个状态之后到读完之间的中间状态；Agent 在 `HttpServlet.service` 处进入请求，因此不记录 Filter 在 `chain.doFilter` 前直接读取的请求体，也看不到重写 `service` 且不调用父类方法的 Servlet。
 - **请求体有意保留的限制：**
   - 请求体上的阻断不会直接终结请求，捕获异常且不再读流的应用代码可继续执行，由后续 sink hook 独立决策。

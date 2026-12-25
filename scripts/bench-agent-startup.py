@@ -16,7 +16,7 @@ Measures inside each JVM (without Docker lifecycle noise):
 Verifies on every measured run:
   - exit code 0 and zero launcher/agent errors on stderr
   - all N classes actually loaded and workload checksum matches deterministic expected value
-  - agent actually attached with expected state (default: installed:primary; rejects state=none)
+  - agent actually attached (state installed; a JAR from before the agent was one JAR adds a suffix, as in installed:primary)
   - finite positive startup_ms and load_ms values
 
 Usage:
@@ -37,6 +37,7 @@ import time
 from pathlib import Path
 
 JDK_IMAGE = os.environ.get("OHMYRASP_BENCH_JDK_IMAGE", "eclipse-temurin:25")
+EXPECTED_STATE = "installed"  # what the agent publishes as ohmyrasp.agent.state once its hooks are in
 
 
 def sha256_file(path: Path) -> str:
@@ -159,7 +160,6 @@ def run_once(
     agent_jar: Path | None,
     class_count: int,
     expected_sink: int,
-    expected_state: str,
 ) -> dict:
     mounts = ["-v", f"{workload_jar.parent}:/work:ro"]
     java_args = ["java"]
@@ -209,9 +209,7 @@ def run_once(
     if sink != expected_sink:
         return {"ok": False, "wall_ms": wall_ms, "error": f"workload checksum mismatch: got {sink} expected {expected_sink}"}
     if agent_jar is not None:
-        if expected_state and state != expected_state:
-            return {"ok": False, "wall_ms": wall_ms, "error": f"unexpected agent state={state!r}, expected {expected_state!r}"}
-        if not state.startswith("installed:"):
+        if state.split(":")[0] != EXPECTED_STATE:
             return {"ok": False, "wall_ms": wall_ms, "error": f"agent not attached: state={state!r}"}
     assert startup_ms is not None and load_ms is not None
     total_ms = startup_ms + load_ms
@@ -271,7 +269,6 @@ def main() -> int:
     parser.add_argument("--label-b", default="candidate", help="label for side B")
     parser.add_argument("--runs", type=int, default=5, help="counterbalanced measured pairs (default: 5)")
     parser.add_argument("--classes", type=int, default=1000, help="number of synthetic untouched POJO classes")
-    parser.add_argument("--expected-state", default="installed:primary", help="required ohmyrasp.agent.state property")
     parser.add_argument("--out", type=Path, help="write JSON benchmark report to PATH")
     args = parser.parse_args()
 
@@ -284,8 +281,8 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="ohmyrasp-bench-") as tmp:
         workload_jar = build_synthetic_workload(Path(tmp), args.classes)
         # Unmeasured warmup pair so container image layers and page cache are hot before sampling.
-        warm_a = run_once(workload_jar, args.jar_a, args.classes, exp_sink, args.expected_state)
-        warm_b = run_once(workload_jar, args.jar_b, args.classes, exp_sink, args.expected_state)
+        warm_a = run_once(workload_jar, args.jar_a, args.classes, exp_sink)
+        warm_b = run_once(workload_jar, args.jar_b, args.classes, exp_sink)
         print(
             f"warmup: {args.label_a} ok={warm_a['ok']} state={warm_a.get('state')} | "
             f"{args.label_b} ok={warm_b['ok']} state={warm_b.get('state')}",
@@ -299,12 +296,12 @@ def main() -> int:
         for idx in range(args.runs):
             # Counterbalance execution order: AB on even iterations, BA on odd iterations.
             if idx % 2 == 0:
-                a = run_once(workload_jar, args.jar_a, args.classes, exp_sink, args.expected_state)
-                b = run_once(workload_jar, args.jar_b, args.classes, exp_sink, args.expected_state)
+                a = run_once(workload_jar, args.jar_a, args.classes, exp_sink)
+                b = run_once(workload_jar, args.jar_b, args.classes, exp_sink)
                 order = "AB"
             else:
-                b = run_once(workload_jar, args.jar_b, args.classes, exp_sink, args.expected_state)
-                a = run_once(workload_jar, args.jar_a, args.classes, exp_sink, args.expected_state)
+                b = run_once(workload_jar, args.jar_b, args.classes, exp_sink)
+                a = run_once(workload_jar, args.jar_a, args.classes, exp_sink)
                 order = "BA"
             a["order"] = order
             b["order"] = order
@@ -331,7 +328,7 @@ def main() -> int:
         "host": ctx,
         "classes": args.classes,
         "expected_sink": exp_sink,
-        "expected_state": args.expected_state,
+        "expected_state": EXPECTED_STATE,
         "warmup_pairs": 1,
         "counterbalanced": True,
         "runs_per_side": args.runs,

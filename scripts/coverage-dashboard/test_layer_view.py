@@ -167,12 +167,13 @@ class LayerViewTest(unittest.TestCase):
         self.seed["detectors"] = corpus.document()
         self.report["pack_sha256"] = hashed(self.checks, "", self.seed)
         row = self.report["cases"][self.app]
-        receipt = dict(engine="17", source_java=17, rule="java17_file_sensitive_read", comparisons=1, differences={})
-        row["archive_read_hook"] = receipt
-        row["layers"]["hook"].update(sources={"archive-path": 1}, rules=[receipt["rule"]])
-        self.publish(self.report)
-        self.assertNotIn("SECRET", json.dumps(self.snapshot()["layerReports"][self.sha]))
-        for field, value in (("engine", "primary"), ("source_java", 8), ("comparisons", 0),
+        for rule in ("java17_file_sensitive_read", "readFile_unwanted"):  # the older agent for Java 17, the present one
+            receipt = dict(source_java=17, rule=rule, comparisons=1, differences={})
+            row["archive_read_hook"] = receipt
+            row["layers"]["hook"].update(sources={"archive-path": 1}, rules=[rule])
+            self.publish(self.report)
+            self.assertNotIn("SECRET", json.dumps(self.snapshot()["layerReports"][self.sha]))
+        for field, value in (("rule", "java8_file_sensitive_read"), ("source_java", 8), ("comparisons", 0),
                              ("differences", {"unrelated": {}})):
             row["archive_read_hook"] = {**receipt, field: value}
             self.publish(self.report)

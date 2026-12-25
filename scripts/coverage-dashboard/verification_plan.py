@@ -8,6 +8,7 @@ import time
 import acceptance_diff
 import acceptance_layers
 from cohort_audit import digest, encode, publish
+from policy_comparison import SCENARIOS
 import protection_result
 import stages
 
@@ -108,7 +109,7 @@ def verify(args, run_check, read_bound):
     if args.rule:
         names &= acceptance_layers.for_rule(pack, args.rule) | {
             k for k, row in pack["cases"].items() if any(
-                part.partition("|")[0] == args.rule or pack["expected"][part]["0"][1] == args.rule
+                part.partition("|")[0] == args.rule or pack["expected"][part][SCENARIOS[0]][1] == args.rule
                 for part in row["observations"])}
     if args.case:
         if not set(args.case) <= names:

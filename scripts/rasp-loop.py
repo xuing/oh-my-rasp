@@ -2,9 +2,9 @@
 """Continuous Agent Quality Loop scorecard and regression gate for OhMyRASP.
 
 Measures and enforces the four north-star metrics across all components:
-  1. False Positive Rate == 0 / N (0.0%) on benign corpora + parity checks
+  1. False Positive Rate == 0 / N (0.0%) on benign corpora
   2. Vulnerability Recall == 100% of targeted rule cases (and 12/12 Vulhub replays in --mode full)
-  3. Runtime Performance & Footprint (0 backport invokedynamic, 0 lazy classloads, optional A/B startup bench)
+  3. Runtime Performance & Footprint (0 invokedynamic in the agent JAR, 0 lazy classloads, optional A/B startup bench)
   4. Architecture, Contract, & Doc Integrity == 0 drift (gates + shrink-only ratchets + OpenAPI/RBAC)
 
 Usage:
@@ -24,6 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+import gates  # noqa: E402
 import ratchet_baseline as rb  # noqa: E402
 
 
@@ -56,11 +57,8 @@ def compare_scorecards(prev: dict, curr: dict) -> list[dict]:
     deltas: list[dict] = []
     checks = [
         ("false_positives", "lower_is_better"),
-        ("rule_cases_divergences", "lower_is_better"),
         ("hook_registry_instanceof", "lower_is_better"),
-        ("registry_unmapped_primary", "lower_is_better"),
-        ("backport_hooks_code_bytes", "lower_is_better"),
-        ("primary_hooks_code_bytes", "lower_is_better"),
+        ("registry_unmapped_rules", "lower_is_better"),
         ("strict_go_code_bytes", "lower_is_better"),
     ]
     pm = prev.get("metrics", {})
@@ -99,8 +97,8 @@ def run_scorecard(
     steps: list[dict] = []
     env = {"RASP_AGENT_CACHE": agent_cache}
 
-    # 1. Structural, docs, ratchet, parity, and tooling checks
-    fast_gates = ["docs", "gates", "probe-registry", "agent-evidence", "agent-parity", "agent-tooling"]
+    # 1. Structural, docs, ratchet, and tooling checks
+    fast_gates = ["docs", "gates", "probe-registry", "agent-evidence", "agent-tooling"]
     if mode in ("standard", "full"):
         fast_gates.extend(["daemon", "console", "deploy", "api"])
 
@@ -118,31 +116,26 @@ def run_scorecard(
         "prunable": ratchet_prunable,
     })
 
-    # 3. False-positive corpus + backport zero-invokedynamic + rule-cases recall
+    # 3. The agent's own checks (unit tests, benign corpus, no invokedynamic), then rule-cases recall per JDK
     fp_inputs: int | None = None
     if mode == "quick":
         fp_source = "cached_report"
         fp_count: int | None = measured.get("invariant:fp_report_false_positives")
     else:
         fp_source = "live_corpus"
-        rc_p, out_p, secs_p = run_cmd(["bash", "java-agent/scripts/check-agent.sh", "--line", "java21"], env=env)
-        p_in, p_fp = parse_fp_from_output(out_p)
-        fp_inputs, fp_count = p_in, p_fp
-        live_fp_ok = rc_p == 0 and p_in is not None and p_in > 0 and p_fp == 0
+        rc_a, out_a, secs_a = run_cmd(["bash", "java-agent/scripts/check-agent.sh"], env=env)
+        fp_inputs, fp_count = parse_fp_from_output(out_a)
         steps.append({
-            "name": "agent-primary-fp",
-            "ok": live_fp_ok,
-            "seconds": secs_p,
+            "name": "agent-checks-and-fp",
+            "ok": rc_a == 0 and bool(fp_inputs) and fp_count == 0,
+            "seconds": secs_a,
             "fp_source": fp_source,
             "fp_inputs": fp_inputs,
             "fp_count": fp_count,
-            "tail": out_p.splitlines()[-10:],
+            "tail": out_a.splitlines()[-10:],
         })
 
-        rc_b, out_b, secs_b = run_cmd(["bash", "java-agent/scripts/check-agent.sh", "--line", "java8,java11,java17"], env=env)
-        steps.append({"name": "agent-backports-invokedynamic", "ok": rc_b == 0, "seconds": secs_b, "tail": out_b.splitlines()[-10:]})
-
-        lines = "java21,java8" if mode == "standard" else "java8,java11,java17,java17-on-21,java21,java25"
+        lines = "java21,java8" if mode == "standard" else gates.ALL_LINES
         case_args = ["--benign-only"] if benign_only else []
         rc_rc, out_rc, secs_rc = run_cmd(["bash", "java-agent/scripts/check-agent.sh", "--line", lines, "rule-cases", *case_args], env=env)
         steps.append({"name": "benign-rule-cases" if benign_only else "rule-cases-recall", "ok": rc_rc == 0, "seconds": secs_rc, "lines": lines, "tail": out_rc.splitlines()[-10:]})
@@ -214,11 +207,8 @@ def run_scorecard(
         "metrics": {
             "false_positives": fp_count,
             "fp_corpus_inputs": fp_inputs,
-            "rule_cases_divergences": measured.get("invariant:rule_cases_divergences"),
             "hook_registry_instanceof": measured.get("invariant:hook_registry_instanceof"),
-            "registry_unmapped_primary": measured.get("invariant:registry_unmapped_primary"),
-            "backport_hooks_code_bytes": measured.get("code_bytes:java-agent/shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java"),
-            "primary_hooks_code_bytes": measured.get("code_bytes:java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java"),
+            "registry_unmapped_rules": measured.get("invariant:registry_unmapped_rules"),
             "strict_go_code_bytes": measured.get("code_bytes:api/internal/httpapi/strict.go"),
         },
         "steps": steps,
@@ -231,11 +221,8 @@ def print_scorecard(card: dict, deltas: list[dict] | None) -> None:
     print(f"\n=== OhMyRASP Quality Scorecard (HEAD {card['head']}, mode={card['mode']}) ===")
     print(f"Overall: {'PASS' if card['ok'] else 'FAIL'}")
     print(f"  False Positives (target 0):     {m['false_positives']} / {fp_denom} [{card['fp_source']}]")
-    print(f"  Engine Divergences (ratchet):   {m['rule_cases_divergences']}")
     print(f"  HookRegistry instanceof (0):    {m['hook_registry_instanceof']}")
-    print(f"  Unmapped Wired Rules (0):       {m['registry_unmapped_primary']}")
-    print(f"  BackportHooks code_bytes:       {m['backport_hooks_code_bytes']}")
-    print(f"  OhMyRaspHooks code_bytes:       {m['primary_hooks_code_bytes']}")
+    print(f"  Unmapped Wired Rules (0):       {m['registry_unmapped_rules']}")
     print(f"  strict.go code_bytes:           {m['strict_go_code_bytes']}")
     perf = card.get("performance", {})
     print(f"  Startup A/B Benchmark:          {perf.get('status')} ({perf.get('verdict', perf.get('reason', ''))})")

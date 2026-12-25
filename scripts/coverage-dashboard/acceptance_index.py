@@ -6,11 +6,11 @@ import json
 from pathlib import Path
 import sqlite3
 
+from cohort_audit import save
 from coverage_data import STATUS, VERDICTS, stamp
 import layer_view
 from offline_acceptance import read_bound
 import project_storage
-from recover_advisory_inputs import save
 
 SCHEMA = """
 PRAGMA user_version=3;

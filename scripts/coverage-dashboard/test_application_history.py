@@ -55,7 +55,7 @@ class ApplicationHistoryTest(unittest.TestCase):
             folder = Path(tmp)
             jar = folder / "agent.jar"
             jar.write_bytes(b"reference")
-            table = {"rule|basis": {str(i): [True, "rule", "LOG"] for i in range(8)}}
+            table = {"rule|basis": {i: [True, "rule", "LOG"] for i in replay.policy_comparison.SCENARIOS}}
             pack = dict(schema=1, reference_sha256=replay.sha(jar.read_bytes()), expected={}, smoke={},
                         cases={"app/example": dict(observations=[], status="not-run", paired=False)})
             with patch.object(history, "policy_table", return_value=table):

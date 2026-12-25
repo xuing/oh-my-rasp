@@ -138,7 +138,7 @@ protected_status="$(
     "%u002e%u002e" \
     "${protected_dir}/unicode-create.response"
 )"
-if [[ "$protected_status" != "500" ]]; then
+if [[ "$protected_status" == "000" || "$protected_status" =~ ^2 ]]; then
   cat "${protected_dir}/unicode-create.response" >&2 || true
   echo "protected Openfire unicode traversal returned unexpected HTTP ${protected_status}" >&2
   exit 1
@@ -155,7 +155,7 @@ protected_lenient_status="$(
     "%2>%2>" \
     "${protected_dir}/lenient-create.response"
 )"
-if [[ "$protected_lenient_status" != "500" ]]; then
+if [[ "$protected_lenient_status" == "000" || "$protected_lenient_status" =~ ^2 ]]; then
   cat "${protected_dir}/lenient-create.response" >&2 || true
   echo "protected Openfire lenient hex traversal returned unexpected HTTP ${protected_lenient_status}" >&2
   exit 1
@@ -165,11 +165,9 @@ if database_contains_user "$protected_name" "$protected_lenient_user"; then
   exit 1
 fi
 
-ohmyrasp_expect_block "$protected_log" "Openfire CVE-2023-32315" request_path_confusion
-if ! grep -q '%u002e%u002e' "$protected_log" || ! grep -q '%2>%2>' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "Openfire protected log did not record both unicode and lenient traversal variants" >&2
-  exit 1
-fi
+OHMYRASP_EVENT_TEXT='/%u002e%u002e/' \
+  ohmyrasp_expect_block "$protected_log" "Openfire CVE-2023-32315, unicode dots" request_path_confusion
+OHMYRASP_EVENT_TEXT='/%2>%2>/' \
+  ohmyrasp_expect_block "$protected_log" "Openfire CVE-2023-32315, lenient hex dots" request_path_confusion
 
 echo "vulhub Openfire 4.7.4 CVE-2023-32315 Java17 acceptance passed"

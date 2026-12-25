@@ -5,12 +5,13 @@ import json
 from pathlib import Path
 import subprocess
 
-from cohort_audit import digest, encode
+from cohort_audit import digest, encode, save
 import archive_reads
 import detector_replay
 import jetty_fixture
 import junit_inputs
 import layer_view
+from policy_comparison import SCENARIOS
 import project_storage
 import request_rule_controls
 import servlet_controls
@@ -30,7 +31,7 @@ def combine(results, changes, classifier, servlet):
     for name, row in results.items():
         count = row["comparisons"]
         # A finding present in both sources exercises only one set of policy conditions.
-        direct = 8 * len(row.get("runner_findings", {}))
+        direct = len(SCENARIOS) * len(row.get("runner_findings", {}))
         if direct > count:
             raise ValueError("More runner observations than selected policy inputs")
         policy_sources = {k: n for k, n in (("runner-finding", direct), ("finding", count - direct)) if n}
@@ -73,7 +74,7 @@ def combine(results, changes, classifier, servlet):
         if writes:
             sources["fixture-write"] = writes["comparisons"] + 1
             labels.append(writes["rule"])
-            changed += len(writes["differences"]) + (writes["expected_events"] != writes["candidate_events"])
+            changed += len(writes["differences"]) + jetty_fixture.differ(writes["expected_events"], writes["candidate_events"])
         if name in servlet:
             row["servlet_controls"] = servlet[name]
             for key, result in servlet[name]["namespaces"].items():
@@ -117,8 +118,8 @@ def for_rule(fixture, rule):
     matches = detector_replay.select(fixture, rule)
     selected = {name for name, item in fixture.get("detectors", {}).get("cases", {}).items()
                 if any(matches(check[1]) for check in item["checks"]) or any(matches(gap[0]) for gap in item["gaps"])}
-    selected.update(name for name, profile in fixture.get("archive_reads", {}).items()
-                    if archive_reads.matches(profile, rule))
+    if archive_reads.matches(rule):
+        selected.update(fixture.get("archive_reads", {}))
     for scope, label in ((servlet_controls.FORM, servlet_controls.RULE), (servlet_controls.HEALTH, servlet_controls.ROUTE_RULE),
                          (junit_inputs.FORM, servlet_controls.ENCODING_RULE)):
         if rule == label and scope in fixture.get("servlet", {}).get("cases", {}):
@@ -149,15 +150,15 @@ def impact(fixture, paths):
             names.update(name for name, row in fixture["cases"].items()
                          if any(matches(key.partition("|")[0]) for key in row["observations"]))
         elif filename in ("StreamTypeNames.java", "BeanShellTypes.java"):
-            names.update(for_rule(fixture, "deserialization_gadget_class"))
-        elif filename in ("HostReadPath.java", "HostFileSystem.java", "FileAccessDetector.java",
-                          "BackportFileHooks.java", "FileHooks.java", "ArchiveReadHooks.java"):
-            names.update(for_rule(fixture, "file_sensitive_read"))
-            names.update(for_rule(fixture, "readFile_unwanted"))
+            for rule in ("deserialization_blacklist", "deserialization_gadget_class"):
+                names.update(for_rule(fixture, rule))
+        elif filename in ("HostReadPath.java", "HostFileSystem.java", "FileAccessDetector.java", "FileHooks.java"):
+            for rule in (archive_reads.RULE, archive_reads.OLDER_RULE):
+                names.update(for_rule(fixture, rule))
         elif filename in ("ScriptFileWrite.java", "ContainerDeployment.java"):
             names.update(for_rule(fixture, "writeFile_script"))
             names.add(jetty_fixture.CASE)
-        elif "Servlet" in filename or filename in ("RequestHooks.java", "BackportRequestHooks.java", "AccessorReceivers.java"):
+        elif "Servlet" in filename or filename in ("RequestHooks.java", "AccessorReceivers.java"):
             names.update(fixture.get("servlet", {}).get("cases", {}))
             names.add(jetty_fixture.CASE)
     return sorted(names.intersection(fixture["cases"]))
@@ -165,7 +166,6 @@ def impact(fixture, paths):
 
 def publish(report, jar, data, *, current=True):
     """Only a full check against a sealed candidate may update the dashboard pointer."""
-    from recover_advisory_inputs import save
     if (report["selection"] != "all" or json.loads(data) != report or jar.name != "ohmyrasp-agent-all.jar"
             or jar.parent.name != "sha256-" + report["candidate_sha256"]
             or project_storage.file_digest(jar) != report["candidate_sha256"]):

@@ -69,10 +69,10 @@ class RunnerFindingTest(unittest.TestCase):
                 logs.validate(fixture)
 
     def test_runner_input_is_counted_once_even_if_already_retained_in_an_inventory(self):
-        row = dict(comparisons=16, rules=["ordinary", "another"], changed_pairs=[], replay_status="equal",
+        row = dict(comparisons=8, rules=["ordinary", "another"], changed_pairs=[], replay_status="equal",
                    runner_findings={"ordinary|local": {"log": 3, "block": 2}})
         acceptance_layers.combine({self.case: row}, {}, {}, {})
         layer = row["layers"]["policy"]
-        self.assertEqual(16, layer["comparisons"])
-        self.assertEqual({"runner-finding": 8, "finding": 8}, layer["sources"])
+        self.assertEqual(8, layer["comparisons"])
+        self.assertEqual({"runner-finding": 4, "finding": 4}, layer["sources"])
         self.assertEqual("no-input", row["layers"]["detector"]["status"])

@@ -165,18 +165,18 @@ class RatchetBaselineTest(unittest.TestCase):
     def test_prune_only_tightens_never_raises(self):
         baseline = {
             "code_bytes": {"a.java": 100, "b.go": 200},
-            "invariants": {"rule_cases_divergences": 50},
+            "invariants": {"fp_report_false_positives": 50},
         }
         measured = {
             "code_bytes:a.java": 120,
             "code_bytes:b.go": 150,
-            "invariant:rule_cases_divergences": 40,
+            "invariant:fp_report_false_positives": 40,
         }
         updated, changed = rb.prune_baseline(baseline, measured)
         self.assertEqual(changed, 2)
         self.assertEqual(updated["code_bytes"]["a.java"], 100)
         self.assertEqual(updated["code_bytes"]["b.go"], 150)
-        self.assertEqual(updated["invariants"]["rule_cases_divergences"], 40)
+        self.assertEqual(updated["invariants"]["fp_report_false_positives"], 40)
 
     def test_corpus_floor_only_increases(self):
         key = "fp_report_min_inputs"
@@ -191,26 +191,19 @@ class RatchetBaselineTest(unittest.TestCase):
             self.assertEqual(bool(rb.check_monotonic_against(base, {"floors": {key: actual}})), actual < 12)
         self.assertTrue(rb.check_monotonic_against(base, {}))
 
-    def test_check_monotonic_allows_superseded_facade_only_with_zero_invariant(self):
-        bp = "java-agent/shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java"
-        base = {"code_bytes": {bp: 19621, "other.java": 500}, "invariants": {}}
-        ok = {
-            "code_bytes": {"other.java": 500},
-            "invariants": {"backport_hooks_facade_violations": 0},
-        }
-        self.assertEqual(rb.check_monotonic_against(base, ok), [])
-        missing_inv = {"code_bytes": {"other.java": 500}, "invariants": {}}
-        self.assertEqual(len(rb.check_monotonic_against(base, missing_inv)), 1)
-        relaxed_inv = {
-            "code_bytes": {"other.java": 500},
-            "invariants": {"backport_hooks_facade_violations": 1},
-        }
-        self.assertEqual(len(rb.check_monotonic_against(base, relaxed_inv)), 1)
-        dropped_other = {
-            "code_bytes": {},
-            "invariants": {"backport_hooks_facade_violations": 0},
-        }
-        self.assertEqual(len(rb.check_monotonic_against(base, dropped_other)), 1)
+    def test_check_monotonic_follows_a_replaced_invariant_and_no_other(self):
+        old, new = "registry_unmapped_primary", "registry_unmapped_rules"
+        base = {"invariants": {old: 0, "rule_cases_divergences": 0, "hook_registry_instanceof": 0}}
+        kept = {"hook_registry_instanceof": 0}
+        self.assertEqual(rb.check_monotonic_against(base, {"invariants": {new: 0, **kept}}), [])
+        for invariants, problem in (
+            ({new: 1, **kept}, "raised"),
+            (kept, "deleted"),
+            ({new: 0}, "deleted"),
+        ):
+            with self.subTest(invariants):
+                violation, = rb.check_monotonic_against(base, {"invariants": invariants})
+                self.assertIn(problem, violation)
 
     def test_live_repo_ratchets_are_green(self):
         import json

@@ -17,10 +17,10 @@ class OperandTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
-        self.jar = self.root / "handoff.jar"
-        self.jar.write_bytes(b"original")
-        jar = digest(self.jar.read_bytes())
-        build = "1" * 64
+        self.jar = self.root / "reference.jar"
+        self.jar.write_bytes(b"reference")
+        build = digest(self.jar.read_bytes())
+        jar = digest(b"the older agent that wrote the streams")
         self.checks = self.root / ("sha256-" + build) / "checks"
         self.case = "advisory/example/read.sh"
         self.rule = "java11_script_engine_runtime_execution"
@@ -50,7 +50,7 @@ class OperandTests(unittest.TestCase):
         self.fixture["detectors"]["streams"][digest(b"first")] = digest(raw)
 
     def attach(self):
-        with patch.object(detector_replay, "run", side_effect=lambda j, b, data: {k: v[3] for k, v in data.items()}):
+        with patch.object(detector_replay, "run", side_effect=lambda j, b, data, *_: {k: v[3] for k, v in data.items()}):
             operands.attach(self.fixture, self.jar, "java")
 
     def test_legacy_selection_and_unknown_version(self):
@@ -65,10 +65,10 @@ class OperandTests(unittest.TestCase):
 
     def test_protocol_selection_binds_original_name_rule_and_control(self):
         name = "org.springframework.context.example.TestDocument"
-        self.item.update(rule=types.RULE, basis="non_throwable_constructor")
-        self.event.update(algorithm=types.RULE, hook="OpenWire.createThrowable",
+        self.item.update(rule=types.RECORDED, basis="non_throwable_constructor")
+        self.event.update(algorithm=types.RECORDED, hook="OpenWire.createThrowable",
                           details={"class": name, "decision_basis": self.item["basis"]})
-        self.record["gaps"] = [[types.RULE, "unsupported", 2]]
+        self.record["gaps"] = [[types.RECORDED, "unsupported", 2]]
         self.pin()
         self.assertEqual(operands.recover(self.fixture, types=False), ({}, {}))
         self.attach()
@@ -90,9 +90,9 @@ class OperandTests(unittest.TestCase):
         self.assertNotIn("private", json.dumps(self.fixture))
         self.assertEqual(self.record["gaps"], [[self.rule, "mismatch", 3]])
         self.assertEqual({r[2]: r[4] for r in self.record["checks"]}, {"archived-event": 2, "control": 1})
-        with patch.object(detector_replay, "run", side_effect=lambda j, b, data: dict.fromkeys(data, "-")) as run:
+        with patch.object(detector_replay, "run", side_effect=lambda j, b, data, *_: dict.fromkeys(data, "-")) as run:
             results, _ = detector_replay.replay("java", self.jar, self.fixture, [self.case], None)
-            self.assertIn("private\nmonthly total", [v[2] for v in run.call_args.args[-1].values()])
+            self.assertIn("private\nmonthly total", [v[2] for v in run.call_args.args[2].values()])
             self.assertEqual(len(results[self.case]["changed"]), 1)
         self.source.write_bytes(b"changed")
         with self.assertRaises(ValueError):
@@ -144,6 +144,6 @@ class OperandTests(unittest.TestCase):
     def test_calibration_rejects_either_wrong_control_or_missing_positive(self):
         for result in ("-", self.rule):
             with patch.object(detector_replay, "run", side_effect=lambda j, b, data: dict.fromkeys(data, result)):
-                with self.assertRaisesRegex(ValueError, "historical classifier"):
+                with self.assertRaisesRegex(ValueError, "reference agent did not confirm"):
                     operands.attach(self.fixture, self.jar, "java")
             self.assertFalse(self.record["checks"])

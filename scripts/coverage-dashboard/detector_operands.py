@@ -5,14 +5,14 @@ import json
 from pathlib import Path
 import re
 
-from cohort_audit import digest, encode
+from cohort_audit import digest, encode, save
 from coverage_data import valid_sha
 from detector_fields import bindings, intact
 import project_storage
 import protocol_types
 
 
-# Rule family -> emitting hook, original field, isolated classifier, normal control.
+# Rule of an older agent, without its Java version -> emitting hook, original field, isolated classifier, normal control.
 SPECS = {
     "script_engine_runtime_execution": ("ScriptEngine.eval", "script", "script-text", "monthlyReport.total"),
     "jdbc_h2_code_execution": ("org.h2.jdbc.JdbcConnection.<init>", "jdbc_url", "jdbc-text", "jdbc:h2:mem:reports"),
@@ -86,7 +86,7 @@ def streams(fixture, *, types=False):
             expected[key][item["rule"], item["basis"], item["archived_action"]] += item["count"]
     for key, decisions in sorted(expected.items()):
         if key in shared or len(owners[key]) != 1 or not any(
-                rule_parts(rule) or (types and rule == protocol_types.RULE) for rule, _, _ in decisions):
+                rule_parts(rule) or (types and rule == protocol_types.RECORDED) for rule, _, _ in decisions):
             continue
         token = fixture["detectors"]["streams"][key]
         if token is None:
@@ -148,18 +148,19 @@ def resolve(fixture):
     return inputs
 
 
-def attach(fixture, handoff, java):
+def attach(fixture, jar, java):
     import detector_replay
 
-    expected = fixture["runner_findings"]["jar_sha256"]
-    if "recorded_operands" in fixture or project_storage.file_digest(handoff) != expected:
-        raise ValueError("Expected an unextended pack and the original handoff JAR")
+    expected = fixture["reference_sha256"]
+    if "recorded_operands" in fixture or project_storage.file_digest(jar) != expected:
+        raise ValueError("Expected an unextended pack and its reference JAR")
     inputs, linked = recover(fixture, types=True)
     if not inputs:
         raise ValueError("No complete archived operands")
-    observed = detector_replay.run(java, handoff, inputs)
-    if observed != {k: v[3] for k, v in inputs.items()} or project_storage.file_digest(handoff) != expected:
-        raise ValueError("The historical classifier did not confirm every input and control")
+    observed = detector_replay.run(java, jar, inputs)
+    if (not all(detector_replay.agrees(row, observed[key]) for key, row in inputs.items())
+            or project_storage.file_digest(jar) != expected):
+        raise ValueError("The reference agent did not confirm every input and control")
     ext = fixture["detectors"]
     if ext["inputs"].keys() & inputs.keys():
         raise ValueError("Existing input would be overwritten")
@@ -184,16 +185,15 @@ def attach(fixture, handoff, java):
 
 if __name__ == "__main__":
     from offline_acceptance import read_bound
-    from recover_advisory_inputs import save
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pack", type=Path)
-    parser.add_argument("--handoff-jar", type=Path, required=True)
+    parser.add_argument("--jar", type=Path, required=True, help="The pack's reference JAR")
     parser.add_argument("--java", default="java")
     args = parser.parse_args()
     source = args.pack.resolve(strict=True)
     data = json.loads(read_bound(source, source.stem))
-    attach(data, args.handoff_jar.resolve(strict=True), args.java)
+    attach(data, args.jar.resolve(strict=True), args.java)
     body = encode(data)
     dest = source.with_name(digest(body) + ".json")
     project_storage.guard_output(dest, "candidates")
