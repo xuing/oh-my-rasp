@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.regex.Pattern;
 
 /**
@@ -36,6 +37,9 @@ public final class Index {
   /** The number of texts and the characters in one of them for which there is room in the place of a value. */
   private static final int MOST = 1 << 20;
   private static final int LONGEST = (1 << 22) - 1;
+  /** At so many places a piece is looked for, and so many texts with it are looked at. */
+  private static final int PLACES = 1 << 10;
+  private static final int AROUND = 1 << 5;
   /** Without one of these a text only says something, wherever in a page it ends up. */
   private static final Pattern RUNS = Pattern.compile("[<\"'`(;]|[apst]\\s*:|/\\s*/|(?:\\bon|[.\\]])\\w*\\s*=|(?:[\\s,:?{}>/\\[=\\x7f-\\uffff][\\w$]*\\s*|[-+*/%|^?>&])=\\s*[^\\s=&]");
   /** Each character in the one case in which everything is compared. */
@@ -55,7 +59,7 @@ public final class Index {
   private final BitSet own = new BitSet();
   /** Those that it sent as such if we read a message right. We do not know the language of a message. */
   private final BitSet guessed = new BitSet();
-  /** What was sent as a single letter. Some programs have no longer name. */
+  /** What was sent as a single letter. Some programs have no longer name, and a star in a directory is everybody. */
   private final Map<Character, Input> letters = new HashMap<>();
   private int[] marks = new int[32];
   private int count;
@@ -113,7 +117,7 @@ public final class Index {
   boolean add(int number, int from, int to, boolean isOwn) {
     Input source = texts.get(number);
     int length = to - from;
-    if (length == 1 && isOwn && Part.isWordCharacter(source.text().charAt(from))) letters.putIfAbsent(source.text().charAt(from), new Input(source.place(), source.text().substring(from, to)));
+    if (length == 1 && isOwn && (Part.isWordCharacter(source.text().charAt(from)) || source.text().charAt(from) == '*' && source.isFilledIn())) letters.putIfAbsent(source.text().charAt(from), new Input(source.place(), source.text().substring(from, to)));
     if (length < 2) return false;
     long hash = Hash.of(source.text(), from, to);
     long place = (long) number << 44 | (long) from << 22 | length;
@@ -261,6 +265,7 @@ public final class Index {
    */
   void find(String text, Look look, Found found) {
     if (text.length() == 1 && letters.get(fold(text.charAt(0))) instanceof Input letter) found.at(letter, 0, 1);
+    findStars(text, found);
     if (text.length() < 2 || count == 0) return;
     boolean shared = look != Look.PIECES;
     String folded = fold(text);
@@ -289,6 +294,11 @@ public final class Index {
     }
   }
 
+  /** Finds where a directory is asked for {@code (uid=*)}, which is everybody, when somebody sent a star. */
+  private void findStars(String text, Found found) {
+    if (letters.get('*') instanceof Input star) for (int at = text.indexOf("=*)"); at >= 0; at = text.indexOf("=*)", at + 1)) found.at(star, at + 1, at + 2);
+  }
+
   /** Finds the stretches that are almost all of {@code input}, and everything from the first to the last when they are most of the text. */
   private static void findMost(Operand operand, Input input, int length, Found found) {
     var common = new BitSet();
@@ -311,6 +321,7 @@ public final class Index {
    * @param look whether to look for the stretches that each text has in common with this one, too
    */
   void findEach(String text, Look look, Found found) {
+    findStars(text, found);
     if (text.length() < 2 || count == 0) return;
     boolean shared = look == Look.STRETCHES || look == Look.WHOLE;
     String folded = fold(text);
@@ -348,6 +359,22 @@ public final class Index {
   private static boolean isReadBetter(int[] ends, int from, int end) {
     for (int at = Math.max(0, from - 2); at < from; at++) if (ends[at] >= end) return true;
     return ends[from] > end;
+  }
+
+  /** What the client sent as such with {@code piece} in it. Nobody has to look at more than a few. */
+  List<Input> around(String piece) {
+    var places = new TreeSet<Long>(); // the number of the text, and where in it the piece stands
+    for (int number = 0; number < texts.size() && places.size() < PLACES; number++) {
+      String text = texts.get(number).text();
+      for (int at = text.indexOf(piece); at >= 0 && places.size() < PLACES; at = text.indexOf(piece, at + 1)) places.add((long) number << 22 | at);
+    }
+    var around = new ArrayList<Input>();
+    for (int value = own.nextSetBit(0); value >= 0 && around.size() < AROUND; value = own.nextSetBit(value + 1)) {
+      long begin = values[value] >>> 22;
+      Long place = places.ceiling(begin);
+      if (place != null && place + piece.length() <= begin + length(value)) around.add(input(value, begin(value)));
+    }
+    return around;
   }
 
   /** Whether {@code text} is one of the values. */

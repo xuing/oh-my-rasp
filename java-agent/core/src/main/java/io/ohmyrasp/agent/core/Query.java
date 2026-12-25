@@ -19,6 +19,8 @@ public record Query(String text, Language language) implements Operation {
       "truncate", "show", "describe", "desc", "values", "call", "use", "set");
   private static final List<String> BEFORE_A_STATEMENT = List.of("explain", "analyze", "plan", "for", "as");
   private static final List<String> BEFORE_A_TABLE = List.of("from", "join", "as");
+  /** What stands in front of the filters that a directory puts together. */
+  private static final List<String> BEFORE_A_FILTER = List.of("&", "|", "!");
 
   @Override
   public List<String> texts() {
@@ -50,11 +52,36 @@ public record Query(String text, Language language) implements Operation {
   public boolean isAll(String text, Part part) {
     if (part.covers(0, text.length())) return true;
     Tokens tokens = Tokens.of(text, language);
-    int first = tokens.at(part.from());
-    if (first == tokens.list().size() || !tokens.isOneOf(first, STATEMENTS)) return false;
-    boolean isInside = first > 0 && tokens.is(first - 1, '(');
-    int before = first - (isInside ? 2 : 1);
-    return (before < 0 || tokens.is(before, ';') || tokens.isOneOf(before, isInside ? BEFORE_A_TABLE : BEFORE_A_STATEMENT)) && tokens.areClosed(part);
+    if (!tokens.areClosed(part)) return false;
+    int first = tokens.behindComments(tokens.at(part.from()));
+    int behind = tokens.at(part.to());
+    // Whoever may write a filter between parentheses of the program leaves out his own.
+    boolean isInside = language == Language.LDAP && first > 0 && behind < tokens.list().size() && tokens.is(first - 1, '(') && tokens.is(behind, ')');
+    return isInside || mayBegin(tokens, first);
+  }
+
+  /** Whether the part only leaves open how a name in a directory goes on, as {@code jo*} does. That is how people look for each other. */
+  boolean isPattern(Part part) {
+    Tokens tokens = Tokens.of(text, language);
+    for (int i = tokens.at(part.from()); i < tokens.list().size() && tokens.list().get(i).from() < part.to(); i++) {
+      if (language != Language.LDAP || tokens.list().get(i).kind() == Kind.SYMBOL && !tokens.is(i, '*')) return false;
+    }
+    return true;
+  }
+
+  /** Whether token number {@code first} is the beginning of a whole query, or of one in another, and can be nothing else. */
+  static boolean mayBegin(Tokens tokens, int first) {
+    if (first >= tokens.list().size()) return false;
+    int before = first - 1;
+    if (tokens.language() == Language.LDAP) {
+      return tokens.is(first, '(') && (before < 0 || tokens.is(before, '(') || tokens.is(before, ')') || BEFORE_A_FILTER.contains(tokens.text(tokens.list().get(before)).trim()));
+    }
+    if (!tokens.isOneOf(first, STATEMENTS)) return false;
+    // Programs write there who asked.
+    while (before >= 0 && tokens.isComment(before)) before--;
+    boolean isInside = before >= 0 && tokens.is(before, '(');
+    if (isInside) before--;
+    return before < 0 || tokens.is(before, ';') || tokens.isOneOf(before, isInside ? BEFORE_A_TABLE : BEFORE_A_STATEMENT);
   }
 
   /** Whether {@code part} contains an instruction to the database to run code. */

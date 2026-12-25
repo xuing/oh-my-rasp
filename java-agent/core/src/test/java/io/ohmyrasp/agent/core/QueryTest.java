@@ -123,4 +123,152 @@ class QueryTest {
   void aListMayBeSentWithItsParentheses() {
     sql("select * from shop where id in (3,5,8)").sends("query ids", "(3,5,8)").writes("select * from shop where id in ").isAllowed();
   }
+
+  // What people do with products every day. The texts are those of the products.
+
+  private static final String TYPED = "select datname, pg_database_size(datname) as size from pg_database where datname like '%post%' order by 2 desc";
+
+  /** Metabase says in front of each statement who asked, and so does a tracer such as Datadog's. */
+  @Test
+  void aCommentInFrontOfAStatementAsksNothing() {
+    for (String comment : List.of("-- Metabase:: userID: 1 queryType: native queryHash: 762c5f\n", "/*dddbs='shop',traceparent='00-1'*/ ", "-- a\n/* b */")) {
+      sql(comment + TYPED).sends("parameter query", TYPED).isRecorded(Choice.QUERY_GRAMMAR);
+      sql(comment + TYPED).sends("parameter query", TYPED).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+      String explained = "-- how large are they?\n" + TYPED;
+      sql(comment + explained).sends("parameter query", explained).isRecorded(Choice.QUERY_GRAMMAR);
+    }
+    // MySQL runs what stands in this one, and then the statement is no longer the first thing.
+    sql("/*!50000 select 1 union */ select 2").sends("parameter query", "select 2").isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
+  /** Jenkins looks for the groups of somebody by his whole name in the directory. */
+  @Test
+  void aNameInADirectoryHoldsEqualsSigns() {
+    String group = "(| (member=cn=Philip J. Fry,ou=people,dc=planetexpress,dc=com) (uniqueMember=cn=Philip J. Fry,ou=people,dc=planetexpress,dc=com) (memberUid=fry))";
+    query(Language.LDAP, group).sends("parameter rootDN", "dc=planetexpress,dc=com").sends("parameter base", "ou=people").sends("parameter user", "fry").byStranger().isAllowed();
+    query(Language.LDAP, "(member=cn=a*,dc=example)").sends("parameter base", "dc=example").byStranger().isAllowed();
+    // A star asks for everybody, and the first equals sign says of what.
+    query(Language.LDAP, "(member=cn=*,dc=example)").sends("parameter user", "cn=*,dc=example").isBlocked(Choice.QUERY_GRAMMAR);
+    query(Language.LDAP, "(&(uid=kim)(role=admin))").sends("parameter filter", "role=admin").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
+  /** Whoever logs in as a star is the first one in the directory, or anybody whose password he has, as in CVE-2015-1169. */
+  @Test
+  void aStarInADirectoryIsEverybody() {
+    for (String name : List.of("*", "k*", "*admin*")) {
+      var login = query(Language.LDAP, "(&(objectClass=person)(uid=" + name + "))").sends("parameter username", name);
+      login.isBlocked(Choice.QUERY_GRAMMAR);
+      login.byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+      login.byPeer().isBlocked(Choice.QUERY_GRAMMAR);
+      // People who are in look for each other like that.
+      login.byUser().isRecorded(Choice.QUERY_GRAMMAR);
+    }
+    query(Language.LDAP, "(&(uid=*)(userPassword=*))").sends("parameter username", "*").sends("parameter a", "(&(uid=*)(userPassword=*))").isBlocked(Choice.QUERY_GRAMMAR);
+    // The program asks for everybody by itself, and a browser says that it takes everything.
+    query(Language.LDAP, "(&(objectClass=*)(uid=kim))").sends("parameter username", "kim").sends("header accept", "*").byStranger().isAllowed();
+    query(Language.LDAP, "(&(objectClass=*)(uid=kim))").sends("parameter username", "kim").sends("parameter show", "*").writes("(&(objectClass=*)(uid=").byStranger().isAllowed();
+    // In Windows a name has its domain in front.
+    for (String name : List.of("CORP\\kim", "CORP\\\\kim", "\\5ckim")) query(Language.LDAP, "(sAMAccountName=" + name + ")").sends("parameter username", name).byStranger().isAllowed();
+    for (String name : List.of("kim\\", "kim\\*", "kim\\)")) query(Language.LDAP, "(&(uid=" + name + ")(ou=a))").sends("parameter username", name).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
+  /** Nexus and Keycloak have a field for a filter of one's own. Nexus puts parentheses around it, so people leave them out. */
+  @Test
+  void aFilterMayHaveAPlaceForAnother() {
+    String nexus = "(&(objectClass=inetOrgPerson)(uid=*)(%s))";
+    String keycloak = "(&%s(objectclass=inetOrgPerson))";
+    for (String typed : List.of("(|(uid=fry)(uid=leela))", "|(uid=fry)(uid=leela)", "uid=fry", "mail=*@company.example", "(mail=*)")) {
+      query(Language.LDAP, String.format(nexus, typed)).sends("parameter filter", typed).byUser().isRecorded(Choice.QUERY_GRAMMAR);
+      query(Language.LDAP, String.format(nexus, typed)).sends("parameter filter", typed).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    }
+    query(Language.LDAP, String.format(keycloak, "(|(uid=fry)(uid=leela))")).sends("parameter filter", "(|(uid=fry)(uid=leela))").byUser().isRecorded(Choice.QUERY_GRAMMAR);
+    query(Language.LDAP, "(&(entryUUID=b534c48c-e2f2-103a-89fe-43d63504dec8)(|(uid=fry)(uid=leela)))").sends("parameter filter", "(|(uid=fry)(uid=leela))").byUser().isRecorded(Choice.QUERY_GRAMMAR);
+    // Where the program wants a value, nobody gets to write a filter.
+    for (String typed : List.of("*)(uid=*", "kim)(|(uid=*)", "*)(|(role=admin", "kim)", "(kim")) {
+      query(Language.LDAP, "(&(uid=" + typed + ")(objectClass=person))").sends("parameter user", typed).byUser().isBlocked(Choice.QUERY_GRAMMAR);
+    }
+  }
+
+  /** To show a page of a table, a console counts the lines first. */
+  @Test
+  void whatStandsAroundHisStatementIsNotHis() {
+    String typed = "select state, count(*) from orders -- by state\ngroup by state";
+    for (String text : List.of("SELECT COUNT(*) FROM (" + typed + ") total", "-- asked by kim\n" + typed + "\nLIMIT 100", "/* -- */ " + typed)) {
+      sql(text).sends("body", "{\"sql\": \"" + typed.replace("\n", "\\n") + "\"}").isRecorded(Choice.QUERY_GRAMMAR);
+      sql(text).sends("parameter sql", typed).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    }
+    // A value that breaks out does not become better by a statement beside it.
+    sql("select state, count(*) from orders where state = 'x' or lower('a') = 'a'").sends("parameter sql", "select state, count(*) from orders where state = 'x' or lower('a') = 'a'")
+        .sends("parameter state", "x' or lower('a') = 'a").byUser().isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
+  /** People leave places open in what they write, and schedulers and maps fill them in. */
+  @Test
+  void aStatementMayHavePlacesThatTheProgramFillsIn() {
+    String scheduled = "select state, count(*) as size from orders where state <> '${who}' group by state order by 2 desc";
+    String view = "select id, name, size * 2 as twice, geom from places where state = '%state%' and size < %size%";
+    String[][] uses = {
+        {scheduled, "select state, count(*) as size from orders where state <> ? group by state order by 2 desc"},
+        {scheduled, "select state, count(*) as size from orders where state <> 'closed' group by state order by 2 desc"},
+        {view, "select * from (select id, name, size * 2 as twice, geom from places where state = 'open' and size < 100\n) as \"vtable\" where 1 = 0"},
+        {"select count(*) from orders where (id in (${ids}) or id > :least) and day = #{day}", "select count(*) from orders where (id in (3, 5, 8) or id > ?) and day = ?"},
+        {"select max(a) from {{table}} where b = {{b}} and lower(c) = 'x'", "select max(a) from orders where b = 5 and lower(c) = 'x' LIMIT 100"}};
+    for (String[] use : uses) {
+      sql(use[1]).sends("parameter task", "{\"name\": \"daily\", \"sql\": \"" + use[0] + "\"}").byUser().isRecorded(Choice.QUERY_GRAMMAR);
+      sql(use[1]).sends("parameter sql", use[0]).isRecorded(Choice.QUERY_GRAMMAR);
+      sql(use[1]).sends("parameter sql", use[0]).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    }
+    // Somebody else's value may not go beyond the place that was left open, whoever wrote the statement.
+    sql("select state from orders where state = 'x' or lower('a') = 'a'").sends("parameter sql", "select state from orders where state = '${who}'").sends("parameter who", "x' or lower('a') = 'a").byUser()
+        .isBlocked(Choice.QUERY_GRAMMAR);
+    // Here the program began the statement.
+    sql("select name from users where id = 1 or lower(name) = 'x'").sends("parameter filter", "${id} or lower(name) = 'x'").byUser().isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
+  /** GeoServer lets everybody filter a map, in a language that looks much like SQL, and writes the statement itself. */
+  @Test
+  void aProgramMayTranslateAFilter() {
+    String[][] uses = {
+        {"strToLowerCase(name) LIKE '%brien%' OR name = 'a < b; SELECT 1 -- x'",
+            "SELECT count(*) AS gt_result_ FROM (SELECT * FROM \"public\".\"places\" WHERE (lower(\"name\") LIKE '%brien%' OR (\"name\" = 'a < b; SELECT 1 -- x' AND \"name\" IS NOT NULL )) LIMIT 1000000) gt_limited_"},
+        {"DWITHIN(geom, POINT(36.6 136.7), 5000, meters) AND state IN ('closed', 'it''s')",
+            "SELECT \"id\",\"name\",\"state\",\"size\",encode(ST_AsEWKB(\"geom\"), 'base64') as \"geom\" FROM \"public\".\"places\" WHERE (ST_DWithin(\"geom\",ST_GeomFromText('POINT (136.7 36.6)', 4326),0.04986684276590288) AND (\"state\" IN ('closed', 'it''s') AND \"state\" IS NOT NULL )) LIMIT 1000000"},
+        {"name LIKE 'O''Brien%' AND size < 5", "SELECT \"id\" FROM \"public\".\"places\" WHERE (\"name\" LIKE 'O''Brien%' AND \"size\" < 5.0)"},
+        {"(name = 'a' OR name = 'b') AND size >= 5", "SELECT \"id\" FROM \"public\".\"places\" WHERE ((\"name\" = 'a' OR \"name\" = 'b') AND \"size\" >= 5)"},
+        {"size <> 5 AND NOT (state IN ('a','b'))", "SELECT \"id\" FROM \"public\".\"places\" WHERE (\"size\" <> 5 AND NOT (\"state\" IN ('a','b')))"}};
+    for (String[] use : uses) sql(use[1]).sends("parameter CQL_FILTER", use[0]).byStranger().isAllowed();
+    // CVE-2023-25157: what is a text in the filter is none in the statement.
+    String attack = "strStartsWith(name,'x'') = true and 1=(SELECT CAST ((SELECT version()) AS integer)) -- ') = true";
+    sql("SELECT count(*) FROM \"public\".\"places\" WHERE (\"name\"::text LIKE 'x') = true and 1=(SELECT CAST ((SELECT version()) AS integer)) -- %') = true").sends("parameter CQL_FILTER", attack).byStranger()
+        .isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
+  /** Somebody who knows how we look sends a text along that explains what he does. Then he wrote that, too. */
+  @Test
+  void whateverExplainsAnAttackIsTheAttackersAsWell() {
+    String program = "select id from orders where state = 'x' order by (select sleep(5)), name";
+    // The program cuts the list and puts each piece into the statement. He knows the statement.
+    String list = "(select sleep(5));name";
+    sql(program).sends("parameter sort", list).byUser().isBlocked(Choice.QUERY_GRAMMAR);
+    sql(program).sends("parameter sort", list).sends("parameter a", "select id from orders where state = 'x' /* (select sleep(5)) */").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    sql(program).sends("parameter sort", list).sends("parameter a", "select id from orders where state = 'x' /* (select sleep(5)) */").byUser().isRecorded(Choice.QUERY_GRAMMAR);
+    for (String filter : List.of("name = 'a' and (select sleep(5)) = 1", "state = 'x' order by (select sleep(5))", "(select sleep(5)) > 1", "name in ((select sleep(5)))")) {
+      sql(program).sends("parameter sort", list).sends("parameter a", filter).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    }
+    // A condition of his own is no comparison of a column that the program chose.
+    for (String filter : List.of("0 = 0", "name = 5 and 0 = 0", "name 0 = 0", "x > 0 or 0 = 0")) {
+      sql("select id from orders where id = 5 or 0 = 0").sends("parameter list", "7;5 or 0 = 0").sends("parameter a", filter).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+      sql("select id from orders where id = 0 = 0").sends("parameter list", "7;0 = 0").sends("parameter a", filter).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+      sql("select id from orders where 0 = 0").sends("parameter list", "7;0 = 0").sends("parameter a", filter).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    }
+  }
+
+  /** A page for searching lets people choose how to compare. */
+  @Test
+  void aComparisonMayBeChosenFromAList() {
+    for (String sign : List.of(">=", "<=", "<>", "!=", "not in", "is not null")) sql("select * from orders where size " + sign + " (5)").sends("parameter op", sign).byStranger().isAllowed();
+    for (String sign : List.of("--", "/*", "||", "null is null", "not in (1) or size", ">= all")) {
+      sql("select * from orders where size " + sign + " (5)").sends("parameter op", sign).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    }
+  }
 }

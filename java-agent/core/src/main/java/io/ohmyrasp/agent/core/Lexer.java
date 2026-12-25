@@ -30,6 +30,8 @@ final class Lexer {
   /** In so many texts stands the code that is being cut. */
   private int within;
   private int missesBrace;
+  /** Whether the last sign was the one between a name and its value. */
+  private boolean isValue;
   private boolean missesEnd;
   private boolean isLost;
 
@@ -147,12 +149,22 @@ final class Lexer {
     int end = language == Language.SQL ? endInDialect(from) : -1;
     if (end > 0) return add(Kind.LITERAL, from, end, true);
     boolean escapes = language == Language.SHELL || language == Language.PAGE;
-    if (language.inWord(c) || escapes && c == '\\') {
-      int to = from;
-      while (to < text.length() && (language.inWord(text.charAt(to)) || escapes && text.charAt(to) == '\\')) to += escapes && text.charAt(to) == '\\' ? 2 : 1;
-      return add(Character.isDigit(c) ? Kind.NUMBER : Kind.WORD, from, Math.min(to, text.length()), true);
-    }
+    int to = from;
+    while (to < text.length() && (inWord(to) || escapes && text.charAt(to) == '\\')) to += escapes && text.charAt(to) == '\\' ? 2 : 1;
+    if (to > from) return add(Character.isDigit(c) ? Kind.NUMBER : Kind.WORD, from, Math.min(to, text.length()), true);
+    if ("()=".indexOf(c) >= 0) isValue = c == '=';
     return add(Kind.SYMBOL, from, from + 1, true);
+  }
+
+  /**
+   * A value in the filter of a directory may be a whole name such as {@code cn=kim,dc=example}, or {@code DOMAIN\kim}. A
+   * backslash only matters there when it takes away what one of the signs behind it means.
+   */
+  private boolean inWord(int at) {
+    char c = text.charAt(at);
+    if (language != Language.LDAP || !isValue || c != '=' && c != '\\') return language.inWord(c);
+    while (at < text.length() && text.charAt(at) == '\\') at++;
+    return at < text.length() && "()*".indexOf(text.charAt(at)) < 0;
   }
 
   /** Whether a word of a command begins at {@code at}, and not in the middle of another. */

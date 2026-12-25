@@ -58,6 +58,11 @@ public interface Request {
       return MESSAGE.equals(place);
     }
 
+    /** Whether somebody may have typed it. Programs fill in the headers, except for the login. */
+    boolean isFilledIn() {
+      return place != null && (!place.startsWith("header ") || place.equalsIgnoreCase("header authorization"));
+    }
+
     /** How much it tells about the client. Every request has an address, and every page is asked for by one. */
     int weight() {
       return isReturnAddress() ? 0 : "path".equals(place) ? 1 : HEAVIEST;

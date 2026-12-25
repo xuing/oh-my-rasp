@@ -62,6 +62,8 @@ This is the whole policy. Each line is also the name of a rule, the one you see 
 
 The program may decide everything, and so may an author the agent cannot name: it blames nobody without evidence. When nobody can explain something grave, such as which program starts, the agent records it once for each place in the program. Content may do what documents and scripts are for, which is to read, to ask and to compute. It may not run programs or change the machine.
 
+Filling in a value decides nothing, and neither does choosing how to compare, as in `>=` or `is not null`. The same holds when the program has a language for questions of its own and writes the query itself, as GeoServer does with `CQL_FILTER`: the agent then finds the client's comparisons behind the program's names.
+
 The path of a request is read twice: first by the login, then by the server that looks for the page. `mislead_check` stops a path that the two may read differently, because an ordinary client does not write one:
 
 - a step `.` or `..`, encoded or not, and a control character
@@ -82,8 +84,9 @@ Some products exist to do what would be an attack elsewhere: a database console 
 
 | Rules | Recorded, not blocked, when |
 |---|---|
-| `query_grammar`, `write_code`, `run_script`, `deploy` | a user who is logged in sends the **whole** query, script or application. A piece that breaks out of a value is blocked for everybody. |
+| `query_grammar`, `write_code`, `run_script`, `deploy` | a user who is logged in sends the **whole** query, script or application. The program may have filled in places that he left open, such as `${day}`. A piece that breaks out of a value is blocked for everybody. |
 | `query_grammar`, and scripts in a programming language | the agent cannot tell whether the client is logged in, and it sends the whole question. If the agent knows that nobody is logged in, it blocks. |
+| `query_grammar` | a logged-in user looks for `jo*` in a directory. Anybody else could log in as `*` that way, so it is blocked. |
 | `write_runnable` | a logged-in user edits a page, and the program's own code knows how the names of pages end. |
 | `read_elsewhere`, `write_elsewhere` | the agent cannot tell whether the client is logged in, and it gives the **whole** path to an ordinary file. For a logged-in user that passes without a record, unless it puts code in place. Somebody who is known not to be logged in is blocked. A path with `../`, or a place of the operating system, is blocked for everybody. |
 | `read_private` | a logged-in user reads by its whole path what the program itself wrote and keeps for itself. |
@@ -95,6 +98,8 @@ Some products exist to do what would be an attack elsewhere: a database console 
 What a script does while it runs is judged by the same four questions. A script of a logged-in user may start programs, and the agent records it.
 
 The agent knows a login from the servlet API (`getUserPrincipal`), Spring Security, Apache Shiro and OFBiz. If your product has a login of its own, the agent reads *not known*, which is stricter than *logged in*.
+
+A client that shows a secret from the program's settings counts as logged in, too. That is how a scheduler such as XXL-JOB proves itself to the machines that run its jobs. The secret has to be one that a machine made: at least 16 characters, with digits among the letters. Anybody can try out words, so a token such as `default_token` or `my-shop-2024` proves nothing, and those machines then refuse the scripts that they are sent. `openssl rand -hex 16` makes a good one.
 
 **A form that another site sends does not count as the wish of whoever is logged in.** An attacker can have a page of his own send a form to your server from the browser of a logged-in person, and the browser may add the login. When the browser says that the form comes from another site (`Sec-Fetch-Site: cross-site`), the agent treats the client like somebody who is not logged in. What it would only record is then blocked, such as a whole script for a console. This holds for a `POST` that a plain form can send. It does not hold for JSON or for a request with a bearer token, so a front end at another address than its server goes on as before. A link counts as the wish of whoever follows it.
 

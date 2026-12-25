@@ -28,30 +28,66 @@ public record Part(Author author, int from, int to, String known, String place) 
     Look look = operation.look(index);
     boolean shared = look == Look.STRETCHES || look == Look.WHOLE;
     var known = new Part[text.length()];
-    if (seen.request() instanceof Request request) request.index().find(text, look, (input, from, to) -> mark(known, Author.OUTSIDE, input, from, to));
+    if (seen.request() instanceof Request request) request.index().find(text, look, (input, from, to) -> mark(known, new Part(Author.OUTSIDE, from, to, input.text(), input.place())));
     var operand = new Operand(text);
     Author rest = Author.UNKNOWN;
     if (seen.content() instanceof Content content) {
       Author author = content.author();
-      if (content.text() != null) operand.find(new Input(null, content.text()), shared, (input, from, to) -> mark(known, author, input, from, to));
+      if (content.text() != null) operand.find(new Input(null, content.text()), shared, (input, from, to) -> mark(known, new Part(author, from, to, input.text(), null)));
       // Content that cannot be shown cannot be searched either. What nobody else wrote came out of it.
       else rest = author;
     }
-    if (readsCode) findCode(text, index, seen, (input, from, to) -> mark(known, Author.PROGRAM, input, from, to));
+    if (readsCode) findCode(text, index, seen, (input, from, to) -> mark(known, new Part(Author.PROGRAM, from, to, input.text(), null)));
 
+    List<Part> parts = parts(known, rest);
+    if (readsCode && operation instanceof Query query && seen.request() instanceof Request request && readAround(parts, known, query, request.index())) parts = parts(known, rest);
+    // A script that nobody wrote shares words with every program. That does not make it partly the program's.
+    boolean isNobodys = rest == Author.UNKNOWN && operation.isCode(index) && parts.stream().anyMatch(part -> part.author == Author.UNKNOWN)
+        && parts.stream().allMatch(part -> part.author == Author.UNKNOWN || part.author == Author.PROGRAM && part.isWordOf(text));
+    return isNobodys ? List.of(new Part(rest, 0, text.length(), null, null)) : parts;
+  }
+
+  private static List<Part> parts(Part[] known, Author rest) {
     var parts = new ArrayList<Part>();
-    for (int from = 0, to; from < text.length(); from = to) {
+    for (int from = 0, to; from < known.length; from = to) {
       to = from + 1;
-      while (to < text.length() && known[to] == known[from]) to++;
+      while (to < known.length && known[to] == known[from]) to++;
       Part whole = known[from];
       parts.add(whole == null
           ? new Part(rest, from, to, null, null)
           : new Part(whole.author, from, to, whole.known, whole.place));
     }
-    // A script that nobody wrote shares words with every program. That does not make it partly the program's.
-    boolean isNobodys = rest == Author.UNKNOWN && operation.isCode(index) && parts.stream().anyMatch(part -> part.author == Author.UNKNOWN)
-        && parts.stream().allMatch(part -> part.author == Author.UNKNOWN || part.author == Author.PROGRAM && part.isWordOf(text));
-    return isNobodys ? List.of(new Part(rest, 0, text.length(), null, null)) : parts;
+    return parts;
+  }
+
+  /**
+   * Looks for a better explanation of the parts that decide something in a query: in everything that was sent together with
+   * them. One that nobody finds an explanation for is enough to refuse the query, so that is the last one.
+   *
+   * @return whether there is a better one
+   */
+  private static boolean readAround(List<Part> parts, Part[] known, Query query, Index sent) {
+    boolean isBetter = false;
+    int explained = 0;
+    Draft draft = null;
+    for (Part part : parts) {
+      if (part.author != Author.OUTSIDE || part.from < explained || query.decidedBy(0, part) == null || query.isAll(query.text(), part)) continue;
+      Part better = draft == null ? null : draft.explain(part);
+      if (better == null) {
+        for (Input input : sent.around(Index.fold(part.known))) {
+          draft = new Draft(Tokens.of(query.text(), query.language()), input);
+          better = draft.explain(part);
+          if (better != null) break;
+        }
+      }
+      if (better == null) return isBetter;
+      mark(known, better);
+      // Whoever explains something by a statement of his answers for the statement.
+      if (draft.statement() instanceof Part statement) mark(known, statement);
+      explained = better.to;
+      isBetter = true;
+    }
+    return isBetter;
   }
 
   /**
@@ -87,8 +123,7 @@ public record Part(Author author, int from, int to, String known, String place) 
   }
 
   /** Return addresses explain only what nothing else does. Otherwise a client could hide its choice behind one. */
-  private static void mark(Part[] known, Author author, Input source, int from, int to) {
-    var part = new Part(author, from, to, source.text(), source.place());
+  private static void mark(Part[] known, Part part) {
     boolean weak = part.isReturnAddress();
     Part last = null;
     boolean better = false;

@@ -16,11 +16,19 @@ record Tokens(String text, Language language, List<Token> list) {
   /** @param closed whether a literal or comment ends inside the text */
   record Token(Kind kind, int from, int to, boolean closed) {}
 
+  /** With these words one compares something with a value. */
+  private static final List<String> COMPARES = List.of("not", "like", "ilike", "rlike", "regexp", "in", "between", "is");
+
   /** What this thread cut last. Whoever looks at many parts of one text asks for it again and again. */
   static final ThreadLocal<SoftReference<List<Tokens>>> LAST = new ThreadLocal<>();
 
   static Tokens of(String text, Language language) {
     return readings(text, language).get(0);
+  }
+
+  /** The same for a text that nobody asks for again. */
+  static Tokens read(String text, Language language) {
+    return new Tokens(text, language, new Lexer(text, language, language.expands.get(0)).cut());
   }
 
   /** The text in every way in which an engine for the language may read it. Without code in a text they are all the same. */
@@ -68,9 +76,9 @@ record Tokens(String text, Language language, List<Token> list) {
     return from >= begin && !text.startsWith("/*!", comment.from) && to <= comment.to - (block && comment.closed ? 2 : 0);
   }
 
-  /** Whether the part only fills in values: it stays inside one token, or lists whole values. */
+  /** Whether the part only fills in values: it stays inside one token, or lists whole values. A page for searching lets people choose how to compare, too. */
   boolean fillsInValues(Part part) {
-    if (insideOne(part.from(), part.to())) return true;
+    if (insideOne(part.from(), part.to()) || onlySaysHow(part)) return true;
     int depth = 0;
     Token before = null;
     for (int i = at(part.from()); i < list.size() && list.get(i).from < part.to(); i++) {
@@ -96,7 +104,7 @@ record Tokens(String text, Language language, List<Token> list) {
             depth++;
           } else if (c == ')') {
             if (--depth < 0) return false;
-          } else if (",.+-*/%".indexOf(c) < 0) {
+          } else if (language == Language.LDAP || ",.+-*/%".indexOf(c) < 0) {
             return false;
           }
         }
@@ -104,6 +112,42 @@ record Tokens(String text, Language language, List<Token> list) {
       before = token;
     }
     return depth == 0;
+  }
+
+  /** Whether the part only says how to compare, as {@code >=} and {@code is not null} do. Nobody can put that in the place of a value. */
+  private boolean onlySaysHow(Part part) {
+    int first = at(part.from());
+    int behind = first;
+    while (behind < list.size() && list.get(behind).to <= part.to() && isComparing(behind)) behind++;
+    if (behind > first && behind < list.size() && list.get(behind).to <= part.to() && is(list.get(behind), "null")) behind++;
+    return behind > first && list.get(first).from >= part.from() && at(part.to() - 1) == behind - 1;
+  }
+
+  /** Whether token number {@code at} says how to compare. */
+  boolean isComparing(int at) {
+    Token token = list.get(at);
+    return token.kind == Kind.SYMBOL ? "<>=!~".indexOf(text.charAt(token.from)) >= 0 : token.kind == Kind.WORD && isOneOf(at, COMPARES);
+  }
+
+  /** The number of the first token from {@code at} on that is no comment. MySQL runs one that starts with an exclamation mark. */
+  int behindComments(int at) {
+    while (at < list.size() && isComment(at)) at++;
+    return at;
+  }
+
+  boolean isComment(int at) {
+    return list.get(at).kind == Kind.COMMENT && list.get(at).closed && !text.startsWith("/*!", list.get(at).from);
+  }
+
+  /** The number of the first token behind the values that stand from {@code at} on, which may be a list. */
+  int behindValues(int at) {
+    for (boolean isNext = true; at < list.size(); at++) {
+      Token token = list.get(at);
+      boolean isBetween = token.kind == Kind.SYMBOL && text.charAt(token.from) != '?';
+      if (isBetween ? ",.+-*/%".indexOf(text.charAt(token.from)) < 0 : !isNext || token.kind == Kind.COMMENT) break;
+      isNext = isBetween;
+    }
+    return at;
   }
 
   private boolean isSortOrder(Token word) {
@@ -162,6 +206,10 @@ record Tokens(String text, Language language, List<Token> list) {
   boolean isOneOf(int at, List<String> words) {
     for (String word : words) if (is(list.get(at), word)) return true;
     return false;
+  }
+
+  boolean areClosed() {
+    return areClosed(new Part(Author.UNKNOWN, 0, text.length(), null, null));
   }
 
   /** Whether everything that is opened in the part is closed there, and nothing else. */
