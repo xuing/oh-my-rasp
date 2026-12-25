@@ -404,7 +404,8 @@ ref = "5849bdc9edc45a1323eafba5ee022ffdb5f32d91"
 image = "maven:3.9.11-eclipse-temurin-17"
 java = 17
 prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl apollo-configservice,apollo-adminservice,apollo-portal,apollo-biz -am install"
-test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl apollo-configservice,apollo-adminservice,apollo-portal,apollo-biz test"
+# The generator reads its input from GitHub each time. What it made during prepare is still there.
+test = "mvn -B -ntp -Dcodegen.skip=true -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl apollo-configservice,apollo-adminservice,apollo-portal,apollo-biz test"
 timeout_minutes = 45
 min_tests = 300
 
