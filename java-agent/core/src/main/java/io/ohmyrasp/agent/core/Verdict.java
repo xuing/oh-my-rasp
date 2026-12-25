@@ -13,6 +13,12 @@ public record Verdict(Action action, Choice choice, Author author, String text, 
 
   public static final Verdict NOTHING = new Verdict(Action.ALLOW, null, null, "", 0, 0, null);
 
+  /** More than 0 when this says more than {@code other}: that more has to be done, or as much and who made it so. */
+  int weighs(Verdict other) {
+    int more = action.compareTo(other.action);
+    return more != 0 ? more : Boolean.compare(other.author == Author.UNKNOWN, author == Author.UNKNOWN);
+  }
+
   /** The part of the operation that made the decision. */
   public String part() {
     return text.substring(from, to);

@@ -71,12 +71,15 @@ public final class Judge {
     List<String> texts = operation.texts();
     for (int i = 0; i < texts.size(); i++) {
       String text = texts.get(i);
+      Verdict here = Verdict.NOTHING;
       for (Part part : parts.apply(text, i)) {
         // The program may decide everything.
         if (part.author() == Author.PROGRAM || part.author() == Author.UNKNOWN && !asksWho) continue;
         Choice choice = operation.decidedBy(i, part);
-        if (choice != null) strongest = stronger(strongest, choice, part, text, seen);
+        if (choice != null) here = stronger(here, choice, part, text, seen);
       }
+      // The first text says what is done, as the path of a file does. What else is known of it says less.
+      if (strongest.choice() == null || here.weighs(strongest) > 0) strongest = here;
     }
     return strongest;
   }
@@ -87,12 +90,12 @@ public final class Judge {
     if (part.author() == Author.UNKNOWN && Places.climbs(text.substring(part.from(), part.to()))) action = Action.RECORD;
     if (action == Action.ALLOW) return before;
     if (action == Action.BLOCK) action = asUsual(choice, part, text, seen);
-    // What somebody else decided is kept, also when he may. It says more when we know who it was, and of two parts that weigh
-    // the same, the longer one says more: in files/../../etc/passwd the first slash is in the request too.
-    int weighs = action.compareTo(before.action());
-    if (weighs == 0) weighs = Boolean.compare(before.author() == Author.UNKNOWN, part.author() == Author.UNKNOWN);
+    // What somebody else decided is kept, also when he may. Of two parts that weigh the same, the longer one says more: in
+    // files/../../etc/passwd the first slash is in the request too.
+    var verdict = new Verdict(action, choice, part.author(), text, part.from(), part.to(), part.place());
+    int weighs = verdict.weighs(before);
     if (weighs == 0) weighs = part.to() - part.from() - (before.to() - before.from());
-    return before.choice() != null && weighs <= 0 ? before : new Verdict(action, choice, part.author(), text, part.from(), part.to(), part.place());
+    return before.choice() != null && weighs <= 0 ? before : verdict;
   }
 
   /** What is an attack when a stranger does it, and the ordinary use of a product when others do. */

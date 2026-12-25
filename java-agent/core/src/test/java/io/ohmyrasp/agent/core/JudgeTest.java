@@ -663,6 +663,9 @@ class JudgeTest {
     void theRequestMayNotWriteAFileThatTheServerRuns() {
       write("/srv/webapps/shop/upload/3f2a.jsp").sends("filename", "shell.jsp").isBlocked(Choice.WRITE_RUNNABLE);
       write("/home/app/.ssh/authorized_keys").sends("query path", "/home/app/.ssh/authorized_keys").isBlocked(Choice.WRITE_RUNNABLE);
+      // Where the file goes tells more than what is in it.
+      String page = "<% out.print(Runtime.getRuntime().availableProcessors()); %>";
+      write("/srv/webapps/ROOT/shell.jsp", page).sends("path", "/shell.jsp/").sends("body", page).isBlocked(Choice.WRITE_RUNNABLE);
       write("/srv/webapps/shop/work/page_1.jsp").sends("query id", "1").writes("/work/page_", ".jsp").isAllowed();
       // A repository keeps it where no server looks.
       write("/data/repository/releases/shop/1.0/shop-1.0.war", Kept.NOT_KNOWN).sends("path", "/releases/shop/1.0/shop-1.0.war").isAllowed();
