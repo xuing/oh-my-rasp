@@ -136,10 +136,10 @@ func TestSeverityAndActionClassesCountWhatTheyDoNotKnowAsUnknown(t *testing.T) {
 		t.Fatalf("want %+v, got %+v", want, severities)
 	}
 	var attacks control.AttackCounts
-	for _, action := range []string{"block", "BLOCKED", "log", "logged", "", "ignore", "teleport"} {
+	for _, action := range []string{"block", "BLOCKED", "monitor", "log", "logged", "", "ignore", "teleport"} {
 		attacks.Add(action, 1)
 	}
-	if want := (control.AttackCounts{Total: 7, Blocked: 2, Logged: 2, Unknown: 3}); attacks != want {
+	if want := (control.AttackCounts{Total: 8, Blocked: 2, Monitored: 1, Logged: 2, Unknown: 3}); attacks != want {
 		t.Fatalf("want %+v, got %+v", want, attacks)
 	}
 }

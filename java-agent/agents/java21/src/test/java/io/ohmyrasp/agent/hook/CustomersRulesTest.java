@@ -30,7 +30,7 @@ class CustomersRulesTest extends ProgramTest {
     serve(FakeRequest.get("/other"), () -> start("printf", "marker"));
     has("monitor", COMMAND.formatted(""));
     serve(FakeRequest.get("/render"), () -> start("printf", "marker"));
-    assertEquals(List.of("no_marker block", "no_marker log"), events());
+    assertEquals(List.of("no_marker block", "no_marker monitor"), events());
     Installation.is("{\"mode\":\"block\"}");
     serve(FakeRequest.get("/render"), () -> start("printf", "marker"));
     assertEquals(2, events().size());

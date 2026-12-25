@@ -156,13 +156,11 @@ final class HookEmission {
     AgentRuntime.ControlState runtime = AgentRuntime.get().state();
     ControlSnapshot control = runtime.snapshot();
     if (!isWanted(finding, control)) return;
-    boolean blocks = blockRequested && runtime.blockingAllowed()
-        && (runtime.mode() == DetectionMode.BLOCK || legacyBlockEnabled() || forceBlockEnabled())
-        && (hasRequest(finding) || allowOutsideRequest && control.outsideRequestBlocks)
-        && blockScope(finding, control.outsideRequestBlocks);
+    boolean mayBlock = blockRequested && (hasRequest(finding) || allowOutsideRequest && control.outsideRequestBlocks) && blockScope(finding, control.outsideRequestBlocks);
+    boolean blocks = mayBlock && runtime.blockingAllowed() && (runtime.mode() == DetectionMode.BLOCK || legacyBlockEnabled() || forceBlockEnabled());
     RuleTimer.recordDeclarative(finding.algorithm(), blocks, System.nanoTime() - started);
     if (blocks) throw refusal(finding.withAction("block"), mayRedirect, started, 0L);
-    log(finding.withAction("log"), started, 0L);
+    log(finding.withAction(mayBlock && runtime.mode() == DetectionMode.MONITOR ? "monitor" : "log"), started, 0L);
   }
 
   private static boolean isWanted(Detection finding, ControlSnapshot control) {

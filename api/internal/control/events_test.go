@@ -22,7 +22,7 @@ func TestEventSeverityAndActionReadAliasesAndUnknown(t *testing.T) {
 		}
 	}
 	for reported, want := range map[any]string{
-		"block": "blocked", "log": "logged", "observe": "unknown", 1: "unknown",
+		"block": "blocked", "monitor": "monitored", "log": "logged", "observe": "unknown", 1: "unknown",
 		// One fold for every reader: ASCII case and padding, and the past tense.
 		" BLOCK\t": "blocked", "\x01Logged\x1f": "logged", "\u00a0block": "unknown", "blocking": "unknown",
 	} {
@@ -71,7 +71,7 @@ func TestEventFilterEnforcesTheContractLimits(t *testing.T) {
 		control.FieldError{Path: "/type/1", Code: control.FieldInvalid},
 		control.FieldError{Path: "/hook", Code: control.FieldTooLong},
 	)
-	_, err = control.EventFilter{Actions: []string{"blocked", "logged", "unknown", "blocked"}}.Normalize()
+	_, err = control.EventFilter{Actions: []string{"blocked", "monitored", "logged", "unknown", "blocked"}}.Normalize()
 	expectFields(t, err, control.FieldError{Path: "/action", Code: control.FieldTooLong})
 	normalized, err := control.EventFilter{Types: []string{"hook", "attack", "hook"}, Search: "  union  "}.Normalize()
 	if err != nil {

@@ -20,6 +20,7 @@ const severityTones: Record<EventSeverity, BadgeTone> = {
 export const outcomeTones = {
   blocked: "accent",
   block: "accent",
+  monitored: "warn",
   logged: "neutral",
   log: "neutral",
   ignore: "outline",

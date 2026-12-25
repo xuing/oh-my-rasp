@@ -158,7 +158,7 @@ export const zh: Catalog = {
   events: {
     type: { attack: "攻击", hook: "观察记录", performance: "性能", crash: "崩溃", error: "错误" },
     severity: { critical: "严重", high: "高", medium: "中", low: "低", info: "信息", unknown: "未知" },
-    action: { blocked: "已拦截", logged: "已记录", unknown: "未知" },
+    action: { blocked: "已拦截", monitored: "会被拦截", logged: "已记录", unknown: "未知" },
   },
   threats: {
     loadedOf: (loaded, total) => `显示 ${loaded} / ${total}`,

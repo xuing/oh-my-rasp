@@ -79,8 +79,8 @@ public final class DecisionCore {
    * Computes the enforcement decision for {@code finding} under {@code control} and {@code evidence}.
    *
    * <p>With no mode set, a finding that no policy controls blocks only when its detector asked for it or a block flag
-   * is on, and a policy {@code block} blocks. In {@code MONITOR} mode a block asked for by the policy, the detector or
-   * a flag is reported as {@code monitor}; any other finding is logged.
+   * is on, and a policy {@code block} blocks. {@code MONITOR} says {@code monitor} of exactly what {@code BLOCK} would
+   * have stopped, so that somebody can see what will happen before he changes the mode.
    */
   public static Decision decide(Finding finding, ControlSnapshot control, RequestEvidence evidence) {
     if (finding == null || control == null || evidence == null || evidence.ownIo
@@ -96,27 +96,21 @@ public final class DecisionCore {
       blockScope = true;
     }
 
+    boolean enforces = control.mode == StartupSettings.Mode.BLOCK || control.mode == StartupSettings.Mode.MONITOR;
     boolean wantsBlock;
     if (finding.policyAction == PolicyAction.BLOCK) {
       wantsBlock = true;
     } else if (finding.policyAction == PolicyAction.LOG) {
       wantsBlock = false;
     } else {
-      wantsBlock =
-          finding.detectorBlocks
-              || ((evidence.legacyBlockFlag || control.mode == StartupSettings.Mode.BLOCK)
-                  && blockScope);
+      wantsBlock = finding.detectorBlocks || evidence.legacyBlockFlag || enforces;
     }
-    if (evidence.forceBlockFlag && blockScope && !finding.requiresExplicitRule) {
+    if (evidence.forceBlockFlag && !finding.requiresExplicitRule) {
       wantsBlock = true;
     }
-    boolean blockingAllowed = control.mode == null || control.mode == StartupSettings.Mode.BLOCK;
-    if (blockingAllowed && wantsBlock && blockScope) {
-      return Decision.block(scope);
+    if (!wantsBlock || !blockScope) {
+      return Decision.log(scope);
     }
-    if (wantsBlock && control.mode == StartupSettings.Mode.MONITOR) {
-      return Decision.monitor(scope);
-    }
-    return Decision.log(scope);
+    return control.mode == StartupSettings.Mode.MONITOR ? Decision.monitor(scope) : Decision.block(scope);
   }
 }

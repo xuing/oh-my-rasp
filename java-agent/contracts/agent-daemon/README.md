@@ -11,7 +11,7 @@ An event has the same members as before. What it says in them is new:
 - `algorithm` is one of the present [rules](../../docs/DETECTION-COVERAGE.md#rule-scope), such as `read_private`. The daemon passes on whatever name it reads; the control plane and the present agent know the older names as aliases.
 - `details` says who decided the operation (`decision_basis`), which text did (`decided`), and in which input it stood (`parameter`). The operation itself is one more member, named after its kind: `path`, `command`, `query`, `url`. [Reading an event](../../../docs/detection.md#reading-an-event) explains them.
 - The top-level member `evidence_scope` is gone. Its one value, `background`, marked a decision outside a request. An event outside a request now has an empty `request`, and that is all.
-- `"action":"observe"` is gone for detections. The agent records with `log` or blocks with `block`.
+- `"action":"observe"` is gone for detections. The agent blocks with `block`, says `monitor` in monitor mode for what it would block in block mode, and records everything else with `log`.
 
 Daemon and API take both forms, so upgrade in any order. For the events that only older agents send, the daemon does this:
 

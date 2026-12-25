@@ -1143,10 +1143,11 @@ export const zAlertDeliveryEvent = z.object({
 });
 
 /**
- * From the agent's action, ignoring ASCII case and the ASCII spaces and control characters around it: block or blocked→blocked, log or logged→logged, anything else or missing→unknown. The overview's attack counts classify actions the same way.
+ * From the agent's action, ignoring ASCII case and the ASCII spaces and control characters around it: block or blocked→blocked, monitor or monitored→monitored (an agent in monitor mode let through what it would block in block mode), log or logged→logged, anything else or missing→unknown. The overview's attack counts classify actions the same way.
  */
 export const zEventAction = z.enum([
     'blocked',
+    'monitored',
     'logged',
     'unknown'
 ]);
@@ -1202,6 +1203,7 @@ export const zEventFacets = z.object({
 export const zAttackCounts = z.object({
     total: z.int(),
     blocked: z.int(),
+    monitored: z.int(),
     logged: z.int(),
     unknown: z.int()
 });
@@ -1756,7 +1758,7 @@ export const zEventTypeQuery = z.array(zEventType).max(5);
 
 export const zSeverityQuery = z.array(zEventSeverity).max(6);
 
-export const zActionQuery = z.array(zEventAction).max(3);
+export const zActionQuery = z.array(zEventAction).max(4);
 
 /**
  * Events whose request came from this IPv4 or IPv6 address, in any spelling. Anything else is 400.
@@ -2521,7 +2523,7 @@ export const zListEventsQuery = z.object({
     environment_id: zResourceId.optional(),
     type: z.array(zEventType).max(5).optional(),
     severity: z.array(zEventSeverity).max(6).optional(),
-    action: z.array(zEventAction).max(3).optional(),
+    action: z.array(zEventAction).max(4).optional(),
     hook: z.string().max(200).optional(),
     algorithm: z.string().max(200).optional(),
     agent_id: zResourceId.optional(),
@@ -2545,7 +2547,7 @@ export const zGetEventFacetsQuery = z.object({
     environment_id: zResourceId.optional(),
     type: z.array(zEventType).max(5).optional(),
     severity: z.array(zEventSeverity).max(6).optional(),
-    action: z.array(zEventAction).max(3).optional(),
+    action: z.array(zEventAction).max(4).optional(),
     hook: z.string().max(200).optional(),
     algorithm: z.string().max(200).optional(),
     agent_id: zResourceId.optional(),

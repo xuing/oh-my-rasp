@@ -74,7 +74,7 @@ class EventsTest extends ProgramTest {
   void withoutBlockingEverythingGoesOnAndIsWrittenDown() {
     Installation.is("{\"mode\":\"monitor\"}");
     serve(asksFor(FILE), () -> allowed(this::read));
-    assertEquals(List.of("read_private log"), events());
+    assertEquals(List.of("read_private monitor"), events());
     assertNull(response.redirectedTo);
     Installation.is("{\"mode\":\"off\"}");
     serve(asksFor(FILE), () -> allowed(this::read));

@@ -3101,7 +3101,7 @@ components:
       explode: true
       schema:
         type: array
-        maxItems: 3
+        maxItems: 4
         items:
           $ref: "#/components/schemas/EventAction"
     RemoteAddrQuery:
@@ -4946,8 +4946,8 @@ components:
         \ The reported string is kept in attributes.reported_severity."
     EventAction:
       type: string
-      enum: [blocked, logged, unknown]
-      description: "From the agent's action, ignoring ASCII case and the ASCII spaces and control characters around it: block or blocked→blocked, log or logged→logged, anything else or missing→unknown. The overview's attack counts classify actions the same way."
+      enum: [blocked, monitored, logged, unknown]
+      description: "From the agent's action, ignoring ASCII case and the ASCII spaces and control characters around it: block or blocked→blocked, monitor or monitored→monitored (an agent in monitor mode let through what it would block in block mode), log or logged→logged, anything else or missing→unknown. The overview's attack counts classify actions the same way."
     EventAgentRef:
       type: object
       required: [id, display_name]
@@ -4997,10 +4997,11 @@ components:
             $ref: "#/components/schemas/KeyCount"
     AttackCounts:
       type: object
-      required: [total, blocked, logged, unknown]
+      required: [total, blocked, monitored, logged, unknown]
       properties:
         total: {type: integer}
         blocked: {type: integer}
+        monitored: {type: integer}
         logged: {type: integer}
         unknown: {type: integer}
     AttackTrendPoint:

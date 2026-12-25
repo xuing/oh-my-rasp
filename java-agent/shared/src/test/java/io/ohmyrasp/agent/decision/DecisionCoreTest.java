@@ -28,8 +28,24 @@ final class DecisionCoreTest {
   void theModeDecidesWhatNoPolicyNames() {
     assertEquals("block", decided(BLOCK, "start_program", NONE, true));
     assertEquals("log", decided(NO_MODE, "start_program", NONE, true));
-    assertEquals("log", decided(MONITOR, "start_program", NONE, true));
     assertNull(decided(ControlSnapshot.startup(StartupSettings.Mode.OFF), "start_program", DecisionCore.PolicyAction.BLOCK, true));
+  }
+
+  /** Whoever tries the agent out wants to know what it would have stopped, and not a list of everything that it saw. */
+  @Test
+  void monitorSaysWhatBlockWouldHaveDone() {
+    for (boolean outside : new boolean[] {true, false}) {
+      ControlSnapshot block = ControlSnapshot.startup(StartupSettings.Mode.BLOCK, outside);
+      ControlSnapshot monitor = ControlSnapshot.startup(StartupSettings.Mode.MONITOR, outside);
+      for (String rule : new String[] {"start_program", "known_attack", "request_default_credential"}) {
+        for (DecisionCore.PolicyAction policy : DecisionCore.PolicyAction.values()) {
+          for (boolean inRequest : new boolean[] {true, false}) {
+            String expected = decided(block, rule, policy, inRequest);
+            assertEquals("block".equals(expected) ? "monitor" : expected, decided(monitor, rule, policy, inRequest), rule + " " + policy + " " + inRequest + " " + outside);
+          }
+        }
+      }
+    }
   }
 
   @Test

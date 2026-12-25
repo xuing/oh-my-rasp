@@ -156,7 +156,7 @@ export const en = {
   events: {
     type: { attack: "Attack", hook: "Observation", performance: "Performance", crash: "Crash", error: "Error" },
     severity: { critical: "Critical", high: "High", medium: "Medium", low: "Low", info: "Info", unknown: "Unknown" },
-    action: { blocked: "Blocked", logged: "Logged", unknown: "Unknown" },
+    action: { blocked: "Blocked", monitored: "Would block", logged: "Logged", unknown: "Unknown" },
   },
   threats: {
     loadedOf: (loaded: string, total: string) => `Showing ${loaded} of ${total}`,

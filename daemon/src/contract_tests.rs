@@ -833,9 +833,9 @@ fn expectations() -> Vec<Expect> {
         e("backport/observation-module-cache.json", "observation", "FileOutputStream.open", "java8_file_script_write", "observe", 90, None, at, "low", Observation),
         e("backport/observation-html.json", "observation", "MultipartUpload.filename", "fileUpload_multipart_html", "observe", 82, None, at, "low", Observation),
         e("primary/detection-block-request.json", "detection", "readfile", "read_private", "block", 95, Some(1234), at, "critical", Detection),
-        e("primary/detection-monitor-no-request.json", "detection", "readfile", "read_private", "log", 95, Some(1234), at, "critical", Detection),
+        e("primary/detection-monitor-no-request.json", "detection", "readfile", "read_private", "monitor", 95, Some(1234), at, "critical", Detection),
         // The strings that mark a diagnostic, inside the escaped data of a detection: still a detection.
-        e("primary/detection-reserved-strings.json", "detection", "attack", "known_attack", "log", 95, Some(1234), at, "critical", Detection),
+        e("primary/detection-reserved-strings.json", "detection", "attack", "known_attack", "monitor", 95, Some(1234), at, "critical", Detection),
         e("primary/telemetry.json", "telemetry", "http_request", "hook_latency", "observe", 0, Some(1234), at, "low", Telemetry),
         e("primary/telemetry-rule-timing.json", "telemetry", "", "", "", 0, None, at, "low", Telemetry),
         e("primary/lifecycle-start.json", "lifecycle", "", "", "", 0, None, at, "low", Lifecycle),

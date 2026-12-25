@@ -158,7 +158,7 @@ export const ja: Catalog = {
   events: {
     type: { attack: "攻撃", hook: "観測", performance: "パフォーマンス", crash: "クラッシュ", error: "エラー" },
     severity: { critical: "緊急", high: "高", medium: "中", low: "低", info: "情報", unknown: "不明" },
-    action: { blocked: "ブロック", logged: "記録のみ", unknown: "不明" },
+    action: { blocked: "ブロック", monitored: "ブロック対象", logged: "記録のみ", unknown: "不明" },
   },
   threats: {
     loadedOf: (loaded, total) => `${total} 件中 ${loaded} 件を表示`,

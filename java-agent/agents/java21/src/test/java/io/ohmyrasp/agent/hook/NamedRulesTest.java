@@ -196,7 +196,7 @@ class NamedRulesTest extends ProgramTest {
     assertFalse(guard.rejects(null, null));
     Installation.is("{\"mode\":\"monitor\"}");
     assertFalse(guard.rejects(gadget, null));
-    assertEquals(List.of("create_type block", "create_type log"), events());
+    assertEquals(List.of("create_type block", "create_type monitor"), events());
   }
 
   // ---- What the server answers ----

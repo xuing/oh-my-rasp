@@ -156,7 +156,7 @@ class PageTest extends ProgramTest {
   void whoTurnsTheRuleOffTurnsItOff() {
     Installation.is("{\"mode\":\"monitor\"}");
     allowed(() -> show(search(SCRIPT), PAGE));
-    assertEquals(List.of("page_grammar log"), events());
+    assertEquals(List.of("page_grammar monitor"), events());
     Installation.is("{\"mode\":\"block\",\"algorithms\":{\"page_grammar\":false}}");
     allowed(() -> show(search(SCRIPT), PAGE));
     assertEquals(1, events().size());
