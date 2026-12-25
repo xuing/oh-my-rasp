@@ -21,7 +21,7 @@ from web_server import Answer, WebServer  # noqa: E402
 FILE = "f={file}"  # a file of the application
 GBK = "&name=%C4%E3"  # one Chinese character in the encoding that the filter asks for. In UTF-8 it is not a character
 PASSWORDS = "f=/etc/passwd"
-CLIMB = "f=" + "../" * 16 + "etc/passwd"
+CLIMB = "f=" + "/".join([".."] * 16)
 
 # What the request does, its method and path, and its parameters: in the query of a GET, in the form of a POST.
 ORDINARY = {
@@ -40,7 +40,8 @@ ORDINARY = {
 ATTACKS = {
     "filter reads a private file": ("GET", "/filter", PASSWORDS, "read_private"),
     "filter with a form reads a private file": ("POST", "/filter", PASSWORDS, "read_private"),
-    "servlet climbs": ("POST", "/page", CLIMB, "read_elsewhere"),
+    "servlet climbs": ("POST", "/page", CLIMB + "{file}", "read_elsewhere"),
+    "servlet climbs to a private file": ("POST", "/page", CLIMB + "/etc/passwd", "read_private"),
     "servlet without HttpServlet reads a private file": ("GET", "/raw", PASSWORDS, "read_private"),
     "path that misleads": ("GET", "/page/..;/page", FILE, "mislead_check"),
     "forward to a disguised page": ("GET", "/forward", "to=/page;.jsp&" + FILE, "mislead_check"),
@@ -53,16 +54,13 @@ class Server:
     min_jdk: int
     servlets: str  # the package of the servlet API
     refuses: tuple[str, ...] = ()  # what the server answers with an error of its own, with the agent or without it
-    missed: tuple[str, ...] = ()  # FINDING: attacks that the agent does not stop on this server yet
 
 
 SERVERS = {
     "tomcat9": Server("TomcatServer", 8, "javax.servlet"),
     "tomcat10": Server("TomcatServer", 11, "jakarta.servlet"),
     "tomcat11": Server("TomcatServer", 17, "jakarta.servlet"),
-    # The agent reads the path that Jetty 9.4 has resolved already, without the parameter that disguises the page.
-    "jetty9": Server("JettyServer", 8, "javax.servlet", refuses=("filter in GBK", "forward in GBK", "path that misleads"),
-                     missed=("forward to a disguised page",)),
+    "jetty9": Server("JettyServer", 8, "javax.servlet", refuses=("filter in GBK", "forward in GBK", "path that misleads")),
     "jetty12": Server("JettyServer", 17, "jakarta.servlet",
                       refuses=("filter in GBK", "filter with a GBK form", "servlet with a GBK form", "forward in GBK", "path that misleads")),
     "undertow2.2": Server("UndertowServer", 8, "javax.servlet"),
@@ -108,17 +106,14 @@ def check(name: str, libraries: Path, agent: Path, work: Path) -> tuple[str, lis
             elif not rule:
                 same = (before.status, before.body) == (after.status, after.body) and not after.findings
                 problem = None if same else "gets another answer with the agent, or a finding"
-            elif case in server.missed:
-                problem = f"is listed as missed and is stopped by {rule[0]}" if after.blocked_by(rule[0]) else None
             else:
                 problem = None if after.blocked_by(rule[0]) and not was_read(after) else f"is not stopped by {rule[0]}"
             if problem:
                 wrong.append(f"{name}: {case}: {problem}\n    {' '.join(request)}\n    alone: {before}\n    guarded: {after}")
     answered = sum(case not in server.refuses for case in ORDINARY)
-    stopped = sum(case not in server.refuses + server.missed for case in ATTACKS)
+    stopped = sum(case not in server.refuses for case in ATTACKS)
     return (f"{name}: {answered} ordinary requests get the same answer, {stopped} attacks are stopped"
-            + (f"; it refuses by itself: {', '.join(server.refuses)}" if server.refuses else "")
-            + (f"; FINDING, not stopped yet: {', '.join(server.missed)}" if server.missed else "")), wrong
+            + (f"; it refuses by itself: {', '.join(server.refuses)}" if server.refuses else "")), wrong
 
 
 def main():

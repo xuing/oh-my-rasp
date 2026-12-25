@@ -17,6 +17,7 @@ public final class HookRegistry {
               new ContainerDeploymentHookModule(),
               new ArchiveHookModule(),
               new NetworkHookModule(),
+              new ArrivalHookModule(),
               new JndiHookModule(),
               new ClassLoaderHookModule(),
               new SpringConfigHookModule(),

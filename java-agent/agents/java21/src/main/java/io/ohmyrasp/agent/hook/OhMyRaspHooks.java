@@ -230,6 +230,12 @@ public final class OhMyRaspHooks {
   public static void beforeDnsLookup(String host) { if (inactive()) return; NetworkHooks.beforeDnsLookup(host); }
   public static void afterDnsLookup(InetAddress[] found, String host) { if (inactive()) return; Lookups.found(host, found); }
   public static void beforeConnect(Object socket, SocketAddress target) { if (inactive()) return; Operations.open(socket, target); }
+  public static void afterAccept(Object connection) { if (inactive()) return; Operations.accepted(connection); }
+  public static void afterStreamOpen(Object stream, Object socket) { if (inactive()) return; Operations.openedStream(stream, socket); }
+  public static void afterReceive(int count, Object from, byte[] buffer, int offset) { if (inactive()) return; Operations.received(from, buffer, offset, count); }
+  public static void afterReceive(int count, Object from, ByteBuffer buffer) { if (inactive()) return; Operations.received(from, buffer, count); }
+  public static Object beforeReceive(Object from, ByteBuffer[] buffers, int offset, int length) { if (inactive()) return null; return Operations.receiving(from, buffers, offset, length); }
+  public static void afterReceive(Object from, ByteBuffer[] buffers, int offset, Object token) { if (token == null || inactive()) return; Operations.received(from, buffers, offset, token); }
   public static void beforeJndiLookup(Object name) { if (inactive()) return; Operations.load(name); }
   public static void beforeJndiProviderLookup(String url, Object provider, String op) { if (inactive()) return; Operations.load(url); }
   public static void onJndiRoute(String url, String op) { if (inactive()) return; NetworkHooks.onJndiRoute(url, op); }

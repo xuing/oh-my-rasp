@@ -30,8 +30,17 @@ final class OwnConnections {
 
   /** Whether the servlet request came in over one of them. */
   static boolean brought(Object request) {
-    if (!(Ask.of(request, "getRemoteAddr") instanceof String address) || !Address.isInside(address)) return false;
-    if (!(Ask.of(request, "getRemotePort") instanceof Integer port) || port <= 0) return false;
+    return Ask.of(request, "getRemoteAddr") instanceof String address && Address.isInside(address)
+        && Ask.of(request, "getRemotePort") instanceof Integer port && isPort(port);
+  }
+
+  /** Whether {@code client} is the other end of one of them. */
+  static boolean has(InetSocketAddress client) {
+    return client != null && client.getAddress() != null && client.getAddress().isLoopbackAddress() && isPort(client.getPort());
+  }
+
+  private static boolean isPort(int port) {
+    if (port <= 0) return false;
     for (int i = 0; i < KEPT; i++) {
       WeakReference<Object> opened = OPENED.get(i);
       if (opened != null && portOf(opened.get()) == port) return true;

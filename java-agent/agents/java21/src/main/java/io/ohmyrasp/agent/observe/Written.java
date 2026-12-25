@@ -7,6 +7,7 @@ import io.ohmyrasp.agent.http.InputCorrelation;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -37,6 +38,20 @@ final class Written {
 
   void add(String place, String text) {
     add(place, text, 0);
+  }
+
+  /** What a request says, the most telling place first. */
+  void addRequest(Map<String, List<String>> parameters, Collection<Map.Entry<String, String>> headers, String path, String query, String body) {
+    for (Map.Entry<String, List<String>> parameter : parameters.entrySet()) addParameter(parameter.getKey(), parameter.getValue());
+    for (Map.Entry<String, String> header : headers) if (isCookie(header)) addHeader("cookie", header.getValue());
+    addPath(path);
+    add("query", query);
+    for (Map.Entry<String, String> header : headers) if (!isCookie(header)) addHeader(header.getKey(), header.getValue());
+    add("body", body);
+  }
+
+  private static boolean isCookie(Map.Entry<String, String> header) {
+    return header.getKey().equalsIgnoreCase("cookie");
   }
 
   private void add(String place, String text, int depth) {
@@ -154,8 +169,20 @@ final class Written {
       }
     }
     if (kind == '<') addMarkup(text, values);
+    addSettings(text, values);
     addQuoted(text, values);
     return values;
+  }
+
+  /** What stands behind the names in lines such as {@code home = /srv}. */
+  private static void addSettings(String text, List<String> values) {
+    if (text.indexOf('=') < 0) return;
+    for (String line : text.split("\\R")) {
+      int equals = line.indexOf('=');
+      if (equals < 1) continue;
+      String name = line.substring(0, equals).trim();
+      if (!name.isEmpty() && isPlain(name)) values.add(line.substring(equals + 1).trim());
+    }
   }
 
   /** What stands between the tags of a document. The attributes are in quotes. */

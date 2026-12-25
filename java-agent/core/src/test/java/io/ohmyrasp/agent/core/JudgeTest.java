@@ -544,6 +544,7 @@ class JudgeTest {
         connect("http://" + host + "/").sends("query url", "http://" + host + "/").isBlocked(Choice.CONNECT_INSIDE);
       }
       connect("http://rebind.example/", "127.0.0.1").sends("query url", "http://rebind.example/").isBlocked(Choice.CONNECT_INSIDE);
+      connect("http://ip6-loopback:8080/", "0:0:0:0:0:0:0:1").sends("query url", "http://ip6-loopback:8080/").isBlocked(Choice.CONNECT_INSIDE);
       connect("file:///etc/passwd").sends("query url", "file:///etc/passwd").isBlocked(Choice.CONNECT_INSIDE);
     }
 
@@ -566,6 +567,7 @@ class JudgeTest {
       }
       connect("http://127.0.0.1:9200/orders/_search").sends("query index", "orders").writes("http://127.0.0.1:9200/").isAllowed();
       connect("http://user-service/api/1", "10.2.3.4").sends("query app", "user-service").isAllowed();
+      connect("http://user-service/api/1", "127.0.0.1").sends("query app", "user-service").isAllowed();
       resolve("127.0.0.1").sends("header x-forwarded-for", "127.0.0.1").isAllowed();
     }
   }

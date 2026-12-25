@@ -22,19 +22,22 @@ RULE = "connect_inside"
 PAGE = "only for this machine"
 # The addresses are written here and not in the Java sources; Clients.java says why.
 CONFIGURED = "127.0.0.1"
-NAME = "inside.example"  # local_names() makes it a name of this machine
-WAYS = (CONFIGURED, "localhost", "127.1", "2130706433", "[::ffff:127.0.0.1]", "0.0.0.0", NAME)
+NAME, WORD = "inside.example", "insider"  # local_names() makes them names of this machine
+PERCENT = "%6cocalhost"
+WIDE = "\uff4c\uff4f\uff43\uff41\uff4c\uff48\uff4f\uff53\uff54"  # localhost in the letters of a Chinese keyboard
+WAYS = (CONFIGURED, "localhost", "127.1", "2130706433", "[::ffff:127.0.0.1]", "[::ffff:7f00:1]", "0.0.0.0", NAME, NAME.upper(), WORD,
+        PERCENT, WIDE)
 # Every client, and the ways that it refuses to parse, with the agent or without it.
 CLIENTS = {
-    "HttpURLConnection": (),
-    "HttpClient": ("127.1",),
-    "Apache-3": (),
-    "Apache-4": (),
-    "Apache-5": (),
+    "HttpURLConnection": (PERCENT, WIDE),
+    "HttpClient": ("127.1", PERCENT, WIDE),
+    "Apache-3": (PERCENT, WIDE),
+    "Apache-4": (WIDE,),
+    "Apache-5": (PERCENT,),
     "OkHttp": (),
-    "Socket": (),
-    "SocketChannel": (),
-    "AsynchronousSocketChannel": (),
+    "Socket": (PERCENT, WIDE),
+    "SocketChannel": (PERCENT, WIDE),
+    "AsynchronousSocketChannel": (PERCENT, WIDE),
 }
 SINCE_JAVA_11 = "HttpClient"
 
@@ -50,7 +53,7 @@ def local_names(java: int, work: Path, classes: Path) -> list[str]:
     """
     if java > 8:
         hosts = work / "hosts"
-        hosts.write_text(f"127.0.0.1 localhost {NAME} {socket.gethostname()}\n")
+        hosts.write_text(f"127.0.0.1 localhost {NAME} {NAME.upper()} {WORD} {socket.gethostname()}\n")
         return [f"-Djdk.net.hosts.file={hosts}"]
     services = classes / "META-INF" / "services"
     services.mkdir(parents=True)

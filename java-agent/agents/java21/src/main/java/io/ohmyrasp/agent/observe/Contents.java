@@ -48,7 +48,7 @@ public final class Contents {
    *
    * @param request the request being served, or null
    */
-  static Content on(CallStack stack, Inputs request) {
+  static Content on(CallStack stack, Sent request) {
     List<Frame> frames = stack.frames();
     Contents begun = BEGUN.get();
     while (begun != null && begun.positionOn(frames) < 0) begun = begun.outer;

@@ -33,6 +33,14 @@ public sealed interface Operation permits Start, Query, Evaluate, UseFile, Conne
   }
 
   /**
+   * Whether it is worth comparing with everything that came in lately, and not only with what this thread is busy with.
+   * Without that, work done in another thread has no author.
+   */
+  default boolean isTelling() {
+    return true;
+  }
+
+  /**
    * Whether the operation is rare enough to look for stretches of what others wrote, not only for whole values. That
    * finds text the program cut or decoded in part, and it costs more.
    */
