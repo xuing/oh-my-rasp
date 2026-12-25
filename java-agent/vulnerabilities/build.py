@@ -18,7 +18,7 @@ import products
 import sources
 
 HERE = Path(__file__).resolve().parent
-COLUMNS = ['id', 'product', 'cause', 'operation', 'exploited', 'public_exploit', 'severity', 'source', 'text']
+COLUMNS = ['id', 'product', 'cause', 'operation', 'card', 'exploited', 'public_exploit', 'severity', 'source', 'text']
 CELL_COLUMNS = ['cause', 'operation', 'known', 'exploited', 'public_exploit', 'examples']
 NOT_JAVA = 'not Java'
 
@@ -126,6 +126,10 @@ class Builder:
         self.national_database(self.open_source(downloads))
         self.without_number()
         self.by_hand()
+        held = cards.load()
+        card = {cell: (cards.card_of(held, *cell) or {}).get('id') for cell in labels.cells()}
+        for row in self.rows.values():
+            row['card'] = card[row['cause'], row['operation']]
         return sorted(self.rows.values(), key=lambda row: row['id'])
 
 
