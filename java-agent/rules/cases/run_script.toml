@@ -8,6 +8,14 @@ args = { argv = ["sh", "-c", "id"] }
 request = { method = "POST", params = { cmd = "id" } }
 
 [[case]]
+name = "command-in-a-call-of-hessian"
+kind = "attack"
+# Ivanti Sentry, CVE-2023-38035. Bytes say how long each text is, and the letter behind it says what comes next.
+op = "process.exec"
+args = { argv = ["sh", "-c", "uname -a"] }
+request = { method = "POST", uri = "/mics/services/MICSLogService", headers = { Content-Type = "x-application/hessian" }, body = "c\u0001\u0000m\u0000\u0006uploadS\u0000\buname -az" }
+
+[[case]]
 name = "the-same-from-somebody-who-logged-in"
 kind = "attack"
 expect = "log"

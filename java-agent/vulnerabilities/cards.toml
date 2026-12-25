@@ -48,7 +48,7 @@ limits = [
 ]
 open = [
   "A library that starts programs with native code of its own passes by the method that the agent watches. Bitbucket runs git through such a library, NuProcess (CVE-2022-36804). Bitbucket was not tried, only the judgement. It lets the argument that a request spoils there pass, `--prefix=x\\0--exec=touch /tmp/x\\0--remote=/`, because it does not know that a zero byte ends an argument.",
-  "TeamCity runs the program that `GET /app/rest/debug/processes?exePath=id` names (CVE-2023-42793). `id` passes, because the word also stands in the running code and then counts as the program's own. `exePath=whoami` and `exePath=/usr/bin/id` are stopped.",
+  "In a binary message the byte behind a text says what comes next, and often it is a letter. The agent takes that letter for a part of the text, and a text of fewer than eight characters counts only when it was sent whole. So a call in the format Hessian that ends in `S\\x00\\x06whoamiz` can start `whoami`, which is only recorded, and `sh -c whoami` passes without an event. `sh -c 'uname -a'` is stopped (Ivanti Sentry, CVE-2023-38035).",
 ]
 attacks = [
   "command_grammar::address-goes-on-with-a-command", "command_grammar::value-is-an-option-that-starts-a-program", "start_program::parameter-names-the-program",

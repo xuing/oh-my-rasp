@@ -28,7 +28,7 @@ probe runs every case on every Java version that the agent is tested on. How to 
 | [request_default_jwt_secret](../rules/cases/request_default_jwt_secret.toml) | 1 | 1 | 0 | 2 |
 | [request_internal_identity](../rules/cases/request_internal_identity.toml) | 1 | 1 | 0 | 2 |
 | [request_scanner](../rules/cases/request_scanner.toml) | 1 | 1 | 0 | 1 |
-| [run_script](../rules/cases/run_script.toml) | 7 | 5 | 2 | 4 |
+| [run_script](../rules/cases/run_script.toml) | 8 | 6 | 2 | 4 |
 | [sql_regex](../rules/cases/sql_regex.toml) | 1 | 1 | 0 | 1 |
 | [start_program](../rules/cases/start_program.toml) | 10 | 8 | 2 | 5 |
 | [write_code](../rules/cases/write_code.toml) | 16 | 14 | 2 | 10 |
