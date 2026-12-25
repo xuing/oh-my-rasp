@@ -129,6 +129,7 @@ jobs:
             java-agent/logs/corpus/*/*/classes.tsv
             java-agent/logs/corpus/*/*/tests.json
             java-agent/logs/corpus/*/*/*.console.log
+            java-agent/logs/corpus/*/*/threads.txt
           if-no-files-found: ignore
           retention-days: 7
 

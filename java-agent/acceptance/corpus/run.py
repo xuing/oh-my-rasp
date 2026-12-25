@@ -451,6 +451,11 @@ def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, 
                                        stdout=log, stderr=subprocess.STDOUT, timeout=12)
                     except subprocess.TimeoutExpired:
                         pass
+                else:
+                    # Where every JVM in the container stands is the only thing that says why it hangs.
+                    with contextlib.suppress(subprocess.TimeoutExpired), (out / "threads.txt").open("wb") as threads:
+                        subprocess.run(["docker", "exec", container, "bash", "-c", "unset JAVA_TOOL_OPTIONS; jcmd 0 Thread.print"],
+                                       stdout=threads, stderr=subprocess.STDOUT, timeout=60)
                 subprocess.run(["docker", "kill", container], capture_output=True)
                 code = process.wait()
         final_info = json.loads(subprocess.check_output(["docker", "inspect", container], text=True))[0]
@@ -825,6 +830,7 @@ def measure_arm(app: dict, arm: str, src: Path, agent: Path | None, fixture: dic
     for stale in report_files(src, app["reports"]):
         stale.unlink()
     factor = app["agent_timeout_factor"] if arm in AGENT_ARMS else 1
+    timeout = min(app["timeout_minutes"] * 60 * factor, app.get("limit") or float("inf"))
     identity = agent_identity(agent) if arm in AGENT_ARMS else None
     source_tree = None
     if archive:
@@ -833,7 +839,7 @@ def measure_arm(app: dict, arm: str, src: Path, agent: Path | None, fixture: dic
     try:
         with only_classes(app, app.get("only"), arm_environment(arm)) as (steps, environment):
             run = docker_run(app, "test", arm, test_command(steps), environment, src, out,
-                             agent if arm in AGENT_ARMS else None, int(app["timeout_minutes"] * 60 * factor), archive=archive)
+                             agent if arm in AGENT_ARMS else None, int(timeout), archive=archive)
     finally:
         if source_tree is not None:
             write_json(out / "source-tree.json", source_tree)
@@ -1160,6 +1166,8 @@ def main() -> None:
     parser.add_argument("--recorder", type=Path, help="the recording JAR for the record arm (default: beside the agent JAR)")
     parser.add_argument("--chosen", action="store_true", help="run only the test classes of classes/<app>.txt")
     parser.add_argument("--part", default="1/1", metavar="I/K", help="with --chosen: every K-th class of the list from the I-th on")
+    parser.add_argument("--limit", type=float, metavar="SECONDS",
+                        help="end an arm after so long, also when apps.toml gives it more time, and keep a thread dump in threads.txt")
     parser.add_argument("--recheck", action="store_true",
                         help="after an agent arm in which test classes failed, run just those in the baseline arm")
     preparation = parser.add_mutually_exclusive_group()
@@ -1257,7 +1265,7 @@ def main() -> None:
             platform_ids.built_listener()
         for name in options.app:
             with lock_app(name, RESULTS, CACHE), measurement_slot(CACHE, host_budget().get("corpusMaxApps")), contextlib.ExitStack() as temporary:
-                app = {**apps[name], "only": chosen_classes(apps[name], options.part) if options.chosen else None}
+                app = {**apps[name], "only": chosen_classes(apps[name], options.part) if options.chosen else None, "limit": options.limit}
                 new = not (CACHE / "src" / name).exists()
                 if options.prepare_only and not new:
                     fail(f"{name}: --prepare-only makes a new checkout; remove {CACHE / 'src' / name}")
