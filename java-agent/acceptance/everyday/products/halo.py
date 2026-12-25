@@ -1,9 +1,7 @@
 """Halo: a web site with a blog, where guests search and write comments."""
 import base64
-import io
 import re
 import secrets
-import zipfile
 
 PICTURE = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
 WORDS = """<h2>O'Brien &amp; Sons: a &lt; b</h2><p>50% off; <em>today</em> only, ${name} ${1+1} [[${site.title}]] #{x}</p>
@@ -66,16 +64,6 @@ rules:
 """, "static/hello.html": "<p>It's open today</p>", "META-INF/MANIFEST.MF": "Manifest-Version: 1.0\n"}
 
 
-def packed(files, below=""):
-    whole = io.BytesIO()
-    with zipfile.ZipFile(whole, "w", zipfile.ZIP_DEFLATED) as out:
-        for folder in sorted({name.rsplit("/", 1)[0] for name in files if "/" in name}):
-            out.mkdir(below + folder)
-        for name, text in files.items():
-            out.writestr(below + name, text)
-    return whole.getvalue()
-
-
 def locked(key, text):
     """The password as the login page sends it: encrypted with the key of the server (RSA, 4096 bits)."""
     size, der = 512, base64.b64decode(key)
@@ -118,10 +106,10 @@ def use(product):
     admin.put("/apis/api.console.halo.run/v1alpha1/posts/tea/publish")
 
     product.does("gets another look, and a plugin")
-    admin.post("/apis/api.console.halo.run/v1alpha1/themes/install", files={"file": ("company.zip", "application/zip", packed(THEME, "company/"))}, says='"company"')
+    admin.post("/apis/api.console.halo.run/v1alpha1/themes/install", files={"file": ("company.zip", "application/zip", product.packed(THEME, "company/"))}, says='"company"')
     admin.put("/apis/api.console.halo.run/v1alpha1/themes/company/activation")
     admin.put("/apis/api.console.halo.run/v1alpha1/themes/company/json-config", data={"look": {"color": "navy; /* it's */"}})
-    admin.post("/apis/api.console.halo.run/v1alpha1/plugins/install", files={"file": ("company-page.jar", "application/java-archive", packed(PLUGIN)), "source": "FILE"}, says="company-page")
+    admin.post("/apis/api.console.halo.run/v1alpha1/plugins/install", files={"file": ("company-page.jar", "application/java-archive", product.packed(PLUGIN)), "source": "FILE"}, says="company-page")
     while admin.put("/apis/api.console.halo.run/v1alpha1/plugins/company-page/plugin-state", data={"enable": True, "async": False}, expect=(200, 409)).status != 200:
         product.pause(1)  # It is still looking at the plugin.
     while visitor.get("/plugins/company-page/assets/res/hello.html", expect=(200, 404)).status != 200:

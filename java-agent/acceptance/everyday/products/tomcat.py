@@ -1,8 +1,6 @@
 """Tomcat with its manager: an administrator and a robot bring programs, and visitors use the pages in them."""
 import html
-import io
 import re
-import zipfile
 from urllib.parse import urlencode
 
 TOP = '<%@ page contentType="text/html; charset=UTF-8" import="java.io.*, java.nio.file.*, java.util.*" %><%! static String text(String s) { return s == null ? "" : s.replace("&", "&amp;").replace("<", "&lt;").replace("\\"", "&quot;"); } %>'
@@ -27,15 +25,10 @@ sed -i 's|</tomcat-users>|<user username="ann" password="company-1" roles="manag
 exec catalina.sh run"""
 
 
-def war(version):
-    out = io.BytesIO()
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as packed:
-        for name, text in PAGES.items():
-            packed.writestr(name, text.replace("VERSION", version))
-    return out.getvalue()
-
-
 def use(product):
+    def war(version):
+        return product.packed({name: text.replace("VERSION", version) for name, text in PAGES.items()})
+
     product.start("tomcat:10.1.63-jdk21-temurin-noble", 8080, "sh", "-c", START, ready="/")
 
     product.does("lets its administrator in, who mistypes the password first")

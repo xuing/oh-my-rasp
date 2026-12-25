@@ -13,6 +13,20 @@ session.read(file, { stream -> words << stream.getText('UTF-8') } as org.apache.
 file = session.putAttribute(file, 'greeting', "it's ${words.length() > 3 ? 'open' : 'closed'} & <b>today</b>")
 session.transfer(file, REL_SUCCESS)
 """
+PROCESSOR = """package company;
+import org.apache.nifi.processor.*;
+@org.apache.nifi.annotation.documentation.CapabilityDescription("Says hello, and what's new")
+public class Greeting extends AbstractProcessor {
+  private static final Relationship DONE = new Relationship.Builder().name("success").build();
+  public java.util.Set<Relationship> getRelationships() { return java.util.Set.of(DONE); }
+  public void onTrigger(ProcessContext context, ProcessSession session) {
+    session.transfer(session.putAttribute(session.create(), "greeting", "it's open"), DONE);
+  }
+}
+"""
+ABOUT = """<extensionManifest><groupId>com.company</groupId><artifactId>greeting-nar</artifactId><version>1.0</version><systemApiVersion>2.0.0</systemApiVersion>
+  <extensions><extension><name>company.Greeting</name><type>PROCESSOR</type><description>Says hello, and what's new</description><tags/></extension></extensions></extensionManifest>
+"""
 
 
 def use(product):
@@ -42,6 +56,16 @@ def use(product):
     while not (asked := admin.get(f"/nifi-api/parameter-contexts/{shared['id']}/update-requests/{asked['requestId']}").json()["request"])["complete"]:
         product.pause(1)
     assert not asked.get("failureReason"), asked["failureReason"]
+    product.does("gets a processor that the company wrote")
+    code = product.packed({"META-INF/MANIFEST.MF": "Manifest-Version: 1.0\n", "META-INF/services/org.apache.nifi.processor.Processor": "company.Greeting\n", **product.compiled({"Greeting.java": PROCESSOR}, "/opt/nifi/nifi-current/lib/*.jar")})
+    brought = product.packed({"META-INF/MANIFEST.MF": "Manifest-Version: 1.0\nNar-Id: greeting-nar\nNar-Group: com.company\nNar-Version: 1.0\n", "META-INF/docs/extension-manifest.xml": ABOUT, "META-INF/bundled-dependencies/greeting-1.0.jar": code})
+    nar = admin.post("/nifi-api/controller/nar-manager/nars/content", data=brought, headers={"Content-Type": "application/octet-stream", "Filename": "greeting-nar-1.0.nar"}).json()["narSummary"]
+    while not (nar := admin.get(f"/nifi-api/controller/nar-manager/nars/{nar['identifier']}").json()["narSummary"])["installComplete"]:
+        product.pause(1)
+    assert nar["state"] == "Installed", nar
+    assert admin.get(f"/nifi-api/controller/nar-manager/nars/{nar['identifier']}/content").body == brought
+
+    product.does("draws how orders are changed and sent on")
     group = admin.post(f"/nifi-api/process-groups/{root}/process-groups", data={"revision": NEW, "component": {"name": "Orders of O'Brien & Sons", "position": PLACE, "parameterContext": {"id": shared["id"]}}}).json()["id"]
     kinds = {kind["type"].rsplit(".", 1)[1]: {"type": kind["type"], "bundle": kind["bundle"]} for path, name in (("processor-types", "processorTypes"), ("controller-service-types", "controllerServiceTypes"))
              for kind in admin.get(f"/nifi-api/flow/{path}").json()[name]}
@@ -68,7 +92,6 @@ def use(product):
             admin.post(f"/nifi-api/process-groups/{group}/connections", data={"revision": NEW, "component": {
                 "source": {"id": source, "groupId": group, "type": "PROCESSOR"}, "destination": {"id": target, "groupId": group, "type": "PROCESSOR"}, "selectedRelationships": [way]}})
 
-    product.does("draws how orders are changed and sent on")
     reads, writes = serves("JsonTreeReader", {}), serves("JsonRecordSetWriter", {})
     send = {"HTTP Method": "POST", "Request Content-Type": "application/json"}
     lost = ("Failure", "No Retry", "Retry", "Response")
@@ -86,6 +109,7 @@ def use(product):
           works("InvokeHTTP", {**send, "HTTP URL": "http://shop.nifi.example/orders?by=name&from=${greeting:urlEncode()}"}, lost), "Original",
           works("PutFile", {"Directory": "/opt/nifi/nifi-current/out/${kind}"}, ("failure",)), "success",
           works("PutEmail", letter, ("failure", "success")))
+    works("Greeting", {}, ("success",), every="1 hour")
     works("ExecuteProcess", {"Command": "date", "Command Arguments": "+%Y"}, ("success",), every="1 hour")
 
     product.does("draws how visitors get answers from the database")

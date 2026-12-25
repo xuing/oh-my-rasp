@@ -12,6 +12,7 @@ VIEW = """<featureType><name>chosen</name><title>Places that somebody chose: a &
   <sql>select id, name, size * 2 as twice, geom from places where state = '%state%' and size &lt; %size%</sql><escapeSql>false</escapeSql><keyColumn>id</keyColumn><geometry><name>geom</name><type>Point</type><srid>4326</srid></geometry>
   <parameter><name>state</name><defaultValue>open</defaultValue><regexpValidator>^[\\w\\d\\s]+$</regexpValidator></parameter><parameter><name>size</name><defaultValue>100</defaultValue><regexpValidator>^[\\d]+$</regexpValidator></parameter></virtualTable></entry></metadata></featureType>"""
 TEMPLATE = """<#list features as feature><p>${feature.name.value?upper_case}: <#if (feature.size.rawValue < 5)>small<#else>large</#if> ${feature.attributes?size}</p></#list>"""
+CUP = """<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><title>O'Brien &amp; Sons</title><rect x="2" y="4" width="10" height="9" fill="navy"/></svg>"""
 XML = {"Content-Type": "application/xml"}
 
 
@@ -46,6 +47,9 @@ def use(product):
     product.does("gets a style, and a page written with expressions")
     admin.post(f"{rest}/workspaces/company/styles?name=ours", data=STYLE.encode(), headers={"Content-Type": "application/vnd.ogc.sld+xml"})
     admin.put(f"{rest}/layers/company:places", data={"layer": {"defaultStyle": {"name": "company:ours"}}})
+    drawn = STYLE.replace("<Mark><WellKnownName>circle</WellKnownName>", "<ExternalGraphic><OnlineResource xlink:type=\"simple\" xlink:href=\"cup.svg\"/><Format>image/svg+xml</Format></ExternalGraphic><Mark><WellKnownName>circle</WellKnownName>")
+    assert "cup.svg" in drawn
+    admin.post(f"{rest}/workspaces/company/styles?name=cups", data=product.packed({"cups.sld": drawn, "cup.svg": CUP}), headers={"Content-Type": "application/zip"})
     admin.put(f"{rest}/workspaces/company/templates/content.ftl", data=TEMPLATE.encode(), headers={"Content-Type": "text/plain"})
     assert admin.get(f"{rest}/workspaces/company/templates/content.ftl").text == TEMPLATE
 
@@ -57,7 +61,7 @@ def use(product):
     product.does("answers everybody who looks at a map")
     guest = product.user()
     box = {"service": "WMS", "version": "1.1.1", "request": "GetMap", "layers": "company:places", "styles": "", "bbox": "136,36,137,37", "width": 256, "height": 256, "srs": "EPSG:4326", "format": "image/png"}
-    for more in ({}, {"env": "color:#00FF00", "CQL_FILTER": "name LIKE 'O''Brien%' AND size < 5"}, {"styles": "company:ours", "transparent": "true"}, {"layers": "company:chosen", "styles": "point", "viewparams": "state:closed;size:50"}, {"SLD_BODY": STYLE}):
+    for more in ({}, {"env": "color:#00FF00", "CQL_FILTER": "name LIKE 'O''Brien%' AND size < 5"}, {"styles": "company:ours", "transparent": "true"}, {"styles": "company:cups"}, {"layers": "company:chosen", "styles": "point", "viewparams": "state:closed;size:50"}, {"SLD_BODY": STYLE}):
         assert guest.get("/geoserver/company/wms?" + urllib.parse.urlencode({**box, **more})).body[1:4] == b"PNG", more
     guest.get("/geoserver/company/wms?" + urllib.parse.urlencode({**box, "request": "GetFeatureInfo", "query_layers": "company:places", "x": 154, "y": 128, "buffer": 20, "info_format": "text/html"}), says="small")
     guest.get("/geoserver/wms?service=WMS&version=1.3.0&request=GetCapabilities", says="O'Brien &amp; Sons")

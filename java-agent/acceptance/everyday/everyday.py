@@ -36,7 +36,7 @@ import urllib.request
 import zipfile
 from collections.abc import Container
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 HERE = Path(__file__).resolve().parent
 RESULTS = HERE.parents[1] / "logs" / "everyday"
@@ -207,12 +207,13 @@ class Product:
 
     @staticmethod
     def packed(files: dict[str, str | bytes], below: str = "") -> bytes:
-        """An archive with these files, as a build makes it: a line for every folder, too."""
+        """An archive with these files, as a build makes it: with a line for each folder before its first file."""
         whole = io.BytesIO()
         with zipfile.ZipFile(whole, "w", zipfile.ZIP_DEFLATED) as out:
-            for folder in sorted({"/".join(parts[:n]) for name in files for parts in [(below + name).split("/")] for n in range(1, len(parts))}):
-                out.mkdir(folder)
             for name, content in files.items():
+                for folder in [str(folder) for folder in reversed(PurePosixPath(below + name).parents[:-1])]:
+                    if f"{folder}/" not in out.namelist():
+                        out.mkdir(folder)
                 out.writestr(below + name, content)
         return whole.getvalue()
 
