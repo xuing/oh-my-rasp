@@ -704,7 +704,7 @@ uses = ["Fetches$Apache4Async"]
 [[library]]
 name = "httpasyncclient-4.0.2"
 jars = ["org.apache.httpcomponents:httpasyncclient:4.0.2"]
-uses = ["Fetches$Apache4Async"]
+uses = ["Fetches$Apache40Async"]
 
 [[library]]
 name = "httpclient5-5.7"

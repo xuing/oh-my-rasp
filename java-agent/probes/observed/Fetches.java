@@ -51,13 +51,27 @@ final class Fetches {
     }
   }
 
-  static final class Apache4Async extends Fetching {
+  static class Apache4Async extends Fetching {
+    org.apache.http.impl.nio.client.CloseableHttpAsyncClient client() throws Exception {
+      return org.apache.http.impl.nio.client.HttpAsyncClients.createDefault();
+    }
+
     @Override
     String fetch(String url) throws Exception {
-      try (org.apache.http.impl.nio.client.CloseableHttpAsyncClient client = org.apache.http.impl.nio.client.HttpAsyncClients.createDefault()) {
+      try (org.apache.http.impl.nio.client.CloseableHttpAsyncClient client = client()) {
         client.start();
         return text(client.execute(new org.apache.http.client.methods.HttpGet(url), null).get(20, TimeUnit.SECONDS).getEntity().getContent());
       }
+    }
+  }
+
+  /** It is older than TLS 1.3, and on a busy machine about one fetch in a hundred never ends with that, with the agent or without it. */
+  static final class Apache40Async extends Apache4Async {
+    @Override
+    org.apache.http.impl.nio.client.CloseableHttpAsyncClient client() throws Exception {
+      return org.apache.http.impl.nio.client.HttpAsyncClients.custom()
+          .setSSLStrategy(new org.apache.http.nio.conn.ssl.SSLIOSessionStrategy(javax.net.ssl.SSLContext.getDefault(), new String[] {"TLSv1.2"}, null,
+              org.apache.http.nio.conn.ssl.SSLIOSessionStrategy.BROWSER_COMPATIBLE_HOSTNAME_VERIFIER)).build();
     }
   }
 
