@@ -39,6 +39,7 @@ not_java = [
   '^weaver[^|]*\|.*e-?office|^jinher\|(c6|金和oa)|^mitel\|micollab client|^vmware\|.*(workspace one (uem|console|boxer|content|tunnel)|horizon.*(client|agent)|zimbra desktop)',
   '^sap( se)?\|.*(abap(?!.*java)|rfc sdk|business client|internet transaction|internet communication manager)|^(3ds|dassault)[^|]*\|.*solidworks|pacs ?one|^alibaba\|(tengine|lowcode|alipay|t-head|cloud rds)',
   '^jamf\|(?!jamf|pro\b|casper)|^mobileiron\|(mobile@work|cloud)|^gerrit van aaken|\bjenkins software|raknet|unifi.*(video|protect|os\b|access points|reader)|^cdata\|fd|^informatica del este|^(8cms|dswjcms|cgi script center)',
+  '^(gitlab|mozilla|rarlab|frappe|awstats|directadmin|talentsoft|digitaldruid|aleadsoft\.com|sweethawk|decapcms|vexorian)\||^adobe\|(air|flash)|^apple\|safari|^gnu\|cpio',
   '^oneidentity\||^(microsoft|google\|android|trend|h2o|jenzabar|sitecore|langchain|android)|\bfor (android|ios)\b|android app|quicktime|ghidra|radare|bytecode.viewer|jadx|rabbitmq|^ibm\|cloudant',
 ]
 
@@ -77,7 +78,7 @@ anywhere = [
   '\b(tomcat|tomee|weblogic|websphere|jboss|wildfly|glassfish|payara|jetty|jrun|resin|struts2?|coldfusion|blazeds|livecycle)\b',
   '\bspring[ -](framework|boot|security|cloud|data|web ?flow|integration|batch|amqp|ai|kafka|ldap|graphql|webflux|mvc|vault|session|hateoas|web services)\b',
   '\b(log4j2?|fastjson2?|xstream|snakeyaml|jackson[ -]?databind|jenkins|hudson|activemq|artemis|rocketmq|solr|dubbo|nacos|xxl[ -]?job|ofbiz|jspwiki|openmeetings|dolphinscheduler)\b',
-  '\b(zookeeper|hugegraph|iotdb|streampark|axis2|jolokia|hawtio|nifi|hadoop|h2 (console|database))\b|\bapache (shiro|druid|kafka|kylin|flink|spark|cxf|camel|cassandra|unomi|tika|derby|james|ranger|zeppelin|hive|hbase)\b',
+  '\b(zookeeper|hugegraph|iotdb|streampark|axis2|jolokia|hawtio|nifi|hadoop|torchserve|h2 (console|database))\b|\bapache (shiro|druid|kafka|kylin|flink|spark|cxf|camel|cassandra|unomi|tika|derby|james|ranger|zeppelin|hive|hbase)\b',
   '\b(confluence|jira|bitbucket|bamboo|teamcity|youtrack|artifactory|nexus repository|sonarqube|rundeck|gocd|gerrit|gitblit|onedev)\b',
   '\b(liferay|alfresco|nuxeo|xwiki|dotcms|opencms|openkm|logicaldoc|jspxcms|publiccms|ujcms|jeecms|jeesite|jeecg|ruoyi|jfinal|o2oa|jpress|jsherp|eladmin|mall4j|litemall|datagear|dataease|jimureport|kkfileview|metersphere)\b',
   '\b(openam|openidm|opendj|pingam|pingidm|pingfederate|keycloak|apereo cas|identityiq|geoserver|geotools|geonetwork|jasperreports|jasperserver|pentaho|spagobi|knowage|finereport|finebi)\b',
@@ -106,7 +107,7 @@ broadcom = ['vcenter', 'spring', 'release automation', 'nolio', 'messaging gatew
 ca = ['release automation', 'service desk', 'identity', 'api developer', 'introscope']
 cisco = [
   'prime', 'data center network', 'identity services', 'cisco security manager|^security manager', 'unified (contact|cvp|customer|communications|intelligence|cm|callmanager)', 'finesse', 'network admission', 'secure access control',
-  'evolved programmable', 'ucs director|unified computing system director', 'sd-wan manager|vmanage', 'catalyst center|dna center|\bdna\b', 'hyperflex', 'smart (software|license)', 'broadworks', 'webex meetings? server',
+  'evolved programmable', 'ucs director|unified computing system director', 'sd-wan manager|vmanage', 'catalyst center|dna center|\bdna\b', 'hyperflex', 'broadworks', 'webex meetings? server',
   'emergency responder', 'unity connection', 'ciscoworks', 'firewall management center|firepower management center',
 ]
 citrix = ['xenmobile (server|device)']
@@ -189,6 +190,8 @@ vmware = ['vcenter', 'vrealize', '^aria', 'workspace one access', 'identity mana
 '^commvault\|' = 'Command ?Center|deployWebpackage|\.do\b|\bJava\b|\bJSP\b|Tomcat'
 '(firewall|firepower) management center' = '\bJava\b|deserializ'
 '^f5[^|]*\|big-?ip' = 'Configuration utility|\bTMUI\b|Traffic Management User Interface|iControl|iApps|Tomcat|\bJava\b|\bJSP\b'
+# The conferencing part of MiCollab is a set of CGI programs.
+'^mitel\|' = '^(?![\s\S]*(\bAWV\b|Audio, Web,? and Video|web conferenc))'
 
 # Products that write-ups name in Chinese, or that have no CVE number of their own: English name and pattern.
 # The first line that fits decides. An empty name marks a product that is not Java and would fit a later line.

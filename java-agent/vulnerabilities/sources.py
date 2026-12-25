@@ -86,7 +86,8 @@ def published_exploits(directory):
             if entry.get('type') in ('exploit', 'auxiliary'):
                 description = re.sub(r'\s+', ' ', entry.get('description') or '')
                 yield {'source': 'metasploit', 'cves': cves(' '.join(entry.get('references', []))), 'title': entry['name'], 'text': entry['name'] + '. ' + description[:900],
-                       'java': 'java' in f"{entry.get('platform')} {entry.get('arch')}".lower(), 'link': 'https://github.com/rapid7/metasploit-framework/blob/master' + entry['path']}
+                       # An exploit for Firefox can carry Java code to run; that says nothing about the flaw.
+                       'java': 'java' in (runs := f"{entry.get('platform')} {entry.get('arch')}".lower()) and 'firefox' not in runs, 'link': 'https://github.com/rapid7/metasploit-framework/blob/master' + entry['path']}
     with open(directory / 'vulhub/index.toml', 'rb') as file:
         for entry in tomllib.load(file)['environment']:
             yield {'source': 'vulhub', 'cves': set(entry.get('cve', [])), 'title': entry['name'], 'text': ' '.join([entry['name'], *entry.get('tags', [])]), 'java': False,

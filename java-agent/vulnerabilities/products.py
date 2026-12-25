@@ -25,7 +25,7 @@ JAVA_WORDS = re.compile(
     r'|\bSpring (Boot|Framework|Security|Cloud|MVC)\b|Apache Struts|Log4j|Fastjson|XStream|ysoserial|MyBatis|Free[Mm]arker|\bGroovy\b|Tomcat|WebLogic|WebSphere|JBoss|Apache Axis|\bAxis2\b')
 # Words that say the flawed code is in another language, whatever product carries it.
 OTHER_LANGUAGE = re.compile(
-    r'WordPress|\bPHP\b|\.php\d?\b|ASP\.NET|\.aspx?\b|\.ashx\b|\bDjango\b|\bFlask\b|\bNode\.js\b|\bnpm package|\bPython (package|library|module)|\bJoomla|\bDrupal|\bRuby on Rails|\bAndroid (app|application)|\bfor Android\b'
+    r'WordPress|\bPHP\b|\.php\d?\b|ASP\.NET|\.aspx?\b|\.ashx\b|\bDjango\b|\bFlask\b|\bNode\.js\b|\bnpm package|\bPython (package|library|module)|\bJoomla|\bDrupal|\bRuby on Rails|\bAndroid (app|application)|\bfor Android\b|\bApp\b.{0,30} on Android\b'
     r'|in JavaScript|JavaScript library|Prototype Pollution|\bjQuery\b|\bGo (package|module|library)\b|\bGolang\b|\bRust crate\b')
 MEMORY_ERROR = re.compile(r'buffer (overflow|underflow|over-?read)|(heap|stack)[- ]based|heap[- ](overflow|corruption)|out[- ]of[- ]bounds (memory |heap |stack )?(read|write|access)|use[- ]after[- ]free|memory corruption|double free|format string|uninitiali[sz]ed (memory|variable)', re.I)
 MEMORY_CWE = {119, 120, 121, 122, 123, 124, 125, 126, 127, 131, 134, 415, 416, 590, 761, 762, 763, 786, 787, 788, 805, 806, 822, 823, 824, 825, 908, 909}
