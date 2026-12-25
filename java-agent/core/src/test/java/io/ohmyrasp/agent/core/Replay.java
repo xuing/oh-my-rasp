@@ -28,7 +28,10 @@ final class Replay {
       try (Stream<Path> files = Files.walk(Path.of(directory))) {
         files.filter(Recording::isRecording).toList().parallelStream().forEach(file -> {
           try {
-            Recording.read(file, (seen, before) -> {
+            Recording.read(file, line -> {
+              if (line.again()) return;
+              Observation.Known seen = line.seen();
+              String before = line.verdict();
               Verdict verdict = Judge.judge(seen);
               total.increment();
               String now = verdict.action() + (verdict.choice() == null ? "" : " " + verdict.choice() + " " + verdict.author());

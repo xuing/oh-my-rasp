@@ -18,6 +18,6 @@ public final class RecordingAgent {
     if (file == null && log != null) file = new File(new File(log).getAbsoluteFile().getParentFile(), "operations-%p.jsonl.gz").getPath();
     if (file == null || !"installed".equals(System.getProperty("ohmyrasp.agent.state"))) return;
     // The agent put this JAR on the bootstrap search. Its classes there are the ones that the hooks call.
-    Class.forName("io.ohmyrasp.agent.recorder.Recorder", true, null).getMethod("start", String.class).invoke(null, file);
+    Class.forName("io.ohmyrasp.agent.recorder.Recorder", true, null).getMethod("start", String.class, Instrumentation.class).invoke(null, file, instrumentation);
   }
 }

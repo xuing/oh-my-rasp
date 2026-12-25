@@ -38,7 +38,9 @@ final class Chance {
       try (Stream<Path> files = Files.walk(Path.of(directory))) {
         files.filter(Recording::isRecording).toList().parallelStream().forEach(file -> {
           try {
-            Recording.read(file, (seen, _) -> {
+            Recording.read(file, line -> {
+              if (line.again()) return;
+              Observation.Known seen = line.seen();
               if (!known.add(seen.operation().toString().replaceAll("[0-9]+", "0"))) return;
               operations.increment();
               for (String text : ordinary(seen.operation())) {
