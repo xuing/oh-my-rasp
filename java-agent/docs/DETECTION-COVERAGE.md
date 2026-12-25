@@ -10,10 +10,10 @@
 |--------|------:|
 | Hook families (instrumentation points) | 37 |
 | Detector capabilities (public `detect*` entry points) | 64 |
-| Algorithm signatures asserted in acceptance scripts | 208 |
+| Algorithm signatures asserted in acceptance scripts | 122 |
 | End-to-end vulnerability acceptance scenarios | 139 |
-| JDK lines exercised | 6 |
-| Primary rule ids defined, not wired (in none of the counts above) | 0 |
+| JDK versions the scenarios run on | 6 |
+| Rule ids defined, not wired (in none of the counts above) | 0 |
 
 ## Hook families
 
@@ -88,11 +88,9 @@ empty result, so they decide nothing (the rule each is named for is decided by a
 
 ## Rule scope
 
-The index covers literal detection IDs in the primary engine and hooks, reviewed computed IDs, and named findings in the Java backports. A row with both columns populated has distinct branches or a product-specific exclusion. General request indicators still need runtime evidence to establish an effect.
+The index covers the detection IDs written in the detectors and hooks, and reviewed computed IDs. A row with both columns populated has distinct branches or a product-specific exclusion. General request indicators still need runtime evidence to establish an effect.
 
 The descriptions live in the [general catalog](../rules/general.json) and [product-specific catalog](../rules/product.json). Scope describes applicability. Policy selection continues to use the exact event ID.
-
-### Primary agent
 
 | Algorithm identifier | Cross-product evidence | Product or component dependency |
 |---|---|---|
@@ -252,111 +250,9 @@ The descriptions live in the [general catalog](../rules/general.json) and [produ
 | `xxe_protocol` | An XML document makes the parser load something from another place, such as a web address or a network share. | — |
 | `xxe_semantic_decision` | The optional decision model judged a suspicious external reference in an XML document, from its address and the request, to be an attack. | — |
 
-### Backport agents
-
-| Algorithm identifier | Cross-product evidence | Product or component dependency |
-|---|---|---|
-| `java8_archive_entry_traversal_write`, `java11_archive_entry_traversal_write`, `java17_archive_entry_traversal_write` | While the application unpacks an archive, an entry's name, such as ../../app.jsp, places the file outside the folder it is unpacked into. | — |
-| `java8_base64_avx512_tail_underflow`, `java11_base64_avx512_tail_underflow`, `java17_base64_avx512_tail_underflow` | — | Base64 input has the length and padding that make the JDK's fast decoder for AVX-512 processors write outside its buffer (CVE-2026-114938). |
-| `java8_classloader_remote_codebase`, `java11_classloader_remote_codebase`, `java17_classloader_remote_codebase` | The JVM is about to define a class whose bytes came from a remote URL, or RMI chose to load classes from a remote codebase. | — |
-| `java8_command_dnslog`, `java11_command_dnslog`, `java17_command_dnslog` | The application starts a network tool such as curl or ping with a destination on a domain that testers and attackers use to confirm that their code ran. | — |
-| `java8_command_error`, `java11_command_error`, `java17_command_error` | The application starts a shell command with an unclosed quote, a common sign of a failed injection attempt. | — |
-| `java8_command_execution_exploit_primitive`, `java11_command_execution_exploit_primitive`, `java17_command_execution_exploit_primitive` | The application starts a command from inside an expression, a script, a database routine or an object being deserialized, or a command that attacks commonly use. Reported by the agents for Java 8, 11 and 17. | A program started by Apache Solr's RunExecutableListener, or by a bean in a Spring file fetched over HTTP, counts too. |
-| `java8_command_execution_shell_meta`, `java11_command_execution_shell_meta`, `java17_command_execution_shell_meta` | Text from the request supplies shell syntax, such as ; or a pipe, in the command the application runs. | RocketMQ's filter server manager starts a shell command with extra shell operators (CVE-2023-33246), or a job scheduler starts a script file. |
-| `command_semantic_decision` | The optional decision model judged a suspicious command, from its arguments and the request, to be an attack. | — |
-| `deleteFile_userinput` | The request names a file to delete that lies outside the folder the application deletes from. | — |
-| `java8_deserialization_fastjson_resource_url`, `java11_deserialization_fastjson_resource_url`, `java17_deserialization_fastjson_resource_url` | — | JSON input names a type that makes Fastjson look for a class at a URL, the first step in loading an attacker's class. |
-| `java8_deserialization_gadget_class`, `java11_deserialization_gadget_class`, `java17_deserialization_gadget_class` | — | Java deserialization is about to load a class that attacks use to run code, or a proxy for a listed interface. Reported by the agents for Java 8, 11 and 17. |
-| `java8_deserialization_hessian_type`, `java11_deserialization_hessian_type`, `java17_deserialization_hessian_type` | — | Hessian data names a class that attacks use to run code, and the decoder is about to create an object of it. |
-| `java8_deserialization_protocol_class`, `java11_deserialization_protocol_class`, `java17_deserialization_protocol_class` | — | An OpenWire message to ActiveMQ names a class to create as an exception that is not an exception, the way attacks on ActiveMQ run code. |
-| `deserialization_semantic_decision` | The optional decision model judged a suspicious deserialization, from the class and the request, to be an attack. | — |
-| `java8_directory_userinput`, `java11_directory_userinput`, `java17_directory_userinput` | The request chooses the directory the application lists, and it is a protected system directory. | — |
-| `java8_el_runtime_execution`, `java11_el_runtime_execution`, `java17_el_runtime_execution` | An expression in Java's Expression Language (EL) uses calls that run code or commands, or a command is started while one is evaluated. | — |
-| `expression_semantic_decision` | The optional decision model judged a suspicious expression or script, from its text and the request, to be an attack. | — |
-| `fileUpload_java_archive` | A request uploads a Java archive (JAR, WAR or similar) that the application's own deployment policy refuses. | — |
-| `fileUpload_multipart_exe` | An uploaded file has the name of a Windows program or script, such as .exe, .dll or .bat. | — |
-| `fileUpload_multipart_expression` | The name of an uploaded file holds an expression that would run code if the application evaluated it. | — |
-| `fileUpload_multipart_html` | An uploaded file has the name of a web page or script, such as .html or .js, which can attack visitors if the site serves it. | — |
-| `fileUpload_multipart_script` | An uploaded file has the name of a server script, such as .jsp or .php, or of a web server configuration file such as .htaccess. | — |
-| `fileUpload_path_traversal` | The name of an uploaded file holds a path, such as ../, that leads outside the upload folder. | — |
-| `fileUpload_semantic_decision` | The optional decision model judged a suspicious file upload, from the file name and the request, to be an attack. | — |
-| `java8_file_generated_plot_script_command`, `java11_file_generated_plot_script_command`, `java17_file_generated_plot_script_command` | The application writes a script file that runs commands, and its content or path comes from the request. | — |
-| `java8_file_script_write`, `java11_file_script_write`, `java17_file_script_write` | The application writes a file with the name of a server script, such as .jsp, which the web server could then run. | A script that Maven saves in its repository, or that TeamCity unpacks with a plugin at startup, does not count. |
-| `java8_file_sensitive_read`, `java11_file_sensitive_read`, `java17_file_sensitive_read` | The application opens a protected system or credential file, or a file that an XML attachment or a path in the request led to. Reported by the agents for Java 8, 11 and 17. | — |
-| `java8_jaas_jndi_remote_provider`, `java11_jaas_jndi_remote_provider`, `java17_jaas_jndi_remote_provider` | The JDK's JNDI login module, set up through a login configuration, looks up a remote address such as an ldap:// URL. | — |
-| `java8_java_compile_runtime_execution`, `java11_java_compile_runtime_execution`, `java17_java_compile_runtime_execution` | Java source that the application compiles while running holds calls that start commands or evaluate scripts. | — |
-| `java8_jdbc_derby_code_loading`, `java11_jdbc_derby_code_loading`, `java17_jdbc_derby_code_loading` | — | A connection URL for the Derby database turns on options that load Java code. |
-| `java8_jdbc_h2_code_execution`, `java11_jdbc_h2_code_execution`, `java17_jdbc_h2_code_execution` | — | A connection URL for the H2 database uses its INIT option to run a script or Java code when it connects. |
-| `java8_jdbc_mysql_deserialization`, `java11_jdbc_mysql_deserialization`, `java17_jdbc_mysql_deserialization` | — | A MySQL connection URL turns on options that make the driver deserialize Java objects sent by the server, which a hostile server uses to run code. |
-| `java8_jexl_runtime_execution`, `java11_jexl_runtime_execution`, `java17_jexl_runtime_execution` | An expression in Apache Commons JEXL uses calls that run code or commands, or a command is started while one is evaluated. | — |
-| `java8_jmx_remote_config_source`, `java11_jmx_remote_config_source`, `java17_jmx_remote_config_source` | A management (JMX) operation is given a remote address to load its configuration from, a known way to run code in ActiveMQ. | ActiveMQ broker settings given as an XBean or Spring location count too. |
-| `java8_jmx_script_file_write`, `java11_jmx_script_file_write`, `java17_jmx_script_file_write` | A management (JMX) operation writes a file to a path given to it, and the file is a server script such as .jsp. | — |
-| `java8_jndi_remote_lookup`, `java11_jndi_remote_lookup`, `java17_jndi_remote_lookup` | The application looks up a remote address through JNDI, such as an ldap:// or rmi:// URL, which can load an attacker's code. This is how Log4Shell works. | — |
-| `jndi_semantic_decision` | The optional decision model judged a suspicious JNDI lookup, from the name and the request, to be an attack. | — |
-| `readFile_semantic_decision` | The optional decision model judged a suspicious file read, from the path and the request, to be an attack. | — |
-| `java8_request_debug_process_launch`, `java11_request_debug_process_launch`, `java17_request_debug_process_launch` | A request to a debug page names a program to start. The rule reads the request only and does not confirm that a program started. | — |
-| `java8_request_default_credential`, `java11_request_default_credential`, `java17_request_default_credential` | — | A request to a login or administration page uses a well-known default user name and password. |
-| `java8_request_default_crypto_cookie`, `java11_request_default_crypto_cookie`, `java17_request_default_crypto_cookie` | — | A rememberMe cookie, decrypted with a well-known default key of Apache Shiro, holds a serialized Java object. |
-| `java8_request_default_jwt_secret`, `java11_request_default_jwt_secret`, `java17_request_default_jwt_secret` | — | The request's bearer token (JWT) is signed with a well-known default secret, so anyone could have made it. |
-| `java8_request_dynamic_script_config`, `java11_request_dynamic_script_config`, `java17_request_dynamic_script_config` | — | A request changes the application's configuration to hold a script that runs code or commands. |
-| `java8_request_empty_credential_bypass`, `java11_request_empty_credential_bypass`, `java17_request_empty_credential_bypass` | — | A request to an administration page sends an empty user name and password together with a parameter known to skip the login. |
-| `java8_request_expression_header`, `java11_request_expression_header`, `java17_request_expression_header` | A request header holds an expression that would run code if the application evaluated it. | — |
-| `java8_request_expression_parameter`, `java11_request_expression_parameter`, `java17_request_expression_parameter` | A parameter or body field holds an expression that would run code if the application evaluated it. | — |
-| `java8_request_expression_parameter_name`, `java11_request_expression_parameter_name`, `java17_request_expression_parameter_name` | The name of a request parameter holds an expression that would run code if the application evaluated it. | — |
-| `java8_request_expression_path`, `java11_request_expression_path`, `java17_request_expression_path` | The request path holds an expression that would run code if the application evaluated it. | — |
-| `java8_request_forged_include_attribute`, `java11_request_forged_include_attribute`, `java17_request_forged_include_attribute` | A request from a client carries the attributes that Java web servers set for their own internal includes, and they point to a protected file. This is how the Ghostcat flaw works. | An include made by the Liferay portal itself does not count. |
-| `java8_request_internal_forward`, `java11_request_internal_forward`, `java17_request_internal_forward` | A request parameter asks the application to forward to an administration or other internal page. | — |
-| `java8_request_internal_identity`, `java11_request_internal_identity`, `java17_request_internal_identity` | — | A request to a sensitive path presents the user agent that Nacos servers use among themselves, a known way around Nacos's login. |
-| `java8_request_java_bean_pollution`, `java11_request_java_bean_pollution`, `java17_request_java_bean_pollution` | The name of a request parameter leads to the application's class loader, as in the Spring4Shell attack. | — |
-| `java8_request_jndi_lookup`, `java11_request_jndi_lookup`, `java17_request_jndi_lookup` | A parameter or header holds a JNDI lookup of a remote address, such as the ${jndi:ldap://...} text of Log4Shell. | — |
-| `java8_request_json_patch_expression`, `java11_request_json_patch_expression`, `java17_request_json_patch_expression` | The path in a JSON Patch request holds an expression that would run code if the application evaluated it. | — |
-| `java8_request_jwt_verification_failure`, `java11_request_jwt_verification_failure`, `java17_request_jwt_verification_failure` | — | In DataEase, a request goes on to the application although the check of its login token (JWT) failed. |
-| `java8_request_message_selector_expression`, `java11_request_message_selector_expression`, `java17_request_message_selector_expression` | The filter of a message subscription (a STOMP selector) holds an expression that would run code if the application evaluated it. | — |
-| `java8_request_ogc_filter_sql_injection`, `java11_request_ogc_filter_sql_injection`, `java17_request_ogc_filter_sql_injection` | A filter sent to a map service, such as GeoServer, holds SQL syntax that could change the database query. | — |
-| `java8_request_path_confusion`, `java11_request_path_confusion`, `java17_request_path_confusion` | The request path is written so that two parts of the application can read it differently, for example with encoded slashes or dots, which can get around access checks. | Paths that TeamCity normally uses do not count. |
-| `java8_request_plot_command_injection`, `java11_request_plot_command_injection`, `java17_request_plot_command_injection` | A parameter of a plotting page, such as the one OpenTSDB passes to Gnuplot, holds an instruction that runs a command. | — |
-| `java8_request_remote_content_stream`, `java11_request_remote_content_stream`, `java17_request_remote_content_stream` | — | A request gives Apache Solr a file or remote address to read its content from, or turns that feature on. |
-| `java8_request_remote_import_script_write`, `java11_request_remote_import_script_write`, `java17_request_remote_import_script_write` | — | A request asks the application to import a file from a remote address and save it under the name of a server script. |
-| `java8_request_remote_job_submission`, `java11_request_remote_job_submission`, `java17_request_remote_job_submission` | — | Spark or YARN accepts a job from a user without the role to submit. |
-| `java8_request_repository_webroot_write`, `java11_request_repository_webroot_write`, `java17_request_repository_webroot_write` | — | A request sets a storage location, such as an Elasticsearch snapshot repository, to a folder that the web server runs scripts from. |
-| `java8_request_scheduler_shell_job`, `java11_request_scheduler_shell_job`, `java17_request_scheduler_shell_job` | — | A request gives a job scheduler, such as XXL-JOB, a job of a shell type together with the script to run. |
-| `request_semantic_decision` | The optional decision model judged a suspicious request, from its path, parameters and headers, to be an attack. | — |
-| `java8_request_serialized_client_state`, `java11_request_serialized_client_state`, `java17_request_serialized_client_state` | The page state that a request sends back, such as the JSF view state, holds a serialized Java object. | — |
-| `java8_request_server_side_script_put`, `java11_request_server_side_script_put`, `java17_request_server_side_script_put` | An HTTP PUT request asks to store a file with the name of a server script, such as .jsp. | — |
-| `java8_request_session_file_deserialization`, `java11_request_session_file_deserialization`, `java17_request_session_file_deserialization` | — | The session ID looks like a file path, for example with a slash or a leading dot. Where sessions are kept in files, it makes the server deserialize a file the attacker placed. |
-| `java8_request_setup_state_reset`, `java11_request_setup_state_reset`, `java17_request_setup_state_reset` | — | A request parameter tries to mark the application as not set up yet, which would let anyone run its setup again. Confluence had this flaw. |
-| `java8_request_template_loader_enable`, `java11_request_template_loader_enable`, `java17_request_template_loader_enable` | — | A request changes the settings of a template engine so that templates can be loaded from request parameters, the first step of a known attack on Apache Solr. |
-| `java8_request_template_parameter`, `java11_request_template_parameter`, `java17_request_template_parameter` | A parameter or body field holds template code that would run code if the application rendered it. | — |
-| `java8_request_template_source`, `java11_request_template_source`, `java17_request_template_source` | A request to a template or preview page names a template at a remote address or an unsafe path. | — |
-| `java8_request_typed_parameter_deserialization`, `java11_request_typed_parameter_deserialization`, `java17_request_typed_parameter_deserialization` | — | The name of a request parameter states a Java class for its value, and it is a class that attacks use to run code. |
-| `java8_request_typed_payload_deserialization`, `java11_request_typed_payload_deserialization`, `java17_request_typed_payload_deserialization` | — | The request body states a Java class to create, and it is a class that attacks use to run code. |
-| `java8_request_upload_filename_override`, `java11_request_upload_filename_override`, `java17_request_upload_filename_override` | — | A request parameter replaces the name of an uploaded file with an unsafe path, as in the Struts flaw CVE-2023-50164. |
-| `java8_request_xml_polymorphic_gadget`, `java11_request_xml_polymorphic_gadget`, `java17_request_xml_polymorphic_gadget` | — | The XML in the request body names a Java class that attacks use to run code when the XML is turned into objects. |
-| `java8_request_xxe_payload`, `java11_request_xxe_payload`, `java17_request_xxe_payload` | A request parameter holds XML that asks the parser to load a file or a remote address. The rule reads the request only and does not confirm that the XML was parsed. | — |
-| `java8_script_engine_runtime_execution`, `java11_script_engine_runtime_execution`, `java17_script_engine_runtime_execution` | A Groovy, MVEL or other script evaluated inside the application uses calls that run code or commands, or a command is started while it runs. | — |
-| `java8_sql_derby_code_execution`, `java11_sql_derby_code_execution`, `java17_sql_derby_code_execution` | — | SQL sent to the Derby database installs a Java archive, changes where the database loads classes from, or defines a routine written in Java. |
-| `java8_sql_h2_code_execution`, `java11_sql_h2_code_execution`, `java17_sql_h2_code_execution` | — | SQL sent to the H2 database runs a script or defines a function that holds Java code. |
-| `java8_sql_identifier_injection`, `java11_sql_identifier_injection`, `java17_sql_identifier_injection` | Text that the application puts into a query as a column or table name, or through a raw MyBatis ${} placeholder, holds SQL syntax. | In MyBatis, the SQL syntax must come from a raw ${} placeholder. |
-| `sql_semantic_decision` | The optional decision model judged a suspicious SQL query, from its text and the request, to be an attack. | — |
-| `java8_sql_statement_injection`, `java11_sql_statement_injection`, `java17_sql_statement_injection` | Request input changed the structure of a SQL query, or the query itself looks injected, for example with a condition that is always true. Reported by the agents for Java 8, 11 and 17. | — |
-| `java8_ssrf_cloud_metadata`, `java11_ssrf_cloud_metadata`, `java17_ssrf_cloud_metadata` | — | The application connects to the address where cloud providers serve a machine's metadata, which can hold access keys. |
-| `java8_ssrf_common`, `java11_ssrf_common`, `java17_ssrf_common` | The application connects to a domain that testers and attackers use to confirm that their code ran. | — |
-| `java8_ssrf_loopback_admin`, `java11_ssrf_loopback_admin`, `java17_ssrf_loopback_admin` | The request makes the application open an administration page on its own machine. Reported by the agents for Java 8, 11 and 17. | — |
-| `java8_ssrf_obfuscate`, `java11_ssrf_obfuscate`, `java17_ssrf_obfuscate` | The application connects to a host written in an unusual way, such as an IP address as one number, or to a malformed URL. Attacks do this to get past address checks. | — |
-| `java8_ssrf_protocol`, `java11_ssrf_protocol`, `java17_ssrf_protocol` | The application opens a URL with a protocol that attacks use to reach files or internal services, such as gopher, dict or jar. | — |
-| `java8_ssrf_request_parameter_url`, `java11_ssrf_request_parameter_url`, `java17_ssrf_request_parameter_url` | The request chooses the address the application connects to, and it is an internal one. | — |
-| `ssrf_semantic_decision` | The optional decision model judged a suspicious outgoing connection, from its destination and the request, to be an attack. | — |
-| `java8_writeFile_generated_script`, `java11_writeFile_generated_script`, `java17_writeFile_generated_script` | The application writes a script file that runs commands, and its content or path comes from the request. | — |
-| `writeFile_semantic_decision` | The optional decision model judged a suspicious file write, from the path and the request, to be an attack. | — |
-| `java8_xml_decoder_runtime_execution`, `java11_xml_decoder_runtime_execution`, `java17_xml_decoder_runtime_execution` | XML read by Java's XMLDecoder, which can call any method, starts a command. | — |
-| `java8_xml_decoder_script_file_write`, `java11_xml_decoder_script_file_write`, `java17_xml_decoder_script_file_write` | XML read by Java's XMLDecoder, which can call any method, opens a server script such as .jsp for writing. | — |
-| `java8_xpath_runtime`, `java11_xpath_runtime`, `java17_xpath_runtime` | An XPath expression uses calls that run Java code or commands, or a command is started while one is evaluated. | — |
-| `java8_xxe_external_entity_protocol`, `java11_xxe_external_entity_protocol`, `java17_xxe_external_entity_protocol` | An XML document makes the parser load something from another place, such as a web address or a network share. | — |
-| `xxe_semantic_decision` | The optional decision model judged a suspicious external reference in an XML document, from its address and the request, to be an attack. | — |
-
 ## Defined, not wired
 
-None. Every primary rule id in the [general catalog](../rules/general.json) and
+None. Every rule id in the [general catalog](../rules/general.json) and
 [product-specific catalog](../rules/product.json) is wired to at least one hook module
 (verified statically against the sources by `scripts/test_rule_cases.py`).
 
@@ -368,16 +264,20 @@ loops over, such as the JDK 25 suite's `required_algorithms`. Runtime evidence f
 tracked in the [Vulhub coverage ledger](../../docs/development/vulhub-coverage.md).
 
 - `archive_traversal`
+- `classloader_remote`
+- `command_common`
 - `command_config_injection`
 - `command_config_listener`
 - `command_error`
 - `command_userinput`
 - `deserialization_blacklist`
 - `deserialization_cluster_message`
+- `deserialization_fastjson_resource_url`
 - `deserialization_gadget`
 - `deserialization_jms_object_message`
 - `deserialization_logging_message`
 - `deserialization_polymorphic_type`
+- `deserialization_protocol_class`
 - `deserialization_remoting_transport`
 - `deserialization_rmi_transport`
 - `deserialization_session_file`
@@ -396,109 +296,17 @@ tracked in the [Vulhub coverage ledger](../../docs/development/vulhub-coverage.m
 - `fileUpload_webdav`
 - `include_protocol`
 - `include_userinput`
-- `java11_archive_entry_traversal_write`
-- `java11_command_execution_exploit_primitive`
-- `java11_command_execution_shell_meta`
-- `java11_deserialization_gadget_class`
-- `java11_deserialization_protocol_class`
-- `java11_file_script_write`
-- `java11_file_sensitive_read`
-- `java11_java_compile_runtime_execution`
-- `java11_jdbc_derby_code_loading`
-- `java11_jdbc_h2_code_execution`
-- `java11_jdbc_mysql_deserialization`
-- `java11_jmx_remote_config_source`
-- `java11_jmx_script_file_write`
-- `java11_jndi_remote_lookup`
-- `java11_request_default_jwt_secret`
-- `java11_request_java_bean_pollution`
-- `java11_request_typed_payload_deserialization`
-- `java11_script_engine_runtime_execution`
-- `java11_ssrf_loopback_admin`
-- `java11_xml_decoder_runtime_execution`
-- `java11_xml_decoder_script_file_write`
-- `java11_xxe_external_entity_protocol`
-- `java17_archive_entry_traversal_write`
-- `java17_command_execution_exploit_primitive`
-- `java17_command_execution_shell_meta`
-- `java17_deserialization_gadget_class`
-- `java17_file_script_write`
-- `java17_file_sensitive_read`
-- `java17_java_compile_runtime_execution`
-- `java17_jdbc_derby_code_loading`
-- `java17_jdbc_h2_code_execution`
-- `java17_jdbc_mysql_deserialization`
-- `java17_jmx_remote_config_source`
-- `java17_jndi_remote_lookup`
-- `java17_request_debug_process_launch`
-- `java17_request_expression_parameter`
-- `java17_request_internal_forward`
-- `java17_request_jwt_verification_failure`
-- `java17_request_ogc_filter_sql_injection`
-- `java17_request_path_confusion`
-- `java17_request_template_parameter`
-- `java17_request_typed_payload_deserialization`
-- `java17_script_engine_runtime_execution`
-- `java17_ssrf_loopback_admin`
-- `java17_ssrf_request_parameter_url`
-- `java17_xml_decoder_runtime_execution`
-- `java17_xml_decoder_script_file_write`
-- `java17_xxe_external_entity_protocol`
-- `java8_archive_entry_traversal_write`
-- `java8_classloader_remote_codebase`
-- `java8_command_execution_exploit_primitive`
-- `java8_command_execution_shell_meta`
-- `java8_deserialization_fastjson_resource_url`
-- `java8_deserialization_gadget_class`
-- `java8_directory_userinput`
-- `java8_el_runtime_execution`
-- `java8_file_generated_plot_script_command`
-- `java8_file_script_write`
-- `java8_file_sensitive_read`
-- `java8_jaas_jndi_remote_provider`
-- `java8_java_compile_runtime_execution`
-- `java8_jdbc_derby_code_loading`
-- `java8_jdbc_h2_code_execution`
-- `java8_jdbc_mysql_deserialization`
-- `java8_jexl_runtime_execution`
-- `java8_jmx_remote_config_source`
-- `java8_jndi_remote_lookup`
-- `java8_request_default_crypto_cookie`
-- `java8_request_dynamic_script_config`
-- `java8_request_empty_credential_bypass`
-- `java8_request_expression_parameter`
-- `java8_request_expression_parameter_name`
-- `java8_request_expression_path`
-- `java8_request_forged_include_attribute`
-- `java8_request_internal_identity`
-- `java8_request_jndi_lookup`
-- `java8_request_json_patch_expression`
-- `java8_request_message_selector_expression`
-- `java8_request_path_confusion`
-- `java8_request_remote_import_script_write`
-- `java8_request_remote_job_submission`
-- `java8_request_server_side_script_put`
-- `java8_request_session_file_deserialization`
-- `java8_request_template_source`
-- `java8_request_typed_parameter_deserialization`
-- `java8_request_typed_payload_deserialization`
-- `java8_request_xml_polymorphic_gadget`
-- `java8_script_engine_runtime_execution`
-- `java8_sql_derby_code_execution`
-- `java8_sql_h2_code_execution`
-- `java8_sql_identifier_injection`
-- `java8_ssrf_loopback_admin`
-- `java8_xml_decoder_runtime_execution`
-- `java8_xml_decoder_script_file_write`
-- `java8_xxe_external_entity_protocol`
 - `java_compile_runtime`
 - `javascript_runtime`
+- `jdbc_derby_code_loading`
 - `jdbc_h2_init`
 - `jdbc_mysql_deserialization`
 - `jexl_runtime`
 - `jiffle_runtime`
+- `jmx_file_write`
 - `jmx_remote_config`
 - `jndi_disable_all`
+- `jndi_jaas_config`
 - `link_webshell`
 - `loadLibrary_unc`
 - `ognl_blacklist`
@@ -533,6 +341,7 @@ tracked in the [Vulhub coverage ledger](../../docs/development/vulhub-coverage.m
 - `request_plot_command_injection`
 - `request_remote_content_stream`
 - `request_remote_import_script_write`
+- `request_remote_job_submission`
 - `request_repository_webroot_write`
 - `request_scheduler_shell_job`
 - `request_serialized_client_state`
@@ -552,6 +361,7 @@ tracked in the [Vulhub coverage ledger](../../docs/development/vulhub-coverage.m
 - `sql_derby_code_execution`
 - `sql_exception`
 - `sql_h2_code_execution`
+- `sql_identifier_injection`
 - `sql_policy`
 - `sql_regex`
 - `sql_userinput`
@@ -693,9 +503,9 @@ line it runs holds a block event for each identifier in its `required_algorithms
 - `webshell_callable`
 - `webshell_ld_preload`
 
-### Other primary rules a probe checks
+### Other rules a probe checks
 
-These primary-agent rules are not in that array. A [packaged-agent probe](../probes/run.py) names each one
+These rules are not in that array. A [packaged-agent probe](../probes/run.py) names each one
 in its check; the probe runs against the built agent JAR.
 
 | Rule | Probes |
@@ -728,7 +538,7 @@ in its check; the probe runs against the built agent JAR.
 ## Tested vulnerability matrix
 
 End-to-end acceptance scenarios that run a real vulnerable application under
-the agent. Counts by JDK line:
+the agent. Counts by JDK version:
 
 | JDK | Scenarios |
 |-----|----------:|
@@ -741,9 +551,9 @@ the agent. Counts by JDK line:
 | unknown | 1 |
 | **total** | **139** |
 
-123 of the 139 scripts run the exploit against a JVM an agent line supports.
+123 of the 139 scripts run the exploit against a JVM the agent supports.
 The other 16 show a boundary and no block: the 14 `java6-legacy` and `java7-legacy`
-scripts show an agent line skipping on an old JVM, which then runs unprotected, and the setup or licence
+scripts show the agent skipping an old JVM, which then runs unprotected, and the setup or licence
 scripts show a payload held behind a setup state.
 
 Top application families by scenario count:

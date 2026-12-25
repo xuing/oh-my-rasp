@@ -41,11 +41,11 @@ public final class Judge {
   }
 
   /**
-   * Whether the client that sent {@code request} decides something in {@code operation}. When a server hands its work
-   * from thread to thread, what was sent is all that tells whose work it is.
+   * What the client that sent {@code request} decides in {@code operation}. When a server hands its work from thread to
+   * thread, what was sent is all that tells whose work it is.
    */
-  public static boolean isBehind(Request request, Operation operation) {
-    return look(new Observation.Known(operation, List.of(), Set.of(), request, null, List.of()), List.of()).action() != Action.ALLOW;
+  public static Verdict asked(Request request, Operation operation) {
+    return look(new Observation.Known(operation, List.of(), Set.of(), request, null, List.of()), List.of());
   }
 
   /** Whether the program's own code holds what makes the file run: its suffix, or the whole path. */
@@ -63,6 +63,8 @@ public final class Judge {
     for (int i = 0; i < texts.size(); i++) {
       String text = texts.get(i);
       for (Part part : Part.split(text, i, seen, literals)) {
+        // The program may decide everything, and where nobody is known, nobody can be blamed.
+        if (part.author() == Author.PROGRAM || part.author() == Author.UNKNOWN) continue;
         Choice choice = operation.decidedBy(i, part);
         if (choice != null) strongest = stronger(strongest, choice, part, text, seen);
       }
@@ -71,10 +73,11 @@ public final class Judge {
   }
 
   private static Verdict stronger(Verdict before, Choice choice, Part part, String text, Observation seen) {
-    Action action = choice.when(part.author());
-    if (action == Action.BLOCK) action = asUsual(choice, part, text, seen);
-    return action.compareTo(before.action()) <= 0 ? before
-        : new Verdict(action, choice, part.author(), text, part.from(), part.to(), part.place());
+    if (choice.when(part.author()) != Action.BLOCK) return before;
+    Action action = asUsual(choice, part, text, seen);
+    // What somebody else decided is kept, also when he may.
+    if (before.choice() != null && action.compareTo(before.action()) <= 0) return before;
+    return new Verdict(action, choice, part.author(), text, part.from(), part.to(), part.place());
   }
 
   /** What is an attack when a stranger does it, and the ordinary use of a product when others do. */

@@ -238,11 +238,6 @@ detection_count() {
   grep -Ec '"kind":"detection"' "$protected_log" 2>/dev/null || true
 }
 
-jdbc_block_count() {
-  grep -Ec '"algorithm":"jdbc_mysql_deserialization".*"action":"block"' \
-    "$protected_log" 2>/dev/null || true
-}
-
 assert_no_detection() {
   if [[ "$(detection_count)" != "0" ]]; then
     cat "$protected_log" >&2
@@ -291,26 +286,13 @@ run_protected() {
   assert_no_detection
 
   start_rogue
-  local previous_blocks
-  local current_blocks
   local status
-  previous_blocks="$(jdbc_block_count)"
   status="$(connect_datasource "$protected_port" "$malicious_body" "${protected_dir}/malicious-connect.json")"
   printf 'malicious_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
-  for attempt in $(seq 1 30); do
-    current_blocks="$(jdbc_block_count)"
-    if (( current_blocks > previous_blocks )); then
-      wait_for_rogue_no_connection "$protected_dir"
-      copy_logs "$protected_name" "$protected_dir"
-      docker rm -f "$protected_name" "$rogue_name" >/dev/null 2>&1 || true
-      return
-    fi
-    sleep 1
-  done
-  cat "$protected_log" >&2 || true
-  cat "${protected_dir}/malicious-connect.json" >&2 || true
-  echo "missing jdbc_mysql_deserialization block event for Linkis CVE-2022-44645" >&2
-  exit 1
+  ohmyrasp_expect_block "$protected_log" "Linkis CVE-2022-44645" jdbc_mysql_deserialization
+  wait_for_rogue_no_connection "$protected_dir"
+  copy_logs "$protected_name" "$protected_dir"
+  docker rm -f "$protected_name" "$rogue_name" >/dev/null 2>&1 || true
 }
 
 ohmyrasp_build :agents:all:agentAllJar

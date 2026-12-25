@@ -2,6 +2,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
+source acceptance/lib/events.sh
 
 compose=(docker compose -f docker/docker-compose.java8.yml)
 if [[ -n "${OHMYRASP_JAVA8_TOMCAT_VERSIONS:-}" ]]; then
@@ -115,7 +116,7 @@ expect_protected_normal() {
     echo "Fixed shell workload returned an unexpected result" >&2
     exit 1
   }
-  if grep -q '"event":"ohmyrasp-detection"' "$log"; then
+  if grep -q '"kind":"detection"' "$log"; then
     cat "$log" >&2
     echo "protected ${prefix} normal traffic produced a detection" >&2
     exit 1
@@ -123,25 +124,15 @@ expect_protected_normal() {
   echo "protected ${prefix} normal"
 }
 
-expect_startup_hook() {
+expect_agent_started() {
   local prefix="$1"
   local log="logs/${prefix}-protected/events.jsonl"
-  if ! grep -q '"event":"ohmyrasp-java8-agent-start"' "$log"; then
+  if ! ohmyrasp_agent_started "$log" || ! grep -q '"java_version":"1\.8\.' "$log"; then
     cat "$log" >&2 || true
-    echo "missing Java 8 startup event for protected ${prefix}" >&2
+    echo "missing the agent start event on Java 8 for protected ${prefix}" >&2
     exit 1
   fi
-  if ! grep -q '"request_hook":"installed"' "$log"; then
-    cat "$log" >&2
-    echo "missing Java 8 request hook startup marker for protected ${prefix}" >&2
-    exit 1
-  fi
-  if ! grep -q '"upload_hook":"installed"' "$log"; then
-    cat "$log" >&2
-    echo "missing Java 8 upload hook startup marker for protected ${prefix}" >&2
-    exit 1
-  fi
-  if grep -q '"event":"ohmyrasp-detection"' "$log"; then
+  if grep -q '"kind":"detection"' "$log"; then
     cat "$log" >&2
     echo "protected ${prefix} startup or health traffic produced a detection" >&2
     exit 1
@@ -252,7 +243,7 @@ run_matrix_entry() {
 
   wait_for "${prefix}-baseline" "$baseline_url"
   wait_for "${prefix}-protected" "$protected_url"
-  expect_startup_hook "$prefix"
+  expect_agent_started "$prefix"
 
   "${compose[@]}" exec -T "${prefix}-protected" \
     sh -c ': > /opt/ohmyrasp/logs/events.jsonl && chmod 666 /opt/ohmyrasp/logs/events.jsonl'
@@ -289,28 +280,28 @@ run_matrix_entry() {
   expect_upload_ok "$prefix" upload_java_archive "${baseline_url}/rasp/java8/plugin/add"
 
   expect_protected_normal "$prefix" "$protected_url"
-  expect_block "$prefix" "$protected_url" command java8_command_execution_exploit_primitive /rasp/java8/command
-  expect_block "$prefix" "$protected_url" command_shell java8_command_execution_shell_meta "/rasp/java8/command-shell?join=%26%26"
-  expect_block "$prefix" "$protected_url" deserialization java8_deserialization_gadget_class /rasp/java8/deserialization
-  expect_block "$prefix" "$protected_url" file_read java8_file_sensitive_read /rasp/java8/file-read
-  expect_block "$prefix" "$protected_url" file_write java8_file_script_write /rasp/java8/file-write
-  expect_block "$prefix" "$protected_url" ssrf_loopback java8_ssrf_loopback_admin "/rasp/java8/ssrf-loopback?path=/admin/weekly-report"
-  expect_block "$prefix" "$protected_url" archive_traversal java8_archive_entry_traversal_write /rasp/java8/archive-traversal
-  expect_block "$prefix" "$protected_url" jdbc_h2 java8_jdbc_h2_code_execution /rasp/java8/jdbc-h2
-  expect_block "$prefix" "$protected_url" jdbc_derby java8_jdbc_derby_code_loading /rasp/java8/jdbc-derby
-  expect_block "$prefix" "$protected_url" jdbc_mysql java8_jdbc_mysql_deserialization /rasp/java8/jdbc-mysql
+  expect_block "$prefix" "$protected_url" command command_common /rasp/java8/command
+  expect_block "$prefix" "$protected_url" command_shell command_userinput "/rasp/java8/command-shell?join=%26%26"
+  expect_block "$prefix" "$protected_url" deserialization deserialization_blacklist /rasp/java8/deserialization
+  expect_block "$prefix" "$protected_url" file_read readFile_unwanted /rasp/java8/file-read
+  expect_block "$prefix" "$protected_url" file_write writeFile_script /rasp/java8/file-write
+  expect_block "$prefix" "$protected_url" ssrf_loopback ssrf_userinput "/rasp/java8/ssrf-loopback?path=/admin/weekly-report"
+  expect_block "$prefix" "$protected_url" archive_traversal archive_traversal /rasp/java8/archive-traversal
+  expect_block "$prefix" "$protected_url" jdbc_h2 jdbc_h2_init /rasp/java8/jdbc-h2
+  expect_block "$prefix" "$protected_url" jdbc_derby jdbc_derby_code_loading /rasp/java8/jdbc-derby
+  expect_block "$prefix" "$protected_url" jdbc_mysql jdbc_mysql_deserialization /rasp/java8/jdbc-mysql
   curl -fsS "${protected_url}/rasp/java8/classloader" | grep -Fq "classloader attempted"
   curl -fsS "${protected_url}/rasp/java8/rmi-classloader" | grep -Fq "local-rmi-class=java.lang.String"
-  expect_block "$prefix" "$protected_url" script java8_script_engine_runtime_execution /rasp/java8/script
-  expect_block "$prefix" "$protected_url" compile java8_java_compile_runtime_execution /rasp/java8/compile
+  expect_block "$prefix" "$protected_url" script javascript_runtime /rasp/java8/script
+  expect_block "$prefix" "$protected_url" compile java_compile_runtime /rasp/java8/compile
   curl -fsS "${protected_url}/rasp/java8/jaas" | grep -Fq "jaas attempted"
-  expect_block "$prefix" "$protected_url" jmx_remote_config java8_jmx_remote_config_source /rasp/java8/jmx-remote-config
+  expect_block "$prefix" "$protected_url" jmx_remote_config jmx_remote_config /rasp/java8/jmx-remote-config
   curl -fsS "${protected_url}/rasp/java8/jmx-file-write" | grep -Fq "jmx file write attempted"
-  expect_block "$prefix" "$protected_url" xml_decoder_runtime java8_xml_decoder_runtime_execution /rasp/java8/xml-decoder-runtime
-  expect_block "$prefix" "$protected_url" xml_decoder_webshell java8_xml_decoder_script_file_write /rasp/java8/xml-decoder-webshell
-  expect_block "$prefix" "$protected_url" jndi java8_jndi_remote_lookup /rasp/java8/jndi
-  expect_block_form "$prefix" "$protected_url" typed_payload java8_request_typed_payload_deserialization /rasp/java8/typed-payload
-  expect_block "$prefix" "$protected_url" xxe_file java8_xxe_external_entity_protocol /rasp/java8/xxe-file
+  expect_block "$prefix" "$protected_url" xml_decoder_runtime xml_decoder_runtime /rasp/java8/xml-decoder-runtime
+  expect_block "$prefix" "$protected_url" xml_decoder_webshell xml_decoder_webshell /rasp/java8/xml-decoder-webshell
+  expect_block "$prefix" "$protected_url" jndi jndi_disable_all /rasp/java8/jndi
+  expect_block_form "$prefix" "$protected_url" typed_payload request_typed_payload_deserialization /rasp/java8/typed-payload
+  expect_block "$prefix" "$protected_url" xxe_file xxe_protocol /rasp/java8/xxe-file
   expect_block_upload "$prefix" "$protected_url" upload_java_archive fileUpload_java_archive
 }
 

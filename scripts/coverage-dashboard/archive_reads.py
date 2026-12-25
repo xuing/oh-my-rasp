@@ -1,29 +1,28 @@
-"""Replay observed archive paths as standalone read-hook operands. Never open the input paths."""
+"""Hand observed archive paths to the agent's file-read hook. Never open the input paths."""
 
-import base64
-import json
-import os
-import shutil
-import subprocess
-import tempfile
-from collections import defaultdict
+import sys
 from pathlib import Path, PurePosixPath
 
 import junit_inputs
 from cohort_audit import digest, encode
 from coverage_data import valid_sha
 
-DRIVER = Path(__file__).with_name("ArchiveReadHooks.java")
-LINES = {8: "8", 11: "11", 17: "17", 21: "primary", 25: "primary"}
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "java-agent/scripts/evidence"))
+import evidence_probe  # noqa: E402
+
+RULE = "readFile_unwanted"
+# Recordings from before 25 December 2026 have this name, with the Java version in front where an older agent ran.
+OLDER_RULE = "file_sensitive_read"
+JDKS = frozenset({8, 11, 17, 21, 25})
+CONTROL = "/etc/issue"
 
 
-def rule_id(line):
-    return "readFile_unwanted" if line == "primary" else "java" + line + "_file_sensitive_read"
+def matches(rule):
+    return not rule or rule == RULE or rule.endswith(OLDER_RULE)
 
 
-def matches(profile, rule):
-    line = LINES[profile["java"]]
-    return not rule or rule == rule_id(line) or (line != "primary" and rule == "file_sensitive_read")
+def receipt_rules(java):
+    return {RULE, f"java{java}_{OLDER_RULE}"}
 
 
 def selected_paths(data, case, profile, row):
@@ -68,7 +67,7 @@ def selected_paths(data, case, profile, row):
             raw != origin
             or count != 1
             or key in inputs
-            or rule != "file_sensitive_read"
+            or rule not in (RULE, OLDER_RULE)
             or op != "read"
             or expected != "-"
             or digest(encode([version, op, path])) != key
@@ -84,114 +83,43 @@ def selected_paths(data, case, profile, row):
     return inputs
 
 
-def parse(line, keys, output, log, *, attached=False):
-    """Pair synchronous agent events to the exact invocation by byte offset."""
-    failures = {}
-    offset = 0
-    for expected, row in zip(["before", *keys, "after"], output.splitlines(), strict=True):
-        key, action, end = row.split("\t")
-        end = int(end)
-        if key != expected or action not in ("allow", "block") or not offset <= end <= len(log):
-            raise ValueError("Unexpected read-hook output")
-        events = [json.loads(raw) for raw in log[offset:end].splitlines()]
-        offset = end
-        if key in ("before", "after"):
-            if key == "before" and (attached or line == "primary"):
-                expected_start = "ohmyrasp-java" + ("21" if line == "primary" else line) + "-agent-start"
-                if (
-                    not events
-                    or events[0].get("event") != expected_start
-                    or events[0].get("startup_mode") != "block"
-                ):
-                    raise ValueError("Missing packaged agent startup")
-                events = events[1:]
-            if action != "block" or [(e.get("algorithm"), e.get("action")) for e in events] != [
-                (rule_id(line), "block")
-            ]:
-                raise ValueError("Read-hook blocking control failed on " + line)
-        elif action != "allow" or events:
-            failures[key] = {"action": action, "events": len(events)}
-    if offset != len(log):
-        raise ValueError("Unattributed read-hook events")
-    return failures
+def run(java, jar, paths, classes=None):
+    """What the agent did with each path that it did not let pass quietly.
+
+    A protected file before and after them must be blocked. All of these are strings, never a file read.
+    """
+    keys = sorted(paths)
+    operands = [("beforeFileRead", path) for path in (CONTROL, *(paths[key] for key in keys), CONTROL)]
+    before, *answers, after = evidence_probe.replay(java, jar, operands, classes, timeout=20)
+    for blocked, findings in (before, after):
+        if not blocked or [(f["algorithm"], f["action"]) for f in findings] != [(RULE, "block")]:
+            raise ValueError("The read hook did not block a protected file")
+    return {
+        key: {"action": "block" if blocked else "allow", "events": len(findings)}
+        for key, (blocked, findings) in zip(keys, answers, strict=True)
+        if blocked or findings
+    }
 
 
-def compile_reader(java, classes):
-    subprocess.run(
-        [Path(java).with_name("javac"), "--release", "8", "-proc:none", "-d", classes, DRIVER],
-        capture_output=True,
-        check=True,
-        timeout=12,
-    )
-
-
-def evaluate(java, jar, classes, line, inputs, *, attached):
-    with tempfile.TemporaryDirectory(prefix="rasp-read-events-") as tmp:
-        log = Path(tmp) / "events.jsonl"
-        cmd = [
-            java,
-            "-Xmx256m",
-            "-Dohmyrasp.standalone=true",
-            "-Dohmyrasp.log.sync=true",
-            "-Dohmyrasp.mode=block",
-            "-Dohmyrasp.log=" + str(log),
-        ]
-        if attached:
-            cmd.append("-javaagent:" + str(jar))
-        cmd.extend(
-            [
-                "-cp",
-                os.pathsep.join((str(classes), str(jar))),
-                DRIVER.stem,
-                line,
-                jar,
-                log,
-                "attached" if attached else "direct",
-            ]
-        )
-        keys = sorted(inputs)
-        records = "".join(key + "\t" + base64.b64encode(inputs[key].encode()).decode() + "\n" for key in keys)
-        result = subprocess.run(cmd, input=records, text=True, capture_output=True, cwd=tmp, timeout=12, check=False)
-        if result.returncode:
-            raise ValueError("Archive-read hook failed on " + line)
-        return parse(line, keys, result.stdout, log.read_bytes(), attached=attached)
-
-
-def run(java, jar, groups):
-    executable = shutil.which(java)
-    if not executable:
-        raise ValueError("A full JDK is required for archive-read checks")
-    java = Path(executable).resolve()
-    with tempfile.TemporaryDirectory(prefix="rasp-read-hooks-") as directory:
-        compile_reader(java, directory)
-        return {
-            line: evaluate(java, jar, directory, line, inputs, attached=line == "primary")
-            for line, inputs in sorted(groups.items())
-        }
-
-
-def replay(java, jar, fixture, cases, rule):
+def replay(java, jar, fixture, cases, rule, classes=None):
     profiles = fixture.get("archive_reads", {})
-    groups, bindings = defaultdict(dict), {}
-    for name, row in cases.items():
-        if name not in profiles or not matches(profiles[name], rule):
-            continue
-        profile = profiles[name]
-        line = LINES[profile["java"]]
-        inputs = selected_paths(fixture["detectors"], name, profile, row)
-        groups[line].update(inputs)
-        bindings[name] = line, sorted(inputs)
-    if not groups:
+    if not matches(rule):
         return {}
-    failures = run(java, jar, groups)
+    bindings = {
+        name: selected_paths(fixture["detectors"], name, profiles[name], row)
+        for name, row in cases.items()
+        if name in profiles
+    }
+    if not bindings:
+        return {}
+    failures = run(java, jar, {key: path for paths in bindings.values() for key, path in paths.items()}, classes)
     return {
         name: {
-            "engine": line,
             "source_java": profiles[name]["java"],
-            "rule": rule_id(line),
+            "rule": RULE,
             "source": profiles[name].get("source", "archive-read"),
-            "comparisons": len(keys),
-            "differences": {k: failures[line][k] for k in keys if k in failures[line]},
+            "comparisons": len(paths),
+            "differences": {key: failures[key] for key in sorted(paths) if key in failures},
         }
-        for name, (line, keys) in bindings.items()
+        for name, paths in bindings.items()
     }

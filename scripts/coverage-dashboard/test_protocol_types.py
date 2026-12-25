@@ -9,17 +9,17 @@ import protocol_types as reader
 
 class ProtocolTypeTests(unittest.TestCase):
     def setUp(self):
-        self.inputs = {"yes": ["11", reader.KIND, "java.lang.String", reader.RULE],
+        self.inputs = {"yes": ["11", reader.KIND, "java.lang.String", reader.RECORDED],
                        "no": ["11", reader.KIND, "java.lang.IllegalArgumentException", "-"]}
         self.result = ["yes\tblock", "no\t-"]
-        self.event = dict(action="block", algorithm=reader.RULE, hook="OpenWire.createThrowable",
+        self.event = dict(kind="detection", action="block", algorithm=reader.RULE, hook="deserialization",
                           details={"class": "java.lang.String", "decision_basis": "non_throwable_constructor"})
         self.trace = b"Initializing 'java/lang/Object'"
 
     def test_rule_and_exception_must_agree(self):
         self.assertEqual(reader.results(self.inputs, self.result, [encode(self.event)], self.trace),
                          {"yes": reader.RULE, "no": "-"})
-        for records in ([], [self.event, self.event], [dict(self.event, hook="other")],
+        for records in ([], [self.event, self.event], [dict(self.event, algorithm="other")],
                         [dict(self.event, details={"class": "other"})], [dict(self.event, action="log")]):
             with self.assertRaises(ValueError):
                 reader.results(self.inputs, self.result, list(map(encode, records)), self.trace)

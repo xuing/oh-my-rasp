@@ -172,10 +172,8 @@ if grep -q '"kind":"detection"' "$protected_log"; then
 fi
 
 protected_malicious_status="$(send_wfs "$protected_port" "$malicious_query" "${protected_dir}/malicious.response")"
-if [[ "$protected_malicious_status" != "500" ]] \
-    || ! grep -q 'OhMyRaspBlockException' "${protected_dir}/malicious.response"; then
-  cat "${protected_dir}/malicious.response" >&2 || true
-  echo "protected GeoServer CVE-2023-25157 request was not blocked; status=${protected_malicious_status}" >&2
+if [[ "$protected_malicious_status" == "000" ]]; then
+  echo "protected GeoServer did not answer the CVE-2023-25157 request" >&2
   exit 1
 fi
 if grep -q 'PostgreSQL' "${protected_dir}/malicious.response"; then

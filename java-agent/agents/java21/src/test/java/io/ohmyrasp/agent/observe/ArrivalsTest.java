@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.ohmyrasp.agent.core.Language;
 import io.ohmyrasp.agent.core.Load;
+import io.ohmyrasp.agent.core.Query;
 import io.ohmyrasp.agent.core.Request.Input;
 import io.ohmyrasp.agent.core.Request;
 import io.ohmyrasp.agent.core.Start;
@@ -102,14 +104,29 @@ class ArrivalsTest {
   }
 
   @Test
-  void aMessageThatComesLaterIsComparedToo() {
-    Load load = load("ldap://later.example/a");
-    assertNull(Arrivals.behind(load));
-    assertNull(Arrivals.behind(load));
-    CompletableFuture.runAsync(() -> new Client().sends("GET /lookup?name=ldap://later.example/a HTTP/1.1\r\n\r\n")).join();
-    assertNotNull(Arrivals.behind(load));
-    // It is found again, and not only the first time.
-    assertNotNull(Arrivals.behind(load));
+  void whatTheProgramDoesAnywayNobodyCanAskFor() {
+    new Client().sends("GET /lookup?name=ldap://asked.example/a HTTP/1.1\r\n\r\n");
+    for (int i = 0; i < 2; i++) assertNotNull(CompletableFuture.supplyAsync(() -> Arrivals.behind(load("ldap://asked.example/a"))).join());
+
+    Load own = load("ldap://directory.corp.example/users");
+    assertNull(Arrivals.behind(own));
+    CompletableFuture.runAsync(() -> new Client().sends("GET /lookup?name=ldap://directory.corp.example/users HTTP/1.1\r\n\r\n")).join();
+    assertNull(Arrivals.behind(own));
+    // The thread that serves the message does what it asks for.
+    new Client().sends("GET /lookup?name=ldap://directory.corp.example/users HTTP/1.1\r\n\r\n");
+    assertNotNull(Arrivals.behind(own));
+  }
+
+  @Test
+  void aStatementInAnotherThreadIsComparedByItsShape() {
+    new Client().sends("GET /find?name=' or 1=1 -- HTTP/1.1\r\n\r\n");
+    assertNull(elsewhere("SELECT * FROM t WHERE name = 'a'"));
+    assertNotNull(elsewhere("SELECT * FROM t WHERE name = '' or 1=1 -- '"));
+    assertNotNull(elsewhere("SELECT * FROM t WHERE name = '' or 1=1 -- '"));
+  }
+
+  private static Arrival elsewhere(String statement) {
+    return CompletableFuture.supplyAsync(() -> Arrivals.behind(new Query(statement, Language.SQL))).join();
   }
 
   @Test

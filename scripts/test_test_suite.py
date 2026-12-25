@@ -44,7 +44,7 @@ class VulhubRunnerTest(unittest.TestCase):
         self.assertEqual(sorted(seen), sorted(all_targets))
         self.assertEqual(len(seen), len(set(seen)))
 
-    def test_smoke_targets_all_exist_and_cover_all_lts_lines(self):
+    def test_smoke_targets_all_exist_and_cover_java_8_11_and_17(self):
         smoke = vulhub_runner.discover_scripts(smoke=True)
         self.assertEqual(len(smoke), 5)
         self.assertTrue(any("java8" in s for s in smoke))
@@ -182,6 +182,24 @@ class VulhubRunnerTest(unittest.TestCase):
             all_scripts,
         )
         self.assertEqual(direct_only, ["geoserver/24816-java17.sh"])
+
+    def test_agent_change_impacts_targets_on_every_jdk(self):
+        impacted = vulhub_runner.impacted_scripts_from_paths(
+            ["java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/hook/ExpressionHooks.java"],
+            vulhub_runner.discover_scripts(skip_legacy=True),
+        )
+        self.assertIn("spring/gateway-java8.sh", impacted)
+        self.assertIn("geoserver/java17.sh", impacted)
+
+    def test_jdk_tag_comes_from_the_script_name(self):
+        for script, jdk in (
+            ("fastjson/java8.sh", "java8"),
+            ("dataease/32966-java21.sh", "java21"),
+            ("weblogic/2628-java6-legacy.sh", "legacy"),
+            ("confluence/setup-boundaries.sh", None),
+        ):
+            self.assertEqual(vulhub_runner.target_jdk(script), jdk)
+        self.assertIn("java21", vulhub_runner.infer_script_tags("dataease/32966-java21.sh", ""))
 
     def test_status_cli_and_tag_filtering(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -54,7 +54,7 @@ def attach(pack, corpus, records):
         pack["cases"][name]["historical_application"]["argument_proof"] = proof
         if name == FILES:
             for path in sorted(values):
-                corpus.add(name, "file_sensitive_read", "test-resource", digest(baseline), "read", path, "-")
+                corpus.add(name, "readFile_unwanted", "test-resource", digest(baseline), "read", path, "-")
             profiles[name] = {
                 "java": pair["java"],
                 "paths": len(values),

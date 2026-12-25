@@ -13,8 +13,7 @@ spec.loader.exec_module(rules)
 
 LAUNCHER = "shared/src/main/java/io/ohmyrasp/agent/launch/AgentLauncher.java"
 ENGINE = "agents/java21/src/main/java/io/ohmyrasp/agent/detect/DetectorEngine.java"
-BACKPORT_HOOKS = "shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java"
-PRIMARY_HOOKS = "agents/java21/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java"
+HOOKS = "agents/java21/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java"
 
 
 def valid_launcher() -> str:
@@ -45,34 +44,7 @@ public final class DetectorEngine {
 """
 
 
-def valid_backport_hooks() -> str:
-    return """package io.ohmyrasp.agent.backport;
-public final class BackportHooks {
-  public static void initialise() {
-    BackportLine.initialise(BackportFileHooks.class);
-  }
-  public static void legacyEntry(Object value) {}
-  public static void beforeFileRead(Object path) {
-    if (inactive()) return;
-    BackportFileHooks.beforeFileRead(path);
-  }
-  public static Object enterBodyRead(Object source) {
-    if (HookActivation.inactive()) return null;
-    return BackportFileHooks.enterBodyRead(source);
-  }
-  public static void beforeFileWrite(Object path) {
-    if (inactive()) { return; }
-    BackportFileHooks.beforeFileWrite(path);
-  }
-  public static void afterParameterAccess(Object token) {
-    if (token == null) return;
-    BackportRequestHooks.afterParameterAccess(token);
-  }
-}
-"""
-
-
-def valid_primary_hooks() -> str:
+def valid_hooks() -> str:
     return """package io.ohmyrasp.agent.hook;
 public final class OhMyRaspHooks {
   public static void installPolicy(Object policy, String agentKey) {
@@ -96,23 +68,15 @@ public final class OhMyRaspHooks {
     if (inactive() || respOff()) return;
     RequestHooks.observeResponseString(text, off, len);
   }
+  public static java.util.Map<String, Object> enterBodyRead(Object source) {
+    if (HookActivation.inactive()) { return null; }
+    return BodyHooks.enterBodyRead(source);
+  }
+  public static void afterParameterAccess(Object token) {
+    if (token == null) return;
+    RequestHooks.afterParameterAccess(token);
+  }
 }
-"""
-
-
-def valid_hooks(line: str) -> str:
-    return f"""package io.ohmyrasp.agent.java{line};
-public final class Java{line}RaspHooks {{
-  public static void beforeFileRead(Object path) {{
-    BackportHooks.beforeFileRead(path);
-  }}
-  public static Object enterBodyRead(Object source) {{
-    return BackportHooks.enterBodyRead(source);
-  }}
-  public static void rethrowIfJava{line}RaspBlock(Object throwable) {{
-    BackportHooks.rethrowIfBlock(throwable);
-  }}
-}}
 """
 
 
@@ -128,10 +92,7 @@ class Tree:
     def valid(self) -> None:
         self.write(LAUNCHER, valid_launcher())
         self.write(ENGINE, valid_engine())
-        self.write(BACKPORT_HOOKS, valid_backport_hooks())
-        self.write(PRIMARY_HOOKS, valid_primary_hooks())
-        for line in ("8", "11", "17"):
-            self.write(f"agents/java{line}/src/main/java/io/ohmyrasp/agent/java{line}/Java{line}RaspHooks.java", valid_hooks(line))
+        self.write(HOOKS, valid_hooks())
         self.write("shared/src/main/java/io/ohmyrasp/agent/net/NetworkHost.java", """package io.ohmyrasp.agent.net;
 final class NetworkHost {
   static final byte[] LOCALHOST = {127, 0, 0, 1};
@@ -160,7 +121,7 @@ class AgentRulesTest(unittest.TestCase):
     def test_launcher_rejects_non_java_import_own_class_lambda_and_method_reference(self):
         self.tree.write(LAUNCHER, """package io.ohmyrasp.agent.launch;
 import java.io.File;
-import io.ohmyrasp.agent.backport.BackportHooks;
+import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 public final class AgentLauncher {
   Object entry = io.ohmyrasp.agent.OhMyRaspAgent.class;
   Runnable r = () -> start();
@@ -241,95 +202,47 @@ final class Preloaded {
 """)
         self.assertEqual([], rules.check_static_initializers(self.root))
 
-    def test_hooks_reject_extra_logic_and_wrong_delegation_target(self):
-        for line in ("8", "11", "17"):
-            self.tree.write(f"agents/java{line}/src/main/java/io/ohmyrasp/agent/java{line}/Java{line}RaspHooks.java", f"""package io.ohmyrasp.agent.java{line};
-public final class Java{line}RaspHooks {{
-  public static void beforeFileRead(Object path) {{
-    if (path == null) return;
-    BackportHooks.beforeFileRead(path);
-  }}
-  public static void rethrowIfJava{line}RaspBlock(Object throwable) {{
-    BackportHooks.rethrowIfJava{line}RaspBlock(throwable);
-  }}
-}}
-""")
-        found = rules.check_hook_delegation(self.root)
-        text = self.messages(found)
-        self.assertIn("beforeFileRead", text)
-        self.assertIn("BackportHooks.rethrowIfBlock", text)
+    def test_newer_platform_classes_are_scanned_too(self):
+        self.tree.write("shared/src/jdk9/java/io/ohmyrasp/agent/platform/Jdk9Platform.java",
+                        "package io.ohmyrasp.agent.platform; final class Jdk9Platform { static final Object L = java.util.Locale.getDefault(); }\n")
+        self.assertIn("Locale.getDefault", self.messages(rules.check_static_initializers(self.root)))
 
-    def test_hook_method_scan_accepts_spaced_generic_return_types(self):
-        for line in ("8", "11", "17"):
-            self.tree.write(f"agents/java{line}/src/main/java/io/ohmyrasp/agent/java{line}/Java{line}RaspHooks.java", f"""package io.ohmyrasp.agent.java{line};
-public final class Java{line}RaspHooks {{
-  public static java.util.Map<String, Object> enterBodyRead(Object source) {{
-    return BackportHooks.enterBodyRead(source);
-  }}
-}}
-""")
-        self.assertEqual([], rules.check_hook_delegation(self.root))
-
-    def test_backport_hooks_missing_inactive_guard_fails_with_method_name(self):
-        self.tree.write(BACKPORT_HOOKS, """package io.ohmyrasp.agent.backport;
-public final class BackportHooks {
-  public static void beforeFileRead(Object path) {
-    BackportFileHooks.beforeFileRead(path);
-  }
-}
-""")
-        found = rules.check_backport_hooks_facade(self.root)
-        self.assertEqual(1, len(found))
-        self.assertIn("BackportHooks.beforeFileRead", found[0].message)
-        self.assertIn("must start", found[0].message)
-
-    def test_backport_hooks_inline_logic_after_guard_fails_with_method_name(self):
-        self.tree.write(BACKPORT_HOOKS, """package io.ohmyrasp.agent.backport;
-public final class BackportHooks {
-  public static void beforeFileRead(Object path) {
-    if (inactive()) return;
-    if (path != null) BackportFileHooks.beforeFileRead(path);
-  }
-  public static void beforeFileWrite(Object path) {
-    if (inactive()) return;
-    Object copy = path;
-    BackportFileHooks.beforeFileWrite(copy);
-  }
-}
-""")
-        found = rules.check_backport_hooks_facade(self.root)
-        text = self.messages(found)
-        self.assertEqual(2, len(found))
-        self.assertIn("BackportHooks.beforeFileRead", text)
-        self.assertIn("BackportHooks.beforeFileWrite", text)
-        self.assertIn("thin dispatch facade", text)
-
-    def test_primary_hooks_missing_guard_and_inline_logic_fail(self):
-        self.tree.write(PRIMARY_HOOKS, """package io.ohmyrasp.agent.hook;
+    def test_hook_without_the_inactive_guard_fails_with_its_name(self):
+        self.tree.write(HOOKS, """package io.ohmyrasp.agent.hook;
 public final class OhMyRaspHooks {
   public static void beforeSql(String query) {
     SqlHooks.beforeSql(null, query);
   }
+  public static java.util.Map<String, Object> enterBodyRead(Object source) {
+    return BodyHooks.enterBodyRead(source);
+  }
+}
+""")
+        found = rules.check_hooks_facade(self.root)
+        self.assertEqual(2, len(found))
+        self.assertIn("OhMyRaspHooks.beforeSql must start", found[0].message)
+        self.assertIn("OhMyRaspHooks.enterBodyRead must start", found[1].message)
+
+    def test_hook_with_logic_after_the_guard_fails_with_its_name(self):
+        self.tree.write(HOOKS, """package io.ohmyrasp.agent.hook;
+public final class OhMyRaspHooks {
   public static void beforeFileRead(Object path) {
     if (inactive()) return;
     if (path != null) FileHooks.beforeFileRead(path);
   }
+  public static void beforeFileWrite(Object path) {
+    if (inactive()) return;
+    Object copy = path;
+    FileHooks.beforeFileWrite(copy);
+  }
 }
 """)
-        found = rules.check_primary_hooks_facade(self.root)
+        found = rules.check_hooks_facade(self.root)
         text = self.messages(found)
         self.assertEqual(2, len(found))
-        self.assertIn("OhMyRaspHooks.beforeSql", text)
         self.assertIn("OhMyRaspHooks.beforeFileRead", text)
-
-    def test_per_line_test_must_start_with_its_reason(self):
-        rel = "agents/java8/src/test/java/io/ohmyrasp/agent/java8/OnlyJava8Test.java"
-        self.tree.write(rel, "package io.ohmyrasp.agent.java8;\nfinal class OnlyJava8Test {}\n")
-        found = rules.check_per_line_tests(self.root)
-        self.assertEqual(1, len(found))
-        self.assertIn("explaining why", found[0].message)
-        self.tree.write(rel, "// Uses a JDK 8-only internal API.\npackage io.ohmyrasp.agent.java8;\n")
-        self.assertEqual([], rules.check_per_line_tests(self.root))
+        self.assertIn("OhMyRaspHooks.beforeFileWrite", text)
+        self.assertIn("thin dispatch facade", text)
 
     def test_detector_engine_rejects_non_request_public_methods_only_at_top_level(self):
         self.tree.write(ENGINE, """package io.ohmyrasp.agent.detect;

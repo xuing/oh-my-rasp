@@ -156,11 +156,6 @@ detection_count() {
   grep -Fc '"kind":"detection"' "$protected_log" 2>/dev/null || true
 }
 
-debug_process_block_count() {
-  grep -Ec '"algorithm":"request_debug_process_launch".*"action":"block"' \
-    "$protected_log" 2>/dev/null || true
-}
-
 wait_for_protected_startup() {
   for attempt in $(seq 1 120); do
     if ohmyrasp_agent_started "$protected_log"; then
@@ -170,24 +165,7 @@ wait_for_protected_startup() {
     sleep 1
   done
   cat "$protected_log" >&2 || true
-  echo "missing Java 17 startup/request-hook marker for protected TeamCity" >&2
-  exit 1
-}
-
-wait_for_debug_process_block() {
-  local previous="$1"
-  local count
-  for attempt in $(seq 1 30); do
-    count="$(debug_process_block_count)"
-    if (( count > previous )); then
-      printf 'debug_process_block_attempt=%s count=%s\n' "$attempt" "$count" \
-        >> "${protected_dir}/attempts.log"
-      return
-    fi
-    sleep 1
-  done
-  cat "$protected_log" >&2 || true
-  echo "missing request_debug_process_launch block event for TeamCity CVE-2023-42793" >&2
+  echo "missing agent start event for protected TeamCity" >&2
   exit 1
 }
 
@@ -205,7 +183,6 @@ run_baseline() {
 
 run_protected() {
   local status
-  local before
   docker run -d --name "$protected_name" \
     -p "${protected_port}:8111" \
     -e "TEAMCITY_SERVER_OPTS=${teamcity_opts}" \
@@ -238,7 +215,6 @@ run_protected() {
     exit 1
   fi
 
-  before="$(debug_process_block_count)"
   status="$(run_debug_id "$protected_port" "$protected_dir")"
   if [[ "$status" == "200" ]] && grep -Fq 'StdOut:uid=' "${protected_dir}/debug-id.response"; then
     cat "${protected_dir}/debug-id.response" >&2 || true
@@ -250,7 +226,7 @@ run_protected() {
     echo "protected TeamCity CVE-2023-42793 response leaked command output" >&2
     exit 1
   fi
-  wait_for_debug_process_block "$before"
+  ohmyrasp_expect_block "$protected_log" "TeamCity CVE-2023-42793" request_debug_process_launch
   if grep -Eq 'Bearer|eyJ|exePath=id' "$protected_log"; then
     cat "$protected_log" >&2
     echo "protected TeamCity CVE-2023-42793 log leaked token or raw executable query" >&2

@@ -18,7 +18,8 @@ final class NetworkHookModule implements HookModule {
 
   @Override
   public boolean matchesClass(String className) {
-    return HttpTransportVisitor.matches(className) || className.equals(ADDRESSES) || CONNECTS.containsKey(className);
+    return HttpTransportVisitor.matches(className) || className.equals(ADDRESSES) || CONNECTS.containsKey(className)
+        || ArrivalHookModule.isNative(className);
   }
 
   @Override
@@ -32,7 +33,8 @@ final class NetworkHookModule implements HookModule {
       return HttpTransportVisitor.wrap(className, methodVisitor, access, methodName, descriptor,
           "io/ohmyrasp/agent/hook/OhMyRaspHooks");
     }
-    if ((methodName + descriptor).equals(CONNECTS.get(className))) {
+    if ((methodName + descriptor).equals(CONNECTS.get(className))
+        || ArrivalHookModule.isNative(className) && (methodName + descriptor).equals("doConnect(Ljava/net/SocketAddress;Ljava/net/SocketAddress;)Z")) {
       return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
         @Override
         protected void onMethodEnter() {

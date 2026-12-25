@@ -242,7 +242,8 @@ final class Seen {
   }
 
   void isAllowed() {
-    is(Action.ALLOW, null);
+    Verdict verdict = judged();
+    assertEquals(Action.ALLOW, verdict.action(), verdict::explain);
   }
 
   private void is(Action action, Choice choice) {

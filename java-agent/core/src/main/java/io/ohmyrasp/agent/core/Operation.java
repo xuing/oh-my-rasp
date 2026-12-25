@@ -41,6 +41,14 @@ public sealed interface Operation permits Start, Query, Evaluate, UseFile, Conne
   }
 
   /**
+   * What an operation has in common with those that differ from it only in values nobody can do harm with. When nobody
+   * decided anything in one of them, nobody did in the others.
+   */
+  default Object shape() {
+    return this;
+  }
+
+  /**
    * Whether the operation is rare enough to look for stretches of what others wrote, not only for whole values. That
    * finds text the program cut or decoded in part, and it costs more.
    */

@@ -17,11 +17,9 @@
     "fp_report_min_inputs": 416
   },
   "invariants": {
-    "backport_hooks_facade_violations": 0,
     "fp_report_false_positives": 0,
     "hook_registry_instanceof": 0,
-    "primary_hooks_facade_violations": 0,
-    "registry_unmapped_primary": 0,
-    "rule_cases_divergences": 0
+    "hooks_facade_violations": 0,
+    "registry_unmapped_rules": 0
   }
 }

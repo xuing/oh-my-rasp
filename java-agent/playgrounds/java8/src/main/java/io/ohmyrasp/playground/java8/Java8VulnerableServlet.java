@@ -21,6 +21,8 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 import javax.management.MBeanServer;
 import javax.management.ObjectName;
 import javax.management.StandardMBean;
@@ -161,10 +163,7 @@ public final class Java8VulnerableServlet extends HttpServlet {
     if ("/java8/archive-traversal".equals(path)) {
       File target = File.createTempFile("ohmyrasp-archive-member-", ".txt");
       try {
-        String name = new ZipEntry(target.getAbsolutePath()).getName();
-        try (FileOutputStream output = new FileOutputStream(name)) {
-          output.write(1);
-        }
+        extractToMemberName(zip(target.getAbsolutePath()));
       } finally {
         java.nio.file.Files.deleteIfExists(target.toPath());
       }
@@ -309,6 +308,25 @@ public final class Java8VulnerableServlet extends HttpServlet {
   private static void runSafeCommand() throws IOException, InterruptedException {
     Process process = new ProcessBuilder("/bin/true").start();
     process.waitFor();
+  }
+
+  /** A ZIP in memory whose only member has the given name. */
+  private static byte[] zip(String member) throws IOException {
+    ByteArrayOutputStream archive = new ByteArrayOutputStream();
+    try (ZipOutputStream output = new ZipOutputStream(archive)) {
+      output.putNextEntry(new ZipEntry(member));
+      output.write(1);
+      output.closeEntry();
+    }
+    return archive.toByteArray();
+  }
+
+  /** Writes the only member to the path that its name gives, as an extractor without a path check does. */
+  private static void extractToMemberName(byte[] archive) throws IOException {
+    try (ZipInputStream input = new ZipInputStream(new ByteArrayInputStream(archive));
+        FileOutputStream output = new FileOutputStream(input.getNextEntry().getName())) {
+      output.write(input.read());
+    }
   }
 
   private static byte[] serialize(Object value) throws IOException {

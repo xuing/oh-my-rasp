@@ -11,17 +11,30 @@ import time
 
 import archive_reads
 import detector_replay
-import package_classifiers
 import protocol_types
 import junit_inputs
 from cohort_audit import encode, evidence
 from detector_inputs import Corpus
-from compiler_inputs import CONTROLS as COMPILER_CONTROLS
+from compiler_inputs import CONTROLS as COMPILER_CONTROLS, RULE as COMPILER_RULE
 from offline_acceptance import DEADLINE, read_bound, sha
+from policy_comparison import SCENARIOS
 import servlet_controls
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "java-agent/probes/common"))
 from servlet_fixture import APIS
+
+LITERALS = (
+    ("deserialization_blacklist", "type", "example.MonthlyReport", "-"),
+    ("readFile_unwanted", "read", "/reports/monthly.pdf", "-"),
+    ("request_path_confusion", "path", "/reports/monthly", "-"),
+    ("fileUpload_multipart_html", "upload", "newsletter.html", "fileUpload_multipart_html"),
+    ("writeFile_script", "write", "/demo/src/main/webapp/report.jsp", "writeFile_script"),
+    ("xxe_protocol", "entity", "catalog relative.xml", "-"),
+    ("jndi_disable_all", "naming", "java:comp/env/reports", "-"),
+    ("script_runtime", "process-stack", "example.MonthlyReport", "-"),
+    # Recordings of the agents before 25 December 2026 have a Java version in the rule id and must stay readable.
+    ("java17_file_script_write", "write", "/demo/src/main/webapp/archive.jsp", "java17_file_script_write"),
+)
 
 
 def controls(jar, store, apis):
@@ -36,23 +49,14 @@ def controls(jar, store, apis):
     cases = {name: dict(status="not-run", paired=False, observations=[]) for name in (form, jetty)}
     cases[form]["observations"] = [key]
     corpus = Corpus(cases)
-    for rule, kind, text, expected in [
-        ("java8_deserialization_gadget_class", "type", "example.MonthlyReport", "-"),
-        ("java11_file_sensitive_read", "read", "/reports/monthly.pdf", "-"),
-        ("java17_request_path_confusion", "path", "/reports/monthly", "-"),
-        ("fileUpload_multipart_html", "upload", "newsletter.html", "fileUpload_multipart_html"),
-        ("java17_file_script_write", "write", "/demo/src/main/webapp/report.jsp", "java17_file_script_write"),
-        ("java11_xxe_external_entity_protocol", "entity", "catalog relative.xml", "-"),
-        ("java8_jndi_remote_lookup", "naming", "java:comp/env/reports", "-"),
-        ("java17_command_execution_exploit_primitive", "process-stack", "example.MonthlyReport", "-"),
-    ]:
+    for rule, kind, text, expected in LITERALS:
         corpus.add(form, rule, "control", sha(text.encode()), kind, text, expected)
-    rule = "java17_java_compile_runtime_execution"
     for text, positive in COMPILER_CONTROLS:
-        corpus.add(form, rule, "control", sha(text.encode()), "java-source", text, rule if positive else "-")
+        corpus.add(form, COMPILER_RULE, "control", sha(text.encode()), "java-source", text,
+                   COMPILER_RULE if positive else "-")
     uri = base64.b64encode(b"/reports").decode()
     return dict(schema=1, reference_sha256=sha(jar.read_bytes()), cases=cases, detectors=corpus.document(),
-                expected={key: {str(i): [True, "request_default_credential", "LOG"] for i in range(8)}},
+                expected={key: {i: [True, "request_default_credential", "LOG"] for i in SCENARIOS}},
                 smoke={uri + "|empty": "-"},
                 servlet=dict(apis=servlet_controls.api_hashes(), cases={form: [uri]}),
                 jetty=dict(path="/demo/src/main/webapp/report.jsp", steps=["write", "dispatch", "write"],
@@ -81,25 +85,14 @@ def main():
             fields[sha(encode(row))] = row + ["-"]
         if detector_replay.run("java", jar, fields) != dict.fromkeys(fields, "-"):
             raise SystemExit("An ordinary report field triggered a recorded-field classifier")
-        # Keep the Java 8 reader aligned with the universal reader using public inputs only.
-        package_classifiers.compile_reader(jar, store)
-        major = package_classifiers.agent_track.java_major()
-        command = ["java", "-Dohmyrasp.standalone=true", "-Dohmyrasp.mode=block",
-                   "-Dohmyrasp.log=" + str(store / "agent.jsonl"), "-cp", os.pathsep.join((str(store), str(jar))),
-                   package_classifiers.MAIN, str(jar), "8", str(major)]
-        checked = subprocess.run(command, input=package_classifiers.records(fields),
-                                 text=True, capture_output=True, check=True, timeout=10)
-        _, answers = package_classifiers.observed(checked.stdout.splitlines(), fields, str(major))
-        if answers != dict.fromkeys(fields, "-"):
-            raise SystemExit("The packaged reader rejected an ordinary report field")
-        types = {}
-        for name, result in (("java.lang.String", protocol_types.RULE), ("java.lang.IllegalArgumentException", "-")):
+        types, answers = {}, {}
+        for name, recorded, answer in (("java.lang.String", protocol_types.RECORDED, protocol_types.RULE),
+                                       ("java.lang.IllegalArgumentException", "-", "-")):
             row = ["11", protocol_types.KIND, name]
-            types[sha(encode(row))] = row + [result]
-        if detector_replay.run("java", jar, types) != {key: row[3] for key, row in types.items()}:
+            types[sha(encode(row))], answers[sha(encode(row))] = row + [recorded], answer
+        if detector_replay.run("java", jar, types) != answers:
             raise SystemExit("The protocol type check did not distinguish an exception from a string")
-        paths = {name: {sha(b"demo.jar"): "/reports/demo.jar"} for name in set(archive_reads.LINES.values())}
-        if any(archive_reads.run("java", jar, paths).values()):
+        if archive_reads.run("java", jar, {sha(b"demo.jar"): "/reports/demo.jar"}):
             raise SystemExit("An ordinary archive path triggered the packaged hook")
         # The URI control has its own policy and baseline, independent of the generic health fixture.
         scope = servlet_controls.HEALTH
@@ -133,9 +126,9 @@ def main():
             raise SystemExit("Packaged reader controls failed")
         report = json.loads(result.stdout)
         if (report["replay_counts"] != {"equal": 2} or report["behavior_counts"] != {"unverified": 2}
-                or report["classifiers"]["distinct_inputs"] != 8 + len(COMPILER_CONTROLS)
+                or report["classifiers"]["distinct_inputs"] != len(LITERALS) + len(COMPILER_CONTROLS)
                 or not report["cases"][servlet_controls.FORM].get("compiler_controls")
-                or report["distinct_comparisons"] != 8
+                or report["distinct_comparisons"] != len(SCENARIOS)
                 or report["layer_counts"]["hook"] != {"equal": 2}):
             raise SystemExit("Incomplete packaged reader coverage")
         shared = store / "shared"

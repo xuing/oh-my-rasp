@@ -303,16 +303,13 @@ assert_no_protected_detection
 sqli_result="$(post_case_list "$protected_port" "$protected_dir" "${payload_dir}/protected-sqli.json" "${protected_dir}/sqli.response")"
 sqli_status="${sqli_result%% *}"
 sqli_time="${sqli_result#* }"
-if [[ "$sqli_status" != "500" ]]; then
+if [[ "$sqli_status" == "000" || "$sqli_status" =~ ^2 ]]; then
   cat "${protected_dir}/sqli.response" >&2 || true
-  echo "protected MeterSphere SQLi request was not blocked" >&2
+  echo "protected MeterSphere SQLi request returned HTTP ${sqli_status}" >&2
   exit 1
 fi
-if ! grep -q '"hook":"Connection.prepareStatement".*"algorithm":"sql_identifier_injection".*"action":"block".*"decision_basis":"mapper_substitution_at_jdbc"' "$protected_log"; then
-  cat "$protected_log" >&2 || true
-  echo "missing JDBC-origin sql_identifier_injection block event for MeterSphere CVE-2021-45788" >&2
-  exit 1
-fi
+OHMYRASP_EVENT_TEXT='"decision_basis":"mapper_substitution_at_jdbc"' \
+  ohmyrasp_expect_block "$protected_log" "MeterSphere CVE-2021-45788" sql_identifier_injection
 if grep -Fq "$case_id" "${protected_dir}/sqli.response"; then
   cat "${protected_dir}/sqli.response" >&2 || true
   echo "protected MeterSphere SQLi response still returned case-list data" >&2

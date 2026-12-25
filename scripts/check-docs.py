@@ -39,10 +39,10 @@ and over the evidence ledgers (LEDGERS), which need no Vulhub snapshot here:
              backticked catalogue id (java-agent/rules/*.json, see
              java-agent/scripts/rule_catalogue.py) after the row's first script
              is a whole token in at least one of the row's scripts. A backticked
-             java8_/java11_/java17_ word the catalogue lacks fails. Every script
-             under java-agent/acceptance/vulhub/ is named on a "- [x]" row of
-             the Vulhub ledger's Covered Targets. Text in HTML comments is
-             ignored.
+             java8_/java11_/java17_ word fails: no rule id has a Java version in
+             front. Every script under java-agent/acceptance/vulhub/ is named on
+             a "- [x]" row of the Vulhub ledger's Covered Targets. Text in HTML
+             comments is ignored.
 
 Usage: python3 scripts/check-docs.py
 """
@@ -141,8 +141,8 @@ EMPHASIS = re.compile(r"(?<![A-Za-z0-9])[*_]+|[*_]+(?![A-Za-z0-9])")
 SCRIPT_PATH = re.compile(r"(?<![\w/.<-])(?:java-agent/)?(acceptance/[\w./-]*?\.sh[\w./-]*)")
 REF_LINK_M = re.compile(REF_LINK.pattern, re.M)
 LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
-# A backticked word with a backport line prefix is a rule id or a mistake: the prefix means nothing else.
-PREFIXED_WORD = re.compile(rf"(?:{'|'.join(rule_catalogue.BACKPORT_LINES)})_\w+")
+# A backticked word with a Java version in front is an id of the older agents, which no script asserts.
+PREFIXED_WORD = re.compile(rf"(?:{'|'.join(rule_catalogue.OLDER_PREFIXES)})_\w+")
 
 
 def git(*args: str) -> str:
@@ -322,7 +322,7 @@ def check_lines(files: list[str], problems: list[str]) -> None:
                     f"counts: {where}: hand-written count `{count}`; link the generated report or use a generated region")
             for name in set(ASSET_NAME.findall(VERSION_VAR.sub("<version>", line))):
                 if "<" in name.replace("<version>", "") or "*" in name:
-                    continue  # a pattern such as ohmyrasp-<track>.jar
+                    continue  # a pattern such as ohmyrasp-<variant>.jar
                 if name not in produced and name not in built:
                     problems.append(
                         f"assets: {where}: `{name}` is produced by neither"
@@ -492,8 +492,8 @@ def ledger_row_problems(rel: str, first: int, row: str, script_text) -> list[str
     On a row that names acceptance scripts, every backticked catalogue id (rule_catalogue.catalogue_ids)
     after the row's first script reference is a claim that at least one of the row's scripts writes the
     id as a whole token. Ids before it name the rule or scenario the row is about, such as the labels that
-    open a Covered Targets row. A backticked java8_/java11_/java17_ word that the catalogue lacks fails
-    anywhere on the row as an unknown rule id. Other backticked words are not claims.
+    open a Covered Targets row. A backticked java8_/java11_/java17_ word fails anywhere on the row. Other
+    backticked words are not claims.
     """
     mentions = script_mentions(rel, row)
     if not mentions:
@@ -521,8 +521,8 @@ def ledger_row_problems(rel: str, first: int, row: str, script_text) -> list[str
                 problems.append(f"ledger: {where(span.start())}: {names} `{word}`; say what the script asserts")
         elif PREFIXED_WORD.fullmatch(word):
             problems.append(
-                f"ledger: {where(span.start())}: unknown rule id `{word}`: java-agent/rules/*.json has no such"
-                " backport family; correct it or describe the family there")
+                f"ledger: {where(span.start())}: unknown rule id `{word}`: no rule id has a Java version in front;"
+                " name the rule the script asserts")
     return problems
 
 

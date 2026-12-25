@@ -29,7 +29,7 @@ CONFLUENCE = "advisory/confluence/setup-boundaries.sh"
 JIRA = "advisory/jira/11581-setup-boundary-java8.sh"
 
 # These methods construct RequestContext objects and check DetectorEngine results in memory.
-# A family assertion is not an observation of the corresponding application, runtime line or CVE.
+# An assertion about a rule is not an observation of the corresponding application, Java version or CVE.
 CONTROLS = {
     CONFLUENCE: {
         "request_template_source": (

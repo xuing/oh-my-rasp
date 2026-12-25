@@ -5,6 +5,10 @@
     "fields": "把条目名称、解压目录及实际写入位置对应起来。",
     "limit": "只看压缩包名称不能判定条目写入位置。",
     "methods": [
+      "afterArchiveEntry",
+      "afterZipEntryRead"
+    ],
+    "older_methods": [
       "afterArchiveEntryName"
     ]
   },
@@ -73,8 +77,6 @@
       "beforeHttpInvokerRead",
       "beforeJavaBeansStatement",
       "beforeObjectInputStream",
-      "beforeObjectStreamClassResolve",
-      "beforeObjectStreamProxyResolve",
       "beforeOpenWireThrowable",
       "beforePolymorphicType",
       "beforeProtocolClassInstantiation",
@@ -85,6 +87,10 @@
       "beforeXmlDecoderNew",
       "beforeXmlRpcObjectRead",
       "beforeXmlRpcSerializableValue"
+    ],
+    "older_methods": [
+      "beforeObjectStreamClassResolve",
+      "beforeObjectStreamProxyResolve"
     ]
   },
   "directory": {
@@ -112,7 +118,8 @@
     "when": "EL 引擎准备解析或求值时",
     "fields": "核对表达式和运行时调用语义。",
     "limit": "属性读取和调用系统能力需要分开判断。",
-    "methods": [
+    "methods": [],
+    "older_methods": [
       "beforeElExpression"
     ]
   },
@@ -177,8 +184,10 @@
     "fields": "核对驱动类型、最终生效的连接配置和选项来源。",
     "limit": "尝试连接和已执行初始化逻辑需要分别验证。",
     "methods": [
+      "beforeJdbcConnect"
+    ],
+    "older_methods": [
       "beforeH2JdbcConnection",
-      "beforeJdbcConnect",
       "beforeJdbcConnection"
     ]
   },
@@ -187,7 +196,8 @@
     "when": "JEXL 引擎准备解析或求值时",
     "fields": "结合表达式内容和引擎上下文判断。",
     "limit": "同一语法在受限上下文中可能不具备系统权限。",
-    "methods": [
+    "methods": [],
+    "older_methods": [
       "beforeJexlExpression"
     ]
   },
@@ -261,10 +271,12 @@
       "beforeArgumentFileExpansion",
       "beforeFileRead",
       "beforeFileReadObject",
-      "beforeNioFileRead",
       "beforePathRead",
       "beforeStreamFileRead",
       "beginNioRead"
+    ],
+    "older_methods": [
+      "beforeNioFileRead"
     ]
   },
   "rename": {
@@ -283,18 +295,20 @@
     "fields": "核对当前请求、路由、字段来源与分派上下文。",
     "limit": "请求中出现某段内容，不能单独证明后面的操作已经执行。",
     "methods": [
-      "beforeContainerRequest",
       "beforeDataEaseFilterContinuation",
-      "beforeGenericHttpRequest",
-      "beforeHttpRequest",
       "beforeJwtVerificationFailure",
       "beforeParameterAccess",
       "beforeRemoteJobSubmission",
       "beforeServletIncludeAttributes",
-      "beforeSparkRestSubmit",
       "beforeSparkSubmitDispatch",
-      "beforeYarnApplicationSubmit",
       "enterHttpRequest"
+    ],
+    "older_methods": [
+      "beforeContainerRequest",
+      "beforeGenericHttpRequest",
+      "beforeHttpRequest",
+      "beforeSparkRestSubmit",
+      "beforeYarnApplicationSubmit"
     ]
   },
   "response": {
@@ -317,7 +331,8 @@
     "when": "应用把脚本交给脚本引擎时",
     "fields": "检查脚本内容、执行上下文和调用来源。",
     "limit": "正常计算也会使用脚本，需核对具体操作。",
-    "methods": [
+    "methods": [],
+    "older_methods": [
       "beforeScriptEval"
     ]
   },
@@ -344,12 +359,14 @@
     "fields": "核对语句结构、绑定参数、替换来源与数据库类型。",
     "limit": "输入里有 SQL 关键字不能单独证明查询结构已改变。",
     "methods": [
-      "beforeMyBatisBoundSql",
       "beforeSql",
-      "beforeSqlIdentifier",
       "beforeSqlRegex",
-      "beforeSqlStatement",
       "observeMyBatisSubstitution"
+    ],
+    "older_methods": [
+      "beforeMyBatisBoundSql",
+      "beforeSqlIdentifier",
+      "beforeSqlStatement"
     ]
   },
   "sql_exception": {
@@ -413,16 +430,18 @@
     "limit": "写入检查不等于文件随后已被解释或执行。",
     "methods": [
       "beforeEncodedScriptWrite",
-      "beforeFileContentWrite",
       "beforeFileWrite",
       "beforeFileWriteObject",
       "beforeGeneratedLine",
       "beforeGeneratedScriptFileWrite",
-      "beforeNioFileWrite",
       "beforePathWrite",
-      "beforeRandomFileWrite",
       "beforeUnixChannelWrite",
       "beforeWindowsStreamWrite"
+    ],
+    "older_methods": [
+      "beforeFileContentWrite",
+      "beforeNioFileWrite",
+      "beforeRandomFileWrite"
     ]
   },
   "xpath": {
@@ -430,7 +449,8 @@
     "when": "XML 路径表达式进入求值器时",
     "fields": "核对选择节点以外的运行时能力。",
     "limit": "普通节点选择属于预期行为。",
-    "methods": [
+    "methods": [],
+    "older_methods": [
       "beforeXPathExpression"
     ]
   },

@@ -1,4 +1,4 @@
-"""Public detect* entry points of the primary agent's detector classes.
+"""Public detect* entry points of the agent's detector classes.
 
 gen-detection-coverage.py and deploy/shirudo/gen-readmes.py both report these,
 so the rule that finds them lives here once. An entry point is a public method

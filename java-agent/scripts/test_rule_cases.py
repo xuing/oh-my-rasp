@@ -3,7 +3,7 @@ catalogue's not_wired marking, which the sources must agree with.
 
 Run: python3 -m unittest discover -s java-agent/scripts -p 'test_rule_cases.py'
 
-The rule-cases probe checks that the engines do what the files declare; these tests check the files
+The rule-cases probe checks that the agent does what the files declare; these tests check the files
 themselves and need no agent build.
 """
 import sys
@@ -16,8 +16,6 @@ sys.path.insert(0, str(HERE.parent / "probes" / "common"))
 import rule_cases  # noqa: E402
 import rule_catalogue  # noqa: E402
 import rule_wiring  # noqa: E402
-
-CATALOGUE = {"primary": rule_catalogue.primary_ids(), "backport": rule_catalogue.backport_families()}
 
 
 def _rule_cases_probe():
@@ -102,7 +100,6 @@ via = "sink"
 op = "file.read"
 args = { path = "/etc/passwd" }
 primary = { effect = "log", rule = "readFile_unwanted" }
-backport = { effect = "block", rule = "file_sensitive_read" }
 ''')
         self.assertEqual(errors, ["readFile_unwanted::passwd [primary]: an attack expected to log says why"])
 
@@ -113,7 +110,6 @@ name = "benign-admin"
 kind = "benign"
 via = "request"
 primary = { effect = "log", rule = "request_path_confusion" }
-backport = { effect = "none" }
 ''')
         self.assertIn("request_path_confusion::benign-admin: via request needs [case.request]", errors)
         self.assertIn("request_path_confusion::benign-admin [primary]: a benign case expects none", errors)
@@ -127,7 +123,6 @@ via = "sink"
 op = "process.exec"
 args = { command = "echo" }
 primary = { effect = "none" }
-backport = { effect = "none" }
 ''')
         self.assertEqual(errors, ["command_common::shell: process.exec needs args argv",
                                   "command_common::shell: process.exec takes no args command"])
@@ -145,7 +140,6 @@ op = "beans.decode"
 args = { document = "<java/>", witness = "{tmp}/ran" }
 rule_events = 1
 primary = { effect = "block", rule = "xml_decoder_runtime" }
-backport = { effect = "block", rule = "xml_decoder_runtime_execution" }
 '''
 
     @classmethod
@@ -180,51 +174,42 @@ backport = { effect = "block", rule = "xml_decoder_runtime_execution" }
 class CatalogueTest(unittest.TestCase):
     def test_every_file_is_named_for_a_rule_id(self):
         for path in rule_cases.case_files():
-            self.assertIn(path.stem, CATALOGUE["primary"] | CATALOGUE["backport"],
-                          f"{path.name}: name a case file for the primary id, or the backport family when the "
-                          "primary has no counterpart")
+            self.assertIn(path.stem, rule_catalogue.catalogue_ids(), f"{path.name}: name a case file for a rule id")
 
-    def test_every_rule_an_expectation_names_exists_on_that_engine(self):
+    def test_every_rule_an_expectation_names_exists(self):
         for case in rule_cases.load():
-            for engine, expect in case.expect.items():
-                unknown = set(expect.ids()) - CATALOGUE[engine]
-                self.assertFalse(unknown, f"{case.id}: no {engine} rule {', '.join(sorted(unknown))} in rules/*.json"
-                                 + (" (backport rules are families, without the java8_ prefix)" if engine == "backport" else ""))
+            unknown = set(case.expect.ids()) - rule_catalogue.rule_ids()
+            self.assertFalse(unknown, f"{case.id}: no rule {', '.join(sorted(unknown))} in rules/*.json")
 
 
 class CoverageTest(unittest.TestCase):
     """A rule id is covered, or listed in uncovered.toml with a reason; the list only shrinks."""
 
     def test_every_rule_is_covered_or_listed(self):
-        covered = rule_cases.covered(rule_cases.load())
         listed = rule_catalogue.with_not_wired(rule_cases.load_uncovered())
-        for engine in rule_cases.ENGINES:
-            missing = CATALOGUE[engine] - covered[engine] - set(listed[engine])
-            self.assertFalse(missing, f"{engine} rule ids with no attack case that blocks or logs them in a file that "
-                             f"also has a benign case, and not listed in rules/cases/uncovered.toml: "
-                             f"{', '.join(sorted(missing))}")
+        missing = rule_catalogue.rule_ids() - rule_cases.covered(rule_cases.load()) - set(listed)
+        self.assertFalse(missing, "rule ids with no attack case that blocks or logs them in a file that also has a "
+                         f"benign case, and not listed in rules/cases/uncovered.toml: {', '.join(sorted(missing))}")
 
     def test_no_listed_rule_is_covered(self):
-        covered = rule_cases.covered(rule_cases.load())
-        for engine, listed in rule_catalogue.with_not_wired(rule_cases.load_uncovered()).items():
-            stale = set(listed) & covered[engine]
-            self.assertFalse(stale, f"{engine} rule ids now covered by cases; take them off rules/cases/uncovered.toml: "
-                             f"{', '.join(sorted(stale))}")
+        stale = set(rule_catalogue.with_not_wired(rule_cases.load_uncovered())) & rule_cases.covered(rule_cases.load())
+        self.assertFalse(stale, "rule ids now covered by cases; take them off rules/cases/uncovered.toml: "
+                         f"{', '.join(sorted(stale))}")
 
     def test_every_listed_rule_exists_and_has_a_reason(self):
-        for engine, listed in rule_catalogue.with_not_wired(rule_cases.load_uncovered()).items():
-            unknown = set(listed) - CATALOGUE[engine]
-            self.assertFalse(unknown, f"uncovered.toml lists {engine} ids not in rules/*.json: {', '.join(sorted(unknown))}")
-            for rule, reason in listed.items():
-                self.assertTrue(reason.strip(), f"uncovered.toml: {engine} {rule} needs a reason")
+        listed = rule_catalogue.with_not_wired(rule_cases.load_uncovered())
+        unknown = set(listed) - rule_catalogue.rule_ids()
+        self.assertFalse(unknown, f"uncovered.toml lists ids not in rules/*.json: {', '.join(sorted(unknown))}")
+        for rule, reason in listed.items():
+            self.assertTrue(reason.strip(), f"uncovered.toml: {rule} needs a reason")
 
     def test_a_not_wired_id_is_not_also_listed_in_uncovered_toml(self):
         # Its reason lives in the catalogue; a second copy could disagree with it.
-        listed = set(rule_cases.load_uncovered()["primary"]) & rule_catalogue.not_wired().keys()
+        listed = rule_cases.load_uncovered().keys() & rule_catalogue.not_wired().keys()
         self.assertFalse(listed, f"take {', '.join(sorted(listed))} off rules/cases/uncovered.toml: the catalogue's "
                          "not_wired reason is the one that is shown")
-        self.assertEqual(rule_catalogue.with_not_wired(rule_cases.load_uncovered())["primary"].keys()
-                         & rule_catalogue.not_wired().keys(), rule_catalogue.not_wired().keys())
+        self.assertLessEqual(rule_catalogue.not_wired().keys(),
+                             rule_catalogue.with_not_wired(rule_cases.load_uncovered()).keys())
 
 
 class WiringTest(unittest.TestCase):
@@ -275,10 +260,10 @@ class WiringTest(unittest.TestCase):
         self.assertIn(("DeserializationDetector", "detectHessianType"), rule_wiring.empty_stubs())
         self.assertNotIn(("DeserializationDetector", "detectHessianAllocation"), rule_wiring.empty_stubs())
 
-    def test_every_marked_id_is_a_primary_id_with_a_reason(self):
-        marked = rule_catalogue.not_wired()  # raises for an id outside its file's primary ids, or a blank reason
+    def test_every_marked_id_is_a_rule_id_with_a_reason(self):
+        marked = rule_catalogue.not_wired()  # raises for an id outside its file's rule ids, or a blank reason
         self.assertEqual(marked, {})
-        self.assertLessEqual(marked.keys(), rule_catalogue.primary_ids())
+        self.assertLessEqual(marked.keys(), rule_catalogue.rule_ids())
 
     def test_no_marked_id_has_become_reachable(self):
         reachable = rule_wiring.reachable_ids() & rule_catalogue.not_wired().keys()
@@ -287,7 +272,7 @@ class WiringTest(unittest.TestCase):
                          "give it a rule case, or an entry in rules/cases/uncovered.toml)")
 
     def test_every_id_no_hook_reaches_is_marked(self):
-        unmarked = rule_wiring.unreachable_primary_ids() - rule_catalogue.not_wired().keys()
+        unmarked = rule_wiring.unreported_ids() - rule_catalogue.not_wired().keys()
         self.assertFalse(unmarked, f"{', '.join(sorted(unmarked))}: no hook module injects a call that reaches "
                          "the code that reports it, so a count must not present it as a detection. Add it to the "
                          "not_wired object beside its description in rules/general.json or product.json, or wire it")
@@ -309,16 +294,23 @@ class RuleRegistryTest(unittest.TestCase):
     def test_registry_is_complete_and_valid(self):
         rules = self.gen.load_registry()
         lookup = self.gen.validate_registry(rules)
-        self.assertGreaterEqual(len(rules), len(rule_catalogue.wired_primary_ids()))
-        # Every wired primary rule and every backport family resolves cleanly.
-        for pid in rule_catalogue.wired_primary_ids():
-            self.assertEqual(lookup[pid.lower()], pid)
-        for bf in rule_catalogue.backport_families():
-            self.assertIn(bf.lower(), lookup)
+        self.assertGreaterEqual(len(rules), len(rule_catalogue.wired_ids()))
+        # Every wired rule and every id of the older agents resolves cleanly.
+        for rule in rule_catalogue.wired_ids():
+            self.assertEqual(lookup[rule.lower()], rule)
+        for old in rule_catalogue.older_ids():
+            self.assertIn(old.lower(), lookup)
         # Curated default_policy subset (not blindly enabling all wired rules).
         default_count = sum(1 for r in rules if r["default_policy"])
         self.assertGreater(default_count, 0)
-        self.assertLess(default_count, len(rule_catalogue.wired_primary_ids()))
+        self.assertLess(default_count, len(rule_catalogue.wired_ids()))
+
+    def test_an_alias_of_the_older_agents_cannot_be_dropped(self):
+        rules = self.gen.load_registry()
+        for dropped in ("file_script_write", "java11_file_script_write"):
+            thinned = [dict(r, aliases=[a for a in r["aliases"] if a != dropped]) for r in rules]
+            with self.assertRaisesRegex(ValueError, "file_script_write"):
+                self.gen.validate_registry(thinned)
 
     def test_semantic_separation_and_forbidden_aliases(self):
         rules = self.gen.load_registry()
@@ -351,12 +343,6 @@ class RuleRegistryTest(unittest.TestCase):
         repeated = [dict(rules[0]), dict(rules[1], title=rules[0]["title"].upper()), *rules[2:]]
         with self.assertRaisesRegex(ValueError, "is also the title of"):
             self.gen.validate_registry(repeated)
-
-    def test_catalogue_ids_still_retains_backport_prefixed_ids_for_docs(self):
-        cat = rule_catalogue.catalogue_ids()
-        for line in rule_catalogue.BACKPORT_LINES:
-            self.assertIn(f"{line}_jdbc_derby_code_loading", cat)
-            self.assertIn(f"{line}_command_execution_exploit_primitive", cat)
 
     def test_generated_java_rule_ids_is_fresh(self):
         self.assertEqual(0, self.gen.main(["--check"]))

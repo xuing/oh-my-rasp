@@ -32,7 +32,8 @@ final class Replay {
               Verdict verdict = Judge.judge(seen);
               total.increment();
               String now = verdict.action() + (verdict.choice() == null ? "" : " " + verdict.choice() + " " + verdict.author());
-              if (!before.startsWith(now)) changed.increment();
+              boolean same = verdict.action() == Action.ALLOW ? before.startsWith("ALLOW") : before.startsWith(now);
+              if (!same) changed.increment();
               if (verdict.action() != Action.ALLOW) note(kinds, seen, verdict, now);
             });
           } catch (IOException failure) {

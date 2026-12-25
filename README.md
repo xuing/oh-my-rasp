@@ -4,7 +4,7 @@ OhMyRASP is security software that runs inside a Java application. You add one J
 
 A firewall in front of an application sees only raw request bytes and has to guess what the application will do with them. OhMyRASP runs inside the JVM and inspects the actual arguments and call stack at execution time, so it stops attacks that bypass perimeter filters. Software of this kind is called RASP, short for runtime application self-protection. That protection matters more now. AI tools write application code faster than teams can review it, and [AI agents can turn public vulnerability notices into working exploits](https://arxiv.org/abs/2404.08144). When a source fix takes days or weeks to ship, OhMyRASP can block the exploit inside the running JVM.
 
-One JAR runs on Java 8 and every later Java release, with the same rules on each. The agent is written in Java 21, and the build lowers its bytecode to Java 8. Automated probes run the JAR on JDK 8, 11, 17, 21, and 25. We test the rules against [every Java target in Vulhub](docs/development/vulhub-coverage.md) plus standalone runtime exploits, including [Java2Shell](docs/detection.md#base64-avx-512-tail-underflow-guard-cve-2026-114938), GhostBits, Spring4Shell, Log4Shell, Ghostcat, and ZipSlip. OhMyRASP is open source under the Apache License 2.0.
+One JAR runs on Java 8 and every later Java release, with the same rules on each. The agent is written in Java 21, and the build lowers its bytecode to Java 8. Automated probes run the JAR on JDK 8, 11, 17, 21, and 25. We test the rules against [every Java target in Vulhub](docs/development/vulhub-coverage.md) plus standalone runtime exploits, including [Java2Shell](docs/detection.md#base64-avx-512-tail-underflow-guard-cve-2026-114938), GhostBits, Spring4Shell, Log4Shell, and ZipSlip. OhMyRASP is open source under the Apache License 2.0.
 
 Read [the trade-offs and limits](#trade-offs-and-limits) before you deploy OhMyRASP.
 
@@ -48,7 +48,7 @@ A blocking rule stops the call when the agent runs in `block` mode. A rule that 
 
 ## How the rules are tested
 
-The repository replays real exploits to test the rules. Each script under [`java-agent/acceptance/vulhub/`](java-agent/acceptance/vulhub/) runs an exploit against two [Vulhub](https://github.com/vulhub/vulhub) containers. One container has no agent, and the exploit must work there. In the other container the agent must block the exploit. The setup-boundary scripts for Confluence and Jira are the exceptions. CI runs the scripts for Java 8 and later every night. Covered Vulhub targets include GhostBits, Spring4Shell, Log4Shell, Ghostcat, ZipSlip, Tomcat Tribes, ActiveMQ Jolokia, DataEase, and GeoServer RCE. Standalone probes and rule tests also verify [Java2Shell](docs/detection.md#base64-avx-512-tail-underflow-guard-cve-2026-114938) and [Elasticsearch LZ4 transport](docs/detection.md#elasticsearch-lz4-transport-block-isolation-cve-2026-82303). [`docs/development/vulhub-coverage.md`](docs/development/vulhub-coverage.md) lists every Java target in the audited Vulhub snapshot with its evidence.
+The repository replays real exploits to test the rules. Each script under [`java-agent/acceptance/vulhub/`](java-agent/acceptance/vulhub/) runs an exploit against two [Vulhub](https://github.com/vulhub/vulhub) containers. One container has no agent, and the exploit must work there. In the other container the agent must block the exploit. The setup-boundary scripts for Confluence and Jira are the exceptions. CI runs the scripts for Java 8 and later every night. Covered Vulhub targets include GhostBits, Spring4Shell, Log4Shell, ZipSlip, Tomcat Tribes, ActiveMQ Jolokia, DataEase, and GeoServer RCE. Six of the exploits get past the agent, Ghostcat among them ([Known limitations](docs/detection.md#known-limitations)). Standalone probes and rule tests also verify [Java2Shell](docs/detection.md#base64-avx-512-tail-underflow-guard-cve-2026-114938) and [Elasticsearch LZ4 transport](docs/detection.md#elasticsearch-lz4-transport-block-isolation-cve-2026-82303). [`docs/development/vulhub-coverage.md`](docs/development/vulhub-coverage.md) lists every Java target in the audited Vulhub snapshot with its evidence.
 
 For false positives, [`java-agent/scripts/FpReport.java`](java-agent/scripts/FpReport.java) feeds benign inputs to the detectors. The `benign-app-replay` probe sends ordinary traffic through a servlet application with the agent in `block` mode.
 
@@ -59,11 +59,11 @@ A script generates this table from the hooks, the rules, and the test scripts in
 <!-- BEGIN GENERATED metrics (java-agent/scripts/gen-detection-coverage.py) — do not edit between markers -->
 | Metric | Value | Source |
 |---|---|---|
-| Instrumented sink families | 37 ASM hook modules (`agents/java21`); 26 ASM transformers per backport (`agents/java8`, `agents/java11`, `agents/java17`) | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
-| Detection engine | 64 detector capabilities, 208 algorithm signatures asserted in acceptance scripts (all catalog rule ids wired) | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
+| Instrumented sink families | 37 ASM hook modules (`agents/java21`) | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
+| Detection engine | 64 detector capabilities, 122 algorithm signatures asserted in acceptance scripts (all catalog rule ids wired) | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
 | Exploit replay suite | 139 scenarios across 53 [Vulhub](https://github.com/vulhub/vulhub) roots (130 CVEs tracked) | [vulhub-coverage.md](docs/development/vulhub-coverage.md) |
 | Benign corpus precision | `0 / 416` false positives across 33 categories | [FALSE-POSITIVE-REPORT.md](java-agent/docs/FALSE-POSITIVE-REPORT.md) |
-| Supported JVMs | Builds for JDK 8, 11, 17, and a shared JDK 21/25 build (`javax.servlet` & `jakarta.servlet`) | [docs/agent.md](docs/agent.md) |
+| Supported JVMs | One JAR for JDK 8 and later (`javax.servlet` & `jakarta.servlet`); probes run it on JDK 8, 11, 17, 21, and 25 | [docs/agent.md](docs/agent.md) |
 <!-- END GENERATED metrics -->
 
 ## Architecture

@@ -2,8 +2,10 @@
 """Generate Java RuleIds and Go policy catalogue_gen.go from java-agent/rules/.
 
 registry.json holds the canonical rule IDs, hook names, titles, explicit semantically equivalent
-aliases, and default_policy membership across the Java agents and Go control plane. The sentence
-that describes a rule comes from general.json or product.json.
+aliases, and default_policy membership for the Java agent and the Go control plane. The aliases are
+the ids that released agents for Java 8, 11 and 17 reported: copies of them are deployed, and stored
+events and policies name those ids. The sentence that describes a rule comes from general.json or
+product.json.
 
 Usage:
     python3 java-agent/scripts/gen-rule-registry.py [--check]
@@ -48,17 +50,16 @@ def title_problem(title: object) -> str | None:
 
 
 def validate_registry(rules: list[dict] | None = None) -> dict[str, str]:
-    """Validate registry entries against rules/general.json, rules/product.json, and backport findings.
+    """Validate registry entries against rules/general.json and rules/product.json.
 
     Returns a mapping of ascii-lower(id_or_alias) -> canonical_id.
     """
     if rules is None:
         rules = load_registry()
 
-    wired_primary = rule_catalogue.wired_primary_ids()
+    wired = rule_catalogue.wired_ids()
     not_wired = set(rule_catalogue.not_wired().keys())
-    backport_families = rule_catalogue.backport_families()
-    emitted_backport = {name for names in rule_catalogue.backport_findings().values() for name in names}
+    older = rule_catalogue.older_ids()
 
     canonical_ids: set[str] = set()
     lookup: dict[str, str] = {}
@@ -119,24 +120,25 @@ def validate_registry(rules: list[dict] | None = None) -> dict[str, str]:
             else:
                 lookup[akey] = cid
 
-    # Every wired primary rule must have its own canonical entry.
-    missing_primary = sorted(wired_primary - canonical_ids)
-    if missing_primary:
-        errors.append(f"wired primary rules missing canonical entries: {missing_primary}")
+    # Every wired rule must have its own canonical entry.
+    missing_wired = sorted(wired - canonical_ids)
+    if missing_wired:
+        errors.append(f"wired rules missing canonical entries: {missing_wired}")
 
-    # Every canonical entry must belong to wired primary or backport families.
-    unknown_canonical = sorted(canonical_ids - (wired_primary | backport_families))
+    # Every canonical entry must be a wired rule or an id of the older agents.
+    unknown_canonical = sorted(canonical_ids - (wired | older))
     if unknown_canonical:
-        errors.append(f"canonical_ids not in wired primary or backport families: {unknown_canonical}")
+        errors.append(f"canonical_ids that are neither wired rules nor ids of the older agents: {unknown_canonical}")
 
-    # Every backport family and every emitted backport wire ID must resolve in the registry.
-    missing_families = sorted(bf for bf in backport_families if bf.lower() not in lookup)
-    if missing_families:
-        errors.append(f"backport families missing from registry: {missing_families}")
-
-    missing_emitted = sorted(eid for eid in emitted_backport if eid.lower() not in lookup)
-    if missing_emitted:
-        errors.append(f"emitted backport rule IDs missing from registry: {missing_emitted}")
+    # Every id of the older agents must resolve: on its own, and with each Java version in front unless they sent
+    # it without one.
+    for old in sorted(older):
+        rule = lookup.get(old.lower())
+        prefixed = {lookup.get(f"{prefix}_{old}".lower()) for prefix in rule_catalogue.OLDER_PREFIXES}
+        if rule is None:
+            errors.append(f"{old}: an id of the older agents, missing from the registry")
+        elif prefixed not in ({None}, {rule}):
+            errors.append(f"{old}: its {', '.join(rule_catalogue.OLDER_PREFIXES)} forms must all be aliases of {rule}, or none")
 
     # Canonical entries should stay deterministically sorted.
     actual_order = [e["canonical_id"] for e in rules if isinstance(e, dict) and "canonical_id" in e]
@@ -182,7 +184,7 @@ def render_java(rules: list[dict] | None = None) -> str:
         " * Do not edit by hand; rerun the generator after changing the rule registry.",
         " *",
         " * <p>Plain Java 8 with zero {@code invokedynamic} call sites and no locale-sensitive initializers so",
-        " * every agent line can preload this class safely at startup.",
+        " * the agent can preload this class safely at startup.",
         " */",
         "public final class RuleIds {",
         "  /** Total number of registered canonical rules (ordinals {@code 0 .. COUNT - 1}). */",

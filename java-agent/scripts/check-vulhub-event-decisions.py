@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""Recheck retained block decisions offline. Requires built backport jars and a JDK 17+.
+"""Recheck retained block decisions offline. Requires the built agent JAR and a JDK 17+.
 
-Scans all Vulhub event files under --logs-dir, including exploratory runs. Each
-historical block is either tested or given a skip reason. Prints aggregates and
-writes a report without original inputs. Exit 1 for mismatches (or changed
-records with --compare-report), benign alerts, or unresolved records with --require-complete; 2 for invalid input. No vulnerable application or shell script runs.
+Scans all Vulhub event files under --logs-dir, including exploratory runs, and hands the operand of each
+recorded block to the agent's hook entry points again. Each historical block is either tested or given a
+skip reason. Prints aggregates and writes a report without original inputs. Exit 1 for mismatches (or changed
+records with --compare-report), benign alerts, or unresolved records with --require-complete; 2 for invalid
+input. No vulnerable application or shell script runs.
+
+Recordings of the older agents stay readable. Their events name the hooked method, and their rule ids start with
+java8_, java11_ or java17_. Rule names and reasons have changed since, so such a block matches when the agent
+still blocks its operand; the report names the rule that does. A block recorded in the present event shape must
+come out with the same rule and the same details.
 """
 import argparse
-import base64
-from collections import Counter, defaultdict
+from collections import Counter
 import hashlib
 import json
 import os
@@ -16,47 +21,89 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import subprocess
 import sys
-import tempfile
+from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[1]
-# Known fields holding the observed argument (possibly normalized by the detector).
-# Summaries of entire requests, call stacks or argv are not equivalent arguments.
-SOURCES = {
-    "ArchiveEntry.write": ("archiveWrite", "entry", "../report.csv -> /srv/orders/report.csv"),
-    "FileInputStream.open": ("beforeFileRead", "path", "/srv/orders/report.csv"),
-    "RandomAccessFile.open": ("beforeFileRead", "path", "/srv/orders/report.csv"),
-    "UnixChannelFactory.open": ("beforeFileRead", "path", "/srv/orders/report.csv"),
-    "FileOutputStream.open": ("beforeFileWrite", "path", "/srv/orders/report.csv"),
-    "MultipartUpload.filename": ("beforeFileUpload", "filename", "orders.csv"),
-    "Runtime.exec(String)": ("beforeRuntimeExecString", "command", "whoami"),
-    "ScriptEngine.eval": ("beforeScriptEval", "script", "quantity * price"),
-    "XMLEntityManager.setupCurrentEntity": ("beforeXmlEntity", "entity", "section relative.dtd"),
-    "URLClassLoader": ("onClassDefinitionSource", "codebase", "URLClassLoader file file:/srv/app/classes/"),
-    "RMIClassLoader": ("beforeRmiCodebaseLoader", "codebase", "RMIClassLoader file file:/srv/app/classes/"),
-    "DriverManager.getConnection": ("beforeJdbcConnection", "jdbc_url", "jdbc:h2:mem:orders"),
-    "org.h2.jdbc.JdbcConnection.<init>": ("beforeH2JdbcConnection", "jdbc_url", "jdbc:h2:mem:orders"),
+sys.path.insert(0, str(ROOT / "scripts/evidence"))
+import evidence_probe  # noqa: E402
+
+JDBC, JNDI = ("beforeJdbcConnect", ("url",), ""), ("jndiRoute", ("operation", "name"), "\0")
+SCRIPT = ("beforeExpressionEvaluation", ("engine", "expression"), "\0")
+# Rule id -> the hook entry point that decides it, the recorded details that make its operand, and what joins them.
+# Only rules whose details hold the whole operand are listed. Summaries of entire requests, call stacks or argv
+# are not equivalent arguments.
+OPERANDS = {
+    "archive_traversal": ("archiveWrite", ("entry", "target"), " -> "),
+    "deserialization_blacklist": ("streamTypeName", ("class",), ""),
+    "deserialization_gadget": ("streamTypeName", ("class",), ""),
+    "fileUpload_multipart_script": ("beforeFileUpload", ("filename",), ""),
+    "javascript_runtime": SCRIPT,
+    "script_runtime": SCRIPT,
+    "jdbc_derby_code_loading": JDBC,
+    "jdbc_h2_init": JDBC,
+    "jdbc_mysql_deserialization": JDBC,
+    "jndi_disable_all": JNDI,
+    "jndi_jaas_config": JNDI,
+    "readFile_unwanted": ("beforeFileRead", ("path",), ""),
+    "request_internal_identity": ("requestIdentity", ("userAgent", "uri"), "\0"),
+    "request_path_confusion": ("requestPath", ("uri",), ""),
+    "writeFile_script": ("beforeFileWrite", ("path",), ""),
+    "xxe_protocol": ("beforeXmlEntity", ("name", "systemId"), " "),
 }
-SERVLET_SOURCES = {
-    "request_path_confusion": ("requestPath", "uri", "/reports/weekly"),
-    "request_internal_identity": ("requestIdentity", "request", "nacos-server\0/reports/health"),
+# The same for the older agents, by the hooked method their events name: entry point and recorded detail.
+OLDER_OPERANDS = {
+    "ArchiveEntry.write": ("archiveWrite", "entry"),
+    "FileInputStream.open": ("beforeFileRead", "path"),
+    "RandomAccessFile.open": ("beforeFileRead", "path"),
+    "UnixChannelFactory.open": ("beforeFileRead", "path"),
+    "FileOutputStream.open": ("beforeFileWrite", "path"),
+    "MultipartUpload.filename": ("beforeFileUpload", "filename"),
+    "Runtime.exec(String)": ("runtimeExec", "command"),
+    "ScriptEngine.eval": ("beforeExpressionEvaluation", "script"),
+    "XMLEntityManager.setupCurrentEntity": ("beforeXmlEntity", "entity"),
+    "URLClassLoader": ("onClassDefinitionSource", "codebase"),
+    "RMIClassLoader": ("beforeRmiCodebaseLoader", "codebase"),
+    "DriverManager.getConnection": ("beforeJdbcConnect", "jdbc_url"),
+    "org.h2.jdbc.JdbcConnection.<init>": ("beforeJdbcConnect", "jdbc_url"),
 }
+# Loading classes from a remote URL: the loader, its entry point, and the only decision that names what was loaded.
+CODEBASES = {
+    "RMIClassLoader": ("beforeRmiCodebaseLoader", "rmi_codebase_loader_selection"),
+    "URLClassLoader": ("onClassDefinitionSource", "url_class_definition"),
+}
+# Ordinary operands of each entry point, which the agent must let pass.
+ORDINARY = {
+    "archiveWrite": ["../report.csv -> /srv/orders/report.csv"],
+    "beforeExpressionEvaluation": ["javascript\0quantity * price"],
+    "beforeFileRead": ["/srv/orders/report.csv"],
+    "beforeFileUpload": ["orders.csv"],
+    "beforeFileWrite": ["/srv/orders/report.csv"],
+    "beforeJdbcConnect": ["jdbc:h2:mem:orders"],
+    "beforeRmiCodebaseLoader": ["RMIClassLoader file file:/srv/app/classes/"],
+    "beforeXmlEntity": ["section relative.dtd"],
+    "jndiRoute": ["InitialContext.lookup\0java:comp/env/jdbc/orders", "JndiLoginModule.lookup\0java:comp/env/directory"],
+    "onClassDefinitionSource": ["URLClassLoader file file:/srv/app/classes/"],
+    "requestIdentity": ["nacos-server\0/reports/health", "report-client/1.0\0/admin/reports"],
+    "requestPath": ["/reports/weekly"],
+    "runtimeExec": ["whoami"],
+    "streamTypeName": ["java.util.ArrayList"],
+}
+# Details that say how the recorded request supplied the operand. The replay has a request of its own.
+REQUEST_DETAILS = {"requestControlled", "input_field", "input_value"}
 
 
-def source_for(hook, algorithm, track):
-    if hook == "JndiLoginModule.lookup" and algorithm == f"java{track}_jaas_jndi_remote_provider":
-        return ("jndiRoute", "lookup", "java:comp/env/directory")
+def older_source(hook, rule):
+    """The entry point and detail that hold the operand of an older agent's block, or None."""
+    if hook == "JndiLoginModule.lookup" and rule == "jaas_jndi_remote_provider":
+        return "jndiRoute", "lookup"
     if hook in ("InitialContext.lookup", "InitialContext.lookupLink", "URLContext.lookup", "URLContext.lookupLink"):
-        if algorithm == f"java{track}_jndi_remote_lookup":
-            return ("jndiRoute", "lookup", "java:comp/env/jdbc/orders")
-        return None
+        return ("jndiRoute", "lookup") if rule == "jndi_remote_lookup" else None
     if hook in ("ObjectInputStream.resolveClass", "ObjectInputStream.resolveProxyClass"):
-        if algorithm == f"java{track}_deserialization_gadget_class":
-            return ("streamTypeName", "class", "java.util.ArrayList")
-        return None
+        return ("streamTypeName", "class") if rule == "deserialization_gadget_class" else None
     if hook == "HttpServlet.service":
-        prefix = f"java{track}_"
-        return SERVLET_SOURCES.get(algorithm[len(prefix):]) if algorithm.startswith(prefix) else None
-    return SOURCES.get(hook)
+        return {"request_path_confusion": ("requestPath", "uri"),
+                "request_internal_identity": ("requestIdentity", "request")}.get(rule)
+    return OLDER_OPERANDS.get(hook)
 
 
 def identity_arguments(value):
@@ -73,7 +120,7 @@ def identity_arguments(value):
     return match[1] + "\0" + match[2]
 
 
-START = re.compile(r"ohmyrasp-java(8|11|17)-agent-start")
+START = re.compile(r"ohmyrasp-java(8|11|17|21)-agent-start")
 
 
 def file_read_limit(value, basis):
@@ -91,11 +138,13 @@ def file_read_limit(value, basis):
     return None
 
 
-def process_evidence_limit(hook, algorithm, track, message, details):
-    if algorithm == f"java{track}_command_execution_exploit_primitive":
+def process_evidence_limit(hook, rule, java, message, details):
+    """Why an older agent's block of a process start cannot be repeated from its event, or None."""
+    primitive = rule == "command_execution_exploit_primitive"
+    if primitive:
         if hook == "Spring.initMethod":
             return "source evidence required", "parsed definition, selected method and process receiver require live observation"
-        if details.get("decision_basis") == "bean_initialization" or message == f"Spring bean initialization reached a Java {track} process sink":
+        if details.get("decision_basis") == "bean_initialization" or message == f"Spring bean initialization reached a Java {java} process sink":
             return "source evidence required", "initialization frames cannot establish the XML origin or selected lifecycle receiver"
     if hook not in {"Runtime.exec(String)", "Runtime.exec(String[])", "ProcessBuilder.start",
                     "ProcessBuilder.startPipeline", "ProcessImpl.start"}:
@@ -104,16 +153,15 @@ def process_evidence_limit(hook, algorithm, track, message, details):
     basis = details.get("decision_basis")
     if basis is not None and not isinstance(basis, str):
         return "decision evidence required", "invalid process decision basis"
-    # Older backports identified the argument-only primitive through its message.
+    # The first of these agents identified the argument-only primitive through its message.
     # A reason emitted by a detector cannot reconstruct the original live caller.
-    primitive = algorithm == f"java{track}_command_execution_exploit_primitive"
     argument_only = basis == "command_arguments" or (
-        basis is None and message == f"Suspicious command execution reached a Java {track} process sink")
-    if algorithm == f"java{track}_command_execution_shell_meta" and (
-            basis == "shell_arguments" or message == f"Suspicious shell metacharacter command reached a Java {track} shell command"):
+        basis is None and message == f"Suspicious command execution reached a Java {java} process sink")
+    if rule == "command_execution_shell_meta" and (
+            basis == "shell_arguments" or message == f"Suspicious shell metacharacter command reached a Java {java} shell command"):
         return "source evidence required", "legacy shell text does not establish request input at a program operator"
     if ((primitive and not argument_only) or basis in {"request_shell_syntax", "configuration_launcher", "scheduled_script"}
-            or message == f"Scheduler script job reached a Java {track} shell script process sink"):
+            or message == f"Scheduler script job reached a Java {java} shell script process sink"):
         reason = "original request or launch stack unavailable"
         if vector:
             reason += "; argument boundaries also unavailable"
@@ -123,15 +171,185 @@ def process_evidence_limit(hook, algorithm, track, message, details):
     return None
 
 
+# Blocks of the older agents whose events cannot establish the decision, by hooked method and rule.
+UNREPEATABLE = {
+    ("Hessian.SerializerFactory.getDeserializer", "deserialization_hessian_type"):
+        ("source evidence required", "factory lookup alone cannot establish an object allocation"),
+    ("Hessian.allocate", "deserialization_hessian_type"):
+        ("source evidence required", "the recorded binary name omits the allocation operand and its class hierarchy"),
+    ("OpenWire.createThrowable", "deserialization_protocol_class"):
+        ("source evidence required",
+         "recorded name alone cannot verify the original constructor and its declaring class hierarchy"),
+    ("AppConfigurationEntry.<init>", "jaas_jndi_remote_provider"):
+        ("source evidence required", "configuration declaration only; no login module routing operand recorded"),
+    ("SparkRest.handleSubmit", "request_remote_job_submission"):
+        ("authorization evidence required",
+         "submission details alone cannot reproduce the deployment role and servlet decision"),
+    ("RMWebServices.submitApplication", "request_remote_job_submission"):
+        ("authorization evidence required",
+         "submission details alone cannot reproduce the deployment role and servlet decision"),
+    ("com.auth0.jwt.JWTVerifier.verify", "request_jwt_verification_failure"):
+        ("source evidence required", "credential selection, verifier outcome and filter-chain handoff unavailable"),
+    ("FilterChain.doFilter", "request_jwt_verification_failure"):
+        ("source evidence required", "credential selection, verifier outcome and filter-chain handoff unavailable"),
+}
+
+
+def older_limit(hook, rule, java, message, details):
+    """Why an older agent's block cannot be repeated from its event: (status, reason), or None."""
+    basis = details.get("decision_basis")
+    if (hook, rule) in UNREPEATABLE:
+        return UNREPEATABLE[hook, rule]
+    if (hook in {"FileSystem.list", "DirectoryStream.open", "SecureDirectoryStream.open"}
+            and basis in ("selected_directory", "selected_directory_walk")):
+        return ("source evidence required",
+                "reported directory only; original input, walk and filesystem identity unavailable")
+    limit = process_evidence_limit(hook, rule, java, message, details)
+    if limit is not None:
+        return limit
+    if (hook in ("SQL.identifier", "MyBatis.BoundSql") and rule == "sql_identifier_injection"
+            and set(details) == {"identifier"} and isinstance(details["identifier"], str)
+            and re.fullmatch(r"source=\S+ parameter=\S+ reason=\S+ valueLength=\d+", details["identifier"])):
+        if hook == "SQL.identifier":
+            return "argument evidence required", "identifier reason and length recorded; original argument unavailable"
+        return ("source evidence required",
+                "order metadata recorded; raw substitution, offsets and JDBC handoff unavailable")
+    if (hook == "JmxMBeanServer.invoke" and set(details) == {"invoke"}
+            and rule in ("jmx_remote_config_source", "jmx_script_file_write")):
+        return ("argument evidence required",
+                "combined display text cannot establish resolved MBean dispatch or the original argument types")
+    if (hook == "FileOutputStream.write" and rule == "file_generated_plot_script_command"
+            and "path" in details and set(details) <= {"path", "decision_basis"}):
+        return ("source evidence required",
+                "stream-bound write recorded; original bytes unavailable" if basis == "plot_stream_write" else
+                "target path only; original write bytes and their association with the stream are missing")
+    if hook == "MultipartUpload.filename" and rule == "fileUpload_java_archive":
+        return ("authorization evidence required",
+                "submitted name alone cannot establish the original route policy and authorization")
+    return None
+
+
+def whole(value):
+    """A recorded text that was neither withheld nor shortened."""
+    return (isinstance(value, str) and value != "" and "[redacted]" not in value
+            and not value.endswith(("...", "…")))
+
+
+def older_case(row, hook, rule, java, message, details):
+    """(entry point, operand) of an older agent's block, or None with the reason in the row."""
+    def skip(status, reason=None):
+        row["status"] = status
+        if reason:
+            row["evidence_limit"] = reason
+    limit = older_limit(hook, rule, java, message, details)
+    if limit is not None:
+        return skip(*limit)
+    source = older_source(hook, rule)
+    if source is None:
+        return skip("no offline adapter")
+    method, field = source
+    value, basis = details.get(field), row.get("historical_decision_basis")
+    if not whole(value):
+        return skip("argument unavailable")
+    if method == "beforeExpressionEvaluation":
+        return method, "javascript\0" + value
+    if method == "beforeXmlEntity" and not all(value.partition(" ")):
+        return skip("argument unavailable")
+    if method == "beforeFileRead":
+        limit = file_read_limit(value, basis)
+        if limit is not None:
+            return skip(*limit)
+        if hook != "FileInputStream.open":
+            return skip("argument evidence required",
+                        "file API open mode or native flags and directory descriptor unavailable")
+    if method == "jndiRoute":
+        if basis is None or basis == "lookup_name_only":
+            if hook == "JndiLoginModule.lookup":
+                return skip("source evidence required", "login module routing basis missing")
+            row["evidence_limit"] = "display name only; original Name components and JDK provider route unknown"
+            row["name_only"] = True
+        elif basis == ("provider_root_lookup" if hook.startswith("URLContext.") else "url_scheme_selection"):
+            row["evidence_limit"] = "recorded routing operand only; provider response and network activity unknown"
+        else:
+            return skip("source evidence required", "unrecognized naming route basis")
+        return method, hook + "\0" + value
+    if method == "requestIdentity":
+        value = identity_arguments(value)
+        if value is None:
+            return skip("argument unavailable")
+        row["evidence_limit"] = "normalized header and URI classifier only; caller identity and authorization unknown"
+    if method == "requestPath":
+        # The event stored the original and the normalized URI in one abbreviated field.
+        parts = value.split(" -> ")
+        if len(parts) != 2 or not all(parts) or not parts[0].startswith("/") or "?" in parts[0]:
+            return skip("argument unavailable")
+        names = [unquote(part).rpartition("/")[2].lower() for part in parts]
+        if names[0] != names[1]:
+            return skip("argument unavailable", "the query string named the file and was not recorded")
+        row["evidence_limit"] = "URI classifier only; original servlet dispatch and authorization unknown"
+        value = parts[0]
+    if method == "archiveWrite":
+        if basis == "archive_descriptor_open":
+            return skip("filesystem evidence required",
+                        "resolved target recorded; original directory descriptor and relative operand unavailable")
+        paths = value.split(" -> ")
+        if len(paths) != 2 or not all(whole(p) for p in paths):
+            return skip("argument unavailable")
+        row["evidence_limit"] = "recorded path pair only; extraction root and filesystem unknown"
+    if hook in CODEBASES:
+        if basis != CODEBASES[hook][1]:
+            return skip("source evidence required",
+                        "configuration or annotation cannot establish loader selection or a class definition")
+        if len(value.split(" ", 2)) != 3 or not value.startswith(hook + " ") or value.endswith(" "):
+            return skip("argument unavailable")
+    return method, value
+
+
+def present_case(row, rule, details):
+    """(entry point, operand) of a block in the present event shape, or None with the reason in the row."""
+    if rule.startswith("command_"):
+        row.update(status="argument evidence required",
+                   evidence_limit="display text cannot establish argv boundaries or empty arguments")
+        return None
+    basis = row.get("historical_decision_basis")
+    if rule == "classloader_remote" and details.get("mechanism") in CODEBASES:
+        method, expected = CODEBASES[details["mechanism"]]
+        fields, joint = ("mechanism", "scheme", "url"), " "
+        if basis != expected:
+            row.update(status="source evidence required",
+                       evidence_limit="configuration or annotation cannot establish loader selection or a class definition")
+            return None
+    elif rule in OPERANDS:
+        method, fields, joint = OPERANDS[rule]
+    else:
+        row["status"] = "no offline adapter"
+        return None
+    if not all(whole(details.get(field)) for field in fields):
+        row["status"] = "argument unavailable"
+        return None
+    value = joint.join(details[field] for field in fields)
+    if method == "beforeFileRead":
+        limit = file_read_limit(value, basis)
+        if limit is not None:
+            row["status"], row["evidence_limit"] = limit
+            return None
+    if rule == "archive_traversal" and basis is not None:
+        row.update(status="filesystem evidence required",
+                   evidence_limit="resolved target recorded; original directory descriptor and relative operand unavailable")
+        return None
+    row["_details"] = {key: text for key, text in details.items() if key not in REQUEST_DETAILS}
+    return method, value
+
+
 def collect(logs):
     rows = []
-    batches = defaultdict(list)
+    cases = []
     issues = []
     corpus_hash = hashlib.sha256()
     files = sorted(logs.glob("vulhub-*/**/events.jsonl"))
     for path in files:
         source = path.relative_to(logs).as_posix()
-        track = None
+        java = None
         file_hash = hashlib.sha256()
         with path.open("rb") as stream:
             for number, line in enumerate(stream, 1):
@@ -148,241 +366,74 @@ def collect(logs):
                 event_name = event.get("event")
                 if isinstance(event_name, str) and event_name.endswith("-agent-start"):
                     match = START.fullmatch(event_name)
-                    track = match[1] if match else None
+                    java = match[1] if match else None
                 if event.get("action") != "block":
                     continue
                 hook, algorithm = event.get("hook"), event.get("algorithm")
-                row = {"file": source, "line": number, "track": track, "hook": hook, "algorithm": algorithm}
+                row = {"file": source, "line": number, "agent": java and f"java{java}", "hook": hook, "algorithm": algorithm}
                 rows.append(row)
                 if not isinstance(hook, str) or not isinstance(algorithm, str):
                     row["status"] = "invalid event"
                     issues.append({"file": source, "line": number, "reason": "missing decision identity"})
                     continue
-                algorithm_track = re.match(r"java(\d+)_", algorithm)
-                if not track or (algorithm_track and algorithm_track[1] != track):
-                    row["status"] = "unknown or inconsistent agent track"
+                prefix = re.match(r"java(\d+)_", algorithm)
+                if not java or (prefix and prefix[1] != java):
+                    row["status"] = "unknown or inconsistent agent"
                     continue
-                if hook in ("Hessian.SerializerFactory.getDeserializer", "Hessian.allocate") and algorithm == f"java{track}_deserialization_hessian_type":
-                    reason = ("factory lookup alone cannot establish an object allocation" if hook.endswith("getDeserializer") else
-                              "the recorded binary name omits the allocation operand and its class hierarchy")
-                    row.update(status="source evidence required", evidence_limit=reason)
+                details = event.get("details") if isinstance(event.get("details"), dict) else {}
+                if isinstance(details.get("decision_basis"), str):
+                    row["historical_decision_basis"] = details["decision_basis"]
+                if java == evidence_probe.PRESENT:
+                    case = present_case(row, algorithm, details)
+                else:
+                    case = older_case(row, hook, algorithm[prefix.end():] if prefix else algorithm, java,
+                                      event.get("message"), details)
+                if case is None:
                     continue
-                if hook == "OpenWire.createThrowable" and algorithm == f"java{track}_deserialization_protocol_class":
-                    row.update(status="source evidence required",
-                               evidence_limit="recorded name alone cannot verify the original constructor and its declaring class hierarchy")
-                    continue
-                if hook == "AppConfigurationEntry.<init>" and algorithm == f"java{track}_jaas_jndi_remote_provider":
-                    row.update(status="source evidence required",
-                               evidence_limit="configuration declaration only; no login module routing operand recorded")
-                    continue
-                if hook in ("SparkRest.handleSubmit", "RMWebServices.submitApplication") and algorithm == f"java{track}_request_remote_job_submission":
-                    row.update(status="authorization evidence required",
-                               evidence_limit="submission details alone cannot reproduce the deployment role and servlet decision")
-                    continue
-                if (hook in ("com.auth0.jwt.JWTVerifier.verify", "FilterChain.doFilter")
-                        and algorithm == f"java{track}_request_jwt_verification_failure"):
-                    row.update(status="source evidence required",
-                               evidence_limit="credential selection, verifier outcome and filter-chain handoff unavailable")
-                    continue
-                if hook == "URL.openConnection":
-                    row["evidence_limit"] = "factory event only; actual HTTP transport and selected route unknown"
-                if hook in {"FileSystem.list", "DirectoryStream.open", "SecureDirectoryStream.open"}:
-                    details = event.get("details")
-                    basis = details.get("decision_basis") if isinstance(details, dict) else None
-                    if basis in ("selected_directory", "selected_directory_walk"):
-                        row.update(status="source evidence required", historical_decision_basis=basis,
-                                   evidence_limit="reported directory only; original input, walk and filesystem identity unavailable")
-                        continue
-                details = event.get("details")
-                if isinstance(details, dict):
-                    if isinstance(details.get("decision_basis"), str):
-                        row["historical_decision_basis"] = details["decision_basis"]
-                    if details.get("process_operation") == "ProcessImpl.start":
-                        row["historical_operation"] = "ProcessImpl.start"
-                    limit = process_evidence_limit(hook, algorithm, track, event.get("message"), details)
-                    if limit is not None:
-                        row["status"], row["evidence_limit"] = limit
-                        continue
-                if (hook in ("SQL.identifier", "MyBatis.BoundSql") and algorithm == f"java{track}_sql_identifier_injection"
-                        and isinstance(details, dict) and set(details) == {"identifier"}
-                        and isinstance(details["identifier"], str)
-                        and re.fullmatch(r"source=\S+ parameter=\S+ reason=\S+ valueLength=\d+", details["identifier"])):
-                    if hook == "SQL.identifier":
-                        row["status"] = "argument evidence required"
-                        row["evidence_limit"] = "identifier reason and length recorded; original argument unavailable"
-                    else:
-                        row["status"] = "source evidence required"
-                        row["evidence_limit"] = "order metadata recorded; raw substitution, offsets and JDBC handoff unavailable"
-                    continue
-                if (hook == "JmxMBeanServer.invoke" and isinstance(details, dict) and set(details) == {"invoke"}
-                        and algorithm in (f"java{track}_jmx_remote_config_source", f"java{track}_jmx_script_file_write")):
-                    row["status"] = "argument evidence required"
-                    row["evidence_limit"] = "combined display text cannot establish resolved MBean dispatch or the original argument types"
-                    continue
-                if (hook == "FileOutputStream.write" and algorithm == f"java{track}_file_generated_plot_script_command"
-                        and isinstance(details, dict) and "path" in details and set(details) <= {"path", "decision_basis"}):
-                    row["status"] = "source evidence required"
-                    row["evidence_limit"] = ("stream-bound write recorded; original bytes unavailable"
-                                             if details.get("decision_basis") == "plot_stream_write" else
-                                             "target path only; original write bytes and their association with the stream are missing")
-                    continue
-                source_spec = source_for(hook, algorithm, track)
-                if source_spec is None:
-                    row["status"] = "no offline adapter"
-                    continue
-                method, field, _ = source_spec
-                value = details.get(field) if isinstance(details, dict) else None
-                if method == "beforeXmlEntity" and isinstance(details, dict) and "decision_basis" not in details:
-                    row["evidence_limit"] = "entity source recorded; actual transport opening unknown"
-                if not isinstance(value, str) or not value or "[redacted]" in value or value.endswith(("...", "…")):
-                    row["status"] = "argument unavailable"
-                    continue
-                if method == "jndiRoute":
-                    basis = row.get("historical_decision_basis")
-                    if basis is None or basis == "lookup_name_only":
-                        if hook == "JndiLoginModule.lookup":
-                            row.update(status="source evidence required", evidence_limit="login module routing basis missing")
-                            continue
-                        method = "jndiName"
-                        row["evidence_limit"] = "display name only; original Name components and JDK provider route unknown"
-                    elif basis == ("provider_root_lookup" if hook.startswith("URLContext.") else "url_scheme_selection"):
-                        row["evidence_limit"] = "recorded routing operand only; provider response and network activity unknown"
-                        row["_expected_detail"] = ("lookup", value, "routing_operand_matched")
-                        value = hook + "\0" + value
-                    else:
-                        row.update(status="source evidence required", evidence_limit="unrecognized naming route basis")
-                        continue
-                if method == "streamTypeName":
-                    row["evidence_limit"] = ("name policy only; resolved Class, hierarchy and nested values are unavailable"
-                                             if row.get("historical_decision_basis") else
-                                             "name policy only; legacy labels lack resolver outcome and nested values")
-                if method == "requestIdentity":
-                    arguments = identity_arguments(value)
-                    if arguments is None:
-                        row["status"] = "argument unavailable"
-                        continue
-                    row["evidence_limit"] = "normalized header and URI classifier only; caller identity and authorization unknown"
-                    row["_expected_detail"] = ("request", value, "identity_fields_matched")
-                    value = arguments
-                if method == "requestPath":
-                    # The old event stored both strings in one abbreviated field. Only the
-                    # original operand is an input; the normalized string is an independent check.
-                    parts = value.split(" -> ")
-                    if len(parts) != 2 or not all(parts) or not parts[0].startswith("/") or "?" in parts[0]:
-                        row["status"] = "argument unavailable"
-                        continue
-                    row["evidence_limit"] = "URI classifier and normalized result only; original servlet dispatch and authorization unknown"
-                    row["_expected_detail"] = ("uri", value, "normalized_path_matched")
-                    value = parts[0]
-                if hook == "MultipartUpload.filename" and algorithm == "fileUpload_java_archive":
-                    if details.get("multipart_source") == "active_request_lookup":
-                        row["historical_multipart_source"] = "active_request_lookup"
-                    policy_digest = details.get("archive_policy_sha256")
-                    if isinstance(policy_digest, str) and re.fullmatch("[0-9a-f]{64}", policy_digest):
-                        row["recorded_archive_policy_sha256"] = policy_digest
-                    row["status"] = "authorization evidence required"
-                    row["evidence_limit"] = "submitted name alone cannot establish the original route policy and authorization"
-                    continue
-                if method == "beforeFileRead":
-                    limit = file_read_limit(value, row.get("historical_decision_basis"))
-                    if limit is not None:
-                        row["status"], row["evidence_limit"] = limit
-                        continue
-                    if hook != "FileInputStream.open":
-                        row.update(status="argument evidence required",
-                                   evidence_limit="file API open mode or native flags and directory descriptor unavailable")
-                        continue
-                if method == "archiveWrite":
-                    if row.get("historical_decision_basis") == "archive_descriptor_open":
-                        row["status"] = "filesystem evidence required"
-                        row["evidence_limit"] = "resolved target recorded; original directory descriptor and relative operand unavailable"
-                        continue
-                    paths = value.split(" -> ")
-                    if len(paths) != 2 or not all(paths) or any(p.endswith(("...", "…")) for p in paths):
-                        row["status"] = "argument unavailable"
-                        continue
-                    row["evidence_limit"] = "recorded path pair only; extraction root and filesystem unknown"
-                if hook in ("RMIClassLoader", "URLClassLoader"):
-                    basis = "rmi_codebase_loader_selection" if hook == "RMIClassLoader" else "url_class_definition"
-                    if row.get("historical_decision_basis") != basis:
-                        row.update(status="source evidence required",
-                                   evidence_limit="configuration or annotation cannot establish loader selection or a class definition")
-                        continue
-                    row["_expected_detail"] = ("codebase", value, "codebase_url_matched")
-                    parts = value.split(" ", 2)
-                    if len(parts) != 3 or parts[0] != hook or not parts[2]:
-                        row["status"] = "argument unavailable"
-                        continue
-                if method == "beforeXmlEntity" and (not value.partition(" ")[0] or not value.partition(" ")[2]):
-                    row["status"] = "argument unavailable"
-                    continue
-                batches[track].append((row, method, value))
+                if case[0] == "streamTypeName":
+                    row["name_only"] = True
+                    row["evidence_limit"] = "name policy only; resolved Class, hierarchy and nested values are unavailable"
+                cases.append((row, *case))
         corpus_hash.update(source.encode() + b"\0" + file_hash.digest())
     if not files:
         issues.append({"reason": "no Vulhub event files"})
-    return files, rows, batches, issues, corpus_hash.hexdigest()
+    return files, rows, cases, issues, corpus_hash.hexdigest()
 
 
-def check_batch(java, tmp, root, track, cases, controls):
-    jar = root / f"agents/java{track}/build/libs/ohmyrasp-agent-java{track}.jar"
-    probes = {(row["hook"], method, source_for(row["hook"], row["algorithm"], track)[2]) for row, method, _ in cases}
-    for hook, method, safe in sorted(probes):
-        samples = [hook + "\0" + safe if method == "jndiRoute" else safe]
-        if method == "requestIdentity":
-            samples.append("report-client/1.0\0/admin/reports")
-        for sample in samples:
-            control = {"track": track, "hook": hook, "probe": method}
+def replay(java, jar, cases, controls):
+    """Run every case through the agent in one JVM, together with ordinary operands of the same entry points."""
+    for method in sorted({method for _, method, _ in cases}):
+        for sample in ORDINARY[method]:
+            control = {"probe": method}
             controls.append(control)
             cases.append((control, method, sample))
-    log = tmp / "decision.jsonl"
-    cmd = [java, "-Dohmyrasp.log.sync=true", "-Dohmyrasp.control=none", "-Dohmyrasp.mode=block",
-           f"-Dohmyrasp.java{track}.block=true", f"-Dohmyrasp.java{track}.log={log}",
-           "-cp", os.pathsep.join(map(str, (tmp, jar))), "EvidenceProbe", track, str(log)]
-    data = "".join(method + "\t" + base64.b64encode(value.encode()).decode() + "\n" for _, method, value in cases)
-    result = subprocess.run(cmd, input=data, text=True, capture_output=True, timeout=90)
-    if result.returncode or len(result.stdout.splitlines()) != len(cases):
-        raise ValueError(f"Java {track} probe did not return one result per input (exit {result.returncode})")
-    for (row, method, _), response in zip(cases, result.stdout.splitlines(), strict=True):
-        blocked, encoded = response.split("\t")
-        if method in ("streamTypeName", "jndiName"):
-            if blocked not in ("listed", "unlisted") or encoded:
-                raise ValueError("invalid name policy receipt")
-            if "algorithm" in row:
-                row["status"] = "name policy matched" if blocked == "listed" else "name policy mismatch"
-            else:
-                row["status"] = "matched" if blocked == "unlisted" else "mismatch"
-            continue
-        if blocked not in ("true", "false"):
-            raise ValueError("Java probe returned an invalid block receipt")
-        events = [json.loads(line) for line in base64.b64decode(encoded, validate=True).splitlines()]
-        record_probe_result(row, blocked == "true", events)
-    return hashlib.sha256(jar.read_bytes()).hexdigest()
+    answers = evidence_probe.replay(java, jar, [(method, value) for _, method, value in cases])
+    for (row, _, _), (blocked, findings) in zip(cases, answers, strict=True):
+        record_probe_result(row, blocked, findings)
 
 
-def record_probe_result(row, blocked, events):
-    findings = [e for e in events if e.get("kind") != "telemetry"]
+def record_probe_result(row, blocked, findings):
     decisions = [(e.get("algorithm"), e.get("action")) for e in findings]
-    hooks = [e.get("hook") for e in findings]
-    if "algorithm" in row:
-        ok = blocked and hooks == [row["hook"]] and decisions == [(row["algorithm"], "block")]
-    else:
+    recorded = row.pop("_details", None)
+    if "algorithm" not in row:
         ok = not blocked and not findings
-    details = findings[0].get("details") if len(findings) == 1 else None
-    if not isinstance(details, dict):
-        details = {}
-    for source, key in (("historical_decision_basis", "decision_basis"), ("historical_operation", "process_operation")):
-        if source in row:
-            match = hooks == [row["hook"]] and row[source] == details.get(key)
-            row[key + "_matched"] = match
-            ok = ok and match
-    expected = row.pop("_expected_detail", None)
-    if expected is not None:
-        key, value, result_key = expected
-        row[result_key] = hooks == [row["hook"]] and details.get(key) == value
-        ok = ok and row[result_key]
+    elif row.pop("name_only", False):
+        row["status"] = "name policy matched" if blocked else "name policy mismatch"
+        return
+    elif recorded is None:
+        ok = blocked
+        row["observed"] = decisions
+    else:
+        ok = blocked and decisions == [(row["algorithm"], "block")]
+        if ok:
+            details = findings[0].get("details") or {}
+            changed = sorted(key for key in recorded if details.get(key) != recorded[key])
+            if changed:
+                row["changed_details"] = changed
+                ok = False
     row["status"] = "matched" if ok else "mismatch"
     if not ok:
-        row.update(blocked=blocked, observed=decisions, observed_hooks=hooks)
+        row.update(blocked=blocked, observed=decisions)
 
 
 def changed_decisions(previous, current):
@@ -394,13 +445,13 @@ def changed_decisions(previous, current):
     if before.keys() != after.keys():
         raise ValueError("comparison reports contain different historical records")
     def outcome(row):
-        return row["status"], row.get("blocked"), row.get("observed")
+        observed = row.get("observed")
+        return (row["status"], row.get("blocked"), observed and [list(decision) for decision in observed],
+                row.get("changed_details"))
     changes = []
     for key, row in after.items():
         prior = before[key]
-        same_receipts = all(prior[k] == row[k] for k in ("observed_hooks", "decision_basis_matched", "process_operation_matched")
-                            if k in prior and k in row)
-        if same_receipts and outcome(prior) == outcome(row):
+        if outcome(prior) == outcome(row):
             continue
         tested = {"matched", "mismatch"}
         name_only = {"name policy matched", "name policy mismatch"}
@@ -418,7 +469,7 @@ def changed_decisions(previous, current):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--logs-dir", type=Path, default=ROOT / "logs")
-    p.add_argument("--agent-root", type=Path, default=ROOT, help="Java agent Gradle project containing built jars")
+    p.add_argument("--agent-jar", type=Path, default=ROOT / "agents/all/build/libs/ohmyrasp-agent-all.jar")
     p.add_argument("--report", type=Path, required=True)
     p.add_argument("--compare-report", type=Path, help="Compare decisions to a prior report over identical logs")
     p.add_argument("--require-complete", action="store_true",
@@ -426,19 +477,16 @@ def main():
     args = p.parse_args()
     if args.compare_report and args.compare_report.resolve() == args.report.resolve():
         p.error("write the candidate report to a different file from the reference report")
-    files, rows, batches, issues, digest = collect(args.logs_dir)
+    files, rows, cases, issues, digest = collect(args.logs_dir)
     jdk = Path(os.environ["JAVA_HOME"]) / "bin" if os.environ.get("JAVA_HOME") else None
-    controls, jars = [], {}
-    with tempfile.TemporaryDirectory(prefix="rasp-decisions-") as scratch:
-        tmp = Path(scratch)
-        source = ROOT / "scripts/evidence/EvidenceProbe.java"
-        subprocess.run([jdk / "javac" if jdk else "javac", "--release", "8", "-d", tmp, source], check=True)
-        for track, cases in sorted(batches.items()):
-            jars[track] = check_batch(jdk / "java" if jdk else "java", tmp, args.agent_root, track, cases, controls)
-    counts = Counter(row["status"] for row in rows)
+    controls = []
     java = jdk / "java" if jdk else "java"
+    if cases:
+        replay(java, args.agent_jar.resolve(), cases, controls)
+    counts = Counter(row["status"] for row in rows)
     version = subprocess.run([java, "-version"], text=True, capture_output=True, check=True)
-    report = dict(files=len(files), corpus_sha256=digest, historical_blocks=rows, jar_sha256=jars,
+    report = dict(files=len(files), corpus_sha256=digest, historical_blocks=rows,
+                  jar_sha256=hashlib.sha256(args.agent_jar.read_bytes()).hexdigest(),
                   probe_jvm=(version.stderr or version.stdout).splitlines()[0], benign_controls=controls, issues=issues)
     replayed = counts["matched"] + counts["mismatch"]
     unresolved = len(rows) - replayed
@@ -460,7 +508,7 @@ def main():
         print(f"Unresolved records with a name-only check: {counts['name policy matched']} agree, "
               f"{counts['name policy mismatch']} differ.")
     print(f"Benign controls: {dict(Counter(row['status'] for row in controls))}")
-    if issues or not batches:
+    if issues or not cases:
         return 2
     incomplete = args.require_complete and (unresolved != 0 or counts["mismatch"] != 0)
     return int(different or incomplete or any(row["status"] != "matched" for row in controls))

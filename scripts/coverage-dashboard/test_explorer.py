@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import analysis_catalogue
 import alert_context
@@ -151,10 +152,11 @@ class NavigationTest(unittest.TestCase):
         for v in details.values():
             self.assertTrue(v["risks"] and set(v["risks"]) <= set(risks))
         methods = [name for hook in hooks.values() for name in hook["methods"]]
-        self.assertEqual(len(methods),len(set(methods)))
-        code = "\n".join(f.read_text() for f in (ROOT/"java-agent/agents").glob(
-            "java*/src/main/java/io/ohmyrasp/agent/*/*RaspHooks.java"))
+        older = [name for hook in hooks.values() for name in hook.get("older_methods", [])]
+        self.assertEqual(len(methods+older),len(set(methods+older)))
+        code = (ROOT/"java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java").read_text()
         self.assertFalse([method for method in methods if method+"(" not in code])
+        self.assertFalse([method for method in older if " "+method+"(" in code])
 
     def test_public_code_requires_a_production_source_location_and_a_bound_revision(self):
         good = "java-agent/shared/src/main/java/io/ohmyrasp/agent/rules/Example.java"
@@ -175,7 +177,7 @@ class NavigationTest(unittest.TestCase):
         self.assertEqual(set(alert_context.BASES), set(rule_sources.BRANCHES))
         for basis, (suffix, method, guard) in rule_sources.BRANCHES.items():
             with self.subTest(basis=basis):
-                path = "java-agent/shared/src/main/java/io/ohmyrasp/agent/" + suffix
+                path, = (str(p.relative_to(ROOT)) for p in (ROOT/"java-agent").glob("*/**/src/main/java/io/ohmyrasp/agent/"+suffix))
                 lines = (ROOT / path).read_text().splitlines()
                 found, = [v for v in rule_sources._branches(path, lines) if v[0] == basis]
                 _, start, end = found
@@ -185,6 +187,24 @@ class NavigationTest(unittest.TestCase):
                                 lines[:end-1] + [" // " + lines[end-1]] + lines[end:],
                                 lines[:start] + ["  }"] + lines[start:]):
                     self.assertNotIn(basis, [v[0] for v in rule_sources._branches(path, altered)])
+
+    def test_builds_of_the_older_agents_show_where_those_agents_recorded_the_reason(self):
+        basis = "script_evaluation"
+        (older, older_method, older_guard), (suffix, method, guard) = (
+            rule_sources.OLDER_BRANCHES[basis], rule_sources.BRANCHES[basis])
+        def source(name, condition):
+            return "\n".join([f"  static Finding {name}() {{", f"    if ({condition}) {{",
+                              f'      return new Finding("{basis}");', "    }", "  }"])
+        shared, agent = (f"java-agent/{module}/src/main/java/io/ohmyrasp/agent/" for module in ("shared", "agents/java21"))
+        present = agent + suffix, source(method, guard)
+        previous = shared + older, source(older_method, older_guard)
+        rules = alert_context.BASES[basis].rules
+        for bodies, expected in (((present,), present[0]), ((previous, present), previous[0]), ((present, previous), previous[0])):
+            with self.subTest(files=[path for path, _ in bodies]), \
+                    patch.object(rule_sources, "_bodies", return_value=[(p, b.encode()) for p, b in bodies]):
+                found = rule_sources._lookup.__wrapped__("repository", "4"*40, tuple((rule, rule) for rule in rules))
+            for rule in rules:
+                self.assertEqual([expected], [row["path"] for row in found[rule] if row.get("basis") == basis])
 
     def test_reason_comparisons_are_not_assignment_sites(self):
         basis = "script_evaluation"
@@ -199,10 +219,10 @@ class NavigationTest(unittest.TestCase):
 
     def test_show_only_current_conditions_and_reuse_overlapping_code_without_mutating_the_cache(self):
         data = demo()
-        rule = "command_execution_exploit_primitive"
+        rule = "script_runtime"
         data["rules"][rule] = dict(hook="command")
         data["checkFacts"] = analysis_catalogue.checks(data["rules"])
-        path = "java-agent/shared/src/main/java/io/ohmyrasp/agent/backport/BackportProcessNetworkHooks.java"
+        path = "java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/ProcessDetector.java"
         general = dict(revision="4"*40, path=path, line=10, end_line=20, content_sha256="c"*64, snippet="GENERAL")
         condition = dict(general, line=40, end_line=46, basis="script_evaluation", snippet="CONDITION")
         locations = {rule: [general, condition]}

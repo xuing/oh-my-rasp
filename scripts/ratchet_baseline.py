@@ -4,9 +4,9 @@
 Tracks comment-stripped code bytes on hotspot files (via a string-literal-aware
 lexer so URLs and markers inside strings are counted as code, not comments), the
 largest source file of tracked directories (a key ending in `/`), plus structural
-and report invariants (zero HookRegistry instanceof branches, zero recorded false
-positives in FALSE-POSITIVE-REPORT.md, zero unmapped wired rules, and non-growing
-cross-engine rule case divergences).
+and report invariants (zero HookRegistry instanceof branches, zero logic in the hook
+facade, zero recorded false positives in FALSE-POSITIVE-REPORT.md, and zero unmapped
+wired rules).
 
 A directory's ceiling is the size one file in it may reach. It is set by hand and
 `--prune` leaves it: a directory grows with what the product does, a file should not.
@@ -33,9 +33,13 @@ RATCHETS_FILE = Path(__file__).resolve().parent / "ratchets.json"
 sys.path.insert(0, str(ROOT / "java-agent" / "scripts"))
 import rule_catalogue  # noqa: E402
 
-CODE_BYTES_SUPERSEDED_BY_INVARIANT: dict[str, str] = {
-    "java-agent/shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java": "backport_hooks_facade_violations",
-    "java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java": "primary_hooks_facade_violations",
+# Invariants that a base branch may still list under another name, or that measured something the repository no
+# longer contains (None). Any other invariant that goes missing is a relaxed bound.
+REPLACED_INVARIANTS: dict[str, str | None] = {
+    "backport_hooks_facade_violations": None,
+    "primary_hooks_facade_violations": "hooks_facade_violations",
+    "registry_unmapped_primary": "registry_unmapped_rules",
+    "rule_cases_divergences": None,
 }
 
 
@@ -220,42 +224,12 @@ def fp_report_totals(root: Path) -> tuple[int, int]:
     return int(match.group(1)), int(match.group(2))
 
 
-def measure_rule_cases_divergences(root: Path) -> int:
-    path = root / "java-agent/docs/RULE-CASES.md"
-    text = path.read_text(encoding="utf-8")
-    idx = text.find("## Where the engines differ")
-    if idx < 0:
-        return 0
-    section = text[idx:]
-    rows = [
-        line for line in section.splitlines()
-        if line.startswith("| [")
-        or (line.startswith("| ") and not line.startswith(("| Case", "|---", "| Rule")))
-    ]
-    return len(rows)
-
-
-def measure_registry_unmapped_primary(root: Path) -> int:
-    reg_path = root / "java-agent/rules/registry.json"
-    registry = json.loads(reg_path.read_text(encoding="utf-8"))
+def measure_registry_unmapped_rules(root: Path) -> int:
+    registry = json.loads((root / "java-agent/rules/registry.json").read_text(encoding="utf-8"))
     mapped: set[str] = set()
-    for entry in registry.get("rules", []):
-        cid = entry.get("canonical_id")
-        if cid:
-            mapped.add(cid)
-        for alias in entry.get("aliases", []):
-            mapped.add(alias)
-    if root == ROOT:
-        wired = rule_catalogue.wired_primary_ids()
-    else:
-        primary: set[str] = set()
-        not_wired: set[str] = set()
-        for name in ("general.json", "product.json"):
-            data = json.loads((root / "java-agent/rules" / name).read_text(encoding="utf-8"))
-            primary.update(data.get("primary", {}).keys())
-            not_wired.update(data.get("not_wired", {}).keys())
-        wired = primary - not_wired
-    return len(wired - mapped)
+    for entry in registry["rules"]:
+        mapped.update([entry["canonical_id"], *entry["aliases"]])
+    return len(rule_catalogue.wired_ids() - mapped)
 
 
 def collect_metrics(root: Path, baseline: dict) -> dict[str, int]:
@@ -265,10 +239,8 @@ def collect_metrics(root: Path, baseline: dict) -> dict[str, int]:
     invariants = {
         "hook_registry_instanceof": measure_hook_registry_instanceof,
         "fp_report_false_positives": lambda root: fp_report_totals(root)[1],
-        "rule_cases_divergences": measure_rule_cases_divergences,
-        "registry_unmapped_primary": measure_registry_unmapped_primary,
-        "backport_hooks_facade_violations": lambda root: len(_load_agent_rules_module().check_backport_hooks_facade(root / "java-agent")),
-        "primary_hooks_facade_violations": lambda root: len(_load_agent_rules_module().check_primary_hooks_facade(root / "java-agent")),
+        "registry_unmapped_rules": measure_registry_unmapped_rules,
+        "hooks_facade_violations": lambda root: len(_load_agent_rules_module().check_hooks_facade(root / "java-agent")),
     }
     for key in baseline.get("invariants", {}):
         if key not in invariants:
@@ -313,7 +285,8 @@ def check_monotonic_against(
     """Verify candidate_baseline neither deletes tracked keys nor raises any ceiling vs base_baseline.
 
     When `renames` maps an old tracked path to a new path detected by `git diff -M`, a renamed
-    `code_bytes` key may move to its new path provided the ceiling does not increase.
+    `code_bytes` key may move to its new path provided the ceiling does not increase. An invariant
+    may move to its replacement in REPLACED_INVARIANTS on the same terms.
     """
     violations: list[str] = []
     rename_map = renames or {}
@@ -326,10 +299,11 @@ def check_monotonic_against(
                 renamed = rename_map[key]
                 if renamed in cand_map:
                     cand_key = renamed
-            if cand_key not in cand_map:
-                replacement = CODE_BYTES_SUPERSEDED_BY_INVARIANT.get(key) if section == "code_bytes" else None
-                if replacement and candidate_baseline.get("invariants", {}).get(replacement) == 0:
+            if cand_key not in cand_map and section == "invariants" and key in REPLACED_INVARIANTS:
+                if REPLACED_INVARIANTS[key] is None:
                     continue
+                cand_key = REPLACED_INVARIANTS[key]
+            if cand_key not in cand_map:
                 hint = (
                     "; if renamed, ensure git detects the move"
                     if section == "code_bytes" and rename_map is not None

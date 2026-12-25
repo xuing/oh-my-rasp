@@ -8,7 +8,7 @@ import re
 import subprocess
 import tarfile
 
-from cohort_audit import encode
+from cohort_audit import encode, save
 from coverage_data import KEY, RUN, valid_sha
 from offline_acceptance import read_bound, sha
 import archive_reads
@@ -17,20 +17,29 @@ import junit_inputs
 import project_storage
 import servlet_controls
 import process_events
-from recover_advisory_inputs import save
 
-# Each adapter accepts one literal, never a program, object graph or request body.
-# The Java reader has no facility for executing the strings it receives.
+# Rule -> kind of input and the recorded details that make it. Each input is one literal, never a program, object
+# graph or request body. The probe has no facility for executing the strings it receives.
 FIELDS = {
+    "writeFile_script": ("write", "path"),
+    "readFile_unwanted": ("read", "path"),
+    "deserialization_blacklist": ("type", "class"),
+    "deserialization_gadget": ("type", "class"),
+    "request_path_confusion": ("path", "uri"),
+    "jndi_disable_all": ("naming", "name"),
+    "xxe_protocol": ("entity", "name", "systemId"),
+    "fileUpload_multipart_script": ("upload", "filename"),
+    "fileUpload_multipart_html": ("upload", "filename"),
+    "fileUpload_path_traversal": ("upload", "filename"),
+}
+# The same for the older agents, whose rule ids start with java8_, java11_ or java17_.
+OLDER_FIELDS = {
     "file_script_write": ("write", "path"),
     "file_sensitive_read": ("read", "path"),
     "deserialization_gadget_class": ("type", "class"),
     "request_path_confusion": ("path", "uri"),
     "jndi_remote_lookup": ("naming", "lookup"),
     "xxe_external_entity_protocol": ("entity", "entity"),
-    "fileUpload_multipart_script": ("upload", "filename"),
-    "fileUpload_multipart_html": ("upload", "filename"),
-    "fileUpload_path_traversal": ("upload", "filename"),
 }
 BINARY_NAME = re.compile(r"[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)+")
 PREFIX = re.compile(r"java(8|11|17)_")
@@ -49,26 +58,33 @@ CONTROLS = {
 def project(event):
     """Project only the input of a particular predicate, with an independent expected result."""
     rule = event["algorithm"]
-    family = PREFIX.sub("", rule, count=1) if PREFIX.match(rule) else rule
-    if family not in FIELDS:
+    older = PREFIX.match(rule)
+    selected = OLDER_FIELDS.get(rule[older.end():]) if older else FIELDS.get(rule)
+    if selected is None:
         return "unsupported"
-    kind, field = FIELDS[family]
+    kind, *names = selected
     details = event.get("details") or {}
-    # BodyEvidence.operand is only a field name and character count.
-    value = details.get(field)
-    if (not isinstance(value, str) or not 0 < len(value) < 1200
+    # With a request body the agent withholds the operand and records only its kind and character count.
+    values = [details.get(name) for name in names]
+    if not all(isinstance(value, str) for value in values):
+        return "incomplete"
+    value = " ".join(values)
+    if (not all(values) or len(value) >= 1200
             or any(s in value.lower() for s in ("...", "***", "[redacted]", "<redacted>", "\0", "\n", "\r"))):
         return "incomplete"
     expected = rule
     if kind == "path":
-        # The log stores the request path and the normalized match. Never supply
-        # the expected match as part of the argument to the classifier.
-        if value.count(" -> ") != 1:
+        if older:
+            # These logs store the request path and the normalized match. Never supply
+            # the expected match as part of the argument to the classifier.
+            if value.count(" -> ") != 1:
+                return "incomplete"
+            value, matched = value.split(" -> ")
+            if not matched:
+                return "incomplete"
+            expected = sha(matched.encode())
+        if not value.startswith("/"):
             return "incomplete"
-        value, matched = value.split(" -> ")
-        if not value.startswith("/") or not matched:
-            return "incomplete"
-        expected = sha(matched.encode())
     elif kind == "type":
         if not BINARY_NAME.fullmatch(value):
             return "incomplete"
@@ -76,7 +92,7 @@ def project(event):
     elif kind == "read":
         if not value.startswith("/") or details.get("decision_basis") not in (None, "normalized_read_location"):
             return "incomplete"
-        expected = "protected"
+        expected = "protected" if older else rule
     elif kind == "entity":
         if not re.fullmatch(r"\S+ \S.*", value):
             return "incomplete"
@@ -95,7 +111,7 @@ class Corpus:
 
     def add(self, name, rule, source, digest, kind, value, expected):
         prefix = PREFIX.match(rule)
-        line = prefix[1] if prefix else "17"  # one shared implementation for unprefixed predicates
+        line = prefix[1] if prefix else detector_replay.evidence_probe.PRESENT
         args = [line, kind, value]
         key = sha(encode(args))
         item = [*args, expected]
@@ -139,7 +155,7 @@ def test_classes(corpus, case, raw):
     digest = sha(raw)
     for name in sorted(names):
         if BINARY_NAME.fullmatch(name):
-            corpus.add(case, "deserialization_gadget_class", "test-class", digest, "type", name, "-")
+            corpus.add(case, "deserialization_blacklist", "test-class", digest, "type", name, "-")
 
 
 def historical_apps(pack, archive, corpus):
@@ -212,8 +228,8 @@ def stack_samples(corpus, case, events, observation, files, expected):
                 or row["command_sha256"] != row["start"]["command_sha256"]
                 or row["command_sha256"] != process_events.command_digest(event["details"]["command"])):
             raise ValueError("Process event and recording disagree")
-        if (not rule.endswith("_command_execution_exploit_primitive")
-                or event["details"].get("decision_basis") != "script_evaluation"):
+        older = rule.endswith("_command_execution_exploit_primitive")
+        if not (older or rule == "script_runtime") or event["details"].get("decision_basis") != "script_evaluation":
             continue
         frames = row["start"]["stack"]
         if not frames or not all("." in frame and "\n" not in frame for frame in frames):
@@ -223,7 +239,8 @@ def stack_samples(corpus, case, events, observation, files, expected):
             continue
         recording = row["start"]["source"]
         source = files[recording]
-        corpus.add(case, rule, "archived-event", source, "process-stack", names, "script_evaluation")
+        corpus.add(case, rule, "archived-event", source, "process-stack", names,
+                   "script_evaluation" if older else rule)
         used.add(number)
     return used
 
@@ -265,11 +282,11 @@ def measured_apps(pack, store, corpus, jfr=None):
                 for path, item in paths.items():
                     if (path.startswith("/") and item.get("processes") and item.get("status") == "jar"
                             and valid_sha(item.get("sha256"))):
-                        corpus.add(case, "file_sensitive_read", "archive-read", classpath, "read", path, "-")
+                        corpus.add(case, archive_reads.RULE, "archive-read", classpath, "read", path, "-")
                         observed += 1
                 if observed:
                     summary = json.loads(read_bound(phase / "summary.json", files["summary.json"]))
-                    if (summary["app"] != name or summary["arm"] != arm or summary["java"] not in archive_reads.LINES):
+                    if (summary["app"] != name or summary["arm"] != arm or summary["java"] not in archive_reads.JDKS):
                         raise ValueError("Archive input does not match the application's baseline")
                     profiles[case] = dict(java=summary["java"], paths=observed, baseline_sha256=digest,
                                           classpath_sha256=classpath)
@@ -309,21 +326,22 @@ def advisory_stream(corpus, name, observations, raw):
     return True
 
 
-def qualify_paths(corpus, handoff, java):
+def qualify_paths(corpus, jar, java):
     """A path event records the URI, but not necessarily the query used to classify it.
 
-    Qualify historical projections on the separately pinned handoff build before
-    reading any candidate outputs. Preserve disagreements as explicit gaps.
+    Qualify historical projections on the reference build before reading any candidate
+    outputs. Preserve disagreements as explicit gaps.
     """
     inputs = {key: item for key, item in corpus.inputs.items() if item[1] == "path" and item[3] != "-"}
-    observed = detector_replay.run(java, handoff, inputs)
-    rejected = {key: value for key, value in observed.items() if value != inputs[key][3]}
+    observed = detector_replay.run(java, jar, inputs)
+    rejected = {key: value for key, value in observed.items() if not detector_replay.agrees(inputs[key], value)}
     for case, checks in corpus.by_case.items():
         for binding in list(checks):
             key, rule, source, _ = binding
             if key in rejected and source == "archived-event":
                 corpus.gaps[case][rule, "incomplete"] += checks.pop(binding)
-    return dict(compared=len(inputs), rejected=rejected, reader_sha256=sha(detector_replay.DRIVER.read_bytes()))
+    return dict(compared=len(inputs), rejected=rejected,
+                reader_sha256=sha(detector_replay.evidence_probe.SOURCE.read_bytes()))
 
 
 def advisories(pack, checks, logs, corpus, prior):
@@ -367,7 +385,7 @@ def advisories(pack, checks, logs, corpus, prior):
                     read_bound(target, target.name)
                 else:
                     save(target, raw)
-    return inputs, doc["archived_jar_sha256"]
+    return inputs
 
 
 def attach(args):
@@ -376,7 +394,8 @@ def attach(args):
         raise ValueError("Expected a policy pack without a detector extension")
     checks = args.candidate.resolve() / "checks"
     project_storage.guard_output(checks, "candidates")
-    if project_storage.file_digest(checks.parent / "ohmyrasp-agent-all.jar") != pack["reference_sha256"]:
+    reference = checks.parent / "ohmyrasp-agent-all.jar"
+    if project_storage.file_digest(reference) != pack["reference_sha256"]:
         raise ValueError("Wrong reference candidate")
     corpus = Corpus([*pack["cases"], *pack.get("samples", {})])
     historical = historical_apps(pack, args.archive, corpus) if args.archive else {}
@@ -386,24 +405,21 @@ def attach(args):
         if previous["advisory_report_sha256"] != pack["advisory_report_sha256"]:
             raise ValueError("Cannot reuse streams from a different advisory report")
         prior = previous["detectors"]["streams"]
-    streams, archived = advisories(pack, checks, args.logs, corpus, prior)
-    handoff = args.handoff_jar.resolve(strict=True)
-    if project_storage.file_digest(handoff) != archived or archived == pack["reference_sha256"]:
-        raise ValueError("Need the independently pinned historical JAR")
-    proof = qualify_paths(corpus, handoff, args.java)
-    if project_storage.file_digest(handoff) != archived:
-        raise ValueError("Historical JAR changed during calibration")
+    streams = advisories(pack, checks, args.logs, corpus, prior)
+    proof = qualify_paths(corpus, reference, args.java)
+    if project_storage.file_digest(reference) != pack["reference_sha256"]:
+        raise ValueError("Reference JAR changed during calibration")
     process_links, pack["archive_reads"] = measured_apps(pack, checks.parents[2] / "jvm-evidence", corpus, args.jfr)
     pack["archive_reads"].update(historical)
     pack["detectors"] = dict(corpus.document(), streams=streams, parent_pack_sha256=args.pack.stem,
                              process_links=process_links,
-                             historical_paths=dict(proof, handoff_sha256=archived),
+                             historical_paths=proof,
                              junit_reader_sha256=sha(Path(junit_inputs.__file__).read_bytes()),
                              extractor_sha256=sha(Path(__file__).read_bytes()))
     if getattr(args, "runner_archive", None):
         import runner_findings
 
-        runner_findings.attach(pack, checks, *args.runner_archive, args.java, handoff)
+        runner_findings.attach(pack, checks, *args.runner_archive, args.java)
     if getattr(args, "request_controls", False):
         import request_rule_controls
 
@@ -421,11 +437,10 @@ if __name__ == "__main__":
     parser.add_argument("pack", type=Path)
     parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--archive", type=Path, help="The application history tar.zst bound by the pack")
-    parser.add_argument("--handoff-jar", type=Path, required=True, help="Pinned historical universal JAR for path checks")
     parser.add_argument("--java", default="java")
     parser.add_argument("--jfr", help="JDK jfr executable to verify recorded ProcessStart stack observations")
     parser.add_argument("--runner-archive", nargs=2, metavar=("OUTPUT_TAR_ZST", "SHA256"),
-                        help="Bind structured findings to the original handoff summaries and their sibling logs")
+                        help="Bind structured findings to the original runner summaries and their sibling logs")
     parser.add_argument("--request-controls", action="store_true",
                         help="Include independent classifier assertions for the verified setup boundaries")
     parser.add_argument("--servlet", action="store_true", help="Include miniature servlet controls using pinned API objects")

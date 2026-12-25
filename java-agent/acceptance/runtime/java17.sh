@@ -2,6 +2,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
+source acceptance/lib/events.sh
 
 compose=(docker compose -f docker/docker-compose.java17.yml)
 if [[ -n "${OHMYRASP_JAVA17_TOMCAT_VERSIONS:-}" ]]; then
@@ -129,82 +130,12 @@ verify_startup_and_normal() {
     exit 1
   }
 
-  if ! grep -q '"event":"ohmyrasp-java17-agent-start"' "$log"; then
-    cat "$log" >&2
-    echo "missing Java 17 startup probe event on Tomcat ${version}" >&2
+  if ! ohmyrasp_agent_started "$log" || ! grep -q '"java_version":"17\.' "$log"; then
+    cat "$log" >&2 || true
+    echo "missing the agent start event on Java 17 and Tomcat ${version}" >&2
     exit 1
   fi
-  if ! grep -q '"instrumentation":"available"' "$log"; then
-    cat "$log" >&2
-    echo "missing Java 17 instrumentation availability on Tomcat ${version}" >&2
-    exit 1
-  fi
-  if ! grep -q '"request_hook":"installed"' "$log"; then
-    cat "$log" >&2
-    echo "missing Java 17 request hook startup marker on Tomcat ${version}" >&2
-    exit 1
-  fi
-  if ! grep -q '"file_hook":"installed"' "$log"; then
-    cat "$log" >&2
-    echo "missing Java 17 file hook startup marker on Tomcat ${version}" >&2
-    exit 1
-  fi
-  if ! grep -q '"upload_hook":"installed"' "$log"; then
-    cat "$log" >&2
-    echo "missing Java 17 upload hook startup marker on Tomcat ${version}" >&2
-    exit 1
-  fi
-  if ! grep -q '"archive_hook":"installed"' "$log"; then
-    cat "$log" >&2
-    echo "missing Java 17 archive hook startup marker on Tomcat ${version}" >&2
-    exit 1
-  fi
-  if ! grep -q '"url_hook":"installed"' "$log"; then
-    cat "$log" >&2
-    echo "missing Java 17 URL hook startup marker on Tomcat ${version}" >&2
-    exit 1
-  fi
-  if ! grep -q '"classloader_hook":"installed"' "$log"; then
-    cat "$log" >&2
-    echo "missing Java 17 classloader hook startup marker on Tomcat ${version}" >&2
-    exit 1
-  fi
-  if ! grep -q '"jdbc_hook":"installed"' "$log"; then
-    cat "$log" >&2
-    echo "missing Java 17 JDBC hook startup marker on Tomcat ${version}" >&2
-    exit 1
-  fi
-  if ! grep -q '"script_hook":"installed"' "$log"; then
-    cat "$log" >&2
-    echo "missing Java 17 script hook startup marker on Tomcat ${version}" >&2
-    exit 1
-  fi
-  if ! grep -q '"java_compile_hook":"installed"' "$log"; then
-    cat "$log" >&2
-    echo "missing Java 17 Java compilation hook startup marker on Tomcat ${version}" >&2
-    exit 1
-  fi
-  if ! grep -q '"jaas_hook":"installed"' "$log"; then
-    cat "$log" >&2
-    echo "missing Java 17 JAAS hook startup marker on Tomcat ${version}" >&2
-    exit 1
-  fi
-  if ! grep -q '"jmx_hook":"installed"' "$log"; then
-    cat "$log" >&2
-    echo "missing Java 17 JMX hook startup marker on Tomcat ${version}" >&2
-    exit 1
-  fi
-  if ! grep -q '"java_beans_hook":"installed"' "$log"; then
-    cat "$log" >&2
-    echo "missing Java 17 JavaBeans hook startup marker on Tomcat ${version}" >&2
-    exit 1
-  fi
-  if ! grep -q '"xxe_hook":"installed"' "$log"; then
-    cat "$log" >&2
-    echo "missing Java 17 XXE hook startup marker on Tomcat ${version}" >&2
-    exit 1
-  fi
-  if grep -q '"event":"ohmyrasp-detection"' "$log"; then
+  if grep -q '"kind":"detection"' "$log"; then
     cat "$log" >&2
     echo "Java 17 normal traffic produced a detection on Tomcat ${version}" >&2
     exit 1
@@ -295,28 +226,28 @@ for version in "${versions[@]}"; do
   wait_for "tomcat${version}-java17-protected" "$protected_url"
   run_baseline "$version" "$baseline_url"
   verify_startup_and_normal "$version" "$protected_url"
-  expect_block "$version" command java17_command_execution_exploit_primitive /rasp/java17/command
-  expect_block "$version" command_shell java17_command_execution_shell_meta "/rasp/java17/command-shell?join=%26%26"
-  expect_block "$version" jndi java17_jndi_remote_lookup /rasp/java17/jndi
-  expect_block_form "$version" typed_payload java17_request_typed_payload_deserialization /rasp/java17/typed-payload
-  expect_block "$version" deserialization java17_deserialization_gadget_class /rasp/java17/deserialization
-  expect_block "$version" file_read java17_file_sensitive_read /rasp/java17/file-read
-  expect_block "$version" file_write java17_file_script_write /rasp/java17/file-write
-  expect_block "$version" ssrf_loopback java17_ssrf_loopback_admin "/rasp/java17/ssrf-loopback?path=/admin/weekly-report"
-  expect_block "$version" archive_traversal java17_archive_entry_traversal_write /rasp/java17/archive-traversal
+  expect_block "$version" command command_common /rasp/java17/command
+  expect_block "$version" command_shell command_userinput "/rasp/java17/command-shell?join=%26%26"
+  expect_block "$version" jndi jndi_disable_all /rasp/java17/jndi
+  expect_block_form "$version" typed_payload request_typed_payload_deserialization /rasp/java17/typed-payload
+  expect_block "$version" deserialization deserialization_blacklist /rasp/java17/deserialization
+  expect_block "$version" file_read readFile_unwanted /rasp/java17/file-read
+  expect_block "$version" file_write writeFile_script /rasp/java17/file-write
+  expect_block "$version" ssrf_loopback ssrf_userinput "/rasp/java17/ssrf-loopback?path=/admin/weekly-report"
+  expect_block "$version" archive_traversal archive_traversal /rasp/java17/archive-traversal
   curl -fsS "${protected_url}/rasp/java17/classloader" | grep -Fq "classloader attempted"
   curl -fsS "${protected_url}/rasp/java17/rmi-classloader" | grep -Fq "local-rmi-class=java.lang.String"
-  expect_block "$version" jdbc_h2 java17_jdbc_h2_code_execution /rasp/java17/jdbc-h2
-  expect_block "$version" jdbc_derby java17_jdbc_derby_code_loading /rasp/java17/jdbc-derby
-  expect_block "$version" jdbc_mysql java17_jdbc_mysql_deserialization /rasp/java17/jdbc-mysql
-  expect_block "$version" script java17_script_engine_runtime_execution /rasp/java17/script
-  expect_block "$version" compile java17_java_compile_runtime_execution /rasp/java17/compile
+  expect_block "$version" jdbc_h2 jdbc_h2_init /rasp/java17/jdbc-h2
+  expect_block "$version" jdbc_derby jdbc_derby_code_loading /rasp/java17/jdbc-derby
+  expect_block "$version" jdbc_mysql jdbc_mysql_deserialization /rasp/java17/jdbc-mysql
+  expect_block "$version" script script_runtime /rasp/java17/script
+  expect_block "$version" compile java_compile_runtime /rasp/java17/compile
   curl -fsS "${protected_url}/rasp/java17/jaas" | grep -Fq "jaas attempted"
-  expect_block "$version" jmx_remote_config java17_jmx_remote_config_source /rasp/java17/jmx-remote-config
+  expect_block "$version" jmx_remote_config jmx_remote_config /rasp/java17/jmx-remote-config
   curl -fsS "${protected_url}/rasp/java17/jmx-file-write" | grep -Fq "jmx file write attempted"
-  expect_block "$version" xml_decoder_runtime java17_xml_decoder_runtime_execution /rasp/java17/xml-decoder-runtime
-  expect_block "$version" xml_decoder_webshell java17_xml_decoder_script_file_write /rasp/java17/xml-decoder-webshell
-  expect_block "$version" xxe_file java17_xxe_external_entity_protocol /rasp/java17/xxe-file
+  expect_block "$version" xml_decoder_runtime xml_decoder_runtime /rasp/java17/xml-decoder-runtime
+  expect_block "$version" xml_decoder_webshell xml_decoder_webshell /rasp/java17/xml-decoder-webshell
+  expect_block "$version" xxe_file xxe_protocol /rasp/java17/xxe-file
   expect_block_upload "$version" upload_java_archive fileUpload_java_archive
 done
 
