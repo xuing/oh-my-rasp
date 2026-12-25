@@ -88,97 +88,79 @@ class SchemaTest(unittest.TestCase):
         # A loader that silently finds nothing would make every other check here pass.
         cases = rule_cases.load()
         self.assertGreaterEqual(len(cases), 100)
-        self.assertGreaterEqual(len({c.file for c in cases}), 40)
+        self.assertGreaterEqual(len({case.rule for case in cases}), 20)
 
-    def test_rejects_an_attack_that_is_let_through_without_a_reason(self):
-        _, errors = rule_cases.parse("readFile_unwanted", '''
-[[case]]
-name = "passwd"
-kind = "attack"
-via = "sink"
-op = "file.read"
-args = { path = "/etc/passwd" }
-primary = { effect = "log", rule = "readFile_unwanted" }
-''')
-        self.assertEqual(errors, ["readFile_unwanted::passwd [primary]: an attack expected to log says why"])
+    def errors(self, text):
+        return rule_cases.parse("read_private", "[[case]]\n" + text)[1]
 
-    def test_rejects_a_benign_case_that_fires_and_a_request_case_without_a_request(self):
-        _, errors = rule_cases.parse("request_path_confusion", '''
-[[case]]
-name = "benign-admin"
-kind = "benign"
-via = "request"
-primary = { effect = "log", rule = "request_path_confusion" }
-''')
-        self.assertIn("request_path_confusion::benign-admin: via request needs [case.request]", errors)
-        self.assertIn("request_path_confusion::benign-admin [primary]: a benign case expects none", errors)
+    def test_an_attack_that_is_not_blocked_needs_a_reason(self):
+        attack = 'name = "keys"\nkind = "attack"\nop = "file.read"\nargs = { path = "/etc/passwd" }\nexpect = "log"\n'
+        self.assertEqual(["read_private::keys: an attack that is answered with log says why"], self.errors(attack))
+        self.assertEqual([], self.errors(attack + 'why = "nobody asked for it"\n'))
 
-    def test_rejects_unknown_ops_and_arguments(self):
-        _, errors = rule_cases.parse("command_common", '''
-[[case]]
-name = "shell"
-kind = "benign"
-via = "sink"
-op = "process.exec"
-args = { command = "echo" }
-primary = { effect = "none" }
-''')
-        self.assertEqual(errors, ["command_common::shell: process.exec needs args argv",
-                                  "command_common::shell: process.exec takes no args command"])
+    def test_a_benign_case_is_not_reported_and_every_case_does_something(self):
+        self.assertEqual(["read_private::report: a case has an op, a request or both", "read_private::report: a benign case expects none"],
+                         self.errors('name = "report"\nkind = "benign"\nexpect = "log"\n'))
+
+    def test_an_operation_takes_what_it_knows(self):
+        self.assertEqual(["read_private::report: file.read needs args path", "read_private::report: file.read takes no args file"],
+                         self.errors('name = "report"\nkind = "benign"\nop = "file.read"\nargs = { file = "a" }\n'))
+
+    def test_a_request_is_sent_as_a_browser_sends_it(self):
+        form = rule_cases.sent({"method": "POST", "params": {"name": "a b"}})
+        self.assertEqual(("name=a+b", None), (form.body, form.query))
+        self.assertIn(("Content-Type", "application/x-www-form-urlencoded"), form.headers)
+        self.assertEqual([("a", "1"), ("a", "2")], rule_cases.sent({"query": "a=1&a=2"}).params)
+        self.assertIn(rule_cases.CANARY, rule_cases.sent({"json": {"name": "x"}}).body)
 
 
-class WitnessAndEventCountTest(unittest.TestCase):
-    """A named witness file must be observed and agree with the outcome; rule_events counts the matched rule."""
+class OutcomeTest(unittest.TestCase):
+    """What the probe makes of the driver's report and of the events that the agent wrote."""
 
     CASE = '''
 [[case]]
 name = "method-start"
 kind = "attack"
-via = "sink"
 op = "beans.decode"
 args = { document = "<java/>", witness = "{tmp}/ran" }
 rule_events = 1
-primary = { effect = "block", rule = "xml_decoder_runtime" }
 '''
 
     @classmethod
     def setUpClass(cls):
         cls.probe = _rule_cases_probe()
-        cases, errors = rule_cases.parse("xml_decoder_runtime", cls.CASE)
+        cases, errors = rule_cases.parse("create_type", cls.CASE)
         assert not errors, errors
         cls.case = cases[0]
 
-    def actual(self, result, events=(("xml_decoder_runtime", "block"),)):
+    def actual(self, result, events=(("create_type", "block"),)):
         return self.probe.classify(self.case, {"op": "blocked", "ending": "blocked", **result}, list(events))
 
     def test_a_block_with_the_witness_absent_matches(self):
-        self.assertEqual(self.actual({"witness": "absent"}).effect, "block")
+        self.assertTrue(self.probe.matches(self.case, self.actual({"witness": "absent"})))
+
+    def test_a_block_by_another_rule_does_not_match(self):
+        self.case = rule_cases.parse("create_type", self.CASE.replace("rule_events = 1", ""))[0][0]
+        other = self.actual({"witness": "absent"}, [("start_program", "block")])
+        self.assertEqual("block", other.effect)
+        self.assertFalse(self.probe.matches(self.case, other))
 
     def test_a_block_that_left_the_witness_or_reported_none_is_broken(self):
         self.assertIn("exists", self.actual({"witness": "present"}).note)
         self.assertIn("no observation", self.actual({}).note)
-        self.assertEqual(self.actual({}).effect, "broken")
+        self.assertEqual("broken", self.actual({}).effect)
 
-    def test_the_matched_rule_must_have_the_expected_number_of_events(self):
-        twice = (("xml_decoder_runtime", "log"), ("xml_decoder_runtime", "block"))
-        actual = self.actual({"witness": "absent"}, twice)
-        self.assertEqual(actual.effect, "broken")
-        self.assertIn("2 events of xml_decoder_runtime", actual.note)
-
-    def test_rule_events_is_a_positive_integer(self):
-        _, errors = rule_cases.parse("xml_decoder_runtime", self.CASE.replace("rule_events = 1", "rule_events = 0"))
-        self.assertIn("xml_decoder_runtime::method-start: rule_events is a positive integer", errors)
+    def test_the_rule_must_have_the_expected_number_of_events(self):
+        actual = self.actual({"witness": "absent"}, (("create_type", "log"), ("create_type", "block")))
+        self.assertEqual("broken", actual.effect)
+        self.assertIn("2 events of create_type", actual.note)
 
 
 class CatalogueTest(unittest.TestCase):
-    def test_every_file_is_named_for_a_rule_id(self):
-        for path in rule_cases.case_files():
-            self.assertIn(path.stem, rule_catalogue.rule_ids(), f"{path.name}: name a case file for a rule")
-
-    def test_every_rule_an_expectation_names_exists(self):
+    def test_a_case_names_rules_that_exist(self):
         for case in rule_cases.load():
-            unknown = set(case.expect.ids()) - rule_catalogue.rule_ids()
-            self.assertFalse(unknown, f"{case.id}: no rule {', '.join(sorted(unknown))} in rules/*.json")
+            unknown = {case.rule, *case.also} - rule_catalogue.rule_ids()
+            self.assertFalse(unknown, f"{case.id}: no rule {', '.join(sorted(unknown))} in rules/registry.json")
 
 
 class CoverageTest(unittest.TestCase):
@@ -187,8 +169,8 @@ class CoverageTest(unittest.TestCase):
     def test_every_rule_is_covered_or_listed(self):
         listed = rule_cases.load_uncovered()
         missing = rule_catalogue.rule_ids() - rule_cases.covered(rule_cases.load()) - set(listed)
-        self.assertFalse(missing, "rule ids with no attack case that blocks or logs them in a file that also has a "
-                         f"benign case, and not listed in rules/cases/uncovered.toml: {', '.join(sorted(missing))}")
+        self.assertFalse(missing, "rules with no file that holds both an attack that is stopped or recorded and a "
+                         f"look-alike, and not listed in rules/cases/uncovered.toml: {', '.join(sorted(missing))}")
 
     def test_no_listed_rule_is_covered(self):
         stale = set(rule_cases.load_uncovered()) & rule_cases.covered(rule_cases.load())

@@ -151,7 +151,7 @@ def rules_table() -> list[str]:
     titles = {rule["canonical_id"]: rule["title"] for rule in
               json.loads((ROOT / "rules" / "registry.json").read_text(encoding="utf-8"))["rules"]}
     texts = rule_catalogue.descriptions()
-    cases = {case.file for case in rule_cases.load()}
+    cases = {case.rule for case in rule_cases.load()}
     probes, scripts = probe_checked_rules(), scripts_that_name_rules()
     lines = ["| Rule | It fires when | Shown by |", "|---|---|---|"]
     for rule in sorted(titles, key=str.lower):

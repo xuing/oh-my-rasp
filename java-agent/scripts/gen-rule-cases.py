@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Write java-agent/docs/RULE-CASES.md from the rule cases in java-agent/rules/cases/.
 
-  python3 java-agent/scripts/gen-rule-cases.py           rewrite the summary
-  python3 java-agent/scripts/gen-rule-cases.py --check   exit non-zero when the summary is stale
+  python3 java-agent/scripts/gen-rule-cases.py           rewrite the page
+  python3 java-agent/scripts/gen-rule-cases.py --check   exit non-zero when the page is stale
 
-It reads the case files and uncovered.toml only, so it needs no agent build and no Docker. The rule-cases probe (java-agent/probes/rule-cases) is what checks that the agent still does what the
-files declare.
+It reads the case files only, so it needs no agent. The rule-cases probe (java-agent/probes/rule-cases) checks that the
+agent does what the files say.
 """
 from __future__ import annotations
 
@@ -18,9 +18,6 @@ sys.path.insert(0, str(JAVA_AGENT / "probes" / "common"))
 import rule_cases  # noqa: E402
 
 OUTPUT = JAVA_AGENT / "docs" / "RULE-CASES.md"
-EFFECT_ORDER = ("block", "log", "none", "unreachable")
-
-
 def render(cases: list[rule_cases.Case], uncovered: dict[str, str]) -> str:
     out = [
         "# Rule cases",
@@ -28,62 +25,30 @@ def render(cases: list[rule_cases.Case], uncovered: dict[str, str]) -> str:
         "> **Generated** by `java-agent/scripts/gen-rule-cases.py` from `java-agent/rules/cases/*.toml`; do not edit.",
         "> `--check` fails `scripts/check-docs.py` when this file is stale.",
         "",
-        "Each case is one input, the path that carries it into the agent, and what the agent does with it today.",
-        "The `rule-cases` probe runs every case on every Java version the agent is tested on and fails when the",
-        "agent does something else. How to run and add cases:",
+        "Each case is one thing that a program does, mostly for a request, and what the agent answers. An attack is stopped,",
+        "or recorded where this page says why. An ordinary use that looks like it passes and leaves no event. The `rule-cases`",
+        "probe runs every case on every Java version that the agent is tested on. How to run and write them:",
         "[probes/common/rule_cases.py](../probes/common/rule_cases.py).",
         "",
-        "Effects: **block** the agent stopped the operation and its event says block; **log** an event",
-        "names the rule and the operation ran; **none** no event and the operation ran; **unreachable**",
-        "this path cannot reach a rule for this input.",
-        "",
+        "| Rule | Attacks | Stopped | Recorded | Ordinary uses |",
+        "|---|---:|---:|---:|---:|",
     ]
-    out += ["## Case files", "",
-            "One file per rule id. Effects count the file's attack cases; rules are the ids those cases name.", "",
-            "| Case file | Attack | Benign | Effects | Rules |",
-            "|---|---:|---:|---|---|"]
-    by_file: dict[str, list] = defaultdict(list)
+    of_rule: dict[str, list[rule_cases.Case]] = defaultdict(list)
     for case in cases:
-        by_file[case.file].append(case)
-    for name in sorted(by_file, key=str.lower):
-        group = by_file[name]
-        attacks = [c for c in group if c.kind == "attack"]
-        effects = Counter(c.expect.effect for c in attacks)
-        rules = dict.fromkeys(r for c in attacks for r in c.expect.ids())
-        out.append("| " + " | ".join([
-            f"[{name}](../rules/cases/{name}.toml)", str(len(attacks)), str(len(group) - len(attacks)),
-            ", ".join(f"{e} {effects[e]}" for e in EFFECT_ORDER if effects[e]) or "-",
-            ", ".join(f"`{r}`" for r in rules) or "-"]) + " |")
-    out.append("")
-
-    declared: dict[str, list] = defaultdict(list)
-    files_of: dict[str, set[str]] = defaultdict(set)
-    for case in cases:
-        for rule in case.expect.ids():
-            files_of[rule].add(case.file)
-            if case.kind == "attack":
-                declared[rule].append(case.expect.effect if rule == case.expect.rule else f"{case.expect.effect} (also)")
-    benign = Counter(case.file for case in cases if case.kind == "benign")
-    out += ["## Rule ids", "", "Each id that some case names: the attack cases that name it, the benign "
-            "cases in the same files, and the effects those attack cases declare.", "",
-            "| Rule id | Attack cases | Benign cases | Declared effects | Case files |",
-            "|---|---:|---:|---|---|"]
-    for rule in sorted(files_of, key=str.lower):
-        effects = Counter(declared[rule])
-        listed = ", ".join(f"{effect} {effects[effect]}" for effect in
-                           sorted(effects, key=lambda e: (EFFECT_ORDER.index(e.split()[0]), e)))
-        files = ", ".join(f"[{f}](../rules/cases/{f}.toml)" for f in sorted(files_of[rule]))
-        out.append(f"| `{rule}` | {len(declared[rule])} | {sum(benign[f] for f in files_of[rule])} | "
-                   f"{listed or '-'} | {files} |")
-    out.append("")
+        of_rule[case.rule].append(case)
+    for rule, group in sorted(of_rule.items()):
+        answers = Counter(case.effect for case in group if case.kind == "attack")
+        benign = sum(case.kind == "benign" for case in group)
+        out.append(f"| [{rule}](../rules/cases/{rule}.toml) | {answers.total()} | {answers['block']} | {answers['log']} | {benign} |")
+    out += ["", "## Attacks that are not stopped", ""]
+    out += [f"- `{case.id}`: {case.why}" for case in cases if case.kind == "attack" and case.effect != "block"]
     if uncovered:
-        out += ["Not covered, from [uncovered.toml](../rules/cases/uncovered.toml):", ""]
+        out += ["", "## Rules without a case", "", "From [uncovered.toml](../rules/cases/uncovered.toml).", ""]
         groups: dict[str, list[str]] = defaultdict(list)
         for rule, reason in uncovered.items():
             groups[reason].append(rule)
-        for reason, rules in groups.items():
-            out.append(f"- {reason}: {', '.join(f'`{r}`' for r in sorted(rules, key=str.lower))}")
-    return "\n".join(out).rstrip() + "\n"
+        out += [f"- {', '.join(f'`{rule}`' for rule in sorted(rules, key=str.lower))}: {reason}" for reason, rules in groups.items()]
+    return "\n".join(out) + "\n"
 
 
 def main() -> int:
