@@ -24,6 +24,10 @@ not hook unless [`hook-miss.toml`](../probes/hook-targets/hook-miss.toml) explai
 | Hook module | Class | Check | Why |
 |---|---|---|---|
 | `CreateHookModule` | `com/alibaba/fastjson/parser/ParserConfig` | absent | ParserConfig.checkAutoType came with fastjson 1.2.25; on 1.2.24 TypeUtils.loadClass resolves the type. |
+| `CreateHookModule` | `org/apache/dubbo/common/utils/PojoUtils` | never | Dubbo 3.2 and later look for the class in DefaultSerializeClassChecker, which has a hook of its own. |
+| `CreateHookModule` | `org/apache/fory/resolver/TypeResolver` | absent | In Fory before 1.0 this is an interface without code, and ClassResolver, which is hooked, looks for the class. |
+| `EvaluateHookModule` | `co/elastic/clients/elasticsearch/_types/Script$Builder` | never | The text of a script goes into InlineScript in version 7 and into ScriptSource from version 9 on. Both are hooked. |
+| `EvaluateHookModule` | `com/mitchellbosecke/pebble/PebbleEngine` | absent | getLiteralTemplate came with Pebble 3. Before that a StringLoader hands out the text, and it is hooked. |
 | `EvaluateHookModule` | `com/sun/el/ExpressionFactoryImpl` | absent | Expressly keeps the old name for a class that only extends its own factory, which is hooked. |
 | `EvaluateHookModule` | `org/apache/velocity/runtime/RuntimeInstance` | absent | RuntimeInstance.evaluate came with Velocity 1.6; on 1.5 the evaluate methods of Velocity and VelocityEngine do the work. |
 | `KnownBugHookModule` | `org/elasticsearch/transport/Lz4TransportDecompressor` | never | Elasticsearch 9.6 decodes from a buffer that ends where the block ends, so there is nothing to stop. |
@@ -51,15 +55,66 @@ before the hooked code existed). `never`: not reported.
 | `com.thoughtworks.xstream:xstream` | 1.4.10 | 6 |
 | `com.thoughtworks.xstream:xstream` | 1.4.17 | 6 |
 | `com.thoughtworks.xstream:xstream` | 1.4.21 | 6 |
-| `org.yaml:snakeyaml` | 1.17 | 1 |
-| `org.yaml:snakeyaml` | 1.33 | 1 |
-| `org.yaml:snakeyaml` | 2.0 | 1 |
-| `org.yaml:snakeyaml` | 2.7 | 1 |
-| `ognl:ognl` | 2.7.3 | 7 |
-| `ognl:ognl` | 3.0.21 | 7 |
-| `ognl:ognl` | 3.1.26 | 7 |
-| `ognl:ognl` | 3.3.4 | 7 |
-| `ognl:ognl` | 3.4.17 | 7 |
+| `org.yaml:snakeyaml` | 1.17 | 2 |
+| `org.yaml:snakeyaml` | 1.33 | 2 |
+| `org.yaml:snakeyaml` | 2.0 | 2 |
+| `org.yaml:snakeyaml` | 2.7 | 2 |
+| `com.esotericsoftware:kryo` | 3.0.3 | 1 |
+| `com.esotericsoftware:kryo` | 4.0.3 | 1 |
+| `com.esotericsoftware:kryo` | 5.6.2 | 1 |
+| `com.alipay.sofa:hessian` | 3.5.6 | 4 |
+| `com.alipay.sofa:hessian` | 4.0.4 | 4 |
+| `com.alibaba:dubbo` | 2.6.12 | 5 |
+| `org.apache.dubbo:dubbo-common` | 2.7.23 | 3 |
+| `org.apache.dubbo:dubbo-common` | 3.3.8 | 3 |
+| `de.ruedigermoeller:fst` | 2.57 | 1 |
+| `org.codehaus.castor:castor-xml` | 1.3.3 | 2 |
+| `org.codehaus.castor:castor-xml` | 1.4.1 | 2 |
+| `com.cedarsoftware:json-io` | 4.14.0 | 2 |
+| `com.cedarsoftware:json-io` | 4.24.0 | 1 |
+| `com.cedarsoftware:json-io` | 4.119.0 | 2 |
+| `com.esotericsoftware.yamlbeans:yamlbeans` | 1.17 | 1 |
+| `org.jboss.marshalling:jboss-marshalling` | 1.3.19.GA | 1 |
+| `org.jboss.marshalling:jboss-marshalling` | 2.0.16.Final | 1 |
+| `org.apache.fury:fury-core` | 0.5.1 | 6 |
+| `org.apache.fury:fury-core` | 0.10.3 | 8 |
+| `org.apache.fory:fory-core` | 0.12.3 | 7 |
+| `org.apache.fory:fory-core` | 1.7.8 | 9 |
+| `com.dyuproject.protostuff:protostuff-runtime` | 1.0.8 | 1 |
+| `io.protostuff:protostuff-runtime` | 1.8.0 | 1 |
+| `com.owlike:genson` | 1.6 | 1 |
+| `wsdl4j:wsdl4j` | 1.5.3 | 2 |
+| `wsdl4j:wsdl4j` | 1.6.3 | 2 |
+| `org.apache.cxf:cxf-rt-wsdl` | 3.5.11 | 2 |
+| `org.apache.cxf:cxf-rt-wsdl` | 4.2.5 | 2 |
+| `org.apache.ws.commons.schema:XmlSchema` | 1.4.7 | 1 |
+| `org.apache.ws.xmlschema:xmlschema-core` | 2.3.3 | 1 |
+| `com.sun.xml.ws:rt` | 2.3.7 | 3 |
+| `com.sun.xml.ws:rt` | 4.0.5 | 3 |
+| `org.apache.xmlgraphics:batik-bridge` | 1.7 | 1 |
+| `org.apache.xmlgraphics:batik-bridge` | 1.20 | 1 |
+| `org.apache.xmlgraphics:fop` | 1.1 | 1 |
+| `org.apache.xmlgraphics:fop-core` | 2.12 | 1 |
+| `org.xhtmlrenderer:core-renderer` | R8 | 4 |
+| `org.xhtmlrenderer:flying-saucer-core` | 9.1.22 | 3 |
+| `org.xhtmlrenderer:flying-saucer-core` | 10.9.0 | 3 |
+| `org.xhtmlrenderer:flying-saucer-pdf` | 9.1.22 | 1 |
+| `org.xhtmlrenderer:flying-saucer-pdf` | 10.9.0 | 1 |
+| `com.openhtmltopdf:openhtmltopdf-core` | 1.0.10 | 2 |
+| `com.openhtmltopdf:openhtmltopdf-pdfbox` | 1.0.10 | 1 |
+| `io.github.openhtmltopdf:openhtmltopdf-core` | 1.4.1 | 2 |
+| `io.github.openhtmltopdf:openhtmltopdf-pdfbox` | 1.4.1 | 1 |
+| `com.github.librepdf:openpdf` | 1.3.45 | 1 |
+| `com.lowagie:itext` | 2.1.7 | 1 |
+| `com.itextpdf:itextpdf` | 5.5.13 | 1 |
+| `com.itextpdf.tool:xmlworker` | 5.5.13 | 2 |
+| `com.itextpdf:styled-xml-parser` | 7.1.10 | 6 |
+| `com.itextpdf:styled-xml-parser` | 9.8.0 | 4 |
+| `ognl:ognl` | 2.7.3 | 13 |
+| `ognl:ognl` | 3.0.21 | 13 |
+| `ognl:ognl` | 3.1.26 | 13 |
+| `ognl:ognl` | 3.3.4 | 13 |
+| `ognl:ognl` | 3.4.17 | 13 |
 | `org.apache.struts:struts2-core` | 2.5.30 | 9 |
 | `org.apache.struts:struts2-core` | 6.3.0.2 | 10 |
 | `org.apache.struts:struts2-core` | 6.13.0 | 10 |
@@ -67,8 +122,8 @@ before the hooked code existed). `never`: not reported.
 | `org.apache.struts:struts2-core` | 7.5.1 | 10 |
 | `org.apache.struts.xwork:xwork-core` | 2.3.20 | 7 |
 | `org.apache.struts.xwork:xwork-core` | 2.3.37 | 6 |
-| `org.apache.velocity:velocity` | 1.5 | 6 |
-| `org.apache.velocity:velocity` | 1.7 | 8 |
+| `org.apache.velocity:velocity` | 1.5 | 4 |
+| `org.apache.velocity:velocity` | 1.7 | 6 |
 | `org.apache.velocity:velocity-engine-core` | 2.0 | 6 |
 | `org.apache.velocity:velocity-engine-core` | 2.3 | 6 |
 | `org.apache.velocity:velocity-engine-core` | 2.4.1 | 7 |
@@ -83,28 +138,28 @@ before the hooked code existed). `never`: not reported.
 | `org.apache.logging.log4j:log4j-core` | 2.26.1 | 1 |
 | `org.apache.commons:commons-lang3` | 3.0 | 1 |
 | `org.apache.commons:commons-lang3` | 3.22.0 | 1 |
-| `org.mvel:mvel2` | 2.1.3.Final | 38 |
-| `org.mvel:mvel2` | 2.4.15.Final | 40 |
-| `org.mvel:mvel2` | 2.6.0.Final | 40 |
-| `org.codehaus.groovy:groovy` | 2.4.21 | 16 |
-| `org.codehaus.groovy:groovy` | 3.0.25 | 18 |
-| `org.apache.groovy:groovy` | 4.0.31 | 21 |
-| `org.apache.groovy:groovy` | 5.0.8 | 20 |
-| `org.codehaus.groovy:groovy-jsr223` | 2.5.23 | 2 |
-| `org.codehaus.groovy:groovy-jsr223` | 3.0.25 | 2 |
-| `org.apache.groovy:groovy-jsr223` | 4.0.31 | 2 |
-| `org.apache.groovy:groovy-jsr223` | 5.0.8 | 2 |
-| `org.mozilla:rhino` | 1.7.7.2 | 6 |
-| `org.mozilla:rhino` | 1.7.14 | 6 |
-| `org.mozilla:rhino` | 1.8.1 | 6 |
-| `org.mozilla:rhino` | 1.9.2 | 6 |
+| `org.mvel:mvel2` | 2.1.3.Final | 57 |
+| `org.mvel:mvel2` | 2.4.15.Final | 61 |
+| `org.mvel:mvel2` | 2.6.0.Final | 61 |
+| `org.codehaus.groovy:groovy` | 2.4.21 | 14 |
+| `org.codehaus.groovy:groovy` | 3.0.25 | 16 |
+| `org.apache.groovy:groovy` | 4.0.31 | 18 |
+| `org.apache.groovy:groovy` | 5.0.8 | 17 |
+| `org.codehaus.groovy:groovy-jsr223` | 2.5.23 | 4 |
+| `org.codehaus.groovy:groovy-jsr223` | 3.0.25 | 4 |
+| `org.apache.groovy:groovy-jsr223` | 4.0.31 | 4 |
+| `org.apache.groovy:groovy-jsr223` | 5.0.8 | 4 |
+| `org.mozilla:rhino` | 1.7.7.2 | 9 |
+| `org.mozilla:rhino` | 1.7.14 | 9 |
+| `org.mozilla:rhino` | 1.8.1 | 10 |
+| `org.mozilla:rhino` | 1.9.2 | 10 |
 | `commons-jexl:commons-jexl` | 1.1 | 2 |
-| `org.apache.commons:commons-jexl` | 2.0.1 | 15 |
-| `org.apache.commons:commons-jexl` | 2.1.1 | 20 |
-| `org.apache.commons:commons-jexl3` | 3.0 | 26 |
-| `org.apache.commons:commons-jexl3` | 3.2.1 | 29 |
-| `org.apache.commons:commons-jexl3` | 3.5.0 | 29 |
-| `org.apache.commons:commons-jexl3` | 3.7.1 | 30 |
+| `org.apache.commons:commons-jexl` | 2.0.1 | 11 |
+| `org.apache.commons:commons-jexl` | 2.1.1 | 16 |
+| `org.apache.commons:commons-jexl3` | 3.0 | 15 |
+| `org.apache.commons:commons-jexl3` | 3.2.1 | 17 |
+| `org.apache.commons:commons-jexl3` | 3.5.0 | 17 |
+| `org.apache.commons:commons-jexl3` | 3.7.1 | 17 |
 | `javax.el:javax.el-api` | 3.0.0 | 3 |
 | `jakarta.el:jakarta.el-api` | 3.0.3 | 3 |
 | `jakarta.el:jakarta.el-api` | 4.0.0 | 3 |
@@ -119,10 +174,12 @@ before the hooked code existed). `never`: not reported.
 | `org.glassfish:javax.el` | 3.0.0 | 7 |
 | `org.glassfish:javax.el` | 3.0.1-b12 | 7 |
 | `de.odysseus.juel:juel-impl` | 2.2.7 | 4 |
+| `it.geosolutions.jaiext.jiffle:jt-jiffle-language` | 1.1.20 | 2 |
+| `it.geosolutions.jaiext.jiffle:jt-jiffle-language` | 1.1.31 | 2 |
 | `com.github.albfernandez:jboss-el` | 1.1.0 | 4 |
 | `com.github.albfernandez:jboss-el` | 1.1.1 | 4 |
-| `xalan:xalan` | 2.7.1 | 6 |
-| `xalan:xalan` | 2.7.3 | 6 |
+| `xalan:xalan` | 2.7.1 | 18 |
+| `xalan:xalan` | 2.7.3 | 18 |
 | `jaxen:jaxen` | 1.1.6 | 2 |
 | `jaxen:jaxen` | 1.2.0 | 2 |
 | `jaxen:jaxen` | 2.0.6 | 2 |
@@ -135,27 +192,38 @@ before the hooked code existed). `never`: not reported.
 | `commons-lang:commons-lang` | 2.6 | 1 |
 | `org.glassfish.expressly:expressly` | 5.0.0 | 4 |
 | `org.glassfish.expressly:expressly` | 6.0.0 | 4 |
-| `com.googlecode.aviator:aviator` | 2.3.3 | 8 |
+| `com.googlecode.aviator:aviator` | 2.3.3 | 9 |
 | `com.googlecode.aviator:aviator` | 4.2.10 | 13 |
-| `com.googlecode.aviator:aviator` | 5.4.4 | 18 |
+| `com.googlecode.aviator:aviator` | 5.4.4 | 17 |
 | `com.alibaba:QLExpress` | 3.1.7 | 3 |
 | `com.alibaba:QLExpress` | 3.3.4 | 2 |
 | `com.alibaba:qlexpress4` | 4.0.0 | 4 |
 | `com.alibaba:qlexpress4` | 4.1.4 | 6 |
-| `bsh:bsh` | 1.3.0 | 4 |
-| `bsh:bsh` | 2.0b1 | 4 |
-| `org.apache-extras.beanshell:bsh` | 2.0b6 | 6 |
-| `org.python:jython-slim` | 2.7.2 | 10 |
-| `org.python:jython-slim` | 2.7.5 | 10 |
-| `org.jruby:jruby-core` | 1.7.27 | 9 |
-| `org.jruby:jruby-core` | 9.4.16.1 | 13 |
-| `org.jruby:jruby-core` | 10.1.3.1 | 13 |
-| `org.openjdk.nashorn:nashorn-core` | 15.0 | 4 |
-| `org.openjdk.nashorn:nashorn-core` | 15.7 | 4 |
-| `org.mozilla:rhino-engine` | 1.7.14 | 2 |
-| `org.mozilla:rhino-engine` | 1.9.3 | 2 |
-| `org.graalvm.js:js-scriptengine` | 20.3.9 | 2 |
-| `org.graalvm.js:js-scriptengine` | 25.5.5.0.3 | 2 |
+| `bsh:bsh` | 1.3.0 | 5 |
+| `bsh:bsh` | 2.0b1 | 5 |
+| `org.apache-extras.beanshell:bsh` | 2.0b6 | 9 |
+| `org.python:jython-slim` | 2.7.2 | 15 |
+| `org.python:jython-slim` | 2.7.5 | 15 |
+| `org.jruby:jruby-core` | 1.7.27 | 7 |
+| `org.jruby:jruby-core` | 9.4.16.1 | 11 |
+| `org.jruby:jruby-core` | 10.1.3.1 | 11 |
+| `org.openjdk.nashorn:nashorn-core` | 15.0 | 6 |
+| `org.openjdk.nashorn:nashorn-core` | 15.7 | 6 |
+| `org.mozilla:rhino-engine` | 1.7.14 | 4 |
+| `org.mozilla:rhino-engine` | 1.9.3 | 4 |
+| `org.graalvm.js:js-scriptengine` | 20.3.9 | 4 |
+| `org.graalvm.js:js-scriptengine` | 25.5.5.0.3 | 4 |
+| `org.apache.commons:commons-compress` | 1.4.1 | 21 |
+| `org.apache.commons:commons-compress` | 1.21 | 32 |
+| `org.apache.commons:commons-compress` | 1.28.0 | 38 |
+| `org.apache.ant:ant` | 1.7.1 | 7 |
+| `org.apache.ant:ant` | 1.10.15 | 8 |
+| `org.codehaus.plexus:plexus-archiver` | 2.2 | 4 |
+| `net.lingala.zip4j:zip4j` | 1.3.3 | 1 |
+| `net.lingala.zip4j:zip4j` | 2.1.4 | 4 |
+| `net.lingala.zip4j:zip4j` | 2.12.0 | 4 |
+| `com.github.junrar:junrar` | 4.0.0 | 4 |
+| `com.github.junrar:junrar` | 7.5.10 | 4 |
 | `org.springframework:spring-beans` | 3.2.18.RELEASE | 1 |
 | `org.springframework:spring-beans` | 4.3.30.RELEASE | 1 |
 | `org.springframework:spring-beans` | 5.3.39 | 1 |
@@ -201,14 +269,35 @@ before the hooked code existed). `never`: not reported.
 | `org.apache.hadoop:hadoop-yarn-server-resourcemanager` | 2.8.1 | 1 |
 | `org.apache.hadoop:hadoop-yarn-server-resourcemanager` | 3.3.6 | 1 |
 | `org.apache.hadoop:hadoop-yarn-server-resourcemanager` | 3.4.3 | 1 |
-| `io.netty:netty-transport-native-epoll` | 4.0.56.Final | 2 |
-| `io.netty:netty-transport-native-epoll` | 4.1.16.Final | 2 |
-| `io.netty:netty-transport-classes-epoll` | 4.1.139.Final | 2 |
-| `io.netty:netty-transport-classes-epoll` | 4.2.22.Final | 2 |
-| `io.netty:netty-transport-native-kqueue` | 4.1.16.Final | 2 |
-| `io.netty:netty-transport-classes-kqueue` | 4.1.139.Final | 2 |
-| `io.netty:netty-transport-classes-kqueue` | 4.2.22.Final | 2 |
-| `io.netty:netty-transport-classes-io_uring` | 4.2.22.Final (no hook, see below) | 0 |
+| `io.netty:netty-transport` | 4.0.56.Final | 1 |
+| `io.netty:netty-transport` | 4.1.16.Final | 1 |
+| `io.netty:netty-transport` | 4.1.139.Final | 1 |
+| `io.netty:netty-transport` | 4.2.22.Final | 1 |
+| `io.netty:netty-handler` | 4.0.56.Final | 1 |
+| `io.netty:netty-handler` | 4.1.16.Final | 1 |
+| `io.netty:netty-handler` | 4.1.139.Final | 1 |
+| `io.netty:netty-handler` | 4.2.22.Final | 1 |
+| `org.apache.tomcat:tomcat-coyote` | 8.5.100 | 4 |
+| `org.apache.tomcat:tomcat-coyote` | 9.0.125 | 4 |
+| `org.apache.tomcat:tomcat-coyote` | 11.0.30 | 4 |
+| `org.apache.tomcat:tomcat-coyote-ffm` | 9.0.125 | 1 |
+| `org.apache.tomcat:tomcat-coyote-ffm` | 11.0.30 | 1 |
+| `org.wildfly.openssl:wildfly-openssl-java` | 1.0.12.Final | 2 |
+| `org.wildfly.openssl:wildfly-openssl-java` | 2.3.0.Final | 2 |
+| `org.conscrypt:conscrypt-openjdk-uber` | 1.0.0 | 3 |
+| `org.conscrypt:conscrypt-openjdk-uber` | 2.5.2 | 3 |
+| `org.conscrypt:conscrypt-openjdk-uber` | 2.10.0 | 1 |
+| `org.bouncycastle:bctls-jdk15on` | 1.60 | 3 |
+| `org.bouncycastle:bctls-jdk18on` | 1.87 | 3 |
+| `io.netty:netty-transport-native-epoll` | 4.0.56.Final | 1 |
+| `io.netty:netty-transport-native-epoll` | 4.1.16.Final | 1 |
+| `io.netty:netty-transport-classes-epoll` | 4.1.139.Final | 1 |
+| `io.netty:netty-transport-classes-epoll` | 4.2.22.Final | 1 |
+| `io.netty:netty-transport-native-kqueue` | 4.1.16.Final | 1 |
+| `io.netty:netty-transport-classes-kqueue` | 4.1.139.Final | 1 |
+| `io.netty:netty-transport-classes-kqueue` | 4.2.22.Final | 1 |
+| `io.netty:netty-transport-classes-io_uring` | 4.2.22.Final | 1 |
+| `io.netty.incubator:netty-incubator-transport-classes-io_uring` | 0.0.26.Final | 1 |
 | `javax.servlet:javax.servlet-api` | 3.0.1 | 2 |
 | `javax.servlet:javax.servlet-api` | 3.1.0 | 2 |
 | `javax.servlet:javax.servlet-api` | 4.0.1 | 3 |
@@ -221,9 +310,9 @@ before the hooked code existed). `never`: not reported.
 | `org.apache.tomcat:tomcat-catalina` | 10.0.27 | 47 |
 | `org.apache.tomcat:tomcat-catalina` | 10.1.62 | 48 |
 | `org.apache.tomcat:tomcat-catalina` | 11.0.29 | 46 |
-| `org.apache.tomcat.embed:tomcat-embed-core` | 9.0.124 | 54 |
-| `org.apache.tomcat.embed:tomcat-embed-core` | 10.1.62 | 54 |
-| `org.apache.tomcat.embed:tomcat-embed-core` | 11.0.29 | 52 |
+| `org.apache.tomcat.embed:tomcat-embed-core` | 9.0.124 | 55 |
+| `org.apache.tomcat.embed:tomcat-embed-core` | 10.1.62 | 55 |
+| `org.apache.tomcat.embed:tomcat-embed-core` | 11.0.29 | 53 |
 | `io.undertow:undertow-servlet` | 1.4.28.Final | 17 |
 | `io.undertow:undertow-servlet` | 2.0.42.Final | 17 |
 | `io.undertow:undertow-servlet` | 2.2.39.Final | 17 |
@@ -237,18 +326,65 @@ before the hooked code existed). `never`: not reported.
 | `org.eclipse.jetty.ee11:jetty-ee11-servlet` | 12.1.15 | 29 |
 | `org.eclipse.jetty.ee9:jetty-ee9-nested` | 12.0.41 | 14 |
 | `org.eclipse.jetty.ee8:jetty-ee8-nested` | 12.0.41 | 14 |
-| `xerces:xercesImpl` | 2.9.1 | 1 |
-| `xerces:xercesImpl` | 2.11.0 | 1 |
-| `xerces:xercesImpl` | 2.12.2 | 1 |
+| `xerces:xercesImpl` | 2.9.1 | 2 |
+| `xerces:xercesImpl` | 2.11.0 | 2 |
+| `xerces:xercesImpl` | 2.12.2 | 2 |
 | `javax.activation:activation` | 1.1.1 | 1 |
 | `com.sun.activation:javax.activation` | 1.2.0 | 1 |
 | `jakarta.activation:jakarta.activation-api` | 1.2.2 | 1 |
 | `jakarta.activation:jakarta.activation-api` | 2.0.1 | 1 |
 | `jakarta.activation:jakarta.activation-api` | 2.1.3 | 1 |
-| `com.h2database:h2` | 1.4.197 | 38 |
-| `com.h2database:h2` | 1.4.200 | 38 |
-| `com.h2database:h2` | 2.1.214 | 26 |
-| `com.h2database:h2` | 2.3.232 | 26 |
+| `com.h2database:h2` | 1.4.197 | 39 |
+| `com.h2database:h2` | 1.4.200 | 39 |
+| `com.h2database:h2` | 2.1.214 | 27 |
+| `com.h2database:h2` | 2.3.232 | 27 |
+| `com.unboundid:unboundid-ldapsdk` | 3.2.1 | 2 |
+| `com.unboundid:unboundid-ldapsdk` | 7.0.7 | 2 |
+| `org.apache.directory.api:api-ldap-model` | 1.0.3 | 5 |
+| `org.apache.directory.api:api-ldap-model` | 2.1.9 | 7 |
+| `org.ldaptive:ldaptive` | 2.3.2 | 1 |
+| `net.sf.saxon:Saxon-HE` | 9.9.1-8 | 9 |
+| `net.sf.saxon:Saxon-HE` | 12.9 | 11 |
+| `net.sf.saxon:Saxon-HE` | 13.1 | 11 |
+| `org.hibernate:hibernate-core` | 4.3.11.Final | 6 |
+| `org.hibernate:hibernate-core` | 5.0.12.Final | 6 |
+| `org.hibernate:hibernate-core` | 5.2.18.Final | 14 |
+| `org.hibernate:hibernate-core` | 5.6.15.Final | 20 |
+| `org.hibernate.orm:hibernate-core` | 6.6.59.Final | 16 |
+| `org.hibernate.orm:hibernate-core` | 7.4.18.Final | 17 |
+| `org.eclipse.persistence:org.eclipse.persistence.jpa` | 2.7.16 | 3 |
+| `org.apache.openjpa:openjpa-persistence` | 3.2.2 | 3 |
+| `com.datastax.cassandra:cassandra-driver-core` | 3.11.5 | 5 |
+| `com.datastax.oss:java-driver-core` | 4.17.0 | 1 |
+| `org.neo4j.driver:neo4j-java-driver` | 1.7.5 | 5 |
+| `org.neo4j.driver:neo4j-java-driver` | 4.4.20 | 5 |
+| `org.neo4j.driver:neo4j-java-driver` | 5.28.16 | 3 |
+| `org.mongodb:mongodb-driver-core` | 5.17.0 | 1 |
+| `co.elastic.clients:elasticsearch-java` | 7.17.29 | 1 |
+| `co.elastic.clients:elasticsearch-java` | 8.19.27 | 1 |
+| `co.elastic.clients:elasticsearch-java` | 9.6.0 | 1 |
+| `com.jfinal:enjoy` | 4.9.21 | 18 |
+| `com.jfinal:enjoy` | 5.3.0 | 20 |
+| `com.mitchellbosecke:pebble` | 2.4.0 | 6 |
+| `io.pebbletemplates:pebble` | 3.1.6 | 7 |
+| `io.pebbletemplates:pebble` | 4.2.2 | 7 |
+| `com.hubspot.jinjava:jinjava` | 2.7.7 | 8 |
+| `com.hubspot.jinjava:jinjava` | 2.8.5 | 8 |
+| `com.ibeetl:beetl` | 2.9.10 | 6 |
+| `com.ibeetl:beetl-core` | 3.21.3.RELEASE | 4 |
+| `org.rythmengine:rythm-engine` | 1.4.2 | 8 |
+| `com.github.jknack:handlebars` | 4.3.1 | 6 |
+| `com.github.jknack:handlebars` | 4.6.1 | 6 |
+| `org.antlr:ST4` | 4.3.4 | 15 |
+| `org.apache.camel:camel-core` | 2.25.4 | 3 |
+| `org.apache.camel:camel-core-languages` | 3.14.10 | 5 |
+| `org.apache.camel:camel-core-languages` | 3.22.4 | 5 |
+| `org.apache.camel:camel-core-languages` | 4.24.0 | 5 |
+| `org.drools:drools-compiler` | 7.74.1.Final | 1 |
+| `org.drools:drools-compiler` | 8.44.2.Final | 1 |
+| `org.graalvm.sdk:graal-sdk` | 20.3.9 | 2 |
+| `org.graalvm.sdk:graal-sdk` | 22.3.5 | 2 |
+| `org.graalvm.polyglot:polyglot` | 25.0.1 | 2 |
 | `mysql:mysql-connector-java` | 5.1.49 | 68 |
 | `com.mysql:mysql-connector-j` | 8.0.33 | 56 |
 | `com.mysql:mysql-connector-j` | 9.7.0 | 56 |
@@ -264,17 +400,16 @@ before the hooked code existed). `never`: not reported.
 | `com.oracle.database.jdbc:ojdbc8` | 23.26.4.0.0 | 400 |
 | `org.hsqldb:hsqldb` | 2.3.4 | 30 |
 | `org.hsqldb:hsqldb` | 2.7.4 | 34 |
-| `org.apache.derby:derby` | 10.10.2.0 | 73 |
-| `org.apache.derby:derby` | 10.17.1.0 | 72 |
+| `org.apache.derby:derby` | 10.10.2.0 | 74 |
+| `org.apache.derby:derby` | 10.17.1.0 | 73 |
+| `org.apache.felix:org.apache.felix.framework` | 4.6.1 | 4 |
+| `org.apache.felix:org.apache.felix.framework` | 7.0.5 | 5 |
+| `org.eclipse.platform:org.eclipse.osgi` | 3.12.100 | 16 |
+| `org.eclipse.platform:org.eclipse.osgi` | 3.18.600 | 16 |
 
 ## Versions with no hook
 
-Each is listed under `none` in `libraries.toml` with its reason. A reason starting with FINDING
-is a hook that should be fixed.
-
-| Library | Version | Reason |
-|---|---|---|
-| `io.netty:netty-transport-classes-io_uring` | 4.2.22.Final | FINDING: no hook knows this channel, so what it receives and where it connects to is not seen |
+None: every version has at least one hooked method.
 
 ## Hook modules with no library target
 
@@ -283,7 +418,6 @@ Hook modules that rewrite no method of any listed library, from
 
 | Hook module | Why |
 |---|---|
-| `ArchiveHookModule` | Only java.util.zip. |
 | `FileHookModule` | Only java.io, java.nio.file and what is behind them. |
 | `ManageHookModule` | Only the management interface of the JDK. |
 | `ProcessHookModule` | Only java.lang.ProcessImpl. |
@@ -296,29 +430,49 @@ signature); each is a place to check that the hook still covers what it did.
 
 | Library | Hooked in | Not hooked in | Methods |
 |---|---|---|---|
+| `co.elastic.clients:elasticsearch-java` | 7.17.29 | 8.19.27 9.6.0 | `co/elastic/clients/elasticsearch/_types/InlineScript$Builder.source` |
+| `co.elastic.clients:elasticsearch-java` | 8.19.27 | 7.17.29 9.6.0 | `co/elastic/clients/elasticsearch/_types/Script$Builder.source` |
+| `co.elastic.clients:elasticsearch-java` | 9.6.0 | 7.17.29 8.19.27 | `co/elastic/clients/elasticsearch/_types/ScriptSource$Builder.scriptString` |
 | `com.alibaba.fastjson2:fastjson2` | 2.0.40 2.0.66 | 2.0.10 | `com/alibaba/fastjson2/internal/asm/ClassWriter.loadClass` |
 | `com.alibaba:QLExpress` | 3.1.7 | 3.3.4 | `com/ql/util/express/ExpressClassLoader.loadClass` |
 | `com.alibaba:fastjson` | 1.2.47 1.2.68 1.2.83 | 1.2.24 | `com/alibaba/fastjson/parser/ParserConfig.checkAutoType` |
 | `com.alibaba:qlexpress4` | 4.1.4 | 4.0.0 | `com/alibaba/qlexpress4/Express4Runner.addFunctionsDefinedInScript`<br>`com/alibaba/qlexpress4/Express4Runner.executeTemplate` |
+| `com.cedarsoftware:json-io` | 4.119.0 | 4.14.0 4.24.0 | `com/cedarsoftware/io/JsonParser.stringToClass`<br>`com/cedarsoftware/io/JsonParser.typeHoldingItems` |
+| `com.cedarsoftware:json-io` | 4.14.0 | 4.24.0 4.119.0 | `com/cedarsoftware/util/io/MetaUtils.classForName` |
+| `com.cedarsoftware:json-io` | 4.24.0 | 4.14.0 4.119.0 | `com/cedarsoftware/io/JsonParser.loadType` |
 | `com.googlecode.aviator:aviator` | 2.3.3 | 4.2.10 5.4.4 | `com/googlecode/aviator/AviatorEvaluator.innerCompile` |
 | `com.googlecode.aviator:aviator` | 4.2.10 5.4.4 | 2.3.3 | `com/googlecode/aviator/AviatorEvaluatorInstance.compile`<br>`com/googlecode/aviator/AviatorEvaluatorInstance.execute`<br>`com/googlecode/aviator/AviatorEvaluatorInstance.innerCompile` |
 | `com.h2database:h2` | 1.4.197 1.4.200 | 2.1.214 2.3.232 | `org/h2/jdbc/JdbcPreparedStatement.execute`<br>`org/h2/jdbc/JdbcPreparedStatement.executeLargeUpdate`<br>`org/h2/jdbc/JdbcPreparedStatement.executeUpdate` |
+| `com.itextpdf:styled-xml-parser` | 7.1.10 | 9.8.0 | `com/itextpdf/styledxmlparser/resolver/resource/ResourceResolver.retrieveImageExtended`<br>`com/itextpdf/styledxmlparser/resolver/resource/ResourceResolver.retrieveStream`<br>`com/itextpdf/styledxmlparser/resolver/resource/ResourceResolver.retrieveStyleSheet` |
+| `com.itextpdf:styled-xml-parser` | 9.8.0 | 7.1.10 | `com/itextpdf/styledxmlparser/resolver/resource/ResourceResolver.retrieveBytesFromBase64Src` |
 | `com.oracle.database.jdbc:ojdbc8` | 12.2.0.1 | 23.26.4.0.0 | `oracle/jdbc/driver/T2CConnection.prepareCall` |
 | `com.oracle.database.jdbc:ojdbc8` | 23.26.4.0.0 | 12.2.0.1 | `oracle/jdbc/driver/AbstractShardingConnection.prepareCall`<br>`oracle/jdbc/driver/AbstractShardingConnection.prepareStatement`<br>`oracle/jdbc/driver/AbstractTrueCacheConnection.prepareCall`<br>`oracle/jdbc/driver/AbstractTrueCacheConnection.prepareStatement`<br>and 29 more |
+| `io.pebbletemplates:pebble` | 3.1.6 | 4.2.2 | `com/mitchellbosecke/pebble/PebbleEngine.getLiteralTemplate`<br>`com/mitchellbosecke/pebble/loader/StringLoader.getReader`<br>`com/mitchellbosecke/pebble/template/PebbleTemplateImpl.evaluate` |
+| `io.pebbletemplates:pebble` | 4.2.2 | 3.1.6 | `io/pebbletemplates/pebble/PebbleEngine.getLiteralTemplate`<br>`io/pebbletemplates/pebble/loader/StringLoader.getReader`<br>`io/pebbletemplates/pebble/template/PebbleTemplateImpl.evaluate` |
 | `jakarta.activation:jakarta.activation-api` | 1.2.2 | 2.0.1 2.1.3 | `javax/activation/URLDataSource.<init>` |
 | `jakarta.activation:jakarta.activation-api` | 2.0.1 2.1.3 | 1.2.2 | `jakarta/activation/URLDataSource.<init>` |
 | `jakarta.el:jakarta.el-api` | 3.0.3 | 4.0.0 5.0.1 6.0.1 | `javax/el/ELProcessor.eval`<br>`javax/el/ELProcessor.getValue`<br>`javax/el/ELProcessor.setValue` |
 | `jakarta.el:jakarta.el-api` | 4.0.0 5.0.1 6.0.1 | 3.0.3 | `jakarta/el/ELProcessor.eval`<br>`jakarta/el/ELProcessor.getValue`<br>`jakarta/el/ELProcessor.setValue` |
 | `javax.servlet:javax.servlet-api` | 4.0.1 | 3.0.1 3.1.0 | `javax/servlet/http/HttpFilter.doFilter` |
+| `net.lingala.zip4j:zip4j` | 1.3.3 | 2.1.4 2.12.0 | `net/lingala/zip4j/unzip/UnzipEngine.<init>` |
+| `net.lingala.zip4j:zip4j` | 2.1.4 2.12.0 | 1.3.3 | `net/lingala/zip4j/io/inputstream/ZipInputStream.close`<br>`net/lingala/zip4j/io/inputstream/ZipInputStream.getNextEntry`<br>`net/lingala/zip4j/tasks/AbstractExtractFileTask.extractFile` |
+| `net.sf.saxon:Saxon-HE` | 12.9 13.1 | 9.9.1-8 | `net/sf/saxon/lib/CatalogResourceResolver.resolve`<br>`net/sf/saxon/lib/DirectResourceResolver.resolve` |
 | `org.apache.activemq:activemq-client` | 5.15.16 5.17.3 5.19.12 6.4.0 | 5.8.0 | `org/apache/activemq/openwire/v10/BaseDataStreamMarshaller.createThrowable`<br>`org/apache/activemq/openwire/v11/BaseDataStreamMarshaller.createThrowable`<br>`org/apache/activemq/openwire/v12/BaseDataStreamMarshaller.createThrowable` |
 | `org.apache.activemq:activemq-client` | 5.8.0 | 5.15.16 5.17.3 5.19.12 6.4.0 | `org/apache/activemq/openwire/v8/BaseDataStreamMarshaller.createThrowable` |
 | `org.apache.activemq:activemq-openwire-legacy` | 5.15.16 5.17.3 5.19.12 6.4.0 | 5.8.0 | `org/apache/activemq/openwire/v8/BaseDataStreamMarshaller.createThrowable` |
+| `org.apache.ant:ant` | 1.10.15 | 1.7.1 | `org/apache/tools/ant/util/SplitClassLoader.loadClass` |
+| `org.apache.commons:commons-compress` | 1.21 | 1.4.1 1.28.0 | `org/apache/commons/compress/archivers/examples/Expander.lambda$expand$2`<br>`org/apache/commons/compress/archivers/examples/Expander.lambda$expand$4` |
+| `org.apache.commons:commons-compress` | 1.21 1.28.0 | 1.4.1 | `org/apache/commons/compress/archivers/arj/ArjArchiveInputStream.close`<br>`org/apache/commons/compress/archivers/arj/ArjArchiveInputStream.getNextEntry`<br>`org/apache/commons/compress/archivers/examples/Expander.lambda$expand$0`<br>`org/apache/commons/compress/archivers/sevenz/SevenZFile.close`<br>and 4 more |
+| `org.apache.commons:commons-compress` | 1.28.0 | 1.4.1 1.21 | `org/apache/commons/compress/archivers/examples/Expander.lambda$expand$3`<br>`org/apache/commons/compress/archivers/examples/Expander.lambda$expand$5` |
 | `org.apache.commons:commons-jexl` | 2.1.1 | 2.0.1 | `org/apache/commons/jexl2/UnifiedJEXL.createTemplate` |
-| `org.apache.commons:commons-jexl3` | 3.2.1 3.5.0 3.7.1 | 3.0 | `org/apache/commons/jexl3/internal/Source.<init>` |
-| `org.apache.commons:commons-jexl3` | 3.7.1 | 3.0 3.2.1 3.5.0 | `org/apache/commons/jexl3/internal/introspection/RecordGetExecutor.<init>` |
 | `org.apache.commons:commons-text` | 1.9 1.15.0 | 1.2 | `org/apache/commons/text/StringSubstitutor.resolveVariable` |
-| `org.apache.derby:derby` | 10.10.2.0 | 10.17.1.0 | `org/apache/derby/jdbc/AutoloadedDriver.connect`<br>`org/apache/derby/jdbc/Driver20.connect`<br>`org/apache/derby/jdbc/EmbeddedDriver.connect` |
+| `org.apache.derby:derby` | 10.10.2.0 | 10.17.1.0 | `org/apache/derby/jdbc/AutoloadedDriver.connect`<br>`org/apache/derby/jdbc/Driver20.connect`<br>`org/apache/derby/jdbc/EmbeddedDriver.connect`<br>`org/apache/derby/jdbc/InternalDriver.connect` |
 | `org.apache.derby:derby` | 10.17.1.0 | 10.10.2.0 | `org/apache/derby/iapi/jdbc/AutoloadedDriver.connect`<br>`org/apache/derby/iapi/jdbc/InternalDriver.connect` |
+| `org.apache.dubbo:dubbo-common` | 2.7.23 | 3.3.8 | `org/apache/dubbo/common/utils/PojoUtils.realize0` |
+| `org.apache.dubbo:dubbo-common` | 3.3.8 | 2.7.23 | `org/apache/dubbo/common/utils/DefaultSerializeClassChecker.loadClass` |
+| `org.apache.felix:org.apache.felix.framework` | 7.0.5 | 4.6.1 | `org/apache/felix/framework/BundleWiringImpl$1.loadClass` |
+| `org.apache.fory:fory-core` | 1.7.8 | 0.12.3 | `org/apache/fory/resolver/TypeResolver.loadClass` |
+| `org.apache.fury:fury-core` | 0.10.3 | 0.5.1 | `org/apache/fury/util/ClassLoaderUtils$FuryJarClassLoader.loadClass` |
 | `org.apache.groovy:groovy` | 4.0.31 | 5.0.8 | `org/codehaus/groovy/reflection/SunClassLoader.loadClass` |
 | `org.apache.logging.log4j:log4j-core` | 2.0 | 2.14.1 2.26.1 | `org/apache/logging/log4j/core/util/BundleResourceLoader.loadClass`<br>`org/apache/logging/log4j/core/util/ClassLoaderResourceLoader.loadClass` |
 | `org.apache.spark:spark-core_2.12` | 2.4.8 | 3.5.10 | `org/spark_project/jetty/continuation/ContinuationFilter.doFilter`<br>`org/spark_project/jetty/http/MultiPartFormInputStream$MultiPart.getSubmittedFileName`<br>`org/spark_project/jetty/server/HttpInput.read`<br>`org/spark_project/jetty/server/HttpOutput.write`<br>and 30 more |
@@ -336,6 +490,7 @@ signature); each is a place to check that the hook still covers what it did.
 | `org.apache.velocity:velocity` | 1.7 | 1.5 | `org/apache/velocity/runtime/RuntimeInstance.evaluate` |
 | `org.apache.velocity:velocity-engine-core` | 2.4.1 | 2.0 2.3 | `org/apache/velocity/runtime/resource/loader/DefaultDatabaseObjectsFactory.prepareStatement` |
 | `org.codehaus.groovy:groovy` | 3.0.25 | 2.4.21 | `groovy/lang/GroovyClassLoader$InnerLoader.loadClass`<br>`org/codehaus/groovy/runtime/ProxyGeneratorAdapter$InnerLoader.loadClass` |
+| `org.conscrypt:conscrypt-openjdk-uber` | 1.0.0 2.5.2 | 2.10.0 | `org/conscrypt/ConscryptFileDescriptorSocket$SSLInputStream.read`<br>`org/conscrypt/ConscryptFileDescriptorSocket.getInputStream` |
 | `org.eclipse.jetty.ee10:jetty-ee10-servlet` | 12.1.15 | 12.0.41 | `org/eclipse/jetty/ee10/servlet/Dispatcher$ParameterRequestWrapper.getRequestDispatcher`<br>`org/eclipse/jetty/ee10/servlet/util/ServletInputStreamWrapper.read` |
 | `org.eclipse.jetty:jetty-http` | 9.4.57.v20241219 | 10.0.26 11.0.26 12.0.41 12.1.15 | `org/eclipse/jetty/http/MultiPartFormInputStream$MultiPart.getSubmittedFileName` |
 | `org.eclipse.jetty:jetty-server` | 10.0.26 11.0.26 | 9.4.57.v20241219 | `org/eclipse/jetty/server/MultiPartFormInputStream$MultiPart.getSubmittedFileName`<br>`org/eclipse/jetty/server/MultiPartInputStreamParser$MultiPart.getSubmittedFileName` |
@@ -344,11 +499,16 @@ signature); each is a place to check that the hook still covers what it did.
 | `org.elasticsearch:elasticsearch` | 8.19.23 9.6.0 | 7.17.29 | `org/elasticsearch/plugins/UberModuleClassLoader.loadClass` |
 | `org.freemarker:freemarker` | 2.3.34 | 2.3.18 2.3.22 | `freemarker/ext/jakarta/servlet/IncludePage$CustomParamsRequest.getParameter`<br>`freemarker/ext/jakarta/servlet/IncludePage$CustomParamsRequest.getParameterMap`<br>`freemarker/ext/jakarta/servlet/IncludePage$CustomParamsRequest.getParameterValues` |
 | `org.glassfish:jakarta.el` | 3.0.4 | 4.0.2 | `javax/el/ELProcessor.eval`<br>`javax/el/ELProcessor.getValue`<br>`javax/el/ELProcessor.setValue` |
+| `org.hibernate:hibernate-core` | 5.2.18.Final 5.6.15.Final | 4.3.11.Final 5.0.12.Final | `org/hibernate/engine/spi/SessionDelegatorBaseImpl.createQuery`<br>`org/hibernate/internal/AbstractSharedSessionContract.createQuery` |
+| `org.hibernate:hibernate-core` | 5.6.15.Final | 4.3.11.Final 5.0.12.Final 5.2.18.Final | `org/hibernate/engine/spi/SessionLazyDelegator.createQuery` |
 | `org.hsqldb:hsqldb` | 2.7.4 | 2.3.4 | `org/hsqldb/jdbc/JDBCStatement.executeLargeUpdate` |
 | `org.jruby:jruby-core` | 9.4.16.1 10.1.3.1 | 1.7.27 | `org/jruby/embed/osgi/OSGiIsolatedScriptingContainer$BundleGetResources.loadClass`<br>`org/jruby/util/ClassesLoader.loadClass`<br>`org/jruby/util/OneShotClassLoader.loadClass`<br>`org/jruby/util/SelfFirstJRubyClassLoader.loadClass` |
 | `org.mariadb.jdbc:mariadb-java-client` | 2.7.11 | 3.5.11 | `org/mariadb/jdbc/Driver.connect`<br>`org/mariadb/jdbc/MariaDbConnection.prepareCall`<br>`org/mariadb/jdbc/MariaDbConnection.prepareStatement`<br>`org/mariadb/jdbc/MariaDbDatabaseMetaData.executeQuery`<br>and 5 more |
 | `org.mariadb.jdbc:mariadb-java-client` | 3.5.11 | 2.7.11 | `org/mariadb/jdbc/BasePreparedStatement.addBatch`<br>`org/mariadb/jdbc/BasePreparedStatement.execute`<br>`org/mariadb/jdbc/BasePreparedStatement.executeLargeUpdate`<br>`org/mariadb/jdbc/BasePreparedStatement.executeQuery`<br>and 10 more |
 | `org.mvel:mvel2` | 2.4.15.Final 2.6.0.Final | 2.1.3.Final | `org/mvel2/jsr223/MvelScriptEngine.compile`<br>`org/mvel2/jsr223/MvelScriptEngine.eval` |
+| `org.neo4j.driver:neo4j-java-driver` | 1.7.5 | 4.4.20 5.28.16 | `org/neo4j/driver/v1/Statement.<init>` |
+| `org.neo4j.driver:neo4j-java-driver` | 1.7.5 4.4.20 | 5.28.16 | `org/neo4j/driver/internal/shaded/io/netty/channel/DefaultChannelPipeline.fireChannelRead`<br>`org/neo4j/driver/internal/shaded/io/netty/handler/ssl/ReferenceCountedOpenSslEngine.unwrap` |
+| `org.neo4j.driver:neo4j-java-driver` | 4.4.20 5.28.16 | 1.7.5 | `org/neo4j/driver/Query.<init>` |
 | `org.openjdk.nashorn:nashorn-core` | 15.0 | 15.7 | `org/openjdk/nashorn/internal/runtime/linker/JavaAdapterClassLoader$2.loadClass` |
 | `org.openjdk.nashorn:nashorn-core` | 15.7 | 15.0 | `org/openjdk/nashorn/internal/runtime/linker/JavaAdapterClassLoader$1.loadClass` |
 | `org.python:jython-slim` | 2.7.2 | 2.7.5 | `org/python/util/PyFilter.doFilter`<br>`org/python/util/PyServlet.service` |

@@ -36,3 +36,27 @@ unit = "KnownBugHookModule"
 class = "org/elasticsearch/transport/Lz4TransportDecompressor"
 check = "never"
 why = "Elasticsearch 9.6 decodes from a buffer that ends where the block ends, so there is nothing to stop."
+
+[[pair]]
+unit = "CreateHookModule"
+class = "org/apache/dubbo/common/utils/PojoUtils"
+check = "never"
+why = "Dubbo 3.2 and later look for the class in DefaultSerializeClassChecker, which has a hook of its own."
+
+[[pair]]
+unit = "CreateHookModule"
+class = "org/apache/fory/resolver/TypeResolver"
+check = "absent"
+why = "In Fory before 1.0 this is an interface without code, and ClassResolver, which is hooked, looks for the class."
+
+[[pair]]
+unit = "EvaluateHookModule"
+class = "co/elastic/clients/elasticsearch/_types/Script$Builder"
+check = "never"
+why = "The text of a script goes into InlineScript in version 7 and into ScriptSource from version 9 on. Both are hooked."
+
+[[pair]]
+unit = "EvaluateHookModule"
+class = "com/mitchellbosecke/pebble/PebbleEngine"
+check = "absent"
+why = "getLiteralTemplate came with Pebble 3. Before that a StringLoader hands out the text, and it is hooked."

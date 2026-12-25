@@ -152,7 +152,9 @@
     "when": "解析上传信息或接收文件内容时",
     "fields": "检查提交名称、内容类型及接收该文件的业务功能。",
     "limit": "仅凭文件名无法证明文件类型或实际部署位置。",
-    "methods": [],
+    "methods": [
+      "afterUploadName"
+    ],
     "older_methods": [
       "beforeFileUpload",
       "beforeWebdavUpload",
@@ -241,8 +243,11 @@
       "afterAccept",
       "afterStreamOpen",
       "afterReceive",
-      "afterNativeReceive",
-      "beforeReceive"
+      "beforeReceive",
+      "beforeNettyRead",
+      "afterHandle",
+      "beforeSign",
+      "afterSign"
     ],
     "older_methods": [
       "beforeContainerRequest",
@@ -280,7 +285,8 @@
     "fields": "核对语句结构、绑定参数、替换来源与数据库类型。",
     "limit": "输入里有 SQL 关键字不能单独证明查询结构已改变。",
     "methods": [
-      "beforeSql"
+      "beforeSql",
+      "beforeQuery"
     ],
     "older_methods": [
       "beforeMyBatisBoundSql",
