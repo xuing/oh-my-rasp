@@ -14,6 +14,8 @@ import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.security.KeyStore;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
@@ -37,11 +39,8 @@ public final class OwnServers {
         void connect(String host, int port) throws Exception;
     }
 
-    private static Connecting connecting = (host, port) -> new Socket(host, port).close();
-
-    static void connecting(Connecting other) {
-        connecting = other;
-    }
+    /** The ports of a server that has more than one, by the kind of connection that they are for. */
+    static final Map<String, Integer> DOORS = new HashMap<>();
 
     public static void main(String[] args) throws Exception {
         run(args[0].equals("own protocol") ? listen() : serve(args[0].equals("https") ? secure(args[1]) : HttpServer.create()));
@@ -78,15 +77,19 @@ public final class OwnServers {
         return server.getAddress().getPort();
     }
 
-    private static HttpServer secure(String keys) throws Exception {
+    static KeyManagerFactory keys(String file) throws Exception {
         KeyStore store = KeyStore.getInstance("PKCS12");
-        try (InputStream in = Files.newInputStream(Paths.get(keys))) {
+        try (InputStream in = Files.newInputStream(Paths.get(file))) {
             store.load(in, "changeit".toCharArray());
         }
         KeyManagerFactory factory = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
         factory.init(store, "changeit".toCharArray());
+        return factory;
+    }
+
+    private static HttpServer secure(String keys) throws Exception {
         SSLContext context = SSLContext.getInstance("TLS");
-        context.init(factory.getKeyManagers(), null, null);
+        context.init(keys(keys).getKeyManagers(), null, null);
         HttpsServer server = HttpsServer.create();
         server.setHttpsConfigurator(new HttpsConfigurator(context));
         return server;
@@ -110,7 +113,12 @@ public final class OwnServers {
     }
 
     static String answer(String what, String value) {
-        Callable<String> work = () -> work(what, value);
+        return answer(what, value, (host, port) -> new Socket(host, port).close());
+    }
+
+    static String answer(String what, String value, Connecting connecting) {
+        if (what.equals("where is")) return "done " + DOORS.get(value);
+        Callable<String> work = () -> work(what, value, connecting);
         FutureTask<String> task = new FutureTask<>(work);
         QUEUE.add(task);
         try {
@@ -122,7 +130,7 @@ public final class OwnServers {
         }
     }
 
-    private static String work(String what, String value) throws Exception {
+    private static String work(String what, String value, Connecting connecting) throws Exception {
         switch (what) {
             case "read":
                 return "read " + (Files.readAllBytes(Paths.get("files/" + value)).length > 0);
@@ -165,14 +173,14 @@ public final class OwnServers {
         return said.trim();
     }
 
-    private static String text(InputStream in) throws IOException {
+    static String text(InputStream in) throws IOException {
         ByteArrayOutputStream text = new ByteArrayOutputStream();
         for (int next; (next = in.read()) >= 0; ) text.write(next);
         return text.toString("UTF-8");
     }
 
     /** The value in {@code {"value": "..."}}. */
-    private static String unquoted(String document) {
+    static String unquoted(String document) {
         return document.substring(document.indexOf(':') + 1, document.lastIndexOf('}')).trim().replaceAll("^\"|\"$", "").replace("\\/", "/").replace("\\\"", "\"");
     }
 }

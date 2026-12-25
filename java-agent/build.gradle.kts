@@ -141,14 +141,24 @@ tasks.register<Sync>("stageLibrariesProbe") {
     into(layout.buildDirectory.dir("libraries-probe"))
 }
 
-// Netty, with the native code that goes past the platform, for the servers without servlets.
-val nettyVersions = listOf("4.1.138.Final", "4.2.20.Final")
-tasks.register<Sync>("stageNettyProbe") {
-    for (version in nettyVersions) {
-        val library = rootProject.dependencies.create("io.netty:netty-transport-native-epoll:$version:linux-x86_64")
-        into("netty-$version") { from(rootProject.configurations.detachedConfiguration(library)) }
+// What the servers without servlets are made of, and a Tomcat with WebSocket. Netty comes with its native code that goes past
+// the platform, and the newer one with the engines for TLS that stand in for that of the platform.
+tasks.register<Sync>("stageOwnServersProbe") {
+    val old = "4.1.138.Final"
+    val new = "4.2.20.Final"
+    val tomcat = "9.0.125"
+    val servers = mapOf(
+        "netty-4.1" to listOf("io.netty:netty-codec-http2:$old", "io.netty:netty-transport-native-epoll:$old:linux-x86_64"),
+        "netty-4.2" to listOf("io.netty:netty-codec-http2:$new", "io.netty:netty-transport-native-epoll:$new:linux-x86_64",
+            "io.netty:netty-transport-native-io_uring:$new:linux-x86_64",
+            "io.netty:netty-tcnative-classes:2.0.86.Final", "io.netty:netty-tcnative-boringssl-static:2.0.86.Final:linux-x86_64",
+            "org.conscrypt:conscrypt-openjdk-uber:2.5.2", "org.bouncycastle:bctls-jdk18on:1.87", "org.wildfly.openssl:wildfly-openssl:2.3.0.Final"),
+        "tomcat" to listOf("org.apache.tomcat.embed:tomcat-embed-websocket:$tomcat", "org.apache.tomcat:tomcat-coyote-ffm:$tomcat@jar"),
+    )
+    for ((server, libraries) in servers) {
+        into(server) { from(rootProject.configurations.detachedConfiguration(*libraries.map { rootProject.dependencies.create(it) }.toTypedArray())) }
     }
-    into(layout.buildDirectory.dir("netty-probe"))
+    into(layout.buildDirectory.dir("own-servers-probe"))
 }
 
 // A real transport codec for the isolated release check; it is outside the agent classpaths.
