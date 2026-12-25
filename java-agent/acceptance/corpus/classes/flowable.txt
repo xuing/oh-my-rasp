@@ -1,0 +1,38 @@
+# The test classes of flowable that together show every kind of operation its complete suite shows.
+# Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
+# 35 of 126 classes, 100 of 206 seconds, 194 kinds.
+org.flowable.engine.test.api.history.ChangeHistoryLevelTest
+org.flowable.engine.test.api.history.HistoricProcessInstanceAndVariablesQueryTest
+org.flowable.engine.test.api.history.HistoricProcessInstanceQueryAndWithExceptionTest
+org.flowable.engine.test.api.history.HistoricProcessInstanceQueryTest
+org.flowable.engine.test.api.history.HistoricTaskAndVariablesQueryTest
+org.flowable.engine.test.api.history.HistoryLevelServiceTest
+org.flowable.engine.test.api.history.HistoryServiceTaskLogTest
+org.flowable.engine.test.api.history.ProcessInstanceLogQueryTest
+org.flowable.engine.test.api.runtime.ExecutionQueryTest
+org.flowable.engine.test.api.runtime.ProcessInstanceAndVariablesQueryTest
+org.flowable.engine.test.api.runtime.ProcessInstanceSuspensionTest
+org.flowable.engine.test.api.runtime.RuntimeActivityInstanceTest
+org.flowable.engine.test.api.runtime.RuntimeServiceTest
+org.flowable.engine.test.api.task.DelegateTaskTest
+org.flowable.engine.test.api.task.TaskServiceTest
+org.flowable.engine.test.api.variables.VariableInstanceValueModifierBpmnTest
+org.flowable.engine.test.api.variables.VariablesTest
+org.flowable.examples.variables.VariablesTest
+org.flowable.rest.api.engine.variable.QueryVariableTest
+org.flowable.rest.api.history.HistoricDetailCollectionResourceTest
+org.flowable.rest.api.jpa.JpaRestTest
+org.flowable.rest.service.api.form.FormDataResourceTest
+org.flowable.rest.service.api.history.HistoricProcessInstanceQueryResourceTest
+org.flowable.rest.service.api.history.HistoricTaskInstanceQueryResourceTest
+org.flowable.rest.service.api.history.HistoricVariableInstanceQueryResourceTest
+org.flowable.rest.service.api.management.BatchCollectionResourceTest
+org.flowable.rest.service.api.repository.DeploymentResourceTest
+org.flowable.rest.service.api.runtime.ExecutionQueryResourceTest
+org.flowable.rest.service.api.runtime.ProcessInstanceCollectionResourceTest
+org.flowable.rest.service.api.runtime.ProcessInstanceDiagramResourceTest
+org.flowable.rest.service.api.runtime.ProcessInstanceQueryResourceTest
+org.flowable.rest.service.api.runtime.SignalsResourceTest
+org.flowable.rest.service.api.runtime.TaskQueryResourceTest
+org.flowable.rest.service.api.runtime.TaskVariablesCollectionResourceTest
+org.flowable.rest.service.api.runtime.VariableInstanceQueryResourceTest

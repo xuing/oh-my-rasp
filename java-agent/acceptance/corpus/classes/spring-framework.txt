@@ -1,6 +1,6 @@
 # The test classes of spring-framework that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 81 of 176 classes, 46 of 56 seconds, 236 kinds.
+# 79 of 179 classes, 40 of 48 seconds, 236 kinds.
 org.springframework.aot.generate.AccessControlTests
 org.springframework.aot.generate.DefaultGenerationContextTests
 org.springframework.aot.generate.FileSystemGeneratedFilesTests
@@ -15,7 +15,6 @@ org.springframework.aot.hint.ReflectionHintsTests
 org.springframework.aot.hint.ResourceHintsTests
 org.springframework.aot.hint.RuntimeHintsTests
 org.springframework.aot.hint.annotation.ReflectiveRuntimeHintsRegistrarTests
-org.springframework.aot.hint.predicate.ResourceHintsPredicatesTests
 org.springframework.aot.hint.support.KotlinDetectorRuntimeHintsTests
 org.springframework.aot.nativex.BasicJsonWriterTests
 org.springframework.aot.nativex.FileNativeConfigurationWriterTests
@@ -27,7 +26,6 @@ org.springframework.core.ConventionsTests
 org.springframework.core.CoroutinesUtilsTests
 org.springframework.core.GenericTypeResolverTests
 org.springframework.core.MethodParameterKotlinTests
-org.springframework.core.MethodParameterTests
 org.springframework.core.ReactiveAdapterRegistryTests
 org.springframework.core.annotation.AnnotationUtilsTests
 org.springframework.core.annotation.MergedAnnotationClassLoaderTests
@@ -50,7 +48,7 @@ org.springframework.core.io.buffer.DataBufferUtilsTests
 org.springframework.core.io.buffer.JettyDataBufferTests
 org.springframework.core.io.support.PathMatchingResourcePatternResolverTests
 org.springframework.core.io.support.PropertySourceProcessorTests
-org.springframework.core.io.support.ResourceArrayPropertyEditorTests
+org.springframework.core.io.support.SpringFactoriesLoaderKotlinTests
 org.springframework.core.retry.MaxRetriesRetryPolicyTests
 org.springframework.core.retry.RetryTemplateTests
 org.springframework.core.retry.support.RetryTaskTests
@@ -58,6 +56,7 @@ org.springframework.core.style.ToStringCreatorTests
 org.springframework.core.task.SimpleAsyncTaskExecutorTests
 org.springframework.core.type.AnnotationMetadataTests
 org.springframework.core.type.AspectJTypeFilterTests
+org.springframework.core.type.StandardAnnotationMetadataTests
 org.springframework.core.type.StandardClassMetadataMemberClassTests
 org.springframework.core.type.StandardMethodMetadataTests
 org.springframework.core.type.classreading.DefaultAnnotationMetadataTests
@@ -81,4 +80,3 @@ org.springframework.util.function.ThrowingSupplierTests
 org.springframework.util.xml.StaxEventHandlerTests
 org.springframework.util.xml.StaxEventXMLReaderTests
 org.springframework.util.xml.StaxSourceTests
-org.springframework.util.xml.StaxStreamXMLReaderTests

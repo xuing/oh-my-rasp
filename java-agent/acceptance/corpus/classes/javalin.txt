@@ -1,0 +1,32 @@
+# The test classes of javalin that together show every kind of operation its complete suite shows.
+# Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
+# 29 of 91 classes, 25 of 35 seconds, 202 kinds.
+io.javalin.TestCompression
+io.javalin.TestConcurrencyUtil
+io.javalin.TestConfiguration
+io.javalin.TestConfigureServletContextHandler
+io.javalin.TestCookieStore
+io.javalin.TestCorsUtils
+io.javalin.TestCustomJetty
+io.javalin.TestDependencyUtil
+io.javalin.TestEtags
+io.javalin.TestFuture
+io.javalin.TestGlobalGlobalHeaderConfigPlugin
+io.javalin.TestHttpAllowedMethodsPlugin
+io.javalin.TestJavalinJackson3
+io.javalin.TestJson
+io.javalin.TestMaxRequestSize
+io.javalin.TestMocking
+io.javalin.TestMultipartForms
+io.javalin.TestRateLimitPlugin
+io.javalin.TestRedirectToLowercasePathPlugin
+io.javalin.TestRoutesConfig
+io.javalin.TestUnixSocketConnector
+io.javalin.TestWebBrowser
+io.javalin.javalinvue.TestJavalinVueBrowser
+io.javalin.javalinvue.TestJavalinVueResolution
+io.javalin.javalinvue.TestVuePathMaster
+io.javalin.routeoverview.TestRouteOverviewInKotlin
+io.javalin.staticfiles.TestStaticFilesPathTraversal
+io.javalin.websocket.TestWebSocket
+io.javalin.websocket.TestWebSocketHttp2

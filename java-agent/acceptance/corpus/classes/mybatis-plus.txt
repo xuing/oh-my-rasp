@@ -1,0 +1,28 @@
+# The test classes of mybatis-plus that together show every kind of operation its complete suite shows.
+# Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
+# 25 of 51 classes, 16 of 21 seconds, 108 kinds.
+com.baomidou.mybatisplus.core.MethodTest
+com.baomidou.mybatisplus.core.MybatisConfigurationTest
+com.baomidou.mybatisplus.core.MybatisParameterHandlerTest
+com.baomidou.mybatisplus.core.MybatisPlusVersionTest
+com.baomidou.mybatisplus.core.MybatisXMLConfigBuilderTest
+com.baomidou.mybatisplus.core.MybatisXMLMapperBuilderTest
+com.baomidou.mybatisplus.core.conditions.AbstractWrapperTest
+com.baomidou.mybatisplus.core.conditions.UpdateWrapperIncrDecrTest
+com.baomidou.mybatisplus.core.conditions.query.QueryWrapperTest
+com.baomidou.mybatisplus.core.handlers.CompositeEnumTypeHandlerTest
+com.baomidou.mybatisplus.core.handlers.MetaObjectHandlerTest
+com.baomidou.mybatisplus.core.override.MybatisMapperMethodTest
+com.baomidou.mybatisplus.core.plugins.InterceptorIgnoreHelperTest
+com.baomidou.mybatisplus.core.spi.CompatibleSetTest
+com.baomidou.mybatisplus.core.toolkit.AESTest
+com.baomidou.mybatisplus.core.toolkit.SequenceTest
+com.baomidou.mybatisplus.core.toolkit.TableNameParserTest
+com.baomidou.mybatisplus.extension.ddl.DdlHelperTest
+com.baomidou.mybatisplus.extension.handlers.GsonTypeHandlerTest
+com.baomidou.mybatisplus.extension.handlers.Jackson3TypeHandlerTest
+com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandlerTest
+com.baomidou.mybatisplus.extension.plugins.datasource.ShardingDatasourceTest
+com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptorTest
+com.baomidou.mybatisplus.extension.plugins.pagination.dialects.IDialectTest
+com.baomidou.mybatisplus.test.convention.TestConventionTest
