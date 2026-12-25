@@ -106,7 +106,7 @@ class GatesTest(unittest.TestCase):
         self.assertIn("agent-probes", ids(["java-agent/shared/src/main/java/X.java"], slow=True))
         # The agent-daemon contract examples are read by the agent's tests and by the daemon's tests.
         self.assertEqual(ids(["java-agent/contracts/agent-daemon/control/mode-block.json"]), ["docs", "agent", "daemon"])
-        self.assertEqual(ids(["java-agent/probes/file-read/check.py"]), ["docs", "probe-registry", "probe:file-read"])
+        self.assertEqual(ids(["java-agent/probes/linkage/check.py"]), ["docs", "probe-registry", "probe:linkage"])
         # The library list and the recorded hook maps are inputs of the hook-targets probe and of a generated doc.
         for path in ("java-agent/probes/hook-targets/libraries.toml", "java-agent/probes/hook-targets/recorded/primary.txt"):
             self.assertEqual(ids([path]), ["docs", "probe-registry", "probe:hook-targets"])

@@ -173,7 +173,7 @@ class AnchorTest(unittest.TestCase):
         self.assertEqual(check_docs.heading_anchors("- item\n---\n| a |\n|---|"), set())  # a rule, not a heading
 
     def test_real_anchor_targets(self) -> None:
-        self.assertIn("process-launches", check_docs.anchors_of("docs/detection.md"))
+        self.assertIn("outside-an-http-request", check_docs.anchors_of("docs/detection.md"))
         self.assertIn("rule-scope", check_docs.anchors_of("java-agent/docs/DETECTION-COVERAGE.md"))
 
 
@@ -321,10 +321,10 @@ class RealLedgerTest(unittest.TestCase):
     def test_weblogic_upload_row(self) -> None:
         row = self.row("weblogic/2894-java8.sh")
         self.assertEqual(self.problems(row), [])
-        [problem] = self.problems(row.replace("writeFile_script", "java8_file_script_write"))
+        [problem] = self.problems(row.replace("write_runnable", "java8_file_script_write"))
         self.assertIn("unknown rule id `java8_file_script_write`", problem)
-        [problem] = self.problems(row.replace("writeFile_script", "readFile_unwanted"))
-        self.assertIn("never names `readFile_unwanted`", problem)
+        [problem] = self.problems(row.replace("write_runnable", "read_private"))
+        self.assertIn("never names `read_private`", problem)
 
     def test_struts2_upload_row(self) -> None:
         row = self.row("struts2/upload-java17.sh", "S2-066")
@@ -439,7 +439,7 @@ class RulesInScriptsTest(unittest.TestCase):
 
     def test_probes_name_rules_only(self) -> None:
         checked = gen_coverage.probe_checked_rules()
-        self.assertIn("servlet-admission", checked["request_scanner"])
+        self.assertIn("entrances", checked["read_private"])
         self.assertLessEqual(set(checked), gen_coverage.rule_catalogue.rule_ids())
 
 

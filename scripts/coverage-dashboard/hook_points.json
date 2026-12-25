@@ -66,8 +66,6 @@
     "methods": [
       "beforeCreate",
       "beforeClassFile",
-      "afterObjectStreamOpen",
-      "beforeObjectRead",
       "beforeOpenWireThrowable",
       "rethrowIfOhMyRaspBlock",
       "beforeManage",
@@ -75,6 +73,7 @@
       "enforceElasticLz4Bounds"
     ],
     "older_methods": [
+      "afterObjectStreamOpen",
       "beforeDeserializationClass",
       "beforeFastjsonClassResource",
       "beforeHessianAllocation",
@@ -86,6 +85,7 @@
       "beforeJmxMBeanInvoke",
       "beforeJmxStreamWrite",
       "beforeObjectInputStream",
+      "beforeObjectRead",
       "beforeObjectStreamClassResolve",
       "beforeObjectStreamProxyResolve",
       "beforePolymorphicType",
