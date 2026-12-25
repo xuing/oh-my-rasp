@@ -22,6 +22,7 @@ def use(product):
         "details": {"host": database, "port": 5432, "dbname": "postgres", "user": "postgres", "password": "company", "ssl": False}}).json()["id"]
 
     product.does("answers a question that somebody wrote in SQL")
+    # Finding 1: the product puts a comment in front of the query.
     admin.post("/api/dataset", says="completed", data={
         "database": company, "type": "native", "native": {"query": "select datname, pg_database_size(datname) as size from pg_database where datname like '%post%' order by 2 desc"}})
 

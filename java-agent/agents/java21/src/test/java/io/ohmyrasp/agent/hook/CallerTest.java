@@ -79,9 +79,9 @@ class CallerTest extends ProgramTest {
     assertEquals(Caller.NOT_KNOWN, caller(page().session(new Session("theme"))));
   }
 
-  /** XXL-JOB puts him there after it compared his cookie with its database. A client can only send the cookie, or a parameter. */
+  /** These products put him there after they compared his cookie or his token with their database. A client can only send that, or a parameter. */
   @ParameterizedTest
-  @ValueSource(strings = {"XXL_JOB_LOGIN_IDENTITY", "xxl_sso_user"})
+  @ValueSource(strings = {"XXL_JOB_LOGIN_IDENTITY", "xxl_sso_user", "session.user"})
   void theRequestMayKnowHim(String name) {
     assertEquals(Caller.LET_IN, caller(page().attribute(name, "alice")));
     assertEquals(Caller.NOT_KNOWN, caller(page().attribute("theme", "alice")));

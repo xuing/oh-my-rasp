@@ -84,7 +84,7 @@ def use(product):
     admin.post("/api/monitors/import", files={"file": ("../monitors.json", "application/json", saved.replace(b"API", b"Copy"))}, **fine)
 
     product.does("is asked by a program with a token")
-    program = product.user(Authorization="Bearer " + admin.post("/api/account/token/generate?name=ci", **fine).json()["data"]["token"])
+    program = product.program(Authorization="Bearer " + admin.post("/api/account/token/generate?name=ci", **fine).json()["data"]["token"])
     program.get("/api/summary", **fine)
     program.get(f"/api/monitor/{found[0]['id']}", says="O'Brien & Sons")
 

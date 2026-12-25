@@ -15,8 +15,7 @@ SETTINGS = {
 }
 
 
-def login(product, name, password):
-    user = product.user()
+def login(user, name, password):
     token = user.post("/nacos/v1/auth/users/login", form={"username": name, "password": password}, says="accessToken").json()["accessToken"]
     user.headers["accessToken"] = token
     return user
@@ -30,7 +29,7 @@ def use(product):
     product.does("lets its administrator in, who mistypes the password first")
     product.user().post("/nacos/v1/auth/users/admin", form={"password": "company-1"}, says="nacos")
     product.user().post("/nacos/v1/auth/users/login", form={"username": "nacos", "password": "company-2"}, expect=403, says="user not found")
-    admin = login(product, "nacos", "company-1")
+    admin = login(product.user(), "nacos", "company-1")
     admin.get("/nacos/", says="html")
 
     product.does("gets settings of all kinds")
@@ -70,8 +69,7 @@ def use(product):
     admin.post("/nacos/v1/auth/roles", form={"role": "READERS", "username": "shop"}, says="ok")
     admin.post("/nacos/v1/auth/permissions", form={"role": "READERS", "resource": ":*:*", "action": "r"}, says="ok")
     product.pause(16)  # Rights are read again every fifteen seconds.
-    program = login(product, "shop", "company-2")
-    program.headers["User-Agent"] = "Nacos-Java-Client:v2.5.1"
+    program = login(product.program(User_Agent="Nacos-Java-Client:v2.5.1"), "shop", "company-2")
     content = program.get("/nacos/v1/cs/configs?dataId=shop.yaml&group=DEFAULT_GROUP").text
     known = "\2".join(["shop.yaml", "DEFAULT_GROUP", hashlib.md5(b"something else").hexdigest()]) + "\1"
     program.post("/nacos/v1/cs/configs/listener", data=f"Listening-Configs={urllib.parse.quote(known)}".encode(), headers={"Content-Type": "application/x-www-form-urlencoded", "Long-Pulling-Timeout": "3000"}, says="shop.yaml")

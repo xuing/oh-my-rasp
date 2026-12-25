@@ -180,6 +180,7 @@ def use(product):
                   configurations={"server": server, "rootDN": "dc=planetexpress,dc=com", "inhibitInferRootDN": False, "userSearchBase": "ou=people", "userSearch": "(&(objectClass=inetOrgPerson)(uid={0}))", "groupSearchBase": "", "groupSearchFilter": "",
                                   "groupMembershipStrategy": a("jenkins.security.plugins.ldap.FromGroupSearchLDAPGroupMembershipStrategy", value="0", filter=""), "managerDN": "cn=admin,dc=planetexpress,dc=com",
                                   "managerPasswordSecret": "GoodNewsEveryone", "displayNameAttributeName": "cn", "mailAddressAttributeName": "mail", "ignoreIfUnavailable": False})
+        # Finding 9: the name of the person stands in a filter, and it holds equals signs.
         admin.post("/manage/descriptorByName/hudson.security.LDAPSecurityRealm/validate", data={"securityRealm": realm, "testUser": "fry", "testPassword": "fry"}, says="fry")
     submit(admin, "/manage/configureSecurity/configure", {"securityRealm": realm, "authorizationStrategy": a("hudson.security.FullControlOnceLoggedInAuthorizationStrategy", allowAnonymousRead=False),
            "markupFormatter": a("hudson.markup.EscapedMarkupFormatter"), "slaveAgentPort": {"type": "fixed", "value": "50000"}, "crumbIssuer": a("hudson.security.csrf.DefaultCrumbIssuer")})
@@ -196,7 +197,7 @@ def use(product):
 
     product.does("answers a program that has a token")
     token = user.post("/user/fry/descriptorByName/jenkins.security.ApiTokenProperty/generateNewToken", form={"newTokenName": "my laptop"}).json()["data"]["tokenValue"]
-    program = product.user(Authorization="Basic " + base64.b64encode(f"fry:{token}".encode()).decode())
+    program = product.program(Authorization="Basic " + base64.b64encode(f"fry:{token}".encode()).decode())
     program.post("/createItem?name=copied", data=program.get("/job/shell/config.xml").body, headers={"Content-Type": "application/xml"})
     program.post("/scriptText", form={"script": "println Jenkins.get().items.collect { it.name }"}, says="copied")
     program.post("/job/copied/doDelete", expect=302)

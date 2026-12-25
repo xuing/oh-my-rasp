@@ -39,6 +39,15 @@ RESULTS = HERE.parents[1] / "logs" / "everyday"
 OUTSIDE = ("ohmyrasp-everyday-outside", "203.0.113")
 INSIDE = ("ohmyrasp-everyday-inside", "10.213.0")
 SUCCESS = range(200, 300)
+MAIL = """printf '220 mail\\r\\n'
+while read -r word more; do
+  case "$word" in
+    [Dd][Aa]*) printf '354 go on\\r\\n'; while read -r line; do echo "$line" > /proc/1/fd/1; [ "${line%?}" = . ] && break; done; printf '250 ok\\r\\n' ;;
+    [Qq]*) printf '221 bye\\r\\n'; exit ;;
+    *) printf '250 ok\\r\\n' ;;
+  esac
+done
+"""
 
 
 def docker(*command: str, check: bool = True) -> str:
@@ -68,22 +77,24 @@ class Answer:
 
 @dataclass
 class User:
-    """Somebody with a browser: it keeps cookies and says who it is, and follows no redirect unless told to."""
+    """Somebody with a browser, or a program: it keeps cookies and says who it is, and follows no redirect unless told to."""
 
     base: str
     headers: dict[str, str] = field(default_factory=dict)
+    is_program: bool = False
 
     def __post_init__(self) -> None:
-        self.cookies = http.cookiejar.CookieJar(http.cookiejar.DefaultCookiePolicy(rfc2965=False, strict_ns_domain=0))
+        self.cookies = http.cookiejar.CookieJar(http.cookiejar.DefaultCookiePolicy(rfc2965=False, strict_ns_domain=0, secure_protocols=("http", "https")))
         no_redirect = type("Stay", (urllib.request.HTTPRedirectHandler,), {"redirect_request": lambda *_: None})
         self.open = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(self.cookies), no_redirect).open
 
     def ask(self, method: str, path: str, *, data: object = None, form: dict | None = None, files: dict | None = None,
             headers: dict | None = None, expect: int | Container[int] = SUCCESS, says: str = "") -> Answer:
         """Sends one request. `data` goes as JSON, or as it is when it is bytes. `files` may hold plain fields, too, where their order counts."""
-        sent = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
-                "Accept": "*/*", "Accept-Language": "en-US,en;q=0.9", "Origin": self.base, "Referer": self.base + "/",
-                "Sec-Fetch-Site": "same-origin", **self.headers, **(headers or {})}
+        kind = {"User-Agent": "curl/8.17.0", "Accept": "*/*"} if self.is_program else {
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36", "Accept": "*/*",
+            "Accept-Language": "en-US,en;q=0.9", "Origin": self.base, "Referer": self.base + "/", "Sec-Fetch-Site": "same-origin"}
+        sent = {**kind, **self.headers, **(headers or {})}
         body = None
         if files is not None:
             limit = "----WebKitFormBoundaryRf5Yw2t7cKzBv1Qe"
@@ -150,6 +161,10 @@ class Product:
         pages = answers if isinstance(answers, dict) else {"/": answers}
         places = "".join(f"location {path} {{ default_type {'text/html' if says.startswith('<') else 'application/json'}; return 200 '{says}'; }} " for path, says in pages.items())
         return self.machine(name, "nginx:1.31.11-alpine-slim", "sh", "-c", 'printf %s "$1" > /etc/nginx/conf.d/default.conf && exec nginx -g "daemon off;"', "sh", f"server {{ listen 80; {places}}}")
+
+    def mail(self, name: str) -> str:
+        """A machine inside with a mail server on port 25 that takes each letter and says it on its console."""
+        return self.machine(name, "nginx:1.31.11-alpine-slim", "sh", "-c", 'printf %s "$1" > /mail.sh && exec nc -lk -p 25 -e sh /mail.sh', "sh", MAIL)
 
     def hears(self, name: str, says: str, seconds: int = 60) -> None:
         """Waits until the machine `name` says `says` on its console, as a web server does for each request it gets."""
@@ -220,6 +235,10 @@ class Product:
 
     def user(self, **headers: str) -> User:
         return User(self.base, {name.replace("_", "-"): value for name, value in headers.items()})
+
+    def program(self, **headers: str) -> User:
+        """A user that is no person with a browser."""
+        return User(self.base, {name.replace("_", "-"): value for name, value in headers.items()}, is_program=True)
 
     def does(self, what: str) -> None:
         """Says what its user does next. What the agent reports from now on belongs to it."""

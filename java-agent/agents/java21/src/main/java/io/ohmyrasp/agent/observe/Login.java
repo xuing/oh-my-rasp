@@ -17,7 +17,8 @@ public final class Login {
   // it only after it has checked who the client is, and never for a guest.
   private static final Set<String> IN_SESSION = Set.of("userLogin" /* OFBiz */);
   /** These look the client up again for each request. */
-  private static final Set<String> IN_REQUEST = Set.of("XXL_JOB_LOGIN_IDENTITY" /* XXL-JOB 2 */, "xxl_sso_user" /* XXL-SSO, as in XXL-JOB 3 */);
+  private static final Set<String> IN_REQUEST = Set.of("XXL_JOB_LOGIN_IDENTITY" /* XXL-JOB 2 */, "xxl_sso_user" /* XXL-SSO, as in XXL-JOB 3 */,
+      "session.user" /* DolphinScheduler */);
 
   private Login() {}
 
