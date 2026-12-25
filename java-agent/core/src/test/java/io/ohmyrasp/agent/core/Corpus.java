@@ -36,8 +36,8 @@ import java.util.zip.GZIPOutputStream;
  * first operation that notices each breakage of the judgement ({@link Breakages}). So the corpus notices every breakage
  * that the whole recording notices. Each kept line holds the verdict of the day; {@code CorpusTest} compares.
  *
- * <p>Two things are changed in a line. The names of the machine that makes the corpus are replaced, and what looks like
- * a secret. A text longer than {@value #LONG} characters is cut to that, and a request with more than {@value #MANY}
+ * <p>Two things are changed in a line. The name below /home or /Users becomes "user", the name of the machine that
+ * makes the corpus becomes "host", and what looks like a secret is left out. A text longer than {@value #LONG} characters is cut to that, and a request with more than {@value #MANY}
  * inputs to its first, when the verdict stays the same: an uploaded file of megabytes says no more than its start.
  */
 final class Corpus {
@@ -46,6 +46,7 @@ final class Corpus {
   static final int MANY = 40;
   private static final Pattern ATTACK = Pattern.compile("(?:.*-)?vulhub-(.+)-protected");
   /** What a secret looks like. A recording is of test suites and of attacks that are public, but nobody checks each line. */
+  private static final Pattern HOME = Pattern.compile("(/home/|/Users/)[^/\\\\\"':;,\\s]+");
   private static final Pattern SECRET = Pattern.compile("gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\\w{20,}|AKIA[A-Z0-9]{16}|sk-[A-Za-z0-9_-]{24,}"
       + "|xox[abprs]-[\\w-]{10,}|eyJ[\\w-]{8,}\\.eyJ[\\w-]{8,}\\.[\\w-]*|-----BEGIN [A-Z ]*PRIVATE KEY-----[^-]*");
 
@@ -71,7 +72,7 @@ final class Corpus {
   private final Mutation.Copy[] fromStart;
   private final BitSet atStart = new BitSet();
   private final ThreadLocal<Mutation.Copy> copies = new ThreadLocal<>();
-  private final String[][] private_;
+  private final String host;
 
   private Corpus(Path work) throws IOException, ReflectiveOperationException {
     classes = work.resolve("classes");
@@ -83,11 +84,7 @@ final class Corpus {
       fromStart[each.id()] = new Mutation.Copy(classes);
       fromStart[each.id()].call("breakAt", each.id());
     }
-    String user = System.getProperty("user.name");
-    String home = System.getProperty("user.home");
-    String host = InetAddress.getLocalHost().getHostName();
-    // "root" is the name of an account on every machine and says nothing about this one.
-    private_ = new String[][] {{home, "/home/user"}, {host, "host"}, {user.equals("root") ? host : user, user.equals("root") ? "host" : "user"}};
+    host = InetAddress.getLocalHost().getHostName();
   }
 
   public static void main(String[] arguments) throws Exception {
@@ -115,7 +112,8 @@ final class Corpus {
     }
 
     var maker = new Corpus(Files.createTempDirectory(Files.createDirectories(Path.of("build")), "broken-judgement"));
-    ExecutorService workers = Executors.newFixedThreadPool(Math.min(8, Runtime.getRuntime().availableProcessors()));
+    ExecutorService workers = Executors.newFixedThreadPool(Math.min(8, Runtime.getRuntime().availableProcessors()),
+        work -> new Thread(null, work, "judging", Mutation.DEEP));
     var waiting = new ArrayList<Future<?>>();
     files.forEach((name, made) -> waiting.add(workers.submit(() -> {
       maker.make(made);
@@ -168,11 +166,12 @@ final class Corpus {
             made.noticedByExamples.or((BitSet) looked[1]);
           }
           made.noticed.or(noticed);
+          if (made.raw && !example && noticed.isEmpty()) return;
+          // The summary counts what is kept, so that it says the same when the corpus is made again from itself.
           made.verdicts.merge(json.get("operation") + " " + verdict.split(" ")[0], 1, Integer::sum);
           if (!verdict.equals("ALLOW") && made.decided.merge(kind, 1, Integer::sum) == 1) {
             made.first.put(kind, cut(String.valueOf(json.get("texts")), 140) + "\n      decided by: " + cut(decidedBy(verdict), 80));
           }
-          if (made.raw && !example && noticed.isEmpty()) return;
           json.put("verdict", verdict);
           made.kept.add(Recording.write(json));
         } catch (ReflectiveOperationException failure) {
@@ -194,9 +193,14 @@ final class Corpus {
     return words.length < 4 ? "" : words[3];
   }
 
-  /** A text without the names of the machine this runs on, and without what looks like a secret. */
+  /**
+   * A text without the name of whoever recorded it and without what looks like a secret. The name of a person is the
+   * directory below /home or /Users wherever the recording was made, so every such name becomes "user". The name of
+   * the machine is known only for the machine this runs on.
+   */
   private String withoutPrivate(String text) {
-    for (String[] name : private_) if (!name[0].isEmpty() && text.contains(name[0])) text = text.replace(name[0], name[1]);
+    if (text.contains("/home/") || text.contains("/Users/")) text = HOME.matcher(text).replaceAll("$1user");
+    if (host.length() > 3 && text.contains(host)) text = text.replace(host, "host");
     return text.length() >= 20 && SECRET.matcher(text).find() ? SECRET.matcher(text).replaceAll("secret-left-out") : text;
   }
 
@@ -251,7 +255,7 @@ final class Corpus {
     var lines = new ArrayList<String>();
     lines.add("What the corpus holds, written by `Corpus` (docs/development/regression.md). Read the difference of this file;");
     lines.add("the compressed files beside it are its data. Below a file stands every kind of operation in which somebody other");
-    lines.add("than the program decided something, with what the judgement says to it and how often it was recorded.");
+    lines.add("than the program decided something, with what the judgement says to it and how many kept operations are of it.");
     lines.add("");
     for (String group : List.of("ordinary", "attacks")) {
       List<Made> all = files.entrySet().stream().filter(each -> each.getKey().startsWith(group)).map(Map.Entry::getValue).toList();

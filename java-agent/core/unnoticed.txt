@@ -117,48 +117,6 @@ UseFile.inPath: without '#' in "\"'<>|,;&?=()#"
 WebPath.decode: without "%U"
 
 == A property of one language in the table of Language (what quotes, comments and escapes it has) that no test and no recorded operation depends on.
-Language.SQL: not false
-Language.SQL: without "--"
-Language.SQL: not true (2)
-Language.SQL: without "$"
-Language.SQL_BACKSLASH: without "'\"`"
-Language.SQL_BACKSLASH: not true
-Language.SQL_BACKSLASH: not true (2)
-Language.SQL_BACKSLASH: without "--"
-Language.SQL_BACKSLASH: without "#"
-Language.SQL_BACKSLASH: not true (3)
-Language.SQL_BACKSLASH: without "$"
-Language.LDAP: not false
-Language.LDAP: not false (2)
-Language.LDAP: not false (3)
-Language.XPATH: not false
-Language.XPATH: not false (2)
-Language.XPATH: not false (3)
-Language.XPATH: without "-"
-Language.EXPRESSION: not false
-Language.EXPRESSION: not true
-Language.EXPRESSION: without "//"
-Language.EXPRESSION: not true (2)
-Language.EXPRESSION: without "$"
-Language.SCRIPT: without "'\"`"
-Language.SCRIPT: not false
-Language.SCRIPT: not true
-Language.SCRIPT: without "//"
-Language.SCRIPT: not true (2)
-Language.SCRIPT: without "$"
-Language.TEMPLATE: not false
-Language.TEMPLATE: not false (2)
-Language.TEMPLATE: not false (3)
-Language.SHELL: not false
-Language.SHELL: not true
-Language.SHELL: not false (2)
-Language.WINDOWS_SHELL: without "\""
-Language.WINDOWS_SHELL: not false
-Language.WINDOWS_SHELL: not false (2)
-Language.WINDOWS_SHELL: not false (3)
-Language.WINDOWS_SHELL: without "/.-+:=,@~*?[]{}!'$\\#`"
-Language.<init>: not backslash
-Language.<init>: not blockComments
 
 == The edge of a comparison (< against <=): the two differ only when both sides are equal, and no test and no recorded operation puts them there. Not looked at one by one; some of these edges cannot be reached at all.
 Address.choosesProtocol: edge of scheme <= 1
@@ -300,7 +258,6 @@ Choice.KNOWN_ATTACK: another Content.MAY_NOT
 Choice.when: another Action.ALLOW
 Choice.when: another Action.ALLOW (2)
 CommandLine.of: not script < last
-CommandLine.of: another Language.SHELL
 CommandLine.of: not option.equals("/k")
 CommandLine.of: not option.equals("/r")
 CommandLine.of: not name.startsWith("p")
@@ -317,7 +274,6 @@ Database.namesAnUnexpectedType: not i < value.length()
 Database.namesAnUnexpectedType: not false (2)
 Evaluate.whole: another Choice.WRITE_CODE
 Evaluate.makesCode: another Kind.WORD
-Evaluate.makesCode: not part.covers(token.from(), after.to())
 Evaluate.isPlain: not i < 1
 Include.whole: returns a Choice for nothing
 Include.decidedBy: another Author.CONTENT
@@ -372,7 +328,6 @@ Start.inShell: not "<>".indexOf(script.charAt(token.from())) < 0
 Start.inShell: not part.from() <= token.from()
 Start.inShell: not CommandLine.runsCode(tokens.first(), tokens.text(token))
 Start.inShell: another Choice.COMMAND_GRAMMAR (2)
-Start.inShell: not part.covers(token.from(), token.to())
 Start.inShell: returns nothing for command ? Choice.START_PROGRAM : null
 Start.inShell: another Choice.START_PROGRAM
 Start.expands: not c == '`'

@@ -275,3 +275,68 @@ reason = "A query that the program wrote is blamed on a peer because a binary me
 file = "ordinary/nifi"
 kind = "Query SQL for PEER HERE | BLOCK QUERY_GRAMMAR OUTSIDE | org.hsqldb.jdbc.JDBCConnection"
 reason = "A query that the program wrote is blamed on a peer because a binary message happens to hold two characters of it: \"(i\" of \"insert into TEST_NULL_INT (id, ...\", \"<>\" of \"WHERE name <> ''\", a single quote. Parts this short say nothing about who wrote the query."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a name: Start interpreter.sh | BLOCK START_PROGRAM OUTSIDE"
+reason = "A request that holds the name or the path of a program that the program starts anyway, or of a directory in its settings, is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Start git for PEER HERE | BLOCK START_PROGRAM OUTSIDE"
+reason = "A request that holds the name or the path of a program that the program starts anyway, or of a directory in its settings, is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Start py4j-src-0.10.9.7.zip | BLOCK COMMAND_GRAMMAR OUTSIDE"
+reason = "A request that holds the name or the path of a program that the program starts anyway, or of a directory in its settings, is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Start python SCRIPT | BLOCK START_PROGRAM OUTSIDE"
+reason = "A request that holds the name or the path of a program that the program starts anyway, or of a directory in its settings, is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Start spark-submit | BLOCK START_PROGRAM OUTSIDE"
+reason = "A request that holds the name or the path of a program that the program starts anyway, or of a directory in its settings, is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: UseFile READ for NOT_KNOWN HERE | BLOCK READ_PRIVATE OUTSIDE"
+reason = "A request that holds the whole path of a file the program uses anyway is taken to have chosen the file."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: UseFile WRITE UNSERVED for PEER HERE | BLOCK WRITE_ELSEWHERE OUTSIDE"
+reason = "A request that holds the whole path of a file the program uses anyway is taken to have chosen the file."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a word: Connect tcp for NOT_KNOWN NEAR | BLOCK CONNECT_INSIDE OUTSIDE"
+reason = "A request that holds the host the program connects to anyway (localhost, 127.0.0.1, 0.0.0.0, the address of its own container) is taken to have chosen it."
+
+[[miss]]
+file = "ordinary/kafka"
+kind = "Connect tcp for NOT_KNOWN NEAR | BLOCK CONNECT_INSIDE OUTSIDE | org.apache.kafka.common.network.Selector"
+reason = "Kafka Connect connects to the brokers that the request names: a client of its REST interface creates a connector with consumer.override.bootstrap.servers=localhost:43937, and the worker connects to tcp://localhost:43937. Naming the place is what this interface is for; the judgement sees a request that chose an address inside."
+
+[[miss]]
+file = "ordinary/kafka"
+kind = "Evaluate EXPRESSION for PEER HERE | BLOCK WRITE_CODE OUTSIDE | com.sun.tools.javac.main.JavaCompiler"
+reason = "A test compiles Java source at run time (JavaCompiler.readSource is captured as an expression to evaluate). A message from a peer holds a stack trace with \"apply(\", and the source holds \"apply(\" too, so the peer is taken to have written code."
+
+[[miss]]
+file = "ordinary/zeppelin"
+kind = "Start bash for PEER HERE | BLOCK COMMAND_GRAMMAR OUTSIDE | org.apache.commons.exec.launcher.Java13CommandLauncher"
+reason = "The interpreter process of a notebook runs what the notebook server sends: bash -c \"echo 'hello'\" for a paragraph that the server filled in from \"echo '{name}'\". Running a peer's code is the purpose of this process."
+
+[[miss]]
+file = "ordinary/zeppelin"
+kind = "Start bash for PEER HERE | BLOCK RUN_SCRIPT OUTSIDE | org.apache.commons.exec.launcher.Java13CommandLauncher"
+reason = "The interpreter process of a notebook runs what the notebook server sends: the message holds echo 'zeppelin', and bash -c runs it. Running a peer's code is the purpose of this process."
+
+[[miss]]
+file = "ordinary/zeppelin"
+kind = "UseFile WRITE UNSERVED for PEER HERE | BLOCK WRITE_CODE OUTSIDE | org.apache.commons.io.IOUtils"
+reason = "The interpreter process writes its own zeppelin_context.py to /tmp. A paragraph from the notebook server holds \"print(\", and so does the file, so the peer is taken to have written code into it."

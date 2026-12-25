@@ -27,6 +27,12 @@ import java.util.stream.Stream;
 final class Mutation {
   /** It judges the corpus again itself, which this check does line by line. */
   private static final String REPLAY = "io.ohmyrasp.agent.core.CorpusTest";
+  /**
+   * The stack of a thread that judges with a broken judgement. A breakage may make a method call itself much deeper
+   * than it should. With an ordinary stack that ends in an overflow or not, depending on what the JVM has compiled
+   * by then; with this one it ends, and one that never ends runs into {@link Broken#limit} first.
+   */
+  static final long DEEP = 1L << 30;
 
   private Mutation() {}
 
@@ -54,7 +60,7 @@ final class Mutation {
     var workers = new ArrayList<Thread>();
     var failures = new ConcurrentLinkedQueue<String>();
     for (int i = 0; i < Math.min(8, Runtime.getRuntime().availableProcessors()); i++) {
-      var worker = new Thread(() -> {
+      var worker = new Thread(null, () -> {
         try {
           var copy = new Copy(work.resolve("classes"));
           List<?> unbroken = (List<?>) copy.call("start", lines, tests, breakages.size());
@@ -75,7 +81,7 @@ final class Mutation {
         } catch (ReflectiveOperationException | IOException | RuntimeException failure) {
           failures.add(String.valueOf(failure.getCause() == null ? failure : failure.getCause()));
         }
-      });
+      }, "judging", DEEP);
       worker.start();
       workers.add(worker);
     }
