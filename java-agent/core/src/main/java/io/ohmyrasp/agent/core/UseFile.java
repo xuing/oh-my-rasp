@@ -155,18 +155,18 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
   }
 
   @Override
-  public boolean isRare() {
-    return content != null || Places.isMachines(path) || Places.climbs(path);
+  public Look look(int index) {
+    return isCode(index) ? Look.VALUES : isKept() ? Look.STRETCHES : Look.PIECES;
   }
 
   @Override
   public boolean isKept() {
-    return isRare();
+    return content != null || Places.isMachines(path) || Places.climbs(path);
   }
 
   @Override
   public boolean isTelling() {
-    return isRare() || isPage() || isCodeInPlace() || changes() && (Places.isPrivate(path) || Places.isSystemScript(path));
+    return isKept() || isPage() || isCodeInPlace() || changes() && (Places.isPrivate(path) || Places.isSystemScript(path));
   }
 
   /** Whether the server runs something in this stretch of a page instead of sending it to the client. */

@@ -88,7 +88,7 @@ public record Query(String text, Language language) implements Operation {
   }
 
   @Override
-  public boolean isRare() {
-    return false;
+  public Look look(int index) {
+    return Look.PIECES;
   }
 }

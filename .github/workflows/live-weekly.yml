@@ -3,7 +3,7 @@ name: live-weekly
 # Once a week every application runs its complete test suite with the recording JAR. That is what the choice of
 # test classes for the daily live check is made from, so this run says when the complete suites show a kind of
 # operation that the chosen classes lack: the table of a share then names the classes to add, and the artifact
-# of the share holds the new list and the recording to make the corpus from.
+# of the share holds the new list and the recording to make the corpus from. The attacks are recorded as well.
 # docs/development/regression.md says what to do with them.
 
 on:
@@ -40,6 +40,12 @@ jobs:
             java-agent/agents/all/build/libs/ohmyrasp-agent-recording.jar
           if-no-files-found: error
           retention-days: 1
+
+  attacks:
+    if: ${{ !inputs.apps }}
+    uses: ./.github/workflows/live.yml
+    with:
+      recording: true
 
   complete-suites:
     needs: build-agent-jars

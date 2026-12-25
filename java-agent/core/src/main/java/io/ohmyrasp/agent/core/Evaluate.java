@@ -22,6 +22,11 @@ public record Evaluate(String text, Language language) implements Operation {
     return true;
   }
 
+  @Override
+  public Look look(int index) {
+    return language == Language.EXPRESSION ? Look.STRETCHES : Look.VALUES;
+  }
+
   /** Whether the part is lines of a script. A product puts imports before what somebody typed, or a call behind it. */
   @Override
   public boolean isAll(String text, Part part) {

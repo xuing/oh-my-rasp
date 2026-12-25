@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.core;
 import static io.ohmyrasp.agent.core.Operand.STRETCH;
 
 import io.ohmyrasp.agent.core.Operand.Found;
+import io.ohmyrasp.agent.core.Operation.Look;
 import io.ohmyrasp.agent.core.Request.Input;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -244,12 +245,11 @@ public final class Index {
   }
 
   /**
-   * Finds the values in {@code text}, or {@code text} in one of them.
-   *
-   * @param shared whether to look for stretches that both have in common, too
+   * Finds what was sent in {@code text}, or {@code text} in something that was sent.
    */
-  void find(String text, boolean shared, Found found) {
+  void find(String text, Look look, Found found) {
     if (text.length() < 2 || count == 0) return;
+    boolean shared = look != Look.PIECES;
     String folded = fold(text);
     var known = new boolean[shared ? folded.length() : 0];
     int common = countStretches(folded, known);
@@ -261,14 +261,30 @@ public final class Index {
     }
     // The longest one explains all that the others do.
     search(folded, (value, from, length) -> {
+      if (look == Look.VALUES && !own.get(value) && !guessed.get(value)) return false;
       found.at(input(value, begin(value)), from, from + length);
       return sourceOf(value).weight() == Input.HEAVIEST;
     });
     if (!shared || common <= 0) return;
     var operand = new Operand(folded, known);
     for (int weight = Input.HEAVIEST; weight >= 0; weight--) {
-      for (Input input : texts) if (input.weight() == weight) operand.findShared(input, found);
+      for (Input input : texts) {
+        if (input.weight() != weight) continue;
+        if (look == Look.STRETCHES) operand.findShared(input, found);
+        else findMost(operand, input, folded.length(), found);
+      }
     }
+  }
+
+  /** Finds the stretches that are most of {@code input}, and everything from the first to the last when they are most of the text. */
+  private static void findMost(Operand operand, Input input, int length, Found found) {
+    var common = new BitSet();
+    operand.forget();
+    operand.findShared(input, (source, from, to) -> {
+      common.set(from, to);
+      if (2 * (to - from) > source.text().length()) found.at(source, from, to);
+    });
+    if (2 * common.cardinality() > length) found.at(input, common.nextSetBit(0), common.length());
   }
 
   /**
@@ -316,7 +332,7 @@ public final class Index {
   }
 
   /** Whether {@code text} is one of the values. */
-  boolean knows(String text) {
+  public boolean knows(String text) {
     String folded = fold(text);
     return valueIn(folded, 0, folded.length(), Hash.of(folded, 0, folded.length())) >= 0;
   }
@@ -346,7 +362,10 @@ public final class Index {
 
   private boolean isHit(String text, int from, int length, long hash, Hit hit) {
     int value = valueIn(text, from, length, hash);
-    return value >= 0 && Operand.isWhole(text, from, length) && hit.at(value, from, length);
+    if (value < 0) return false;
+    // Where a text in a message ends is a guess. When a word goes on there, it was a wrong one.
+    boolean isGuess = !own.get(value) && sourceOf(value).isMessage();
+    return (isGuess ? Operand.isApart(text, from, length) : Operand.isWhole(text, from, length)) && hit.at(value, from, length);
   }
 
   /** Whoever writes {@code ../../conf/x.xml} says more than {@code conf/x.xml}. {@code a/../b.pdf} says no more than {@code b.pdf}. */

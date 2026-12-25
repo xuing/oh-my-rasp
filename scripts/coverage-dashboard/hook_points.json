@@ -184,7 +184,8 @@
       "beforeLookup",
       "beforeDirectory",
       "beforeLibrary",
-      "beforeConfiguration"
+      "beforeConfiguration",
+      "afterSettings"
     ],
     "older_methods": [
       "beforeJaasConfig",

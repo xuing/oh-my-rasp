@@ -196,6 +196,7 @@ IncludeHookModule org/xhtmlrenderer/swing/NaiveUserAgent report getBinaryResourc
 LoadHookModule org/apache/felix/framework/BundleContextImpl report installBundle(Ljava/lang/String;)Lorg/osgi/framework/Bundle;=beforeClassLoader
 LoadHookModule org/eclipse/osgi/internal/framework/BundleContextImpl report installBundle(Ljava/lang/String;)Lorg/osgi/framework/Bundle;=beforeClassLoader
 LoadHookModule org/springframework/beans/factory/xml/XmlBeanDefinitionReader report loadBeanDefinitions(Lorg/springframework/core/io/Resource;)I=beforeConfiguration
+LoadHookModule org/springframework/core/env/AbstractEnvironment report validateRequiredProperties()V=afterSettings
 NamedRuleHookModule org/apache/hadoop/yarn/server/resourcemanager/webapp/RMWebServices report submitApplication(Lorg/apache/hadoop/yarn/server/resourcemanager/webapp/dao/ApplicationSubmissionContextInfo;Ljavax/servlet/http/HttpServletRequest;)Ljavax/ws/rs/core/Response;=afterYarnSubmitPrepared
 NamedRuleHookModule org/apache/spark/deploy/rest/SubmitRequestServlet report doPost(Ljakarta/servlet/http/HttpServletRequest;Ljakarta/servlet/http/HttpServletResponse;)V=beforeSparkSubmitDispatch doPost(Ljavax/servlet/http/HttpServletRequest;Ljavax/servlet/http/HttpServletResponse;)V=beforeSparkSubmitDispatch
 ResponseHookModule io/undertow/servlet/spec/ServletOutputStreamImpl report write(Ljava/nio/ByteBuffer;)V=observeResponseByteBuffer write([BII)V=observeResponseBytes
@@ -210,4 +211,4 @@ ResponseHookModule org/spark_project/jetty/server/HttpOutput report write(Ljava/
 ResponseHookModule org/sparkproject/jetty/ee10/servlet/HttpOutput report write(Ljava/nio/ByteBuffer;)V=observeResponseByteBuffer write([BII)V=observeResponseBytes
 ResponseHookModule org/sparkproject/jetty/server/HttpOutput report write(Ljava/nio/ByteBuffer;)V=observeResponseByteBuffer write([BII)V=observeResponseBytes
 WebFluxHookModule org/springframework/web/server/adapter/HttpWebHandlerAdapter report handle(Lorg/springframework/http/server/reactive/ServerHttpRequest;Lorg/springframework/http/server/reactive/ServerHttpResponse;)Lreactor/core/publisher/Mono;=afterHandle
-#! end rows=207 sha256=b9556653192f52d02d158685e36e41549c4acc887940becd8d9862e193ae6cc3
+#! end rows=208 sha256=039ac3aab164f998c1fd15f4591098079896bb943eac5fb7d1a809a707be3b60

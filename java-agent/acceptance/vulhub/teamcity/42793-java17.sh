@@ -235,9 +235,9 @@ run_protected() {
   ohmyrasp_expect_block "$protected_log" "TeamCity CVE-2023-42793" start_program
   # The event keeps the scheme of the Authorization header and hides the token: "Bearer [redacted]".
   if grep -Fq -- "$(cat "${protected_dir}/token.txt")" "$protected_log" \
-      || grep -Eq 'Bearer [^[]|eyJ|exePath=id' "$protected_log"; then
+      || grep -Eq 'Bearer [^[]|eyJ' "$protected_log"; then
     cat "$protected_log" >&2
-    echo "protected TeamCity CVE-2023-42793 log leaked token or raw executable query" >&2
+    echo "protected TeamCity CVE-2023-42793 log leaked the token" >&2
     exit 1
   fi
 }

@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.core;
 
+import io.ohmyrasp.agent.core.Operation.Look;
 import io.ohmyrasp.agent.core.Request.Input;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,9 +25,10 @@ public record Part(Author author, int from, int to, String known, String place) 
    */
   static List<Part> split(String text, int index, Observation seen, boolean readsCode) {
     Operation operation = seen.operation();
-    boolean shared = operation.isRare();
+    Look look = operation.look(index);
+    boolean shared = look == Look.STRETCHES;
     var known = new Part[text.length()];
-    if (seen.request() instanceof Request request) request.index().find(text, shared, (input, from, to) -> mark(known, Author.OUTSIDE, input, from, to));
+    if (seen.request() instanceof Request request) request.index().find(text, look, (input, from, to) -> mark(known, Author.OUTSIDE, input, from, to));
     var operand = new Operand(text);
     Author rest = Author.UNKNOWN;
     if (seen.content() instanceof Content content) {
@@ -56,7 +58,7 @@ public record Part(Author author, int from, int to, String known, String place) 
   static List<Part> each(String text, int index, Observation seen) {
     var parts = new ArrayList<Part>();
     if (!(seen.request() instanceof Request request)) return parts;
-    boolean shared = seen.operation().isRare() && !seen.operation().isCode(index);
+    boolean shared = seen.operation().look(index) == Look.STRETCHES && !seen.operation().isCode(index);
     request.index().findEach(text, shared, (input, from, to) -> parts.add(new Part(Author.OUTSIDE, from, to, input.text(), input.place())));
     if (parts.isEmpty()) return parts;
     // Here too the program wrote what its own strings explain as well.

@@ -33,8 +33,10 @@ import java.util.zip.GZIPOutputStream;
  * runs after a change of the judgement.
  *
  * <p>Of a recording it keeps {@value #EXAMPLES} examples of every {@link Kind}, which has the verdict in it, and the
- * first operation that notices each breakage of the judgement ({@link Breakages}). So the corpus notices every breakage
- * that the whole recording notices. Each kept line holds the verdict of the day; {@code CorpusTest} compares.
+ * first operation that notices each breakage of the judgement ({@link Breakages}). A breakage that {@value #ENOUGH}
+ * operations went through without a difference is asked about only by examples of a new kind from then on: to ask every
+ * operation about every breakage takes hours for a large recording and found a handful more. Each kept line holds the
+ * verdict of the day; {@code CorpusTest} compares.
  *
  * <p>Two things are changed in a line. The name below /home or /Users becomes "user", the name of the machine that
  * makes the corpus becomes "host", and what looks like a secret is left out. A text longer than {@value #LONG} characters is cut to that, and a request with more than {@value #MANY}
@@ -42,6 +44,7 @@ import java.util.zip.GZIPOutputStream;
  */
 final class Corpus {
   static final int EXAMPLES = 2;
+  static final int ENOUGH = 300;
   static final int LONG = 4000;
   static final int MANY = 40;
   private static final Pattern ATTACK = Pattern.compile("(?:.*-)?vulhub-(.+)-protected");
@@ -65,6 +68,13 @@ final class Corpus {
     final Map<String, String> first = new HashMap<>();
     final BitSet noticed = new BitSet();
     final BitSet noticedByExamples = new BitSet();
+    /** How many operations each breakage was asked about, and the breakages with enough of them. */
+    final int[] asked;
+    final BitSet askedEnough = new BitSet();
+
+    Made(int breakages) {
+      asked = new int[breakages];
+    }
   }
 
   private final List<Breakage> breakages;
@@ -89,11 +99,13 @@ final class Corpus {
 
   public static void main(String[] arguments) throws Exception {
     Path corpus = Path.of(arguments[0]);
+    var maker = new Corpus(Files.createTempDirectory(Files.createDirectories(Path.of("build")), "broken-judgement"));
+    int breakages = maker.breakages.size();
     var files = new TreeMap<String, Made>();
     for (String group : List.of("ordinary", "attacks")) {
       if (!Files.isDirectory(corpus.resolve(group))) continue;
       for (Path file : Mutation.recordings(corpus.resolve(group))) {
-        files.computeIfAbsent(group + "/" + file.getFileName().toString().replace(".jsonl.gz", ""), name -> new Made()).from.add(file);
+        files.computeIfAbsent(group + "/" + file.getFileName().toString().replace(".jsonl.gz", ""), name -> new Made(breakages)).from.add(file);
       }
     }
     Map<String, Long> recorded = recordedBefore(corpus.resolve("summary.txt"));
@@ -104,14 +116,13 @@ final class Corpus {
         Matcher attack = ATTACK.matcher(directory);
         String name = attack.matches() ? "attacks/" + attack.group(1) : directory.equals("record") ? "ordinary/" + file.getParent().getParent().getFileName() : null;
         if (name == null) throw new IllegalArgumentException(file + " lies neither in NAME/record nor in vulhub-NAME-protected: is it an attack or ordinary work?");
-        Made made = files.computeIfAbsent(name, each -> new Made());
+        Made made = files.computeIfAbsent(name, each -> new Made(breakages));
         if (!made.raw) made.from.clear();
         made.raw = true;
         made.from.add(file);
       }
     }
 
-    var maker = new Corpus(Files.createTempDirectory(Files.createDirectories(Path.of("build")), "broken-judgement"));
     ExecutorService workers = Executors.newFixedThreadPool(Math.min(8, Runtime.getRuntime().availableProcessors()),
         work -> new Thread(null, work, "judging", Mutation.DEEP));
     var waiting = new ArrayList<Future<?>>();
@@ -148,7 +159,9 @@ final class Corpus {
           var wanted = new BitSet();
           wanted.set(0, breakages.size());
           wanted.andNot(made.noticed);
+          wanted.andNot(made.askedEnough);
           Object[] looked = (Object[]) copy.call("look", json, wanted, atStart);
+          ((BitSet) looked[3]).stream().forEach(place -> { if (++made.asked[place] == ENOUGH) made.askedEnough.set(place); });
           String verdict = (String) looked[0];
           BitSet noticed = (BitSet) looked[1];
           fromStart(json, verdict, (BitSet) looked[2], noticed);
@@ -158,12 +171,13 @@ final class Corpus {
           String kind = Kind.of(new Recording.Line(json), verdict);
           boolean example = made.kinds.merge(kind, 1, Integer::sum) <= EXAMPLES;
           if (example && made.raw) {
-            // What the examples would notice by themselves, to say what the breakages add.
+            // What the examples would notice by themselves, to say what the breakages add. They are asked about everything.
             wanted.set(0, breakages.size());
             wanted.andNot(made.noticedByExamples);
             looked = (Object[]) copy.call("look", json, wanted, atStart);
             fromStart(json, verdict, (BitSet) looked[2], (BitSet) looked[1]);
             made.noticedByExamples.or((BitSet) looked[1]);
+            noticed.or((BitSet) looked[1]);
           }
           made.noticed.or(noticed);
           if (made.raw && !example && noticed.isEmpty()) return;

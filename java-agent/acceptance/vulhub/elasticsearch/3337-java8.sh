@@ -108,6 +108,6 @@ if [[ "$protected_status" == "000" ]] \
   echo "protected Elasticsearch CVE-2015-3337 traversal was not blocked before passwd disclosure; status=${protected_status}" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Elasticsearch CVE-2015-3337" read_elsewhere
+ohmyrasp_expect_block "$protected_log" "Elasticsearch CVE-2015-3337" read_private
 
 echo "vulhub Elasticsearch CVE-2015-3337 Java8 acceptance passed"

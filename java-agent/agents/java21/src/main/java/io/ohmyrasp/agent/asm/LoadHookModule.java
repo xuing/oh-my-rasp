@@ -19,5 +19,7 @@ final class LoadHookModule extends HookTable {
     given(CLASS_LOADER, "*/BundleContextImpl FIRST installBundle");
     before("java/lang/Runtime.load0(Ljava/lang/Class;Ljava/lang/String;)V", "beforeLibrary(Ljava/lang/String;)V", 1);
     given("beforeConfiguration(Ljava/lang/Object;)V", "*/springframework/beans/factory/xml/XmlBeanDefinitionReader Resource loadBeanDefinitions");
+    // Every application of Spring asks for this once, when it has read its configuration.
+    given("afterSettings(Ljava/lang/Object;)V", "*/springframework/core/env/AbstractEnvironment THIS validateRequiredProperties");
   }
 }

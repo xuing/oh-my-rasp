@@ -188,12 +188,14 @@ public final class Contents {
    * nothing except the platform, so attackers send one to learn whether their stream is read.
    */
   static boolean hashesUrl() {
-    boolean[] hashes = {false};
+    boolean[] hashes = {false, false};
     Platform.get().callers((type, name, method) -> {
+      hashes[1] = hashes[0] && name.startsWith("java.util.");
+      if (hashes[0]) return false;
       hashes[0] = name.equals("java.net.URL") && method.equals("hashCode");
-      return !hashes[0] && (name.startsWith("java.net.") || name.startsWith("io.ohmyrasp.agent."));
+      return hashes[0] || name.startsWith("java.net.") || name.startsWith("io.ohmyrasp.agent.");
     });
-    return hashes[0] && on(CallStack.walk(), null) instanceof Content content && content.kind() == Content.Kind.OBJECTS;
+    return hashes[1] && on(CallStack.walk(), null) instanceof Content content && content.kind() == Content.Kind.OBJECTS;
   }
 
   private static boolean rebuildsObjects(Frame frame) {

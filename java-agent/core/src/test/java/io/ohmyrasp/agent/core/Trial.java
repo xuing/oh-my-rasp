@@ -115,7 +115,8 @@ public final class Trial {
    * Judges one line, unbroken and then with every place of {@code wanted} broken that the judgement goes through.
    *
    * @param atStart the places that only a copy of its own can break
-   * @return the verdict, then the places that change it, then the places of {@code atStart} that such a copy has to be asked about
+   * @return the verdict, then the places that change it, then the places of {@code atStart} that such a copy has to be asked about,
+   *     then all that it asked about
    */
   public static Object[] look(Map<String, Object> line, BitSet wanted, BitSet atStart) {
     Observation.Known observation = Recording.observation(line);
@@ -126,6 +127,7 @@ public final class Trial {
     long asked = Broken.asked;
     Broken.reached = null;
     asking.and(wanted);
+    var all = (BitSet) asking.clone();
     var others = (BitSet) asking.clone();
     others.and(atStart);
     asking.andNot(atStart);
@@ -138,7 +140,7 @@ public final class Trial {
     }
     Broken.on = -1;
     Broken.limit = Long.MAX_VALUE;
-    return new Object[] {verdict, noticed, others};
+    return new Object[] {verdict, noticed, others, all};
   }
 
   /** Breaks a place for good. For a copy that judges lines with {@link #verdict} and nothing else. */

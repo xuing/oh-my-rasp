@@ -288,10 +288,15 @@ public final class Arrivals {
     CONNECTIONS.put(connection, new Connection(client, own, false));
   }
 
-  /** Whether both ends are on this machine. Who connects to an address of his own machine comes from that address. */
-  private static boolean isHere(SocketAddress client, SocketAddress own) {
+  /**
+   * Whether both ends are on this machine. Who connects to an address of his own machine comes from that address. What a
+   * service mesh puts in front of a program speaks for others, and shows it by a loopback address of its own, 127.0.0.6.
+   */
+  static boolean isHere(SocketAddress client, SocketAddress own) {
     if (!(client instanceof InetSocketAddress there)) return client != null; // a file, which only this machine has
-    return there.getAddress().isLoopbackAddress() || own instanceof InetSocketAddress here && there.getAddress().equals(here.getAddress());
+    byte[] address = there.getAddress().getAddress();
+    return there.getAddress().isLoopbackAddress() && address[address.length - 1] == 1
+        || own instanceof InetSocketAddress here && there.getAddress().equals(here.getAddress());
   }
 
   /** The program reads from {@code socket} through {@code stream}. An encrypted connection has two of them. */

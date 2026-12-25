@@ -16,7 +16,7 @@ public final class Judge {
     // Somebody is being served whom the program did not let in, and what is about to happen matters. Then a person should look
     // at it also when nobody that we know wrote it. A name out of a database looks like that, and so does what a client sent
     // in a form that we cannot read.
-    boolean asksWho = seen.request() instanceof Request request && request.caller() != Request.Caller.LET_IN && seen.operation().isGrave();
+    boolean asksWho = seen.request() instanceof Request request && request.caller() != Request.Caller.LET_IN && !request.isFromPart() && seen.operation().isGrave();
     // The strings in the program's code are expensive to collect. They can only take decisions away from the others,
     // so they are not needed when nobody else decided anything.
     Verdict verdict = look(seen, asksWho, (text, i) -> Part.split(text, i, seen, false));
@@ -132,9 +132,8 @@ public final class Judge {
         boolean isQuestion = choice == Choice.QUERY_GRAMMAR || seen.operation() instanceof Load
             || seen.operation() instanceof Evaluate code && code.language() == Language.SCRIPT;
         boolean isPeer = caller == Request.Caller.PEER;
-        // Two programs on one machine that speak a language of their own are parts of one product, and one may finish what the
-        // other began. A script may be whole and still stand below lines of the program.
-        if (choice != Choice.RUN_SCRIPT && !seen.operation().isAll(text, part)) yield isPeer && isHere ? Action.RECORD : Action.BLOCK;
+        // One part of a product may finish what the other began. A script may be whole and still stand below lines of the program.
+        if (choice != Choice.RUN_SCRIPT && !seen.operation().isAll(text, part)) yield request != null && request.isFromPart() ? Action.RECORD : Action.BLOCK;
         // Whoever speaks the protocol of a database does nothing else.
         if (isQuestion && isPeer) yield Action.ALLOW;
         // The members of a cluster hand each other their work.
@@ -147,9 +146,15 @@ public final class Judge {
         // Nobody has to climb out of the directory that the program chose, or needs what belongs to the operating system.
         boolean isUrl = seen.operation() instanceof Connect;
         if (!isUrl && !(seen.operation() instanceof UseFile) || Places.isPrivate(text) || Places.climbs(text)) yield Action.BLOCK;
-        // A configuration file may name a class that writes a file, and a program cleans up through all kinds of helpers.
-        if (part.author() == Author.CONTENT) yield seen.content() == null ? Action.ALLOW : Action.BLOCK;
-        if (part.from() > 0) yield Action.BLOCK;
+        // A configuration file may name a class that writes a file, and a program cleans up through all kinds of helpers. It
+        // may also hold an expression such as payload.delete(), and we see that nobody sent the text of it.
+        if (part.author() == Author.CONTENT) {
+          if (seen.content() == null) yield Action.ALLOW;
+          yield !seen.content().isConfigured() ? Action.BLOCK : request == null ? Action.ALLOW : Action.RECORD;
+        }
+        // What somebody sent did not name a file for the program to use. It is a program that chose to use one.
+        boolean isChosen = part.known() == null && seen.content() != null && seen.content().text() != null;
+        if (part.from() > 0 || isChosen && !letIn) yield Action.BLOCK;
         // Who was let in may look after the files of the machine and says from the root on where they are.
         if (seen.operation() instanceof UseFile file && file.isCodeInPlace()) yield letIn ? Action.RECORD : Action.BLOCK;
         // So do members of a cluster. Of the others we may only have missed that the program let them in, but a program that asks

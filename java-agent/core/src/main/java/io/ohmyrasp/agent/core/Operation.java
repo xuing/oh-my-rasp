@@ -83,11 +83,18 @@ public sealed interface Operation permits Start, Query, Evaluate, UseFile, Conne
     return this;
   }
 
-  /**
-   * Whether the operation is rare enough to look for stretches of what others wrote, not only for whole values. That
-   * finds text the program cut or decoded in part, and it costs more.
-   */
-  default boolean isRare() {
-    return true;
+  /** What to look for in a text of an operation, to tell what others wrote there. */
+  enum Look {
+    /** What was sent as such, or most of it. Two programs in one language have pieces in common, whoever wrote them. */
+    VALUES,
+    /** Pieces of it as well, which a program gets when it splits a list. */
+    PIECES,
+    /** Any stretch that both have in common as well. That finds text the program cut or decoded in part, and costs more. */
+    STRETCHES
+  }
+
+  /** What to look for in text number {@code index}. Operations that are done all the time leave out the last. */
+  default Look look(int index) {
+    return Look.STRETCHES;
   }
 }

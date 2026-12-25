@@ -41,6 +41,7 @@ class ShapesTest {
       shop/Page     | java/lang/Object | -                    | service(Ljava/lang/Object;Ljava/lang/Object;)V                                                          | -
       shop/Filter   | java/lang/Object | -                    | doFilter(Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Ljavax/servlet/FilterChain;)V     | enterRequest isRefused exitRequest exitRequest
       shop/Filter   | java/lang/Object | -                    | doFilter(Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V                                | -
+      com/sun/proxy/$Proxy7 | java/lang/reflect/Proxy | javax/servlet/Filter | doFilter(Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Ljavax/servlet/FilterChain;)V | -
       shop/Request  | java/lang/Object | javax/servlet/http/HttpServletRequest | getParameter(Ljava/lang/String;)Ljava/lang/String;                                     | afterParameterAccess
       shop/Request  | jakarta/servlet/http/HttpServletRequestWrapper | -  | getParameterMap()Lshop/Parameters;                                                          | afterParameterAccess
       shop/Request  | java/lang/Object | -                    | getParameter(Ljava/lang/String;)Ljava/lang/String;                                                      | -

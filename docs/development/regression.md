@@ -15,7 +15,7 @@ only the observation, so what real programs did is recorded once and judged agai
 | Recorded corpus: `CorpusTest` | every build (`gradle check`, `agent.yml`) | about 3 seconds | Every recorded operation is judged as when the corpus was made. No operation of ordinary work is blocked or recorded. Every attack has an operation that is blocked. The same holds for ordinary work when a stranger's request holds a word of the operation by chance. | Whether the agent still captures these operations: a change of a hook does not change a recording. Applications, versions and attacks that nobody recorded. That blocking one operation of an attack stops the attack; the live check shows that. |
 | Mutation check: `gradle :core:mutation` | every pull request (`agent.yml`) | about a minute and a half | Which breakages of the judgement no test and no recorded operation would notice. Each condition, returned value, constant and table entry of core is switched to a wrong one in turn. | Faults that are more than one wrong place. That a noticed place is judged rightly: a test that expects the wrong verdict notices a breakage too. |
 | Live check: `live.yml` | pull requests that touch `java-agent/`, and every night | aims at half an hour; 16 jobs for the applications and 8 for the attacks | On the one agent JAR in block mode: every attack scenario of `acceptance/vulhub` is stopped, and the chosen test classes of every application of `acceptance/corpus/apps.toml` pass as they do without the agent, with nothing blocked. | What the test classes that were not chosen do. They run in the weekly step. |
-| Complete suites: `live-weekly.yml` | once a week | hours, in 16 jobs | Every application's complete suite with the recording JAR. It chooses the test classes again and says which kinds of operation the choice lacked. Its recordings are what the corpus is made from. | It blocks nothing, so it does not show what block mode breaks. |
+| Complete suites: `live-weekly.yml` | once a week | hours, in 16 jobs | Every application's complete suite and every attack with the recording JAR. It chooses the test classes again and says which kinds of operation the choice lacked. Its recordings are what the corpus is made from. | It blocks nothing, so it does not show what block mode breaks. |
 
 `scripts/gates.py` knows the first three as the gate `judgement` and the live check as the slow gate `live`.
 
@@ -43,8 +43,9 @@ of a started program), who sent the request it happened in, what content was bei
 the type of the nearest caller that is not the platform.
 
 The corpus keeps two examples of every kind per file, and the first operation that notices each breakage of the
-mutation check. So the corpus notices exactly the breakages that the whole recordings notice, at a twentieth of
-the lines. What limits its size is the call stack, which is most of a line; long texts are cut where the verdict
+mutation check. The maker shows each breakage a few hundred operations at most, and beyond them only those of a kind
+that is new. So the corpus notices nearly every breakage that the whole recordings notice, at a twentieth of the
+lines. What limits its size is the call stack, which is most of a line; long texts are cut where the verdict
 stays the same.
 
 ## After a change of the judgement
@@ -78,8 +79,10 @@ Files of the corpus that get no new recording stay. The maker replaces the name 
 own machine, masks what looks like a token, and prints for each recording how many operations are judged
 differently than when they were recorded.
 
-The weekly run does the recording for every application and uploads the recordings, so most of the time the raw
-input is an artifact to download.
+The weekly run records every application and every attack and uploads the recordings, so most of the time the raw
+input is an artifact to download. Leave out the recording of an attack whose script failed: it may not hold the
+attack at all, and `CorpusTest.everyAttackIsStopped` then says so. `live.yml`, started by hand with `recording`,
+records the attacks alone.
 
 ## A new vulnerability
 

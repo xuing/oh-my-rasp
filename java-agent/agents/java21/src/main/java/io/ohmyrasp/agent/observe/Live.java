@@ -101,7 +101,7 @@ final class Live implements Observation {
     if (literals == null) {
       literals = new ArrayList<>();
       for (Code code : new LinkedHashSet<>(callStack().code())) literals.addAll(code.literals());
-      literals.addAll(Settings.places(ServedRequest.object()));
+      literals.addAll(Settings.places());
     }
     return literals;
   }
@@ -122,6 +122,6 @@ final class Live implements Observation {
     var place = new ArrayList<Object>(4);
     place.add(found.choice());
     for (Frame frame : stack()) if (frame.kind() != Frame.Kind.PLATFORM && place.size() < 4) place.add(frame);
-    return Habits.isNews(place) && !Settings.mention(found.part().trim().split("[\\s'\"]", 2)[0], ServedRequest.object());
+    return Habits.isNews(place) && !Settings.mention(found.part().trim().split("[\\s'\"]", 2)[0]);
   }
 }

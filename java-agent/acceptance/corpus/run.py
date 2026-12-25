@@ -732,6 +732,12 @@ def failed_classes(name: str, arm: str) -> list[str]:
     return [row[0] for row in rows if int(row[3])]
 
 
+def failed_only_in(name: str, arm: str) -> list[str]:
+    """The classes with a test that failed in `arm` and not in the baseline of the same classes."""
+    results, baseline = (json.loads((RESULTS / name / each / "tests.json").read_text()) for each in (arm, "baseline"))
+    return sorted({test.split("#")[0].split("$")[0] for test, status in results.items() if status == "failed" and baseline.get(test) != "failed"})
+
+
 @contextlib.contextmanager
 def only_classes(app: dict, classes: list[str] | None, env: dict[str, str]):
     """Yields the app's test command and environment for a run of `classes` alone. The command stays as it is.
@@ -1278,6 +1284,17 @@ def main() -> None:
                         summary = run_arm({**app, "only": failed}, "baseline", src, None, archive=archive)
                         print(f"{name} baseline of the {len(failed)} classes that failed: {summary['tests']['total']} testcases, "
                               f"{summary['tests']['failed']} failed, {summary['seconds']} s")
+                        doubtful = failed_only_in(name, arm)
+                        if doubtful:
+                            # The first results stay where they are, and these go beside them.
+                            results, first = RESULTS / name / arm, RESULTS / name / "first"
+                            results.rename(first)
+                            summary = run_arm({**app, "only": doubtful}, arm, src, agent, archive=archive)
+                            shutil.rmtree(RESULTS / name / "again", ignore_errors=True)
+                            results.rename(RESULTS / name / "again")
+                            first.rename(results)
+                            print(f"{name} {arm} of the {len(doubtful)} classes that failed only there: {summary['tests']['total']} testcases, "
+                                  f"{summary['tests']['failed']} failed, {summary['seconds']} s")
                 if options.purge:
                     for path in (cached, CACHE / "home" / name):
                         shutil.rmtree(path, ignore_errors=True)

@@ -88,6 +88,7 @@ public final class OhMyRaspHooks {
   public static void beforeClassLoader(Object places) { if (!inactive()) Operations.loader(places); }
   public static void beforeLibrary(String path) { if (!inactive()) Operations.library(path); }
   public static void beforeConfiguration(Object resource) { if (!inactive()) Operations.configuration(resource); }
+  public static void afterSettings(Object environment) { if (!inactive()) Operations.settings(environment); }
 
   // ---- Files and archives ----
 

@@ -17,6 +17,14 @@ public interface Request {
 
   From from();
 
+  /**
+   * Whether the client is a part of the same product. Two programs on one machine that speak a language of their own with each
+   * other are.
+   */
+  default boolean isFromPart() {
+    return caller() == Caller.PEER && from() == From.HERE;
+  }
+
   /** Whether the program has answered it already. What still happens because of it was kept, as settings are. */
   default boolean isAnswered() {
     return false;

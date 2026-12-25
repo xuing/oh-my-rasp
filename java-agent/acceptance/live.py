@@ -16,8 +16,10 @@ and leaves the application's tests as they are. docs/development/regression.md h
   python3 java-agent/acceptance/live.py --complete 5/16  # the weekly run: complete suites with the recorder
 
 An application fails its share when the agent blocked or recorded something in it, when a test fails with the
-agent that passes without it (the failed classes run once more without the agent to tell), or when it did not
-run. An attack fails when its script does: the exploit got through, or the application broke.
+agent that passes without it (the failed classes run once more without the agent, and those that pass then once
+more with it), or when it did not run. The tests of some applications attack them. What the agent has to say
+there is in corpus/expected.toml, and an application fails as well when the agent does not say it.
+An attack fails when its script does: the exploit got through, or the application broke.
 
 --complete runs the whole suite of each application with the recording JAR instead (nothing is blocked), and
 chooses the test classes again from what it recorded (`gradle :core:choose`). Its table says how many kinds of
@@ -37,6 +39,8 @@ import re
 import subprocess
 import sys
 import time
+import tomllib
+from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -44,6 +48,7 @@ ROOT = HERE.parents[1]
 RESULTS = HERE.parent / "logs" / "corpus"
 SECONDS = HERE / "corpus" / "seconds.tsv"
 CHOSEN = HERE / "corpus" / "classes"
+EXPECTED = HERE / "corpus" / "expected.toml"
 UNMEASURED = 600
 # An application whose chosen classes take longer than this is cut into parts, which run in different shares.
 # Each part gets the application ready again, which is what READY stands for.
@@ -132,14 +137,42 @@ def complete_table(rows: list[dict]) -> list[str]:
     return lines
 
 
+def is_event(line: str) -> bool:
+    return line.startswith("{") and '"kind":"detection"' in line
+
+
+def said(name: str, block: Path, ran: set[str]) -> tuple[list[str], set[str]]:
+    """What the agent said that it should not have, or did not say although it should. And the classes that it may break."""
+    expected = [each for each in tomllib.loads(EXPECTED.read_text())["expected"] if each["app"] == name]
+    events = [json.loads(line) for line in (block / "events.jsonl").read_text(errors="replace").splitlines() if is_event(line)] \
+        if (block / "events.jsonl").is_file() else []
+    heard: set[int] = set()
+    others: Counter = Counter()
+    samples: dict[tuple[str, str], str] = {}
+    for event in events:
+        details = json.dumps(event.get("details", {}))
+        known = [at for at, each in enumerate(expected) if each.get("rule") == event["algorithm"] and re.search(each["details"], details)]
+        if known:
+            heard.update(known)
+            continue
+        others[event["action"], event["algorithm"]] += 1
+        samples.setdefault((event["action"], event["algorithm"]), details[:200])
+    problems = [f"{action} {rule} x{count}: {samples[action, rule]}" for (action, rule), count in others.items()]
+    for at, each in enumerate(expected):
+        if "rule" in each and at not in heard and ran & set(each.get("tests", [])):
+            problems.append(f"the agent no longer says {each['rule']} here: {each['why']}")
+    return problems, {test for each in expected for test in each.get("tests", [])}
+
+
 def application(unit: str, agent: Path, more: list[str]) -> dict:
     """Runs the chosen classes of one application, or one part of them, in block mode and says what happened."""
     started = time.time()
     name, _, part = unit.partition(" ")
     command = [sys.executable, str(HERE / "corpus" / "run.py"), "--no-archive", "--app", name, "--arm", "block", "--chosen",
                "--part", part or "1/1", "--recheck", "--agent", str(agent), *more]
-    for stale in ("block", "baseline"):
-        (RESULTS / name / stale / "summary.json").unlink(missing_ok=True)
+    for stale in ("block", "baseline", "again"):
+        for file in ("summary.json", "tests.json"):
+            (RESULTS / name / stale / file).unlink(missing_ok=True)
     exit_code = subprocess.run(command, cwd=ROOT, check=False).returncode
     row = {"name": unit, "seconds": round(time.time() - started), "problems": []}
     block = RESULTS / name / "block"
@@ -151,22 +184,24 @@ def application(unit: str, agent: Path, more: list[str]) -> dict:
     row["classes"] = len(ran)
     row["tests"] = summary["tests"]["total"]
     wanted = set(run.chosen_classes({"name": name}, part or "1/1") or [])
-    if wanted - ran:
+    # A class that Hibernate has changed calls itself "Enhanced:" and its name without the package.
+    absent = {each for each in wanted - ran if not any(other.endswith(":" + each.split(".")[-1]) for other in ran)}
+    if absent:
         # What such a class shows is missing from this run. The build cannot choose it by this name, or it is gone.
-        row["problems"].append(f"{len(wanted - ran)} chosen classes did not run: " + ", ".join(sorted(wanted - ran)[:3]))
+        row["problems"].append(f"{len(absent)} chosen classes did not run: " + ", ".join(sorted(absent)[:3]))
     if summary["timed_out"]:
         row["problems"].append("timed out")
     if not summary["agent"]["starts"]:
         row["problems"].append("no JVM started the agent")
     if summary["tests"]["total"] == 0:
         row["problems"].append("no test ran")
-    for group in summary["detections"]:
-        row["problems"].append(f"{group.get('action', 'detected')} {group.get('rule', '?')} x{group['count']}: "
-                               + str(group.get("samples", [""])[0])[:160])
-    failed = {test for test, status in json.loads((block / "tests.json").read_text()).items() if status == "failed"}
-    again = RESULTS / name / "baseline" / "tests.json"
-    without = json.loads(again.read_text()) if again.is_file() else {}
-    only_with_agent = sorted(test for test in failed if without.get(test) != "failed")
+    problems, attacked = said(name, block, ran)
+    row["problems"] += problems
+    results = {arm: json.loads(file.read_text()) if (file := RESULTS / name / arm / "tests.json").is_file() else {} for arm in ("block", "baseline", "again")}
+    failed = {test for test, status in results["block"].items() if status == "failed"}
+    # What passes without the agent has to fail with it twice: some tests fetch something from the Internet.
+    only_with_agent = sorted(test for test in failed if results["baseline"].get(test) != "failed"
+                             and results["again"].get(test, "failed") == "failed" and test.split("#")[0].split("$")[0] not in attacked)
     row["failed_anyway"] = len(failed) - len(only_with_agent)
     if only_with_agent:
         row["problems"].append(f"{len(only_with_agent)} tests fail only with the agent: " + ", ".join(only_with_agent[:3]))
@@ -174,9 +209,9 @@ def application(unit: str, agent: Path, more: list[str]) -> dict:
 
 
 def applications_table(rows: list[dict]) -> list[str]:
-    lines = ["| application | chosen classes | tests | blocked or broken by the agent | seconds |", "|---|---:|---:|---|---:|"]
+    lines = ["| application | chosen classes | tests | wrongly blocked, recorded or broken by the agent | seconds |", "|---|---:|---:|---|---:|"]
     for row in rows:
-        problems = "; ".join(row["problems"]) or ("none" + (f" ({row['failed_anyway']} tests fail without the agent too)" if row.get("failed_anyway") else ""))
+        problems = "; ".join(row["problems"]) or ("none" + (f" ({row['failed_anyway']} tests fail for another reason)" if row.get("failed_anyway") else ""))
         lines.append(f"| {row['name']} | {row.get('classes', '')} | {row.get('tests', '')} | {problems} | {row['seconds']} |")
     return lines
 

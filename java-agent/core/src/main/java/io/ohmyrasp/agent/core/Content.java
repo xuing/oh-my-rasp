@@ -16,6 +16,11 @@ public record Content(Kind kind, String text, boolean outside, Request.Caller by
     return outside ? Author.OUTSIDE : Author.CONTENT;
   }
 
+  /** Whether it is an expression that nobody outside sent, as far as we can see. Most of them stand in configuration files. */
+  boolean isConfigured() {
+    return kind == Kind.EXPRESSION && !outside && text != null && !text.isBlank();
+  }
+
   public enum Kind {
     /** A programming language. Running code is what it is for. */
     SCRIPT,

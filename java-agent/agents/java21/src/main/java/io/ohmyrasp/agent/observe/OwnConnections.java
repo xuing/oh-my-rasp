@@ -29,9 +29,19 @@ final class OwnConnections {
 
   private OwnConnections() {}
 
-  /** {@code socket} is about to be connected. It gets its port only then, so we remember the socket. */
+  /**
+   * {@code socket} is about to be connected. It gets its port only then, so we remember the socket, as long as it is open:
+   * a client keeps connections and uses them again much later.
+   */
   static void opened(Object socket, InetAddress target) {
-    if (target != null && isThisMachine(target)) OPENED.set(Math.floorMod(NEXT.getAndIncrement(), KEPT), new WeakReference<>(socket));
+    if (target == null || !isThisMachine(target)) return;
+    int place = Math.floorMod(NEXT.getAndIncrement(), KEPT);
+    for (int tries = 1; tries < KEPT && isOpen(OPENED.get(place)); tries++) place = Math.floorMod(NEXT.getAndIncrement(), KEPT);
+    OPENED.set(place, new WeakReference<>(socket));
+  }
+
+  private static boolean isOpen(WeakReference<Object> opened) {
+    return opened != null && endOf(opened.get()) != null;
   }
 
   /** Whether the servlet request came in over one of them. */

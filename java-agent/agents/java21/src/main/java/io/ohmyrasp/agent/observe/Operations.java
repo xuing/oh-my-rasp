@@ -433,6 +433,11 @@ public final class Operations {
     if (!off() && Ask.of(resource, "getURL") instanceof URL place) judge(new Load(place.toString(), false));
   }
 
+  /** Spring has read the configuration of an application. */
+  public static void settings(Object environment) {
+    if (!off()) quietly(() -> Settings.complete(environment));
+  }
+
   /**
    * An XML parser is about to open {@code target}. A document itself is called {@code [xml]}, and it has the address of
    * another one only when that one names it.

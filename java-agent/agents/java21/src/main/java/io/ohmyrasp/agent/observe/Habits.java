@@ -10,7 +10,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * What this program has done without anybody asking. A pool opens connections to its database, a timer runs its command.
  * Somebody who names these things later does not ask for them. Without this, he could have them stopped.
  */
-final class Habits {
+public final class Habits {
   /** For each kind of thing, the ones that came last. */
   private static final int KEPT = 1 << 10;
   private static final Map<Class<?>, Map<Object, Boolean>> KNOWN = new ConcurrentHashMap<>();
@@ -25,8 +25,8 @@ final class Habits {
     }
   }
 
-  /** Whether nobody was told before that {@code what} cannot be explained. */
-  static boolean isNews(Object what) {
+  /** Whether nobody was told of {@code what} before. */
+  public static boolean isNews(Object what) {
     Map<Object, Boolean> told = of(Verdict.class);
     synchronized (told) {
       return told.put(what, true) == null;

@@ -280,10 +280,9 @@ final class Arrival extends Sent {
 
   @Override
   public Caller caller() {
-    if (answered != null) return answered;
-    if (!connection.speaksHttp && from() != From.FAR) return Caller.PEER;
+    if (answered == null && !connection.speaksHttp && from() != From.FAR) return Caller.PEER;
     // Where this thread serves a request, the login speaks of the one who sent that.
-    return ServedRequest.object() == null ? Login.caller(null) : Caller.NOT_KNOWN;
+    return orBySecret(answered != null ? answered : ServedRequest.object() == null ? Login.caller(null) : Caller.NOT_KNOWN);
   }
 
   @Override

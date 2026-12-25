@@ -64,6 +64,11 @@ abstract class Sent implements Request {
     return index().holds(text, false) || text.length() >= LONG && index().isIn(text, LONG);
   }
 
+  /** Whom the program let in, by its own {@code login} or because the client shows a secret of its configuration. */
+  final Caller orBySecret(Caller login) {
+    return login != Caller.LET_IN && Settings.areShownIn(index()) ? Caller.LET_IN : login;
+  }
+
   /** Whether the client named the server {@code host}, other than as the one it is talking to. */
   final boolean named(String host) {
     return index().holds("://" + host, true);

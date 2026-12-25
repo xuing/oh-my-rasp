@@ -7,6 +7,7 @@ import example.Tools;
 import io.ohmyrasp.agent.fake.FakeRequest;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import io.ohmyrasp.agent.hook.ProgramTest;
+import java.lang.ref.Reference;
 import java.net.URI;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -17,6 +18,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 
 /** What the agent knows of a program beside its code: its database, its disk, its server and its configuration. */
@@ -118,25 +120,19 @@ class SurroundingsTest extends ProgramTest {
   /** What a server tells its programs about themselves. */
   public static final class Application {
     private final Path root;
-    private final Object spring;
 
-    Application(Path root, Object spring) {
+    Application(Path root) {
       this.root = root;
-      this.spring = spring;
     }
 
     public String getRealPath(String path) {
       return root == null ? null : root.toString();
     }
-
-    public Object getAttribute(String name) {
-      return name.equals("org.springframework.web.context.WebApplicationContext.ROOT") ? spring : null;
-    }
   }
 
   /** Uploads a page to {@code file} under a name that the client chose. */
   private void upload(Path file, Path root, boolean runs) {
-    var request = FakeRequest.get("/upload?name=" + file.getFileName()).in(new Application(root, null));
+    var request = FakeRequest.get("/upload?name=" + file.getFileName()).in(new Application(root));
     serve(request, () -> {
       if (runs) refused(() -> OhMyRaspHooks.beforeWrite(file.toString()));
       else allowed(() -> OhMyRaspHooks.beforeWrite(file.toString()));
@@ -164,9 +160,8 @@ class SurroundingsTest extends ProgramTest {
 
   // ---- The configuration ----
 
-  private void fetch(String address, Object spring, boolean configured) {
-    var request = FakeRequest.get("/login?iss=" + address).in(new Application(null, spring));
-    serve(request, () -> {
+  private void fetch(String address, boolean configured) {
+    serve(FakeRequest.get("/login?iss=" + address), () -> {
       if (configured) allowed(() -> OhMyRaspHooks.beforeUrlOpen(URI.create(address).toURL()));
       else refused(() -> OhMyRaspHooks.beforeUrlOpen(URI.create(address).toURL()));
     });
@@ -182,24 +177,47 @@ class SurroundingsTest extends ProgramTest {
   @Test
   void aRequestMayRepeatAnAddressThatStandsInTheConfiguration() throws Exception {
     Files.setLastModifiedTime(configuration("app.properties", "http://10.0.0.5/issuer"), FileTime.fromMillis(0));
-    fetch("http://10.0.0.5/issuer", null, true);
-    fetch("http://10.0.0.6/issuer", null, false);
+    fetch("http://10.0.0.5/issuer", true);
+    fetch("http://10.0.0.6/issuer", false);
     // Whoever can write files must not be able to allow himself anything by that.
     configuration("late.properties", "http://10.0.0.7/issuer");
-    fetch("http://10.0.0.7/issuer", null, false);
+    fetch("http://10.0.0.7/issuer", false);
   }
 
   /** The environment of Spring, which knows settings from anywhere. */
   public static final class Environment {
-    public Object getEnvironment() { return this; }
     public Object getPropertySources() { return List.of(this); }
-    public String[] getPropertyNames() { return new String[] {"issuer"}; }
-    public String getProperty(String name) { return "http://10.0.0.8/issuer"; }
+    public String[] getPropertyNames() { return new String[] {"issuer", "xxl.job.accessToken"}; }
+    public String getProperty(String name) { return name.equals("issuer") ? "http://10.0.0.8/issuer" : "Zx81-shop-7731"; }
   }
 
   @Test
   void aRequestMayRepeatAnAddressThatSpringWasTold() {
-    fetch("http://10.0.0.8/issuer", new Environment(), true);
-    fetch("http://10.0.0.8/issuer", null, false);
+    fetch("http://10.0.0.8/issuer", false);
+    var environment = new Environment();
+    OhMyRaspHooks.afterSettings(environment);
+    fetch("http://10.0.0.8/issuer", true);
+    Reference.reachabilityFence(environment);
+  }
+
+  /** A scheduler hands a machine the script that it wants to run there. */
+  private Executable runs(String token, String script) {
+    Path file = directory.resolve("7_" + token + ".sh");
+    var request = FakeRequest.post("/run", "application/json", "{\"glueSource\":\"" + script + "\"}").header("XXL-JOB-ACCESS-TOKEN", token);
+    return () -> serve(request, () -> {
+      request.readBody(4096);
+      Files.writeString(file, script);
+      OhMyRaspHooks.beforeStart(new String[] {"bash", file.toString()});
+    });
+  }
+
+  @Test
+  void whoeverShowsASecretOfTheConfigurationIsLetIn() {
+    var environment = new Environment();
+    OhMyRaspHooks.afterSettings(environment);
+    allowed(runs("Zx81-shop-7731", "tar -czf /backup/orders.tgz /srv/orders"));
+    assertEquals(List.of("run_script log"), events());
+    refused(runs("default_token", "tar -czf /backup/orders.tgz /srv/orders"));
+    Reference.reachabilityFence(environment);
   }
 }

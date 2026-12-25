@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.observe;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -14,6 +15,7 @@ import io.ohmyrasp.agent.core.Request;
 import io.ohmyrasp.agent.core.Start;
 import io.ohmyrasp.agent.model.RequestContext;
 import java.io.ByteArrayOutputStream;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.ByteBuffer;
@@ -194,6 +196,16 @@ class ArrivalsTest {
       assertEquals(Request.From.FAR, Arrivals.here().from());
       assertEquals(Request.Caller.NOT_KNOWN, Arrivals.here().caller());
     }
+  }
+
+  @Test
+  void aProxyBesideTheProgramSpeaksForOthers() {
+    var own = new InetSocketAddress("10.0.0.5", 9876);
+    assertTrue(Arrivals.isHere(new InetSocketAddress("127.0.0.1", 4711), new InetSocketAddress("127.0.0.1", 9876)));
+    assertTrue(Arrivals.isHere(new InetSocketAddress("::1", 4711), new InetSocketAddress("::1", 9876)));
+    assertTrue(Arrivals.isHere(new InetSocketAddress("10.0.0.5", 4711), own));
+    assertFalse(Arrivals.isHere(new InetSocketAddress("10.0.0.6", 4711), own));
+    assertFalse(Arrivals.isHere(new InetSocketAddress("127.0.0.6", 4711), own));
   }
 
   @Test

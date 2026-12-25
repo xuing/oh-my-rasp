@@ -59,7 +59,7 @@ final class Inputs extends Sent {
 
   @Override
   public Caller caller() {
-    return Login.caller(ServedRequest.object());
+    return orBySecret(Login.caller(ServedRequest.object()));
   }
 
   @Override

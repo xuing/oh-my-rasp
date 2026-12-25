@@ -162,6 +162,11 @@ final class Operand {
     return false;
   }
 
+  /** Whether no word goes on beyond the stretch, at either end. */
+  static boolean isApart(String text, int from, int length) {
+    return (edge(text, from - 1) || edge(text, from)) && (edge(text, from + length) || edge(text, from + length - 1));
+  }
+
   /** Whether {@code text} occurs in {@code source} as something of its own, not as a piece of a longer word or path. */
   static boolean standsIn(String source, String text) {
     // A server takes a.jsp/ for a.jsp, so a suffix may stand before a slash.

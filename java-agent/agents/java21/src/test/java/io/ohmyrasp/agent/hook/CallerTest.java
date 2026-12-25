@@ -122,6 +122,15 @@ class CallerTest extends ProgramTest {
       // It writes the addresses of its own pages as it likes.
       serve(FakeRequest.get("/a/..;/b").from("127.0.0.1", client.getLocalPort()), () -> {});
       assertEquals(List.of(), events());
+      // Clients keep a connection open and come back to it when many others have come and gone.
+      for (int i = 0; i < 300; i++) {
+        try (var other = new Socket()) {
+          OhMyRaspHooks.beforeConnect(other, server.getLocalSocketAddress());
+          other.connect(new InetSocketAddress("127.0.0.1", server.getLocalPort()));
+          server.accept().close();
+        }
+      }
+      assertEquals(From.HERE, from(page().from("127.0.0.1", client.getLocalPort())));
     }
   }
 

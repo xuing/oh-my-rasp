@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.ohmyrasp.agent.core.Operation.Look;
 import io.ohmyrasp.agent.core.Request.Input;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -15,9 +16,9 @@ class IndexTest {
   private final Index index = new Index();
 
   /** What of {@code text} was sent, each stretch after its place. */
-  private List<String> found(String text, boolean shared) {
+  private List<String> found(String text, Look look) {
     var found = new ArrayList<String>();
-    index.ready().find(text, shared, (source, from, to) -> found.add(source.place() + ": " + text.substring(from, to)));
+    index.ready().find(text, look, (source, from, to) -> found.add(source.place() + ": " + text.substring(from, to)));
     return found;
   }
 
@@ -27,9 +28,9 @@ class IndexTest {
     index.add("f", "C:\\Data\\Plan.TXT");
     // A letter that becomes an ordinary one when it is made large.
     index.add("s", "a \u017Felect b");
-    assertEquals(List.of("q: 1 UNION SELECT X"), found("where id = 1 UNION SELECT X", false));
-    assertEquals(List.of("f: c:/data/plan.txt"), found("c:/data/plan.txt", false));
-    assertEquals(List.of("s: A SELECT B"), found("(A SELECT B)", false));
+    assertEquals(List.of("q: 1 UNION SELECT X"), found("where id = 1 UNION SELECT X", Look.PIECES));
+    assertEquals(List.of("f: c:/data/plan.txt"), found("c:/data/plan.txt", Look.PIECES));
+    assertEquals(List.of("s: A SELECT B"), found("(A SELECT B)", Look.PIECES));
   }
 
   @Test
@@ -39,26 +40,27 @@ class IndexTest {
     index.add("b", beginning + " and more");
     index.add("c", beginning + " and more of the same");
     index.add("d", "and more");
-    assertEquals(List.of("b: " + beginning + " and more", "d: and more"), found(beginning + " and more, and another thing", false));
+    assertEquals(List.of("b: " + beginning + " and more", "d: and more"), found(beginning + " and more, and another thing", Look.PIECES));
   }
 
   @Test
   void aPieceIsAValueOnlyWhenSomebodySaysSo() {
-    int number = index.add("body", "[7, 1 or 11=11, 9]");
-    assertEquals(List.of(), found("where id = 1 or 11=11", false));
+    int number = index.add("body", "[7, 1 or 11=11, 9, 12, 14, 15]");
+    assertEquals(List.of(), found("where id = 1 or 11=11", Look.PIECES));
     index.add(number, 4, 14, false);
-    assertEquals(List.of("body: 1 or 11=11"), found("where id = 1 or 11=11", false));
+    assertEquals(List.of("body: 1 or 11=11"), found("where id = 1 or 11=11", Look.PIECES));
+    assertEquals(List.of(), found("select * from shop where id = 1 or 11=11", Look.VALUES));
     // The program cut something off.
-    assertEquals(List.of("body:  or 11=11"), found("where id = 2 or 11=11", true));
+    assertEquals(List.of("body:  or 11=11"), found("where id = 2 or 11=11", Look.STRETCHES));
   }
 
   @Test
   void aPlaceThatTheClientChoseTellsMoreThanItsReturnAddress() {
     index.add("header referer", "http://shop.example/a");
-    assertEquals(List.of("header referer: http://shop.example/a"), found("GET http://shop.example/a", false));
+    assertEquals(List.of("header referer: http://shop.example/a"), found("GET http://shop.example/a", Look.PIECES));
     assertFalse(index.holds("://shop.example", true));
     index.add("parameter url", "http://shop.example/a");
-    assertEquals(List.of("parameter url: http://shop.example/a"), found("GET http://shop.example/a", false));
+    assertEquals(List.of("parameter url: http://shop.example/a"), found("GET http://shop.example/a", Look.PIECES));
     assertTrue(index.holds("://SHOP.example", true));
   }
 
@@ -74,15 +76,15 @@ class IndexTest {
     for (int i = 0; i < 1000; i++) index.add("n", "value " + i);
     assertEquals(List.of(new Input("a", "one, two"), new Input("a", "two")), index.inputs().subList(0, 2));
     assertEquals(1002, index.inputs().size());
-    assertEquals(List.of("n: value 999"), found("(value 999)", false));
+    assertEquals(List.of("n: value 999"), found("(value 999)", Look.PIECES));
   }
 
   @Test
   void valuesThatBeginAlikeCostNoMoreThanOthers() {
     assertTimeout(Duration.ofSeconds(3), () -> {
       for (int i = 0; i < 30_000; i++) index.add("a", "x".repeat(64) + i);
-      assertEquals(List.of("a: " + "x".repeat(64) + "29999"), found("(" + "x".repeat(64) + "29999)", false));
-      found(("x".repeat(500) + ' ').repeat(400), true);
+      assertEquals(List.of("a: " + "x".repeat(64) + "29999"), found("(" + "x".repeat(64) + "29999)", Look.PIECES));
+      found(("x".repeat(500) + ' ').repeat(400), Look.STRETCHES);
     });
   }
 }

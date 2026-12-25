@@ -57,6 +57,8 @@ public final class OhMyRaspTransformer implements ClassFileTransformer {
   byte[] change(byte[] file) {
     var reader = new ClassReader(file);
     var type = new ClassShape(reader);
+    // A proxy has no code of its own. What it passes a call on to is seen by itself.
+    if ("java/lang/reflect/Proxy".equals(type.parent())) return null;
     List<HookModule> modules = registry.concernedBy(type);
     if (modules.isEmpty()) return null;
     var writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);

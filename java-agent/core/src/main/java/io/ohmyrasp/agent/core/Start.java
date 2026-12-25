@@ -71,6 +71,11 @@ public record Start(List<String> argv, List<String> settings, String script) imp
     return index < argv.size() ? CommandLine.of(argv).isScript(index) : index == argv.size() + settings.size();
   }
 
+  @Override
+  public Look look(int index) {
+    return index == argv.size() + settings.size() ? Look.VALUES : Look.STRETCHES;
+  }
+
   /** Whether the argument is a word that is the whole command, for this machine or for a shell. */
   @Override
   public boolean isWord(int index) {
