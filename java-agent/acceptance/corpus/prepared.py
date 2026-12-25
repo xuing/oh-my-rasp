@@ -40,7 +40,7 @@ FORMAT = 1
 DECIDES = ("repo", "ref", "submodules", "image", "java", "toolchain", "chromium", "docker_args", "docker_socket",
            "prepare", "fresh_prepare")
 # A module that was built and installed is in the archive twice, far apart: hence the long window.
-ZSTD = "--use-compress-program=zstd -T0 --long=30"
+ZSTD = "zstd --long=30"
 REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "xuing/oh-my-rasp")
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 THIS_RUN = int(os.environ.get("GITHUB_RUN_ID", 0))
@@ -59,7 +59,8 @@ def pack(app: dict, folder: Path) -> Path:
     """The archive keeps times to the nanosecond: build tools compare them to see what they have to make again."""
     folder.mkdir(parents=True, exist_ok=True)
     archive = folder / name_of(app)
-    subprocess.run(["tar", "--create", "--format=posix", ZSTD, f"--file={archive}", f"--directory={run.CACHE}", *parts(app)], check=True)
+    subprocess.run(["tar", "--create", "--format=posix", f"--use-compress-program={ZSTD} -T0", f"--file={archive}",
+                    f"--directory={run.CACHE}", *parts(app)], check=True)
     return archive
 
 
@@ -67,8 +68,8 @@ def unpack(app: dict, stream) -> str:
     """Hands the archive to tar while it arrives, and returns its SHA-256."""
     run.CACHE.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256()
-    with subprocess.Popen(["tar", "--extract", "--preserve-permissions", ZSTD, f"--directory={run.CACHE}", *parts(app)],
-                          stdin=subprocess.PIPE) as tar:
+    with subprocess.Popen(["tar", "--extract", "--preserve-permissions", f"--use-compress-program={ZSTD}",
+                           f"--directory={run.CACHE}", *parts(app)], stdin=subprocess.PIPE) as tar:
         while block := stream.read(1 << 20):
             digest.update(block)
             tar.stdin.write(block)
