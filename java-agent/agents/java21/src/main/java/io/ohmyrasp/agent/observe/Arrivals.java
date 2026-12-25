@@ -435,10 +435,13 @@ public final class Arrivals {
 
   /** The message with what this thread serves: {@code request} if a servlet container says so, and else what it read last. */
   static Arrival served(Object request) {
+    if (!(Ask.of(request, "getRemotePort") instanceof Integer port)) return here();
+    return sent(port, Address.plain(Ask.text(request, "getRemoteAddr")), Ask.text(request, "getRequestURI"));
+  }
+
+  /** The request for {@code page} that came from {@code port} at {@code address}, or what fits best, or null. */
+  private static Arrival sent(int port, String address, String page) {
     Arrival here = here();
-    if (!(Ask.of(request, "getRemotePort") instanceof Integer port)) return here;
-    String address = Address.plain(Ask.text(request, "getRemoteAddr"));
-    String page = Ask.text(request, "getRequestURI");
     int most = here == null ? 0 : here.fits(port, address, page);
     Arrival best = most == 0 ? null : here;
     for (Arrival message : lately()) {
@@ -454,6 +457,14 @@ public final class Arrivals {
   /** The program's login said who sent {@code request}. Threads that help with it may not be able to ask. */
   static void known(Object request, Caller client) {
     if (any() && served(request) instanceof Arrival message) message.known(client);
+  }
+
+  /** The program's login said who sent the request for {@code page}, whatever this thread is busy with. */
+  static void known(InetSocketAddress client, String page, Caller caller) {
+    if (!any() || client.getAddress() == null) return;
+    String address = Address.plain(client.getAddress().getHostAddress());
+    // It says that of one message, and another one may come from the same port.
+    if (sent(client.getPort(), address, page) instanceof Arrival message && message.fits(client.getPort(), address, page) == Arrival.FITS) message.known(caller);
   }
 
   /** The program has answered {@code request}, and its login still knows the client. */

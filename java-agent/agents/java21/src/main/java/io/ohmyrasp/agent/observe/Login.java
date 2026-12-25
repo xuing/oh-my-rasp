@@ -1,10 +1,13 @@
 package io.ohmyrasp.agent.observe;
 
 import io.ohmyrasp.agent.core.Request.Caller;
+import io.ohmyrasp.agent.hook.HookActivation;
 import java.lang.ref.WeakReference;
+import java.net.InetSocketAddress;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 
 /** Reads from the program's own login whether it let the client in. Asked only when an operation is about to be refused. */
 public final class Login {
@@ -86,8 +89,33 @@ public final class Login {
     return known;
   }
 
+  /**
+   * A program on Reactor keeps whom it let in with the request, where no thread knows him.
+   *
+   * @param login the work that finds out who sent {@code exchange}
+   * @return the same work, which tells us too
+   */
+  public static Object awaited(Object login, Object exchange) {
+    Consumer<Object> hears = context -> {
+      if (!HookActivation.inactive()) Operations.quietly(() -> checked(exchange, context));
+    };
+    Object telling = Arrivals.any() ? Ask.with(login, "doOnNext", hears) : null;
+    return telling == null ? login : telling;
+  }
+
+  /** The login of a program on Reactor has checked who sent {@code exchange}, and {@code context} says it. */
+  public static void checked(Object exchange, Object context) {
+    Caller client = whoHas(Ask.of(context, "getAuthentication"));
+    Object request = Ask.of(exchange, "getRequest");
+    if (client != Caller.NOT_KNOWN && Ask.of(request, "getRemoteAddress") instanceof InetSocketAddress address) Arrivals.known(address, Ask.text(Ask.of(request, "getURI"), "getRawPath"), client);
+  }
+
   private static Caller springSecurity() {
-    Object token = Ask.of(SPRING_SECURITY.type(), "getContext", "getAuthentication");
+    return whoHas(Ask.of(SPRING_SECURITY.type(), "getContext", "getAuthentication"));
+  }
+
+  /** @param token what Spring Security knows of somebody, or null */
+  private static Caller whoHas(Object token) {
     if (token == null) return Caller.NOT_KNOWN;
     if (token.getClass().getSimpleName().startsWith("Anonymous")) return Caller.STRANGER;
     return Boolean.TRUE.equals(Ask.of(token, "isAuthenticated")) ? Caller.LET_IN : Caller.STRANGER;

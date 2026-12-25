@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.hook;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import io.ohmyrasp.agent.fake.Directory;
@@ -22,6 +23,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
 import org.apache.shiro.util.ThreadContext;
@@ -293,6 +295,50 @@ class ConnectionsTest extends ProgramTest {
     arrivesFrom(FAR, asksFor("http://10.0.0.58:8080/stop"));
     CompletableFuture.runAsync(() -> refused(() -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://10.0.0.58:8080/stop").toURL()))).join();
     assertEquals(List.of("connect_private block"), events());
+  }
+
+  /** Work that is done later, as Reactor has it. */
+  public static final class Later {
+    private Consumer<Object> listener;
+
+    public Later doOnNext(Consumer<Object> listener) {
+      this.listener = listener;
+      return this;
+    }
+  }
+
+  public record Exchange(Sent getRequest) {}
+
+  public record Sent(InetSocketAddress getRemoteAddress, URI getURI) {}
+
+  public record Context(Object getAuthentication) {}
+
+  public record Token(boolean isAuthenticated) {}
+
+  /** A program on Reactor keeps the login with the request. The thread that finds it may have read what somebody else sent by then. */
+  @Test
+  void aProgramWithoutServletsSaysWhoSentWhichRequest() {
+    int port = 4800;
+    for (String how : List.of("loads", "saves", "says nothing")) {
+      var client = new InetSocketAddress("192.0.2.1", ++port);
+      var other = new InetSocketAddress("192.0.2.2", port);
+      String host = "10.0.0." + (port - 4740);
+      arrivesFrom(client, "GET /sync?from=http://" + host + "/a HTTP/1.1\r\nHost: shop\r\n\r\n");
+      arrivesFrom(other, "GET /sync?from=http://" + host + "/b HTTP/1.1\r\nHost: shop\r\n\r\n");
+      var exchange = new Exchange(new Sent(client, URI.create("http://shop/sync?from=http://" + host + "/a")));
+      if (how.equals("loads")) {
+        var work = new Later();
+        assertSame(work, OhMyRaspHooks.afterLoginLoad(work, exchange));
+        work.listener.accept(new Context(new Token(true)));
+      }
+      if (how.equals("saves")) OhMyRaspHooks.beforeLoginSave(exchange, new Context(new Token(true)));
+      Executable goes = () -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://" + host + "/a").toURL());
+      CompletableFuture.runAsync(() -> {
+        if (how.equals("says nothing")) refused(goes);
+        else allowed(goes);
+        refused(() -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://" + host + "/b").toURL()));
+      }).join();
+    }
   }
 
   /** Many servers look for new applications in a thread of their own. */

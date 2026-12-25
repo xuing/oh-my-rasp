@@ -4,6 +4,7 @@ import io.ohmyrasp.agent.http.RequestBodyCapture;
 import io.ohmyrasp.agent.log.JsonEventLogger;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.observe.Login;
 import io.ohmyrasp.agent.observe.Lookups;
 import io.ohmyrasp.agent.observe.Operations;
 import io.ohmyrasp.agent.observe.ReactorWork;
@@ -161,6 +162,9 @@ public final class OhMyRaspHooks {
   public static boolean enforceElasticLz4Bounds() { return !inactive() && HookEmission.runtimeRepairEnabled(); }
   /** @return what the method returns instead of {@code work} */
   public static Object afterHandle(Object work) { return inactive() ? work : ReactorWork.withMessage(work); }
+  /** @return what the method returns instead of {@code login} */
+  public static Object afterLoginLoad(Object login, Object exchange) { return inactive() ? login : Login.awaited(login, exchange); }
+  public static void beforeLoginSave(Object exchange, Object login) { if (!inactive()) Login.checked(exchange, login); }
   public static void beforeSign(Object signer, Key key) { if (!inactive()) Signatures.begin(signer, key); }
   public static void afterSign(byte[] signature, Object signer) { if (!inactive()) NamedRules.signed(signer, signature); }
   public static void beforeDataEaseFilterContinuation(String rejection, Object request) { if (!inactive()) NamedRules.beforeDataEaseFilterContinuation(rejection); }
