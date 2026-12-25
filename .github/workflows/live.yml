@@ -12,6 +12,7 @@ on:
       - "java-agent/**"
       - "scripts/vulhub_runner.py"
       - ".github/workflows/live.yml"
+      - ".github/workflows/live-prepare.yml"
   schedule:
     # Run nightly at 03:37 UTC
     - cron: "37 3 * * *"
@@ -90,9 +91,9 @@ jobs:
       days: ${{ github.event_name == 'schedule' && 14 || 0 }}
 
   # The applications are cut into shares of about the same length from acceptance/corpus/seconds.tsv
-  # (`live.py --plan 16` prints them). A share that outgrows half an hour means: measure again, or add a share here
-  # and in the two lines below that name the number. With the attack shards this is more jobs than run at once on
-  # a free account, so more shares do not make the whole run shorter; fewer seconds per application do.
+  # (`live.py --plan 16` prints them). When they no longer are, measure again, or add a share here and in the two lines
+  # below that name the number (docs/development/regression.md). These 16, the 8 of the attacks and up to 9 of the other
+  # checks of a pull request all run at once, because GitHub gives this account 40 jobs at a time.
   applications:
     # Also when an archive could not be made: the share then gets the application ready itself.
     if: ${{ !cancelled() && !inputs.recording && needs.build-agent-jar.result == 'success' }}
