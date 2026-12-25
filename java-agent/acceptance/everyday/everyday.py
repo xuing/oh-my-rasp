@@ -27,7 +27,6 @@ import re
 import ssl
 import subprocess
 import sys
-import tarfile
 import time
 import traceback
 import urllib.error
@@ -201,15 +200,14 @@ class Product:
         """The classes of these Java files, made on the product's own machine with the libraries there that a pattern names."""
         for name, source in sources.items():
             self.within("", "sh", "-c", f"mkdir -p /tmp/made && cat > /tmp/made/{name}", stdin=source.encode())
-        self.within("", "sh", "-c", f"cd /tmp/made && env -u JAVA_TOOL_OPTIONS {compiler} -d out -cp \"$(echo {against} | tr ' ' :)\" *.java && tar cf ../made.tar -C out .", seconds=1)
-        with tarfile.open(fileobj=io.BytesIO(self.fetch("/tmp/made.tar"))) as made:
-            return {part.name.removeprefix("./"): made.extractfile(part).read() for part in made if part.isfile()}
+        self.within("", "sh", "-c", f"cd /tmp/made && env -u JAVA_TOOL_OPTIONS {compiler} -d out -cp \"$(echo {against} | tr ' ' :)\" *.java", seconds=1)
+        return {name.removeprefix("/tmp/made/out/"): self.fetch(name) for name in self.within("", "find", "/tmp/made/out", "-type", "f").split()}
 
     @staticmethod
-    def packed(files: dict[str, str | bytes], below: str = "") -> bytes:
+    def packed(files: dict[str, str | bytes], below: str = "", *, how: int = zipfile.ZIP_DEFLATED) -> bytes:
         """An archive with these files, as a build makes it: with a line for each folder before its first file."""
         whole = io.BytesIO()
-        with zipfile.ZipFile(whole, "w", zipfile.ZIP_DEFLATED) as out:
+        with zipfile.ZipFile(whole, "w", how) as out:
             for name, content in files.items():
                 for folder in [str(folder) for folder in reversed(PurePosixPath(below + name).parents[:-1])]:
                     if f"{folder}/" not in out.namelist():
