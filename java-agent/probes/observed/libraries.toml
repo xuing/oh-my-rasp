@@ -271,7 +271,7 @@ uses = ["Engines$OgnlSince32"]
 [[library]]
 name = "aviator-5.4.4"
 jars = ["com.googlecode.aviator:aviator:5.4.4"]
-uses = ["Engines$Aviator"]
+uses = ["Engines$Aviator", "Engines$AviatorWithKey"]
 
 [[library]]
 name = "aviator-3.3.0"
@@ -505,6 +505,36 @@ uses = ["Readers$Mvel"]
 name = "rhino-1.7.15"
 jars = ["org.mozilla:rhino:1.7.15"]
 uses = ["Readers$Rhino"]
+
+[[library]]
+name = "jboss-el-1.1.1"
+jars = ["com.github.albfernandez:jboss-el:1.1.1"]
+uses = ["Engines$JBossEl"]
+
+[[library]]
+name = "jiffle-1.1.31"
+jars = ["it.geosolutions.jaiext.jiffle:jt-jiffle-language:1.1.31"]
+uses = ["Engines$Jiffle"]
+
+[[library]]
+name = "jiffle-1.1.20"
+jars = ["it.geosolutions.jaiext.jiffle:jt-jiffle-language:1.1.20"]
+uses = ["Engines$Jiffle"]
+
+[[library]]
+name = "jexl-3.6.0"
+jars = ["org.apache.commons:commons-jexl3:3.6.0"]
+uses = ["Engines$Jexl3"]
+
+[[library]]
+name = "jexl-3.2.1"
+jars = ["org.apache.commons:commons-jexl3:3.2.1"]
+uses = ["Engines$Jexl3"]
+
+[[library]]
+name = "jexl-2.1.1"
+jars = ["org.apache.commons:commons-jexl:2.1.1"]
+uses = ["Engines$Jexl2"]
 
 # --- Documents that name others ------------------------------------------------------------------
 

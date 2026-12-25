@@ -9,8 +9,8 @@
 # Keep `group`, `artifact` and `versions` on one line each: java-agent/build.gradle.kts reads them with a line parser to
 # stage the JARs (task stageHookTargets). check.py and test_hook_targets.py read the whole file with tomllib.
 #
-# Named by a table, but not on Maven Central: org.apache.commons:commons-ognl, it.geosolutions.jaiext.jiffle:jt-jiffle-language,
-# org.jboss.el:jboss-el (the fork of albfernandez stands in for it) and the CommunityTokenFilter of DataEase.
+# Named by a table, but in no repository: org.apache.commons:commons-ognl, which was never released, org.jboss.el:jboss-el (the
+# fork of albfernandez stands in for it) and the CommunityTokenFilter of DataEase.
 
 # --- JSON, YAML, XML object mappers -------------------------------------------------------------
 
@@ -397,6 +397,12 @@ group = "de.odysseus.juel"
 artifact = "juel-impl"
 versions = ["2.2.7"]
 why = "JUEL has one maintained line; 2.2.7 is the last release."
+
+[[library]]
+group = "it.geosolutions.jaiext.jiffle"
+artifact = "jt-jiffle-language"
+versions = ["1.1.20", "1.1.31"]
+why = "GeoServer computes maps with scripts of it. It is only in the repository of OSGeo, see settings.gradle.kts."
 
 [[library]]
 group = "com.github.albfernandez"

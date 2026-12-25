@@ -9,6 +9,14 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         mavenCentral()
+        // Jiffle, which only probes use, is nowhere else.
+        exclusiveContent {
+            forRepository { maven("https://repo.osgeo.org/repository/release/") }
+            filter {
+                includeGroupAndSubgroups("it.geosolutions")
+                includeGroup("javax.media")
+            }
+        }
     }
 }
 

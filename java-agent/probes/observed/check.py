@@ -123,8 +123,8 @@ def answered(lines):
         yield line
 
 
-def run_program(uses: list[Use], classes: Path, recording: Path, stage: Path, options: list[str], work: Path) -> list[tuple[str, list, list, bool, str]]:
-    """For each use what it says, what was seen, whether it worked, and what the program wrote to its error stream."""
+def run_program(uses: list[Use], classes: Path, recording: Path, stage: Path, options: list[str], work: Path) -> list[tuple[str, list, list, list, bool, str]]:
+    """For each use what it says must be seen and what must not, what was seen, whether it worked, and what the program wrote to its error stream."""
     places = work / "uses"
     places.mkdir(parents=True)
     log = work / "operations.jsonl.gz"
@@ -133,7 +133,7 @@ def run_program(uses: list[Use], classes: Path, recording: Path, stage: Path, op
                f"-Dohmyrasp.log={work / 'events.jsonl'}", f"-Dohmyrasp.record={log}", *options, "-cp", classes, "Observed", places]
     for each in uses:
         command += [each.name, each.type, stage / each.library]
-    said, current = defaultdict(list), None
+    said, never, current = defaultdict(list), defaultdict(list), None
     with open(work / "errors", "w+") as errors, subprocess.Popen(command, cwd=work, stdout=subprocess.PIPE, stderr=errors, text=True) as run:
         end = threading.Timer(SECONDS, run.kill)
         end.start()
@@ -146,10 +146,12 @@ def run_program(uses: list[Use], classes: Path, recording: Path, stage: Path, op
             current = line[4:]
         elif current and re.fullmatch(r"seen( (-|=\S*)){5}", line):
             said[current].append(tuple(None if word == "-" else unquote_plus(word[1:]) for word in line.split()[1:]))
+        elif current and re.fullmatch(r"never =\S+ =\S+", line):
+            never[current].append(tuple(unquote_plus(word[1:]) for word in line.split()[1:]))
         elif current and line == "failed":
             said[current].append(None)
     found = recorded(log)
-    return [(each.name, [step for step in said[each.name] if step], found[each.name],
+    return [(each.name, [step for step in said[each.name] if step], never[each.name], found[each.name],
              each.name in said and None not in said[each.name], wrong) for each in uses]
 
 
@@ -176,10 +178,11 @@ def main():
         runs = [(family, pool.submit(run_program, program, classes[family], recording, stage, options, work / f"{family}-{i}"))
                 for family, uses in families.items() for i, program in enumerate(programs(uses))]
         for family, running in runs:
-            for name, said, found, worked, errors in running.result():
+            for name, said, never, found, worked, errors in running.result():
                 missing = [step for step in said if not any(is_it(seen, *step) for seen in found)]
                 steps += len(said)
-                good = worked and said and not missing
+                mistaken = [seen for seen in found if (seen["operation"], seen["texts"][0]) in never]
+                good = worked and said and not missing and not mistaken
                 failed += not good
                 print(f"{'ok  ' if good else 'FAIL'} {family} {name}: {len(said) - len(missing)} of {len(said)} operations", flush=True)
                 if not worked:
@@ -187,6 +190,8 @@ def main():
                 kinds = {step[0] for step in missing}
                 for step in missing:
                     print(f"    not seen: {step[0]} {step[1] or ''} {step[2]!r}" + (f" for {step[3]} {step[4]!r}" if step[3] else ""))
+                for seen in mistaken:
+                    print(f"    mistaken: {shown(seen)}")
                 for seen in found:
                     if args.show or seen["operation"] in kinds and seen["texts"][0].startswith((str(work), "http", "tcp")) or seen["operation"] in kinds - {"UseFile"}:
                         print(f"      seen: {shown(seen)[:4000]}")
