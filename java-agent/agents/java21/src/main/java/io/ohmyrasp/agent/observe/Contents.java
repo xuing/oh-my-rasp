@@ -4,6 +4,8 @@ import io.ohmyrasp.agent.core.Content;
 import io.ohmyrasp.agent.core.Frame;
 import io.ohmyrasp.agent.platform.Platform;
 import io.ohmyrasp.agent.util.WeakOwners;
+import java.io.InputStream;
+import java.io.Reader;
 import java.util.List;
 import java.util.Set;
 import org.objectweb.asm.ClassReader;
@@ -160,6 +162,9 @@ public final class Contents {
 
   static String textOf(Object source) {
     if (source instanceof CharSequence) return Ask.text(source);
+    // An array may be longer than the text in it.
+    if (source instanceof char[] text) return new String(text).trim();
+    if (source instanceof Reader || source instanceof InputStream) return Ahead.of(source);
     for (String question : SHOWING_TEXT) if (Ask.of(source, question) instanceof Object shown) return Ask.text(shown);
     return Ask.text(source);
   }

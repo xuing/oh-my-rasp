@@ -26,6 +26,8 @@ import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.runtime.OwnRights;
 import io.ohmyrasp.agent.util.WeakOwners;
+import java.io.InputStream;
+import java.io.Reader;
 import java.net.InetSocketAddress;
 import java.net.MalformedURLException;
 import java.net.SocketAddress;
@@ -482,6 +484,8 @@ public final class Operations {
     if (off() || source == null) return;
     // FreeMarker reads its templates long before it runs them. We ask for the text of one when it does something.
     Object text = engine.equals("freemarker") ? source : Contents.textOf(source);
+    // Nobody can tell what is in a reader that does not go back.
+    if ("".equals(text) && (source instanceof Reader || source instanceof InputStream)) return;
     boolean script = SCRIPTS.contains(engine);
     Contents given = Contents.given(script ? Content.Kind.SCRIPT : Content.Kind.EXPRESSION, text);
     if (given == null) return;

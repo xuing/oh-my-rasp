@@ -50,6 +50,13 @@ class LibrariesTest extends ProgramTest {
   }
 
   @Test
+  void theNameOfAScriptIsNotItsText() throws Throwable {
+    var shell = make(ClassFiles.library("groovy.", "org.codehaus.groovy.", "org.apache.groovy.", "groovyjarjar"), "groovy.lang.GroovyShell");
+    assertEquals(3, call(shell, "evaluate", new Class<?>[] {Reader.class, String.class}, new StringReader("1 + 2"), "sums.groovy"));
+    assertEquals(List.of("1 + 2"), evaluated());
+  }
+
+  @Test
   void aTypeThatDataNamesIsNotFetchedFromAnotherServer() throws Throwable {
     var json = ClassFiles.library("com.alibaba.fastjson.").loadClass("com.alibaba.fastjson.JSON");
     var text = new Class<?>[] {String.class};

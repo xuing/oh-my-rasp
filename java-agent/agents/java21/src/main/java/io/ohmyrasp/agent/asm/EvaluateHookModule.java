@@ -76,9 +76,22 @@ final class EvaluateHookModule extends HookTable {
         expression co/elastic/clients/elasticsearch/_types/ScriptSource$Builder FIRST            scriptString
         """);
 
-    // The third argument of the longest one is a name for error messages.
-    before("bsh/Interpreter.eval(Ljava/lang/String;)Ljava/lang/Object;", "beforeEvaluate(Ljava/lang/String;Ljava/lang/Object;)V", "beanshell", 0);
-    before("bsh/Interpreter.eval(Ljava/lang/String;Lbsh/NameSpace;)Ljava/lang/Object;", "beforeEvaluate(Ljava/lang/String;Ljava/lang/Object;)V", "beanshell", 0);
+    // The same when the text comes from a reader. Groovy makes a GroovyCodeSource of one, and MVEL an array of a file.
+    given("beforeEvaluate(Ljava/lang/String;Ljava/lang/Object;)V", """
+        template   org/apache/velocity/app/VelocityEngine                       Reader           evaluate
+        template   org/apache/velocity/app/Velocity                             Reader           evaluate
+        template   org/apache/velocity/runtime/RuntimeInstance                  Reader           evaluate
+        mvel       org/mvel2/MVEL                                               char[]           eval* compile*
+        script     *ScriptEngine                                                Reader           eval compile
+        script     *ScriptEngineImpl                                            Reader           eval compile
+        javascript org/mozilla/javascript/Context                               Reader           evaluateReader compileReader
+        python     org/python/util/PythonInterpreter                            Reader           compile
+        python     org/python/util/PythonInterpreter                            InputStream      execfile
+        ruby       org/jruby/embed/ScriptingContainer                           Reader           runScriptlet parse
+        ruby       org/jruby/embed/ScriptingContainer                           InputStream      runScriptlet parse
+        beanshell  bsh/Interpreter                                              Reader           eval
+        """);
+
     // The rules of a program are files that it puts into a file system of its own. They become classes.
     before("org/drools/compiler/kie/builder/impl/KieFileSystemImpl.write(Ljava/lang/String;Ljava/lang/String;)Lorg/kie/api/builder/KieFileSystem;",
         "beforeEvaluate(Ljava/lang/String;Ljava/lang/Object;)V", "script", 1);

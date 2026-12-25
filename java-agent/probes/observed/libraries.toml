@@ -391,13 +391,13 @@ since = 11
 [[library]]
 name = "nashorn-15.7"
 jars = ["org.openjdk.nashorn:nashorn-core:15.7"]
-uses = ["Engines$Nashorn"]
+uses = ["Engines$Nashorn", "Readers$OfTheStandard"]
 since = 11
 
 [[library]]
 name = "nashorn-jdk"
 jars = []
-uses = ["Engines$Nashorn"]
+uses = ["Engines$Nashorn", "Readers$OfTheStandard"]
 until = 11
 
 [[library]]
@@ -410,17 +410,17 @@ until = 21
 [[library]]
 name = "jython-2.7.4"
 jars = ["org.python:jython-standalone:2.7.4"]
-uses = ["Engines$Jython"]
+uses = ["Engines$Jython", "Readers$Jython"]
 
 [[library]]
 name = "jruby-9.4.16"
 jars = ["org.jruby:jruby-complete:9.4.16.1"]
-uses = ["Engines$JRuby"]
+uses = ["Engines$JRuby", "Readers$JRuby"]
 
 [[library]]
 name = "groovy-2.4.21"
 jars = ["org.codehaus.groovy:groovy-all:2.4.21"]
-uses = ["Engines$Groovy"]
+uses = ["Engines$Groovy", "Readers$Groovy"]
 
 [[library]]
 name = "groovy-3.0.25"
@@ -430,7 +430,7 @@ uses = ["Engines$Groovy"]
 [[library]]
 name = "groovy-4.0.34"
 jars = ["org.apache.groovy:groovy:4.0.34"]
-uses = ["Engines$Groovy"]
+uses = ["Engines$Groovy", "Readers$Groovy"]
 
 [[library]]
 name = "beanshell-2.0b6"
@@ -485,6 +485,26 @@ name = "graaljs-25.0.5"
 jars = ["org.graalvm.polyglot:polyglot:25.0.5", "org.graalvm.polyglot:js-community:25.0.5", "org.graalvm.js:js-scriptengine:25.0.5"]
 uses = ["Engines$GraalScriptEngine", "EnginesSince11$Graal"]
 since = 21
+
+[[library]]
+name = "velocity-2.4.1"
+jars = ["org.apache.velocity:velocity-engine-core:2.4.1", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Readers$Velocity"]
+
+[[library]]
+name = "velocity-1.7"
+jars = ["org.apache.velocity:velocity:1.7"]
+uses = ["Readers$Velocity"]
+
+[[library]]
+name = "mvel-2.5.0"
+jars = ["org.mvel:mvel2:2.5.0.Final"]
+uses = ["Readers$Mvel"]
+
+[[library]]
+name = "rhino-1.7.15"
+jars = ["org.mozilla:rhino:1.7.15"]
+uses = ["Readers$Rhino"]
 
 # --- Documents that name others ------------------------------------------------------------------
 

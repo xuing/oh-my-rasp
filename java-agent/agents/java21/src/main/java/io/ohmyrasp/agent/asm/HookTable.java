@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
@@ -95,6 +96,22 @@ abstract class HookTable implements HookModule {
     }
   }
 
+  /** The first or the last string among the arguments. One beside a reader, a stream or a file is only a name for that. */
+  private record Text(Argument string) implements Operand {
+    private static final Set<String> SOURCES = Set.of("Reader", "InputStream", "File", "Path", "PathType", "URI", "URL");
+
+    @Override
+    public boolean isIn(Target method) {
+      for (String source : SOURCES) if (new Argument(source, false).isIn(method)) return false;
+      return string.isIn(method);
+    }
+
+    @Override
+    public void push(Target method, EntryAdvice code) {
+      string.push(method, code);
+    }
+  }
+
   private record Line(String type, String method, boolean atEnd, String hook, List<Operand> told) {
     boolean isAbout(Target target) {
       if (!matches(type, target.type().name()) || !(method.indexOf('(') < 0 ? matches(method, target.name()) : method.equals(target.signature()))) return false;
@@ -148,8 +165,8 @@ abstract class HookTable implements HookModule {
       int type = labelled ? 1 : 0;
       Operand place = switch (words.get(type + 1)) {
         case "THIS" -> THIS;
-        case "FIRST" -> new Argument("String", false);
-        case "LAST" -> new Argument("String", true);
+        case "FIRST" -> new Text(new Argument("String", false));
+        case "LAST" -> new Text(new Argument("String", true));
         default -> new Argument(words.get(type + 1), false);
       };
       for (String method : words.subList(type + 2, words.size())) {
