@@ -64,6 +64,12 @@ class AddressTest {
     connect("http://localhost:9200/_cat").readsWhatItSent().isBlocked(Choice.CONNECT_INSIDE);
   }
 
+  /** The program asks the server that it was told, and hands the whole address on to it. */
+  @Test
+  void theSamePlaceMayStandInAUrlTwice() {
+    connect("http://localhost:9200/?from=http://localhost:9200/_cat").sends("query url", "http://localhost:9200/_cat").writes("/?from=").isBlocked(Choice.CONNECT_INSIDE);
+  }
+
   /** Whoever says from where chooses the code, unless he only says that it is this machine. */
   @Test
   void codeComesFromTheServerThatSomebodyNames() {
@@ -85,7 +91,7 @@ class AddressTest {
   /** Programs open whatever they are told. Only then does it turn out that it leads nowhere. */
   @Test
   void whatLeadsNowhereDoesNoHarm() {
-    for (String url : List.of("", "http:", "http://", "http:///news", "http://[", "http://[]", "http://[::host]/", "http://:80/", "://", "c:/data/report.txt", "news")) {
+    for (String url : List.of("", "http:", "http://", "http:///news", "http://[", "http://[]", "http://[::host]/", "http://0x/", "http://:80/", "://", "c:/data/report.txt", "news")) {
       opens(url).isAllowed();
     }
   }

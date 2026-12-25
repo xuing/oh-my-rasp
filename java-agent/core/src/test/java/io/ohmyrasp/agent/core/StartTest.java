@@ -27,6 +27,12 @@ class StartTest {
     start("cat", "report.txt").sends("body", "my cat").byUser().isAllowed();
   }
 
+  /** The program asks its machine for the letter of the disk. That does not say which file it is. */
+  @Test
+  void theLetterOfADiskIsNoProgram() {
+    start("C:\\Windows\\System32\\cmd.exe", "/c", "dir").serving().writes("\\Windows\\System32\\cmd.exe", "/c", "dir").isAllowed();
+  }
+
   /** The name of the program may be a piece of another word. Then nobody has said it. */
   @Test
   void aPieceOfALongerNameIsNotTheName() {

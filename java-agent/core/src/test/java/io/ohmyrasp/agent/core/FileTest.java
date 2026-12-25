@@ -71,6 +71,13 @@ class FileTest {
     for (String path : new String[] {"/srv/conf/..data/app.xml", "/srv/conf/data../app.xml"}) read(path).sends("query range", "..").isAllowed();
   }
 
+  /** It goes up more often than it has to, so that it surely begins at the root, and looks how its machine is doing. */
+  @Test
+  void aProgramMayFindItsOwnWayToTheRoot() {
+    read("/srv/shop/../../../../proc/self/cgroup").sends("query id", "7").writes("/../").isAllowed();
+    read("/srv/shop/../../../../etc/shadow").sends("query id", "7").writes("/../").isRecorded(Choice.READ_PRIVATE);
+  }
+
   /** A server sends the text of a page to its clients and runs what stands between these signs. */
   @Test
   void aStrangerMayNotAddCodeToAPage() {
@@ -96,6 +103,7 @@ class FileTest {
     write(page).sends("path", "/news.jsp").writes(page).isAllowed();
     write(page).sends("path", "/about.jsp").writes("news.jsp").isAllowed();
     write(page).sends("path", "/about.jsp/").byUser().isAllowed();
+    write(page).sends("path", "/types/.jsp/edit").isAllowed();
     for (String path : new String[] {"/upload/shell.jsp", "/upload/Shell.JSP"}) {
       write("/srv/webapps/shop/1_Shell.jsp").sends("path", path).isBlocked(Choice.WRITE_RUNNABLE);
     }

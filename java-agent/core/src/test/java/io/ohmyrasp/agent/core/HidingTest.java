@@ -48,6 +48,8 @@ class HidingTest {
   void aWordDoesNotHideTheCommandThatBeginsWithIt() {
     start("whoami", "/all").sends("query name", "whoami").isAllowed();
     start("whoami", "/all").sends("query name", "whoami").sends("query command", "whoami /all").isBlocked(Choice.START_PROGRAM);
+    start("id", "-u").sends("body", "Show me the id of the report, please.").isAllowed();
+    start("id", "-u").sends("body", "Show me the id of the report, please.").sends("query command", "id -u").isBlocked(Choice.START_PROGRAM);
   }
 
   /** A program that calls itself takes the address from where the request was sent to. */

