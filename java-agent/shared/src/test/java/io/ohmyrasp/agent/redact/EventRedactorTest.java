@@ -145,4 +145,11 @@ final class EventRedactorTest {
         "Blocked read of " + benignPath,
         EventRedactor.redactMessage("Blocked read of " + benignPath));
   }
+
+  @Test
+  void aPathThatEndsInPasswdIsNoSecret() {
+    for (String text : new String[] {"with \"/etc/passwd\" in \"/etc/passwd\".", "copy 'C:\\passwd' to 'D:\\x'"}) assertEquals(text, EventRedactor.redactMessage(text));
+    assertEquals("//user/password='[redacted]'", EventRedactor.redactMessage("//user/password='hunter2'"));
+    assertEquals("SET/**/PASSWORD'[redacted]'", EventRedactor.redactMessage("SET/**/PASSWORD'hunter2'"));
+  }
 }
