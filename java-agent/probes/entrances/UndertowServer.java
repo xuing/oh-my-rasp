@@ -19,7 +19,8 @@ public final class UndertowServer {
                         Servlets.servlet("document", App.Document.class).addMapping("/document/*"),
                         Servlets.servlet("upload", App.Upload.class).addMapping("/upload").setMultipartConfig(App.uploads()),
                         Servlets.servlet("later", App.Later.class).addMapping("/later").setAsyncSupported(true),
-                        Servlets.servlet("card", App.Card.class).addMapping("/card"));
+                        Servlets.servlet("card", App.Card.class).addMapping("/card"),
+                        Servlets.servlet("show", App.Show.class).addMapping("/show/*"));
         DeploymentManager manager = Servlets.defaultContainer().addDeployment(application);
         manager.deploy();
         Undertow server = Undertow.builder().addHttpListener(0, "127.0.0.1").setHandler(manager.start()).build();

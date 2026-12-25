@@ -86,19 +86,24 @@ class WebServer:
                 raise SystemExit(f"{self.name} did not start:\n{''.join(said)}{self.errors.read_text()[-3000:]}")
         return self.listening
 
-    def ask(self, method: str, target: str, body: str | bytes | None = None, kind: str = FORM) -> Answer:
+    def ask(self, method: str, target: str, body: str | bytes | None = None, kind: str = FORM, more: dict[str, str] | None = None) -> Answer:
         # The client is outside, and a server in front of this one says so.
-        headers = {"Connection": "close", "X-Forwarded-For": "203.0.113.9"}
+        headers = {"Connection": "close", "X-Forwarded-For": "203.0.113.9", **(more or {})}
         if body is not None:
             headers["Content-Type"] = kind
         connection = http.client.HTTPConnection("127.0.0.1", self.port(), timeout=SECONDS)
         try:
             connection.request(method, target, body, headers)
             response = connection.getresponse()
-            body = response.read().decode("utf-8", "replace")
+            received = b""
+            try:
+                while piece := response.read1(1 << 16):
+                    received += piece
+            except (http.client.IncompleteRead, ConnectionError):
+                pass  # the server broke off, and this is what a browser has of the page
         finally:
             connection.close()
-        return Answer(response.status, body, self.findings())
+        return Answer(response.status, received.decode("utf-8", "replace"), self.findings())
 
     def findings(self) -> list[dict]:
         """What the agent found since the last call. It logs a finding before the program can go on."""

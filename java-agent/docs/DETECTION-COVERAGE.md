@@ -11,7 +11,7 @@
 | Hook modules (places where the agent watches) | 21 |
 | Rules | 39 |
 | Rules that the rule cases show at work | 25 |
-| End-to-end vulnerability acceptance scenarios | 139 |
+| End-to-end vulnerability acceptance scenarios | 140 |
 
 ## Where the agent watches
 
@@ -66,7 +66,7 @@ real application. Stored policies may still use the older names in the [registry
 | `known_attack`<br>Something only attackers do | The operation is one that no application needs: a shell connected to another machine, a lookup at a service that tells attackers their attack works, a chart that runs a command when it is drawn, or a database driver told to run a script from elsewhere. | [cases](../rules/cases/known_attack.toml), 2 acceptance scripts |
 | `load_code`<br>Code loaded from a place chosen outside | The application is about to load code, or an object that brings its own code, from a place that a request or content such as a log message named: a remote class, a directory lookup, a native library, a script for a database. | [cases](../rules/cases/load_code.toml), [libraries](../probes/libraries/), [own-servers](../probes/own-servers/), [platform](../probes/platform/), 11 acceptance scripts |
 | `mislead_check`<br>Path that misleads a login | The path of a request is written so that a login takes it for one page and the server opens another, or a request makes the application hand it on to a page that the server hides. | [cases](../rules/cases/mislead_check.toml), [entrances](../probes/entrances/), 12 acceptance scripts |
-| `page_grammar`<br>Script in a page from outside | Text from the address or a form of a request stands in the page that answers it, in a place where the visitor's browser runs it: as a script, as code of a tag, or as a tag that loads another page. When a page of the same site sent the request, it is only recorded. | [cases](../rules/cases/page_grammar.toml) |
+| `page_grammar`<br>Script in a page from outside | Text from the address or a form of a request stands in the page that answers it, in a place where the visitor's browser runs it: as a script, as code of a tag, or as a tag that loads another page. When a page of the same site sent the request, it is only recorded. | [cases](../rules/cases/page_grammar.toml), [entrances](../probes/entrances/), 1 acceptance script |
 | `query_grammar`<br>Query changed from outside | Text from a request is more than a value in a query: it adds a condition, a clause or another statement. | [cases](../rules/cases/query_grammar.toml), [libraries](../probes/libraries/), 3 acceptance scripts |
 | `read_elsewhere`<br>Read outside the chosen folder | A request makes the application read or list something outside the folder the application chose. | [cases](../rules/cases/read_elsewhere.toml), [entrances](../probes/entrances/), [platform](../probes/platform/) |
 | `read_private`<br>Private file read | A request, or content such as an XML document, makes the application read a file that belongs to the operating system or keeps secrets. | [cases](../rules/cases/read_private.toml), [entrances](../probes/entrances/), [libraries](../probes/libraries/), [own-servers](../probes/own-servers/), [platform](../probes/platform/), [reactive-context](../probes/reactive-context/), 11 acceptance scripts |
@@ -92,7 +92,7 @@ real application. Stored policies may still use the older names in the [registry
 
 ## Real applications
 
-123 of the 139 acceptance scripts attack a real application on a JVM that the agent supports.
+124 of the 140 acceptance scripts attack a real application on a JVM that the agent supports.
 The other 16 show a boundary and no block: the 14 for Java 6 and 7 show the agent skipping an old JVM,
 which then runs unprotected, and the setup or licence scripts show an attack that the application's own setup holds up.
 

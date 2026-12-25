@@ -168,6 +168,13 @@ its script ran again after it. The unticked ones are under
   the same MBean. The password is changed because the agent records a login
   with the shipped `admin:admin`. With the agent, `load_code` stops the remote configuration on
   both versions, and the DTDs of the JSP tag libraries are not reported.
+- [x] **ActiveMQ CVE-2018-8006, Java 8.**
+  `acceptance/vulhub/activemq/8006-java8.sh` starts `rmohr/activemq:5.15.4`,
+  because no ActiveMQ of Vulhub has the fault. The console shows by what its
+  list of queues is filtered, once in the text of the page and once in a field.
+  The baseline sends a `<script>` and an `onfocus` in `QueueFilter` back as they
+  are. With the agent, `page_grammar` stops both pages, and the list with the
+  filter `orders < 5` looks the same as without it.
 - [x] **ActiveMQ CVE-2022-41678, Java 11.**
   `acceptance/vulhub/activemq/java11.sh` starts `vulhub/activemq:5.17.3`
   baseline/protected containers for ActiveMQ CVE-2022-41678. The baseline

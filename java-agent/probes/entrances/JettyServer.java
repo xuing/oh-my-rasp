@@ -7,7 +7,7 @@ import org.eclipse.jetty.servlet.FilterHolder;
 import org.eclipse.jetty.servlet.ServletContextHandler;
 import org.eclipse.jetty.servlet.ServletHolder;
 
-/** The application on Jetty 9.4 and, with the servlet classes of its ee10 edition, on Jetty 12. */
+/** The application on Jetty 9.4 to 11 and, with the servlet classes of its ee10 edition, on Jetty 12. */
 public final class JettyServer {
     public static void main(String[] args) throws Exception {
         Server server = new Server(new InetSocketAddress("127.0.0.1", 0));
@@ -29,6 +29,7 @@ public final class JettyServer {
         later.setAsyncSupported(true);
         context.addServlet(later, "/later");
         context.addServlet(new ServletHolder(new App.Card()), "/card");
+        context.addServlet(new ServletHolder(new App.Show()), "/show/*");
         server.setHandler(context);
         server.start();
         App.serve(((ServerConnector) server.getConnectors()[0]).getLocalPort());

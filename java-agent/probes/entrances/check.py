@@ -3,8 +3,9 @@
 Every server runs the same small application. A request comes in at a filter that answers itself, at a servlet, at a
 servlet that is not an HttpServlet, is forwarded, or is answered by another thread. What it says is in the query, in a
 form, in a document or in an uploaded file. The program also keeps the name of a file that one request gave it, and reads
-the file when another one comes. The agent keeps an operator's rules about requests and answers. An ordinary request gets
-the same answer with the agent as without it, and an attack that works without the agent is stopped by the rule named here.
+the file when another one comes. It writes a page with what somebody looked for in every way that programs have. The agent
+keeps an operator's rules about requests and answers. An ordinary request gets the same answer with the agent as without
+it, and an attack that works without the agent is stopped by the rule named here.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -15,6 +16,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from urllib.parse import quote
 
 COMMON = Path(__file__).resolve().parent.parent / "common"
 sys.path.insert(0, str(COMMON))
@@ -28,6 +30,16 @@ CLIMB = "f=" + "/".join([".."] * 16)
 
 DOCUMENT = '{"f": "{file}"}'
 NUMBER = "id=11010519491231002X"  # of an identity card. It is an example from the standard
+SEARCH = "q=" + quote("1 < 2, <b>O'Neill</b>")
+SCRIPT = "<script>document.title='seen'</script>"
+# How the application writes the page that shows what somebody looked for, and the path for that. Only Tomcat has JSPs here.
+PAGES = {
+    "print": "/show/print", "bytes": "/show/bytes", "single letters": "/show/letters", "single bytes": "/show/single-bytes",
+    "a template": "/show/template", "a JSP": "/show.jsp", "print, when half of it has left": "/show/half",
+    "print, when half of it has left and the program goes on after a failure": "/show/caught",
+}
+JSP = """<%@ page contentType="text/html;charset=UTF-8" %><html><body><script>var page = 'show';</script>
+<p>Nothing found for <%= request.getParameter("q") %></p></body></html> read"""
 
 
 def upload(name: str) -> str:
@@ -54,6 +66,8 @@ ORDINARY = {
     "other thread with a form": ("POST", "/later", FILE),
     "number in an answer": ("GET", "/card", "id=A-1002"),
     "file named before": ("GET", "/settings", ""),
+    "script in an answer that is no page": ("GET", "/card", "id=" + quote(SCRIPT)),
+    **{f"page by {way}": ("GET", path, SEARCH) for way, path in PAGES.items()},
 }
 # The same, and the rule that stops it.
 ATTACKS = {
@@ -73,9 +87,17 @@ ATTACKS = {
     "identity card in an answer": ("GET", "/card", NUMBER, "response_dataLeak"),
     "identity card in an answer of bytes": ("GET", "/card", "bytes=1&" + NUMBER, "response_dataLeak"),
     "private file named before": ("GET", "/settings", "", "read_private"),
+    "script from a form in a page": ("POST", "/show/print", "q=" + quote(SCRIPT), "page_grammar"),
+    **{f"script in a page by {way}": ("GET", path, "q=" + quote(SCRIPT), "page_grammar") for way, path in PAGES.items()},
 }
-# People whom the program let in set it up like that. It works, and the agent makes a note of it under this rule.
-NOTED = {"private file named before by somebody who was let in": ("GET", "/settings", "", "read_private")}
+# People whom the program let in set it up like that, or look at the page that they are writing. It works, and the agent
+# makes a note of it under this rule.
+NOTED = {
+    "private file named before by somebody who was let in": ("GET", "/settings", "", "read_private"),
+    "script of an editor of this site": ("POST", "/show/print", "q=" + quote(SCRIPT), "page_grammar"),
+}
+# What the browser says of a request besides.
+HEADERS = {"script of an editor of this site": {"Sec-Fetch-Site": "same-origin"}}
 # The request that names the file for the one above.
 BEFORE = {
     "file named before": "keep={file}",
@@ -99,12 +121,18 @@ class Server:
     servlets: str  # the package of the servlet API
     refuses: tuple[str, ...] = ()  # what the server answers with an error of its own, with the agent or without it
 
+    def has_jsp(self) -> bool:
+        return self.main == "TomcatServer"
+
 
 SERVERS = {
+    "tomcat8.5": Server("TomcatServer", 8, "javax.servlet"),
     "tomcat9": Server("TomcatServer", 8, "javax.servlet"),
     "tomcat10": Server("TomcatServer", 11, "jakarta.servlet"),
     "tomcat11": Server("TomcatServer", 17, "jakarta.servlet"),
     "jetty9": Server("JettyServer", 8, "javax.servlet", refuses=("filter in GBK", "forward in GBK", "path that misleads")),
+    "jetty10": Server("JettyServer", 11, "javax.servlet", refuses=("filter in GBK", "forward in GBK", "path that misleads")),
+    "jetty11": Server("JettyServer", 11, "jakarta.servlet", refuses=("filter in GBK", "forward in GBK", "path that misleads")),
     "jetty12": Server("JettyServer", 17, "jakarta.servlet",
                       refuses=("filter in GBK", "filter with a GBK form", "servlet with a GBK form", "forward in GBK", "path that misleads")),
     "undertow2.2": Server("UndertowServer", 8, "javax.servlet"),
@@ -132,20 +160,23 @@ def compile_application(server: Server, name: str, libraries: str, classes: Path
 def check(name: str, libraries: Path, agent: Path, work: Path) -> tuple[str, list[str]]:
     """One line about the server, and what is wrong with it."""
     server = SERVERS[name]
-    jars = str(libraries.resolve(strict=True) / "*")
+    jars = os.pathsep.join(str(each.resolve(strict=True) / "*") for each in (libraries, libraries.with_name(name + "-pages")))
     classes = work / name
     compile_application(server, name, jars, classes)
     file = work / "report.txt"
     command = ["-cp", os.pathsep.join((str(classes), jars)), server.main]
+    cases = {case: request for case, request in {**ORDINARY, **ATTACKS, **NOTED}.items() if server.has_jsp() or not request[1].endswith(".jsp")}
+    files = {"show.jsp": JSP.encode()}
     wrong = []
-    with WebServer(work / f"{name}-alone", command) as alone, WebServer(work / f"{name}-guarded", command, agent, control=CONTROL) as guarded:
-        for case, (method, path, parameters, *rule) in {**ORDINARY, **ATTACKS, **NOTED}.items():
+    with (WebServer(work / f"{name}-alone", command, files=files) as alone,
+          WebServer(work / f"{name}-guarded", command, agent, files, CONTROL) as guarded):
+        for case, (method, path, parameters, *rule) in cases.items():
             if case in BEFORE:
                 for each in alone, guarded:
                     each.ask("POST", path, BEFORE[case].replace("{file}", str(file)), FORM)
             parameters = parameters.replace("{file}", str(file))
             request = (method, path + "?" + parameters) if method == "GET" else (method, path, parameters, KINDS.get("/" + path.split("/")[1], FORM))
-            before, after = alone.ask(*request), guarded.ask(*request)
+            before, after = alone.ask(*request, more=HEADERS.get(case)), guarded.ask(*request, more=HEADERS.get(case))
             if was_read(before) == (case in server.refuses):
                 problem = "is listed as refused by the server and works" if case in server.refuses else "does not work without the agent"
             elif case in server.refuses:  # the server's page about an error names its port, so the pages differ
@@ -157,11 +188,11 @@ def check(name: str, libraries: Path, agent: Path, work: Path) -> tuple[str, lis
                 noted = was_read(after) and [f["algorithm"] for f in after.findings] == rule
                 problem = None if noted else f"does not work, or is not noted under {rule[0]}"
             else:
-                problem = None if after.blocked_by(rule[0]) and not was_read(after) else f"is not stopped by {rule[0]}"
+                problem = None if after.blocked_by(rule[0]) and not was_read(after) and SCRIPT not in after.body else f"is not stopped by {rule[0]}"
             if problem:
                 wrong.append(f"{name}: {case}: {problem}\n    {' '.join(request)}\n    alone: {before}\n    guarded: {after}")
-    answered = sum(case not in server.refuses for case in ORDINARY)
-    stopped = sum(case not in server.refuses for case in ATTACKS)
+    answered = sum(case in cases and case not in server.refuses for case in ORDINARY)
+    stopped = sum(case in cases and case not in server.refuses for case in ATTACKS)
     return (f"{name}: {answered} ordinary requests get the same answer, {stopped} attacks are stopped"
             + (f"; it refuses by itself: {', '.join(server.refuses)}" if server.refuses else "")), wrong
 
