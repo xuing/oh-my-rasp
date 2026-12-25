@@ -51,6 +51,7 @@ final class Classes {
     wanted.removeAll(shown);
     var added = new ArrayList<String>();
     int lacking = wanted.size();
+    long telling = wanted.stream().filter(Classes::isTelling).count();
     while (!wanted.isEmpty()) {
       String best = null;
       double most = 0;
@@ -80,7 +81,19 @@ final class Classes {
     outsideTests.removeAll(shown);
     System.out.printf("%s: %d of %d test classes show all %d kinds, in %.0f of %.0f seconds; %d more kinds happen outside every test class%n", name, chosen.size(), kinds.size(), total,
         time, all, outsideTests.size());
-    if (lacking > 0 && added.size() < chosen.size()) System.out.printf("%s: the choice lacked %d kinds that the complete suite shows; added %s%n", name, lacking, added);
+    if (lacking > 0 && added.size() < chosen.size()) {
+      System.out.printf("%s: the choice lacked %d kinds that the complete suite shows, %d of them with somebody but the program in them; added %s%n", name, lacking, telling, added);
+    }
+  }
+
+  /**
+   * Whether somebody other than the program has a part in a kind: a request, content, or a verdict that names a choice.
+   * The other kinds differ only in who called, and which class loads a type first changes from run to run. A list that
+   * lacks one of those is no finding.
+   */
+  private static boolean isTelling(String kind) {
+    String[] parts = kind.split(" \\| ");
+    return parts[0].contains(" for ") || parts[0].contains(" in ") || !parts[1].equals("ALLOW");
   }
 
   /** The kinds that every test class of a recording showed, and those that happened while no test class ran. */

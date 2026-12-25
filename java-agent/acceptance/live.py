@@ -21,8 +21,8 @@ run. An attack fails when its script does: the exploit got through, or the appli
 
 --complete runs the whole suite of each application with the recording JAR instead (nothing is blocked), and
 chooses the test classes again from what it recorded (`gradle :core:choose`). Its table says how many kinds of
-operation the list of chosen classes lacked. The lists it changed and the recordings are what to commit and to
-make the corpus from.
+operation the list of chosen classes lacked, and it fails when one of them had a request, content or a choice in
+it. The lists it changed and the recordings are what to commit and to make the corpus from.
 
 The shares are cut from corpus/seconds.tsv: what preparing an application and running its chosen classes, or its
 complete suite, took the last time somebody measured. An application that is not in the file counts as ten minutes.
@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -113,8 +114,12 @@ def complete_suite(name: str, agent: Path, more: list[str]) -> dict:
             cwd=HERE.parent, capture_output=True, text=True, check=False)
         said = [line.split(": ", 1)[1] for line in chosen.stdout.splitlines() if line.startswith(name + ": ")]
         row["choice"] = "; ".join(said) or f"the classes could not be chosen: {chosen.stderr.strip()[-300:]}"
-        if not said or any("lacked" in line for line in said):
-            row["problems"].append("the list of chosen classes has changed")
+        # A kind in which only the caller differs comes and goes with the order in which classes load.
+        lacked = re.search(r"lacked \d+ kinds that the complete suite shows, (\d+) of them", row["choice"])
+        if not said:
+            row["problems"].append("the classes could not be chosen")
+        elif lacked and int(lacked.group(1)):
+            row["problems"].append(f"the choice lacked {lacked.group(1)} kinds with somebody but the program in them")
     row["seconds"] = round(time.time() - started)
     return row
 

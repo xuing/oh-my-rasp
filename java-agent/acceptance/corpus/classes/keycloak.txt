@@ -1,6 +1,6 @@
 # The test classes of keycloak that together show every kind of operation its complete suite shows.
 # Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
-# 69 of 108 classes, 20 of 24 seconds, 349 kinds.
+# 73 of 113 classes, 24 of 29 seconds, 360 kinds.
 org.keycloak.authentication.authenticators.browser.WebAuthnMetadataServiceTest
 org.keycloak.authentication.authenticators.x509.CertificateValidatorTest
 org.keycloak.authentication.authenticators.x509.X509AuthenticatorConfigModelTest
@@ -15,6 +15,7 @@ org.keycloak.connections.httpclient.ProxyMappingsTest
 org.keycloak.connections.httpclient.RetryConfigTest
 org.keycloak.connections.httpclient.SafeBasicResponseHandlerTest
 org.keycloak.connections.jpa.support.EntityManagerProxyTest
+org.keycloak.connections.jpa.util.JpaUtilsTest
 org.keycloak.crypto.CryptoUtilsTest
 org.keycloak.email.DefaultEmailSenderProviderTest
 org.keycloak.encoding.GzipResourceEncodingProviderTest
@@ -56,6 +57,8 @@ org.keycloak.services.resources.admin.fgap.ClientPermissionsV2Test
 org.keycloak.services.securityprofile.DefaultSecurityProfileProverFactoryTest
 org.keycloak.services.util.DPoPUtilTests
 org.keycloak.services.x509.Rfc9440ClientCertificateLookupTest
+org.keycloak.storage.jpa.JpaHashUtilsTest
+org.keycloak.storage.jpa.KeyUtilsTest
 org.keycloak.test.broker.saml.XPathAttributeMapperTest
 org.keycloak.theme.FolderThemeTest
 org.keycloak.theme.KeycloakSanitizerTest
@@ -66,6 +69,7 @@ org.keycloak.theme.beans.MessageFormatterMethodTest
 org.keycloak.truststore.FileTruststoreProviderFactoryTest
 org.keycloak.truststore.TruststoreBuilderTest
 org.keycloak.utils.SecureContextResolverTest
+org.keycloak.utils.StreamsUtilTest
 org.keycloak.vault.KeystoreVaultProviderTest
 org.keycloak.vault.PlainTextVaultProviderFactoryTest
 org.keycloak.vault.PlainTextVaultProviderTest

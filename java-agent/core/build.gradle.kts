@@ -52,5 +52,6 @@ tool("corpus", "Makes ../corpus again: from the recordings below -Praw=DIRECTORY
     "Corpus") { listOf(corpus.asFile.path) + given("raw") }
 tool("mutation", "Breaks the judgement in every place where it decides, and fails when a breakage that no test notices is not in unnoticed.txt.",
     "Mutation") { listOf(corpus.asFile.path, "unnoticed.txt") + given("report") }
-tool("choose", "Chooses the test classes of an application from -Precording=DIRECTORY, a complete run with the recorder, into -Pchosen=FILE.",
-    "Classes") { given("recording") + given("chosen") }
+tool("choose", "Chooses the test classes of an application from -Precording=DIRECTORY, a complete run with the recorder, into -Pchosen=FILE. "
+    + "With -Prerun=DIRECTORY, a run of the chosen classes, it says instead which kinds that run did not show.",
+    "Classes") { given("recording") + given("chosen") + given("rerun") }

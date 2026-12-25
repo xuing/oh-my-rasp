@@ -96,11 +96,16 @@ input is an artifact to download.
 A complete suite repeats itself: most test classes do operations that other classes have shown already.
 `gradle :core:choose -Precording=<dir> -Pchosen=<file>` reads a complete recording and picks the classes that
 together show every kind of operation, the cheapest first by seconds. Classes that are on the list stay, so the
-list changes only by what a new recording adds.
+list changes only by what a new recording adds. With `-Prerun=<dir>`, a recording of the chosen classes alone
+(`run.py --arm record --chosen`), it prints instead which kinds that run did not show.
 
-Kinds that happen outside every test class (while the build tool starts) come with any run. A few kinds belong to
-whichever class first loads a type, so a later recording may add a class for a kind that is not new; the weekly
-table names what it added.
+Kinds that happen outside every test class (while the build tool starts) come with any run. Kinds in which nobody
+but the program has a part differ only in who called, and which class loads a type first changes from run to run.
+So a later recording adds a few classes for kinds that are not new: the weekly table names them, and the weekly
+job fails only when the choice lacked a kind with a request, with content or with a choice in it.
+
+The recorder names the class that stands right below the test engine, because that is the class a build tool can
+select. The live check fails for a chosen class that did not run.
 
 The choice saves time where the tests are the time. Where most of a run is the build tool starting and compiling,
 it saves little, and the fixed cost of an application in the live check is getting it ready: cloning and building
