@@ -749,7 +749,8 @@ def only_classes(app: dict, classes: list[str] | None, env: dict[str, str]):
 
     Gradle reads every script in its home: one there narrows the filter of every test task, and what the command
     filters itself still holds. Maven's test plugin takes -Dtest from the JVM that Maven runs in; a -Dtest in the
-    command would win over it, so that one is taken out. A class that a module does not have is no error.
+    command would win over it, so that one is taken out. A class that a module does not have is no error. Tomcat's
+    Ant build does the same with files in test.name.
     """
     steps = app["test"]
     if classes is None:
@@ -762,11 +763,12 @@ def only_classes(app: dict, classes: list[str] | None, env: dict[str, str]):
                       f"def chosen = [{names}]\n"
                       "allprojects { tasks.withType(Test).configureEach { filter {\n"
                       "    chosen.each { includeTestsMatching it }\n    failOnNoMatchingTests = false\n} } }\n")
-    without = re.compile(r"""\s-Dtest=(?:'[^']*'|"[^"]*"|\S+)""")
+    without = re.compile(r"""\s-Dtest(?:\.name)?=(?:'[^']*'|"[^"]*"|\S+)""")
     steps = without.sub("", steps) if isinstance(steps, str) else [without.sub("", step) for step in steps]
     maven = f"-Dtest={','.join(classes)} -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false"
+    ant = "-Dtest.name=" + ",".join(f"{name.replace('.', '/')}.java" for name in classes)
     try:
-        yield steps, {**env, "MAVEN_OPTS": maven}
+        yield steps, {**env, "MAVEN_OPTS": maven, "ANT_ARGS": ant}
     finally:
         script.unlink(missing_ok=True)
 

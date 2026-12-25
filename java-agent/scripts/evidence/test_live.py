@@ -1,5 +1,6 @@
 """What the live check reads from a run on GitHub, and how it cuts the shares."""
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -31,6 +32,18 @@ class LiveTest(unittest.TestCase):
             self.assertEqual(40 + live.START + (live.LONGEST + 100 - live.START) / 2, units["long 1/2"])
             self.assertEqual({"long": 5040, "short": 5040}, live.units(["long", "short"], complete=True))
             self.assertEqual(sorted(units), sorted(sum(live.shares(["long", "short", "new"], 3), [])))
+
+    def test_each_build_tool_is_told_the_chosen_classes_and_not_what_the_command_names(self):
+        chosen = ["org.shop.CartTest", "org.shop.PayTest"]
+        with tempfile.TemporaryDirectory() as cache, mock.patch.object(live.run, "CACHE", Path(cache)):
+            app = {"name": "shop", "test": ["mvn -pl a test -Dtest='*Http*Test' -DforkCount=1", "ant -Dtest.name=org/**/Test*.java test"]}
+            with live.run.only_classes(app, chosen, {"HOME": "/work/home"}) as (steps, env):
+                script = next(Path(cache).rglob("ohmyrasp-chosen.gradle"))
+                self.assertIn("def chosen = ['org.shop.CartTest', 'org.shop.PayTest']", script.read_text())
+            self.assertEqual(["mvn -pl a test -DforkCount=1", "ant test"], steps)
+            self.assertIn("-Dtest=org.shop.CartTest,org.shop.PayTest ", env["MAVEN_OPTS"])
+            self.assertEqual("-Dtest.name=org/shop/CartTest.java,org/shop/PayTest.java", env["ANT_ARGS"])
+            self.assertFalse(script.exists())
 
 
 if __name__ == "__main__":
