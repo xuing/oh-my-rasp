@@ -20,6 +20,7 @@ public class JwtVerificationCheck {
           if ("getRequestURI".equals(method.getName())) return "/api/users/reports";
           if ("getParameterMap".equals(method.getName())) return Collections.emptyMap();
           if ("getHeaderNames".equals(method.getName())) return Collections.enumeration(Collections.singletonList("x-de-token"));
+          if ("getHeaders".equals(method.getName())) return Collections.enumeration(Collections.singletonList(ServletUtils.selected));
           if ("getHeader".equals(method.getName()) && "x-de-token".equalsIgnoreCase((String) args[0])) return ServletUtils.selected;
           return null;
         });
@@ -37,21 +38,17 @@ public class JwtVerificationCheck {
     AtomicInteger receipts = new AtomicInteger();
     SecurityException denied = new SecurityException("offline receiver always denies");
     FilterChain chain = (req, res) -> { receipts.incrementAndGet(); throw denied; };
-    Class<?> hooks = Class.forName("io.ohmyrasp.agent.hook.OhMyRaspHooks");
-    hooks.getMethod("enterHttpRequest", Object.class, Object.class).invoke(null, request, null);
-    try {
-      checkScenarios(mode, filter, request, receipts, denied, chain);
-    } finally {
-      hooks.getMethod("exitHttpRequest").invoke(null);
-    }
+    checkScenarios(mode, filter, request, receipts, denied, chain);
   }
 
   private static void checkScenarios(String mode, CommunityTokenFilter filter, ServletRequest request,
       AtomicInteger receipts, SecurityException denied, FilterChain chain) throws Exception {
+    Class<?> hooks = Class.forName("io.ohmyrasp.agent.hook.OhMyRaspHooks");
     for (String scenario : new String[]{"stop", "rethrow", "unrelated", "retry", "different-request", "string", "decoded"}) {
       filter.scenario = scenario;
       int before = receipts.get();
       String outcome = "stopped";
+      Object entered = hooks.getMethod("enterRequest", Object.class, Object.class).invoke(null, request, null);
       try {
         filter.doFilter(request, null, chain);
       } catch (RuntimeException failure) {
@@ -59,6 +56,8 @@ public class JwtVerificationCheck {
         else if (failure instanceof SignatureVerificationException) outcome = "verifier";
         else if (failure.getClass().getSimpleName().equals("OhMyRaspBlockException")) outcome = "agent";
         else throw failure;
+      } finally {
+        hooks.getMethod("exitRequest", Object.class).invoke(null, entered);
       }
       String expected = "stop".equals(scenario) ? "stopped" : "rethrow".equals(scenario) ? "verifier" :
           ("block".equals(mode) && ("decoded".equals(scenario) || "string".equals(scenario))) ? "agent" : "receiver";
