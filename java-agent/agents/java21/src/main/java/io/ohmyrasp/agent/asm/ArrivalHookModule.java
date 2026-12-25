@@ -12,11 +12,23 @@ final class ArrivalHookModule extends HookTable {
   static final List<String> NATIVE_CHANNELS = List.of("*io/netty/channel/epoll/AbstractEpollChannel", "*io/netty/channel/kqueue/AbstractKQueueChannel");
 
   private static final String BUFFERS = "[Ljava/nio/ByteBuffer;II";
+  private static final String UNWRAP = "unwrap(Ljava/nio/ByteBuffer;" + BUFFERS + ")Ljavax/net/ssl/SSLEngineResult;";
+  private static final String UNWRAP_SEVERAL = "unwrap(" + BUFFERS + BUFFERS + ")Ljavax/net/ssl/SSLEngineResult;";
 
-  /** Methods that fill several buffers, with the place of the buffers among the arguments. The next two say which are used. */
-  private static final Map<String, Integer> FILL_BUFFERS = Map.of(
-      "sun/nio/ch/SocketChannelImpl.read(" + BUFFERS + ")J", 0,
-      "sun/security/ssl/SSLEngineImpl.unwrap(Ljava/nio/ByteBuffer;" + BUFFERS + ")Ljavax/net/ssl/SSLEngineResult;", 1);
+  /**
+   * Methods that fill several buffers. Those are the last arguments, with the number of the first one and how many there are.
+   * What is encrypted can be read only behind one of the engines for TLS. An engine has more methods like the one named
+   * here, but they all lead to it.
+   */
+  private static final Map<String, String> FILL_BUFFERS = Map.of(
+      "sun/nio/ch/SocketChannelImpl", "read(" + BUFFERS + ")J",
+      "sun/security/ssl/SSLEngineImpl", UNWRAP,
+      "*org/apache/tomcat/util/net/openssl/OpenSSLEngine", UNWRAP,
+      "*org/apache/tomcat/util/net/openssl/panama/OpenSSLEngine", UNWRAP,
+      "*org/wildfly/openssl/OpenSSLEngine", UNWRAP,
+      "*org/bouncycastle/jsse/provider/ProvSSLEngine", UNWRAP,
+      "*io/netty/handler/ssl/ReferenceCountedOpenSslEngine", UNWRAP_SEVERAL,
+      "*org/conscrypt/ConscryptEngine", UNWRAP_SEVERAL);
 
   ArrivalHookModule() {
     String accept = "afterAccept(Ljava/lang/Object;)V";
@@ -27,11 +39,14 @@ final class ArrivalHookModule extends HookTable {
     String bytes = "afterReceive(ILjava/lang/Object;[BI)V";
     after("sun/nio/ch/SocketChannelImpl.read(Ljava/nio/ByteBuffer;)I", "afterReceive(ILjava/lang/Object;Ljava/nio/ByteBuffer;)V", RESULT, THIS, 0);
     after("sun/nio/ch/SocketChannelImpl.blockingRead([BIIJ)I", bytes, RESULT, THIS, 0, 1);
-    for (String socket : List.of("java/net/Socket", "sun/security/ssl/SSLSocketImpl")) {
+    // The sockets that decrypt by themselves hand out another stream than the one from which they read.
+    for (String socket : List.of("java/net/Socket", "sun/security/ssl/SSLSocketImpl", "*org/bouncycastle/jsse/provider/ProvSSLSocketDirect",
+        "*org/conscrypt/ConscryptFileDescriptorSocket")) {
       after(socket + ".getInputStream()Ljava/io/InputStream;", "afterStreamOpen(Ljava/lang/Object;Ljava/lang/Object;)V", RESULT, THIS);
     }
     // The streams that they hand out, as Java 8 and as later versions name them.
-    for (String stream : List.of("java/net/SocketInputStream", "java/net/Socket$SocketInputStream", "sun/security/ssl/AppInputStream", "sun/security/ssl/SSLSocketImpl$AppInputStream")) {
+    for (String stream : List.of("java/net/SocketInputStream", "java/net/Socket$SocketInputStream", "sun/security/ssl/AppInputStream", "sun/security/ssl/SSLSocketImpl$AppInputStream",
+        "*org/bouncycastle/jsse/provider/ProvSSLSocketDirect$AppDataInput", "*org/conscrypt/ConscryptFileDescriptorSocket$SSLInputStream")) {
       after(stream + ".read([BII)I", bytes, RESULT, THIS, 0, 1);
     }
     for (String channel : NATIVE_CHANNELS) {
@@ -57,15 +72,21 @@ final class ArrivalHookModule extends HookTable {
     }
   }
 
+  /** How the method is written that fills several buffers of this class, or null. */
+  private static String filling(String className) {
+    for (Map.Entry<String, String> each : FILL_BUFFERS.entrySet()) if (matches(each.getKey(), className)) return each.getValue();
+    return null;
+  }
+
   @Override
   public boolean names(String className) {
-    return super.names(className) || className.equals("sun/security/ssl/SSLEngineImpl");
+    return super.names(className) || filling(className) != null;
   }
 
   @Override
   public MethodVisitor add(Target method, MethodVisitor visitor) {
-    Integer first = FILL_BUFFERS.get(method.toString());
-    if (first == null) return super.add(method, visitor);
+    if (!method.signature().equals(filling(method.type().name()))) return super.add(method, visitor);
+    int first = Type.getArgumentTypes(method.descriptor()).length - 3;
     return new EntryAdvice(method, visitor) {
       private int positions;
 

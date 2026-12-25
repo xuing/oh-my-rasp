@@ -217,7 +217,7 @@ public final class Arrivals {
     if (known != null || !(from instanceof SSLEngine engine) || engine.getUseClientMode()) return known;
     // The bytes that it decrypts were read by this thread just now.
     Arrival encrypted = here();
-    return CONNECTIONS.putIfAbsent(engine, encrypted == null ? new Connection(null, null) : encrypted.connection.within());
+    return CONNECTIONS.putIfAbsent(engine, encrypted == null || !encrypted.connection.secret ? new Connection(null, null) : encrypted.connection.within());
   }
 
   /** A stretch of {@code buffer}. The casts are for Java 8, where these methods return something else. */
