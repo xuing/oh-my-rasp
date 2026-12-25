@@ -154,7 +154,7 @@ class Product:
     def machine(self, name: str, image: str, *args: str, env: dict[str, str] | None = None, options: tuple[str, ...] = ()) -> str:
         """Starts something else that the product needs, inside, and returns its private address. Its name is `name`.`product`.example."""
         container = f"ohmyrasp-everyday-{self.name}-{name}"
-        docker("rm", "-f", container, check=False)
+        docker("rm", "-f", "-v", container, check=False)
         self.containers.append(container)
         docker("run", "-d", "--name", container, "--network", INSIDE[0], "--network-alias", f"{name}.{self.name}.example",
                *(f"--env={key}={value}" for key, value in (env or {}).items()), *options, image, *args)
@@ -202,7 +202,7 @@ class Product:
               ready: str = "/", status: int | tuple[int, ...] = 200, seconds: int = 420, scheme: str = "http") -> None:
         """Starts the product with the agent and waits until it answers at `ready`."""
         self.container = f"ohmyrasp-everyday-{self.name}"
-        docker("rm", "-f", self.container, check=False)
+        docker("rm", "-f", "-v", self.container, check=False)
         self.containers.append(self.container)
         self.out.mkdir(parents=True, exist_ok=True)
         self.out.chmod(0o777)
