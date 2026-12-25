@@ -4,7 +4,7 @@ import java.util.Random;
 
 /**
  * Hashes of stretches of a text. The one of a stretch is the difference between those of two beginnings, so all stretches of
- * a text cost no more than reading it once.
+ * a text cost no more than reading it once. The last few letters by themselves are a window, which costs even less.
  */
 final class Hash {
   /** Nobody can know it, so nobody can send texts that all land in one place. */
@@ -30,15 +30,21 @@ final class Hash {
     return beginnings[from + length] - beginnings[from] * POWERS[length];
   }
 
-  /** The hash of what has {@code hash} with {@code c} behind it. */
-  static long next(long hash, char c) {
-    return hash * BASE + c;
+  /** The hash of what stands between {@code from} and {@code to}. */
+  static long of(String text, int from, int to) {
+    long hash = 0;
+    int at = from;
+    // A processor multiplies several numbers at the same time, unless each has to wait for the one before.
+    for (; at + 4 <= to; at += 4) {
+      hash = hash * POWERS[4] + text.charAt(at) * POWERS[3] + text.charAt(at + 1) * POWERS[2] + text.charAt(at + 2) * BASE + text.charAt(at + 3);
+    }
+    for (; at < to; at++) hash = hash * BASE + text.charAt(at);
+    return hash;
   }
 
-  /** The hash of the last few characters up to number {@code at}, after the one of those before. */
-  static long nextStretch(long hash, String text, int at) {
-    long next = hash * BASE + text.charAt(at);
-    return at < Operand.STRETCH ? next : next - text.charAt(at - Operand.STRETCH) * POWERS[Operand.STRETCH];
+  /** The last few letters of a text when {@code c} comes behind those in {@code window}. Two are the same when their letters are. */
+  static long window(long window, char c) {
+    return (window << 8 ^ c) & (1L << 8 * Operand.STRETCH) - 1;
   }
 
   static long power(int exponent) {
@@ -48,9 +54,9 @@ final class Hash {
     return power;
   }
 
-  /** A place for the hash among {@code size} many, which is a power of two. */
-  static int spread(long hash, int size) {
-    return (int) (hash * 0x9E3779B97F4A7C15L >>> 1 + Long.numberOfLeadingZeros(size));
+  /** A place for the window among {@code size} many, which is a power of two. */
+  static int spread(long window, int size) {
+    return (int) (window * BASE >>> 1 + Long.numberOfLeadingZeros(size));
   }
 
   static int mark(long hash) {

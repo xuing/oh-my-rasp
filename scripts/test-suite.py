@@ -2,7 +2,7 @@
 """Unified 3-tier test runner for OhMyRASP (fast / standard / full).
 
 Separates quick local verification (< 1-5 min) from heavy 10+ minute container matrices
-(which also run sharded in GitHub Actions via `.github/workflows/vulhub-nightly.yml`):
+(which also run sharded in GitHub Actions via `.github/workflows/live.yml`):
 
   Tier 1 — fast (~30-60s, supports `--changed`):
     Runs docs/ratchet, Rust daemon, Go API (persistent GOMODCACHE), React console static+build

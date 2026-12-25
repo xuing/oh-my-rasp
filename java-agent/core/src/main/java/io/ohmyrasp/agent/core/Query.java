@@ -15,6 +15,11 @@ public record Query(String text, Language language) implements Operation {
       List.of("load_extension"), List.of("xp_cmdshell"), List.of("sp_oacreate"), List.of("sp_execute_external_script"),
       List.of("java", "source"), List.of("dbms_scheduler"), List.of("dbms_java"));
 
+  private static final List<String> STATEMENTS = List.of("select", "with", "insert", "update", "delete", "merge", "replace", "create", "alter", "drop",
+      "truncate", "show", "describe", "desc", "values", "call", "use", "set");
+  private static final List<String> BEFORE_A_STATEMENT = List.of("explain", "analyze", "plan", "for", "as");
+  private static final List<String> BEFORE_A_TABLE = List.of("from", "join", "as");
+
   @Override
   public List<String> texts() {
     return List.of(text);
@@ -30,6 +35,26 @@ public record Query(String text, Language language) implements Operation {
     Tokens tokens = Tokens.of(text, language);
     if (tokens.fillsInValues(part)) return null;
     return runsCode(tokens, part) ? Choice.LOAD_CODE : Choice.QUERY_GRAMMAR;
+  }
+
+  @Override
+  public boolean isCode(int index) {
+    return true;
+  }
+
+  /**
+   * Whether the part is a statement and stands where nothing else can. A console adds a limit to what somebody typed, asks
+   * for the plan of it, or selects from it.
+   */
+  @Override
+  public boolean isAll(String text, Part part) {
+    if (part.covers(0, text.length())) return true;
+    Tokens tokens = Tokens.of(text, language);
+    int first = tokens.at(part.from());
+    if (first == tokens.list().size() || !tokens.isOneOf(first, STATEMENTS)) return false;
+    boolean isInside = first > 0 && tokens.is(first - 1, '(');
+    int before = first - (isInside ? 2 : 1);
+    return (before < 0 || tokens.is(before, ';') || tokens.isOneOf(before, isInside ? BEFORE_A_TABLE : BEFORE_A_STATEMENT)) && tokens.areClosed(part);
   }
 
   /** Whether {@code part} contains an instruction to the database to run code. */

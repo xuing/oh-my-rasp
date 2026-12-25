@@ -30,6 +30,19 @@ public sealed interface Operation permits Start, Query, Evaluate, UseFile, Conne
     return false;
   }
 
+  /**
+   * Whether text number {@code index} is written in a language, so that somebody may hand in all of it. What stands in there is
+   * then only a piece of what he said. The others name something: a file, a place, a type, a program.
+   */
+  default boolean isCode(int index) {
+    return false;
+  }
+
+  /** Whether the author of {@code part} says all there is to say in {@code text}, and the program at most adds something around it. */
+  default boolean isAll(String text, Part part) {
+    return part.covers(0, text.length());
+  }
+
   /** Whether it can be seen at once, without looking at who wrote what, that nobody decided anything here. */
   default boolean isHarmless(Request request) {
     return false;

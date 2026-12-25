@@ -51,6 +51,11 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
     return texts;
   }
 
+  @Override
+  public boolean isCode(int index) {
+    return index > (isPage() ? 1 : 0);
+  }
+
   /** Whether the server runs the file when somebody asks for it. */
   boolean isPage() {
     return use == Use.WRITE && kept == Kept.TO_RUN && isRunnable(path);
@@ -86,7 +91,7 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
       return changes() ? Choice.WRITE_ELSEWHERE : kept == Kept.FOR_ITSELF ? Choice.READ_PRIVATE : Choice.READ_ELSEWHERE;
     }
     String piece = path.substring(part.from(), part.to());
-    if (!Places.climbs(piece) && (part.known() == null || !Places.climbs(around(part, piece)))) return null;
+    if (!Places.climbs(piece) && (part.known() == null || !part.isAnywhere(path, end -> Places.climbs(around(part.known(), end - piece.length(), end))))) return null;
     return changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_ELSEWHERE;
   }
 
@@ -173,15 +178,11 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
     return use == Use.WRITE || use == Use.DELETE;
   }
 
-  /** The whole path that {@code piece} is a piece of, in the text it was found in. */
-  private static String around(Part part, String piece) {
-    String known = part.known();
-    int from = part.inKnown(piece, 0);
-    if (from < 0) return "";
-    int to = from + piece.length();
-    while (from > 0 && inPath(known.charAt(from - 1))) from--;
-    while (to < known.length() && inPath(known.charAt(to))) to++;
-    return known.substring(from, to);
+  /** The whole path that goes on around a piece of {@code text}. */
+  private static String around(String text, int from, int to) {
+    while (from > 0 && inPath(text.charAt(from - 1))) from--;
+    while (to < text.length() && inPath(text.charAt(to))) to++;
+    return text.substring(from, to);
   }
 
   static boolean inPath(char c) {

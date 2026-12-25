@@ -1,0 +1,457 @@
+# What the judgement is known to get wrong on the corpus: an attack in which no operation is blocked, or ordinary work
+# that is blocked, recorded, or would be blocked for a word that a request happens to share with it.
+#
+# CorpusTest (java-agent/core) fails for a miss that is not listed here, and for an entry that is no miss any more.
+# scripts/ratchets.json holds how many entries there may be (known_misses), and CI refuses a pull request that raises
+# the number. So this list only gets shorter, unless somebody raises the number where a reviewer sees it.
+#
+# [[miss]]
+# file = "attacks/NAME" or "ordinary/NAME"
+# kind = "..."      # for ordinary work: the kind of operation, as the failing test prints it after the file
+# reason = "..."    # why it is wrong, and what would have to change
+
+[[miss]]
+file = "attacks/dataease-2.10.7-cve-2025-49001-java21"
+reason = "No operation in the recording is blocked, yet the live run passed (dataease/49001-java21.sh): the attack did not succeed there. The corpus cannot show what stopped it. Not looked at further."
+
+[[miss]]
+file = "attacks/geoserver-40822-java17"
+reason = "No operation in the recording is blocked, and the live run failed (geoserver/40822-java17.sh). Which operation the attack does has not been looked at."
+
+[[miss]]
+file = "attacks/hadoop-yarn-java8"
+reason = "No operation in the recording is blocked, yet the live run passed (hadoop/yarn-java8.sh): the attack did not succeed there. The corpus cannot show what stopped it. Not looked at further."
+
+[[miss]]
+file = "attacks/hertzbeat-1.4.4-java11"
+reason = "No operation in the recording is blocked, yet the live run passed (hertzbeat/java11.sh): the attack did not succeed there. The corpus cannot show what stopped it. Not looked at further."
+
+[[miss]]
+file = "attacks/hugegraph-1.3.0-43441-java11"
+reason = "No operation in the recording is blocked, and the live run failed (hugegraph/43441-java11.sh). Which operation the attack does has not been looked at."
+
+[[miss]]
+file = "attacks/jenkins-2024-23897-java17"
+reason = "No operation in the recording is blocked, yet the live run passed (jenkins/23897-java17.sh): the attack did not succeed there. The corpus cannot show what stopped it. Not looked at further."
+
+[[miss]]
+file = "attacks/metersphere-1.16.3-plugin-java8"
+reason = "No operation in the recording is blocked, yet the live run passed (metersphere/plugin-java8.sh): the attack did not succeed there. The corpus cannot show what stopped it. Not looked at further."
+
+[[miss]]
+file = "attacks/nacos-2021-29441-java8"
+reason = "No operation in the recording is blocked, yet the live run passed (nacos/29441-java8.sh): the attack did not succeed there. The corpus cannot show what stopped it. Not looked at further."
+
+[[miss]]
+file = "attacks/ofbiz-18.12.10-51467-java8"
+reason = "The script of the attack is in the recording and is recorded, not blocked: Evaluate SCRIPT throw new Exception('id'.\\u0065xecute().text); gets RECORD WRITE_CODE OUTSIDE. The live run failed too (ofbiz/51467-java8.sh)."
+
+[[miss]]
+file = "attacks/ofbiz-18.12.14-38856-java8"
+reason = "The script of the attack is in the recording and is recorded, not blocked: Evaluate SCRIPT throw new Exception('id'.\\u0065xecute().text); gets RECORD WRITE_CODE OUTSIDE. The live run failed too (ofbiz/38856-java8.sh)."
+
+[[miss]]
+file = "attacks/solr-2017-12629-rce-java8"
+reason = "The command of the attack is in the recording and is allowed: Start [sh, -c, touch /tmp/ohmyrasp-solr12629-success], in a request that nobody is known to have sent. That request does not hold the command; an earlier one stored it in the configuration. The live run failed too (solr/runexec-java8.sh)."
+
+[[miss]]
+file = "attacks/spark-unacc-java8"
+reason = "No operation in the recording is blocked, yet the live run passed (spark/java8.sh): the attack did not succeed there. The corpus cannot show what stopped it. Not looked at further."
+
+[[miss]]
+file = "attacks/struts2-s2-066-java17"
+reason = "No operation in the recording is blocked. Which operation the attack does has not been looked at."
+
+[[miss]]
+file = "attacks/tomcat-9.0.97-24813-java8"
+reason = "No operation in the recording is blocked, yet the live run passed (tomcat/24813-java8.sh): the attack did not succeed there. The corpus cannot show what stopped it. Not looked at further."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a name: Connect http | BLOCK CONNECT_INSIDE OUTSIDE"
+reason = "A request that holds the host the program connects to anyway (localhost, 127.0.0.1, 0.0.0.0, the address of its own container) is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a name: Connect http | BLOCK CONNECT_PRIVATE OUTSIDE"
+reason = "A request that holds the host the program connects to anyway (localhost, 127.0.0.1, 0.0.0.0, the address of its own container) is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a name: Connect tcp for PEER HERE | BLOCK CONNECT_INSIDE OUTSIDE"
+reason = "A request that holds the host the program connects to anyway (localhost, 127.0.0.1, 0.0.0.0, the address of its own container) is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a name: Connect tcp for PEER HERE | BLOCK CONNECT_PRIVATE OUTSIDE"
+reason = "A request that holds the host the program connects to anyway (localhost, 127.0.0.1, 0.0.0.0, the address of its own container) is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a name: Connect tcp | BLOCK CONNECT_INSIDE OUTSIDE"
+reason = "A request that holds the host the program connects to anyway (localhost, 127.0.0.1, 0.0.0.0, the address of its own container) is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a name: Connect tcp | BLOCK CONNECT_PRIVATE OUTSIDE"
+reason = "A request that holds the host the program connects to anyway (localhost, 127.0.0.1, 0.0.0.0, the address of its own container) is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a name: Load LIBRARY | BLOCK LOAD_CODE OUTSIDE"
+reason = "A request that holds the host, the name or the path the program loads code from anyway is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a name: Start protoc-2.5.0-linux-x86_64.exe | BLOCK START_PROGRAM OUTSIDE"
+reason = "A request that holds the name or the path of a program that the program starts anyway, or of a directory in its settings, is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a name: Start protoc-3.23.4-linux-x86_64.exe | BLOCK START_PROGRAM OUTSIDE"
+reason = "A request that holds the name or the path of a program that the program starts anyway, or of a directory in its settings, is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Connect http for NOT_KNOWN HERE | BLOCK CONNECT_INSIDE OUTSIDE"
+reason = "A request that holds the host the program connects to anyway (localhost, 127.0.0.1, 0.0.0.0, the address of its own container) is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Connect http | BLOCK CONNECT_INSIDE OUTSIDE"
+reason = "A request that holds the host the program connects to anyway (localhost, 127.0.0.1, 0.0.0.0, the address of its own container) is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Connect tcp for NOT_KNOWN HERE | BLOCK CONNECT_INSIDE OUTSIDE"
+reason = "A request that holds the host the program connects to anyway (localhost, 127.0.0.1, 0.0.0.0, the address of its own container) is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Connect tcp for PEER HERE | BLOCK CONNECT_INSIDE OUTSIDE"
+reason = "A request that holds the host the program connects to anyway (localhost, 127.0.0.1, 0.0.0.0, the address of its own container) is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Connect tcp | BLOCK CONNECT_INSIDE OUTSIDE"
+reason = "A request that holds the host the program connects to anyway (localhost, 127.0.0.1, 0.0.0.0, the address of its own container) is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Load  | BLOCK LOAD_CODE OUTSIDE"
+reason = "A request that holds the host, the name or the path the program loads code from anyway is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Load LIBRARY | BLOCK LOAD_CODE OUTSIDE"
+reason = "A request that holds the host, the name or the path the program loads code from anyway is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Start git | BLOCK START_PROGRAM OUTSIDE"
+reason = "A request that holds the name or the path of a program that the program starts anyway, or of a directory in its settings, is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Start java for PEER HERE | BLOCK START_PROGRAM OUTSIDE"
+reason = "A request that holds the name or the path of a program that the program starts anyway, or of a directory in its settings, is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Start java | BLOCK START_PROGRAM OUTSIDE"
+reason = "A request that holds the name or the path of a program that the program starts anyway, or of a directory in its settings, is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Start lib | BLOCK COMMAND_GRAMMAR OUTSIDE"
+reason = "A request that holds the name or the path of a program that the program starts anyway, or of a directory in its settings, is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Start libs | BLOCK COMMAND_GRAMMAR OUTSIDE"
+reason = "A request that holds the name or the path of a program that the program starts anyway, or of a directory in its settings, is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Start mariadb-install-db SCRIPT | BLOCK START_PROGRAM OUTSIDE"
+reason = "A request that holds the name or the path of a program that the program starts anyway, or of a directory in its settings, is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Start mariadbd | BLOCK START_PROGRAM OUTSIDE"
+reason = "A request that holds the name or the path of a program that the program starts anyway, or of a directory in its settings, is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Start sh | BLOCK START_PROGRAM OUTSIDE"
+reason = "A request that holds the name or the path of a program that the program starts anyway, or of a directory in its settings, is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Start timeout.sh SCRIPT | BLOCK START_PROGRAM OUTSIDE"
+reason = "A request that holds the name or the path of a program that the program starts anyway, or of a directory in its settings, is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: UseFile DELETE | BLOCK WRITE_ELSEWHERE OUTSIDE"
+reason = "A request that holds the whole path of a file the program uses anyway is taken to have chosen the file."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: UseFile LIST in SCRIPT | BLOCK READ_PRIVATE OUTSIDE"
+reason = "A request that holds the whole path of a file the program uses anyway is taken to have chosen the file."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: UseFile LIST | BLOCK READ_PRIVATE OUTSIDE"
+reason = "A request that holds the whole path of a file the program uses anyway is taken to have chosen the file."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: UseFile READ for NOT_KNOWN NEAR | BLOCK READ_PRIVATE OUTSIDE"
+reason = "A request that holds the whole path of a file the program uses anyway is taken to have chosen the file."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: UseFile READ | BLOCK READ_ELSEWHERE OUTSIDE"
+reason = "A request that holds the whole path of a file the program uses anyway is taken to have chosen the file."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: UseFile READ | BLOCK READ_PRIVATE OUTSIDE"
+reason = "A request that holds the whole path of a file the program uses anyway is taken to have chosen the file."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: UseFile WRITE UNSERVED | BLOCK WRITE_ELSEWHERE OUTSIDE"
+reason = "A request that holds the whole path of a file the program uses anyway is taken to have chosen the file."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: UseFile WRITE | BLOCK WRITE_ELSEWHERE OUTSIDE"
+reason = "A request that holds the whole path of a file the program uses anyway is taken to have chosen the file."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a word: Connect http | BLOCK CONNECT_INSIDE OUTSIDE"
+reason = "A request that holds the host the program connects to anyway (localhost, 127.0.0.1, 0.0.0.0, the address of its own container) is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a word: Connect tcp for NOT_KNOWN HERE | BLOCK CONNECT_INSIDE OUTSIDE"
+reason = "A request that holds the host the program connects to anyway (localhost, 127.0.0.1, 0.0.0.0, the address of its own container) is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a word: Connect tcp for PEER HERE | BLOCK CONNECT_INSIDE OUTSIDE"
+reason = "A request that holds the host the program connects to anyway (localhost, 127.0.0.1, 0.0.0.0, the address of its own container) is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a word: Connect tcp | BLOCK CONNECT_INSIDE OUTSIDE"
+reason = "A request that holds the host the program connects to anyway (localhost, 127.0.0.1, 0.0.0.0, the address of its own container) is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a word: Load  | BLOCK LOAD_CODE OUTSIDE"
+reason = "A request that holds the host, the name or the path the program loads code from anyway is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a word: Start hostname | BLOCK START_PROGRAM OUTSIDE"
+reason = "A request that holds the name or the path of a program that the program starts anyway, or of a directory in its settings, is taken to have chosen it."
+
+[[miss]]
+file = "ordinary/dubbo"
+kind = "Connect file for PEER HERE | BLOCK CONNECT_INSIDE OUTSIDE | org.apache.dubbo.common.extension.ExtensionLoader"
+reason = "Dubbo reads its own service files (ExtensionLoader.loadResource) from file:/work/src/dubbo-config/dubbo-config-api/target/test-classes/. A message from a peer holds a service definition with \"codeSource\":\"file:/work/src/dubbo-config/dubbo-config-api/target/test-classes/\", so the peer is taken to have chosen where the program connects."
+
+[[miss]]
+file = "ordinary/nifi"
+kind = "Query SQL for PEER HERE | BLOCK QUERY_GRAMMAR OUTSIDE | org.apache.calcite.avatica.AvaticaConnection"
+reason = "A query that the program wrote is blamed on a peer because a binary message happens to hold two characters of it: \"(i\" of \"insert into TEST_NULL_INT (id, ...\", \"<>\" of \"WHERE name <> ''\", a single quote. Parts this short say nothing about who wrote the query."
+
+[[miss]]
+file = "ordinary/nifi"
+kind = "Query SQL for PEER HERE | BLOCK QUERY_GRAMMAR OUTSIDE | org.hsqldb.jdbc.JDBCConnection"
+reason = "A query that the program wrote is blamed on a peer because a binary message happens to hold two characters of it: \"(i\" of \"insert into TEST_NULL_INT (id, ...\", \"<>\" of \"WHERE name <> ''\", a single quote. Parts this short say nothing about who wrote the query."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a name: Start interpreter.sh | BLOCK START_PROGRAM OUTSIDE"
+reason = "A request that holds the name or the path of a program that the program starts anyway, or of a directory in its settings, is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Start git for PEER HERE | BLOCK START_PROGRAM OUTSIDE"
+reason = "A request that holds the name or the path of a program that the program starts anyway, or of a directory in its settings, is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Start py4j-src-0.10.9.7.zip | BLOCK COMMAND_GRAMMAR OUTSIDE"
+reason = "A request that holds the name or the path of a program that the program starts anyway, or of a directory in its settings, is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Start python SCRIPT | BLOCK START_PROGRAM OUTSIDE"
+reason = "A request that holds the name or the path of a program that the program starts anyway, or of a directory in its settings, is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Start spark-submit | BLOCK START_PROGRAM OUTSIDE"
+reason = "A request that holds the name or the path of a program that the program starts anyway, or of a directory in its settings, is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: UseFile READ for NOT_KNOWN HERE | BLOCK READ_PRIVATE OUTSIDE"
+reason = "A request that holds the whole path of a file the program uses anyway is taken to have chosen the file."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: UseFile WRITE UNSERVED for PEER HERE | BLOCK WRITE_ELSEWHERE OUTSIDE"
+reason = "A request that holds the whole path of a file the program uses anyway is taken to have chosen the file."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a word: Connect tcp for NOT_KNOWN NEAR | BLOCK CONNECT_INSIDE OUTSIDE"
+reason = "A request that holds the host the program connects to anyway (localhost, 127.0.0.1, 0.0.0.0, the address of its own container) is taken to have chosen it."
+
+[[miss]]
+file = "ordinary/kafka"
+kind = "Connect tcp for NOT_KNOWN NEAR | BLOCK CONNECT_INSIDE OUTSIDE | org.apache.kafka.common.network.Selector"
+reason = "Kafka Connect connects to the brokers that the request names: a client of its REST interface creates a connector with consumer.override.bootstrap.servers=localhost:43937, and the worker connects to tcp://localhost:43937. Naming the place is what this interface is for; the judgement sees a request that chose an address inside."
+
+[[miss]]
+file = "ordinary/kafka"
+kind = "Evaluate EXPRESSION for PEER HERE | BLOCK WRITE_CODE OUTSIDE | com.sun.tools.javac.main.JavaCompiler"
+reason = "A test compiles Java source at run time (JavaCompiler.readSource is captured as an expression to evaluate). A message from a peer holds a stack trace with \"apply(\", and the source holds \"apply(\" too, so the peer is taken to have written code."
+
+[[miss]]
+file = "ordinary/zeppelin"
+kind = "Start bash for PEER HERE | BLOCK COMMAND_GRAMMAR OUTSIDE | org.apache.commons.exec.launcher.Java13CommandLauncher"
+reason = "The interpreter process of a notebook runs what the notebook server sends: bash -c \"echo 'hello'\" for a paragraph that the server filled in from \"echo '{name}'\". Running a peer's code is the purpose of this process."
+
+[[miss]]
+file = "ordinary/zeppelin"
+kind = "Start bash for PEER HERE | BLOCK RUN_SCRIPT OUTSIDE | org.apache.commons.exec.launcher.Java13CommandLauncher"
+reason = "The interpreter process of a notebook runs what the notebook server sends: the message holds echo 'zeppelin', and bash -c runs it. Running a peer's code is the purpose of this process."
+
+[[miss]]
+file = "ordinary/zeppelin"
+kind = "UseFile WRITE UNSERVED for PEER HERE | BLOCK WRITE_CODE OUTSIDE | org.apache.commons.io.IOUtils"
+reason = "The interpreter process writes its own zeppelin_context.py to /tmp. A paragraph from the notebook server holds \"print(\", and so does the file, so the peer is taken to have written code into it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a name: Include DEFINITION in DOCUMENT | BLOCK READ_ELSEWHERE OUTSIDE"
+reason = "A request that holds the name of a definition file that the parser includes anyway is taken to have chosen the file."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Load  for PEER HERE | BLOCK LOAD_CODE OUTSIDE"
+reason = "A request that holds the host, the name or the path the program loads code from anyway is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a word: Create  for NOT_KNOWN FAR in OBJECTS | BLOCK CREATE_TYPE OUTSIDE"
+reason = "A request that holds one word of the name of a type (\"java\" of java.lang.ProcessBuilder) is taken to have chosen the type. The recorded operation is the attack that ActiveMQ's own test sends; the chance check finds that a single shared word is enough."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a word: Create  for PEER HERE in OBJECTS | BLOCK CREATE_TYPE OUTSIDE"
+reason = "A request that holds one word of the name of a type (\"java\" of java.lang.ProcessBuilder) is taken to have chosen the type. The recorded operation is the attack that ActiveMQ's own test sends; the chance check finds that a single shared word is enough."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a word: Load  for PEER HERE | BLOCK LOAD_CODE OUTSIDE"
+reason = "A request that holds the host, the name or the path the program loads code from anyway is taken to have chosen it."
+
+[[miss]]
+file = "ordinary/activemq"
+kind = "Connect tcp for NOT_KNOWN HERE | BLOCK CONNECT_INSIDE OUTSIDE | org.apache.activemq.transport.tcp.TcpTransport"
+reason = "The broker's HTTP discovery connects to the brokers that register with it: a request with the header \"service: tcp://localhost:36099\" (HttpDiscoveryTest), and the broker connects to tcp://localhost:36099. Naming the place is what this interface is for; the judgement sees a request that chose an address inside."
+
+[[miss]]
+file = "ordinary/activemq"
+kind = "Create  for NOT_KNOWN FAR in OBJECTS | BLOCK CREATE_TYPE OUTSIDE | com.thoughtworks.xstream.mapper.CachingMapper"
+reason = "The block is right. ActiveMQ's own test testTransformationSendXMLObjectNotAllowed (StompNIOSSLTest) sends an XStream document that names java.lang.ProcessBuilder, to see that the broker refuses it. The entry stands because the recording is filed under ordinary work."
+
+[[miss]]
+file = "ordinary/activemq"
+kind = "Create  for NOT_KNOWN FAR in OBJECTS | BLOCK CREATE_TYPE OUTSIDE | com.thoughtworks.xstream.mapper.DefaultMapper"
+reason = "The block is right. ActiveMQ's own test testTransformationSendXMLObjectNotAllowed (StompNIOSSLTest) sends an XStream document that names java.lang.ProcessBuilder, to see that the broker refuses it. The entry stands because the recording is filed under ordinary work."
+
+[[miss]]
+file = "ordinary/activemq"
+kind = "Create  for PEER HERE in OBJECTS | BLOCK CREATE_TYPE OUTSIDE | com.thoughtworks.xstream.mapper.CachingMapper"
+reason = "The block is right. ActiveMQ's own test testTransformationSendXMLObjectNotAllowed (StompNIOSSLTest) sends an XStream document that names java.lang.ProcessBuilder, to see that the broker refuses it. The entry stands because the recording is filed under ordinary work."
+
+[[miss]]
+file = "ordinary/activemq"
+kind = "Create  for PEER HERE in OBJECTS | BLOCK CREATE_TYPE OUTSIDE | com.thoughtworks.xstream.mapper.DefaultMapper"
+reason = "The block is right. ActiveMQ's own test testTransformationSendXMLObjectNotAllowed (StompNIOSSLTest) sends an XStream document that names java.lang.ProcessBuilder, to see that the broker refuses it. The entry stands because the recording is filed under ordinary work."
+
+[[miss]]
+file = "ordinary/activemq"
+kind = "Load  for PEER HERE | BLOCK LOAD_CODE OUTSIDE | org.apache.activemq.broker.jmx.ManagementContext"
+reason = "The broker opens its own JMX connector at rmi://localhost:33597/jmxrmi (ManagementContextSslTest). A message from a peer holds the word \"localhost\", so the peer is taken to have chosen where code is loaded from."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Connect tcp for NOT_KNOWN NEAR | BLOCK CONNECT_INSIDE OUTSIDE"
+reason = "A request that holds the host the program connects to anyway (localhost, 127.0.0.1, 0.0.0.0, the address of its own container) is taken to have chosen it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Include  for NOT_KNOWN NEAR in DOCUMENT | BLOCK READ_ELSEWHERE OUTSIDE"
+reason = "A request that holds the whole path of a file that a document includes anyway is taken to have chosen the file."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: Include  in DOCUMENT | BLOCK READ_ELSEWHERE OUTSIDE"
+reason = "A request that holds the whole path of a file that a document includes anyway is taken to have chosen the file."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: UseFile READ for LET_IN NEAR | BLOCK READ_PRIVATE OUTSIDE"
+reason = "A request that holds the whole path of a file the program uses anyway is taken to have chosen the file."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance, a path: UseFile READ in OBJECTS | BLOCK READ_PRIVATE OUTSIDE"
+reason = "A request that holds the whole path of a file the program uses anyway is taken to have chosen the file."
+
+[[miss]]
+file = "ordinary/geoserver"
+kind = "Connect file for LET_IN NEAR | BLOCK CONNECT_INSIDE OUTSIDE | it.geosolutions.imageio.stream.input.spi.URLImageInputStreamSpi"
+reason = "A logged-in administrator adds a coverage store through the REST interface and names its directory in the body, file:/work/src/src/restconfig/target/default.../watertemp/ (StructuredCoverageStoresTest). GeoServer opens indexer.properties and the images there. Naming the place of the data is what this interface is for, and the user is let in."
+
+[[miss]]
+file = "ordinary/geoserver"
+kind = "Connect file for LET_IN NEAR | BLOCK CONNECT_INSIDE OUTSIDE | org.geotools.coverage.util.CoverageUtilities"
+reason = "A logged-in administrator adds a coverage store through the REST interface and names its directory in the body, file:/work/src/src/restconfig/target/default.../watertemp/ (StructuredCoverageStoresTest). GeoServer opens indexer.properties and the images there. Naming the place of the data is what this interface is for, and the user is let in."
+
+[[miss]]
+file = "ordinary/geoserver"
+kind = "Connect file for NOT_KNOWN NEAR | BLOCK CONNECT_INSIDE OUTSIDE | org.vfny.geoserver.util.Requests"
+reason = "A map request names its style by address, sld=file:/work/src/src/main/target/test-classes/org/geoserver/data/test/externalEntities.sld (GetMapIntegrationTest), and GeoServer opens it. The protocol lets a client name a style elsewhere; a file on the server is not what it is meant for, so this block may well be right. Not decided."
+
+[[miss]]
+file = "ordinary/geoserver"
+kind = "Connect http for NOT_KNOWN NEAR | BLOCK CONNECT_INSIDE OUTSIDE | org.apache.batik.util.ParsedURLData"
+reason = "A map request names its style by address, sld=http://localhost:46243/styles/bridges.sld, or names a picture inside the style it sends (burg02.svg), and GeoServer fetches it from localhost (GetMapURLCheckersTest, which tests GeoServer's own list of allowed addresses). The protocol lets a client name a style elsewhere; the judgement sees a request that chose an address inside."
+
+[[miss]]
+file = "ordinary/geoserver"
+kind = "Connect tcp for NOT_KNOWN NEAR | BLOCK CONNECT_INSIDE OUTSIDE | org.apache.batik.util.ParsedURLData"
+reason = "A map request names its style by address, sld=http://localhost:46243/styles/bridges.sld, or names a picture inside the style it sends (burg02.svg), and GeoServer fetches it from localhost (GetMapURLCheckersTest, which tests GeoServer's own list of allowed addresses). The protocol lets a client name a style elsewhere; the judgement sees a request that chose an address inside."
+
+[[miss]]
+file = "ordinary/geoserver"
+kind = "Connect tcp for NOT_KNOWN NEAR | BLOCK CONNECT_INSIDE OUTSIDE | org.apache.http.conn.socket.PlainConnectionSocketFactory"
+reason = "A map request names its style by address, sld=http://localhost:46243/styles/bridges.sld, or names a picture inside the style it sends (burg02.svg), and GeoServer fetches it from localhost (GetMapURLCheckersTest, which tests GeoServer's own list of allowed addresses). The protocol lets a client name a style elsewhere; the judgement sees a request that chose an address inside."
+
+[[miss]]
+file = "ordinary/geoserver"
+kind = "Include  for NOT_KNOWN NEAR in DOCUMENT | BLOCK READ_ELSEWHERE OUTSIDE | org.geotools.xsd.Parser"
+reason = "The block is right. GeoServer's own ExternalEntitiesTest sends a request whose document declares <!ENTITY c SYSTEM \"FILE:///this/file/does/not/exist?.XSD\">, to see that the entity is not read. The entry stands because the recording is filed under ordinary work."

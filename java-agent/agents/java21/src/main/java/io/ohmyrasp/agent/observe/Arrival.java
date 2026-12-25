@@ -244,9 +244,9 @@ final class Arrival extends Sent {
   private void writeInto(Written written) {
     if (http() instanceof Http request) {
       add(written, context(), request.path, request.query);
-      if (request.isBinary()) for (String text : Strings.in(request.body, Math.min(request.body.length, MOST_UNKNOWN))) written.add("body", text);
+      if (request.isBinary()) for (String text : Strings.in(request.body, Math.min(request.body.length, MOST_UNKNOWN))) written.addMessage(text);
     } else {
-      for (String text : Strings.in(bytes, size)) written.add("message", text);
+      for (String text : Strings.in(bytes, size)) written.addMessage(text);
     }
   }
 

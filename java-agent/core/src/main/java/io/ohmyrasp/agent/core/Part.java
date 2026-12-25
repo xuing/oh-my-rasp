@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.core;
 import io.ohmyrasp.agent.core.Request.Input;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntPredicate;
 
 /**
  * A stretch of an operation's text with one author.
@@ -19,40 +20,22 @@ public record Part(Author author, int from, int to, String known, String place) 
    * someone else explain a character equally well, the program wrote it: a request that says {@code sh} did not write the
    * {@code sh} in the program's own code.
    *
-   * <p>A client can send more than one explanation, and a long harmless one with the attack. So a part that was sent
-   * somewhere else is a part of its own, although a longer one covers it.
-   *
    * @param readsCode whether to look at the strings in the program's code
    */
   static List<Part> split(String text, int index, Observation seen, boolean readsCode) {
     Operation operation = seen.operation();
     boolean shared = operation.isRare();
     var known = new Part[text.length()];
-    var beside = new ArrayList<Part>();
-    if (seen.request() instanceof Request request) {
-      request.index().find(text, shared, (part, isBeside) -> {
-        mark(known, part);
-        if (isBeside) beside.add(part);
-      });
-    }
+    if (seen.request() instanceof Request request) request.index().find(text, shared, (input, from, to) -> mark(known, Author.OUTSIDE, input, from, to));
     var operand = new Operand(text);
     Author rest = Author.UNKNOWN;
     if (seen.content() instanceof Content content) {
       Author author = content.author();
-      if (content.text() != null) operand.find(new Input(null, content.text()), shared, (input, from, to) -> mark(known, new Part(author, from, to, input.text(), null)));
+      if (content.text() != null) operand.find(new Input(null, content.text()), shared, (input, from, to) -> mark(known, author, input, from, to));
       // Content that cannot be shown cannot be searched either. What nobody else wrote came out of it.
       else rest = author;
     }
-    var program = new int[text.length()]; // how long the longest of its texts is that explains a character
-    Iterable<String> literals = !readsCode ? List.of() : operation.isWord(index) ? seen.runningLiterals() : seen.literals();
-    for (String literal : literals) {
-      if (operation.mayComeFrom(index, literal)) {
-        operand.find(new Input(null, literal), false, (input, from, to) -> {
-          mark(known, new Part(Author.PROGRAM, from, to, literal, null));
-          for (int i = from; i < to; i++) program[i] = Math.max(program[i], to - from);
-        });
-      }
-    }
+    if (readsCode) findCode(text, index, seen, (input, from, to) -> mark(known, Author.PROGRAM, input, from, to));
 
     var parts = new ArrayList<Part>();
     for (int from = 0, to; from < text.length(); from = to) {
@@ -63,17 +46,45 @@ public record Part(Author author, int from, int to, String known, String place) 
           ? new Part(rest, from, to, null, null)
           : new Part(whole.author, from, to, whole.known, whole.place));
     }
-    for (Part part : beside) {
-      for (int from = part.from, to; from < part.to; from = to + 1) {
-        for (to = from; to < part.to && program[to] < part.size(); to++) {}
-        if (from < to) parts.add(new Part(part.author, from, to, part.known, part.place));
-      }
-    }
     return parts;
   }
 
+  /**
+   * What speaks for itself in {@code text}, whatever longer text explains it as well: a client can send the whole statement
+   * along with the value that changes it. There may be several parts for one stretch.
+   */
+  static List<Part> each(String text, int index, Observation seen) {
+    var parts = new ArrayList<Part>();
+    if (!(seen.request() instanceof Request request)) return parts;
+    boolean shared = seen.operation().isRare() && !seen.operation().isCode(index);
+    request.index().findEach(text, shared, (input, from, to) -> parts.add(new Part(Author.OUTSIDE, from, to, input.text(), input.place())));
+    if (parts.isEmpty()) return parts;
+    // Here too the program wrote what its own strings explain as well.
+    var explained = new int[text.length()];
+    findCode(text, index, seen, (input, from, to) -> {
+      for (int i = from; i < to; i++) explained[i] = Math.max(explained[i], to - from);
+    });
+    var others = new ArrayList<Part>();
+    for (Part part : parts) {
+      for (int from = part.from, to; from < part.to; from = to + 1) {
+        for (to = from; to < part.to && explained[to] < part.to - part.from; to++) {}
+        if (from < to) others.add(new Part(part.author, from, to, part.known, part.place));
+      }
+    }
+    return others;
+  }
+
+  /** Finds the strings in the program's code that stand in {@code text}. */
+  private static void findCode(String text, int index, Observation seen, Operand.Found found) {
+    var operand = new Operand(text);
+    for (String literal : seen.operation().isWord(index) ? seen.runningLiterals() : seen.literals()) {
+      if (seen.operation().mayComeFrom(index, literal)) operand.find(new Input(null, literal), false, found);
+    }
+  }
+
   /** Return addresses explain only what nothing else does. Otherwise a client could hide its choice behind one. */
-  private static void mark(Part[] known, Part part) {
+  private static void mark(Part[] known, Author author, Input source, int from, int to) {
+    var part = new Part(author, from, to, source.text(), source.place());
     boolean weak = part.isReturnAddress();
     Part last = null;
     boolean better = false;
@@ -111,12 +122,26 @@ public record Part(Author author, int from, int to, String known, String place) 
    * their first directories.
    */
   boolean isOfAnotherPath(String text) {
-    if (known == null) return false;
+    return known != null && !isAnywhere(text, end -> Operand.separate(known, end));
+  }
+
+  /**
+   * Whether the author wrote this part of {@code text} in one place where {@code test} holds for where it ends. One is
+   * enough, because he may have written it in other places only to mislead us.
+   */
+  boolean isAnywhere(String text, IntPredicate test) {
     String piece = text.substring(from, to);
-    for (int at = inKnown(piece, 0); at >= 0; at = inKnown(piece, at + 1)) {
-      if (Operand.separate(known, at + piece.length())) return false;
-    }
-    return true;
+    for (int at = inKnown(piece, 0); at >= 0; at = inKnown(piece, at + 1)) if (test.test(at + piece.length())) return true;
+    return false;
+  }
+
+  /** Whether the author wrote {@code before} in front of this part of {@code text}, with nothing but blanks and quotes in between. */
+  boolean isBehind(String before, String text) {
+    return known != null && isAnywhere(text, end -> {
+      int at = end - (to - from);
+      while (at > 0 && !isWordCharacter(known.charAt(at - 1)) && known.charAt(at - 1) != '-') at--;
+      return known.regionMatches(true, at - before.length(), before, 0, before.length());
+    });
   }
 
   /** Where {@code piece} of an operation stands in the author's text from {@code from} on, or -1. */

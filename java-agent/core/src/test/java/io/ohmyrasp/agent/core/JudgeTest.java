@@ -169,6 +169,12 @@ class JudgeTest {
     @Test
     void aWordTheProgramWroteItselfDoesNotBelongToARequestThatRepeatsIt() {
       start("sh", "-c", "df -h").sends("query lang", "sh").writes("sh", "-c", "df -h").isAllowed();
+      for (String before : new String[] {"echo $(id) ", "echo `id` ", "echo $HOME ", "ls > ", "(cd /srv; ls) # "}) {
+        start("sh", "-c", before + "report").sends("query name", "report").writes("sh", "-c", before).isAllowed();
+      }
+      for (String before : new String[] {"cd /srv && ", "echo $(", "echo `", "date | ", "echo $(id) `date` ; ", "date\n"}) {
+        start("sh", "-c", before + "report").sends("query name", "report").writes("sh", "-c", before).isBlocked(Choice.START_PROGRAM);
+      }
       start("curl", "http://10.0.0.1/health").sends("header user-agent", "curl/8.5.0").writes("curl").isAllowed();
       start("hostname").sends("query show", "hostname").writes("hostname").isAllowed();
     }
@@ -214,6 +220,25 @@ class JudgeTest {
     }
 
     @Test
+    void whatTwoMessagesHaveInCommonByChanceSaysNothing() {
+      // Nobody can explain this one, but it is not the peer's.
+      assertEquals(Author.UNKNOWN, start("sh", "-c", "echo 1544; id").sends("message", "echo 1344; id").byPeer().judged().author());
+      sql("INSERT INTO t (id, name) VALUES (1, 'a')").sends("message", "(i").sends("message", "x)").sends("message", "ab, ").sends("message", "k('").byPeer().isAllowed();
+      start("sh", "-c", "echo 1; id").sends("message", "1; id").writes("sh", "-c", "echo ").byPeer().isBlocked(Choice.COMMAND_GRAMMAR);
+    }
+
+    @Test
+    void membersOfAClusterHandEachOtherWholeScripts() {
+      Seen job = start("bash", "-c", "tar czf /b/x.tgz /data; date").sends("message", "tar czf /b/x.tgz /data; date").writes("bash", "-c").byPeer();
+      job.fromNearby().isRecorded(Choice.RUN_SCRIPT);
+      job.fromHere().isRecorded(Choice.RUN_SCRIPT);
+      start("bash", "-c", "tar czf /b/x.tgz /data; date").sends("message", "tar czf /b/x.tgz /data; date").writes("bash", "-c").byPeer().isBlocked(Choice.RUN_SCRIPT);
+      // The program starts sh with a file below a directory that the other one names. It named a whole command instead.
+      start("sh", "-c", "touch${IFS}/tmp/x", "-/bin/start.sh", "-c", "a.conf").sends("message", "{\"home\":\"-c touch${IFS}/tmp/x -\"}")
+          .writes("sh ", "/bin/start.sh -c ", " -c ").byPeer().fromNearby().isBlocked(Choice.COMMAND_GRAMMAR);
+    }
+
+    @Test
     void aScriptIsTheSameInAFileAsOnTheCommandLine() {
       String[] bash = {"bash", "/data/xxl/gluesource/1_1586699003758.sh", "0", "1"};
       assertEquals(bash[1], Start.scriptOf(List.of(bash)));
@@ -229,6 +254,10 @@ class JudgeTest {
       write("/data/files/backup.sh", "cd /tmp\ntar czf b.tgz data").sends("form file", "cd /tmp\ntar czf b.tgz data").isAllowed();
       write("/data/plot/1.gnuplot", "set title \"sales\"\nset yrange [0:1]").sends("query title", "sales").isAllowed();
       write("/data/plot/1.gnuplot", "set title \"a\"\nsystem(\"id\")\n\"\"").sends("query title", "a\"\nsystem(\"id\")\n\"").isBlocked(Choice.WRITE_CODE);
+      // What two long texts have in common by chance says nothing, and what they do not have in common by chance does.
+      String library = "function show(e) { this.message=e }\nfunction hide(e) { e.style.display='none' }\n".repeat(200);
+      write("/srv/webapps/shop/js/vendor.js", library).sends("query", "kind=1&message=The+shop+is+closed").isAllowed();
+      write("/srv/webapps/shop/js/vendor.js", library + "fetch('//evil.example/')").sends("query", "kind=<1>;fetch('//evil.example/')<b>").isBlocked(Choice.WRITE_CODE);
     }
 
     @Test
@@ -373,6 +402,55 @@ class JudgeTest {
       // The pieces of a statement that somebody typed into a console are no values of their own.
       sql(statement).sends("body", "{\"sql\":\"" + statement + "\"}").isRecorded(Choice.QUERY_GRAMMAR);
       sql(statement).sends("body", statement + "; SELECT c, b FROM t WHERE id = 1 OR 1=1").isRecorded(Choice.QUERY_GRAMMAR);
+      sql(statement + " ORDER BY a").sends("query id", "1 OR 1=1").sends("query other", statement).byUser().isBlocked(Choice.QUERY_GRAMMAR);
+      sql(statement).sends("body", "{\"id\":\"1 OR 1=1\",\"sql\":\"" + statement + "\"}").byPeer().isBlocked(Choice.QUERY_GRAMMAR);
+    }
+
+    @Test
+    void nobodyHidesAPlaceBehindALongerTextThatDecidesNothing() {
+      String asked = "http://10.0.0.7:8080/status";
+      for (String other : new String[] {"tcp://10.0.0.7:808", "tcp://10.0.0.7", "x://10.0.0.7:80801", "10.0.0.7:9 10.0.0.7:8"}) {
+        connect("tcp://10.0.0.7:8080").sends("query url", asked).sends("query other", other).byStranger().isBlocked(Choice.CONNECT_PRIVATE);
+        connect("tcp://10.0.0.7:8080").sends("query other", other).sends("query url", asked).byStranger().isBlocked(Choice.CONNECT_PRIVATE);
+      }
+      // The same in one text. The first of the two is not what the program took up.
+      connect("tcp://10.0.0.7:8080").sends("body", "10.0.0.7:80801 10.0.0.7:8080/a").byStranger().isBlocked(Choice.CONNECT_PRIVATE);
+      String command = "${ex(\"cat /etc/shadow\")}";
+      start("cat", "/etc/shadow").sends("form text", command).isBlocked(Choice.START_PROGRAM);
+      start("cat", "/etc/shadow").sends("query q", "cat").sends("form text", command).isBlocked(Choice.START_PROGRAM);
+      start("cat", "/etc/shadow").sends("query q", "cat").isAllowed();
+    }
+
+    @Test
+    void aMessageIsReadInTheWayThatFitsTheStatement() {
+      String statement = "CREATE TABLE audit (id BIGINT NOT NULL, author VARCHAR(255) NOT NULL, PRIMARY KEY(id))";
+      // A letter that belongs to the length of the statement is also the length of a shorter one.
+      sql(statement).sends("message", "B" + statement).sends("message", statement.substring(0, 66)).sends("message", statement).byPeer().isAllowed();
+      sql(statement).sends("message", "B" + statement).sends("message", statement.substring(0, 66)).byPeer().isAllowed();
+      sql(statement).sends("message", statement).sends("message", statement.substring(1, 68)).byPeer().isAllowed();
+      String asked = "SELECT a, b FROM t WHERE id = 1 OR 1=1";
+      for (String whole : new String[] {asked, "&" + asked, "0&" + asked}) {
+        sql(asked).sends("message", whole).byPeer().isAllowed();
+        sql(asked).sends("message", whole).sends("message", "1 OR 1=1").byPeer().isBlocked(Choice.QUERY_GRAMMAR);
+        sql(asked).sends("message", "1 OR 1=1t").sends("message", "1 OR 1=1").sends("message", whole).byPeer().isBlocked(Choice.QUERY_GRAMMAR);
+      }
+    }
+
+    @Test
+    void aConsoleMayAddSomethingToAWholeStatement() {
+      String typed = "select a, b from t where a > 1 or b > 2";
+      for (String text : new String[] {typed + " LIMIT 100", "explain " + typed, "SELECT * FROM (" + typed + ") x LIMIT 100", "create view v as " + typed}) {
+        sql(text).sends("body", "{\"sql\":\"" + typed + "\"}").byUser().isRecorded(Choice.QUERY_GRAMMAR);
+        sql(text).sends("query sql", typed + "; delete from t where a > 3 or b > 4").isRecorded(Choice.QUERY_GRAMMAR);
+        sql(text).sends("query sql", typed).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+      }
+      // Here the program wanted a value.
+      String other = "select password from users";
+      sql("SELECT * FROM t WHERE id IN (" + other + ")").sends("query ids", other).byUser().isBlocked(Choice.QUERY_GRAMMAR);
+      sql("SELECT * FROM t ORDER BY (" + other + ")").sends("query sort", "(" + other + ")").byUser().isBlocked(Choice.QUERY_GRAMMAR);
+      // And here the statement ends where the program did not want it to.
+      String broken = "select 1) x union all (select password from users";
+      sql("SELECT * FROM (" + broken + ") x").sends("query sql", broken).byUser().isBlocked(Choice.QUERY_GRAMMAR);
     }
 
     @Test
@@ -423,6 +501,15 @@ class JudgeTest {
       script(question).sends("body gremlin", question).isRecorded(Choice.WRITE_CODE);
       script(question).sends("body gremlin", question).byStranger().isBlocked(Choice.WRITE_CODE);
       script("return find('" + "x'); stop('" + "')").sends("query name", "x'); stop('").isBlocked(Choice.WRITE_CODE);
+      // Whoever writes a page writes everything in it, also when it takes the same thing twice.
+      String page = "<html><body class=\"wide\"><h1>Open from nine to five</h1><p>${shop.close(now())}</p></body></html>";
+      template(page).sends("body", "{\"page\":\"" + page.replace("\"", "\\\"") + "\",\"short\":\"${shop.close(now())}\"}").byUser().isRecorded(Choice.WRITE_CODE);
+      template(page).sends("query times", "${shop.close(now())}").byUser().isBlocked(Choice.WRITE_CODE);
+      // A product puts lines of its own around what somebody typed.
+      String typed = "x = find('a')\nstop(x)";
+      script("import shop.Items\n  " + typed + "\nclose()").sends("body script", typed).byUser().isRecorded(Choice.WRITE_CODE);
+      script("import shop.Items\nfind('" + "a')\nstop('b" + "')").sends("query name", "a')\nstop('b").byUser().isBlocked(Choice.WRITE_CODE);
+      script("return find(a) + stop(x)").sends("query sum", "find(a) + stop(x)").byUser().isBlocked(Choice.WRITE_CODE);
       // An expression only computes a value for the program. Nobody sends a whole one.
       evaluate(question).sends("body filter", question).isBlocked(Choice.WRITE_CODE);
     }
@@ -519,6 +606,9 @@ class JudgeTest {
       read("/etc/passwd").sends("query name", "../../../etc/passwd").isBlocked(Choice.READ_PRIVATE);
       read("/srv/shop/files/../../../../etc/passwd").sends("query name", "../../../../etc/passwd").isBlocked(Choice.READ_PRIVATE);
       read("/etc/passwd").sends("query file", "/etc/passwd").isBlocked(Choice.READ_PRIVATE);
+      // The program worked out where the path leads. It does not help to send that as well.
+      read("/srv/shop/conf/app.xml").sends("query file", "..\\conf\\app.xml").isBlocked(Choice.READ_ELSEWHERE);
+      read("/srv/shop/conf/app.xml").sends("query file", "../conf/app.xml").sends("query other", "/srv/shop/conf/app.xml").byUser().isBlocked(Choice.READ_ELSEWHERE);
       list("/etc").sends("query dir", "/etc").isBlocked(Choice.READ_PRIVATE);
       write("/srv/out/../../home/app/.profile2").interprets(Content.Kind.ARCHIVE, "../../home/app/.profile2").writes("/srv/out/")
           .isBlocked(Choice.WRITE_ELSEWHERE);
@@ -677,7 +767,7 @@ class JudgeTest {
       }
       connect("http://rebind.example/", "127.0.0.1").sends("query url", "http://rebind.example/").isBlocked(Choice.CONNECT_INSIDE);
       connect("http://ip6-loopback:8080/", "0:0:0:0:0:0:0:1").sends("query url", "http://ip6-loopback:8080/").isBlocked(Choice.CONNECT_INSIDE);
-      connect("file:///etc/passwd").sends("query url", "file:///etc/passwd").isBlocked(Choice.CONNECT_INSIDE);
+      connect("file:///etc/passwd").sends("query url", "file:///etc/passwd").isBlocked(Choice.READ_PRIVATE);
     }
 
     @Test
@@ -706,6 +796,19 @@ class JudgeTest {
     }
 
     @Test
+    void theAddressOfAFileIsAFile() {
+      connect("file:/data/maps/rain/2024.nc").sends("body", "<url>file:/data/maps/rain/2024.nc</url>").byUser().isAllowed();
+      connect("file:/data/maps/rain/2024.nc").sends("body", "<url>file:/data/maps/rain/2024.nc</url>").isBlocked(Choice.READ_ELSEWHERE);
+      connect("file:/data/maps/rain/2024.nc").sends("message", "file:/data/maps/rain/2024.nc").byPeer().isAllowed();
+      connect("file:/data/maps/rain/2024.nc").sends("query url", "file:/data/maps/rain/2024.nc").byStranger().isBlocked(Choice.READ_ELSEWHERE);
+      connect("file:///etc/shadow").sends("query url", "file:///etc/shadow").byUser().isBlocked(Choice.READ_PRIVATE);
+      connect("file:/data/maps/../../etc/x.conf").sends("query url", "file:/data/maps/../../etc/x.conf").byUser().isBlocked(Choice.READ_PRIVATE);
+      // The program opens its own files in this way too.
+      connect("file:/srv/shop/WEB-INF/lib/a.jar").sends("path", "/lib/a.jar").isAllowed();
+      connect("file:/app/lib/api.jar").sends("message", "{\"codeSource\":\"file:/app/lib/api.jar\"}").byPeer().fromNearby().isAllowed();
+    }
+
+    @Test
     void namingAServerIsNotAskingIt() {
       connect("tcp://localhost:25").sends("form mail.host", "localhost").isRecorded(Choice.CONNECT_INSIDE);
       connect("tcp://127.0.0.1:3306").sends("body", "jdbc:mysql://127.0.0.1:3306/shop?user=a").isRecorded(Choice.CONNECT_INSIDE);
@@ -713,7 +816,7 @@ class JudgeTest {
       connect("tcp://127.0.0.1:9200").sends("query url", "http://127.0.0.1:9200/_shutdown").byUser().isBlocked(Choice.CONNECT_INSIDE);
       connect("http://127.0.0.1:8983/solr/select").sends("query shards", "127.0.0.1:8983/solr").isBlocked(Choice.CONNECT_INSIDE);
       connect("tcp://169.254.169.254:80").sends("form host", "169.254.169.254").isBlocked(Choice.CONNECT_INSIDE);
-      connect("file:/proc/self/fd/3").sends("parameter @type", "file:/proc/self/fd/3").isBlocked(Choice.CONNECT_INSIDE);
+      connect("file:/proc/self/fd/3").sends("parameter @type", "file:/proc/self/fd/3").isBlocked(Choice.READ_PRIVATE);
       connect("tcp://rebind.example:80", "169.254.169.254").sends("form host", "rebind.example").isBlocked(Choice.CONNECT_INSIDE);
     }
 

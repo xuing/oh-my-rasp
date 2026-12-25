@@ -57,12 +57,18 @@ public record Start(List<String> argv, List<String> settings, String script) imp
       return Places.choosesFile(argument, part) && (alone || !isByChance(part, argument, argv.get(index + 1))) ? Choice.START_PROGRAM : null;
     }
     if (line.isScript(index)) {
-      if (part.covers(0, argument.length())) return Choice.RUN_SCRIPT;
+      // Whoever wrote the option as well did not hand in a script. He made one of what the program took for something else.
+      if (part.covers(0, argument.length())) return part.isBehind(argv.get(index - 1), argument) ? Choice.COMMAND_GRAMMAR : Choice.RUN_SCRIPT;
       if (line.language().isShell()) return inShell(argument, line.language(), part, index == line.script());
       return Tokens.of(argument, line.language()).fillsInValues(part) ? null : Choice.START_PROGRAM;
     }
     // An argument that the program meant as a value becomes an option when it starts with a dash.
     return part.from() == 0 && index > line.program() && line.runsCode(argument) ? Choice.COMMAND_GRAMMAR : null;
+  }
+
+  @Override
+  public boolean isCode(int index) {
+    return index < argv.size() ? CommandLine.of(argv).isScript(index) : index == argv.size() + settings.size();
   }
 
   /** Whether the argument is a word that is the whole command, for this machine or for a shell. */
@@ -109,13 +115,21 @@ public record Start(List<String> argv, List<String> settings, String script) imp
     Tokens tokens = Tokens.of(script, language);
     boolean inside = tokens.insideOne(part.from(), part.to());
     boolean command = false;
+    boolean isBackQuoted = false;
     for (int i = 0; i < tokens.list().size(); i++) {
       Token token = tokens.list().get(i);
       boolean mine = part.touches(token.from(), token.to());
       if (token.kind() == Kind.SYMBOL) {
         if (mine) return Choice.COMMAND_GRAMMAR;
-        // What follows a redirection is a file. What follows anything else is another command.
-        startsCommand = "<>".indexOf(script.charAt(token.from())) < 0;
+        char symbol = script.charAt(token.from());
+        if (symbol == '`') isBackQuoted = !isBackQuoted;
+        startsCommand = switch (symbol) {
+          // A file follows, or the rest of the command in which another one stands, or a comment.
+          case '<', '>', ')', '#' -> false;
+          case '$', '%', '^' -> startsCommand;
+          case '`' -> isBackQuoted;
+          default -> true;
+        };
         continue;
       }
       if (mine) {

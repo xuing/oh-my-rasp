@@ -39,6 +39,7 @@ Current system documentation, operational runbooks, development ledgers, and gen
 | Document | Description |
 |---|---|
 | [Algorithm Coverage](development/algorithm-coverage.md) | For each rule, the acceptance scripts that require it. |
+| [Regression](development/regression.md) | What runs on each build, pull request, night and week, what each step can show, and what to do after a change. |
 | [Vulhub Coverage](development/vulhub-coverage.md) | CVE-level baseline exploitation and protected-mode acceptance checklist. |
 
 ## Generated docs

@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.core;
 
 import java.util.List;
 import java.util.Set;
+import java.util.function.BiFunction;
 
 /**
  * The detection algorithm. Every operation is cut into parts by who wrote them; each part decided something;
@@ -18,8 +19,14 @@ public final class Judge {
     boolean asksWho = seen.request() instanceof Request request && request.caller() != Request.Caller.LET_IN && seen.operation().isGrave();
     // The strings in the program's code are expensive to collect. They can only take decisions away from the others,
     // so they are not needed when nobody else decided anything.
-    Verdict verdict = look(seen, false, asksWho);
-    if (verdict.action() != Action.ALLOW) verdict = look(seen, true, asksWho);
+    Verdict verdict = look(seen, asksWho, (text, i) -> Part.split(text, i, seen, false));
+    if (verdict.action() != Action.ALLOW) verdict = look(seen, asksWho, (text, i) -> Part.split(text, i, seen, true));
+    // The longest text explains a part best, so a client could hide what it decided behind a longer text that decides nothing,
+    // or that it may say. Nothing that it adds may make it look better. So each value has a say of its own, too.
+    if (verdict.action() != Action.BLOCK && seen.request() != null) {
+      Verdict each = look(seen, false, (text, i) -> Part.each(text, i, seen));
+      if (each.action().compareTo(verdict.action()) > 0) verdict = each;
+    }
     if (verdict.action() == Action.BLOCK) return verdict;
 
     // Nobody's text was found. The operation itself may still have been chosen by data.
@@ -42,7 +49,8 @@ public final class Judge {
    * thread, what was sent is all that tells whose work it is.
    */
   public static Verdict asked(Request request, Operation operation) {
-    return look(new Observation.Known(operation, List.of(), Set.of(), request, null, List.of(), List.of()), false, false);
+    var seen = new Observation.Known(operation, List.of(), Set.of(), request, null, List.of(), List.of());
+    return look(seen, false, (text, i) -> Part.split(text, i, seen, false));
   }
 
   /** Whether the program's own code holds what makes the file run: its suffix, or the whole path. */
@@ -54,16 +62,16 @@ public final class Judge {
   }
 
   /**
-   * @param readsCode whether to look at the strings in the program's code
    * @param asksWho whether to report what nobody can explain
+   * @param parts the parts of each text, by its number
    */
-  private static Verdict look(Observation seen, boolean readsCode, boolean asksWho) {
+  private static Verdict look(Observation seen, boolean asksWho, BiFunction<String, Integer, List<Part>> parts) {
     Verdict strongest = Verdict.NOTHING;
     Operation operation = seen.operation();
     List<String> texts = operation.texts();
     for (int i = 0; i < texts.size(); i++) {
       String text = texts.get(i);
-      for (Part part : Part.split(text, i, seen, readsCode)) {
+      for (Part part : parts.apply(text, i)) {
         // The program may decide everything.
         if (part.author() == Author.PROGRAM || part.author() == Author.UNKNOWN && !asksWho) continue;
         Choice choice = operation.decidedBy(i, part);
@@ -123,24 +131,30 @@ public final class Judge {
       case QUERY_GRAMMAR, WRITE_CODE, RUN_SCRIPT, DEPLOY -> {
         boolean isQuestion = choice == Choice.QUERY_GRAMMAR || seen.operation() instanceof Load
             || seen.operation() instanceof Evaluate code && code.language() == Language.SCRIPT;
-        // A script may be whole and still stand below lines of the program.
-        if (choice != Choice.RUN_SCRIPT && !part.covers(0, text.length())) yield Action.BLOCK;
+        boolean isPeer = caller == Request.Caller.PEER;
+        // Two programs on one machine that speak a language of their own are parts of one product, and one may finish what the
+        // other began. A script may be whole and still stand below lines of the program.
+        if (choice != Choice.RUN_SCRIPT && !seen.operation().isAll(text, part)) yield isPeer && isHere ? Action.RECORD : Action.BLOCK;
         // Whoever speaks the protocol of a database does nothing else.
-        if (isQuestion && caller == Request.Caller.PEER) yield Action.ALLOW;
-        yield letIn || isQuestion && caller != Request.Caller.STRANGER ? Action.RECORD : Action.BLOCK;
+        if (isQuestion && isPeer) yield Action.ALLOW;
+        // The members of a cluster hand each other their work.
+        boolean isWork = isPeer && request != null && request.from() != Request.From.FAR;
+        yield letIn || isWork || isQuestion && caller != Request.Caller.STRANGER ? Action.RECORD : Action.BLOCK;
       }
       // A product for web sites lets people edit its pages, and knows how their names end.
       case WRITE_RUNNABLE -> letIn && part.author() == Author.OUTSIDE && isInCode(seen) ? Action.RECORD : Action.BLOCK;
       case READ_ELSEWHERE, WRITE_ELSEWHERE -> {
         // Nobody has to climb out of the directory that the program chose, or needs what belongs to the operating system.
-        if (!(seen.operation() instanceof UseFile file) || Places.isPrivate(text) || Places.climbs(text)) yield Action.BLOCK;
+        boolean isUrl = seen.operation() instanceof Connect;
+        if (!isUrl && !(seen.operation() instanceof UseFile) || Places.isPrivate(text) || Places.climbs(text)) yield Action.BLOCK;
         // A configuration file may name a class that writes a file, and a program cleans up through all kinds of helpers.
         if (part.author() == Author.CONTENT) yield seen.content() == null ? Action.ALLOW : Action.BLOCK;
         if (part.from() > 0) yield Action.BLOCK;
         // Who was let in may look after the files of the machine and says from the root on where they are.
-        if (file.isCodeInPlace()) yield letIn ? Action.RECORD : Action.BLOCK;
-        // So do members of a cluster. Of the others we may only have missed that the program let them in.
-        yield letIn || isHere || caller == Request.Caller.PEER ? Action.ALLOW : caller == Request.Caller.STRANGER ? Action.BLOCK : Action.RECORD;
+        if (seen.operation() instanceof UseFile file && file.isCodeInPlace()) yield letIn ? Action.RECORD : Action.BLOCK;
+        // So do members of a cluster. Of the others we may only have missed that the program let them in, but a program that asks
+        // people for the address of a page does not expect the one of a file.
+        yield letIn || isHere || caller == Request.Caller.PEER ? Action.ALLOW : caller == Request.Caller.STRANGER || isUrl ? Action.BLOCK : Action.RECORD;
       }
       case READ_PRIVATE -> isSetting || letIn && seen.operation() instanceof UseFile file && file.kept() == UseFile.Kept.FOR_ITSELF ? Action.RECORD : Action.BLOCK;
       case START_PROGRAM, LOAD_CODE -> isSetting ? Action.RECORD : Action.BLOCK;

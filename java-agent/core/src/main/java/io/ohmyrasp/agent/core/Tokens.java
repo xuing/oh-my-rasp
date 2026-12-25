@@ -252,6 +252,29 @@ record Tokens(String text, Language language, List<Token> list) {
     return true;
   }
 
+  /** Whether token number {@code at} is the character {@code symbol}. */
+  boolean is(int at, char symbol) {
+    return list.get(at).kind == Kind.SYMBOL && text.charAt(list.get(at).from) == symbol;
+  }
+
+  boolean isOneOf(int at, List<String> words) {
+    for (String word : words) if (is(list.get(at), word)) return true;
+    return false;
+  }
+
+  /** Whether everything that is opened in the part is closed there, and nothing else. */
+  boolean areClosed(Part part) {
+    int depth = 0;
+    for (int i = at(part.from()); i < list.size() && list.get(i).from < part.to(); i++) {
+      Token token = list.get(i);
+      if (!token.closed || !part.covers(token.from, token.to)) return false;
+      if (token.kind != Kind.SYMBOL) continue;
+      if ("([{".indexOf(text.charAt(token.from)) >= 0) depth++;
+      else if (")]}".indexOf(text.charAt(token.from)) >= 0 && --depth < 0) return false;
+    }
+    return depth == 0;
+  }
+
   boolean is(Token token, String word) {
     return token.to - token.from == word.length() && text.regionMatches(true, token.from, word, 0, word.length());
   }

@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.core;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
@@ -112,28 +113,35 @@ final class Decoded {
    * characters that no text has are no reason to look away: somebody may have put them there for that.
    */
   static String base64(String text) {
-    var plain = new StringBuilder(text.length());
+    int letters = 0;
     int padding = 0;
+    byte[] plain = new byte[text.length()];
     for (int i = 0; i < text.length(); i++) {
       char c = text.charAt(i);
       if (c == '=') padding++;
       else if (c > ' ' && padding > 0) return null;
-      else if (c > ' ') plain.append(c == '-' ? '+' : c == '_' ? '/' : c);
+      else if (c > ' ') plain[letters++] = (byte) (c == '-' ? '+' : c == '_' ? '/' : c);
     }
     // One character alone says less than a byte, and a short word is a word.
-    boolean isWhole = padding == 0 ? plain.length() >= 8 && plain.length() % 4 != 1 : (plain.length() + padding) % 4 == 0 && padding < 3;
+    boolean isWhole = padding == 0 ? letters >= 8 && letters % 4 != 1 : (letters + padding) % 4 == 0 && padding < 3;
     if (!isWhole) return null;
-    String decoded;
+    byte[] bytes;
     try {
-      decoded = new String(Base64.getDecoder().decode(plain.toString()), StandardCharsets.UTF_8);
+      bytes = Base64.getDecoder().decode(Arrays.copyOf(plain, letters));
     } catch (IllegalArgumentException somethingElse) {
       return null;
     }
+    // Most of it is an image or a key. Bytes that no text has say so before we make one of it.
     int strange = 0;
-    for (int i = 0; i < decoded.length(); i++) {
-      char c = decoded.charAt(i);
-      if (c == '\uFFFD' || c < ' ' && "\t\r\n".indexOf(c) < 0) strange++;
-    }
+    for (byte b : bytes) if (b >= 0 ? isControl((char) b) : b >= (byte) 0xF5 || b == (byte) 0xC0 || b == (byte) 0xC1) strange++;
+    if (bytes.length < 2 || 8 * strange > bytes.length) return null;
+    String decoded = new String(bytes, StandardCharsets.UTF_8);
+    strange = 0;
+    for (int i = 0; i < decoded.length(); i++) if (decoded.charAt(i) == '\uFFFD' || isControl(decoded.charAt(i))) strange++;
     return decoded.length() < 2 || 8 * strange > decoded.length() ? null : decoded;
+  }
+
+  private static boolean isControl(char c) {
+    return c < ' ' && c != '\t' && c != '\r' && c != '\n';
   }
 }

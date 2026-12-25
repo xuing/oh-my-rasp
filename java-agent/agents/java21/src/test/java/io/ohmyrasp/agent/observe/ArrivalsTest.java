@@ -106,6 +106,18 @@ class ArrivalsTest {
   }
 
   @Test
+  void aLengthMayLookLikeLetters() {
+    String text = "select name, price from goods where shop = 12 and name like 'a%' order by name";
+    assertEquals(78, text.length());
+    for (String before : new String[] {"N", "0N", "\0\0\0N"}) {
+      byte[] message = (before + text + "q\0").getBytes(StandardCharsets.ISO_8859_1);
+      assertTrue(Strings.in(message, message.length).contains(text), before);
+    }
+    byte[] longer = ("\1N" + text.repeat(5) + "q\0").getBytes(StandardCharsets.ISO_8859_1);
+    assertTrue(Strings.in(longer, longer.length).contains(text.repeat(5).substring(0, 334)));
+  }
+
+  @Test
   void workInAnotherThreadIsFoundByWhatItDoes() {
     new Client().sends("GET /lookup?name=ldap://one.example/a HTTP/1.1\r\n\r\n");
     new Client().sends("GET /news HTTP/1.1\r\n\r\n");

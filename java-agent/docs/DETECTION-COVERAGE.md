@@ -33,8 +33,8 @@ The modules that `HookRegistry` installs. Each adds calls to the methods that ca
 | `ConnectHookModule` | Where the program connects to others, which address it was given, and what they answer. |
 | `EvaluateHookModule` | What an interpreter or a compiler is given. All we need from one is its text, and a method that stays on the stack while the text is at work. |
 | `CreateHookModule` | Data names a type, and a library is about to look for the class or to create an object of it. |
-| `QueryHookModule` | What is sent to a database, and where a connection to one begins. A driver or a pool of connections is known by the methods that the standard asks for, whatever its classes are called. |
-| `IncludeHookModule` | A document makes the program that reads it open something else: an entity of XML, or an attachment of a message. |
+| `QueryHookModule` | What is asked of a database, a directory or a document, and where a connection to a database begins. A driver, a pool of connections or a manager of entities is known by the methods that the standard asks for, whatever its classes are called. Other libraries have a line for the method that is given the text of a question. |
+| `IncludeHookModule` | A document makes the program that reads it open something else: an entity of XML, a schema, another stylesheet, a picture, or an attachment of a message. |
 | `ManageHookModule` | The management interface of the platform calls an operation of some bean. |
 | `ForwardHookModule` | A program hands a request on to another page of its own, or includes one, by asking for it by its path. Every server answers the same standard method, and only there is the path still as the program wrote it. |
 | `ResponseHookModule` | What a server writes into an answer. Only policies that look at answers need it, and a hook returns at once without one. |

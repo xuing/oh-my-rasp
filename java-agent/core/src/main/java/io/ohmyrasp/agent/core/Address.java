@@ -33,6 +33,11 @@ public final class Address {
     return scheme > 0 && EXPECTED.contains(url.substring(0, scheme).toLowerCase(Locale.ROOT));
   }
 
+  /** Whether it is the place of a file on this machine. */
+  static boolean isFile(String url) {
+    return url.regionMatches(true, 0, "file:", 0, 5) && host(url).isEmpty();
+  }
+
   /** Whether the location is on another machine. */
   static boolean isRemote(String location) {
     String clean = location.startsWith("jar:") ? location.substring(4) : location;
@@ -51,10 +56,10 @@ public final class Address {
     int from = hostStart(url);
     int to = from + host.length();
     if (host.isEmpty() || !part.covers(from, to) || part.isWordOf(url) && !isInside(host) && !isNumeric(host)) return false;
-    if (part.known() == null) return true;
-    int at = part.inKnown(url.substring(part.from(), part.to()), 0);
-    String port = at < 0 ? "" : port(part.known(), at + to - part.from());
-    return port.isEmpty() || port.equals(port(url, to));
+    return part.known() == null || part.isAnywhere(url, end -> {
+      String port = port(part.known(), end + to - part.to());
+      return port.isEmpty() || port.equals(port(url, to));
+    });
   }
 
   /**
@@ -65,11 +70,15 @@ public final class Address {
     String known = part.known();
     if (known == null) return true;
     if (known.regionMatches(true, 0, "jdbc:", 0, 5)) return false;
-    int from = part.inKnown(url.substring(part.from(), part.to()), 0) + hostStart(url) - part.from();
-    int to = from + host(url).length();
-    String port = port(known, to);
-    if (!port.isEmpty()) to += 1 + port.length();
-    return known.lastIndexOf("://", from) >= 0 || to + 1 < known.length() && known.charAt(to) == '/';
+    return part.isAnywhere(url, end -> {
+      int from = end + hostStart(url) - part.to();
+      int to = from + host(url).length();
+      String port = port(known, to);
+      if (!port.isEmpty()) to += 1 + port.length();
+      // A name and a password may stand between the protocol and the host.
+      while (from > 0 && UseFile.inPath(known.charAt(from - 1)) && known.charAt(from - 1) != '/') from--;
+      return known.startsWith("://", from - 3) || to + 1 < known.length() && known.charAt(to) == '/';
+    });
   }
 
   /** The port that follows a host which ends at {@code end}, or nothing. */
@@ -124,6 +133,9 @@ public final class Address {
 
   /** Whether the host is an address and not a name. */
   public static boolean isNumeric(String host) {
+    for (int i = 0; i < host.length() && host.charAt(i) != '%'; i++) {
+      if (host.charAt(i) < 128 && "0123456789abcdefABCDEFxX.:[]".indexOf(host.charAt(i)) < 0) return false;
+    }
     String name = plain(host);
     return number(name) >= 0 || groups(name) != null;
   }

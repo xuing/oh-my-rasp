@@ -31,6 +31,8 @@ public interface Request {
   record Input(String place, String text) {
     private static final Set<String> RETURN_ADDRESSES = Set.of("host", ":authority", "origin", "referer", "forwarded", "x-forwarded-for",
         "x-forwarded-host", "x-forwarded-server", "x-real-ip", "x-original-host", "x-original-url");
+    /** The place of a text in something that is neither a request for a page nor written in a language we know. */
+    static final String MESSAGE = "message";
     static final int HEAVIEST = 2;
 
     /**
@@ -39,6 +41,11 @@ public interface Request {
      */
     public boolean isReturnAddress() {
       return isReturnAddress(place);
+    }
+
+    /** Whether it was found among bytes that mean something else, so that we can only guess where it begins and ends. */
+    boolean isMessage() {
+      return MESSAGE.equals(place);
     }
 
     /** How much it tells about the client. Every request has an address, and every page is asked for by one. */

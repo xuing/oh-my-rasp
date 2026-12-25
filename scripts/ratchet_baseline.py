@@ -4,8 +4,9 @@
 Tracks comment-stripped code bytes on hotspot files (via a string-literal-aware
 lexer so URLs and markers inside strings are counted as code, not comments), the
 largest source file of tracked directories (a key ending in `/`), plus structural
-invariants (zero HookRegistry instanceof branches, zero logic in the hook facade, and
-zero rules missing from the registry).
+invariants (zero HookRegistry instanceof branches, zero logic in the hook facade,
+zero rules missing from the registry, the known misses of the recorded corpus and the
+breakages of the judgement that no test notices).
 
 A directory's ceiling is the size one file in it may reach. It is set by hand and
 `--prune` leaves it: a directory grows with what the product does, a file should not.
@@ -226,6 +227,18 @@ def measure_registry_unmapped_rules(root: Path) -> int:
     return len(rule_catalogue.rule_ids() - mapped)
 
 
+def measure_known_misses(root: Path) -> int:
+    """Attacks that are not stopped and ordinary work that is not allowed: the entries of the corpus's list."""
+    text = (root / "java-agent/corpus/known-misses.toml").read_text(encoding="utf-8")
+    return sum(1 for line in text.splitlines() if line.strip() == "[[miss]]")
+
+
+def measure_unnoticed_breakages(root: Path) -> int:
+    """Breakages of the judgement that no test notices: the lines of the list that are no heading and no comment."""
+    text = (root / "java-agent/core/unnoticed.txt").read_text(encoding="utf-8")
+    return sum(1 for line in text.splitlines() if line.strip() and not line.startswith(("#", "==")))
+
+
 def collect_metrics(root: Path, baseline: dict) -> dict[str, int]:
     measured: dict[str, int] = {}
     for rel_path in baseline.get("code_bytes", {}):
@@ -233,6 +246,8 @@ def collect_metrics(root: Path, baseline: dict) -> dict[str, int]:
     invariants = {
         "hook_registry_instanceof": measure_hook_registry_instanceof,
         "registry_unmapped_rules": measure_registry_unmapped_rules,
+        "known_misses": measure_known_misses,
+        "unnoticed_breakages": measure_unnoticed_breakages,
         "hooks_facade_violations": lambda root: len(_load_agent_rules_module().check_hooks_facade(root / "java-agent")),
     }
     for key in baseline.get("invariants", {}):

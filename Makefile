@@ -16,7 +16,7 @@ test-standard:
 test-smoke:
 	python3 scripts/test-suite.py standard --with-vulhub-smoke
 
-# Tier 3: Full heavy acceptance (10+ min, sharded in CI via .github/workflows/vulhub-nightly.yml)
+# Tier 3: Full heavy acceptance (10+ min, sharded in CI via .github/workflows/live.yml)
 test-full:
 	python3 scripts/test-suite.py full
 

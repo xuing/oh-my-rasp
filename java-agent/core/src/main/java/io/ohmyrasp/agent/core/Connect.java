@@ -27,7 +27,11 @@ public record Connect(String url, String address, boolean redirected) implements
 
   @Override
   public Choice decidedBy(int index, Part part) {
-    if (Address.choosesProtocol(url, part)) return Choice.CONNECT_INSIDE;
+    if (Address.choosesProtocol(url, part)) {
+      // Nobody connects to a file.
+      if (part.author() != Author.OUTSIDE || !Address.isFile(url)) return Choice.CONNECT_INSIDE;
+      return new UseFile(url, UseFile.Use.READ, UseFile.Kept.NOT_KNOWN).decidedBy(index, part);
+    }
     if (!Address.choosesHost(url, part)) return null;
     String destination = Address.destination(url, address);
     // A program that goes where the request was sent to calls itself.

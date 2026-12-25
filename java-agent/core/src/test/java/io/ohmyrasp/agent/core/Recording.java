@@ -15,7 +15,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.ZipException;
 
@@ -23,20 +23,66 @@ import java.util.zip.ZipException;
 final class Recording {
   private Recording() {}
 
-  static boolean isRecording(Path file) {
-    // The scenarios keep the agent's events beside what the program did.
-    return Files.isRegularFile(file) && !file.endsWith("events.jsonl") && (file.toString().endsWith(".jsonl") || file.toString().endsWith(".jsonl.gz"));
+  /**
+   * One line of a recording.
+   *
+   * @param json the line as it was written, for whoever writes it again
+   */
+  record Line(Map<String, Object> json) {
+    /** The operation with everything the judgement asks about it. */
+    Observation.Known seen() {
+      return observation(json);
+    }
+
+    /** What the judgement said when the line was written: the action, then the choice, the author and the deciding part. */
+    String verdict() {
+      return (String) json.get("verdict");
+    }
+
+    /** The test class that was running, or null. */
+    String test() {
+      return (String) json.get("test");
+    }
+
+    /** Whether the line only says that another test class did what an earlier line holds. It is cut short and cannot be judged. */
+    boolean again() {
+      return json.containsKey("again");
+    }
   }
 
-  /** Calls {@code each} for every operation with the verdict it got when it was recorded. */
-  static void read(Path file, BiConsumer<Observation.Known, String> each) throws IOException {
+  /** The verdict as a line holds it. */
+  static String verdict(Verdict verdict) {
+    return verdict.action() + (verdict.choice() == null ? "" : " " + verdict.choice() + " " + verdict.author() + " " + verdict.part());
+  }
+
+  /** The agent's own log of events lies beside the recordings and is none. */
+  static boolean isRecording(Path file) {
+    String name = file.getFileName().toString();
+    return Files.isRegularFile(file) && (name.endsWith(".jsonl") || name.endsWith(".jsonl.gz")) && !name.startsWith("events");
+  }
+
+  /** Calls {@code each} for every line, up to where a process that was killed stopped writing. */
+  @SuppressWarnings("unchecked")
+  static void read(Path file, Consumer<Line> each) throws IOException {
     try (var lines = new BufferedReader(new InputStreamReader(open(file), StandardCharsets.UTF_8), 1 << 16)) {
       for (String line; (line = lines.readLine()) != null; ) {
-        if (!line.endsWith("}")) return; // the process was killed while it wrote
-        var json = (Map<?, ?>) new Json(line).value();
-        each.accept(observation(json), (String) json.get("verdict"));
+        if (!line.endsWith("}")) return;
+        Map<String, Object> json = parse(line);
+        if (json.get("request") instanceof Map<?, ?> request && request.containsKey("inputs")) keepWhatWasSent((Map<String, Object>) request);
+        each.accept(new Line(json));
       }
     }
+  }
+
+  /** Older recordings hold every form of what was sent, the most telling one first. We only need what the others are made of. */
+  private static void keepWhatWasSent(Map<String, Object> request) {
+    var written = new Written();
+    for (Object input : (List<?>) request.remove("inputs")) {
+      if (!written.all().knows(texts(input).get(1))) written.add(texts(input).get(0), texts(input).get(1));
+    }
+    var sent = new ArrayList<List<String>>();
+    for (Request.Input input : written.all().sent()) sent.add(List.of(input.place(), input.text()));
+    request.put("sent", sent);
   }
 
   /**
@@ -57,6 +103,11 @@ final class Recording {
     };
   }
 
+  @SuppressWarnings("unchecked")
+  static Map<String, Object> parse(String line) {
+    return (Map<String, Object>) new Json(line).value();
+  }
+
   private static InputStream open(Path file) throws IOException {
     var in = new BufferedInputStream(Files.newInputStream(file), 1 << 16);
     in.mark(2);
@@ -65,7 +116,7 @@ final class Recording {
     return packed ? untilItBreaksOff(new GZIPInputStream(in, 1 << 16)) : in;
   }
 
-  private static Observation.Known observation(Map<?, ?> json) {
+  static Observation.Known observation(Map<?, ?> json) {
     var stack = new ArrayList<Frame>();
     var silent = new HashSet<String>();
     Frame reached = null;
@@ -105,7 +156,12 @@ final class Recording {
         int settings = script ? texts.size() - 1 : texts.size();
         yield new Start(texts.subList(0, arguments), texts.subList(arguments, settings), script ? texts.getLast() : null);
       }
-      case "UseFile" -> new UseFile(text, UseFile.Use.valueOf(detail.split(" ")[0]), kept(detail));
+      case "UseFile" -> {
+        var file = new UseFile(text, UseFile.Use.valueOf(detail.split(" ")[0]), kept(detail));
+        // What was written to the file follows the path, and for a page the suffix.
+        int content = file.texts().size();
+        yield content < texts.size() ? new UseFile(file.path(), file.use(), file.kept(), texts.get(content)) : file;
+      }
       case "Connect" -> {
         boolean redirected = detail != null && detail.startsWith("REDIRECTED ");
         String address = redirected ? detail.substring(11) : detail;
@@ -135,16 +191,24 @@ final class Recording {
     return detail.endsWith(" UNSERVED") ? UseFile.Kept.NOT_KNOWN : UseFile.Kept.valueOf(detail.substring(space + 1));
   }
 
+  /** What the last line of each thread was about. A program does many things for one request, and each line holds all of it. */
+  private static final ThreadLocal<Map.Entry<Object, Index>> LAST = new ThreadLocal<>();
+
   private static Request request(Map<?, ?> json) {
     if (json == null) return null;
-    var inputs = new ArrayList<Request.Input>();
-    for (Object input : (List<?>) json.get("inputs")) inputs.add(new Request.Input(texts(input).get(0), texts(input).get(1)));
+    var sent = (List<?>) json.get("sent");
+    if (LAST.get() == null || !LAST.get().getKey().equals(sent)) {
+      var written = new Written();
+      for (Object input : sent) written.add(texts(input).get(0), texts(input).get(1));
+      LAST.set(Map.entry(sent, written.all()));
+    }
+    Index index = LAST.get().getValue();
     var caller = (String) json.get("caller");
     if (json.get("distant") instanceof Boolean distant) { // recorded before anybody asked for more
-      return caller.equals("ITSELF") ? new Request.Known(inputs, Request.Caller.NOT_KNOWN, Request.From.HERE)
-          : new Request.Known(inputs, Request.Caller.valueOf(caller), distant ? Request.From.FAR : Request.From.NEAR);
+      return caller.equals("ITSELF") ? new Request.Known(index, Request.Caller.NOT_KNOWN, Request.From.HERE, false, 0)
+          : new Request.Known(index, Request.Caller.valueOf(caller), distant ? Request.From.FAR : Request.From.NEAR, false, 0);
     }
-    return new Request.Known(new Index(inputs), Request.Caller.valueOf(caller), Request.From.valueOf((String) json.get("from")), json.get("answered") != null,
+    return new Request.Known(index, Request.Caller.valueOf(caller), Request.From.valueOf((String) json.get("from")), json.get("answered") != null,
         json.get("port") instanceof Number port ? port.intValue() : 0);
   }
 
@@ -160,6 +224,44 @@ final class Recording {
     var texts = new ArrayList<String>();
     for (Object each : (List<?>) list) texts.add((String) each);
     return texts;
+  }
+
+  /** Writes a line the way the recorder does. */
+  static String write(Map<String, Object> json) {
+    var text = new StringBuilder(1024);
+    write(text, json);
+    return text.toString();
+  }
+
+  private static void write(StringBuilder text, Object value) {
+    if (value instanceof Map<?, ?> map) {
+      text.append('{');
+      for (var each : map.entrySet()) {
+        if (text.charAt(text.length() - 1) != '{') text.append(',');
+        write(text, each.getKey());
+        text.append(':');
+        write(text, each.getValue());
+      }
+      text.append('}');
+    } else if (value instanceof List<?> list) {
+      text.append('[');
+      for (Object each : list) {
+        if (text.charAt(text.length() - 1) != '[') text.append(',');
+        write(text, each);
+      }
+      text.append(']');
+    } else if (value instanceof String string) {
+      text.append('"');
+      for (int i = 0; i < string.length(); i++) {
+        char c = string.charAt(i);
+        if (c == '"' || c == '\\') text.append('\\').append(c);
+        else if (c < ' ' || c > '~') text.append(String.format("\\u%04x", (int) c));
+        else text.append(c);
+      }
+      text.append('"');
+    } else {
+      text.append(value);
+    }
   }
 
   /** As much of JSON as the recorder writes. */

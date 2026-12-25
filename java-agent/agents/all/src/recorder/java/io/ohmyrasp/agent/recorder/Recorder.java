@@ -22,11 +22,14 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.lang.instrument.Instrumentation;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
@@ -35,12 +38,17 @@ import java.util.zip.GZIPOutputStream;
 /**
  * Writes down every operation a program does under the agent, with all the facts the judgement used, one JSON object a
  * line. The judgement can then be repeated without the program. The same operation from the same place with the same
- * verdict is written once. It is Java 8, because many applications with known holes run on nothing newer.
+ * verdict is written once, with the test class that was running. When a later test class does it again, a short line
+ * says so: marked {@code "again"}, with the first text only and the stack only as far as the second caller. That tells
+ * which test classes show which operations. It is Java 8, because many applications with known holes run on nothing newer.
  */
 public final class Recorder implements BiConsumer<Observation, Verdict> {
   private static final int LONGEST = 1 << 16;
+  /** The test class that JUnit started last in this process, or null. */
+  private static volatile String test;
   private final OutputStream out;
-  private final Set<String> written = ConcurrentHashMap.newKeySet();
+  /** What was written, and by which test classes it was done. */
+  private final Map<String, Set<String>> written = new ConcurrentHashMap<>();
 
   private Recorder(OutputStream out) {
     this.out = out;
@@ -51,7 +59,7 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
    *
    * @param file where to write. {@code %p} becomes the number of the process, for programs that start others
    */
-  public static void start(String file) {
+  public static void start(String file, Instrumentation instrumentation) {
     Recorder recorder;
     try {
       String process = new File("/proc/self").getCanonicalFile().getName();
@@ -62,19 +70,60 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
       return;
     }
     // Run every path once before it matters: classes that load inside a hook would be hooked themselves.
-    recorder.line(new Observation.Known(new Load("x", false), Collections.singletonList(new Frame("a", "b", Frame.Kind.PROGRAM)), Collections.emptySet(),
+    Observation.Known once = new Observation.Known(new Load("x", false), Collections.singletonList(new Frame("a", "b", Frame.Kind.PROGRAM)), Collections.emptySet(),
         new Request.Known(Collections.singletonList(new Request.Input("a", "b")), Request.Caller.NOT_KNOWN, Request.From.FAR),
-        new Content(Content.Kind.SCRIPT, "d", false), Collections.singletonList("e"), Collections.singletonList("e")), new Verdict(Action.ALLOW, null, null, "", 0, 0, null));
+        new Content(Content.Kind.SCRIPT, "d", false), Collections.singletonList("e"), Collections.singletonList("e"));
+    for (boolean again : new boolean[] {false, true}) recorder.line(once, new Verdict(Action.ALLOW, null, null, "", 0, 0, null), "f", again);
+    instrumentation.addTransformer(new TestNames());
     Checkpoint.witness = recorder;
+  }
+
+  /**
+   * Called by JUnit's own classes when a test starts (see {@link TestNames}).
+   *
+   * @param described JUnit 4's description of the test, or the descriptor of the JUnit Platform
+   */
+  public static void testStarted(Object described) {
+    try {
+      Object source = described;
+      if (!described.getClass().getName().equals("org.junit.runner.Description")) {
+        Class<?> descriptor = Class.forName("org.junit.platform.engine.TestDescriptor", false, described.getClass().getClassLoader());
+        // The class that a build tool can choose stands right below the engine. What is run inside it may be of another
+        // class: a nested one, or a class of rules that the test class includes.
+        Object chosen = described;
+        for (Object parent = parentOf(descriptor, chosen); parent != null && parentOf(descriptor, parent) != null; parent = parentOf(descriptor, chosen)) {
+          chosen = parent;
+        }
+        source = ((Optional<?>) descriptor.getMethod("getSource").invoke(chosen)).orElse(null);
+        if (source == null) return;
+      }
+      // A description, a class source and a method source all say which class the test is of.
+      String name = (String) source.getClass().getMethod("getClassName").invoke(source);
+      if (name != null) test = name;
+    } catch (ReflectiveOperationException | RuntimeException | LinkageError notATest) {
+      // A container that is no class, or a JUnit we do not know: the last test class stays.
+    }
+  }
+
+  private static Object parentOf(Class<?> descriptor, Object described) throws ReflectiveOperationException {
+    return ((Optional<?>) descriptor.getMethod("getParent").invoke(described)).orElse(null);
   }
 
   @Override
   public void accept(Observation seen, Verdict verdict) {
     try {
       String key = seen.operation() + verdict.toString() + nearest(seen.stack());
-      if (!written.add(key)) return;
+      String running = test;
+      Set<String> doneBy = written.get(key);
+      boolean again = doneBy != null;
+      if (again && (running == null || !doneBy.add(running))) return;
+      if (!again) {
+        doneBy = ConcurrentHashMap.newKeySet();
+        if (running != null) doneBy.add(running);
+        if (written.putIfAbsent(key, doneBy) != null) return;
+      }
       // This asks the program who the client is, and what it does to find that out has to be judged.
-      byte[] line = line(seen, verdict).getBytes(StandardCharsets.UTF_8);
+      byte[] line = line(seen, verdict, running, again).getBytes(StandardCharsets.UTF_8);
       boolean entered = AgentOwnIo.enter();
       try {
         synchronized (out) {
@@ -94,22 +143,25 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
     return null;
   }
 
-  private String line(Observation seen, Verdict verdict) {
+  private String line(Observation seen, Verdict verdict, String running, boolean again) {
     StringBuilder json = new StringBuilder(1024);
     Operation operation = seen.operation();
-    json.append("{\"operation\":");
+    json.append(again ? "{\"again\":true,\"operation\":" : "{\"operation\":");
     text(json, operation.getClass().getSimpleName());
     json.append(",\"detail\":");
     text(json, detail(operation));
     json.append(",\"texts\":");
-    texts(json, operation.texts());
+    // The first text says which program or protocol it is, and that belongs to the kind of an operation.
+    texts(json, again ? operation.texts().subList(0, Math.min(1, operation.texts().size())) : operation.texts());
     json.append(",\"stack\":[");
+    int callers = 0;
     for (Frame frame : seen.stack()) {
       if (json.charAt(json.length() - 1) != '[') json.append(',');
       text(json, (frame.kind() == Frame.Kind.PLATFORM ? "jdk " : frame.kind() == Frame.Kind.PROGRAM ? "file " : "made ") + frame);
+      if (frame.kind() != Frame.Kind.PLATFORM && ++callers == 2 && again) break;
     }
     Asked asked = new Asked(seen);
-    Judge.nobodyNames(asked);
+    if (!again) Judge.nobodyNames(asked);
     json.append("],\"holds\":");
     texts(json, asked.holds);
     json.append(",\"silent\":");
@@ -123,8 +175,8 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
       text(json, request.from().name());
       if (request.isAnswered()) json.append(",\"answered\":true");
       if (request.port() > 0) json.append(",\"port\":").append(request.port());
-      json.append(",\"inputs\":[");
-      for (Request.Input input : request.index().inputs()) {
+      json.append(",\"sent\":[");
+      for (Request.Input input : again ? Collections.<Request.Input>emptyList() : request.index().sent()) {
         if (json.charAt(json.length() - 1) != '[') json.append(',');
         texts(json, Arrays.asList(input.place(), input.text()));
       }
@@ -140,14 +192,14 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
       json.append(",\"outside\":").append(content.outside()).append(",\"by\":");
       text(json, content.by() == null ? null : content.by().name());
       json.append(",\"text\":");
-      text(json, content.text());
+      text(json, again ? null : content.text());
       json.append('}');
     } else {
       json.append("null");
     }
     // Of the program's strings only those that have something to do with the operation.
     json.append(",\"literals\":[");
-    for (String literal : seen.literals()) {
+    for (String literal : again ? Collections.<String>emptyList() : seen.literals()) {
       for (String part : operation.texts()) {
         if (!part.contains(literal) && !literal.contains(part)) continue;
         if (json.charAt(json.length() - 1) != '[') json.append(',');
@@ -158,12 +210,16 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
     json.append(']');
     if (operation.isWord(0) || operation.isWord(operation.texts().size() - 1)) {
       json.append(",\"running\":");
-      List<String> running = new ArrayList<>();
-      for (String literal : seen.runningLiterals()) if (operation.texts().contains(literal)) running.add(literal);
-      texts(json, running);
+      List<String> held = new ArrayList<>();
+      for (String literal : seen.runningLiterals()) if (operation.texts().contains(literal)) held.add(literal);
+      texts(json, held);
     }
     json.append(",\"verdict\":");
     text(json, verdict.action() + (verdict.choice() == null ? "" : " " + verdict.choice() + " " + verdict.author() + " " + verdict.part()));
+    if (running != null) {
+      json.append(",\"test\":");
+      text(json, running);
+    }
     return json.append("}\n").toString();
   }
 

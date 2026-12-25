@@ -17,6 +17,24 @@ public record Evaluate(String text, Language language) implements Operation {
     return Choice.WRITE_CODE;
   }
 
+  @Override
+  public boolean isCode(int index) {
+    return true;
+  }
+
+  /** Whether the part is lines of a script. A product puts imports before what somebody typed, or a call behind it. */
+  @Override
+  public boolean isAll(String text, Part part) {
+    return part.covers(0, text.length())
+        || language == Language.SCRIPT && endsLine(text, part.from() - 1, -1) && endsLine(text, part.to(), 1) && Tokens.of(text, language).areClosed(part);
+  }
+
+  /** Whether nothing but space is left of a line from {@code at} on, in one direction. */
+  private static boolean endsLine(String text, int at, int direction) {
+    while (at >= 0 && at < text.length() && text.charAt(at) != '\n' && text.charAt(at) <= ' ') at += direction;
+    return at < 0 || at >= text.length() || text.charAt(at) == '\n';
+  }
+
   /**
    * Naming properties and comparing them is data: a path such as {@code user.address[0].city} reads a value. A call, an
    * assignment, a type or a new object is a program.

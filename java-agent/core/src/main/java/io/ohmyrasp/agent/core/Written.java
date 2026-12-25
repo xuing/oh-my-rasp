@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.core;
 
+import io.ohmyrasp.agent.core.Request.Input;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Base64;
@@ -29,6 +30,24 @@ public final class Written {
   private final Deque<Piece> waiting = new ArrayDeque<>();
   private long room = ROOM;
 
+  public Written() {}
+
+  /** @param text all that was sent */
+  Written(String text) {
+    add("", text);
+  }
+
+  /** Whether the text is written in a language for data, so that somebody put each value in it where it is. */
+  static boolean isDocument(String text) {
+    int from = 0;
+    while (from < text.length() && text.charAt(from) <= ' ') from++;
+    return from < text.length() && isDocument(text, from);
+  }
+
+  private static boolean isDocument(String text, int from) {
+    return "{[<\"".indexOf(text.charAt(from)) >= 0;
+  }
+
   /**
    * A stretch of a text that somebody has yet to look into.
    *
@@ -36,7 +55,7 @@ public final class Written {
    * @param kinds what kinds of characters there are in it
    * @param depth how many texts it stood in
    * @param decoded how often it was decoded
-   * @param isOwn whether the client sent it as a value of its own, and we did not cut it out of a longer one
+   * @param isOwn whether the client sent it as such, and we did not cut it out of a longer one
    */
   private record Piece(String place, int number, String text, int from, int to, int kinds, int depth, int decoded, boolean isOwn) {
 
@@ -48,9 +67,8 @@ public final class Written {
       return text.substring(from, to);
     }
 
-    /** Whether it is written in a language for data, so that the values in it are values of their own. */
     boolean isDocument() {
-      return "{[<\"".indexOf(text.charAt(from)) >= 0;
+      return Written.isDocument(text, from);
     }
 
     /** Where {@code c} stands next, or the end of the piece. */
@@ -99,6 +117,11 @@ public final class Written {
     add("header " + name, value);
   }
 
+  /** Adds a text that was found among bytes that mean something else. */
+  public void addMessage(String text) {
+    add(Input.MESSAGE, text);
+  }
+
   private static String decoded(String piece) {
     try {
       return new String(Base64.getUrlDecoder().decode(piece.replace('+', '-').replace('/', '_')), StandardCharsets.UTF_8);
@@ -109,6 +132,7 @@ public final class Written {
 
   public void add(String place, String text) {
     if (text == null) return;
+    if (place.equals(Input.MESSAGE) && isByChance(text, 0, text.length())) return;
     room += (long) FORMS * text.length();
     int number = index.add(place, text);
     if (number >= 0) lookInto(place, number, text, 0, text.length(), 0, 0, true);
@@ -136,6 +160,7 @@ public final class Written {
     if (piece.has(Kinds.CLIMB)) addClimbs(piece);
     if (piece.depth == DEEPEST) return;
     if (piece.depth == 0 && piece.place.equals("path")) addSteps(piece);
+    if (piece.depth == 0 && piece.place.equals(Input.MESSAGE)) addBehindLength(piece);
     if (piece.text.charAt(from) == '<') addMarkup(piece);
     if (piece.has(Kinds.EQUALS)) addSettings(piece);
     if (piece.has(Kinds.QUOTE)) addQuoted(piece);
@@ -149,18 +174,18 @@ public final class Written {
   }
 
   private void addDecoded(Piece piece, String text) {
-    if (text != null) addForm(piece, piece.from, piece.to, text, piece.depth, piece.decoded + 1, piece.isOwn);
+    if (text != null) addForm(piece, text, piece.depth, piece.decoded + 1, piece.isOwn);
   }
 
-  /** Adds a form of what stands in {@code piece} between two places, one that has to be looked into again. */
-  private void addForm(Piece piece, int from, int to, String text, int depth, int decoded, boolean isOwn) {
-    int number = addForm(piece, from, to, text, isOwn);
+  /** Adds a form of something in {@code piece} that has to be looked into again. */
+  private void addForm(Piece piece, String text, int depth, int decoded, boolean isOwn) {
+    int number = addForm(piece, text, isOwn);
     if (number >= 0) lookInto(piece.place, number, text, 0, text.length(), depth, decoded, isOwn);
   }
 
-  private int addForm(Piece piece, int from, int to, String text, boolean isOwn) {
+  private int addForm(Piece piece, String text, boolean isOwn) {
     if (text.length() > room) return -1;
-    int number = index.add(piece.number, from, to, text, isOwn);
+    int number = index.add(piece.number, text, isOwn);
     if (number >= 0) room -= text.length();
     return number;
   }
@@ -168,10 +193,14 @@ public final class Written {
   /** What programs do to a value before they use it: they take quotes out, write a host in another way, and split lists. */
   private void change(Piece piece) {
     String text = piece.value();
-    if (piece.has(Kinds.QUOTE)) addForm(piece, piece.from, piece.to, text.replace("'", "").replace("\"", ""), piece.isOwn);
-    if (piece.has(Kinds.RETURN)) addForm(piece, piece.from, piece.to, text.replace("\r\n", "\n"), piece.isOwn);
-    addForm(piece, piece.from, piece.to, withPlainHost(text), piece.isOwn);
-    if (piece.has(Kinds.LIST)) addPieces(piece, ",;|");
+    if (piece.has(Kinds.QUOTE)) addForm(piece, text.replace("'", "").replace("\"", ""), piece.isOwn);
+    if (piece.has(Kinds.RETURN)) addForm(piece, text.replace("\r\n", "\n"), piece.isOwn);
+    String plain = withPlainHost(text);
+    if (!plain.equals(text)) addForm(piece, plain, piece.isOwn);
+    if (piece.has(Kinds.LIST)) {
+      addPieces(piece, ",;|");
+      addPieces(piece, ";");
+    }
     if (piece.has(Kinds.SPACE)) addPieces(piece, " \t\r\n");
   }
 
@@ -182,20 +211,24 @@ public final class Written {
       int end = at;
       while (from < end && piece.text.charAt(from) <= ' ') from++;
       while (from < end && piece.text.charAt(end - 1) <= ' ') end--;
-      if (!Kinds.isPlain(Kinds.in(piece.text, from, end))) index.add(piece.number, from, end, false);
+      if (end - from < piece.to - piece.from && !Kinds.isPlain(Kinds.in(piece.text, from, end))) index.add(piece.number, from, end, false);
       from = at + 1;
     }
   }
 
   /** What stands behind the steps up in {@code ../../conf/x.xml}. Nothing else is left when a program works out where that leads. */
   private void addClimbs(Piece piece) {
-    for (int at = piece.text.indexOf("../", piece.from); at >= 0 && at + 3 < piece.to; at = piece.text.indexOf("../", at + 1)) {
+    for (int at = piece.text.indexOf("..", piece.from); at >= 0 && at < piece.to; at = piece.text.indexOf("..", at + 1)) {
       int from = at + 3;
-      if (piece.text.startsWith("../", from)) continue;
+      if (from >= piece.to || !isSlash(piece.text.charAt(from - 1)) || piece.text.startsWith("..", from)) continue;
       int to = from;
       while (to < piece.to && UseFile.inPath(piece.text.charAt(to))) to++;
       index.add(piece.number, from, to, false);
     }
+  }
+
+  private static boolean isSlash(char c) {
+    return c == '/' || c == '\\';
   }
 
   private void addSteps(Piece piece) {
@@ -205,6 +238,16 @@ public final class Written {
       addValue(piece, from, at, true);
       from = at + 1;
     }
+  }
+
+  /** The first letter or two of a text in a message may be a part of its length. */
+  private void addBehindLength(Piece piece) {
+    for (int from = piece.from + 1; from <= piece.from + 2 && !isByChance(piece.text, from, piece.to); from++) index.add(piece.number, from, piece.to, true);
+  }
+
+  /** Whether bytes that mean something else look like this by chance, as they do when two or three signs are side by side. A word is none. */
+  private static boolean isByChance(String text, int from, int to) {
+    return to - from < 4 && !Kinds.isPlain(Kinds.in(text, from, to));
   }
 
   /** The text with its host written the plain way, because some libraries turn one way of writing it into another. */
@@ -284,7 +327,7 @@ public final class Written {
         continue;
       }
       addValue(piece, at + 1, end, piece.isDocument());
-      if (!isPlain) addForm(piece, at + 1, end, unquoted(text, at + 1, end, quote), piece.depth + 1, piece.decoded, piece.isDocument());
+      if (!isPlain) addForm(piece, unquoted(text, at + 1, end, quote), piece.depth + 1, piece.decoded, piece.isDocument());
       at = end;
     }
   }

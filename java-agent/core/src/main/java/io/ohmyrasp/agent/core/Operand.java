@@ -1,10 +1,11 @@
 package io.ohmyrasp.agent.core;
 
 import io.ohmyrasp.agent.core.Request.Input;
+import java.util.Arrays;
 
 /** A text of an operation, ready to be compared with many others. */
 final class Operand {
-  /** Shorter stretches are in two texts by chance. */
+  /** Shorter stretches are in two texts by chance, however short these are. */
   static final int STRETCH = 6;
 
   /** What occurs where in the text of an operation. */
@@ -13,12 +14,15 @@ final class Operand {
   }
 
   private final String text;
+  /** How long a stretch has to be that others share with this text, so that chance does not explain it. */
+  private final int least;
   /** At which places a stretch begins that may be in the others, or null when any may. */
   private final boolean[] known;
   /** Which pairs of characters stand side by side. Almost everything that is not in the text fails this, and it takes no time. */
   private final long[] pairs = new long[64];
-  /** Where each stretch begins for the first time, plus one, where its hash puts it or in the next place that is free. */
+  /** Where each stretch begins for the first time, plus one, where its window puts it or in the next place that is free. */
   private int[] places;
+  private long[] windows;
   /** How far the longest stretch goes that was found at a place. */
   private int[] ends;
 
@@ -29,6 +33,9 @@ final class Operand {
   Operand(String text, boolean[] known) {
     this.text = text;
     this.known = known;
+    // Every program says "echo '" and "message=" somewhere, and a text that is four times as long has two such words more in
+    // common with others. How much somebody sent does not count here, or they could hide a short stretch behind a long text.
+    this.least = STRETCH + 2 + Math.max(0, 26 - Integer.numberOfLeadingZeros(text.length())) / 2;
     for (int i = 0; i + 1 < text.length(); i++) {
       int pair = pair(text, i);
       pairs[pair >> 6] |= 1L << pair;
@@ -44,7 +51,7 @@ final class Operand {
     String other = source.text();
     if (other.length() < 2) return;
     if (other.length() >= text.length()) {
-      if (text.length() > 1 && standsAt(other, text) >= 0) {
+      if (text.length() > 1 && standsIn(other, text)) {
         found.at(source, 0, text.length());
         return;
       }
@@ -64,14 +71,14 @@ final class Operand {
     String other = source.text();
     if (!mayShare(other)) return;
     if (places == null) rememberPlaces();
-    long hash = 0;
+    long window = 0;
     int begin = 0; // of what was found last
     int next = 0; // the first stretch that is not in there
     for (int i = 0; i < other.length(); i++) {
-      hash = Hash.nextStretch(hash, other, i);
+      window = Hash.window(window, other.charAt(i));
       int at = i - STRETCH + 1;
       if (at < next) continue;
-      int from = place(other, at, hash);
+      int from = place(other, at, window);
       if (from < 0) continue;
       int size = STRETCH;
       while (from + size < text.length() && at + size < other.length() && text.charAt(from + size) == other.charAt(at + size)) size++;
@@ -82,31 +89,38 @@ final class Operand {
         size++;
       }
       begin = at;
-      if (ends[from] >= from + size) continue;
+      if (size < least || ends[from] >= from + size) continue;
       ends[from] = from + size;
       String stretch = text.substring(from, from + size);
       for (int again = from; again >= 0; again = text.indexOf(stretch, again + size)) found.at(source, again, again + size);
     }
   }
 
+  /** Lets the next source say again what others have said. */
+  void forget() {
+    if (ends != null) Arrays.fill(ends, 0);
+  }
+
   private void rememberPlaces() {
     ends = new int[text.length()];
     places = new int[Integer.highestOneBit(text.length()) << 2];
-    long hash = 0;
+    windows = new long[places.length];
+    long window = 0;
     for (int i = 0; i < text.length(); i++) {
-      hash = Hash.nextStretch(hash, text, i);
+      window = Hash.window(window, text.charAt(i));
       int from = i - STRETCH + 1;
-      if (from < 0 || known != null && !known[from] || place(text, from, hash) >= 0) continue;
-      int at = Hash.spread(hash, places.length);
+      if (from < 0 || known != null && !known[from] || place(text, from, window) >= 0) continue;
+      int at = Hash.spread(window, places.length);
       while (places[at] != 0) at = at + 1 & places.length - 1;
       places[at] = from + 1;
+      windows[at] = window;
     }
   }
 
   /** Where the stretch that stands in {@code other} at {@code at} begins in the text, or -1. */
-  private int place(String other, int at, long hash) {
-    for (int i = Hash.spread(hash, places.length); places[i] != 0; i = i + 1 & places.length - 1) {
-      if (text.regionMatches(places[i] - 1, other, at, STRETCH)) return places[i] - 1;
+  private int place(String other, int at, long window) {
+    for (int i = Hash.spread(window, places.length); places[i] != 0; i = i + 1 & places.length - 1) {
+      if (windows[i] == window && text.regionMatches(places[i] - 1, other, at, STRETCH)) return places[i] - 1;
     }
     return -1;
   }
@@ -148,16 +162,16 @@ final class Operand {
     return false;
   }
 
-  /** Where {@code text} occurs in {@code source} as something of its own, not as a piece of a longer word or path, or -1. */
-  static int standsAt(String source, String text) {
+  /** Whether {@code text} occurs in {@code source} as something of its own, not as a piece of a longer word or path. */
+  static boolean standsIn(String source, String text) {
     // A server takes a.jsp/ for a.jsp, so a suffix may stand before a slash.
     boolean suffix = text.charAt(0) == '.';
     for (int at = source.indexOf(text); at >= 0; at = source.indexOf(text, at + 1)) {
       int end = at + text.length();
       if ((!Part.isWordCharacter(text.charAt(0)) || separate(source, at - 1))
-          && (!Part.isWordCharacter(text.charAt(text.length() - 1)) || separate(source, end) || suffix && source.charAt(end) == '/')) return at;
+          && (!Part.isWordCharacter(text.charAt(text.length() - 1)) || separate(source, end) || suffix && source.charAt(end) == '/')) return true;
     }
-    return -1;
+    return false;
   }
 
   static boolean separate(String source, int at) {
