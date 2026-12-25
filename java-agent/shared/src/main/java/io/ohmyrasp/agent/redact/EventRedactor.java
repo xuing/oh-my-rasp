@@ -151,6 +151,14 @@ public final class EventRedactor {
 
   private EventRedactor() {}
 
+  /** The path alone, which is all that an event about a rule tells of a request's address. */
+  public static String requestPath(String uri) {
+    int end = 0;
+    while (end < uri.length() && uri.charAt(end) != '?' && uri.charAt(end) != '#') end++;
+    String path = redactRequestUri(uri.substring(0, end));
+    return path.substring(0, Math.min(path.length(), 1200));
+  }
+
   /** Scrubs URL credentials and sensitive query parameters from a request URI. */
   public static String redactRequestUri(String uri) {
     if (uri == null || uri.isEmpty()) {

@@ -2,7 +2,7 @@ package io.ohmyrasp.agent.observe;
 
 import io.ohmyrasp.agent.core.Address;
 import io.ohmyrasp.agent.core.Request;
-import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 
 /** What somebody outside sent to this program, each fact worked out when somebody asks for it. */
@@ -24,11 +24,6 @@ abstract class Sent implements Request {
     return false;
   }
 
-  /** Whether the client sent a document that refers to others. */
-  final boolean hasReferences() {
-    return brought("<!DOCTYPE") || brought("<!ENTITY") || brought("XInclude");
-  }
-
   @Override
   public boolean climbs() {
     if (climbs == null) climbs = Request.super.climbs();
@@ -36,13 +31,11 @@ abstract class Sent implements Request {
   }
 
   /** Whether somebody at {@code address}, or somebody for whom that one asks, is outside this private network. */
-  static boolean isDistant(String address, Collection<Map.Entry<String, String>> headers) {
+  static boolean isDistant(String address, Map<String, String> headers) {
     if (!isNear(address)) return true;
     // A server in front of this one says for whom it asks.
-    for (Map.Entry<String, String> header : headers) {
-      String name = header.getKey();
-      if (!name.equalsIgnoreCase("X-Forwarded-For") && !name.equalsIgnoreCase("X-Real-IP") && !name.equalsIgnoreCase("Forwarded")) continue;
-      for (String each : header.getValue().split("[,;]")) {
+    for (String name : List.of("x-forwarded-for", "x-real-ip", "forwarded")) {
+      for (String each : headers.getOrDefault(name, "").split("[,;]")) {
         String client = each.trim();
         if (client.regionMatches(true, 0, "for=", 0, 4)) client = client.substring(4);
         else if (client.indexOf('=') >= 0) continue;

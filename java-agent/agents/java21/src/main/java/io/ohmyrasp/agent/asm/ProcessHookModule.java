@@ -1,16 +1,12 @@
 package io.ohmyrasp.agent.asm;
 
-import io.ohmyrasp.agent.process.ProcessLaunchVisitor;
-import org.objectweb.asm.MethodVisitor;
-import org.objectweb.asm.Type;
+/** Every way to start a program ends in one method of the platform. */
+final class ProcessHookModule extends HookTable {
+  private static final String START = "java/lang/ProcessImpl.start"
+      + "([Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;[Ljava/lang/ProcessBuilder$Redirect;Z)Ljava/lang/Process;";
 
-final class ProcessHookModule implements HookModule {
-  @Override public boolean matchesClass(String className) {
-    return ProcessLaunchVisitor.matches(className);
-  }
-
-  @Override public MethodVisitor visitMethod(String className, MethodVisitor visitor, int access, String name, String descriptor) {
-    return ProcessLaunchVisitor.wrap(className, visitor, access, name, descriptor,
-        Type.getObjectType("io/ohmyrasp/agent/hook/OhMyRaspHooks"));
+  ProcessHookModule() {
+    before(START, "beforeStart([Ljava/lang/String;)V", 0);
+    before(START, "beforeStart(Ljava/util/Map;)V", 1);
   }
 }

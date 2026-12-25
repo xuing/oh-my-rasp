@@ -4,8 +4,8 @@ import io.ohmyrasp.agent.hookmiss.AgentCalls;
 import io.ohmyrasp.agent.hookmiss.HookExpectation;
 import io.ohmyrasp.agent.hookmiss.HookExpectations;
 import io.ohmyrasp.agent.hookmiss.HookMisses;
-import io.ohmyrasp.agent.http.RequestBodyVisitor;
 import java.security.ProtectionDomain;
+import java.util.ArrayList;
 import java.util.Map;
 import java.util.Set;
 
@@ -32,34 +32,15 @@ final class HookMissProbe {
     this.expected = expected;
   }
 
-  /**
-   * The check for this class, or null when no module is expected to instrument it. Never throws.
-   *
-   * @param loader the loader that defines the class; the request-body module leaves a class whose loader cannot see
-   *     the agent alone on purpose, which is no miss
-   */
-  static HookMissProbe of(String className, HookRegistry registry, ClassLoader loader) {
+  /** The check for this class, or null when no module is expected to change it. Never throws. */
+  static HookMissProbe of(String className, HookRegistry registry) {
     try {
       HookExpectations table = HookMisses.table();
       HookExpectation[] candidates = table == null ? null : table.forClass(className);
-      if (candidates == null) {
-        return null;
-      }
-      boolean bodyHooks = RequestBodyVisitor.loaderSeesAgent(loader);
-      HookExpectation[] found = new HookExpectation[candidates.length];
-      int watched = 0;
-      for (HookExpectation candidate : candidates) {
-        HookModule module = registry.module(candidate.unit);
-        if (module != null && module.expectedFor(className, bodyHooks)) {
-          found[watched++] = candidate;
-        }
-      }
-      if (watched == 0) {
-        return null;
-      }
-      HookExpectation[] expected = new HookExpectation[watched];
-      System.arraycopy(found, 0, expected, 0, watched);
-      return new HookMissProbe(expected);
+      if (candidates == null) return null;
+      var expected = new ArrayList<HookExpectation>();
+      for (HookExpectation candidate : candidates) if (registry.module(candidate.unit) != null) expected.add(candidate);
+      return expected.isEmpty() ? null : new HookMissProbe(expected.toArray(new HookExpectation[0]));
     } catch (Throwable failure) {
       return null;
     }

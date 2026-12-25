@@ -36,14 +36,21 @@ public record Database(String url) implements Operation {
       while (to < url.length() && "&;,)".indexOf(url.charAt(to)) < 0) to++;
       // Who writes an option gives it its name. Where the program did, the whole value counts, but not a word such as "true".
       if (!part.covers(from, equals + 1) && (!part.covers(equals + 1, to) || part.isWordOf(url))) continue;
-      String name = lower.substring(from, equals);
-      String value = url.substring(equals + 1, to);
-      if (SWITCHES.contains(name) && !value.equalsIgnoreCase("false")) return Choice.CHANGE_SETTINGS;
-      if (SCRIPTS.contains(name) && !value.isEmpty() || namesAnUnexpectedType(name, value) || name.contains("jndi") && value.indexOf(':') > 0) {
-        return Choice.LOAD_CODE;
-      }
+      Choice choice = optionDecides(lower.substring(from, equals), url.substring(equals + 1, to));
+      if (choice != null) return choice;
     }
     return null;
+  }
+
+  /** Whether a driver runs code or opens files for {@code option}. It takes options from a list of properties too. */
+  public static boolean isDangerous(String option, String value) {
+    return optionDecides(option.toLowerCase(Locale.ROOT), value) != null;
+  }
+
+  private static Choice optionDecides(String name, String value) {
+    if (SWITCHES.contains(name) && !value.equalsIgnoreCase("false")) return Choice.CHANGE_SETTINGS;
+    boolean code = SCRIPTS.contains(name) && !value.isEmpty() || namesAnUnexpectedType(name, value) || name.contains("jndi") && value.indexOf(':') > 0;
+    return code ? Choice.LOAD_CODE : null;
   }
 
   /** A driver is told to rebuild objects and to run the query whose answer it rebuilds, or to run a script from elsewhere. */

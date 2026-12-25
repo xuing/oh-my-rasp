@@ -20,7 +20,6 @@ import io.ohmyrasp.agent.rules.RuleIds;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.regex.Pattern;
 
 /** Tells the rest of the agent what became of an operation. The rule of a finding is named after what was decided. */
@@ -65,7 +64,7 @@ public final class Findings {
     int rule = verdict.choice().ordinal();
     Detection finding = Detection.log(RuleIds.hookOf(RULES[rule]), RULES[rule], 95, verdict.explain(), request, details);
     if (verdict.action() == Action.RECORD) HookEmission.emitAdvisoryLog(finding);
-    else HookEmission.emitTimed(Optional.of(finding), ORDINALS[rule], started);
+    else HookEmission.emit(finding, started);
   }
 
   /** Who decided: the request, a known attack, or the kind of content. */
@@ -96,9 +95,8 @@ public final class Findings {
   private static void match(String rule, String text, RequestContext request, long started) {
     for (Pattern pattern : HookEmission.policy().compiledPatternsFor(rule)) {
       if (!pattern.matcher(text).find()) continue;
-      HookEmission.emitTimed(Optional.of(Detection.log(RuleIds.hookOf(rule), rule, 70, "The text matches a pattern of the policy", request,
-          Map.of(rule.equals("sql_regex") ? "query" : "expression", text, "regex", pattern.pattern(), "decision_basis", "policy_regex"))),
-          RuleIds.ordinalOf(rule), started);
+      HookEmission.emit(Detection.log(RuleIds.hookOf(rule), rule, 70, "The text matches a pattern of the policy", request,
+          Map.of(rule.equals("sql_regex") ? "query" : "expression", text, "regex", pattern.pattern(), "decision_basis", "policy_regex")), started);
       return;
     }
   }
@@ -115,6 +113,7 @@ public final class Findings {
     else if (operation instanceof Create) SemanticHooks.probeDeserialization("ObjectInputStream.resolveClass", text, request);
     else if (operation instanceof UseFile file) {
       if (file.use() == UseFile.Use.READ) SemanticHooks.probeReadFile("File.read", text, request);
+      else if (file.use() == UseFile.Use.WRITE && request.headerValue("content-type").startsWith("multipart/")) SemanticHooks.probeFileUpload("File.write", text, request);
       else if (file.use() == UseFile.Use.WRITE) SemanticHooks.probeWriteFile("File.write", text, request);
     }
   }

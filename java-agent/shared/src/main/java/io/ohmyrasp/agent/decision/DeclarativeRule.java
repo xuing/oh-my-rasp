@@ -51,12 +51,10 @@ public final class DeclarativeRule {
   public final Condition[] conditions;
   public final boolean needsUri;
   public final boolean containerUri;
-  private final java.util.concurrent.atomic.AtomicLong missingUri;
 
   DeclarativeRule(String id, int hookIndex, int action, int confidence,
       String message, boolean outsideRequest, Condition[] conditions, boolean containerUri) {
     this.containerUri = containerUri;
-    this.missingUri = new java.util.concurrent.atomic.AtomicLong();
     this.id = id;
     this.hookIndex = hookIndex;
     this.action = action;
@@ -69,17 +67,6 @@ public final class DeclarativeRule {
       uri |= condition.usesUri(hookIndex == SemanticConfig.HOOK_REQUEST);
     }
     this.needsUri = uri;
-  }
-
-  void missingUri(long captured, long current) {
-    if (missingUri.incrementAndGet() == 1) {
-      System.err.println("[OHMYRASP] rule " + id + " not evaluated: " + (containerUri ? "container" : "wrapper")
-          + " URI unobserved, capture generation " + captured + ", policy generation " + current);
-    }
-  }
-
-  public long unavailableUriEvaluations() {
-    return missingUri.get();
   }
 
   public boolean blocksByRule() {
@@ -317,9 +304,6 @@ public final class DeclarativeRule {
     public final boolean inRequest;
     public final String requestMethod;
     public final String requestUri;
-    public final boolean uriObserved;
-    boolean requestLineArgument;
-    long captureGeneration = -1;
     public final String requestQuery;
     private final Map<String, String> headers;
     private final Map<String, List<String>> parameters;
@@ -342,7 +326,6 @@ public final class DeclarativeRule {
       this.argument = argument == null ? "" : argument;
       this.inRequest = inRequest;
       this.requestMethod = requestMethod == null ? "" : requestMethod;
-      this.uriObserved = requestUri != null;
       this.requestUri = requestUri == null ? "" : requestUri;
       this.requestQuery = requestQuery == null ? "" : requestQuery;
       this.headers = headers;
@@ -350,21 +333,6 @@ public final class DeclarativeRule {
       this.rawBody = rawBody == null ? "" : rawBody;
       this.flatInputValues = flatInputValues;
       this.cachedStack = explicitStack;
-    }
-
-    public Context withUri(String uri, boolean requestLine) {
-      return withUri(uri, requestLine, captureGeneration);
-    }
-
-    public Context withUri(String uri, boolean requestLine, long generation) {
-      String payload = requestLine
-          ? io.ohmyrasp.agent.semantic.SemanticHookSupport.buildRequestPayload(requestMethod, uri, requestQuery)
-          : argument;
-      Context view = new Context(payload, inRequest, requestMethod, uri, requestQuery, headers, parameters,
-          rawBody, flatInputValues, cachedStack);
-      view.requestLineArgument = requestLine;
-      view.captureGeneration = generation;
-      return view;
     }
 
     String headerValue(String lowerName) {

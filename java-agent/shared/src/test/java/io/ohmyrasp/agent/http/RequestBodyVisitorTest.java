@@ -264,7 +264,7 @@ class RequestBodyVisitorTest {
           String[] exceptions) {
         MethodVisitor original = super.visitMethod(access, name, descriptor, signature, exceptions);
         return original == null ? null
-            : RequestBodyVisitor.wrap(reader, original, owner, access, name, descriptor, HOOKS);
+            : RequestBodyVisitor.wrap(reader, original, access, name, descriptor, HOOKS);
       }
     }, ClassReader.EXPAND_FRAMES);
     return writer.toByteArray();

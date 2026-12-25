@@ -42,9 +42,14 @@ final class Answers {
     return own == null ? 0 : own.size;
   }
 
+  /** The request is answered. */
+  static void forget() {
+    CURRENT.remove();
+  }
+
   static void sentOn(Object connection, URL from) {
     RequestContext context = OhMyRaspHooks.currentRequest();
-    if (context.active() && Inputs.of(context).named(from.getAuthority())) of(Inputs.of(context).arrival()).sentOn = new WeakReference<>(connection);
+    if (context.active() && Inputs.of(context).named(from.getAuthority())) of(context).sentOn = new WeakReference<>(connection);
   }
 
   /** The answer to {@code connection} is going to be read from {@code stream}. */
@@ -52,7 +57,7 @@ final class Answers {
     RequestContext context = OhMyRaspHooks.currentRequest();
     if (!context.active() || stream == null) return;
     Inputs inputs = Inputs.of(context);
-    Answers own = of(inputs.arrival());
+    Answers own = of(context);
     String host = connection.getURL().getAuthority();
     if (!inputs.named(host) && (own.sentOn == null || own.sentOn.get() != connection)) return;
     for (Answer answer : own.answers) if (answer.stream.get() == stream) return;

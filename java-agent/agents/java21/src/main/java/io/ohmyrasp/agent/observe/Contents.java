@@ -51,6 +51,14 @@ public final class Contents {
     BEGUN.set(new Contents(kind, source, request, stack.get(caller), outer));
   }
 
+  /** The request that this thread served is answered, and with it everything that was interpreted for it. */
+  static void forget() {
+    Contents begun = BEGUN.get();
+    while (begun != null && begun.request instanceof Inputs) begun = begun.outer;
+    if (begun == null) BEGUN.remove();
+    else BEGUN.set(begun);
+  }
+
   /** Whether the interpreter whose method calls this got {@code text} from another one that is at work on it. */
   static boolean isHandedOn(String text) {
     Contents begun = BEGUN.get();
@@ -131,10 +139,10 @@ public final class Contents {
   }
 
   /** What an object says that stands for its text: the environment in which FreeMarker runs a template, a parsed expression. */
-  private static final String[] SHOWING_TEXT = {"getMainTemplate", "getTemplate", "getExpressionString"};
+  private static final String[] SHOWING_TEXT = {"getMainTemplate", "getTemplate", "getExpressionString", "getScriptText", "toStringAST"};
 
-  private static String textOf(Object source) {
-    if (source instanceof String text) return text;
+  static String textOf(Object source) {
+    if (source instanceof CharSequence text) return text.toString();
     for (String question : SHOWING_TEXT) if (Ask.of(source, question) instanceof Object shown) return shown.toString();
     return source.toString();
   }

@@ -1,11 +1,25 @@
 package io.ohmyrasp.agent.observe;
 
+import io.ohmyrasp.agent.platform.Platform;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** Calls public methods of the program's objects, whose types the agent cannot name. No answer is null. */
-final class Ask {
+public final class Ask {
+  /** Stands for a method that a type does not have. */
+  private static final Object NONE = new Object();
+
+  /** The methods that somebody asked for before, of every type. */
+  private static final ClassValue<Map<String, Object>> METHODS = new ClassValue<>() {
+    @Override
+    protected Map<String, Object> computeValue(Class<?> type) {
+      return new ConcurrentHashMap<>();
+    }
+  };
+
   private Ask() {}
 
   /** The class called {@code name} as {@code loader}, or the loader of the current work, knows it, or null. */
@@ -22,7 +36,7 @@ final class Ask {
   }
 
   /** What a chain of calls without arguments leads to. It starts at an object, or at the static methods of a class. */
-  static Object of(Object start, String... calls) {
+  public static Object of(Object start, String... calls) {
     Object at = start;
     for (String call : calls) {
       if (at == null) return null;
@@ -31,15 +45,35 @@ final class Ask {
     return at;
   }
 
-  static Object with(Object receiver, String call, Object argument) {
+  public static Object with(Object receiver, String call, Object argument) {
     return receiver == null ? null : invoke(receiver, call, argument);
+  }
+
+  /** The answer as text, or "". */
+  public static String text(Object receiver, String call) {
+    Object answer = of(receiver, call);
+    return answer == null ? "" : answer.toString();
+  }
+
+  /** Whether {@code type}, or something that it extends or implements, has one of these names. */
+  static boolean isA(Class<?> type, String... names) {
+    if (type == null) return false;
+    for (String name : names) if (type.getName().equals(name)) return true;
+    for (Class<?> each : type.getInterfaces()) if (isA(each, names)) return true;
+    return isA(type.getSuperclass(), names);
   }
 
   private static Object invoke(Object receiver, String name, Object... arguments) {
     Class<?> type = receiver instanceof Class<?> named ? named : receiver.getClass();
+    Map<String, Object> known = METHODS.get(type);
+    String key = arguments.length == 0 ? name : name + ' ' + arguments[0].getClass().getName();
     try {
-      Method method = find(type, name, arguments);
-      return method == null ? null : method.invoke(receiver, arguments);
+      Object method = known.get(key);
+      if (method == null) {
+        method = find(type, name, arguments);
+        known.put(key, method == null ? NONE : method);
+      }
+      return method instanceof Method callable ? callable.invoke(receiver, arguments) : null;
     } catch (InvocationTargetException refused) {
       return null;
     } catch (ReflectiveOperationException | RuntimeException | LinkageError unusable) {
@@ -50,7 +84,7 @@ final class Ask {
   /** The method as a public type declares it, because the class of the object itself is often not public. */
   private static Method find(Class<?> type, String name, Object[] arguments) {
     for (Class<?> at = type; at != null; at = at.getSuperclass()) {
-      if (Modifier.isPublic(at.getModifiers())) {
+      if (Modifier.isPublic(at.getModifiers()) && Platform.get().exported(at)) {
         Method method = declared(at, name, arguments);
         if (method != null) return method;
       }
