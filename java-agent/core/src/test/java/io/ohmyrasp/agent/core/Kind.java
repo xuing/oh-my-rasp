@@ -8,14 +8,17 @@ import java.util.Map;
  * What two recorded operations have in common when one can stand for the other: what is done, for whom, and by which code.
  * The texts are left out, so a port or a temporary name does not make a new kind. This one definition decides what the
  * corpus keeps, which test classes are chosen, and when a complete run shows something new.
+ *
+ * <p>The code is the class that called the platform, because that is how the capture tells callers apart: it asks whether
+ * a class holds the name it uses. Methods and the callers further out would make a kind of nearly every test.
  */
 final class Kind {
   private Kind() {}
 
   /**
    * @param verdict what the judgement says of the operation, as a line holds it
-   * @return the operation and its detail, who asked, what is being interpreted, the verdict without its text, and the two
-   *     nearest callers that are not the platform. Code of the running test class is written as {@code test}.
+   * @return the operation and its detail, who asked, what is being interpreted, the verdict without its text, and the
+   *     nearest class that is not the platform. The running test class is written as {@code test}.
    */
   static String of(Recording.Line line, String verdict) {
     Map<String, Object> json = line.json();
@@ -28,13 +31,13 @@ final class Kind {
     }
     String[] words = verdict.split(" ", 4);
     kind.append(" | ").append(String.join(" ", List.of(words).subList(0, Math.min(3, words.length)))).append(" |");
-    int callers = 0;
     for (Object each : (List<?>) json.get("stack")) {
       String frame = (String) each;
       if (frame.startsWith("jdk ") || frame.startsWith("!jdk ")) continue;
-      String code = frame.substring(frame.indexOf(' ') + 1).replaceAll("0x[0-9a-f]+|\\$\\d+|\\d{3,}", "");
-      kind.append(' ').append(line.test() != null && code.startsWith(line.test()) ? "test" : code);
-      if (++callers == 2) break;
+      // Without the method, and without the class in a class or the number of a generated one.
+      String type = frame.substring(frame.indexOf(' ') + 1, frame.lastIndexOf('.')).replaceAll("\\$.*|0x[0-9a-f]+|\\d{3,}", "");
+      kind.append(' ').append(line.test() != null && type.equals(line.test().replaceAll("\\$.*", "")) ? "test" : type);
+      break;
     }
     return kind.toString();
   }
