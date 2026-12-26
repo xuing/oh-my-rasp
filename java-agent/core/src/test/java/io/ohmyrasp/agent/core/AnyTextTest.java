@@ -33,7 +33,7 @@ class AnyTextTest {
   /** What takes minutes helps an attacker as much as what fails. */
   @Test
   void aSignMayBeRepeatedAsOftenAsSomebodyLikes() {
-    for (String unit : List.of("'", "\"", "\"\"", "=", "style=\"", "(", "\\")) {
+    for (String unit : List.of("'", "\"", "\"\"", "=", "style=\"", "(", "\\", "&", "|", ";", ">", "`", "$(", "\n")) {
       String text = unit.repeat((1 << 12) / unit.length());
       assertQuick("Only " + unit, () -> {
         for (Seen seen : operations("id " + text + " id")) assertNotNull(seen.sends("query text", text).judged());

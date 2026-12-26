@@ -3,14 +3,12 @@ package io.ohmyrasp.agent.core;
 import io.ohmyrasp.agent.core.Language.Use;
 import io.ohmyrasp.agent.core.Tokens.Kind;
 import io.ohmyrasp.agent.core.Tokens.Token;
-import java.lang.ref.SoftReference;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.TreeMap;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** The commands of a script for a shell, and what somebody decides who wrote a part of it. */
@@ -19,21 +17,24 @@ final class Commands {
    * What people write where the program shall put something in, such as {@code {{day}}}, {@code ${day}}, {@code $[day]} and
    * {@code @day@}. With {@code {{#if day}}} they have it leave something out, and then nobody can say what was theirs.
    */
-  private static final Pattern PLACE = Pattern.compile("(?:\\{\\{(?![#/^!>])[^{}\n]{1,200}}|[$#%@]\\{[^{}\n]{1,200})}|\\$\\[[^\\[\\]\n]{1,200}]|@[\\w.:-]{1,200}@");
-  /** Nobody leaves more places open in one command, writes the same piece of one more often, or runs more files at once. */
+  private static final Pattern PLACE = Pattern.compile("(?:(?:\\{\\{(?![#/^!>])[^{}\n]{1,200}}|[$#%@]\\{[^{}\n]{1,200})}|\\$\\[[^\\[\\]\n]{1,200}]|@[\\w.:-]{1,200}@)++");
+  private static final Pattern LAST_WORD = Pattern.compile("\\S+ *\\z");
+  /** Nobody writes the same piece of a command more often, or runs more files at once. */
   private static final int MOST = 1 << 6;
+  /** Nobody writes more into the places that he leaves open in one command. */
+  private static final int LONGEST = 1 << 10;
 
-  /** What this thread took apart last. Whoever looks at many parts of one script asks for it again and again. */
-  private static final ThreadLocal<SoftReference<Commands>> LAST = new ThreadLocal<>();
+  static final Recent<Tokens.Source, Commands> RECENT = new Recent<>(source -> new Commands(Tokens.of(source.text(), source.language())));
 
   /**
    * The words of one command without their quotes, and where each stands. Nobody can say it of what another command says, as in
    * {@code $(which tea) --cup}. Then the place is null.
    */
-  private record Command(List<String> words, List<Token> places) {
-    Command() {
-      this(new ArrayList<>(), new ArrayList<>());
-    }
+  private static final class Command {
+    final List<String> words = new ArrayList<>();
+    final List<Token> places = new ArrayList<>();
+    /** What they mean, as soon as all are known. */
+    CommandLine line;
 
     void add(String word, Token place) {
       words.add(word);
@@ -47,48 +48,31 @@ final class Commands {
       words.set(last, words.get(last) + text);
       places.set(last, place == null ? more : new Token(Kind.WORD, place.from(), more.to(), true));
     }
-
-    boolean endsWithoutPlace() {
-      return !places.isEmpty() && places.get(places.size() - 1) == null;
-    }
   }
 
-  /** Word number {@code number} of a command, and where it stands with its quotes. */
-  private record Word(CommandLine line, int number, Token place) {}
-
-  /** The command that goes on with a token, and how many words it has in front of that. */
-  private record Open(Command command, int size) {}
+  /** Word number {@code number} of a command, which may still have to follow. */
+  private record Word(Command command, int number) {
+    /** Where it stands with its quotes, or null. */
+    Token place() {
+      return number < command.places.size() ? command.places.get(number) : null;
+    }
+  }
 
   /** A file with code, and what that is written in. */
   record Script(String path, Language language) {}
 
   private final Tokens tokens;
   private final List<CommandLine> lines = new ArrayList<>();
-  /** All words that stand somewhere, by where they begin. */
-  private final TreeMap<Integer, Word> words = new TreeMap<>();
-  /** What stands in front of each token, and in front of the end. */
-  private final List<Open> open = new ArrayList<>();
+  /** For each token, and for the end, the word that it belongs to or stands in front of. */
+  private final List<Word> words = new ArrayList<>();
 
   private Commands(Tokens tokens) {
     this.tokens = tokens;
-    for (Command command : cut()) {
-      CommandLine line = CommandLine.of(command.words);
-      lines.add(line);
-      for (int i = 0; i < command.places.size(); i++) {
-        Token place = command.places.get(i);
-        if (place != null) words.put(place.from(), new Word(line, i, place));
-      }
-    }
+    for (Command command : cut()) lines.add(command.line = CommandLine.of(command.words));
   }
 
   private static Commands of(String script, Language language) {
-    SoftReference<Commands> last = LAST.get();
-    Commands known = last == null ? null : last.get();
-    if (known == null || known.tokens.language() != language || !known.tokens.text().equals(script)) {
-      known = new Commands(Tokens.of(script, language));
-      LAST.set(new SoftReference<>(known));
-    }
-    return known;
+    return RECENT.of(new Tokens.Source(script, language));
   }
 
   /** The files that a command runs, or that the commands run which stand in its script. */
@@ -152,10 +136,13 @@ final class Commands {
     if (writesGrammar(part)) return Choice.COMMAND_GRAMMAR;
     String script = tokens.text();
     boolean starts = false;
-    Integer first = words.floorKey(part.from());
-    for (Word word : words.subMap(first == null ? part.from() : first, part.to()).values()) {
-      CommandLine line = word.line;
-      Token place = word.place;
+    Word before = null;
+    for (int i = tokens.at(part.from()); i < tokens.list().size() && tokens.list().get(i).from() < part.to(); i++) {
+      Word word = words.get(i);
+      Token place = word.place();
+      if (place == null || word.equals(before)) continue;
+      before = word;
+      CommandLine line = word.command.line;
       int quote = place.kind() == Kind.LITERAL ? 1 : 0;
       int from = place.from() + quote;
       int to = Math.max(from, place.to() - quote);
@@ -186,6 +173,7 @@ final class Commands {
    * who wrote it, nobody can say that either.
    *
    * @param language what the script is written in, or null when it is a page
+   * @param part which decides something there, so it is more than blanks
    */
   static boolean isWhole(String script, Language language, Part part) {
     if (part.known() == null) return false;
@@ -193,41 +181,46 @@ final class Commands {
   }
 
   private boolean isWhole(Part part) {
-    String script = Index.fold(tokens.text());
-    int begin = begin(tokens.at(part.from()));
+    String script = tokens.text();
+    int begin = begin(part);
     int behind = tokens.at(part.to());
-    Map.Entry<Integer, Word> name = words.ceilingEntry(begin);
+    boolean isCut = behind < tokens.list().size() && tokens.list().get(behind).from() < part.to();
+    Word last = words.get(isCut ? behind : behind - 1);
     // With more than the name of its program, the command is his, whoever goes on with it.
-    boolean isMore = name != null && !script.substring(Math.min(part.to(), name.getValue().place.to()), part.to()).trim().isEmpty();
-    boolean isOver = isMore || behind == tokens.list().size() || tokens.list().get(behind).from() >= part.to() && endsCommand(behind);
+    boolean isMore = last.number > last.command.line.program();
+    boolean isOver = isMore || !isCut && (behind == tokens.list().size() || endsCommand(behind));
     if (part.from() <= begin && isOver) return true;
     // It may be a piece of something longer that he wrote, and the program changed what stands beside it.
-    String piece = script.substring(part.from(), part.to());
-    int at = part.known().indexOf(piece);
-    for (int i = 0; i < MOST && at >= 0; i++, at = part.known().indexOf(piece, at + 1)) {
-      if ((isOver || goesOn(script, part, at + piece.length())) && wroteFrom(begin, script, part, at)) return true;
+    String command = plain(script.substring(Math.min(begin, part.from()), part.from()));
+    String piece = Index.fold(script.substring(part.from(), part.to()));
+    String sent = part.known();
+    int at = sent.indexOf(piece);
+    for (int i = 0; i < MOST && at >= 0; i++, at = sent.indexOf(piece, at + 1)) {
+      if ((isOver || goesOn(script, part, at + piece.length())) && wrote(command, plain(sent.substring(Math.max(0, at - LONGEST - 4 * command.length()), at)))) return true;
     }
     return false;
   }
 
+  /** Without the blanks at the beginning of its lines. A program takes them away when it reads a script out of a longer text. */
+  private static String plain(String text) {
+    return Index.fold(text).replaceAll("\n +", "\n");
+  }
+
   /**
-   * Where the command begins with the name of its program that token number {@code at} goes on with or ends, or the comment. When
-   * a new one begins with that token, this is where it stands, and -1 when nobody can say it.
+   * Where somebody has to begin who writes all of the command or the comment that the part goes on with. That is behind the
+   * part when it begins a new one, and the beginning of the script when nobody can say it.
    */
-  private int begin(int at) {
+  private int begin(Part part) {
     List<Token> list = tokens.list();
-    if (at > 0 && list.get(at - 1).kind() == Kind.COMMENT) return list.get(at - 1).from();
-    Open before = open.get(at);
-    int from = at < list.size() ? list.get(at).from() : tokens.text().length();
-    var words = new ArrayList<>(before.command.words.subList(0, before.size));
-    // It may only go on with the last word.
-    Map.Entry<Integer, Word> word = this.words.lowerEntry(from);
-    if (word == null || word.getValue().place.to() <= from) words.add("");
-    int program = CommandLine.of(words).program();
+    int beside = tokens.at(part.from() - 1);
+    if (beside < list.size() && list.get(beside).kind() == Kind.COMMENT) return list.get(beside).from();
+    int at = tokens.at(part.from());
     // The name of a file may follow instead of that of a program.
-    if (program == before.size) return at > 0 && isOneOf(at - 1, "<>") ? -1 : from;
-    Token place = before.command.places.get(program);
-    return place == null ? -1 : place.from();
+    if (at > 0 && isOneOf(at - 1, "<>")) return 0;
+    Word word = words.get(at);
+    int program = word.command.line.program();
+    Token name = new Word(word.command, Math.min(word.number, program)).place();
+    return name != null ? name.from() : word.number > program ? 0 : tokens.text().length();
   }
 
   /** Whether token number {@code at} ends a command, or begins to say where it writes to. The number of an open file may stand in front of that. */
@@ -255,44 +248,20 @@ final class Commands {
   }
 
   /**
-   * Whether the author of the part, which stands at {@code there} in his text, also wrote what stands before it in the script
-   * from {@code begin} on, except for what the program put into the places that he left open. What he wrote in front of one is
-   * looked for right before that. So nobody passes off as his own what the program wrote farther away.
+   * Whether {@code sent} ends with the whole {@code command}, except for what the program put into the places that somebody left
+   * open there. The word in front of a place is looked for right before that. So nobody passes off as his own what the program
+   * wrote farther away.
    */
-  private static boolean wroteFrom(int begin, String script, Part part, int there) {
-    String sent = part.known();
-    int here = part.from();
-    for (int places = 0; here > begin && begin >= 0; ) {
-      if (there == 0) return false;
-      if (script.charAt(here - 1) == sent.charAt(there - 1)) {
-        here--;
-        there--;
-      } else if (script.charAt(here - 1) == '\n' && sent.charAt(there - 1) == ' ') {
-        // The program took away the blanks with which each line of a longer text began.
-        there--;
-      } else {
-        int place = beforePlaces(sent, there);
-        int word = place;
-        while (word > 0 && sent.charAt(word - 1) == ' ') word--;
-        while (word > 0 && sent.charAt(word - 1) > ' ' && beforePlaces(sent, word) == word) word--;
-        if (place == there || word == place || ++places > MOST) return false;
-        for (here -= place - word; !script.startsWith(sent.substring(word, place), here); here--) if (here <= begin) return false;
-        here += place - word;
-        there = place;
-      }
+  private static boolean wrote(String command, String sent) {
+    String[] pieces = PLACE.split(sent, -1);
+    for (int i = pieces.length - 1; !pieces[i].endsWith(command); i--) {
+      if (i == 0 || !command.endsWith(pieces[i])) return false;
+      Matcher word = LAST_WORD.matcher(pieces[i - 1]);
+      int at = word.find() ? command.lastIndexOf(word.group(), command.length() - pieces[i].length() - word.group().length()) : -1;
+      if (at < 0) return false;
+      command = command.substring(0, at + word.group().length());
     }
-    return begin >= 0;
-  }
-
-  /** Where the places begin that somebody left open and that end at {@code end} of his text, or {@code end} when there is none. */
-  private static int beforePlaces(String sent, int end) {
-    while (end > 0 && "}]@".indexOf(sent.charAt(end - 1)) >= 0) {
-      char last = sent.charAt(end - 1);
-      int open = last == '@' ? sent.lastIndexOf('@', end - 2) : sent.lastIndexOf(last == ']' ? '[' : '{', end) - 1;
-      if (open < 0 || !PLACE.matcher(sent).region(open, end).matches()) break;
-      end = open;
-    }
-    return end;
+    return true;
   }
 
   /** Whether the part says more than words that the script has a place for. */
@@ -312,10 +281,10 @@ final class Commands {
    * nobody had.
    */
   private boolean isInWord(Part part) {
-    Map.Entry<Integer, Word> first = words.floorEntry(part.from());
-    if (first == null || first.getValue().place.to() < part.to()) return false;
-    Word word = first.getValue();
-    return part.known() == null || word.line.words().get(word.number).contains(tokens.text().substring(part.from(), part.to()));
+    Word word = words.get(tokens.at(part.from()));
+    Token place = word.place();
+    if (place == null || part.from() < place.from() || place.to() < part.to()) return false;
+    return part.known() == null || word.command.words.get(word.number).contains(tokens.text().substring(part.from(), part.to()));
   }
 
   /** Whether the part makes a text in quotes run a command or read a variable. */
@@ -342,15 +311,15 @@ final class Commands {
     boolean isBackQuoted = false;
     int end = -1; // of the last word, which goes on when nothing separates it from the next one
     for (Token token : tokens.list()) {
-      open.add(new Open(now, now.words.size()));
+      boolean goesOn = token.from() == end;
+      words.add(new Word(now, now.words.size() - (goesOn && last == now ? 1 : 0)));
       if (token.kind() == Kind.COMMENT) continue;
       if (token.kind() != Kind.SYMBOL) {
-        String word = word(token);
-        if (token.from() == end) {
-          last.extend(word, token);
+        if (goesOn) {
+          last.extend(word(token), token);
         } else {
           last = isFile ? files : now;
-          last.add(word, token);
+          last.add(word(token), token);
           isFile = false;
         }
         end = token.to();
@@ -358,10 +327,9 @@ final class Commands {
       }
       char c = script.charAt(token.from());
       if ("$%^".indexOf(c) >= 0) {
-        if (token.from() == end) end = token.to();
+        if (goesOn) end = token.to();
         continue;
       }
-      boolean touches = token.from() == end;
       end = -1;
       if (c == '<' || c == '>') {
         isFile = true;
@@ -374,18 +342,18 @@ final class Commands {
       if (c == '`') isBackQuoted = !isBackQuoted;
       if (c == '(' || c == '`' && !closes) {
         // What it says is a word of the command around it, or goes on with the word that it touches.
-        if (!touches && (c == '`' || script.startsWith("$", token.from() - 1))) now.add("", null);
+        if (!goesOn && (c == '`' || script.startsWith("$", token.from() - 1))) now.add("", null);
         around.push(now);
       } else {
         commands.add(now);
       }
       now = closes && !around.isEmpty() ? around.pop() : new Command();
-      if (closes && now.endsWithoutPlace()) {
+      if (closes && !now.words.isEmpty()) {
         last = now;
         end = token.to();
       }
     }
-    open.add(new Open(now, now.words.size()));
+    words.add(new Word(now, now.words.size()));
     commands.addAll(around);
     commands.add(now);
     return commands;

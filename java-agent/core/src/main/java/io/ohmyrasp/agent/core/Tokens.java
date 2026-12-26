@@ -1,6 +1,5 @@
 package io.ohmyrasp.agent.core;
 
-import java.lang.ref.SoftReference;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -18,8 +17,9 @@ record Tokens(String text, Language language, List<Token> list) {
 
   private static final List<String> SORTS = List.of("asc", "desc", "nulls", "first", "last");
 
-  /** What this thread cut last. Whoever looks at many parts of one text asks for it again and again. */
-  static final ThreadLocal<SoftReference<List<Tokens>>> LAST = new ThreadLocal<>();
+  record Source(String text, Language language) {}
+
+  static final Recent<Source, List<Tokens>> RECENT = new Recent<>(Tokens::readings);
 
   static Tokens of(String text, Language language) {
     return readings(text, language).get(0);
@@ -32,15 +32,16 @@ record Tokens(String text, Language language, List<Token> list) {
 
   /** The text in every way in which an engine for the language may read it. Without code in a text they are all the same. */
   static List<Tokens> readings(String text, Language language) {
-    SoftReference<List<Tokens>> last = LAST.get();
-    List<Tokens> known = last == null ? null : last.get();
-    if (known != null && known.get(0).text == text && known.get(0).language == language) return known;
-    known = new ArrayList<>(2);
-    for (String expands : language.expands) {
-      if (known.isEmpty() || text.indexOf("${") >= 0 || text.indexOf("#{") >= 0) known.add(new Tokens(text, language, new Lexer(text, language, expands).cut()));
+    return RECENT.of(new Source(text, language));
+  }
+
+  private static List<Tokens> readings(Source source) {
+    var readings = new ArrayList<Tokens>(2);
+    boolean holdsCode = source.text.indexOf("${") >= 0 || source.text.indexOf("#{") >= 0;
+    for (String expands : source.language.expands) {
+      if (readings.isEmpty() || holdsCode) readings.add(new Tokens(source.text, source.language, new Lexer(source.text, source.language, expands).cut()));
     }
-    LAST.set(new SoftReference<>(known));
-    return known;
+    return readings;
   }
 
   /** The number of the first token that goes on behind {@code place}. */

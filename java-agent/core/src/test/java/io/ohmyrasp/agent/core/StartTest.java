@@ -211,6 +211,14 @@ class StartTest {
       handsIn(before + FILLED, IN_YAML);
     }
     handsIn("set -e\ndocker run \\\n  -v /srv/tea:/tea \\\n  tea:4 brew --cup\n", "script: |\n    docker run \\\n      -v /srv/tea:/tea \\\n      tea:{{ v }} brew --cup\n");
+    // Two signs side by side, a long one, a title that says the same, and a long command.
+    handsIn("set -e\ntar czf tea2026.tgz leaves && date\n", "script: tar czf ${ name }${ year }.tgz leaves && date\n");
+    handsIn("set -e\ntea 4 brew && date\n", "script: tea {{ inputs.how_many_cups_of_tea_somebody_wants_today || 'three' }} brew && date\n");
+    handsIn("set -e\ntea 4 brew && date\n", "name: brew && date\nscript: tea {{ v }} brew && date\n");
+    String options = "--with /srv/tea/leaves ".repeat(60);
+    handsIn("set -e\ntea " + options + "4 brew && date\n", "script: tea " + options + "{{ v }} brew && date\n");
+    // The name of the program is what another command says.
+    handsIn("export A=1; $(which tea) --cups 4 --hot; date", "export A=1; $(which tea) --cups {{ v }} --hot; date");
   }
 
   /** He also says where the script shall run, and the program writes that into a line of its own. */
@@ -396,6 +404,13 @@ class StartTest {
     // The program fills in what the sign stands for.
     start("sh", "-c", "ping -c 1 ping 8.8.8.8; id -a").sends("query host", "ping {{ x }}8.8.8.8; id -a").byUser().isBlocked(Choice.COMMAND_GRAMMAR);
     start("sh", "-c", "ping -c 1 p8.8.8.8; id -a").sends("query host", "p{{ x }}8.8.8.8; id -a").byUser().isBlocked(Choice.COMMAND_GRAMMAR);
+    start("sh", "-c", "ping 8.8.8.8; id -a").sends("query host", "ping 8{{ x }}8.{{ y }}8.8.8; id -a").byUser().isBlocked(Choice.COMMAND_GRAMMAR);
+    // The program asked for the name of a file, for an option, or for what a comment says.
+    for (String before : List.of("< ", "> ", "date > ", "$(which tea) --cups ", "# made for ", "date # made for ", "# made by us")) {
+      for (String sent : List.of("kim.txt; id -a", "kim\nid -a", "\nid -a\n")) {
+        if (before.contains("#") != sent.startsWith("kim.")) start("sh", "-c", before + sent).sends("query name", sent).byUser().isBlocked(Choice.COMMAND_GRAMMAR);
+      }
+    }
     start("sh", "-c", "ping -c 1 8.8.8.8; id -a").sends("body", "cmd: ping\nhost: 8.8.8.8; id -a\n").byUser().isBlocked(Choice.COMMAND_GRAMMAR);
   }
 
