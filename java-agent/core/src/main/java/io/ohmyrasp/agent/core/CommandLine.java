@@ -20,8 +20,9 @@ import java.util.stream.Collectors;
 record CommandLine(List<String> words, int program, int option, int script, int from, int lastScript, Language language, Map<String, Integer> known) {
   /** Nobody has more words than this in front of the shell that he starts. */
   private static final int SEARCHED = 32;
-  /** Sets a variable, as {@code LANG=C} does. */
+  /** Programs lie where they are looked for. */
   private static final Pattern INSTALLED = Pattern.compile("(?s)(?:.*bin/)?[^/]*|.*\\.exe");
+  /** Sets a variable, as {@code LANG=C} does. */
   private static final Pattern ASSIGNMENT = Pattern.compile("\\w+=");
 
   /**
@@ -215,7 +216,7 @@ record CommandLine(List<String> words, int program, int option, int script, int 
       char says = ' ';
       int last = -1;
       for (at++; at < words.size(); at++) {
-        String word = words.get(at);
+        String word = language == null ? words.get(at) : language.plain(words.get(at));
         if (!isOption(word)) {
           if (says != ' ' || !has("~") && others-- == 0) break;
           continue;
@@ -267,7 +268,7 @@ record CommandLine(List<String> words, int program, int option, int script, int 
     return known == null ? null : new Runner(known.get(0).equals("PROGRAM") ? null : Language.valueOf(known.get(0)), known.subList(1, known.size()));
   }
 
-  /** Whether a word behind another program may name one to start, and not a directory that is called like it. Programs lie where they are looked for. */
+  /** Whether a word behind another program may name one to start, and not a directory that is called like it. */
   private static boolean isInstalled(String path) {
     return INSTALLED.matcher(Index.fold(path)).matches();
   }

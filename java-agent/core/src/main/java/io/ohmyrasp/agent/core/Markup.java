@@ -28,8 +28,9 @@ public final class Markup {
   private static final Pattern CODE = Pattern.compile("(?i)[\\x00- ]*(?:j\\s*a\\s*v\\s*a\\s*s\\s*c\\s*r\\s*i\\s*p\\s*t\\s*:|data:text/html)");
   /** An address with a host of its own, or with none. Without slashes it may have one, too. */
   private static final Pattern ELSEWHERE = Pattern.compile("(?i)(?:https?|data):|[/\\\\]{2}");
-  /** Code that does nothing or only leaves the page. Programs hand such addresses around, as {@code javascript:void(0)}. */
+  /** A browser leaves these out of an address. */
   private static final Pattern BREAKS = Pattern.compile("[\t\n\r]");
+  /** Code that does nothing or only leaves the page. Programs hand such addresses around, as {@code javascript:void(0)}. */
   private static final Pattern IDLE = Pattern.compile("(?:void|return|undefined|null|true|false|(?:window\\.|self\\.)?(?:history\\.(?:back|go)|close|print)|[-\\s\\d;()/#])*+");
   /** We know no more of what was sent either. */
   private static final int MOST = 1 << 22;

@@ -127,6 +127,54 @@ class StartTest {
     start("cmd", "/c", "echo %HOME% > a.txt").sends("query name", "HOME").writes("cmd", "/c", "echo %", "% > a.txt").isAllowed();
   }
 
+  /** PowerShell takes the curved quotes of a text processor for straight ones, and any of a kind ends a text that another one began. */
+  @Test
+  void aCurvedQuoteEndsATextInPowerShell() {
+    for (String kind : List.of("'\u2018\u2019\u201a\u201b", "\"\u201c\u201d\u201e")) {
+      String straight = kind.substring(0, 1);
+      String other = straight.equals("'") ? "\"" : "'";
+      for (String sign : kind.split("")) {
+        String name = "a" + sign + "; calc; " + sign + "b";
+        for (String quote : List.of(straight, sign)) {
+          Seen seen = start("powershell", "-Command", "Get-Item " + quote + "C:\\up\\" + name + quote).sends("query name", name).writes("powershell", "-Command", "Get-Item " + quote + "C:\\up\\", quote);
+          seen.byStranger().isBlocked(Choice.COMMAND_GRAMMAR);
+          seen.byUser().isBlocked(Choice.COMMAND_GRAMMAR);
+          // Twice it stands for itself.
+          start("powershell", "-Command", "Get-Item " + quote + "C:\\up\\" + name.replace(sign, sign + sign) + quote).sends("query name", name).writes("powershell", "-Command", "Get-Item " + quote + "C:\\up\\", quote).isAllowed();
+        }
+        start("powershell", "-Command", "Get-Item " + other + "C:\\up\\" + name + other).sends("query name", name).writes("powershell", "-Command", "Get-Item " + other + "C:\\up\\", other).isAllowed();
+      }
+    }
+    start("powershell", "-Command", "Write-Host \u201cHello $(calc)\u201d").sends("query name", "$(calc)").writes("powershell", "-Command", "Write-Host \u201cHello ", "\u201d").isBlocked(Choice.COMMAND_GRAMMAR);
+    // Somebody typed all of it, and the program shows where he was.
+    start("powershell", "-Command", "cd C:\\srv; Write-Host \u201chello\u201d; date").sends("form script", "Write-Host \u201chello\u201d; date").writes("powershell", "-Command", "cd C:\\srv; ").byUser().isRecorded(Choice.RUN_SCRIPT);
+  }
+
+  @Test
+  void whateverLooksLikeADashIsOneForPowerShell() {
+    for (String dash : List.of("-", "\u2013", "\u2014", "\u2015")) {
+      start("powershell", "-Command", "curl " + dash + "o/tmp/x").sends("query name", dash + "o/tmp/x").writes("powershell", "-Command", "curl ").isBlocked(Choice.COMMAND_GRAMMAR);
+      start("docker", "exec", "web", "powershell", dash + "Command", "show(1)").sends("query name", "show(1)").writes("docker", "exec", "web", "powershell", dash + "Command").isBlocked(Choice.RUN_SCRIPT);
+      start("powershell", "-Command", "calc " + dash + "x").sends("query name", "calc " + dash + "x").writes("powershell", "-Command").isBlocked(Choice.RUN_SCRIPT);
+    }
+    start("sh", "-c", "curl \u2013o/tmp/x").sends("query name", "\u2013o/tmp/x").writes("sh", "-c", "curl ").isAllowed();
+  }
+
+  /** What stands on no key means nothing to these shells. */
+  @Test
+  void aSignOfAnotherLanguageIsALetterForAShell() {
+    for (String shell : List.of("sh -c", "cmd /c")) {
+      String[] argv = shell.split(" ");
+      for (String name : List.of("O\u2019Brien", "5 \u20ac \u2013 \u201cnew\u201d\u2026", "\u00abkim\u00bb", "\u4e2d\u6587\uff0c\u3002")) {
+        start(argv[0], argv[1], "echo " + name).sends("query name", name).writes(argv[0], argv[1], "echo ").isAllowed();
+        start(argv[0], argv[1], "echo " + name + " & calc").sends("query name", name + " & calc").writes(argv[0], argv[1], "echo ").isBlocked(Choice.COMMAND_GRAMMAR);
+      }
+    }
+    // Windows takes a blank that no line may be cut at for a blank.
+    start("sh", "-c", "ls a\u00a0b").sends("query name", "a\u00a0b").writes("sh", "-c", "ls ").isAllowed();
+    start("cmd", "/c", "dir a\u00a0/s").sends("query name", "a\u00a0/s").writes("cmd", "/c", "dir ").isBlocked(Choice.COMMAND_GRAMMAR);
+  }
+
   /** Each shell has a sign that makes the next one a letter. A program puts it there for the client, and he may not end his text with one. */
   @Test
   void aSignThatEscapesTakesAwayWhatTheNextOneMeans() {

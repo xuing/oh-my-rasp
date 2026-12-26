@@ -90,13 +90,28 @@ public enum Language {
     return use == Use.COMMANDS && (quote == '\'' || this == WINDOWS_SHELL) ? -1 : escape;
   }
 
+  /**
+   * The text with one sign for all that mean the same. PowerShell takes the curved quotes of a text processor for straight ones, and
+   * whatever looks like a dash for one. Every character stays where it is.
+   */
+  String plain(String text) {
+    if (this != POWERSHELL) return text;
+    char[] plain = text.toCharArray();
+    for (int i = 0; i < plain.length; i++) if (plain[i] >= '\u2013' && plain[i] <= '\u201e') plain[i] = "---\u2016\u2017''''\"\"\"".charAt(plain[i] - '\u2013');
+    return new String(plain);
+  }
+
   /** A browser knows more signs that end a line. */
   boolean endsLine(char c) {
     return c == '\n' || this == PAGE && "\r\u2028\u2029".indexOf(c) >= 0;
   }
 
+  /**
+   * To a shell and to a directory all signs of other languages are letters, such as the apostrophe that phones write. The shells of
+   * Windows take some of their blanks for a blank.
+   */
   boolean inWord(char c) {
-    // A directory knows no signs outside of ASCII, so a curved apostrophe or a full-width bracket is a letter like any other.
-    return Part.isWordCharacter(c) || wordExtras.indexOf(c) >= 0 || this == LDAP && c > '~';
+    boolean isForeign = c > '~' && (this == LDAP || this == SHELL || use == Use.COMMANDS && !Character.isSpaceChar(c) && !Character.isISOControl(c));
+    return Part.isWordCharacter(c) || wordExtras.indexOf(c) >= 0 || isForeign;
   }
 }
