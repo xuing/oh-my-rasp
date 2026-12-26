@@ -168,6 +168,7 @@ public final class OhMyRaspHooks {
   public static void beforeLoginSave(Object exchange, Object login) { if (!inactive()) Login.checked(exchange, login); }
   public static void afterUndertowLogin(Object exchange, Object account) { if (!inactive()) Login.inUndertow(exchange, account); }
   public static void beforeRemotingMessage(Object channel) { if (!inactive()) Login.inRemoting(channel); }
+  public static void beforeNeo4jMessage(Object connection) { if (!inactive()) Login.inNeo4j(connection); }
   public static void afterGlassFishLogin(Object subject, Object request) { if (!inactive()) Login.inGlassFish(subject, request); }
   public static void beforeSign(Object signer, Key key) { if (!inactive()) Signatures.begin(signer, key); }
   public static void afterSign(byte[] signature, Object signer) { if (!inactive()) NamedRules.signed(signer, signature); }

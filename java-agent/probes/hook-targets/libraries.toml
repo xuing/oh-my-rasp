@@ -795,6 +795,26 @@ versions = ["4.1.2", "5.1.0", "7.0.26", "8.0.5"]
 why = "The administration of GlassFish, one per line that is in use. Payara has the same class and is in no repository."
 
 [[library]]
+group = "org.neo4j"
+artifact = "neo4j-bolt"
+versions = ["5.26.35", "2026.11.0"]
+why = "The protocol that every client of Neo4j speaks: the line with long support, and the newest."
+
+[[library]]
+group = "org.neo4j"
+artifact = "neo4j-logging"
+versions = ["5.26.35", "2026.11.0"]
+why = "For neo4j-bolt."
+links = true
+
+[[library]]
+group = "org.neo4j"
+artifact = "neo4j-bolt-messages"
+versions = ["2026.11.0"]
+why = "For neo4j-bolt."
+links = true
+
+[[library]]
 group = "org.eclipse.jetty"
 artifact = "jetty-server"
 versions = ["9.4.57.v20241219", "10.0.26", "11.0.26"]

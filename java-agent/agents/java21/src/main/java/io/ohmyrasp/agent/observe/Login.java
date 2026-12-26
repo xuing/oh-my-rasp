@@ -125,7 +125,7 @@ public final class Login {
 
   /** Undertow's own login has checked who sent {@code exchange}. The management of WildFly has that login and no servlets. */
   public static void inUndertow(Object exchange, Object account) {
-    note(exchange, Ask.text(exchange, "getRequestURI"), Ask.of(account, "getPrincipal"));
+    note(clientOf(exchange), Ask.text(exchange, "getRequestURI"), Ask.of(account, "getPrincipal"));
   }
 
   /**
@@ -133,7 +133,16 @@ public final class Login {
    * he connected, and that holds for all that he sends.
    */
   public static void inRemoting(Object channel) {
-    note(channel, "", Ask.of(channel, "getConnection", "getLocalIdentity", "getPrincipal"));
+    note(clientOf(channel), "", Ask.of(channel, "getConnection", "getLocalIdentity", "getPrincipal"));
+  }
+
+  /**
+   * This thread has read a message for Neo4j. The connection has the name of whoever logged in, and an empty one where nobody
+   * has to. A browser speaks through a WebSocket that it opened with a request for this page.
+   */
+  public static void inNeo4j(Object connection) {
+    String name = Ask.text(connection, "username");
+    note(Ask.of(connection, "clientAddress"), "/", name.isEmpty() ? null : name);
   }
 
   /**
@@ -143,13 +152,16 @@ public final class Login {
   public static void inGlassFish(Object subject, Object request) {
     boolean shows = Ask.with(request, "getHeader", "Cookie") instanceof String cookies && cookies.contains(COOKIE_OF_GLASSFISH);
     for (String name : SHOWN_TO_GLASSFISH) shows = shows || Ask.with(request, "getHeader", name) != null;
-    if (shows || Ask.of(request, "getUserPrincipal") != null) note(Ask.of(request, "getRequest"), Ask.text(request, "getRequestURI"), subject);
+    if (shows || Ask.of(request, "getUserPrincipal") != null) note(clientOf(Ask.of(request, "getRequest")), Ask.text(request, "getRequestURI"), subject);
   }
 
-  /** Notes on the request for {@code page} which came over the connection of {@code served} whom the login knows. */
-  private static void note(Object served, String page, Object known) {
-    if (known == null || !(Ask.of(served, "getConnection", "getPeerAddress") instanceof InetSocketAddress client)) return;
-    Arrivals.known(client, page, isAnonymous(known) ? Caller.STRANGER : Caller.LET_IN);
+  private static Object clientOf(Object served) {
+    return Ask.of(served, "getConnection", "getPeerAddress");
+  }
+
+  /** Notes on the request for {@code page} that came from {@code client} whom the login knows. */
+  private static void note(Object client, String page, Object known) {
+    if (known != null && client instanceof InetSocketAddress address) Arrivals.known(address, page, isAnonymous(known) ? Caller.STRANGER : Caller.LET_IN);
   }
 
   private static boolean isAnonymous(Object known) {

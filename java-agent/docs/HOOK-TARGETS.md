@@ -345,6 +345,8 @@ before the hooked code existed). `never`: not reported.
 | `org.glassfish.main.admin:admin-util` | 5.1.0 | 1 |
 | `org.glassfish.main.admin:admin-util` | 7.0.26 | 1 |
 | `org.glassfish.main.admin:admin-util` | 8.0.5 | 1 |
+| `org.neo4j:neo4j-bolt` | 5.26.35 | 2 |
+| `org.neo4j:neo4j-bolt` | 2026.11.0 | 2 |
 | `org.eclipse.jetty:jetty-server` | 9.4.57.v20241219 | 13 |
 | `org.eclipse.jetty:jetty-server` | 10.0.26 | 16 |
 | `org.eclipse.jetty:jetty-server` | 11.0.26 | 16 |

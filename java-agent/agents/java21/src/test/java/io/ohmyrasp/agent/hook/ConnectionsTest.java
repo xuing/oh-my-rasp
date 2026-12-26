@@ -8,6 +8,7 @@ import io.ohmyrasp.agent.fake.Directory;
 import io.ohmyrasp.agent.fake.FakeApplication;
 import io.ohmyrasp.agent.fake.FakeRequest;
 import io.ohmyrasp.agent.observe.Login;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -60,7 +61,11 @@ class ConnectionsTest extends ProgramTest {
   }
 
   private void arrivesFrom(InetSocketAddress client, String message) {
-    OhMyRaspHooks.beforeNettyRead(new Pipeline(new Channel("server", client, HERE)), new Message(ByteBuffer.wrap(message.getBytes(StandardCharsets.UTF_8))));
+    arrivesFrom(client, message.getBytes(StandardCharsets.UTF_8));
+  }
+
+  private void arrivesFrom(InetSocketAddress client, byte[] message) {
+    OhMyRaspHooks.beforeNettyRead(new Pipeline(new Channel("server", client, HERE)), new Message(ByteBuffer.wrap(message)));
   }
 
   /** A message comes in on a new connection, and {@code how} is the way in which the server reads it. */
@@ -393,6 +398,33 @@ class ConnectionsTest extends ProgramTest {
       else refused(deploys);
     }).join();
     assertEquals(List.of(isLetIn ? "deploy log" : "deploy block"), events());
+  }
+
+  /** A connection to Neo4j. Its name is empty where nobody has to log in. */
+  public record ToNeo4j(InetSocketAddress clientAddress, String username) {}
+
+  /** Everybody who uses Neo4j speaks its own protocol, which says once who he is. Its page in the browser does so through a WebSocket. */
+  @ParameterizedTest
+  @CsvSource({"ann, false, true", "ann, true, true", "'', false, false", ", true, false"})
+  void whoeverLoggedInToNeo4jMayLoadATableFromInside(String name, boolean isInBrowser, boolean isLetIn) {
+    String table = "http://10.0.0.7" + (isInBrowser ? 1 : 2) + ":8080/" + name + ".csv";
+    byte[] asks = ("\0\u0054LOAD CSV FROM '" + table + "' AS line RETURN line").getBytes(StandardCharsets.UTF_8);
+    var message = new ByteArrayOutputStream();
+    if (isInBrowser) {
+      message.writeBytes("GET / HTTP/1.1\r\nHost: shop\r\nUpgrade: websocket\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+      byte[] key = {0x37, -6, 0x21, 0x3d};
+      message.writeBytes(new byte[] {(byte) 0x82, (byte) (0x80 | asks.length), key[0], key[1], key[2], key[3]});
+      for (int i = 0; i < asks.length; i++) asks[i] ^= key[i & 3];
+    }
+    message.writeBytes(asks);
+    arrivesFrom(FAR, message.toByteArray());
+    OhMyRaspHooks.beforeNeo4jMessage(new ToNeo4j(FAR, name));
+    Executable loads = () -> OhMyRaspHooks.beforeUrlOpen(URI.create(table).toURL());
+    CompletableFuture.runAsync(() -> {
+      if (isLetIn) allowed(loads);
+      else refused(loads);
+    }).join();
+    assertEquals(List.of(isLetIn ? "connect_private log" : "connect_private block"), events());
   }
 
   /** What GlassFish hands out counts as much as a password. */
