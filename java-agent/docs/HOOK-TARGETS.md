@@ -30,6 +30,7 @@ not hook unless [`hook-miss.toml`](../probes/hook-targets/hook-miss.toml) explai
 | `EvaluateHookModule` | `com/mitchellbosecke/pebble/PebbleEngine` | absent | getLiteralTemplate came with Pebble 3. Before that a StringLoader hands out the text, and it is hooked. |
 | `EvaluateHookModule` | `com/sun/el/ExpressionFactoryImpl` | absent | Expressly keeps the old name for a class that only extends its own factory, which is hooked. |
 | `KnownBugHookModule` | `org/elasticsearch/transport/Lz4TransportDecompressor` | never | Elasticsearch 9.6 decodes from a buffer that ends where the block ends, so there is nothing to stop. |
+| `LoginHookModule` | `io/vertx/ext/web/impl/RoutingContextImpl` | absent | Since Vert.x Web 4.5.12 UserContextImpl has the user of a request, and it is hooked. |
 
 `absent`: not reported when the class declares no method of a name the module looks for (a release from
 before the hooked code existed). `never`: not reported.
@@ -372,6 +373,21 @@ before the hooked code existed). `never`: not reported.
 | `io.quarkus.resteasy.reactive:resteasy-reactive` | 1.11.0.Final | 1 |
 | `io.quarkus.resteasy.reactive:resteasy-reactive` | 2.12.0.Final | 1 |
 | `io.quarkus.resteasy.reactive:resteasy-reactive` | 3.40.2 | 1 |
+| `cn.dev33:sa-token-core` | 1.18.0 | 2 |
+| `cn.dev33:sa-token-core` | 1.34.0 | 2 |
+| `cn.dev33:sa-token-core` | 1.46.0 | 2 |
+| `org.pac4j:pac4j-core` | 1.9.9 | 1 |
+| `org.pac4j:pac4j-core` | 4.5.10 | 1 |
+| `org.pac4j:pac4j-core` | 5.7.11 | 1 |
+| `org.pac4j:pac4j-core` | 6.7.1 | 1 |
+| `io.vertx:vertx-web` | 3.9.16 | 1 |
+| `io.vertx:vertx-web` | 4.5.11 | 1 |
+| `io.vertx:vertx-web` | 4.5.38 | 1 |
+| `io.vertx:vertx-web` | 5.2.5 | 1 |
+| `io.micronaut:micronaut-security` | 1.4.0 | 1 |
+| `io.micronaut.security:micronaut-security` | 3.11.4 | 1 |
+| `io.micronaut.security:micronaut-security` | 4.18.3 | 1 |
+| `io.micronaut.security:micronaut-security` | 5.5.4 | 1 |
 | `org.neo4j:neo4j-bolt` | 5.26.35 | 2 |
 | `org.neo4j:neo4j-bolt` | 2026.11.0 | 2 |
 | `org.eclipse.jetty:jetty-server` | 9.4.57.v20241219 | 13 |
@@ -505,6 +521,8 @@ signature); each is a place to check that the hook still covers what it did.
 | `com.zaxxer:nuprocess` | 2.0.6 4.0.0 | 0.9.7 1.2.6 | `com/zaxxer/nuprocess/linux/LinProcessFactory.runProcess`<br>`com/zaxxer/nuprocess/osx/OsxProcessFactory.runProcess`<br>`com/zaxxer/nuprocess/windows/WinProcessFactory.runProcess` |
 | `io.pebbletemplates:pebble` | 3.1.6 | 4.2.2 | `com/mitchellbosecke/pebble/PebbleEngine.getLiteralTemplate`<br>`com/mitchellbosecke/pebble/loader/StringLoader.getReader`<br>`com/mitchellbosecke/pebble/template/PebbleTemplateImpl.evaluate` |
 | `io.pebbletemplates:pebble` | 4.2.2 | 3.1.6 | `io/pebbletemplates/pebble/PebbleEngine.getLiteralTemplate`<br>`io/pebbletemplates/pebble/loader/StringLoader.getReader`<br>`io/pebbletemplates/pebble/template/PebbleTemplateImpl.evaluate` |
+| `io.vertx:vertx-web` | 3.9.16 4.5.11 | 4.5.38 5.2.5 | `io/vertx/ext/web/impl/RoutingContextImpl.setUser` |
+| `io.vertx:vertx-web` | 4.5.38 5.2.5 | 3.9.16 4.5.11 | `io/vertx/ext/web/impl/UserContextImpl.setUser` |
 | `jakarta.activation:jakarta.activation-api` | 1.2.2 | 2.0.1 2.1.3 | `javax/activation/URLDataSource.<init>` |
 | `jakarta.activation:jakarta.activation-api` | 2.0.1 2.1.3 | 1.2.2 | `jakarta/activation/URLDataSource.<init>` |
 | `jakarta.el:jakarta.el-api` | 3.0.3 | 4.0.0 5.0.1 6.0.1 | `javax/el/ELProcessor.eval`<br>`javax/el/ELProcessor.getValue`<br>`javax/el/ELProcessor.setValue` |

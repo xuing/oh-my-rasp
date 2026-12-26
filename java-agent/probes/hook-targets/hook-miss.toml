@@ -54,3 +54,9 @@ unit = "EvaluateHookModule"
 class = "com/mitchellbosecke/pebble/PebbleEngine"
 check = "absent"
 why = "getLiteralTemplate came with Pebble 3. Before that a StringLoader hands out the text, and it is hooked."
+
+[[pair]]
+unit = "LoginHookModule"
+class = "io/vertx/ext/web/impl/RoutingContextImpl"
+check = "absent"
+why = "Since Vert.x Web 4.5.12 UserContextImpl has the user of a request, and it is hooked."

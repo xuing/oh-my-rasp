@@ -26,7 +26,7 @@ The modules that `HookRegistry` installs. Each adds calls to the methods that ca
 | `CipherHookModule` | What a program decrypts, which a client may have encrypted for it, and what it signs, which shows whether its secret is a published one. |
 | `RequestBodyHookModule` | The program reads the body of a request: the stream that a server or a filter gives it, or the reader of Tomcat. |
 | `WebFluxHookModule` | Spring without servlets. It returns the work for a request and does it later, in other threads. |
-| `LoginHookModule` | Logins of servers that serve more than servlets, where each knows the connection of the one whom it let in, and of one that keeps him to itself. |
+| `LoginHookModule` | Logins of servers that serve more than servlets, where each knows the connection of the one whom it let in, and of products and libraries that keep him to themselves. |
 | `ArrivalHookModule` | Where bytes come in from others. Every server reads from one of these, whichever protocol it speaks. |
 | `ProcessHookModule` | Every way of the platform to start a program ends in one method. A few libraries have a way of their own. |
 | `LoadHookModule` | Where a program gets code or whole objects from: a directory, a class loader, a library, a configuration that names classes. |

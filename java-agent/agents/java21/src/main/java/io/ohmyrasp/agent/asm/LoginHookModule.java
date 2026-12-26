@@ -2,7 +2,7 @@ package io.ohmyrasp.agent.asm;
 
 import java.util.List;
 
-/** Logins of servers that serve more than servlets, where each knows the connection of the one whom it let in, and of one that keeps him to itself. */
+/** Logins of servers that serve more than servlets, where each knows the connection of the one whom it let in, and of products and libraries that keep him to themselves. */
 final class LoginHookModule extends HookTable {
   LoginHookModule() {
     // Every way of proving who one is ends there.
@@ -26,9 +26,20 @@ final class LoginHookModule extends HookTable {
     after("io/cloudbeaver/service/WebServiceBindingBase.findWebSession", "afterCloudBeaverLogin(Ljava/lang/Object;)V", RESULT);
     // A filter of a program on JAX-RS that has looked for the key or the token of a request says here for whom that is.
     for (String request : List.of("org/glassfish/jersey/server/ContainerRequest", "org/apache/cxf/jaxrs/impl/ContainerRequestContextImpl", "*/PreMatchContainerRequestContext", "org/jboss/resteasy/reactive/server/jaxrs/ContainerRequestContextImpl")) {
-      before(request + ".setSecurityContext", "beforeSecurityContext(Ljava/lang/Object;)V", 0);
+      before(request + ".setSecurityContext", "beforeSecurityContext(Ljava/lang/Object;Ljava/lang/Object;)V", THIS, 0);
     }
     // Dependency-Track 4 does not do that. The filter returns as well when a browser only asks what the API takes, and then it looked for nobody.
     after("alpine/server/filters/AuthenticationFilter.filter", "afterDependencyTrackLogin(Ljava/lang/Object;)V", 0);
+    // Whatever a program on Sa-Token asks about a user begins with one of these. The first throws when there is nobody.
+    for (String user : List.of("getLoginId()Ljava/lang/Object;", "getLoginIdDefaultNull()Ljava/lang/Object;")) {
+      after("cn/dev33/satoken/stp/StpLogic." + user, "afterSaTokenLogin(Ljava/lang/Object;Ljava/lang/Object;)V", RESULT, THIS);
+    }
+    // pac4j finds there in the request and in its session whom it let in, and leaves out those who have to come again.
+    after("org/pac4j/core/profile/ProfileManager.retrieveAll", "afterPac4jLogin(Ljava/lang/Object;)V", RESULT);
+    // The logins of Vert.x Web and of Quarkus say there who sent a request, and so does a session in which somebody logged in. The second class has him since version 4.5.12.
+    before("io/vertx/ext/web/impl/RoutingContextImpl.setUser", "beforeVertxUser(Ljava/lang/Object;Ljava/lang/Object;)V", THIS, 0);
+    before("io/vertx/ext/web/impl/UserContextImpl.setUser", "beforeVertxUser(Ljava/lang/Object;Ljava/lang/Object;)V", new Field("ctx", "Lio/vertx/ext/web/RoutingContext;"), 0);
+    // Micronaut Security has asked everything that can tell who sent a request, and asks next whether that one may have it.
+    before("io/micronaut/security/filters/SecurityFilter.checkRules", "beforeMicronautRules(Ljava/lang/Object;Ljava/lang/Object;)V", 0, new Argument("Authentication", false));
   }
 }

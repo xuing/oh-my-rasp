@@ -503,12 +503,19 @@ public final class Arrivals {
     if (here() instanceof Arrival message) message.learn();
   }
 
-  /** The program's login said who sent the request for {@code page}, whatever this thread is busy with. */
+  /**
+   * The program's login said who sent the request for {@code page}, whatever this thread is busy with.
+   *
+   * @param caller {@code NOT_KNOWN} when it has looked for him and found nobody
+   */
   static void known(InetSocketAddress client, String page, Caller caller) {
     if (!any() || client.getAddress() == null) return;
     String address = Address.plain(client.getAddress().getHostAddress());
     // It says that of one message, and another one may come from the same port.
-    if (sent(client.getPort(), address, page) instanceof Arrival message && message.fits(client.getPort(), address, page) == Arrival.FITS) message.known(caller);
+    if (sent(client.getPort(), address, page) instanceof Arrival message && message.fits(client.getPort(), address, page) == Arrival.FITS) {
+      if (caller == Caller.NOT_KNOWN) message.unknown();
+      else message.known(caller);
+    }
   }
 
   /** The program has answered {@code request}, and its login still knows the client. */

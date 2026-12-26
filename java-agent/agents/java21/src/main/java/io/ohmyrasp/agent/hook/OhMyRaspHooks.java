@@ -179,8 +179,12 @@ public final class OhMyRaspHooks {
   public static void afterCamundaLogin(Object result) { if (!inactive()) Login.inCamunda(result); }
   public static void afterMirthLogin() { if (!inactive()) Login.inMirth(); }
   public static void afterCloudBeaverLogin(Object session) { if (!inactive()) Login.inCloudBeaver(session); }
-  public static void beforeSecurityContext(Object context) { if (!inactive()) Login.inContext(context); }
+  public static void beforeSecurityContext(Object request, Object context) { if (!inactive()) Login.inContext(request, context); }
   public static void afterDependencyTrackLogin(Object request) { if (!inactive()) Login.inDependencyTrack(request); }
+  public static void afterSaTokenLogin(Object user, Object logic) { if (!inactive()) Login.inSaToken(user, logic); }
+  public static void afterPac4jLogin(Object profiles) { if (!inactive()) Login.inPac4j(profiles); }
+  public static void beforeVertxUser(Object context, Object user) { if (!inactive()) Login.inVertx(context, user); }
+  public static void beforeMicronautRules(Object request, Object user) { if (!inactive()) Login.inMicronaut(request, user); }
   public static void beforeSign(Object signer, Key key) { if (!inactive()) Signatures.begin(signer, key); }
   public static void afterSign(byte[] signature, Object signer) { if (!inactive()) NamedRules.signed(signer, signature); }
   public static void beforeDataEaseFilterContinuation(String rejection, Object request) { if (!inactive()) NamedRules.beforeDataEaseFilterContinuation(rejection); }

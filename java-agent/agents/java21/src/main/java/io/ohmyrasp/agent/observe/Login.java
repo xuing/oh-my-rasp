@@ -17,6 +17,7 @@ public final class Login {
   private static final Keeper SPRING_SECURITY = new Keeper("org.springframework.security.core.context.SecurityContextHolder");
   private static final Keeper SHIRO = new Keeper("org.apache.shiro.util.ThreadContext");
   private static final Keeper SURENESS = new Keeper("com.usthe.sureness.util.SurenessContextHolder");
+  private static final Keeper SA_TOKEN = new Keeper("cn.dev33.satoken.context.SaHolder");
   private static final Keeper KEYCLOAK = new Keeper("org.keycloak.utils.KeycloakSessionUtil");
   private static final Keeper SONARQUBE = new Keeper("org.sonar.server.user.ThreadLocalUserSession");
   private static final Keeper DATAEASE = new Keeper("io.dataease.utils.AuthUtils");
@@ -25,7 +26,7 @@ public final class Login {
   private static final Keeper CLOJURE_NAME = new Keeper("clojure.lang.Symbol");
   private static final Keeper CLOJURE_VARIABLE = new Keeper("clojure.lang.Var");
   private static final Keeper METABASE = new Keeper("metabase.api.common__init");
-  private static final List<Keeper> KEEPERS = List.of(SPRING_SECURITY, SHIRO, SURENESS, KEYCLOAK, SONARQUBE, DATAEASE, DATAEASE_LICENSE, CLOJURE_NAME, CLOJURE_VARIABLE, METABASE);
+  private static final List<Keeper> KEEPERS = List.of(SPRING_SECURITY, SHIRO, SURENESS, SA_TOKEN, KEYCLOAK, SONARQUBE, DATAEASE, DATAEASE_LICENSE, CLOJURE_NAME, CLOJURE_VARIABLE, METABASE);
 
   // Products with a login of their own keep whom they let in under a name of their own. One belongs here when the product sets
   // it only after it has checked who the client is, and never for a guest.
@@ -144,8 +145,7 @@ public final class Login {
   /** The login of a program on Reactor has checked who sent {@code exchange}, and {@code context} says it. */
   public static void checked(Object exchange, Object context) {
     Caller client = whoHas(Ask.of(context, "getAuthentication"));
-    Object request = Ask.of(exchange, "getRequest");
-    if (client != Caller.NOT_KNOWN && Ask.of(request, "getRemoteAddress") instanceof InetSocketAddress address) Arrivals.known(address, Ask.text(Ask.of(request, "getURI"), "getRawPath"), client);
+    if (client != Caller.NOT_KNOWN) says(client, Ask.of(exchange, "getRequest"), "getURI");
   }
 
   /** Undertow's own login has checked who sent {@code exchange}. The management of WildFly has that login and no servlets. */
@@ -182,7 +182,7 @@ public final class Login {
 
   /** Kestra has compared the name and the password that {@code request} brings with those of its only user. */
   public static void inKestra(boolean isRight, Object request) {
-    if (isRight) note(Ask.of(request, "getRemoteAddress"), Ask.text(Ask.of(request, "getUri"), "getRawPath"), request);
+    if (isRight) says(Caller.LET_IN, request, "getUri");
   }
 
   /** Elasticsearch has found out for whom it does the work of {@code context}. Only the work on a request from outside has an address there. */
@@ -205,9 +205,12 @@ public final class Login {
     if (Ask.of(session, "getUser") != null) letIn();
   }
 
-  /** A program says to JAX-RS for whom the request of this thread is. Like a servlet it has no user for a guest. */
-  public static void inContext(Object context) {
-    if (Ask.of(context, "getUserPrincipal") != null) letIn();
+  /** A program says to JAX-RS for whom {@code request} is. Like a servlet it has no user for a guest. Quarkus has Vert.x Web below that and no servlets. */
+  public static void inContext(Object request, Object context) {
+    Object user = Ask.of(context, "getUserPrincipal");
+    if (user == null) return;
+    letIn();
+    inVertx(Ask.of(request, "getServerRequestContext", "getContext"), user);
   }
 
   /** Dependency-Track 4 keeps the owner of the right key or token with the request of this thread. */
@@ -215,11 +218,55 @@ public final class Login {
     if (Ask.with(request, "getProperty", "Principal") != null) letIn();
   }
 
+  /**
+   * Sa-Token has found the number of {@code user} under the token of the request of this thread. While the program works in the
+   * name of somebody else, it answers with that one, whoever the client is.
+   */
+  public static void inSaToken(Object user, Object logic) {
+    // A program asks this again and again for one request.
+    if (user == null || OhMyRaspHooks.currentRequest().caller() == Caller.LET_IN) return;
+    if (Boolean.FALSE.equals(Ask.of(logic, "isSwitch"))) says(Caller.LET_IN, Ask.of(SA_TOKEN.type(), "getRequest", "getSource"), "getURI");
+  }
+
+  /** pac4j has {@code profiles} of whoever sent the request of this thread. Where a program lets guests pass, they have one, too. */
+  public static void inPac4j(Object profiles) {
+    if (profiles instanceof Map<?, ?> known) for (Object each : known.values()) if (each != null && !isAnonymous(each)) letIn();
+  }
+
+  /**
+   * A login has checked who {@code user} is, and Vert.x Web keeps him with the request. Quarkus has a user for a guest, too. So has
+   * pac4j, which does not say in every version whether there is anybody.
+   */
+  public static void inVertx(Object context, Object user) {
+    if (user == null || isOf("org.pac4j.vertx.auth.Pac4jUser", user)) return;
+    Caller client = Boolean.TRUE.equals(Ask.of(user, "getSecurityIdentity", "isAnonymous")) ? Caller.NOT_KNOWN : Caller.LET_IN;
+    Object request = Ask.of(context, "request");
+    if (Ask.of(request, "connection", "channel", "remoteAddress") instanceof InetSocketAddress address) Arrivals.known(address, Ask.text(request, "path"), client);
+  }
+
+  /** Micronaut Security has asked everything that can tell who sent {@code request}, and {@code user} is null when nobody knows him. */
+  public static void inMicronaut(Object request, Object user) {
+    says(user == null ? Caller.NOT_KNOWN : Caller.LET_IN, request, "getUri");
+  }
+
   /** Whoever sent the request of this thread has proved who he is. Threads that help with it know only the message, so that says it too. */
   private static void letIn() {
     RequestContext request = OhMyRaspHooks.currentRequest();
     request.setCaller(Caller.LET_IN);
     if (ServedRequest.is(request)) Arrivals.known(ServedRequest.object(), Caller.LET_IN);
+  }
+
+  /**
+   * A login says who sent {@code request}, which is one of Spring or Micronaut. Where they have no servlets it says itself from where it came.
+   *
+   * @param client {@code NOT_KNOWN} when the login has looked for him and found nobody
+   * @param address how they call the address of the page
+   */
+  private static void says(Caller client, Object request, String address) {
+    if (client == Caller.LET_IN) letIn();
+    // When a server in front names the client in a header, Spring may take him for the one who connected. Netty below it knows better.
+    Object connected = Ask.of(request, "getNativeRequest", "connectionRemoteAddress");
+    if ((connected == null ? Ask.of(request, "getRemoteAddress") : connected) instanceof InetSocketAddress from) Arrivals.known(from, Ask.text(Ask.of(request, address), "getRawPath"), client);
   }
 
   private static Object clientOf(Object served) {
