@@ -183,7 +183,8 @@ def use(product):
     directory = product.machine("ldap", "rroemhild/test-openldap:2.1")
     product.start(IMAGE, 8080, java="JAVA_OPTS", ready="/login", options=("--restart=on-failure",))
 
-    product.does("is set up with its wizard")
+    # It fetches nearly a hundred plugins, and how long that takes is up to the Internet.
+    product.does("is set up with its wizard", seconds=900)
     admin = login(product, "admin", product.within("", "cat", "/var/jenkins_home/secrets/initialAdminPassword").strip())
     admin.get("/updateCenter/connectionStatus?siteId=default", says="ok")
     admin.get("/setupWizard/platformPluginList", says="workflow-aggregator")

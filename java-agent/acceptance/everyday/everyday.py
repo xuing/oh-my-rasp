@@ -404,10 +404,10 @@ class Product:
         """A user that is no person with a browser."""
         return self.user(basic, is_program=True, **headers)
 
-    def does(self, what: str) -> None:
+    def does(self, what: str, seconds: int = PATIENCE) -> None:
         """Says what its user does next. What the agent reports from now on belongs to it. He does not wait forever."""
         self.steps.append((time.time(), what))
-        signal.alarm(PATIENCE)
+        signal.alarm(seconds)
 
     def events(self) -> list[dict]:
         log = self.out / "events.jsonl"
@@ -443,7 +443,7 @@ def networks() -> None:
 
 
 def gives_up(*_: object) -> None:
-    raise Refused(f"it was not done after {PATIENCE} s")
+    raise Refused("it was not done in time")
 
 
 def run(name: str, agent: Path | None, blocks: bool, keep: bool, crowd: bool = False) -> bool:
