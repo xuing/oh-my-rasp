@@ -48,6 +48,7 @@ Written.takeApart: edge of from < to (2)
 
 == The breakage does once more what was done: it cuts a text at its own length, moves an end to where it is, finds the same sign again, or adds the whole text as a piece of itself.
 Index.add: edge of text.length() > LONGEST
+Index.standTogether: edge of end < at
 WebPath.hasSegmentOfDots: edge of end > at
 Written.addPieces: edge of end - from < piece.to - piece.from
 Written.addSettings: edge of equals < line
@@ -83,7 +84,7 @@ Commands.inScript: edge of part.inKnown(script, 0) >= 0
 Commands.decidedBy: edge of to - from > 1
 
 == No sign that escapes stands in front of the token, or it would belong to it.
-Commands.escapesNext: edge of from > token.from()
+Commands.isEscaped: edge of from > token.from()
 
 == Nothing stands behind it in his text, and nothing is found everywhere.
 Part.isMentioned: edge of end + 1 >= known.length()
@@ -93,6 +94,9 @@ Part.sent: edge of to > from
 
 == What is left of the part there is empty, and nothing decides nothing.
 Part.touches: edge of this.from < to
+
+== The sign there is one that both have in common, and the next question says so.
+Index.findMost: edge of before > from
 
 
 # 3. Only the time changes.
@@ -209,6 +213,7 @@ Index.explains: edge of ++lines > LINES
 Index.explains: edge of left > 0
 Index.isPiece: edge of 4 * length(value) <= 3 * sourceOf(value).text().length()
 Index.setOwn: edge of statements.size() < STATEMENTS
+Index.standTogether: edge of end + last.length() - at <= 2 * (to - from)
 Lexer.isLost: edge of misses > MOST
 Lexer.next: edge of within > MOST
 Part.isNoise: edge of known.length() < SURE

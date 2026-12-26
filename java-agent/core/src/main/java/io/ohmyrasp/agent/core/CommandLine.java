@@ -111,7 +111,7 @@ record CommandLine(List<String> words, int program, int option, int script, int 
     int last = words.size() - 1;
     for (int at = program; at < Math.min(last, program + SEARCHED); at++) {
       Runner known = runner(words.get(at));
-      if (known == null || known.language == null || at > program && !isInstalled(words.get(at))) continue;
+      if (known == null || at > program && !isInstalled(words.get(at))) continue;
       Behind behind = known.behind(words, at);
       // A word such as script may also be what another program looks for.
       boolean isRun = at == program || !known.has("~");

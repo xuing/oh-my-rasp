@@ -268,18 +268,18 @@ final class Commands {
       Token token = tokens.list().get(i);
       if (token.kind() == Kind.SYMBOL || token.kind() == Kind.COMMENT && !inside) return true;
       if (token.kind() == Kind.LITERAL && (!inside && !part.covers(token.from(), token.to()) || expands(token, part))) return true;
-      if (part.known() != null && part.to() < token.to() && escapesNext(token, part.to())) return true;
+      // The sign behind the part means nothing any more when the part ends with the one that takes this away.
+      if (part.known() != null && part.to() < token.to() && isEscaped(token, part.to()) && tokens.text().charAt(part.to()) != tokens.language().escape) return true;
     }
     return false;
   }
 
-  /** Whether the sign behind the part means nothing any more, because the part ends with the one that takes this away. */
-  private boolean escapesNext(Token token, int to) {
-    String script = tokens.text();
-    int escape = token.kind() == Kind.LITERAL ? tokens.language().escapeIn(script.charAt(token.from())) : tokens.language().escape;
-    int from = to;
-    while (from > token.from() && script.charAt(from - 1) == escape) from--;
-    return (to - from) % 2 != 0 && script.charAt(to) != escape;
+  /** Whether what stands in front of {@code at} in the token takes away what the sign there means. */
+  private boolean isEscaped(Token token, int at) {
+    int escape = token.kind() == Kind.LITERAL ? tokens.language().escapeIn(tokens.text().charAt(token.from())) : tokens.language().escape;
+    int from = at;
+    while (from > token.from() && tokens.text().charAt(from - 1) == escape) from--;
+    return (at - from) % 2 != 0;
   }
 
   /**
@@ -298,7 +298,7 @@ final class Commands {
   private boolean expands(Token literal, Part part) {
     String script = tokens.text();
     if (tokens.language().expands.get(0).indexOf(script.charAt(literal.from())) < 0) return false;
-    for (int i = Math.max(literal.from(), part.from()); i < Math.min(literal.to(), part.to()); i++) {
+    for (int i = Math.max(literal.from(), part.from()) + (isEscaped(literal, part.from()) ? 1 : 0); i < Math.min(literal.to(), part.to()); i++) {
       char c = script.charAt(i);
       if (c == tokens.language().escape) i++;
       else if (c == '`' || c == '$' && i + 1 < script.length() && "({".indexOf(script.charAt(i + 1)) >= 0) return true;

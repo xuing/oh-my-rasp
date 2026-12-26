@@ -35,8 +35,8 @@ public enum Language {
   /** Text with expressions behind an at sign. */
   TEMPLATE_AT(EXPRESSION, List.of(""), "@{", "@"),
   /** A POSIX shell. */
-  SHELL(Use.COMMANDS, "'\"", List.of("\""), '\\', List.of("#"), "/.-+:=,@%^~*?[]{}!"),
-  POWERSHELL(Use.COMMANDS, "'\"", List.of("\""), '`', List.of("#"), "/.-+:=,@%^~*?[]{}!\\"),
+  SHELL(Use.COMMANDS, "'\"", List.of("\""), '\\', List.of("#"), "/.-+:=,@%^~*?[]{}!#"),
+  POWERSHELL(Use.COMMANDS, "'\"", List.of("\""), '`', List.of("#"), "/.-+:=,@%^~*?[]{}!#\\"),
   /** The command interpreter of Windows. */
   WINDOWS_SHELL(Use.COMMANDS, "\"", List.of(""), '^', List.of(), "/.-+:=,@~*?[]{}!'$\\#`");
 

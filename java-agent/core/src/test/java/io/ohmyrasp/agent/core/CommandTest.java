@@ -60,7 +60,7 @@ class CommandTest {
   /** The program puts the name into a small program for one of these. */
   @Test
   void everyInterpreterReadsItsProgram() {
-    for (String before : List.of("perl -ne", "ruby -ne", "python3 -Ic", "python3.12 -W ignore -c", "Rscript -e", "awk", "awk -F :", "node --eval")) command(before, "show('kim'); run('id')", "kim'); run('id')").isBlocked(Choice.COMMAND_GRAMMAR);
+    for (String before : List.of("perl -Mextra -e", "perl -ne", "ruby -ne", "python3 -Ic", "python3.12 -W ignore -c", "Rscript -e", "awk", "awk -F :", "node --eval")) command(before, "show('kim'); run('id')", "kim'); run('id')").isBlocked(Choice.COMMAND_GRAMMAR);
   }
 
   /** In a script the name of the program is not always the first word. */
@@ -95,6 +95,8 @@ class CommandTest {
   void notEveryWordWithADashIsAnOption() {
     command("curl example.com -d", "-5 to 10", "-5 to 10").isAllowed();
     command("java -cp a.jar", "cap", "cap").isAllowed();
+    command("java -cp a.jar", "-javaagent:/tmp/x.jar", "-javaagent:/tmp/x.jar").isBlocked(Choice.COMMAND_GRAMMAR);
+    start("sh", "-c", "date --exec; git log").sends("query name", "--exec").writes("sh", "-c", "date ", "; git log").isAllowed();
     command("tar cf a.tar --", "R&D", "R&D").isAllowed();
     command("sort a.txt", "-o=/tmp/x", "-o=/tmp/x").isBlocked(Choice.COMMAND_GRAMMAR);
   }
@@ -115,6 +117,9 @@ class CommandTest {
       command("su app", option + "whoami --version", "whoami --version").isBlocked(Choice.RUN_SCRIPT);
     }
     start("su", "app", "--command=date").sends("query name", "command").writes("su", "app", "date").isAllowed();
+    for (String quote : List.of("", "'", "\"")) {
+      start("sh", "-c", "su app --command=" + quote + "id" + quote).sends("query name", "id").writes("sh", "-c", "su app --command=" + quote, quote).isBlocked(Choice.RUN_SCRIPT);
+    }
     for (String quote : List.of("\"", "'")) {
       String before = "su app --command=" + quote + "ping ";
       start("sh", "-c", before + "8.8.8.8; id" + quote + " > a.txt").sends("query name", "8.8.8.8; id").writes("sh", "-c", before, quote + " > a.txt").isBlocked(Choice.COMMAND_GRAMMAR);
@@ -151,6 +156,8 @@ class CommandTest {
       command(before, "kim.txt|sort", "kim.txt|sort").isBlocked(Choice.COMMAND_GRAMMAR);
     }
     command("watch sudo -u app", "/tmp/a", "/tmp/a").isBlocked(Choice.RUN_SCRIPT);
+    // He named the program, and the program its option.
+    start("ssh", "db", "/tmp/a", "-l").sends("query name", "/tmp/a").writes("ssh", "db", "-l").byUser().isBlocked(Choice.START_PROGRAM);
   }
 
   /** The names of some programs are words like any other. */

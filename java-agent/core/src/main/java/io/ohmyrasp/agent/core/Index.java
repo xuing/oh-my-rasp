@@ -464,7 +464,7 @@ public final class Index {
     String last = text.substring(common.previousClearBit(to - 1) + 1, to);
     for (int at = sent.indexOf(first), end = -1; at >= 0; at = sent.indexOf(first, at + 1)) {
       if (end < at) end = sent.indexOf(last, at);
-      if (end < 0) return false;
+      if (end == -1) return false;
       if (end + last.length() - at <= 2 * (to - from)) return true;
     }
     return false;
