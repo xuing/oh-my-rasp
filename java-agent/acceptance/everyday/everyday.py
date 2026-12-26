@@ -344,8 +344,18 @@ class Product:
         signal.alarm(PATIENCE)
 
     def events(self) -> list[dict]:
+        """What the agent reported in its file, and what it could only say on the console, as in Elasticsearch, which lets nobody write files."""
         log = self.out / "events.jsonl"
-        return [json.loads(line) for line in log.read_text(errors="replace").splitlines() if line.startswith("{")] if log.is_file() else []
+        found = [json.loads(line) for line in log.read_text(errors="replace").splitlines() if line.startswith("{")] if log.is_file() else []
+        for line in self.log().splitlines():
+            try:
+                said = str(json.loads(line).get("message", "")) if line.startswith("{") else line
+                event = json.JSONDecoder().raw_decode(said, said.index("[OHMYRASP] {") + 11)[0]
+            except ValueError:
+                continue  # nothing of the agent, or cut short
+            if event not in found:
+                found.append(event)
+        return found
 
     def step_at(self, moment: float) -> str:
         return [what for started, what in self.steps if started <= moment][-1]
