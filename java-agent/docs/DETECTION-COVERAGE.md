@@ -8,7 +8,7 @@
 
 | Metric | Count |
 |--------|------:|
-| Hook modules (places where the agent watches) | 22 |
+| Hook modules (places where the agent watches) | 23 |
 | Rules | 40 |
 | Rules that the rule cases show at work | 25 |
 | End-to-end vulnerability acceptance scenarios | 140 |
@@ -20,12 +20,13 @@ The modules that `HookRegistry` installs. Each adds calls to the methods that ca
 | Hook module | What it watches |
 |-------------|-----------------|
 | `AgentReachHookModule` | Lets every class loader of the program find the agent. Those of OSGi and of some application servers know only what their module asks for, so code that we change could not call us there. A loader is asked for a class through `loadClass`, whatever it does then. |
+| `OwnRightsHookModule` | Lets the agent do its own work in a program that guards its files against classes which it does not know. The agent could write no event there, and would never hear that somebody switched it to another mode. |
 | `EntranceHookModule` | Where a server hands a request to the program. Whatever it calls is found by the shape of the method, so no list of products is needed. The first of these calls on a thread is where the request comes in, and the others change nothing. |
 | `ParameterHookModule` | The program asks a request for its parameters, and we see what it gets. We never ask ourselves, because asking makes the server read the body, with whatever settings it has by then. |
 | `CipherHookModule` | What a program decrypts, which a client may have encrypted for it, and what it signs, which shows whether its secret is a published one. |
 | `RequestBodyHookModule` | The program reads the body of a request: the stream that a server or a filter gives it, or the reader of Tomcat. |
 | `WebFluxHookModule` | Spring without servlets. It returns the work for a request and does it later, in other threads. |
-| `LoginHookModule` | Logins of servers that serve more than servlets. Each knows the connection of the one whom it let in. |
+| `LoginHookModule` | Logins of servers that serve more than servlets, where each knows the connection of the one whom it let in, and of one that keeps him to itself. |
 | `ArrivalHookModule` | Where bytes come in from others. Every server reads from one of these, whichever protocol it speaks. |
 | `ProcessHookModule` | Every way of the platform to start a program ends in one method. A few libraries have a way of their own. |
 | `LoadHookModule` | Where a program gets code or whole objects from: a directory, a class loader, a library, a configuration that names classes. |

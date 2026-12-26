@@ -790,6 +790,12 @@ versions = ["5.0.0.Final", "5.0.32.Final"]
 why = "The command line of WildFly and remote EJBs. 5.0 came with WildFly 11 and Elytron; an older connection does not say whose it is."
 
 [[library]]
+group = "org.elasticsearch"
+artifact = "elasticsearch-entitlement"
+versions = ["8.18.0", "8.19.27", "9.0.0", "9.6.0"]
+why = "What guards the files of Elasticsearch in place of a security manager: the first that asks one method, the last of each line, and 9.0."
+
+[[library]]
 group = "org.glassfish.main.admin"
 artifact = "admin-util"
 versions = ["4.1.2", "5.1.0", "7.0.26", "8.0.5"]

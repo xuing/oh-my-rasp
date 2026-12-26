@@ -12,6 +12,7 @@ import java.util.regex.Pattern;
 public final class HookRegistry {
   private static final HookRegistry DEFAULT = new HookRegistry(List.of(
       new AgentReachHookModule(),
+      new OwnRightsHookModule(),
       // Where a request comes in, and what the program learns from it.
       new EntranceHookModule(),
       new ParameterHookModule(),

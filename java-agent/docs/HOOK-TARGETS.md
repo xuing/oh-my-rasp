@@ -341,6 +341,10 @@ before the hooked code existed). `never`: not reported.
 | `io.undertow:undertow-core` | 2.4.4.Final | 1 |
 | `org.jboss.remoting:jboss-remoting` | 5.0.0.Final | 1 |
 | `org.jboss.remoting:jboss-remoting` | 5.0.32.Final | 1 |
+| `org.elasticsearch:elasticsearch-entitlement` | 8.18.0 | 1 |
+| `org.elasticsearch:elasticsearch-entitlement` | 8.19.27 | 1 |
+| `org.elasticsearch:elasticsearch-entitlement` | 9.0.0 | 1 |
+| `org.elasticsearch:elasticsearch-entitlement` | 9.6.0 | 1 |
 | `org.glassfish.main.admin:admin-util` | 4.1.2 | 1 |
 | `org.glassfish.main.admin:admin-util` | 5.1.0 | 1 |
 | `org.glassfish.main.admin:admin-util` | 7.0.26 | 1 |
