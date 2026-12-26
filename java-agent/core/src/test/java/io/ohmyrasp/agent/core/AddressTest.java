@@ -150,11 +150,11 @@ class AddressTest {
     include("/srv/keys/shop.xml", "order.xml").sends("body", "<!ENTITY x SYSTEM '/srv/keys/shop.xml'>").isBlocked(Choice.READ_ELSEWHERE);
   }
 
-  /** Nobody outside writes a URL that Java writes in the same way. */
+  /** Java leaves out the two slashes in front of a host that is not there, and keeps those further in. */
   @Test
   void aFileIsFoundAsJavaWritesIt() {
     assertTrue(new Written("file:///srv/report.txt").all().knows("file:/srv/report.txt"));
-    connect("file:/etc/passwd#a//b").sends("query url", "file:///etc/passwd#a//b").isBlocked(Choice.READ_PRIVATE);
+    connect("file:/data/maps//report.txt").sends("query url", "file:///data/maps//report.txt").byStranger().isBlocked(Choice.READ_ELSEWHERE);
   }
 
   /** Java opens a socket to 127.0.0.1 when a program asks it for the host 2130706433, and that is all that can be seen there. */

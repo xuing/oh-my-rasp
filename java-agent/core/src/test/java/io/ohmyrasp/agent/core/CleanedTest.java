@@ -43,6 +43,14 @@ class CleanedTest {
     });
   }
 
+  /** So little is left of these that a program may have it, too. They are known as somebody writes them without quotes and in one line. */
+  @Test
+  void aShortTextIsKnownWithoutItsQuotesAndBlanks() {
+    for (String sent : List.of("5  or 1", "5 \n or 1", "5' or 1", "5 \"or 1")) {
+      sql("select name from goods where id = 5 or 1").sends("query id", sent).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    }
+  }
+
   /** A sign may stand behind his last word, and the statement ends there. */
   @Test
   void theSignsBesideHisWordsAreHisToo() {
