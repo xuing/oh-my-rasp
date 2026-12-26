@@ -203,6 +203,8 @@ def render_metrics(lang: str) -> str:
     benign = sum(case.kind == "benign" for case in rule_cases.load())
     ordinary = ordinary_operations()
     jdks = probed_jdks()
+    products = len(list((ACCEPTANCE / "everyday/products").glob("*.py")))
+    regression = "[regression.md](docs/development/regression.md)"
     coverage = "[DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md)"
     vulhub = "[vulhub-coverage.md](docs/development/vulhub-coverage.md)"
     allowed = ("[RULE-CASES.md](java-agent/docs/RULE-CASES.md), "
@@ -216,6 +218,7 @@ def render_metrics(lang: str) -> str:
             f"| 检测规则 | {rules} 条，其中 {covered} 条由规则用例验证：每条都有必须拦下的攻击和必须放行的相似操作 | {coverage} |",
             f"| 漏洞回放矩阵 | {scenarios} 个场景，覆盖 {roots} 个 [Vulhub](https://github.com/vulhub/vulhub) 组件根（追踪 {cves} 个 CVE） | {vulhub} |",
             f"| 必须放行的正常操作 | 每个受测 JDK 上运行 {benign} 个规则用例，单元测试里再判断 {ordinary} 个操作；拦下任何一个，测试就失败 | {allowed} |",
+            f"| 必须不受影响的真实产品 | {products} 个，按人们日常的用法使用，同时有陌生人在同一台服务器上输入各种文字 | {regression} |",
             f"| 运行时支持 | JDK 8 及之后的所有版本共用一个 JAR，自动化探针在 JDK {'、'.join(jdks[:-1])} 和 {jdks[-1]} 上运行它；兼容 `javax.servlet` 与 `jakarta.servlet` | {agent} |",
         ]
     else:
@@ -226,6 +229,7 @@ def render_metrics(lang: str) -> str:
             f"| Detection rules | {rules}, of which the rule cases show {covered} at work on attacks to stop and on look-alikes to allow | {coverage} |",
             f"| Exploit replay suite | {scenarios} scenarios across {roots} [Vulhub](https://github.com/vulhub/vulhub) roots ({cves} CVEs tracked) | {vulhub} |",
             f"| Ordinary use that must pass | {benign} rule cases on every tested JDK and {ordinary} more operations in the unit tests; stopping one fails the test | {allowed} |",
+            f"| Real products that must work as before | {products}, used as people do every day while strangers type into the same server | {regression} |",
             f"| Supported JVMs | One JAR for JDK 8 and later (`javax.servlet` & `jakarta.servlet`); probes run it on JDK {', '.join(jdks[:-1])}, and {jdks[-1]} | {agent} |",
         ]
     return "\n".join([REGION_BEGIN, *rows, REGION_END])
