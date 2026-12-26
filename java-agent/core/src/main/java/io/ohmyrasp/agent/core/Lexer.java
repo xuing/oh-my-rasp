@@ -146,8 +146,7 @@ final class Lexer {
         continue;
       }
       if (depth == 0 && closing == 0 && !(isName ? language.inWord(c) || c == '(' : ".([".indexOf(c) >= 0)) return at;
-      if ("([{".indexOf(c) >= 0) depth++;
-      else if (")]}".indexOf(c) >= 0) depth--;
+      depth += Tokens.bracket(c);
       isName = c == '.';
       at = next(at);
     }

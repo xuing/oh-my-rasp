@@ -71,7 +71,7 @@ public final class Written {
     Matcher line = LINE.matcher(text);
     boolean isSet = false;
     int end = from;
-    for (; end < to && line.region(end, to).lookingAt(); end = line.end()) isSet |= line.start(1) >= 0;
+    for (; end != to && line.region(end, to).lookingAt(); end = line.end()) isSet |= line.group(1) != null;
     return end == to && isSet;
   }
 
@@ -271,32 +271,25 @@ public final class Written {
     if (number >= 0) index.addClimb(number, 0, from, straight.length(), piece.isOwn);
   }
 
-  /**
-   * Adds the items of a list. That takes no room, so a list may be as long as somebody likes. When there is a list in each line,
-   * the last item of one and the first of the next stand between the same two separators.
-   */
+  /** Adds the items of a list, and of each item the lines. That takes no room, so a list may be as long as somebody likes. */
   private void addPieces(Piece piece, String separators) {
     int from = piece.from;
-    for (int at = from, line = -1, lastLine = -1; at <= piece.to; at++) {
+    for (int at = from, line = from; at <= piece.to; at++) {
       char c = at < piece.to ? piece.text.charAt(at) : separators.charAt(0);
-      if (c == '\n') {
-        line = line < from ? at : line;
-        lastLine = at;
-      }
-      if (separators.indexOf(c) < 0) continue;
+      boolean isEnd = separators.indexOf(c) >= 0;
+      if (!isEnd && c != '\n') continue;
+      addItem(piece, line, at);
+      line = at + 1;
+      if (!isEnd) continue;
       addItem(piece, from, at);
-      if (line >= from && line < at) {
-        addItem(piece, from, line);
-        addItem(piece, lastLine, at);
-      }
-      from = at + 1;
+      from = line;
     }
   }
 
   private void addItem(Piece piece, int from, int to) {
     while (from < to && piece.text.charAt(from) <= ' ') from++;
     while (from < to && piece.text.charAt(to - 1) <= ' ') to--;
-    if (to - from < piece.to - piece.from && !Kinds.isPlain(Kinds.in(piece.text, from, to))) index.add(piece.number, from, to, false);
+    if (!Kinds.isPlain(Kinds.in(piece.text, from, to))) index.add(piece.number, from, to, false);
   }
 
   /**
@@ -350,6 +343,11 @@ public final class Written {
     addValue(piece, from, to, isOwn);
   }
 
+  /** Adds what we only cut out. Nobody sent it as such, but a program may do the same. */
+  private void addCut(Piece piece, int from, int to) {
+    addTrimmed(piece, from, to, false);
+  }
+
   /** What stands behind the names in lines such as {@code home = /srv}. */
   private void addSettings(Piece piece) {
     int equals = -1;
@@ -361,7 +359,7 @@ public final class Written {
       int to = equals;
       while (from < to && piece.text.charAt(from) <= ' ') from++;
       while (from < to && piece.text.charAt(to - 1) <= ' ') to--;
-      if (equals < end && from < to && Kinds.isPlain(Kinds.in(piece.text, from, to))) addTrimmed(piece, equals + 1, end, false);
+      if (equals < end && from < to && Kinds.isPlain(Kinds.in(piece.text, from, to))) addCut(piece, equals + 1, end);
       line = end + 1;
     }
   }
@@ -374,7 +372,7 @@ public final class Written {
       head.region(at, end).lookingAt();
       int from = head.end();
       at = end + 1;
-      if (from == head.end(1)) addTrimmed(piece, from, end, false);
+      if (from == head.end(1)) addCut(piece, from, end);
       if (from == end || from == head.end(1)) continue;
       char first = piece.text.charAt(from);
       int close = first == '"' || first == '\'' ? endOfQuoted(piece, from) : piece.to;
@@ -387,16 +385,17 @@ public final class Written {
     }
   }
 
-  /** Adds the lines from {@code at} on that stand further in than {@code outside}, without the distance that all of them have. */
+  /** Adds the lines from {@code at} on that stand further in than {@code outside}, without the distance of the first. */
   private int addBlock(Piece piece, int at, int outside) {
     var block = new StringBuilder();
     int distance = 0;
     while (at < piece.to) {
       int end = Math.min(piece.next('\n', at) + 1, piece.to);
       int first = at;
-      while (first < end && piece.text.charAt(first) <= ' ') first++;
-      if (distance == 0) distance = first - at;
-      if (first < end && (first - at < distance || distance <= outside)) break;
+      while (first != end && piece.text.charAt(first) <= ' ') first++;
+      // A line without text belongs to the block, however short it is.
+      if (first != end && first - at <= outside) break;
+      if (first != end && distance == 0) distance = first - at;
       block.append(piece.text, Math.min(at + distance, first), end);
       at = end;
     }
@@ -430,19 +429,19 @@ public final class Written {
     int at = tag + 1;
     while (at < piece.to && UseFile.inPath(piece.text.charAt(at))) at++;
     // Some libraries write the class of an object there.
-    if (piece.text.substring(tag, at).indexOf('.') > 0) addValue(piece, tag + 1, at, piece.isOwn);
-    boolean isPlain = true;
+    if (piece.text.substring(tag, at).contains(".")) addValue(piece, tag + 1, at, piece.isOwn);
+    boolean isList = false;
     for (; at < piece.to && piece.text.charAt(at) != '>'; at++) {
       char c = piece.text.charAt(at);
       int end = c == '"' || c == '\'' ? piece.next(c, at + 1) : piece.to;
-      if (end < piece.to) {
+      if (end != piece.to) {
         addValue(piece, at + 1, end, piece.isOwn);
         at = end;
-      } else {
-        isPlain &= c <= ' ' || Part.isWordCharacter(c) || "=/?!:.-".indexOf(c) >= 0;
       }
+      isList |= c == ',' || c == ';' || c == '|';
     }
-    if (!isPlain) addTrimmed(piece, tag + 1, at, false);
+    // A program that divides a list does not ask whether it looks like a tag.
+    if (isList) addCut(piece, tag + 1, at);
     return at;
   }
 
@@ -450,10 +449,9 @@ public final class Written {
   private int addVerbatim(Piece piece, int from) {
     int end = from;
     while (piece.text.startsWith(VERBATIM, end)) {
-      int close = piece.next('>', end);
-      while (close < piece.to && !piece.text.startsWith("]]", close - 2)) close = piece.next('>', close + 1);
-      if (close == piece.to) return addRest(piece, end + VERBATIM.length());
-      end = close + 1;
+      while (end != piece.to && !piece.text.startsWith("]]>", end)) end++;
+      if (end == piece.to) return addRest(piece, from + VERBATIM.length());
+      end += 3;
     }
     String value = piece.text.substring(from + VERBATIM.length(), end - 3);
     if (value.contains(VERBATIM)) addForm(piece, value.replace("]]>" + VERBATIM, ""), piece.depth + 1, piece.decoded, piece.isOwn);
@@ -463,18 +461,17 @@ public final class Written {
 
   /** What nobody closes may go on behind what we know. */
   private int addRest(Piece piece, int from) {
-    addTrimmed(piece, from, piece.to, false);
+    addCut(piece, from, piece.to);
     return piece.to;
   }
 
   /** What a reader of JSON hands over: the texts. Some take words without quotes for texts, too. */
   private void addMembers(Piece piece) {
-    String text = piece.text;
     int word = piece.from;
+    boolean isWord = false; // whether one has begun, so that an apostrophe is a letter of it
     for (int at = piece.from; at < piece.to; at++) {
-      char c = text.charAt(at);
-      boolean isQuote = c == '"' || c == '\'' && isBlank(text, word, at);
-      if (isQuote) {
+      char c = piece.text.charAt(at);
+      if (c == '"' || c == '\'' && !isWord) {
         int end = endOfQuoted(piece, at);
         if (end == piece.to) {
           addRest(piece, at + 1);
@@ -484,15 +481,13 @@ public final class Written {
         at = end;
         word = end + 1;
       } else if ("{}[],:".indexOf(c) >= 0) {
-        addTrimmed(piece, word, at, false);
+        addCut(piece, word, at);
         word = at + 1;
+        isWord = false;
+      } else if (c > ' ') {
+        isWord = true;
       }
     }
-  }
-
-  private static boolean isBlank(String text, int from, int to) {
-    while (from < to && text.charAt(from) <= ' ') from++;
-    return from == to;
   }
 
   /** What stands in quotes in any other text. A sentence has quotes as well, and an apostrophe is a letter. */
@@ -595,7 +590,7 @@ public final class Written {
       mark(AMPERSAND, "&");
       mark(QUOTE, "'\"");
       mark(RETURN, "\r");
-      mark(LIST, ",;|");
+      mark(LIST, ",;|\n");
       mark(SPACE, " \t\r\n");
       mark(EQUALS, "=");
       mark(SLASH, "/\\");

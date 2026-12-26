@@ -163,6 +163,131 @@ class CopyTest {
     }
   }
 
+  /** He changes a line in the browser, and before that the script had been changed in the file. */
+  @Test
+  void aScriptMayHaveChangedOnBothSides() {
+    List<String> lines = List.of("print('begin')", "def goods = shop.findAll { it.price > 10 }", "for (each in goods) {", "  each.close(new Date())", "}", "mail.send('kim@shop.example', goods)", "print('begin')");
+    var versions = new LinkedHashMap<String, String>();
+    versions.put("the same", String.join("\n", lines) + "\n");
+    for (int line = 0; line < lines.size(); line++) {
+      var other = new ArrayList<>(lines);
+      other.add(line, "log.info('step')");
+      versions.put("more at " + line, String.join("\n", other) + "\n");
+      other.remove(line);
+      other.set(line, lines.get(line).replace("goods", "teas").replace("each", "tea").replace("print", "show").replace("}", "}; // all"));
+      versions.put("other " + line, String.join("\n", other) + "\n");
+      other.remove(line);
+      versions.put("without " + line, String.join("\n", other) + "\n");
+    }
+    versions.forEach((saved, program) -> versions.forEach((typed, sent) -> {
+      // Without one of these no bracket has its other half.
+      if (saved.equals("without 2") || saved.equals("without 4")) return;
+      if (Seen.script(program).sends("form script", sent).byUser().judged().action() != Action.RECORD) differences.add("saved " + saved + ", typed " + typed + ", somebody who was let in");
+      if (Seen.script(program).sends("form script", sent).byStranger().judged().action() != Action.BLOCK) differences.add("saved " + saved + ", typed " + typed + ", a stranger");
+    }));
+    assertEquals(List.of(), differences);
+  }
+
+  /** He gives a thing another name, and it stands in nearly every line. */
+  @Test
+  void somebodyMayRenameWhatHisScriptUses() {
+    for (String line : List.of("def goods = shop.all()", "log.info('goods: ' + goods.size() + ' of ' + goods.total() + ' goods')")) {
+      String script = line + "\ngoods.each { it.close(new Date()) }\ngoods.clear()\n" + line;
+      for (String program : List.of("§", "def run(shop) {\n  §\n}\n")) {
+        Seen seen = Seen.script(program.replace("§", script)).sends("form name", "it.close").sends("form script", script.replace("goods", "teas"));
+        seen.byUser().isRecorded(Choice.WRITE_CODE);
+        seen.byStranger().isBlocked(Choice.WRITE_CODE);
+      }
+    }
+  }
+
+  private final List<String> differences = new ArrayList<>();
+  private static final String GOODS = "def goods = shop.findAll { it.price > 10 }\nfor (each in goods) {\n  each.close(new Date())\n}\nmail.send('kim@shop.example', goods)";
+
+  /** A wiki takes the script out of a page, and writes the title of the page into lines of its own. */
+  @Test
+  void hisValuesMayStandInLinesOfTheProgram() {
+    for (String page : List.of("= Weekly report =\n\n{{groovy}}\n§\n{{/groovy}}\n", "{{groovy}}\n§\n{{/groovy}}\n\nWeekly report\n", "Weekly report\n§", "§\nWeekly report")) {
+      for (String program : List.of("§\n", "// page 'Weekly report', made by the wiki\n§\n", "§\n// page 'Weekly report', made by the wiki\n", "// page 'Weekly report', made by the wiki\n§\n// end of 'Weekly report', made by the wiki\n",
+          "log.info('Weekly report');\nstart()\n\n§\n", "start()\n§\nstop()\nlog.info('Weekly report');\n")) {
+        for (String typed : List.of(GOODS, GOODS.replace("10", "${ price }"), GOODS.replace("10", "${ price }").replace("kim@", "${ who }@"), GOODS.replace("each.close(new Date())", "each.check()"))) {
+          Seen.script(program.replace("§", GOODS)).sends("form page", page.replace("§", typed)).byUser().isRecorded(Choice.WRITE_CODE);
+          Seen.script(program.replace("§", GOODS)).sends("form page", page.replace("§", typed)).byStranger().isBlocked(Choice.WRITE_CODE);
+          // He sends the script by itself as well.
+          Seen.script(program.replace("§", GOODS)).sends("form script", GOODS).sends("form page", page.replace("§", typed)).byUser().isRecorded(Choice.WRITE_CODE);
+        }
+      }
+    }
+    // He may write the script, and that does not allow him to leave the place of the title.
+    String title = "x'); shop.wipe(); print('";
+    Seen.script("log.info('" + title + "');\n" + GOODS + "\n").sends("form page", "= " + title + " =\n\n{{groovy}}\n" + GOODS + "\n{{/groovy}}\n").byUser().isBlocked(Choice.WRITE_CODE);
+    Seen.script(GOODS + "\nlog.info('" + title + "');\n").sends("form page", "{{groovy}}\n" + GOODS + "\n{{/groovy}}\n\n" + title + "\n").byUser().isBlocked(Choice.WRITE_CODE);
+  }
+
+  /** Most of a long program is not his, but nearly all that he wrote is there. The program may stand in one line. */
+  @Test
+  void aShortScriptInALongProgramIsHis() {
+    String around = "import a.B\n" + "orders.lock(new Date())\ntools.each { it.open(orders) }\norders.check(tools)\n".repeat(4);
+    for (String[] typed : new String[][] {{"teas.close(${ which }); teas.open(); teas.count()", "teas.close(5); teas.open(); teas.count()"}, {"import a.B\nteas.close(7); teas.open(); teas.count()", "teas.close(7); teas.open(); teas.count()"}}) {
+      for (String program : List.of(around + typed[1] + "\n" + around, (around + typed[1] + "\n" + around).replace("\n", "; "))) {
+        Seen.script(program).sends("form script", typed[0]).byUser().isRecorded(Choice.WRITE_CODE);
+        Seen.script(program).sends("form script", typed[0]).byStranger().isBlocked(Choice.WRITE_CODE);
+      }
+    }
+  }
+
+  /** The program puts an expression of his into a line of its own, with a value in the place that he left open. */
+  @Test
+  void anExpressionWithAPlaceIsHisInALineOfTheProgram() {
+    String around = "orders.lock(new Date())\ntools.each { it.open(orders) }\norders.check(tools)\n".repeat(4);
+    Seen seen = Seen.script(around + "x = teas.load(5).first() + cups.load(7).first();\n" + around).sends("form field", "teas.load(${ id }).first() + cups.load(7).first()");
+    seen.byStranger().isBlocked(Choice.WRITE_CODE);
+    seen.byUser().isRecorded(Choice.WRITE_CODE);
+  }
+
+  /** People write about programs, and name what these call. */
+  @Test
+  void whoeverMentionsTheCallsOfAProgramDidNotWriteIt() {
+    for (String mail : List.of("shop.close() and shop.open()", "first shop.close(), then later shop.open()", "please call shop.close() today, and when we have counted all of the teas and cups, call shop.open() again", "I wonder about shop.close() or shop.open()\nin it")) {
+      for (String program : List.of("shop.close()\nshop.open()\n", "shop.close(); " + "teas.count(5); ".repeat(4) + "shop.open()", "run { shop.close(); }\nrun { shop.open(); }\n")) Seen.script(program).isNotBlamedOn(mail);
+    }
+    Seen.script("shop.close(); shop.open()").isNotBlamedOn("please call shop.close() today, and when we have counted all of the teas and cups that are left, call shop.open() again");
+    // Whoever says it twice has not written more of the program.
+    for (String end : List.of(".open()", ".openAll()")) {
+      Seen.script("shop.list(teas.load(5).first())" + end + "; orders.lock(new Date()); orders.print(teas)").isNotBlamedOn("why shop.list(teas.load(5).first() or teas.load(5).first())" + end + " and not another one?");
+    }
+  }
+
+  /** A line of code in a sentence, and the end of one method with the beginning of the next, are no script of his. */
+  @Test
+  void whoeverQuotesALineDidNotWriteTheProgram() {
+    String library = "var total = 1;\n".repeat(100);
+    String line = "return words.join('-') + shop.sum(5, 7).toString().trim() + shop.load(name).trim();";
+    for (String text : List.of("In there I found: §\nWhat is it good for?", "In there I found\n§ and that is all.")) Seen.script(library + line + "\n" + library).isNotBlamedOn(text.replace("§", line));
+    for (String piece : List.of(line + "\n}", line + "\n}\nfunction load(name) {\n  var words = shop.load(name).split(' ');")) {
+      Seen.script(library + piece + "\n" + library).isNotBlamedOn("In there I found\n" + piece + "\nWhat is it good for? Can anybody help me with it, please?");
+    }
+  }
+
+  /** What the program writes into the last line behind his script is not his, whether he has changed the script since or not. */
+  @Test
+  void aProgramMayGoOnInTheLineOfHisScript() {
+    for (String typed : List.of(GOODS, GOODS.replace("each.close(new Date())", "each.check()"))) {
+      for (String program : List.of("§.wipe()", "§ + 5", "5 + §")) Seen.script(program.replace("§", GOODS)).sends("form script", typed).byUser().isBlocked(Choice.WRITE_CODE);
+      for (String program : List.of("§; shop.wipe()", "shop.wipe(); §", "run { § }")) Seen.script(program.replace("§", GOODS)).sends("form script", typed).byUser().isRecorded(Choice.WRITE_CODE);
+    }
+  }
+
+  /** A script begins and ends with calls of a library, and he may write them in another way than the program does. */
+  @Test
+  void aProgramMayBeginAScriptInAnotherWay() {
+    String own = "onReady(() => {\n  show(a.load());\n  shop.close();\n  shop.count(5);\n});";
+    String library = "var total = 1;\n".repeat(20);
+    for (String around : List.of("", library)) Seen.script(around + own.replace("onReady(() => {", "$(document).ready(function() {") + "\n" + around).sends("form script", own).byUser().isRecorded(Choice.WRITE_CODE);
+    // A value beside it is no script, and a short one is his however the program writes it.
+    Seen.script("log('tea for Kim'); a.b( 5 ); shop.close(); orders.lock(new Date()); orders.check(shop)").sends("body", "{\"note\": \"tea for Kim\", \"code\": \"a.b(5)\"}").byStranger().isBlocked(Choice.WRITE_CODE);
+  }
+
   /** However many places he leaves open for the program, it is still his script. */
   @Test
   void aScriptWithManyPlacesIsStillHis() {
@@ -193,7 +318,7 @@ class CopyTest {
   void linesThatWereCopiedAreHis() {
     String code = "function greet(name) {\n  var words = shop.load(name).split(' ');\n  return words.join('-') + shop.sum(5);\n}";
     String library = "var total = 1;\n".repeat(100);
-    for (String around : List.of("== greet ==\n§\n== end ==", "%start\n  §\n%end\n" + "Some words about that. ".repeat(20), "Please run this for me, it is what we talked about last week when you asked for it:\n\n§\n")) {
+    for (String around : List.of("Please run this;\n§\nvar is a word in it. " + "Some words about that. ".repeat(20), "== greet ==\n§\n== end ==", "%start\n  §\n%end\n" + "Some words about that. ".repeat(20), "Please run this for me, it is what we talked about last week when you asked for it:\n\n§\n")) {
       String sent = around.replace("§", around.contains("  §") ? code.replace("\n", "\n  ") : code);
       Seen.script(library + code + "\n" + library).sends("form text", sent).byStranger().isBlocked(Choice.WRITE_CODE);
       Seen.script(library + code + "\n" + library).sends("form text", sent).byUser().isRecorded(Choice.WRITE_CODE);
@@ -252,6 +377,14 @@ class CopyTest {
     // He wrote all that he could, and the program added to his last word, or to his first.
     Seen.script("orders.load(5); teaShop.close()").sends("form name", "orders.load(5); tea").isBlocked(Choice.WRITE_CODE);
     Seen.script("myorders.load(5); tea.close()").sends("form name", "orders.load(5); tea").isBlocked(Choice.WRITE_CODE);
+    // The same when the program writes it with other blanks, and when it has cut his words.
+    for (String program : List.of("shop.orders.load( 5 );teaShop.close()", "myorders.load( 5 );tea.close()", "ers.load( 5 );tea.close(); cups.close()", "shop.orders.load( 5 );te")) Seen.script(program).sends("form name", "orders.load(5); tea").isBlocked(Choice.WRITE_CODE);
+    Seen.script("shop.orders.load( 5 );teapotsOfKim.close(); cups.close()").sends("form name", "orders.load(5); teapots").isBlocked(Choice.WRITE_CODE);
+    // Only one of them goes on, and the program begins or ends with it.
+    Seen.script("shutdown(5); a.load(5)").isNotBlamedOn("please call shutdownAll(5) today");
+    Seen.script("a.load(5); b = shutdown").isNotBlamedOn("the option preshutdown says that");
+    Seen.compile("class A { void set() { client.recreate().creatingParentContainers(); } }").isNotBlamedOn("why create().creatingParentContainers()?");
+    Seen.compile("class A { void set() { client.create().creatingParentContainers(); } }").isNotBlamedOn("client.create().creatingParentContainersIfNeeded()?");
   }
 
   /** Whoever fills in a value may not leave his place, however much of the script he wrote that way, and whoever he is. */

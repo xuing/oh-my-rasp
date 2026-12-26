@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.ohmyrasp.agent.hook.KnownVulnerabilities;
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadMXBean;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.nio.file.Files;
@@ -26,6 +28,7 @@ import org.junit.jupiter.api.Test;
  * here, made of what it looks for itself.
  */
 class PatternsTest {
+  private static final ThreadMXBean CLOCK = ManagementFactory.getThreadMXBean();
   private static final int LENGTH = 1 << 14;
   /** A pattern that reads such a text once or a few times needs about a hundredth of this. */
   private static final long MOST_MILLIS = 40;
@@ -86,9 +89,9 @@ class PatternsTest {
   private static String slow(Pattern pattern, boolean fits, String piece) {
     String text = piece.repeat(LENGTH / piece.length());
     long needed = Long.MAX_VALUE;
-    // What else the machine does may take the time once.
+    // The time of this thread, not that of a machine that does other things. The first rounds are slower.
     for (int i = 0; i < 5 && needed > MOST_MILLIS; i++) {
-      long started = System.nanoTime();
+      long started = CLOCK.getCurrentThreadCpuTime();
       try {
         Matcher matcher = pattern.matcher(text);
         if (fits) matcher.matches();
@@ -96,7 +99,7 @@ class PatternsTest {
       } catch (StackOverflowError deep) {
         return "uses up the stack";
       }
-      needed = (System.nanoTime() - started) / 1_000_000;
+      needed = (CLOCK.getCurrentThreadCpuTime() - started) / 1_000_000;
     }
     return needed > MOST_MILLIS ? "needs " + needed + " ms" : null;
   }
