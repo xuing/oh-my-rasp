@@ -78,8 +78,9 @@ public record Query(String text, Language language) implements Operation {
     if (!tokens.areClosed(part)) return false;
     // Whoever may write a filter between parentheses of the program leaves out his own.
     if (language == Language.LDAP && text.startsWith("(", part.from() - 1) && text.startsWith(")", part.to())) return true;
-    int first = tokens.behindComments(tokens.at(part.from()));
-    return first < tokens.list().size() && mayBegin(tokens, first);
+    Tokens words = tokens.withoutComments();
+    int first = words.at(part.from());
+    return first < words.list().size() && mayBegin(words, first);
   }
 
   /** The words that a text about databases shares with a statement do not make it another one. A star asks a directory for everybody. */
@@ -120,8 +121,6 @@ public record Query(String text, Language language) implements Operation {
     if (tokens.language() == Language.LDAP) return tokens.is(first, '(');
     if (!tokens.isOneOf(first, STATEMENTS)) return false;
     int before = first - 1;
-    // Programs write there who asked.
-    while (before >= 0 && tokens.isComment(before)) before--;
     boolean isInside = before >= 0 && tokens.is(before, '(');
     if (isInside) before--;
     return before < 0 || tokens.is(before, ';') || tokens.isOneOf(before, isInside ? BEFORE_A_TABLE : BEFORE_A_STATEMENT);

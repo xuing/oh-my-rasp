@@ -19,6 +19,7 @@ final class Commands {
    */
   private static final Pattern PLACE = Pattern.compile("(?:(?:\\{\\{(?![#/^!>])[^{}\n]{1,200}}|[$#%@]\\{[^{}\n]{1,200})}|\\$\\[[^\\[\\]\n]{1,200}]|@[\\w.:-]{1,200}@)++");
   private static final Pattern LAST_WORD = Pattern.compile("\\S+ *\\z");
+  private static final Pattern BACKSLASH = Pattern.compile("(?s)\\\\(.)");
   /** Nobody writes the same piece of a command more often, or runs more files at once. */
   private static final int MOST = 1 << 6;
   /** Nobody writes more into the places that he leaves open in one command. */
@@ -363,18 +364,9 @@ final class Commands {
   private String word(Token token) {
     String word = tokens.text(token);
     boolean isQuoted = token.kind() == Kind.LITERAL;
-    if (isQuoted) word = word.substring(1, Math.max(1, word.length() - (token.closed() ? 1 : 0)));
+    if (isQuoted) word = word.substring(1, word.length() - (token.closed() ? 1 : 0));
     if (tokens.language() != Language.SHELL) return word;
-    if (word.indexOf('\\') >= 0 && !tokens.text().startsWith("'", token.from())) word = withoutBackslashes(word);
+    if (!tokens.text().startsWith("'", token.from())) word = BACKSLASH.matcher(word).replaceAll("$1");
     return !isQuoted && word.startsWith("{") && word.indexOf(',') > 0 ? word.substring(1, word.indexOf(',')) : word;
-  }
-
-  private static String withoutBackslashes(String word) {
-    var plain = new StringBuilder(word.length());
-    for (int i = 0; i < word.length(); i++) {
-      if (word.charAt(i) == '\\' && i + 1 < word.length()) i++;
-      plain.append(word.charAt(i));
-    }
-    return plain.toString();
   }
 }

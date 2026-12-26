@@ -114,21 +114,11 @@ record Tokens(String text, Language language, List<Token> list) {
     return depth == 0;
   }
 
-  /** The number of the first token from {@code at} on that is no comment. MySQL runs one that starts with an exclamation mark. */
-  int behindComments(int at) {
-    while (at < list.size() && isComment(at)) at++;
-    return at;
-  }
-
-  /** The same without its comments. */
+  /** The same without its comments, in which programs write who asked. MySQL runs one that starts with an exclamation mark. */
   Tokens withoutComments() {
-    var rest = new ArrayList<Token>(list.size());
-    for (int i = 0; i < list.size(); i++) if (!isComment(i)) rest.add(list.get(i));
+    var rest = new ArrayList<>(list);
+    rest.removeIf(token -> token.kind == Kind.COMMENT && token.closed && !text.startsWith("/*!", token.from));
     return new Tokens(text, language, rest);
-  }
-
-  boolean isComment(int at) {
-    return list.get(at).kind == Kind.COMMENT && list.get(at).closed && !text.startsWith("/*!", list.get(at).from);
   }
 
   /**
