@@ -4,18 +4,23 @@ import io.ohmyrasp.agent.model.RequestContext;
 import java.io.UnsupportedEncodingException;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Published vulnerabilities of single products that nothing but the request shows: a page that forgets to ask for a login, a user
  * whom the product brings along, a name of a field that reaches too far. The program then does what it was written to do.
  *
- * <p>A line belongs here only when no ordinary request ever looks like that, in the corrected version of the product either. What
- * can be told from an operation belongs into the judgement, where it holds for every product.
+ * <p>A line belongs here only when no ordinary request ever looks like that, in the corrected version of the product either. When
+ * another product may be asked for the same, the line says which classes only this product has. What can be told from an operation
+ * belongs into the judgement, where it holds for every product.
  */
-final class KnownVulnerabilities {
+public final class KnownVulnerabilities {
   /**
    * The vulnerabilities, the product, and what the request has. Each of that is a place and all that stands there, in upper or lower
    * case. {@link #at} says which places there are. Only {@code .*} may take in as much as it finds, because a client can repeat
@@ -27,8 +32,8 @@ final class KnownVulnerabilities {
       CVE-2023-22515 | Confluence | name bootstrapStatusProvider\\..+
       CVE-2022-26138 | Questions for Confluence | login disabledsystemuser:disabled1system1user6708
       CVE-2019-11580 | Crowd | page /admin/uploadplugin\\.action & method POST
-      CVE-2022-43939 | Pentaho | page /api/.+/require(-js)?(-cfg)?\\.js
-      CVE-2021-31602 | Pentaho | page /api/.+ & query .*require(-js)?(-cfg)?\\.js
+      CVE-2022-43939 | Pentaho | runs org/pentaho/ & page /api/(?!repos/).+/require(-js)?(-cfg)?.js
+      CVE-2021-31602 | Pentaho | runs org/pentaho/ & page /api/.+ & query .*require(-js)?(-cfg)?.js
       CVE-2023-29298 | ColdFusion | address .*//cfide/(?!scripts/).*
       CVE-2013-0625, CVE-2013-0632 | ColdFusion | page /cfide/adminapi/.+\\.cfc & parameter:rdsPasswordAllowed 1|true|yes|on & parameter:adminPassword
       CVE-2024-28987 | SolarWinds Web Help Desk | login helpdeskIntegrationUser:dev-C4F8025E7
@@ -37,12 +42,12 @@ final class KnownVulnerabilities {
       CVE-2010-0738 | JBoss | address /jmx-console/.+ & query (.*&)?action=.+ & method (?!(GET|POST)$).+
       CVE-2010-1428 | JBoss | address /web-console/.+ & method (?!(GET|HEAD|OPTIONS|POST)$).+
       CVE-2026-129243 | GeoServer | page /(.+/)?(ows|wfs|wms|wcs|wps|wmts|csw) & parameter:service .*/.*
-      CVE-2026-81578 | PaperCut | page /app & parameter:service direct/\\d+/(Home|Error|Exception|SetupCompleted|StaleLink|StaleSession)/[A-Z]\\w*/.*
+      CVE-2026-81578 | PaperCut | runs biz/papercut/ & page /app & parameter:service direct/\\d+/(Home|Error|Exception|SetupCompleted|StaleLink|StaleSession)/[A-Z]\\w*/.*
       CVE-2021-44077 | ServiceDesk Plus | page /RestAPI/ImportTechnicians & file .+\\.(exe|msi|dll|bat|cmd|ps1|vbs|jar)
       CVE-2023-35078, CVE-2023-35082 | Ivanti EPMM | address /mifs/(aad|asfV3)/api/v2/.*
       CVE-2024-45216 | Solr | page .+:/admin/info/key
       CVE-2019-9733 | Artifactory | login access-admin:password & header:x-forwarded-for .*127\\.0\\.0\\.1.*
-      CVE-2022-1040 | Sophos Firewall | parameter:json .*\\\\u0000[^"]{0,64}"\\s{0,8}:.*
+      CVE-2022-1040 | Sophos Firewall | address /(userportal|webconsole)/controller & parameter:json .*\\\\u0000[^"]{0,64}"\\s{0,8}:.*
       """;
 
   /** Something that the request has. */
@@ -61,6 +66,9 @@ final class KnownVulnerabilities {
   }
 
   static final List<Known> ALL = new ArrayList<>();
+  /** How the names of the classes begin that only a product has, and those of which there is one here. */
+  private static final Set<String> PRODUCTS = new HashSet<>();
+  static final List<String> RUNNING = new CopyOnWriteArrayList<>();
 
   static {
     for (String line : TABLE.split("\n")) {
@@ -68,6 +76,7 @@ final class KnownVulnerabilities {
       var marks = new ArrayList<Mark>();
       for (String mark : cells[2].split(" & ")) {
         String[] words = mark.split(" ", 2);
+        if (words[0].equals("runs")) PRODUCTS.add(words[1]);
         marks.add(new Mark(words[0], Pattern.compile(words.length > 1 ? words[1] : "", Pattern.CASE_INSENSITIVE | Pattern.DOTALL)));
       }
       ALL.add(new Known(cells[0], cells[1], marks));
@@ -75,6 +84,11 @@ final class KnownVulnerabilities {
   }
 
   private KnownVulnerabilities() {}
+
+  /** The program has a class of this name. */
+  public static void defined(String className) {
+    for (String product : PRODUCTS) if (className.startsWith(product) && !RUNNING.contains(product)) RUNNING.add(product);
+  }
 
   /** Looks at the request when it comes in, and again whenever the program has read more of it. */
   static void look(RequestScope scope) {
@@ -87,12 +101,18 @@ final class KnownVulnerabilities {
     }
   }
 
+  /** All that the table looks for, for a test. */
+  public static List<Pattern> patterns() {
+    return ALL.stream().flatMap(known -> known.marks.stream()).map(Mark::says).collect(Collectors.toList());
+  }
+
   /** What stands at a place of the request. There may be several values, or none. */
   private static List<String> at(String place, RequestScope scope) {
     RequestContext request = scope.context;
     int colon = place.indexOf(':');
     String name = place.substring(colon + 1);
     return switch (colon < 0 ? place : place.substring(0, colon)) {
+      case "runs" -> RUNNING;
       // As the program sees it: decoded, without the name of the application and what stands behind a semicolon.
       case "page" -> List.of(scope.page());
       // As the client wrote it, but decoded once.

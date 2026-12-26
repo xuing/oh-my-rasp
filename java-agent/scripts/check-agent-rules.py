@@ -414,6 +414,21 @@ def check_patterns(root: Path) -> list[Violation]:
     return found
 
 
+# Methods newer than Java 8 for which agents/all allows no stand-in. Collectors.toList() is old.
+NOT_IN_JAVA_8 = re.compile(r"(?<!Collectors)\.(toList|mapMulti|takeWhile|dropWhile|formatted|stripIndent|translateEscapes|readAllBytes|readNBytes|transferTo|toArray\((?=\w+\[\]::new))\b")
+
+
+def check_library(root: Path) -> list[Violation]:
+    """The build refuses such a call too, but only after it has lowered everything."""
+    found: list[Violation] = []
+    for start in ("core/src/main", "agents/java21/src/main"):
+        for path in sorted((root / start).rglob("*.java")):
+            masked = mask_java(path.read_text(encoding="utf-8"))
+            for match in NOT_IN_JAVA_8.finditer(masked):
+                found.append(Violation(path.relative_to(root), line_of(masked, match.start()), f"Java 8 has no {match.group(1)}(), and the build allows no stand-in for it"))
+    return found
+
+
 # The name of a class or a package, or of a program or product that people install.
 PRODUCT = re.compile(
     r"\b(?:org|com|net|io|javax?|jakarta|sun|jdk)[./][a-z]\w*"

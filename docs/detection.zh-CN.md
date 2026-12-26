@@ -87,7 +87,7 @@ Agent 不搜索危险词。一段含有 `Runtime.getRuntime().exec` 的文字，
 有两项检查不需要知道作者。
 
 - **反射。** 代码要调用一个方法，自己身上就一定写着这个方法的名字。如果调用栈上没有任何代码写着即将执行的那个平台方法的名字，说明是某份数据选了它，Agent 就按“内容决定的”来处理。它从没听说过的引擎和利用链，也是这样拦下来的。
-- **已知攻击。** 有几种写法只有攻击者会用：通过 `/dev/tcp` 把 shell 交给另一台机器、只是把自己重新拼起来的命令、`dnslog.cn` 之类的回连域名、会启动程序的图表、让数据库从别的机器取脚本来执行的地址。不管看起来是谁写的，`known_attack` 一律阻断。
+- **已知攻击。** 有几种写法只有攻击者会用：通过 `/dev/tcp` 把 shell 交给另一台机器、只是把自己重新拼起来的命令、`dnslog.cn` 之类的回连域名、让数据库从别的机器取脚本来执行的地址。不管看起来是谁写的，`known_attack` 一律阻断。
 
 ### 4. 这是不是产品的正常用法？
 
@@ -117,7 +117,7 @@ Agent 不搜索危险词。一段含有 `Runtime.getRuntime().exec` 的文字，
 
 别人发来的程序或脚本文件也是代码。服务器启动它时，不管命令写成什么样，都由规则 `run_script` 来报，记录还是阻断和上面的插件一样。
 
-Agent 从 Servlet API（`getUserPrincipal`）、Spring Security（包括不用 Servlet 的 WebFlux）、Undertow、Apache Shiro 和 Sureness 得知用户是否登录。下面这些产品的登录是自己写的，Agent 也认得：Camunda 7、DataEase、Dependency-Track、DolphinScheduler、Elasticsearch、GitBucket、Kestra、Keycloak、Metabase、Mirth Connect、Neo4j、OFBiz、Openfire、openHAB、OpenMRS、RocketMQ Dashboard、Solr、SonarQube、XWiki、XXL-JOB，以及 WildFly、GlassFish 和 Payara 的管理端。如果你的产品用的是自己写的登录，又不在这个名单里，Agent 得到的是“不知道”，处理起来比“已登录”严格。如果这样的产品还带着 Spring Security 或 Shiro（可能只是用来防止伪造表单），它们会说没有人登录，Agent 也就按“未登录”处理。那就更严格：整条查询、完整的文件路径都会被阻断，不再只是记录。
+Agent 从 Servlet API（`getUserPrincipal`）、Spring Security（包括不用 Servlet 的 WebFlux）、Undertow、Apache Shiro 和 Sureness 得知用户是否登录。下面这些产品的登录是自己写的，Agent 也认得：Camunda 7、CloudBeaver、DataEase、Dependency-Track、DolphinScheduler、Elasticsearch、GitBucket、Kestra、Keycloak、Metabase、Mirth Connect、Neo4j、OFBiz、Openfire、openHAB、OpenMRS、RocketMQ Dashboard、Solr、SonarQube、XWiki、XXL-JOB，以及 WildFly、GlassFish 和 Payara 的管理端。如果你的产品用的是自己写的登录，又不在这个名单里，Agent 得到的是“不知道”，处理起来比“已登录”严格。如果这样的产品还带着 Spring Security 或 Shiro（可能只是用来防止伪造表单），它们会说没有人登录，Agent 也就按“未登录”处理。那就更严格：整条查询、完整的文件路径都会被阻断，不再只是记录。
 
 客户端如果拿得出程序配置里的密钥，也算已登录。XXL-JOB 这类调度中心就是这样向执行任务的机器证明自己的。这个密钥必须是机器生成的：至少 16 个字符，字母中间夹着数字。单词谁都可以逐个去试，所以 `default_token` 或 `my-shop-2024` 这样的令牌证明不了什么，执行任务的机器会拒绝用它发来的脚本。用 `openssl rand -hex 16` 就能生成一个合格的密钥。
 

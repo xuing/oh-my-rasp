@@ -197,11 +197,16 @@ class FileTest {
     read("/").sends("query next", "/").byStranger().isAllowed();
   }
 
-  /** Gnuplot runs a command wherever a value may stand. OpenTSDB, CVE-2020-35476. No program draws a chart like that. */
+  /** Gnuplot runs a command wherever a value may stand. OpenTSDB, CVE-2020-35476. */
   @Test
-  void aChartThatStartsAProgramIsAnAttackWhoeverWroteIt() {
-    for (String line : new String[] {"set yrange [0:system('id')]", "set y2range [0:shell('id')]", "set key top;system id", "set grid; system 'id'"}) write("/tmp/chart.gp", "set title 'Sales'\n" + line).isBlocked(Choice.KNOWN_ATTACK);
-    write("/tmp/chart.gp", "set title 'Our system (new)'\nset yrange [0:100]\nset key top").isAllowed();
+  void whoeverAsksForAChartStartsNoProgramInIt() {
+    for (String value : new String[] {"[0:system('id')]", "[0:shell('id')]", "[0:`id`]", "[0:1];system 'id'"}) {
+      write("/tmp/chart.gp", "set title 'Sales'\nset yrange " + value + "\nplot 'sales.dat'").sends("query yrange", value).byStranger().isBlocked(Choice.WRITE_CODE);
+    }
+    write("/tmp/chart.gp", "set title 'Our system (new)'\nset yrange [0:100]\nset key top").sends("query yrange", "[0:100]").byStranger().isAllowed();
+    // The same words stand in many texts and scripts.
+    write("/srv/notes/a.txt", "The key feature of the system (see below) is speed.").isAllowed();
+    write("/srv/jobs/clean.sh", "awk '{ key = $1; system(\"rm \" key) }' old.txt\n").isAllowed();
   }
 
   /** A page that is asked for may have to be made first. Then the request names it, and somebody who uploads one does so too. */

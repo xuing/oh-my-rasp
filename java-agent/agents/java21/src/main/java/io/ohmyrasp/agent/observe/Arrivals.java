@@ -604,8 +604,6 @@ public final class Arrivals {
     Arrival served = served(ServedRequest.object());
     Sent first = null;
     Verdict most = Verdict.NOTHING;
-    // Whoever says the name of the file may have asked for this, although he decided nothing.
-    String file = operation instanceof UseFile used ? nameAround(used.path(), used.path().length()) : "";
     var asking = new LinkedHashMap<Sent, Verdict>();
     long now = System.nanoTime();
     for (Arrival each : lately()) {
@@ -619,7 +617,7 @@ public final class Arrivals {
         if (each == served && serving.active()) Inputs.of(serving).caller();
         asked = Judge.asked(message = texts, operation, false);
       }
-      if (asked.choice() == null && !file.isEmpty() && message.brought(file)) asking.put(message, asked);
+      if (asked.choice() == null && operation instanceof UseFile file && mayMean(message, file)) asking.put(message, asked);
       if (asked.choice() == null || isDraft(each, asked, seen)) continue;
       // Every machine calls itself localhost. A message that has the name too, and no more of the address, asked for nothing.
       if (asked.action() == Action.RECORD && asked.choice() == Choice.CONNECT_INSIDE && Address.isInside(asked.part())) continue;
@@ -659,6 +657,12 @@ public final class Arrivals {
       if (each.getValue().action() == Action.BLOCK && Judge.asked(each.getKey(), operation, false, isExcused).action() == Action.BLOCK) return each.getKey();
     }
     return null;
+  }
+
+  /** Whether somebody may have asked for this although he decided nothing: he says the name of the file, or all that the program writes into it. */
+  private static boolean mayMean(Sent message, UseFile file) {
+    String name = nameAround(file.path(), file.path().length());
+    return !name.isEmpty() && message.brought(name) || file.content() != null && message.brought(file.content());
   }
 
   /** The whole name in a path that stands around {@code at}. */

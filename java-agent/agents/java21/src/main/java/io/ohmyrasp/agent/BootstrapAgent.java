@@ -4,6 +4,7 @@ import io.ohmyrasp.agent.asm.HookRegistry;
 import io.ohmyrasp.agent.asm.OhMyRaspTransformer;
 import io.ohmyrasp.agent.config.StartupSettings;
 import io.ohmyrasp.agent.hook.HookActivation;
+import io.ohmyrasp.agent.hook.KnownVulnerabilities;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import io.ohmyrasp.agent.hook.Warmup;
 import io.ohmyrasp.agent.hookmiss.HookMisses;
@@ -307,7 +308,9 @@ public final class BootstrapAgent {
       }
     }
     for (Class<?> loaded : classes) {
-      Login.defined(loaded.getClassLoader(), loaded.getName().replace('.', '/'));
+      String name = loaded.getName().replace('.', '/');
+      Login.defined(loaded.getClassLoader(), name);
+      KnownVulnerabilities.defined(name);
       if (hookRegistry.mayConcern(loaded) && instrumentation.isModifiableClass(loaded)) retransform(instrumentation, loaded, retransformed);
     }
   }

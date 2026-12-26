@@ -25,7 +25,7 @@ public final class Markup {
   /** An attribute: its name, and its value in one of three forms or the quote that is still open. */
   private static final Pattern ATTRIBUTE = Pattern.compile("[ \t\n\f\r/]*+([^ \t\n\f\r/>][^ \t\n\f\r/>=]*+)"
       + "(?:[ \t\n\f\r]*+=[ \t\n\f\r]*+(?:\"([^\"]*+)\"|'([^']*+)'|([^ \t\n\f\r>\"'][^ \t\n\f\r>]*+)|([\"'])))?+");
-  private static final Pattern CODE = Pattern.compile("(?i)[\\x00- ]*(?:j\\s*a\\s*v\\s*a\\s*s\\s*c\\s*r\\s*i\\s*p\\s*t\\s*:|data:text/html)");
+  private static final Pattern CODE = Pattern.compile("(?i)(?:^[\\x00- ]*+)?(?:j\\s*a\\s*v\\s*a\\s*s\\s*c\\s*r\\s*i\\s*p\\s*t\\s*:|data:text/html)");
   /** An address with a host of its own, or with none. Without slashes it may have one, too. */
   private static final Pattern ELSEWHERE = Pattern.compile("(?i)(?:https?|data):|[/\\\\]{2}");
   /** A browser leaves these out of an address. */

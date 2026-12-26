@@ -18,7 +18,7 @@
     "write_code": "Text from a request is about to run as code: it calls methods, names classes or creates objects in an expression, a template, a script or Java source.",
     "query_grammar": "Text from a request is more than a value in a query: it adds a condition, a clause or another statement.",
     "page_grammar": "Text from the address or a form of a request stands in the page that answers it, in a place where the visitor's browser runs it: as a script, as code of a tag, or as a tag that loads another page. When a page of the same site sent the request, it is only recorded.",
-    "known_attack": "The operation is one that no application needs: a shell connected to another machine, a lookup at a service that tells attackers their attack works, a chart that runs a command when it is drawn, or a database driver told to run a script from elsewhere.",
+    "known_attack": "The operation is one that no application needs: a shell connected to another machine, a lookup at a service that tells attackers their attack works, or a database driver told to run a script from elsewhere.",
     "command_semantic_decision": "The optional decision model judged a suspicious command, from its arguments and the request, to be an attack.",
     "deserialization_semantic_decision": "The optional decision model judged a suspicious deserialization, from the class and the request, to be an attack.",
     "eval_regex": "Code the application evaluates matches a regular expression from the policy. Checked only when the policy has a rule for it.",

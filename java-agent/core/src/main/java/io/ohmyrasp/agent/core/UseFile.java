@@ -217,11 +217,6 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
     return request == null || !request.index().goesUp() && !request.index().namesFiles();
   }
 
-  @Override
-  public boolean isKnownAttack() {
-    return content != null && KnownAttack.isChartThatStartsAProgram(content);
-  }
-
   /** Who writes about a script in a sentence did not write it. */
   @Override
   public boolean mayBePicked(int index, String text, Part part) {

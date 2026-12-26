@@ -15,15 +15,18 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.regex.Pattern;
 import java.util.NavigableSet;
 import java.util.Queue;
+import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ConcurrentSkipListSet;
+import java.util.regex.Pattern;
 
 /** A message as it came in over a connection, or as much of it as there is so far. */
 final class Arrival extends Sent {
@@ -418,12 +421,31 @@ final class Arrival extends Sent {
   }
 
   /**
-   * What the login says of whoever this thread works for. A guest may have asked for a page on which somebody else shows what
-   * she wrote in this message, and then it is no word about her. Only what this thread read last is what it works on.
+   * What the login says of whoever this thread works for. Only what this thread read last is surely what it works on. Anything
+   * else may have been sent by somebody of whom it says nothing: a guest looks at a page on which somebody shows what she wrote,
+   * and an administrator looks at what a stranger left there. But whoever is let in shows with each request who she is.
    */
   private Caller ofThisThread() {
     Caller client = Login.caller(null);
-    return client == Caller.STRANGER && Arrivals.here() != this ? Caller.NOT_KNOWN : client;
+    return Arrivals.here() == this || client == Caller.LET_IN && showsWhoIsLetIn() ? client : Caller.NOT_KNOWN;
+  }
+
+  /** Whether this shows the same as a message of somebody whom the program let in. When none of those is known, it has to show anything. */
+  private boolean showsWhoIsLetIn() {
+    Set<String> shown = credentials();
+    boolean isOneKnown = false;
+    for (Arrival each : Arrivals.lately()) {
+      if (shown.isEmpty()) return false;
+      if (each.known != Caller.LET_IN && each.answered != Caller.LET_IN) continue;
+      if (!Collections.disjoint(each.credentials(), shown)) return true;
+      isOneKnown = true;
+    }
+    return !isOneKnown;
+  }
+
+  /** By what the program can tell who sent this. In another protocol than HTTP somebody logs in once for the whole connection. */
+  private synchronized Set<String> credentials() {
+    return http() instanceof Http request ? request.credentials() : Set.of(connection.toString());
   }
 
   private Caller known() {
@@ -500,6 +522,11 @@ final class Arrival extends Sent {
   private record Http(String method, String path, String query, Map<String, String> headers, byte[] body) {
     /** By this a part of a form says that it is a file. */
     private static final byte[] FILE_NAME = "filename".getBytes(StandardCharsets.US_ASCII);
+    /** Headers with a login, a token, or the name of a user that a server in front of this one let in. */
+    private static final Pattern SHOWS_WHO = Pattern.compile("auth|token|session|secret|(?<!websocket-)key|(?:remote|forwarded)-user");
+    private static final Pattern COOKIES = Pattern.compile("; ?");
+    /** A cookie with less in it is a setting, such as the language. */
+    private static final int SHORTEST_SESSION = 16;
 
     /** Reads what {@code size} bytes say, or null when they speak something else. */
     static Http read(byte[] bytes, int size) {
@@ -532,6 +559,18 @@ final class Arrival extends Sent {
       if (headers.containsKey("content-encoding")) sent = Packed.open(sent, sent.length, MOST);
       if (headers.getOrDefault("content-type", "").startsWith(Grpc.TYPE)) sent = Grpc.unpacked(sent);
       return new Http(first[0], path, query, headers, sent);
+    }
+
+    Set<String> credentials() {
+      var shown = new HashSet<String>();
+      headers.forEach((name, value) -> {
+        if (name.equals("cookie")) {
+          for (String each : COOKIES.split(value)) if (each.length() - each.indexOf('=') > SHORTEST_SESSION) shown.add(each);
+        } else if (SHOWS_WHO.matcher(name).find()) {
+          shown.add(value);
+        }
+      });
+      return shown;
     }
 
     /** Whether the client sent the body in another form than it has here. */

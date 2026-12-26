@@ -11,8 +11,8 @@
 #
 # Named by a table, but in no repository: org.apache.commons:commons-ognl, which was never released, org.jboss.el:jboss-el (the
 # fork of albfernandez stands in for it), the CommunityTokenFilter of DataEase, the BasicAuthService of Kestra, the
-# MirthServlet of Mirth Connect and the AuthenticationContextSerializer of Elasticsearch, which
-# its own repository has.
+# MirthServlet of Mirth Connect, the WebServiceBindingBase of CloudBeaver and the AuthenticationContextSerializer of
+# Elasticsearch, which its own repository has.
 
 # --- JSON, YAML, XML object mappers -------------------------------------------------------------
 
@@ -847,8 +847,8 @@ why = "The same later: the first, the last for javax servlets, and the newest."
 [[library]]
 group = "io.quarkus.resteasy.reactive"
 artifact = "resteasy-reactive"
-versions = ["1.11.0.Final", "2.12.0.Final"]
-why = "The same in Quarkus: the first, and one from the middle."
+versions = ["1.11.0.Final", "2.12.0.Final", "3.40.2"]
+why = "The same in Quarkus: the first, one from the middle, and one with the names of Jakarta."
 
 [[library]]
 group = "org.neo4j"

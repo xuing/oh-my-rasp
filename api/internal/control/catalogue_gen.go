@@ -5,7 +5,7 @@ package control
 // Algorithms are the detections a policy rule can name, by hook and then ID.
 // Callers must not change it.
 var Algorithms = []Algorithm{
-	{Hook: "attack", ID: "known_attack", Title: "Something only attackers do", Description: "The operation is one that no application needs: a shell connected to another machine, a lookup at a service that tells attackers their attack works, a chart that runs a command when it is drawn, or a database driver told to run a script from elsewhere.", Default: true},
+	{Hook: "attack", ID: "known_attack", Title: "Something only attackers do", Description: "The operation is one that no application needs: a shell connected to another machine, a lookup at a service that tells attackers their attack works, or a database driver told to run a script from elsewhere.", Default: true},
 	{Hook: "base64", ID: "base64_avx512_tail_underflow", Title: "Base64 input that corrupts memory", Description: "Base64 input has the length and padding that make the JDK's fast decoder for AVX-512 processors write outside its buffer (CVE-2026-114938).", Default: true},
 	{Hook: "classloader", ID: "load_code", Title: "Code loaded from a place chosen outside", Description: "The application is about to load code, or an object that brings its own code, from a place that a request or content such as a log message named: a remote class, a directory lookup, a native library, a script for a database.", Default: true},
 	{Hook: "command", ID: "command_grammar", Title: "Command changed from outside", Description: "Text from outside becomes part of the grammar of a command: it adds a second command, an option that runs code, or an environment variable that loads a library.", Default: true},

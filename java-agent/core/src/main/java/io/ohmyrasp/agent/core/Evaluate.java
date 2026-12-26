@@ -123,6 +123,8 @@ public record Evaluate(String text, Language language) implements Operation {
     // A path compares with one equals sign, and an at sign stands before an attribute.
     if (language == Language.XPATH) return isCall && !(tokens.isOneOf(i - 1, FUNCTIONS) && isPlain(tokens, i - 1));
     if (token.kind() == Kind.WORD) return tokens.is(token, "new") && after.kind() == Kind.WORD && part.covers(token.from(), after.to());
+    // In Perl, Ruby and gnuplot such quotes stand around a command.
+    if (language == Language.SCRIPT_HASH && token.kind() == Kind.LITERAL && text.charAt(token.from()) == '`') return part.covers(token.from(), token.from() + 1);
     if (token.kind() == Kind.LITERAL) return language.isScript() && isCalledWith(tokens, i) && part.covers(before.kind() == Kind.WORD ? before.from() : before.to() - 1, token.from() + 1);
     if (token.kind() != Kind.SYMBOL) return false;
     return switch (text.charAt(token.from())) {
@@ -150,10 +152,5 @@ public record Evaluate(String text, Language language) implements Operation {
   /** Whether token number {@code i} is a word like any other. A shop may well say {@code $name}, and people do not. */
   private boolean isPlain(Tokens tokens, int i) {
     return i < 0 || tokens.isName(i) && text.charAt(tokens.list().get(i).from()) != '$';
-  }
-
-  @Override
-  public boolean isKnownAttack() {
-    return KnownAttack.isChartThatStartsAProgram(text);
   }
 }

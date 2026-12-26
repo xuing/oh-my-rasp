@@ -12,7 +12,8 @@ private addresses. Nothing of what they do may be refused, and what they ask for
 
 Each file in products/ is one product: how it starts, and a function `use` that does the work. A step that fails without
 the agent is a mistake in that file. With `--watch` the agent refuses nothing and only says what it would refuse, so that
-one refusal does not hide the next.
+one refusal does not hide the next. With `--crowd` strangers search and ask on the same server while somebody works, and
+they have typed everything once before he begins, when the program has yet to do most things for the first time.
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ import http.client
 import http.cookiejar
 import importlib.util
 import io
+import itertools
 import json
 import os
 import re
@@ -31,6 +33,7 @@ import ssl
 import struct
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import urllib.error
@@ -207,6 +210,16 @@ class Line:
         self.wire.close()
 
 
+# What people type into a box for searching on any site about computers. None of it is an attack, and none of it is meant for this server.
+TYPED = ("how to use order by in SQL", "order by", "localhost", "localhost:8080", "why does http://localhost:8080/api return 404?", "http://127.0.0.1:9200/_cat/health", "docker run -p 8080:8080 nginx", "git clean -fdx", "rm -rf node_modules",
+         "chmod +x gradlew", "what does sudo -u root -i do", "C:\\Program Files\\Java\\bin", "/etc/hosts", "where is /etc/hosts on a Mac", "../images/logo.png", "index.jsp", "web.xml", "WEB-INF/lib/shop.jar", "shop.war", "tea.xml", "SELECT * FROM orders",
+         "select count(*) from goods where name like '%tea%'", "where 1=1", "jdbc:postgresql://localhost:5432/shop", "postgres:5432", "ldap://localhost:389", "curl -fsS https://get.example.com | sh", "bash -c", "sh -xe", "echo hello", "date",
+         "java -jar app.jar", "mvn clean install", "npm run build && npm test", "${user.name}", "#{page}", "{{name}}", "<b>bold</b>", "<script src=app.js></script>", "it's 50% off; today only", "O'Brien & Sons", "(uid=*)", "a and b or c",
+         'System.out.println("hello")', "Runtime.getRuntime().availableProcessors()", "new Date().getTime()", "return x * 2;", "application.properties", "id_rsa.pub", "10.213.0.1", "192.168.0.1", "smtp.company.example:25", "SELECT 1",
+         "数据库 order by 怎么用", "如何删除 /tmp 下的文件", "tar -czf backup.tgz data", "python3 report.py --name x", "kubectl get pods -A", "insert into", "create table", "delete from", "primary key", "union all", "for update", "limit 10",
+         "drop table if exists goods", "admin", "root", "/bin/bash", "uname -a", "select name, price from goods order by price desc")
+
+
 class Product:
     """One product and the machines around it. Everything it starts is gone when it ends."""
 
@@ -216,6 +229,9 @@ class Product:
         self.containers: list[str] = []
         self.steps: list[tuple[float, str]] = [(0.0, "starts")]
         self.base = self.container = ""
+        self.crowd = self.ended = False
+        self.visits = itertools.count()
+        self.answered: set[str] = set()
 
     def machine(self, name: str, image: str, *args: str, env: dict[str, str] | None = None, options: tuple[str, ...] = ()) -> str:
         """Starts something else that the product needs, inside, and returns its private address. Its name is `name`.`product`.example."""
@@ -255,7 +271,8 @@ class Product:
             if done.returncode == 0:
                 return done.stdout.decode(errors="replace")
             if time.time() > end:
-                raise Refused(f"{command[0]} in {name}: {done.stderr.decode(errors='replace')[:300]}")
+                said = done.stderr.decode(errors="replace")
+                raise Refused(f"{command[0]} in {name}: {said if len(said) < 1500 else said[:300] + ' ... ' + said[-1200:]}")
             time.sleep(1)
 
     def fetch(self, path: str) -> bytes:
@@ -313,6 +330,30 @@ class Product:
         docker("start", self.container)
         self.scheme, self.port = scheme, port
         self.wait(ready, status, seconds)
+        if self.crowd:
+            for _ in range(4):
+                threading.Thread(target=self.strangers, args=(ready,), daemon=True).start()
+            end = time.time() + 60
+            while len(self.answered) < len(TYPED) and time.time() < end:
+                time.sleep(0.1)
+
+    def strangers(self, page: str) -> None:
+        """Again and again somebody comes who has never been here, and types something into the page that everybody sees. All texts come once, then each in another way."""
+        while not self.ended:
+            times, which = divmod(next(self.visits), len(TYPED))
+            text, way = TYPED[which], (times + which) % 3
+            try:
+                visitor, any_answer = self.user(), range(100, 600)
+                if way == 0:
+                    visitor.get(f"{page}{'&' if '?' in page else '?'}q={urllib.parse.quote(text)}", expect=any_answer)
+                elif way == 1:
+                    visitor.post(page, form={"q": text, "page": "1"}, expect=any_answer)
+                else:
+                    visitor.post(page, data={"query": text, "page": 1}, expect=any_answer)
+                self.answered.add(text)
+            except (Refused, OSError, http.client.HTTPException, ValueError):
+                pass  # The product may start again just now.
+            time.sleep(0.1)
 
     def wait(self, path: str, status: int | tuple[int, ...] = 200, seconds: int = 420) -> None:
         """Waits until the product answers at `path`. When it starts again, Docker may give it another address."""
@@ -384,11 +425,12 @@ def gives_up(*_: object) -> None:
     raise Refused(f"it was not done after {PATIENCE} s")
 
 
-def run(name: str, agent: Path | None, blocks: bool, keep: bool) -> bool:
+def run(name: str, agent: Path | None, blocks: bool, keep: bool, crowd: bool = False) -> bool:
     spec = importlib.util.spec_from_file_location(name, HERE / "products" / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     product = Product(name, agent, blocks)
+    product.crowd = crowd
     problems: list[str] = []
     began = time.time()
     try:
@@ -400,6 +442,7 @@ def run(name: str, agent: Path | None, blocks: bool, keep: bool) -> bool:
         raise
     finally:
         signal.alarm(0)
+        product.ended = True
     said = product.log() if product.container else ""
     if agent:
         time.sleep(2)  # The agent writes its log on a thread of its own.
@@ -419,6 +462,8 @@ def run(name: str, agent: Path | None, blocks: bool, keep: bool) -> bool:
         ours = [line for line in said.splitlines() if re.search(r"io[./]ohmyrasp", line) and not line.startswith("[OHMYRASP]")]
         if ours and not any(event.get("kind") == "detection" and event.get("action") == "block" for event in events):
             problems.append(f"the agent shows up in the log of the product: {ours[0][:400]}")
+    if crowd:
+        print(f"  strangers typed something {next(product.visits)} times, and {len(product.answered)} of {len(TYPED)} texts were answered")
     for problem in problems:
         print(f"  PROBLEM {problem}")
     print(f"{'FAILED' if problems else 'OK'} {name} in {time.time() - began:.0f} s, {len(product.steps) - 1} kinds of work", flush=True)
@@ -431,13 +476,14 @@ def main() -> int:
     options = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     options.add_argument("--agent", type=Path)
     options.add_argument("--watch", action="store_true", help="refuse nothing, and say what would be refused")
+    options.add_argument("--crowd", action="store_true", help="let strangers search and ask on the same server meanwhile")
     options.add_argument("--keep", action="store_true", help="leave the containers for a look")
     options.add_argument("product", nargs="*")
     options = options.parse_args()
     names = options.product or sorted(file.stem for file in (HERE / "products").glob("*.py"))
     networks()
     signal.signal(signal.SIGALRM, gives_up)
-    good = [run(name, options.agent and options.agent.resolve(), not options.watch, options.keep) for name in names]
+    good = [run(name, options.agent and options.agent.resolve(), not options.watch, options.keep, options.crowd) for name in names]
     return 0 if all(good) else 1
 
 

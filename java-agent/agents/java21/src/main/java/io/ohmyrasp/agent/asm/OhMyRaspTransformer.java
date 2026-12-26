@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.asm;
 
 import io.ohmyrasp.agent.hook.AgentReach;
+import io.ohmyrasp.agent.hook.KnownVulnerabilities;
 import io.ohmyrasp.agent.observe.Contents;
 import io.ohmyrasp.agent.observe.Login;
 import java.lang.instrument.ClassFileTransformer;
@@ -46,6 +47,7 @@ public final class OhMyRaspTransformer implements ClassFileTransformer {
     try {
       if (loaded == null) Contents.defined(loader, file);
       Login.defined(loader, className);
+      KnownVulnerabilities.defined(className);
       if ((loader == null || loader == platform) && !registry.names(className)) return null;
       // Before the class is read, so a class file this ASM cannot read is reported as a failed transform too.
       probe = HookMissProbe.of(className, registry);

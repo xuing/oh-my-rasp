@@ -63,6 +63,8 @@ def use(product):
     tag = {"id": "0e5c1f00-0000-4000-8000-000000000008", "name": f"#{card}-databases", "display-name": f"#{card} Databases", "type": "card", "card-id": card}
     admin.post("/api/dataset", says="completed", data={"database": company, "type": "native", "native": {"query": f"select * from {{{{#{card}-databases}}}} as counted where 1 < 2", "template-tags": {tag["name"]: tag}}})
     admin.post("/api/dashboard", data={"name": "Daily"})
+    # Finding 71: refused as an attack on Pentaho.
+    admin.get("/api/search?q=require.js", says='"total":0')
 
     product.does("answers questions that leave places open")
     fields = {}

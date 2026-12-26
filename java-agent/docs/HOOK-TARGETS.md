@@ -371,6 +371,7 @@ before the hooked code existed). `never`: not reported.
 | `org.jboss.resteasy:resteasy-core` | 6.2.20.Final | 2 |
 | `io.quarkus.resteasy.reactive:resteasy-reactive` | 1.11.0.Final | 1 |
 | `io.quarkus.resteasy.reactive:resteasy-reactive` | 2.12.0.Final | 1 |
+| `io.quarkus.resteasy.reactive:resteasy-reactive` | 3.40.2 | 1 |
 | `org.neo4j:neo4j-bolt` | 5.26.35 | 2 |
 | `org.neo4j:neo4j-bolt` | 2026.11.0 | 2 |
 | `org.eclipse.jetty:jetty-server` | 9.4.57.v20241219 | 13 |
