@@ -18,8 +18,7 @@ final class Commands {
    * What people write where the program shall put something in, such as {@code {{day}}}, {@code ${day}}, {@code $[day]} and
    * {@code @day@}. With {@code {{#if day}}} they have it leave something out, and then nobody can say what was theirs.
    */
-  private static final Pattern PLACE = Pattern.compile("(?:(?:\\{\\{(?![#/^!>])[^{}\n]{1,200}}|[$#%@]\\{[^{}\n]{1,200})}|\\$\\[[^\\[\\]\n]{1,200}]|@[\\w.:-]{1,200}@)++");
-  private static final Pattern BEGIN_OF_LINE = Pattern.compile("\n +");
+  private static final Pattern PLACE = Pattern.compile("(?:(?:\\{\\{(?![#/^!>])[^}\n]{1,200}}|[$#%@]\\{[^}\n]{1,200})}|\\$\\[[^\\]\n]{1,200}]|@[\\w.:-]{1,200}@)++");
   private static final Pattern LAST_WORD = Pattern.compile("\\S+\\s*\\z");
   /** Nobody writes the same piece of a command more often, or runs more files at once. */
   private static final int MOST = 1 << 6;
@@ -193,32 +192,26 @@ final class Commands {
     boolean isOver = isMore || tokens.list().get(end).to() <= part.to() && (end + 1 == tokens.list().size() || endsCommand(end + 1));
     if (part.from() <= begin && isOver) return true;
     // It may be a piece of something longer that he wrote, and the program changed what stands beside it.
-    String command = plain(script.substring(Math.min(begin, part.from()), part.from()));
+    String command = Index.fold(script.substring(Math.min(begin, part.from()), part.from()));
     String piece = Index.fold(script.substring(part.from(), part.to()));
     String sent = part.known();
     int at = sent.indexOf(piece);
-    for (int i = 0; i < MOST && at >= 0; i++, at = sent.indexOf(piece, at + 1)) {
-      if ((isOver || goesOn(script, part, at + piece.length())) && wrote(command, plain(sent.substring(Math.max(0, at - LONGEST - 4 * command.length()), at)))) return true;
+    for (int i = 0; i < MOST && at != -1; i++, at = sent.indexOf(piece, at + 1)) {
+      if ((isOver || goesOn(script, part, at + piece.length())) && wrote(command, sent.substring(Math.max(0, at - LONGEST - 4 * command.length()), at))) return true;
     }
     return false;
   }
 
-  /** Without the blanks at the beginning of its lines. A program takes them away when it reads a script out of a longer text. */
-  private static String plain(String text) {
-    return BEGIN_OF_LINE.matcher(Index.fold(text)).replaceAll("\n");
-  }
-
   /**
-   * Where somebody has to begin who writes all of the command or the comment that the part goes on with. That is behind the
-   * part when it begins a new one, and the beginning of the script when nobody can say it.
+   * Where somebody has to begin who writes all of the command that the part goes on with. That is behind the part when it begins a
+   * new one, and the beginning of the script when nobody can say it, or when the part leaves a comment.
    *
    * @param at the number of the first token of the part
    */
   private int begin(Part part, int at) {
     Token beside = tokens.list().get(tokens.at(part.from() - 1));
-    if (beside.kind() == Kind.COMMENT) return beside.from();
     // The name of a file may follow instead of that of a program.
-    if (at > 0 && isOneOf(at - 1, "<>")) return 0;
+    if (beside.kind() == Kind.COMMENT || at > 0 && isOneOf(at - 1, "<>")) return 0;
     Word word = words.get(at);
     int program = word.command.line.program();
     Token name = new Word(word.command, Math.min(word.number, program)).place();

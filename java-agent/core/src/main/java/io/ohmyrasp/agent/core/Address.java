@@ -83,17 +83,19 @@ public final class Address {
    */
   private static boolean isAnother(String url, int page, Part part, int end) {
     String text = part.known();
-    int to = end;
-    while (to < text.length() && isInUrl(text.charAt(to))) to++;
-    while (to > end && ".,:;!?)".indexOf(text.charAt(to - 1)) >= 0) to--;
-    if (to == end || Math.max(page, part.to()) == url.length()) return false;
     int from = end - (part.to() - part.from());
-    while (from > 0 && isInUrl(text.charAt(from - 1))) from--;
-    return part.isInSentence(from, to);
+    int to = end;
+    // Nobody writes a longer one into a sentence.
+    int least = Math.max(0, from - FARTHEST);
+    int most = Math.min(text.length(), end + FARTHEST);
+    while (from > least && isInUrl(text.charAt(from - 1))) from--;
+    while (to < most && isInUrl(text.charAt(to))) to++;
+    while (to != end && ".,:;!?)".indexOf(text.charAt(to - 1)) >= 0) to--;
+    return to != end && Math.max(page, part.to()) != url.length() && part.isInSentence(from, to);
   }
 
   private static boolean isInUrl(char c) {
-    return c > ' ' && "\"'<>`".indexOf(c) < 0;
+    return c > ' ' && c != '<' && c != '>' && c != '`';
   }
 
   /** Whether the host that ends in {@code text} at {@code end} is the one of the URL, which goes to the same port then. */
@@ -141,7 +143,7 @@ public final class Address {
 
   private static int behindPort(String text, int end) {
     int to = beginOfPort(text, end);
-    while (to > end && to < text.length() && Character.isDigit(text.charAt(to))) to++;
+    while (to != end && to < text.length() && Character.isDigit(text.charAt(to))) to++;
     return to;
   }
 

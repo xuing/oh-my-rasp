@@ -278,6 +278,16 @@ class CopyTest {
     }
   }
 
+  /** A script begins and ends with calls of a library, and he may write them in another way than the program does. */
+  @Test
+  void aProgramMayBeginAScriptInAnotherWay() {
+    String own = "onReady(() => {\n  show(a.load());\n  shop.close();\n  shop.count(5);\n});";
+    String library = "var total = 1;\n".repeat(20);
+    for (String around : List.of("", library)) Seen.script(around + own.replace("onReady(() => {", "$(document).ready(function() {") + "\n" + around).sends("form script", own).byUser().isRecorded(Choice.WRITE_CODE);
+    // A value beside it is no script, and a short one is his however the program writes it.
+    Seen.script("log('tea for Kim'); a.b( 5 ); shop.close(); orders.lock(new Date()); orders.check(shop)").sends("body", "{\"note\": \"tea for Kim\", \"code\": \"a.b(5)\"}").byStranger().isBlocked(Choice.WRITE_CODE);
+  }
+
   /** However many places he leaves open for the program, it is still his script. */
   @Test
   void aScriptWithManyPlacesIsStillHis() {
@@ -370,7 +380,9 @@ class CopyTest {
     // The same when the program writes it with other blanks, and when it has cut his words.
     for (String program : List.of("shop.orders.load( 5 );teaShop.close()", "myorders.load( 5 );tea.close()", "ers.load( 5 );tea.close(); cups.close()", "shop.orders.load( 5 );te")) Seen.script(program).sends("form name", "orders.load(5); tea").isBlocked(Choice.WRITE_CODE);
     Seen.script("shop.orders.load( 5 );teapotsOfKim.close(); cups.close()").sends("form name", "orders.load(5); teapots").isBlocked(Choice.WRITE_CODE);
-    // Only one of them goes on.
+    // Only one of them goes on, and the program begins or ends with it.
+    Seen.script("shutdown(5); a.load(5)").isNotBlamedOn("please call shutdownAll(5) today");
+    Seen.script("a.load(5); b = shutdown").isNotBlamedOn("the option preshutdown says that");
     Seen.compile("class A { void set() { client.recreate().creatingParentContainers(); } }").isNotBlamedOn("why create().creatingParentContainers()?");
     Seen.compile("class A { void set() { client.create().creatingParentContainers(); } }").isNotBlamedOn("client.create().creatingParentContainersIfNeeded()?");
   }

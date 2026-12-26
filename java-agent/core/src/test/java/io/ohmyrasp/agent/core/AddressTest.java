@@ -256,9 +256,11 @@ class AddressTest {
       String server = url.substring(0, url.indexOf("/images"));
       for (String text : List.of("why does §/api return 404?", "see §/api, it is broken", "is §/images/big.png too large?")) connect(url).isNotBlamedOn(text.replace("§", server));
       // This is the address, or a server without a page, or an address and nothing else.
-      for (String text : List.of("please show me §/images/logo.png again", "ask § for its pages", "I asked §. It said nothing", "§/api", "§")) {
+      for (String text : List.of("please show me §/images/logo.png again", "ask § for its pages", "see \"§/api\" now", "see '§/api' now", "see <§/api> now", "see `§/api` now", "see >§/api< now", "§/api", "§")) {
         connect(url).sends("form text", text.replace("§", server)).byStranger().isBlocked(url.contains("local") ? Choice.CONNECT_INSIDE : Choice.CONNECT_PRIVATE);
       }
+      for (String sign : List.of(".", ",", ":", ";", "!", "?", ")")) connect(url).sends("form text", "I asked " + server + sign + " It said nothing").byStranger().isBlocked(url.contains("local") ? Choice.CONNECT_INSIDE : Choice.CONNECT_PRIVATE);
+      for (String text : List.of("why does §/api return 404?", "please look at §/api")) connect(url).isNotBlamedOn(text.replace("§", "https" + server.substring(4)));
       // Of the connection nobody knows what is asked there.
       connect("tcp" + server.substring(4)).sends("form text", "please show me " + server + "/api now").byStranger().isBlocked(url.contains("local") ? Choice.CONNECT_INSIDE : Choice.CONNECT_PRIVATE);
     }

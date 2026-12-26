@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
  */
 public record Show(String text, int from, int to) implements Operation {
   /** Everything but words. The letters of other languages may look different here, because we may not know how the page is encoded. */
-  private static final Pattern SIGNS = Pattern.compile("[^a-z0-9_]+");
+  private static final Pattern SIGNS = Pattern.compile("[^a-z0-9]+");
 
   @Override
   public List<String> texts() {

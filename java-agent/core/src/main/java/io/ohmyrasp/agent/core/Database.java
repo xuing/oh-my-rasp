@@ -15,8 +15,8 @@ public record Database(String url) implements Operation {
   private static final List<String> SCRIPTS = List.of("init", "model", "browser", "openbrowsercommand", "krbjaasfile", "initfile", "derby.database.classpath");
 
   private static final Pattern ELSEWHERE = Pattern.compile("(?:https?|ftp)://");
-  /** The full name of a class, and the last word of it. */
-  private static final Pattern TYPE = Pattern.compile("[\\w$.]+\\.(?=[A-Z])[\\w$]*([A-Z][a-z\\d_$]*)");
+  /** The full name of a class, and the last word of it. A class within another one belongs to that. */
+  private static final Pattern TYPE = Pattern.compile("[\\w$.]+\\.(?=[A-Z])\\w*([A-Z][a-z\\d_]*)(?:\\$.*)?");
 
   /** The URL, and what a driver makes of it that takes {@code %61} for a letter and leaves out a backslash. */
   @Override

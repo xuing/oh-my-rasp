@@ -570,6 +570,7 @@ class JudgeTest {
       for (String word : new String[] {"var", "let", "const"}) show("<script>" + word + " self = this;</script>").sends("parameter q", word + " self = this").isAllowed();
       show("<script> start()</script>").sends("parameter q", "<script> ").isAllowed();
       show("<script>varnish()</script>").sends("parameter q", "<script>vary it").isAllowed();
+      show("<script>v12start()</script>").sends("parameter q", "<script>v13start()</script>").isAllowed();
       for (String sent : new String[] {"var self = this", "self = this;", "(i=0;", "Math.random()", "new Date()"}) show(much + "<p>" + sent + "</p>").sends("parameter q", sent).isAllowed();
       show("<script>go('' + name + '')</script>").sends("parameter q", "' + name + '").isAllowed();
       show("<a onclick=\"go(1)\">x</a>").sends("parameter q", "open(1),go(1),close(1),find(1)").isAllowed();

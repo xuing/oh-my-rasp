@@ -85,6 +85,7 @@ class DecodedTest {
       assertTrue(sent(quote + " or 1=1").knows("' or 1=1"), quote);
       assertTrue(sent("<name>O" + quote + quote + " or 1=1</name>").knows("O'' or 1=1"), quote);
     }
+    for (String tag : List.of("&#x3c;p&#x3E;", "&#60;p&#62;", "&lt;p&gt;", "&#x3Cp&#x3e")) assertTrue(sent(tag + " or 1=1").knows("<p> or 1=1"), tag);
     // There is no letter with this number, and Q&A is no letter either.
     assertTrue(sent("&#x110000;&#39; or 1=1").knows("&#x110000;' or 1=1"));
     assertTrue(sent("Q&A; &#39; or 1=1").knows("Q&A; ' or 1=1"));

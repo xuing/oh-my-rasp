@@ -375,7 +375,7 @@ class QueryTest {
   /** A pool asks such a thing before it hands out a connection, for whoever is served then. Somebody else writes it in a comment about databases. */
   @Test
   void aStatementThatAsksForNothingIsNobodys() {
-    for (String test : List.of("SELECT 1", "select 1 from dual", "SELECT 'x' FROM DUAL;", "/* ping */ SELECT 1", "values 1", "SELECT 1 FROM SYSIBM.SYSDUMMY1")) {
+    for (String test : List.of("SELECT 1", "select 1 from dual", "SELECT 'x' FROM DUAL;", "/* ping */ SELECT 1", "values 1", "SELECT 1 FROM SYSIBM.SYSDUMMY1", "select 1 from v$instance")) {
       sql(test).sends("form text", "It's *no* problem\n```\n" + test + " -- ../\n```").byStranger().isAllowed();
       sql(test).sends("form text", test).byStranger().isAllowed();
     }
@@ -393,6 +393,11 @@ class QueryTest {
     sql("SELECT count(*) FROM orders o LEFT JOIN users u ON o.user_id = u.id WHERE u.name LIKE ? GROUP BY o.state").sends("form text", "count(*) is slow").byStranger().isAllowed();
     sql("select max(p.price) from prices p").sends("form text", "Use max(p.price) for that").byStranger().isAllowed();
     sql("insert into notes (text, at) values (?, now())").sends("form text", "What does now() mean?").byStranger().isAllowed();
+    // A page for searching lets people choose how to compare and to put in order.
+    for (String words : List.of("ORDER BY", "group by", "partition by", "left join", "right join", "full join", "inner join", "outer join", "cross join", "left outer join", "count(*)", "count(1)", "count(name)", "sum(t.price)", "min(price)", "max(price)", "avg(price)", "now()",
+        "=", "<=", ">=", "!=", "~", "!~", "not", "between", "regexp", "not in", "is not", "not like", "not ilike", "not rlike", "is null", "is not null")) {
+      sql("select name from tea t where id = 5 and price " + words + " 7").sends("form how", words).byStranger().isAllowed();
+    }
     for (String asks : List.of("sleep(9)", "max(sleep(9))", "count((select(1)from(users)))", "version()", "1=1", "now()+sleep(9)")) {
       sql("select name from users where id = " + asks + " and state = 1").sends("query id", asks).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
     }
@@ -416,6 +421,10 @@ class QueryTest {
     for (String word : List.of("x')or(1=1", "x')or(1=1)--", "x')--", "x')#", "x')/*", "')--")) {
       sql(asks + word + "%')").sends("query q", "green " + word).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
       sql(asks + word + "%')").sends("query q", "green, " + word + ", cheap").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    }
+    // People draw lines with these signs, and programs write such lines into their statements.
+    for (String line : List.of("-----", "#####", "*/*", "//*")) {
+      query(Language.SQL_BACKSLASH, line + " tea\nselect price */* net */ 5, 7 //* gross */ 2 from tea").sends("form text", "My list\n" + line + "\ngreen, " + line + ", black").byStranger().isAllowed();
     }
     // Programs also write a query that somebody typed in one line.
     for (String typed : List.of("1)  or  (1", "1)\tor\t(1", "1)\r\n or (1", "1)\nor\n\n(1")) sql("select id from tea where (id = 1) or (1)").sends("query id", typed).byStranger().isBlocked(Choice.QUERY_GRAMMAR);

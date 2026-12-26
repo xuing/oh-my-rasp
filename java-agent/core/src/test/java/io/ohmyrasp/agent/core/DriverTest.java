@@ -27,8 +27,15 @@ class DriverTest {
     for (String option : new String[] {"sslrootcert=/srv/keys/Shop.Root", "trustStore=file:/srv/keys/Shop.Keys", "ApplicationName=.Net", "user=kim.Lee@example", "currentSchema=shop.newOrders"}) {
       database("jdbc:postgresql://db/shop?" + option).sends("form url", "jdbc:postgresql://db/shop?" + option).isAllowed();
     }
-    String type = "jdbc:postgresql://db/shop?sslfactory=com.example.Page";
-    database(type).sends("form url", type).isBlocked(Choice.LOAD_CODE);
+    for (String type : new String[] {"com.example.Page", "com.example.Page5", "com.example.File_Page_", "com.example.Outer$Factory", "com.$example.Page$1", "com.example.XmlPage$Factory"}) {
+      String url = "jdbc:postgresql://db/shop?sslfactory=" + type;
+      database(url).sends("form url", url).isBlocked(Choice.LOAD_CODE);
+    }
+    // This is how somebody reaches PostgreSQL through a socket in the file system.
+    for (String type : new String[] {"org.newsclub.net.unix.AFUNIXSocketFactory$FactoryArg", "com.$example.Tls12SocketFactory", "com.example.Tls_Factory"}) {
+      String url = "jdbc:postgresql://db/shop?socketFactory=" + type + "&socketFactoryArg=/var/run/.s.PGSQL.5432";
+      database(url).sends("form url", url).byUser().isAllowed();
+    }
   }
 
   /** A statement may begin with a parenthesis, and one address may hold another. */

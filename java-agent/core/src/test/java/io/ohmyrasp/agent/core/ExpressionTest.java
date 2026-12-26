@@ -199,7 +199,7 @@ class ExpressionTest {
   @Test
   void anExpressionMayStandWhereverAValueMay() {
     for (String place : List.of("x = §;", "§", " §\t", "x =\t§\t;\r\n", "x = §\r\n", "f(§)", "f(1, §)", "[ § ]", "{ § }", "{ size: § }", "c ? § : 1", "c ? 1 : §", "a && §", "a || §", "a + §", "a - §", "a * §", "a / §", "a % §", "a < §", "a > §", "!§", "~§",
-        "a ^ §", "return §;", "§; a()", "a(); §.trim()", "if (a) { b() } §.trim()", "f(§, 1)", "x = §.trim()", "x = §[0]", "§ && a", "§ || a", "§ + 1", "§ - 1", "§ * 2", "§ / 2", "§ % 2", "§ < 5", "§ > 5", "§ == 5", "§ != 5", "§ ^ 1")) {
+        "a ^ §", "return §;", "§; a()", "a(); §.trim()", " §.trim()", "\t§\t+ 1", "if (a) { b() } §.trim()", "f(§, 1)", "x = §.trim()", "x = §[0]", "§ && a", "§ || a", "§ + 1", "§ - 1", "§ * 2", "§ / 2", "§ % 2", "§ < 5", "§ > 5", "§ == 5", "§ != 5", "§ ^ 1")) {
       for (String own : List.of("find(\"tea\")", "find('a', 5).name", "teas[find(1)]", "[find(1), 2]", "find(1)\n  .trim()", "find(1) +\n  find(2)", "find(1) // the first\n  + find(2)", "find(1) + // both\n  find(2)", "[\n  find(1),\n  { size: 5, name: 'tea' }\n]")) {
         script(place.replace("§", own)).sends("form field", own).byUser().isRecorded(Choice.WRITE_CODE);
         script(place.replace("§", own)).sends("form field", own).byStranger().isBlocked(Choice.WRITE_CODE);

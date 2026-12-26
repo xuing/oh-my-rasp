@@ -225,15 +225,36 @@ class StartTest {
         + "jsc=durable-" + name + name + "; COOKIE=$jsc sh -xe  '" + directory + "/script.sh.copy' > '" + directory + "/log.txt' 2>&1; wait");
   }
 
+  /** The program took his word for a value, and he wrote the option that makes a script of it. That is none that he was asked for. */
+  @Test
+  void whoeverWritesTheOptionAsWellHandsInNoScript() {
+    for (String between : List.of(" ", "'", "\"", ",", "[", "\", \"", " [\"")) {
+      for (String[] argv : new String[][] {{"sh", "-c", "id -a; date"}, {"docker", "run", "x", "sh", "-c", "id -a; date"}}) start(argv).sends("query name", "x -c" + between + "id -a; date").byUser().isBlocked(Choice.COMMAND_GRAMMAR);
+    }
+    start("sh", "-c", "id -a; date").sends("query name", "x -c=id -a; date").byUser().isRecorded(Choice.RUN_SCRIPT);
+  }
+
+  /** One word is in most programs, but not with a sign in front that a shell takes for the end of a command. */
+  @Test
+  void aShortCommandBehindASignOfTheShellIsHis() {
+    for (String sign : List.of("|", ";", "&", "`", "$(", "<", ">", "||", "&&", "| ", "|\"")) {
+      start("sh", "-c", "ls " + sign + "id").sends("query names", "a, " + sign + "id, b").byStranger().isBlocked(Choice.COMMAND_GRAMMAR);
+    }
+    for (String sign : List.of("\n", "\n\n")) start("sh", "-c", "ls cup" + sign + "shutdown").sends("query name", "tea" + sign + "shutdown").byStranger().isBlocked(Choice.COMMAND_GRAMMAR);
+    start("sh", "-c", "ls id").sends("query names", "a, id, b").byStranger().isRecorded(Choice.START_PROGRAM);
+  }
+
   /** The same script is started again and again, under new names. */
   @Test
   void namesThatAProgramMakesUpAreNotPartOfWhatItDoes() {
     Object known = new Start(step("/tmp/shop", "7046f9e1"), List.of(), "make").shape();
     assertEquals(known, new Start(step("/tmp/shop", "b32d17fa"), List.of(), "make").shape());
+    assertEquals(known, new Start(step("/tmp/shop", "B32D17FA"), List.of(), "make").shape());
     assertNotEquals(known, new Start(step("/tmp/shop", "b32d17fa"), List.of(), "make all").shape());
     assertNotEquals(known, new Start(step("/tmp/farm", "b32d17fa"), List.of(), "make").shape());
     Object other = new Start(List.of("sh", "/tmp/a.sh", "3f1c2b9a-77aa-4e01-9c1d-00112233aabb"), List.of(), "make").shape();
     assertEquals(other, new Start(List.of("sh", "/tmp/b.sh", "90ab12cd-1234-4abc-8def-aabbccddeeff"), List.of(), "make").shape());
+    assertEquals(other, new Start(List.of("sh", "/tmp/b.sh", "90AB12CD-1234-4ABC-8DEF-AABBCCDDEEFF"), List.of(), "make").shape());
     assertNotEquals(other, new Start(List.of("sh", "/tmp/b.sh", "facade"), List.of(), "make").shape());
   }
 
@@ -320,7 +341,7 @@ class StartTest {
         start("sh", "-c", before + "tea --cups 4 --hot && date").sends("body", "run: tea --cups " + place + " --hot && date").byUser().isRecorded(Choice.RUN_SCRIPT);
       }
     }
-    for (String place : List.of("{{#if v}}", "{{/if}}", "{{^v}}", "{{! v }}", "{{> v}}", "{v}", "$v", "[v]", "@v", "{{ v\n}}", "${ v\n}")) {
+    for (String place : List.of("{{#if v}}", "{{/if}}", "{{^v}}", "{{! v }}", "{{> v}}", "{v}", "$v", "[v]", "@v", "{{ v\n}}", "${ v\n}", "$[ v\n]")) {
       start("sh", "-c", "tea --cups 4 --hot && date").sends("body", "run: tea --cups " + place + " --hot && date").byUser().isBlocked(Choice.COMMAND_GRAMMAR);
     }
     // What he wrote between two places has to be there.
@@ -387,6 +408,10 @@ class StartTest {
         start(shell, "-c", "rm -f /tmp/11-32.sh").sends("json script", text).byUser().isNotBlamedOn(text);
       }
     }
+    for (String line : List.of("#!/usr/bin/env bash", "#! /usr/bin/env -S bash", "#!/opt/tools-1.2/my_bin/env bash")) {
+      start("bash").isNotBlamedOn(line + "\necho hello");
+      startScript(line + "\nset -e\nmake all\n", "bash", "/tmp/a.sh").isNotBlamedOn(line + "\necho hello");
+    }
     start("/bin/sh", "/srv/a.sh").sends("json script", "#!/bin/sh\necho hello").sends("json shell", "/bin/sh").byUser().isBlocked(Choice.START_PROGRAM);
     start("/srv/up/tool", "-x").sends("json script", "run #!/bin/sh and\n/srv/up/tool").byUser().isBlocked(Choice.START_PROGRAM);
   }
@@ -397,9 +422,9 @@ class StartTest {
    */
   @Test
   void whoeverNamesAFileOfTheProgramDoesNotChooseWhatRuns() {
-    String push = "{\"message\": \"Fix the port\", \"modified\": [\"restart.sh\", \"scripts/build.sh\", \"gradlew.bat\"]}";
+    String push = "{\"message\": \"Fix the port\", \"modified\": [\"restart.sh\", \"scripts/build.sh\", \"./deploy.sh\", \"gradlew.bat\", \"tools\\\\build-all.bat\"]}";
     for (String[] argv : new String[][] {
-        {"./restart.sh"}, {"./restart.sh", "now"}, {"/srv/shop/tools/restart.sh"}, {"./scripts/build.sh"}, {"scripts/build.sh", "--fast"}, {"gradlew.bat", "clean"},
+        {"./restart.sh"}, {"./restart.sh", "now"}, {"/srv/shop/tools/restart.sh"}, {"./scripts/build.sh"}, {"scripts/build.sh", "--fast"}, {"gradlew.bat", "clean"}, {"tools\\build-all.bat", "clean"}, {"./deploy.sh", "clean"},
         {"sh", "-c", "cd /srv/shop && ./restart.sh"}, {"sh", "-c", "scripts/build.sh --fast; ls"}, {"cmd", "/c", ".\\restart.sh"}}) {
       for (String text : List.of(push, "restart.sh", "scripts/build.sh", "gradlew.bat")) start(argv).isNotBlamedOn(text);
     }
@@ -466,6 +491,9 @@ class StartTest {
   @Test
   void whoeverWritesAboutABuildDidNotWriteItsScript() {
     startScript("./gradlew clean build\nmake", "sh", "/tmp/job2.sh").writes("sh", "/tmp/job2.sh").sends("json message", "Run ./gradlew clean build before the tests").isAllowed();
+    for (String command : List.of("c++ -c shop", "x:y run", "chmod +x shop", "cat docs/greeting", "cat greeting.txt", "rsync kim:shop there")) {
+      startScript(command + "\nmake", "sh", "/tmp/job2.sh").writes("sh", "/tmp/job2.sh").sends("json message", "Please run " + command + " before the tests").isAllowed();
+    }
     startScript("cd /srv\n./build.sh\n", "sh", "/tmp/job2.sh").writes("sh", "/tmp/job2.sh").sends("body", "see(./build.sh)now").isAllowed();
     String about = "{\"message\": \"Add git clean -fdx to the build\", \"time\": \"2026-12-26T09:00:00\", \"author\": {\"name\": \"Kim\", \"mail\": \"kim@shop.example\"}, \"modified\": [\"greeting.txt\"]}";
     startScript("git clean -fdx\ngit gc --auto\ncat greeting.txt", "sh", "/tmp/job3.sh").writes("sh", "/tmp/job3.sh").sends("body", about).isAllowed();
