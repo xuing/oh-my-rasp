@@ -28,7 +28,7 @@ dependencies {
     testImplementation("com.cedarsoftware:json-io:4.56.0")
     testImplementation("com.esotericsoftware.yamlbeans:yamlbeans:1.17")
     testImplementation("org.jboss.marshalling:jboss-marshalling-river:2.0.16.Final")
-    testImplementation("org.apache.fory:fory-core:0.12.3")
+    testImplementation("org.apache.fory:fory-core:1.7.8")
     testImplementation("io.protostuff:protostuff-core:1.8.0")
     testImplementation("io.protostuff:protostuff-runtime:1.8.0")
     testImplementation("com.owlike:genson:1.6")
