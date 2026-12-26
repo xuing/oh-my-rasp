@@ -9,6 +9,7 @@ private addresses. Nothing of what they do may be refused, and what they ask for
   python3 java-agent/acceptance/everyday/everyday.py --agent ohmyrasp-agent-all.jar             # every product
   python3 java-agent/acceptance/everyday/everyday.py --agent ohmyrasp-agent-all.jar metabase    # this one
   python3 java-agent/acceptance/everyday/everyday.py metabase                                   # without the agent
+  python3 java-agent/acceptance/everyday/everyday.py --agent ... --crowd --share 2/8            # the second of eight shares (live.yml)
 
 Each file in products/ is one product: how it starts, and a function `use` that does the work. A step that fails without
 the agent is a mistake in that file. With `--watch` the agent refuses nothing and only says what it would refuse, so that
@@ -40,7 +41,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from collections.abc import Container
+from collections.abc import Callable, Container
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -232,6 +233,19 @@ class Product:
         self.crowd = self.ended = False
         self.visits = itertools.count()
         self.answered: set[str] = set()
+        self.on_purpose: set[str] = set()
+
+    def refuses(self, rule: str, work: Callable[[], object]) -> None:
+        """What the agent stops on purpose, although an ordinary user may want it. Without the agent, or when it only watches, it works."""
+        if not self.agent or not self.blocks:
+            work()
+            return
+        self.on_purpose.add(rule)
+        try:
+            work()
+        except (Refused, AssertionError):
+            return
+        raise Refused(f"the agent did not stop it with {rule}")
 
     def machine(self, name: str, image: str, *args: str, env: dict[str, str] | None = None, options: tuple[str, ...] = ()) -> str:
         """Starts something else that the product needs, inside, and returns its private address. Its name is `name`.`product`.example."""
@@ -454,8 +468,8 @@ def run(name: str, agent: Path | None, blocks: bool, keep: bool, crowd: bool = F
                 problems.append(f"the agent failed: {json.dumps(event)[:400]}")
             elif event.get("kind") == "detection":
                 found = f"{event.get('action')} {event.get('algorithm')} while it {product.step_at(moment(event))}: {event.get('message', '')} {json.dumps(event.get('details', {}))[:700]}"
-                if event.get("action") == "log":
-                    print(f"  recorded: {found}")
+                if event.get("action") == "log" or event.get("algorithm") in product.on_purpose:
+                    print(f"  {'recorded' if event.get('action') == 'log' else 'refused on purpose'}: {found}")
                 else:
                     problems.append(found)
         # What was refused shows up in there, too. But when nothing was, no line may speak of a class of the agent.
@@ -472,15 +486,28 @@ def run(name: str, agent: Path | None, blocks: bool, keep: bool, crowd: bool = F
     return not problems
 
 
+def shares(names: list[str], total: int) -> list[list[str]]:
+    """The products in shares of about the same length by seconds.tsv: the longest first, each into the shortest share."""
+    known = dict(line.split("\t") for line in (HERE / "seconds.tsv").read_text().splitlines() if not line.startswith("#"))
+    cut: list[list[str]] = [[] for _ in range(total)]
+    for name in sorted(names, key=lambda name: (-float(known.get(name, 120)), name)):
+        min(cut, key=lambda share: sum(float(known.get(each, 120)) for each in share)).append(name)
+    return cut
+
+
 def main() -> int:
     options = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     options.add_argument("--agent", type=Path)
     options.add_argument("--watch", action="store_true", help="refuse nothing, and say what would be refused")
     options.add_argument("--crowd", action="store_true", help="let strangers search and ask on the same server meanwhile")
     options.add_argument("--keep", action="store_true", help="leave the containers for a look")
+    options.add_argument("--share", metavar="K/N", help="the K-th of N shares of the products, each of about the same length")
     options.add_argument("product", nargs="*")
     options = options.parse_args()
     names = options.product or sorted(file.stem for file in (HERE / "products").glob("*.py"))
+    if options.share:
+        index, total = (int(part) for part in options.share.split("/"))
+        names = shares(names, total)[index - 1]
     networks()
     signal.signal(signal.SIGALRM, gives_up)
     good = [run(name, options.agent and options.agent.resolve(), not options.watch, options.keep, options.crowd) for name in names]

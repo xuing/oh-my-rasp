@@ -92,8 +92,9 @@ def use(product):
     json_options = {"recordPath": ["_", "_"], "limit": -1, "trimStrings": False, "guessCellValueTypes": False, "storeEmptyStrings": True, "includeFileSources": False}
     more = made("From the shop", "text/json", json_options, download="http://shop.openrefine.example/goods.json")
     rows(more, "Old pot; a < b", "It's {{name}}")
-    # Finding 115: the agent refuses this. It cannot know anybody here, and no attacker would ask otherwise. At his own computer the user may.
-    rows(made("From its number", "text/json", json_options, download=f"http://{shop}/goods.json"), "Old pot; a < b")
+    # The agent cannot know anybody here, and no attacker would ask otherwise. At his own computer the user may.
+    product.refuses("connect_private", lambda: rows(made("From its number", "text/json", json_options, download=f"http://{shop}/goods.json"), "Old pot; a < b"))
+    by_number = not product.on_purpose
     rows(made("Pasted", CSV, {**AS_CSV, "separator": ";"}, clipboard="a;b\nit's;1 < 2\n"), "1 < 2")
 
     product.does("changes the words of a column with expressions in three languages")
@@ -123,7 +124,7 @@ def use(product):
     tell("mass-edit", "1 cells", project=goods, columnName="item", expression="value", edits=[{"from": ["Pot: a < b"], "to": "Pot; it's <new>"}], engine=whole)
 
     product.does("asks a machine inside something for each row, by its name and by its number")
-    for name, host in (("name", "shop.openrefine.example"), ("number", shop)):
+    for name, host in (("name", "shop.openrefine.example"), ("number", shop))[:2 if by_number else 1]:
         tell("add-column-by-fetching-urls", project=goods, baseColumnName="shop", urlExpression=f"grel:'http://{host}/tea?shop=' + escape(value, 'url')", newColumnName=f"by {name}", columnInsertIndex="1", delay="50", onError="store-error", cacheResponses="true",
              httpHeaders=[{"name": "user-agent", "value": "OpenRefine 3.10.1"}, {"name": "accept", "value": "application/json"}], engine=whole)
         done(goods)
@@ -136,7 +137,7 @@ def use(product):
     rows(goods, "19 < 20")
 
     product.does("takes a table from a database inside, by its name and by its number")
-    for name, host in (("name", "database.openrefine.example"), ("number", database)):
+    for name, host in (("name", "database.openrefine.example"), ("number", database))[:2 if by_number else 1]:
         there = {"connectionName": f"shops-{name}", "databaseType": "postgresql", "databaseServer": host, "databasePort": "5432", "databaseUser": "postgres", "databasePassword": "company", "initialDatabase": "postgres"}
         tell("database/test-connect", '"connectionResult":true', **there)
         tell("database/saved-connection", f"shops-{name}", **there)
