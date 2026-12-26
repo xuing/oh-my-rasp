@@ -72,11 +72,6 @@ reason = "A stranger's request that holds a private address in a field of its ow
 
 [[miss]]
 file = "ordinary"
-kind = "by chance: Create  | CREATE_TYPE"
-reason = "A request that holds the name of a dangerous type is taken to have chosen it. The recorded operation is the attack that ActiveMQ's own test sends."
-
-[[miss]]
-file = "ordinary"
 kind = "by chance: Include DEFINITION | READ_ELSEWHERE"
 reason = "A request that holds the name of a definition file that the parser includes anyway is taken to have chosen the file."
 
@@ -89,11 +84,6 @@ reason = "A request that holds the name of a library that the program has just u
 file = "ordinary"
 kind = "by chance: Query SQL | QUERY_GRAMMAR"
 reason = "A request that quotes the end of a statement, such as where id = in front of an empty text, is taken to have written it when the program asks a statement with the same words for the first time since it started. Once the program has asked it by itself, nobody has to answer for it."
-
-[[miss]]
-file = "ordinary"
-kind = "by chance: Start bash | RUN_SCRIPT"
-reason = "A request that holds a whole script of one word is taken to have written it. The script is one that Zeppelin's own test types into a notebook."
 
 [[miss]]
 file = "ordinary"
@@ -304,3 +294,28 @@ reason = "It is recorded and not blocked. A notebook runs the commands that its 
 file = "ordinary/zeppelin"
 kind = "from afar: Start bash | RUN_SCRIPT"
 reason = "A notebook runs the commands that its users type. The message with the command comes from another process of Zeppelin on the same machine and not from afar."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: Query SQL_BACKSLASH | QUERY_GRAMMAR"
+reason = "The same as for SQL: a request that quotes the end of a statement, such as where id = in front of an empty text, is taken to have written it when the program asks a statement with the same words for the first time since it started."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: Start nohup SCRIPT | RUN_SCRIPT"
+reason = "A stranger's request that holds nothing but one whole command of a script, such as date or pwd, is taken to have written it when the program runs that script for the first time since it started. This one is what Jenkins writes around each step of a pipeline."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: Start sh SCRIPT | RUN_SCRIPT"
+reason = "A stranger's request that holds nothing but one whole command of a script, such as date or pwd, is taken to have written it when the program runs that script for the first time since it started. This one is what Rundeck makes of a script in a job."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: Start sudo SCRIPT | RUN_SCRIPT"
+reason = "A stranger's request that holds nothing but one whole command of a script, such as date or pwd, is taken to have written it when the program runs that script for the first time since it started. This one is what DolphinScheduler writes around a task."
+
+[[miss]]
+file = "everyday/openrefine"
+kind = "Connect tcp for NOT_KNOWN FAR | BLOCK CONNECT_PRIVATE OUTSIDE | org.apache.hc.client5.http.impl.io.DefaultHttpClientConnectionOperator"
+reason = "On purpose. OpenRefine has no login, and somebody from the internet gives it the address of a machine inside by its number. acceptance/everyday/products/openrefine.py expects the refusal."

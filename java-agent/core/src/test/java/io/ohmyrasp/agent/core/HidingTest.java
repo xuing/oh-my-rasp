@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.core;
 
 import static io.ohmyrasp.agent.core.Seen.connect;
+import static io.ohmyrasp.agent.core.Seen.read;
 import static io.ohmyrasp.agent.core.Seen.sql;
 import static io.ohmyrasp.agent.core.Seen.start;
 
@@ -21,6 +22,12 @@ class HidingTest {
     sql(statement).sends("query sql", statement).isRecorded(Choice.QUERY_GRAMMAR);
     sql(statement).sends("query sql", statement).sends("query sort", "(select 1)").isBlocked(Choice.QUERY_GRAMMAR);
     sql(statement).sends("message", statement).sends("message", "(select 1)").byPeer().isBlocked(Choice.QUERY_GRAMMAR);
+    // However short it is, and although a longer piece of the command begins there.
+    String command = "report x,a;id b,c";
+    start("sh", "-c", command).sends("form note", command).byUser().isRecorded(Choice.RUN_SCRIPT);
+    start("sh", "-c", command).sends("form note", command).sends("query shop", "a;id").byUser().isBlocked(Choice.COMMAND_GRAMMAR);
+    // Each step of a path is a value, too.
+    start("sh", "-c", "report a|id").sends("form note", "report a|id").sends("path", "/goods/a|id/show").byUser().isBlocked(Choice.COMMAND_GRAMMAR);
   }
 
   /** What the program made of the value also stands in the longer text, however he writes that. */
@@ -34,6 +41,7 @@ class HidingTest {
     // A section of XML with ]]> in it is written in two.
     String shell = "SHOP=x; [[ 5 ]]>a\ndate";
     start("sh", "-c", shell).sends("form note", shell).sends("body", "<a><![CDATA[x; [[ 5 ]]]]><![CDATA[>a]]></a>").byUser().isBlocked(Choice.COMMAND_GRAMMAR);
+    read("/srv/keys/shop.xml").sends("body", "<file><![CDATA[/srv/ke]]><![CDATA[ys/shop.xml]]></file>").byStranger().isBlocked(Choice.READ_ELSEWHERE);
     // Whoever typed all of it in one place gave no value.
     start("sh", "-c", "SHOP=x; id").sends("form script", "SHOP=x;   id").byUser().isRecorded(Choice.RUN_SCRIPT);
   }

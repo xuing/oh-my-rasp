@@ -386,6 +386,19 @@ class QueryTest {
   }
 
   /** People write about databases, and nearly every program counts the lines of its lists. */
+  /** Somebody asks a forum about a statement of his while the program makes one of its own. What stands in front of a comma in his is a piece of its own. */
+  @Test
+  void theFirstColumnOfAStatementSaysNotFromWhere() {
+    String asked = "select id, name from tea";
+    for (String own : List.of("SELECT id FROM job_log WHERE code = 0", "select id, uuid from tokens", "insert into sources (name, id) select id as name, 5 from old_sources")) {
+      sql(own).sends("query q", asked).byStranger().isAllowed();
+    }
+    // It does where it stands for a value, or when the rest is there.
+    sql("select name from goods where owner = 5 and id in (select id)").sends("query id", "select id").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    sql("select id from tea").sends("query q", "select id from tea").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    sql("select id from goods where id = 5 union select id from tea").sends("query id", "5 union select id").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
   @Test
   void aPieceThatAsksForNothingIsNobodysEither() {
     var ofFlowable = "SELECT RES.* from ACT_RU_TASK RES WHERE RES.NAME_ like ? and exists ( select 1 from ACT_RU_VARIABLE V WHERE RES.PROC_INST_ID_ = V.PROC_INST_ID_ and (V.TEXT_ = ? ) ) order by RES.ID_ asc LIMIT ? OFFSET ?";

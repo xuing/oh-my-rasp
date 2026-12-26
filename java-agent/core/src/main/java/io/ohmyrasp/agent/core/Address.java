@@ -249,8 +249,7 @@ public final class Address {
     boolean isUrl = text.indexOf("://") >= 0;
     int from = isUrl ? hostStart(text) : text.startsWith("//") ? 2 : 0;
     String host = !isUrl && isNumeric(text) ? text : hostAt(text, from);
-    if (host.isEmpty()) return text.startsWith("file:///") ? "file:" + text.substring(7) : text;
-    if (!isUrl && !isNumeric(host)) return text;
+    if (host.isEmpty() || !isUrl && !isNumeric(host)) return text;
     String plain = plain(host);
     // Every number is an address, and small ones lead nowhere.
     if (!isUrl && plain.startsWith("0.") && !plain.equals("0.0.0.0")) return text;

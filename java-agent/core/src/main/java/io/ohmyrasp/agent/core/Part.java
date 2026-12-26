@@ -127,11 +127,14 @@ public record Part(Author author, int from, int to, String known, String place) 
   static List<Part> each(String text, int index, Observation seen) {
     var parts = new ArrayList<Part>();
     Look look = seen.operation().isCode(index) ? Look.VALUES : seen.operation().look(index);
-    Operand.Found sent = (input, from, to) -> parts.add(sent(seen.operation(), text, input, from, to));
+    Operand.Found sent = (input, from, to) -> {
+      parts.add(sent(seen.operation(), text, input, from, to));
+    };
     String folded = Index.fold(text);
     seen.request().index().findEach(folded, look, picks(seen.operation(), index), sent);
     // Of a program and of a page more is compared, and a name stays a name.
-    if (seen.operation() instanceof Query || seen.operation().look(index) == Look.STRETCHES) seen.request().index().findCleaned(folded, sent);
+    if (seen.operation() instanceof Query query) seen.request().index().findCleaned(folded, query, sent);
+    else if (seen.operation().look(index) == Look.STRETCHES) seen.request().index().findCleaned(folded, null, sent);
     if (parts.isEmpty()) return parts;
     // Here too the program wrote what its own strings explain as well.
     var explained = new int[text.length()];
@@ -302,7 +305,6 @@ public record Part(Author author, int from, int to, String known, String place) 
   }
 
   static boolean isWordCharacter(char c) {
-    // Java looks each letter up in a table of its own, and nearly every question here is about one of these.
-    return c >= 'a' && c <= 'z' || c == '_' || (c < 128 ? c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' : Character.isLetterOrDigit(c));
+    return c == '_' || Character.isLetterOrDigit(c);
   }
 }

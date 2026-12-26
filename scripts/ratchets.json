@@ -16,8 +16,9 @@
   "invariants": {
     "hook_registry_instanceof": 0,
     "hooks_facade_violations": 0,
-    "known_misses": 60,
+    "known_misses": 64,
+    "refused_phrases": 187,
     "registry_unmapped_rules": 0,
-    "unnoticed_breakages": 112
+    "unnoticed_breakages": 120
   }
 }

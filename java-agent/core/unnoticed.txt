@@ -113,6 +113,9 @@ Index.ready: edge of characters / 16 > stretches.length
 == The shortest of these names has seven characters, so one of six is compared in vain.
 KnownAttack.namesCallback: edge of at - from > 6
 
+== One word by itself decides nothing, so it only takes room to keep it.
+Cleaned.addWords: not false
+
 == A value that is looked at in one more place of a row says nothing new there.
 Index.Rows.isInside: edge of from + step <= row[1] + length
 Index.Rows.repeats: edge of from + step + length <= text.length()
@@ -152,6 +155,9 @@ Written.addMembers: not false
 == Only blanks and the last closing brace of a template stand behind the last token, and no rule asks about them.
 Tokens.insideOne: not false
 
+== Any sign in what he sent may stand for the blank in the statement, and may be gone as well.
+Cleaned.add: without " "
+
 == A quote that stands alone in its line says nothing in a page, neither as a sign nor as text.
 Lexer.literal: another Kind.SYMBOL
 
@@ -179,8 +185,6 @@ Judge.asked: not false (4)
 
 == A value of a document also stands in the text of that document, and both came in the same place.
 Index.whole: another Look.WHOLE
-
-== A value without a word begins like no word of the text, whatever number stands for that.
 
 
 # 5. The verdict changes only for something that does nothing.
@@ -217,15 +221,16 @@ Draft.behindPlace: edge of behind - at < MOST
 Index.around: edge of around.size() < AROUND
 Index.explains: edge of ++lines > LINES
 Index.explains: edge of left > 0
-Cleaned.find: edge of left-- <= 0
+Cleaned.addWords: edge of to - tail < MOST_TAKEN
+Cleaned.find: edge of (left -= VALUE) < 0
 Index.isPiece: edge of 4 * length(value) <= 3 * sourceOf(value).text().length()
 Index.setOwn: edge of statements.size() < STATEMENTS
 Lexer.isLost: edge of misses > MOST
 Lexer.next: edge of within > MOST
-Cleaned.add: edge of to - from > LONGEST
 Operand.findShared: edge of left < 0
 Cleaned.taken: edge of same < GOES_ON
 Cleaned.taken: edge of same <= most
+Cleaned.splitsWord: edge of here - begin < MOST_TAKEN
 Cleaned.taken: edge of size <= MOST_TAKEN
 Part.isNoise: edge of known.length() < SURE
 Query.isStatement: edge of to - from <= LONGEST

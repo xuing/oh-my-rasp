@@ -67,6 +67,8 @@ public record Query(String text, Language language) implements Operation {
    */
   private static final Pattern PREPARED = Pattern.compile("(?i)(?:(?:(?:where|having|and|on|set|when|,) )?(?:(?:" + NAME + " )?(?:(?:[<>=!]|not|in|between|[ir]?like) )++)?(?:" + PLACES + ")(?: |$))++"
       + "|values (?:\\( \\?(?: , \\?)*+ \\)(?: , |$))++");
+  /** Whoever writes no more leaves it to the program to say from where. */
+  private static final Pattern FIRST_COLUMN = Pattern.compile("(?i)select " + NAME);
   /** Takes away what stands behind it. */
   private static final Pattern BEGINS_A_COMMENT = Pattern.compile("[^-#/*](?:#|--|/\\*)");
 
@@ -83,8 +85,23 @@ public record Query(String text, Language language) implements Operation {
   @Override
   public Choice decidedBy(int index, Part part) {
     Tokens tokens = Tokens.of(text, language);
-    if (tokens.fillsInValues(part) || isEnd(part) || HARMLESS.matcher(tokens.shape(part)).matches() || PREPARED.matcher(tokens.words(part)).matches()) return null;
+    if (tokens.fillsInValues(part) || isEnd(part) || asksNothing(tokens, part) || isFirstColumn(tokens, part)) return null;
     return runsCode(tokens, part) ? Choice.LOAD_CODE : Choice.QUERY_GRAMMAR;
+  }
+
+  private static boolean asksNothing(Tokens tokens, Part part) {
+    return HARMLESS.matcher(tokens.shape(part)).matches() || PREPARED.matcher(tokens.words(part)).matches();
+  }
+
+  private static boolean isFirstColumn(Tokens tokens, Part part) {
+    int next = tokens.at(part.to());
+    return next < tokens.list().size() && (tokens.is(next, ',') || tokens.isOneOf(next, BEFORE_A_TABLE)) && FIRST_COLUMN.matcher(tokens.shape(part)).matches();
+  }
+
+  /** Whether somebody's text asks for anything. When it does not, neither does what is left of it, as {@code where id} of {@code where id = ?}. */
+  boolean asks(String sent) {
+    Tokens tokens = Tokens.of(sent, language);
+    return !asksNothing(tokens, tokens.all());
   }
 
   /** Whether the part only ends the text, where nothing stands behind it that it could cut off. People type that sign, and a tool may write the rest anew. */
