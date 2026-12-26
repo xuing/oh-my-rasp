@@ -189,6 +189,10 @@ final class Commands {
    */
   static boolean isWhole(String script, Language language, Part part) {
     if (part.known() == null) return false;
+    int from = part.from();
+    // The end of the line above says nothing.
+    while (from + 1 < part.to() && script.charAt(from) <= ' ') from++;
+    part = new Part(part.author(), from, part.to(), part.known(), part.place());
     return language != null && language.use == Use.COMMANDS ? of(script, language).isWhole(part) : part.isLinesOf(script);
   }
 
@@ -324,7 +328,7 @@ final class Commands {
     if (tokens.language().expands.get(0).indexOf(script.charAt(literal.from())) < 0) return false;
     for (int i = Math.max(literal.from(), part.from()); i < Math.min(literal.to(), part.to()); i++) {
       char c = script.charAt(i);
-      if (c == '\\') i++;
+      if (c == tokens.language().escape) i++;
       else if (c == '`' || c == '$' && i + 1 < script.length() && "({".indexOf(script.charAt(i + 1)) >= 0) return true;
     }
     return false;
@@ -391,20 +395,20 @@ final class Commands {
     return commands;
   }
 
-  /** What the shell makes of a word: it takes away the quotes and the backslashes, and makes several words of a list in braces. */
+  /** What the shell makes of a word: it takes away the quotes and the signs that escape others, and makes several words of a list in braces. */
   private String word(Token token) {
     String word = tokens.text(token);
     boolean isQuoted = token.kind() == Kind.LITERAL;
     if (isQuoted) word = word.substring(1, Math.max(1, word.length() - (token.closed() ? 1 : 0)));
-    if (tokens.language() != Language.SHELL) return word;
-    if (word.indexOf('\\') >= 0 && !tokens.text().startsWith("'", token.from())) word = withoutBackslashes(word);
-    return !isQuoted && word.startsWith("{") && word.indexOf(',') > 0 ? word.substring(1, word.indexOf(',')) : word;
+    char escape = tokens.language().escape;
+    if (word.indexOf(escape) >= 0 && !tokens.text().startsWith("'", token.from())) word = without(escape, word);
+    return tokens.language() == Language.SHELL && !isQuoted && word.startsWith("{") && word.indexOf(',') > 0 ? word.substring(1, word.indexOf(',')) : word;
   }
 
-  private static String withoutBackslashes(String word) {
+  private static String without(char escape, String word) {
     var plain = new StringBuilder(word.length());
     for (int i = 0; i < word.length(); i++) {
-      if (word.charAt(i) == '\\' && i + 1 < word.length()) i++;
+      if (word.charAt(i) == escape && i + 1 < word.length()) i++;
       plain.append(word.charAt(i));
     }
     return plain.toString();

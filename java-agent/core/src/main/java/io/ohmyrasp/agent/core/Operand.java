@@ -6,10 +6,16 @@ import io.ohmyrasp.agent.core.Request.Input;
 final class Operand {
   /** Shorter stretches are in two texts by chance, however short these are. */
   static final int STRETCH = 6;
+  static final long AGAIN = 1 << 28;
 
   /** What occurs where in the text of an operation. */
   interface Found {
     void at(Input source, int from, int to);
+  }
+
+  /** What stands in both texts, and where. */
+  interface Shared {
+    void at(int here, int there, int size);
   }
 
   private final String text;
@@ -26,6 +32,8 @@ final class Operand {
   private long[] ends;
   /** Counted in the upper half. */
   private long round;
+  /** So many characters may still be looked through for stretches that stand in the text more than once. */
+  private long left = AGAIN;
 
   Operand(String text) {
     this(text, null);
@@ -70,7 +78,10 @@ final class Operand {
    * once, however long the text is.
    */
   void findShared(Input source, Found found) {
-    String other = source.text();
+    findShared(source.text(), (here, there, size) -> found.at(source, here, here + size));
+  }
+
+  void findShared(String other, Shared found) {
     if (!mayShare(other)) return;
     if (places == null) rememberPlaces();
     long window = 0;
@@ -94,7 +105,12 @@ final class Operand {
       if (size < least || ends[from] >= (round | from + size)) continue;
       ends[from] = round | from + size;
       String stretch = text.substring(from, from + size);
-      for (int again = from; again >= 0; again = text.indexOf(stretch, again + size)) found.at(source, again, again + size);
+      for (int here = from; here >= 0; ) {
+        found.at(here, at, size);
+        int again = left < 0 ? -1 : text.indexOf(stretch, here + size);
+        left -= (again < 0 ? text.length() : again) - here;
+        here = again;
+      }
     }
   }
 

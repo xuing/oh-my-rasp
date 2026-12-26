@@ -33,20 +33,20 @@ class ExpressionTest {
     }
   }
 
-  /** Scripts are made of the same few words. Whoever sent half of one has not sent most of it. */
+  /** Scripts are made of the same few words. Whoever sent half of one has not sent most of it. Blanks do not count. */
   @Test
   void whatIsMostOfAScriptIsMoreThanHalf() {
     String half = "a.load(7) + ";
-    script(half + "b.show(8);\n\n").sends("body", "The help says " + half + "and more.").isAllowed();
-    script(half + "b.show(8);\n").sends("body", "The help says " + half + "and more.").isBlocked(Choice.WRITE_CODE);
+    script(half + "b.show(8);").sends("body", "The help says " + half + "and more.").isAllowed();
+    script(half + "b.show(8) \n").sends("body", "The help says " + half + "and more.").isBlocked(Choice.WRITE_CODE);
   }
 
   /** The program cuts off the end of what it was sent. While more than three quarters are left, the script is still his. */
   @Test
   void aScriptThatWasCutIsStillTheClients() {
     String sent = "show(a.load(7))\nshow(b) ";
-    for (int length : new int[] {23, 19}) script("a = 1; b = 2; c = 3; " + sent.substring(0, length)).sends("body", sent).isBlocked(Choice.WRITE_CODE);
-    script("a = 1; b = 2; c = 3; " + sent.substring(0, 18)).sends("body", sent).isAllowed();
+    for (int length : new int[] {23, 18}) script("a = 1; b = 2; c = 3; d = 4; " + sent.substring(0, length)).sends("body", sent).isBlocked(Choice.WRITE_CODE);
+    script("a = 1; b = 2; c = 3; d = 4; " + sent.substring(0, 17)).sends("body", sent).isAllowed();
   }
 
   /** The program may take only a part of what it was sent, and build something longer around it. */

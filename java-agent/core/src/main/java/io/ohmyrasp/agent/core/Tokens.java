@@ -202,6 +202,23 @@ record Tokens(String text, Language language, List<Token> list) {
     return depth == 0;
   }
 
+  /** Whether a sign or a line in the part ends a statement or an argument, and not only one within brackets. */
+  boolean isDivided(Part part) {
+    int depth = 0;
+    char last = '=';
+    for (int i = at(part.from()); i < list.size() && list.get(i).from < part.to(); i++) {
+      Token token = list.get(i);
+      char c = token.kind == Kind.SYMBOL ? text.charAt(token.from) : ' ';
+      if (")]}".indexOf(c) >= 0) depth--;
+      // An operator at the end of a line or at the beginning of the next one goes on.
+      boolean endsLine = i > 0 && token.from > part.from() && text.substring(list.get(i - 1).to, token.from).indexOf('\n') >= 0;
+      if (depth == 0 && (";,".indexOf(c) >= 0 || endsLine && " )]}".indexOf(last) >= 0 && " ([{".indexOf(c) >= 0)) return true;
+      if ("([{".indexOf(c) >= 0) depth++;
+      last = c;
+    }
+    return false;
+  }
+
   boolean is(Token token, String word) {
     return token.to - token.from == word.length() && text.regionMatches(true, token.from, word, 0, word.length());
   }

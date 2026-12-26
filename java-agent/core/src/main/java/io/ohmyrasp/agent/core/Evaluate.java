@@ -4,6 +4,7 @@ import io.ohmyrasp.agent.core.Language.Use;
 import io.ohmyrasp.agent.core.Tokens.Kind;
 import io.ohmyrasp.agent.core.Tokens.Token;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /** Evaluates text as an expression, a template or a program. */
 public record Evaluate(String text, Language language) implements Operation {
@@ -11,6 +12,10 @@ public record Evaluate(String text, Language language) implements Operation {
   private static final List<String> FUNCTIONS = List.of("last", "position", "count", "id", "local-name", "namespace-uri", "name", "string", "concat",
       "starts-with", "contains", "substring", "substring-before", "substring-after", "string-length", "normalize-space", "translate", "boolean", "not",
       "true", "false", "lang", "number", "sum", "floor", "ceiling", "round", "text", "node", "comment", "processing-instruction");
+
+  private static final Pattern IMPORT = Pattern.compile("import\\b[\\w.* ]*+");
+  /** What may be left of a program when all of its statements are there. */
+  private static final Pattern CLOSING = Pattern.compile("[\\s)\\]};]*+");
 
   /** What an engine reads that undoes {@code \}{@code u0027} before anything else, so that this ends a text in quotes. */
   public static String unescaped(String text) {
@@ -45,16 +50,41 @@ public record Evaluate(String text, Language language) implements Operation {
 
   /**
    * Whether the part is lines of a program. A product puts imports before what somebody typed, or a call behind it. What an
-   * import names runs nothing, so it does not matter who wrote it.
+   * import names runs nothing, so it does not matter who wrote it, and neither does it when only brackets are left to close.
    */
   @Override
   public boolean isAll(String text, Part part) {
     if (part.covers(0, text.length())) return true;
     int line = text.lastIndexOf('\n', part.from() - 1) + 1;
-    boolean isImport = text.substring(line, part.from()).matches("import\\b[\\w.* ]*");
+    boolean isImport = IMPORT.matcher(text).region(line, part.from()).matches();
     if (language.use != Use.LINES || !(isImport ? new Part(part.author(), line, part.to(), null, null) : part).isLinesOf(text)) return false;
-    for (Tokens tokens : Tokens.readings(text, language)) if (tokens.areClosed(part)) return true;
+    boolean isClosed = CLOSING.matcher(text).region(part.to(), text.length()).matches();
+    Part all = isClosed ? new Part(part.author(), part.from(), text.length(), null, null) : part;
+    for (Tokens tokens : Tokens.readings(text, language)) if (tokens.areClosed(part) || tokens.areClosed(all)) return true;
     return false;
+  }
+
+  /**
+   * Whether the part is all of a statement or an expression, where the program has a place for one: {@code run() {…}} or
+   * {@code name = …;}. A product lets people type those, and puts them into a script of its own.
+   */
+  boolean isPlaced(Part part) {
+    if (!language.isScript()) return false;
+    for (Tokens tokens : Tokens.readings(text, language)) {
+      if (tokens.areClosed(part) && (stands(part, "\n;}{", "\n;}") || stands(part, "=(,:[{?&|+n", "\n;}),:]") && !tokens.isDivided(part))) return true;
+    }
+    return false;
+  }
+
+  /** Whether one of the signs stands in front of the part, and one of the others behind it. The text begins and ends with a line. */
+  private boolean stands(Part part, String before, String behind) {
+    int from = part.from() - 1;
+    int to = part.to();
+    while (from >= 0 && " \t\r".indexOf(text.charAt(from)) >= 0) from--;
+    while (to < text.length() && " \t\r".indexOf(text.charAt(to)) >= 0) to++;
+    char first = from < 0 ? '\n' : text.charAt(from);
+    boolean isFree = before.indexOf(first) >= 0 && (first != 'n' || text.startsWith("return", from - 5));
+    return isFree && (to == text.length() || behind.indexOf(text.charAt(to)) >= 0);
   }
 
   /**

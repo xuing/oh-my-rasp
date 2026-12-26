@@ -175,7 +175,7 @@ final class Lexer {
     if (isPattern && language == Language.PAGE) return add(Kind.TEXT, from, pattern.end());
     if (isPattern || language.quotes.indexOf(c) >= 0) return literal(from, isPattern ? pattern.end() - 1 : from);
     int to = from;
-    while (to < text.length() && (inWord(to) || language == Language.SHELL && text.charAt(to) == '\\')) to += language == Language.SHELL && text.charAt(to) == '\\' ? 2 : 1;
+    while (to < text.length() && (inWord(to) || isEscape(to))) to += isEscape(to) ? 2 : 1;
     if (to > from) return add(Character.isDigit(c) ? Kind.NUMBER : Kind.WORD, from, Math.min(to, text.length()));
     isValue = c == '=' || isValue && c != ')';
     return add(Kind.SYMBOL, from, from + 1);
@@ -200,6 +200,11 @@ final class Lexer {
     return at == text.length() || text.charAt(at) != ')';
   }
 
+  /** In a word of a command the sign behind it is a letter like any other. */
+  private boolean isEscape(int at) {
+    return language.use == Use.COMMANDS && text.charAt(at) == language.escape;
+  }
+
   /** Whether a word of a command begins at {@code at}, and not in the middle of another. */
   private boolean startsWord(int at) {
     return at == 0 || text.charAt(at - 1) <= ' ' || ";&|(".indexOf(text.charAt(at - 1)) >= 0;
@@ -209,15 +214,15 @@ final class Lexer {
   private int literal(int from, int least) {
     char quote = text.charAt(from);
     String three = String.valueOf(new char[] {quote, quote, quote});
-    // In a POSIX shell a backslash is an ordinary character between single quotes.
-    boolean backslash = language.backslash && !(language == Language.SHELL && quote == '\'');
+    // In a shell it is an ordinary character between single quotes.
+    char escape = language.use == Use.COMMANDS && quote == '\'' ? '\0' : language.escape;
     boolean triple = language.use == Use.LINES && text.startsWith(three, from);
     int size = triple ? 3 : 1;
     int said = from;
     boolean isLine = language == Language.PAGE && quote != '`';
     for (int at = from + size; at < text.length() && !(isLine && "\n\r".indexOf(text.charAt(at)) >= 0); at++) {
       char c = text.charAt(at);
-      if (c == '\\' && backslash) {
+      if (c == escape && c != '\0') {
         at += isLine && text.startsWith("\r\n", at + 1) ? 2 : 1;
       } else if (c == quote && at >= least) {
         if (triple && !text.startsWith(three, at)) continue;

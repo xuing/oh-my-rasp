@@ -193,8 +193,9 @@ public final class Judge {
         // Products keep the templates that people write, and fill them in later for others. What one may do then is judged by itself.
         boolean isTemplate = operation instanceof Evaluate code && code.language().use == Language.Use.TEXT;
         if (isTemplate && request != null && request.isAnswered() && !isStranger) yield Action.RECORD;
-        // One part of a product may finish what the other began.
-        if (!operation.isAll(text, part)) yield isPeer && isHere || letIn && operation instanceof Query query && query.isPattern(part) ? Action.RECORD : Action.BLOCK;
+        // One part of a product may finish what the other began. And a product may ask people for a piece, and know where it belongs.
+        boolean isPlaced = operation instanceof Query query ? query.isPattern(part) : operation instanceof Evaluate code && code.isPlaced(part);
+        if (!operation.isAll(text, part)) yield isPeer && isHere || letIn && isPlaced ? Action.RECORD : Action.BLOCK;
         // Whoever speaks the protocol of a database does nothing else.
         if (isQuestion && isPeer) yield Action.ALLOW;
         // The members of a cluster hand each other their work.
