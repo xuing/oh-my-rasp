@@ -187,6 +187,11 @@ public final class Login {
     OhMyRaspHooks.currentRequest().setCaller(Caller.LET_IN);
   }
 
+  /** CloudBeaver has found the session of the request of this thread. Every visitor has one, and only somebody who logged in has a user there. */
+  public static void inCloudBeaver(Object session) {
+    if (Ask.of(session, "getUser") != null) OhMyRaspHooks.currentRequest().setCaller(Caller.LET_IN);
+  }
+
   /** A program says to JAX-RS for whom the request of this thread is. Like a servlet it has no user for a guest. */
   public static void inContext(Object context) {
     if (Ask.of(context, "getUserPrincipal") != null) OhMyRaspHooks.currentRequest().setCaller(Caller.LET_IN);

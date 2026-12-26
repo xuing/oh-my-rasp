@@ -22,6 +22,8 @@ final class LoginHookModule extends HookTable {
     after("org/camunda/bpm/engine/rest/security/auth/impl/HttpBasicAuthenticationProvider.extractAuthenticatedUser", "afterCamundaLogin(Ljava/lang/Object;)V", RESULT);
     // The servlets of Mirth Connect ask for whoever is in the session or proves himself with this request. It throws when there is nobody.
     after("com/mirth/connect/server/api/MirthServlet.initLogin()V", "afterMirthLogin()V");
+    // Every call of CloudBeaver's API looks there for the session of its request, before it checks whether that may do this.
+    after("io/cloudbeaver/service/WebServiceBindingBase.findWebSession", "afterCloudBeaverLogin(Ljava/lang/Object;)V", RESULT);
     // A filter of a program on JAX-RS that has looked for the key or the token of a request says here for whom that is.
     for (String request : List.of("org/glassfish/jersey/server/ContainerRequest", "org/apache/cxf/jaxrs/impl/ContainerRequestContextImpl", "*/PreMatchContainerRequestContext", "org/jboss/resteasy/reactive/server/jaxrs/ContainerRequestContextImpl")) {
       before(request + ".setSecurityContext", "beforeSecurityContext(Ljava/lang/Object;)V", 0);

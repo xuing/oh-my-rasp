@@ -178,6 +178,7 @@ public final class OhMyRaspHooks {
   public static void afterElasticsearchLogin(Object authentication, Object context) { if (!inactive()) Login.inElasticsearch(authentication, context); }
   public static void afterCamundaLogin(Object result) { if (!inactive()) Login.inCamunda(result); }
   public static void afterMirthLogin() { if (!inactive()) Login.inMirth(); }
+  public static void afterCloudBeaverLogin(Object session) { if (!inactive()) Login.inCloudBeaver(session); }
   public static void beforeSecurityContext(Object context) { if (!inactive()) Login.inContext(context); }
   public static void afterDependencyTrackLogin(Object request) { if (!inactive()) Login.inDependencyTrack(request); }
   public static void beforeSign(Object signer, Key key) { if (!inactive()) Signatures.begin(signer, key); }
