@@ -577,8 +577,8 @@ public final class Index {
     String text = rows.text;
     long hash = rows.hash(from, length, power);
     // To compare a long one takes longer than to ask for its row, and to keep a row for what is no value takes room.
-    if (next(slot(Hash.mark(hash)), Hash.mark(hash), length) < 0 || rows.isInside(from, length, power)) return false;
-    int value = valueIn(text, from, length, hash);
+    boolean mayBeOne = next(slot(Hash.mark(hash)), Hash.mark(hash), length) >= 0 && !rows.isInside(from, length, power);
+    int value = mayBeOne ? valueIn(text, from, length, hash) : -1;
     if (value < 0) return false;
     // Where a text in a message ends is a guess. When a word goes on there, it was a wrong one.
     boolean isGuess = !own.get(value) && sourceOf(value).isMessage();

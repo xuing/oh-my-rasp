@@ -225,7 +225,7 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
   /** Who writes about a script in a sentence did not write it. */
   @Override
   public boolean mayBePicked(int index, String text, Part part) {
-    return !(isCode(index) && !isPage() && part.isMentioned(text, "")) && Operation.super.mayBePicked(index, text, part);
+    return !(isCode(index) && part.isMentioned(text, "")) && Operation.super.mayBePicked(index, text, part);
   }
 
   @Override
@@ -267,6 +267,6 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
   }
 
   static boolean inPath(char c) {
-    return !Character.isWhitespace(c) && "\"'<>|,;&?=()#".indexOf(c) < 0;
+    return !Character.isWhitespace(c) && "<>|,;&?=()#".indexOf(c) < 0;
   }
 }

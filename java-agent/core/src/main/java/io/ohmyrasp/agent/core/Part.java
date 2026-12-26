@@ -123,7 +123,9 @@ public record Part(Author author, int from, int to, String known, String place) 
   static List<Part> each(String text, int index, Observation seen) {
     var parts = new ArrayList<Part>();
     Look look = seen.operation().isCode(index) ? Look.VALUES : seen.operation().look(index);
-    seen.request().index().findEach(text, look, picks(seen.operation(), index), (input, from, to) -> parts.add(sent(seen.operation(), text, input, from, to)));
+    seen.request().index().findEach(text, look, picks(seen.operation(), index), (input, from, to) -> {
+      parts.add(sent(seen.operation(), text, input, from, to));
+    });
     if (parts.isEmpty()) return parts;
     // Here too the program wrote what its own strings explain as well.
     var explained = new int[text.length()];
@@ -218,7 +220,7 @@ public record Part(Author author, int from, int to, String known, String place) 
       end = at + words.length();
       if (at < 2 || !isWordCharacter(known.charAt(at - 2)) || known.charAt(at - 1) != ' ' || end + 1 >= known.length() || known.charAt(end) != ' ') return false;
       int behind = end + 1;
-      while (behind < known.length() && known.charAt(behind) > ' ' && "\"'<&".indexOf(known.charAt(behind)) < 0) behind++;
+      while (behind < known.length() && known.charAt(behind) > ' ' && "\"<&".indexOf(known.charAt(behind)) < 0) behind++;
       String word = known.substring(end + 1, behind);
       if (Operand.standsIn(text, word, to) || Operand.standsIn(Index.fold(next), word, 0)) return false;
     }
@@ -242,7 +244,7 @@ public record Part(Author author, int from, int to, String known, String place) 
   /** Whether another word stands beside what is from {@code from} to {@code to} in the author's text, with a blank in between. */
   private boolean isInSentence(int from, int to) {
     if (from > 1 && known.charAt(from - 1) == ' ' && isWordCharacter(known.charAt(from - 2))) return true;
-    int blank = to < known.length() && ",.:;!?".indexOf(known.charAt(to)) >= 0 ? to + 1 : to;
+    int blank = to < known.length() && ",:;!?".indexOf(known.charAt(to)) >= 0 ? to + 1 : to;
     return blank + 1 < known.length() && known.charAt(blank) == ' ' && isWordCharacter(known.charAt(blank + 1));
   }
 

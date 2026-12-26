@@ -94,6 +94,8 @@ class ExpressionTest {
     // One who writes from the middle of a line on writes it into something that the program does.
     script("x = 1\nrun(2)\nshow(x)").sends("form number", "1\nrun(2)").byUser().isBlocked(Choice.WRITE_CODE);
     script("important 1\nrun(2)\nshow(x)").sends("form number", "1\nrun(2)").byUser().isBlocked(Choice.WRITE_CODE);
+    // What he imports runs nothing, so it does not matter that the program wrote the beginning of that line.
+    script("import java.util.Date\nrun(1)").sends("form script", "Date\nrun(1)").byUser().isRecorded(Choice.WRITE_CODE);
     script("import shop.Items; x = 1\nrun(2)\nshow(x)").sends("form number", "1\nrun(2)").byUser().isBlocked(Choice.WRITE_CODE);
   }
 
