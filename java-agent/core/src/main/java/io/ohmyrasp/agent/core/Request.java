@@ -27,6 +27,11 @@ public interface Request {
     return false;
   }
 
+  /** Whether a file may have come with it. */
+  default boolean bringsFile() {
+    return true;
+  }
+
   /** The port of this machine at which the program got it, or 0 when that is not known. */
   default int port() {
     return 0;

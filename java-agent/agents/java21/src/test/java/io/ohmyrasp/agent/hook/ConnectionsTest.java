@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import example.Tools;
 import io.ohmyrasp.agent.fake.Directory;
 import io.ohmyrasp.agent.fake.FakeApplication;
 import io.ohmyrasp.agent.fake.FakeRequest;
@@ -443,7 +444,7 @@ class ConnectionsTest extends ProgramTest {
     for (boolean isLetIn : new boolean[] {true, false}) {
       String name = isLetIn ? "garden" : "pond";
       String brings = "/deploy?path=/" + name + "&holds=" + name + "-tips.jsp";
-      arrives("netty", "POST " + brings + " HTTP/1.1\r\nHost: shop\r\n\r\n");
+      arrivesFrom(FAR, "POST " + brings + " HTTP/1.1\r\nHost: shop\r\nContent-Length: 6\r\n\r\nPK\u0003\u0004 1");
       serve(FakeRequest.form(brings).from("192.0.2.1", 4711).in(manager).user(isLetIn ? "alice" : null), () -> allowed(() -> OhMyRaspHooks.beforeWrite("/srv/apps/" + name + ".war")));
       Executable unpacks = () -> OhMyRaspHooks.beforeWrite("/srv/apps/" + name + "/" + name + "-tips.jsp");
       CompletableFuture.runAsync(() -> {
@@ -484,6 +485,46 @@ class ConnectionsTest extends ProgramTest {
     connects("10.0.0.53", true);
     CompletableFuture.runAsync(() -> refused(() -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://10.0.0.53:8080/run").toURL()))).join();
     assertEquals(List.of("connect_private log", "connect_private block"), events());
+  }
+
+  private static void asks(String statement) {
+    OhMyRaspHooks.beforeSql(new Object(), statement);
+  }
+
+  /** People change a script or a question and run it again. Who sent it the last time is not known here. */
+  @Test
+  void whoeverChangesWhatHeSentMayRunItAgain() {
+    var versions = List.of("select plum from garden", "select plum from garden where ripe = 1", "select plum, pear from garden where ripe = 1");
+    for (String version : versions) {
+      arrives("array", asksFor(version.replace(" ", "%20")));
+      CompletableFuture.runAsync(() -> allowed(() -> Tools.ask(version, ConnectionsTest::asks))).join();
+    }
+    String saved = "echo watering the plums\n";
+    // The first one came from another machine of the company.
+    arrivesFrom(new InetSocketAddress("10.0.0.9", 4713), saved);
+    for (String script : List.of(saved + "echo done", saved + "date; echo done")) {
+      arrives("array", asksFor(script.replace(" ", "%20").replace("\n", "%0A").replace(";", "%3B")));
+      CompletableFuture.runAsync(() -> allowed(() -> OhMyRaspHooks.beforeContent("/srv/jobs/plums.sh", script.getBytes(StandardCharsets.UTF_8)))).join();
+    }
+    assertEquals(List.of("query_grammar log", "query_grammar log", "query_grammar log"), events());
+  }
+
+  /** The words of the program around it say that it was put in there, whoever sends the whole statement after that. */
+  @Test
+  void whatWasPutIntoAStatementIsNoVersionOfIt() {
+    String value = "fig' or 'a'='a";
+    var statement = new AtomicReference<String>();
+    Tools.report(value, statement::set);
+    arrives("array", asksFor(value.replace(" ", "%20")));
+    arrives("array", asksFor(statement.get().replace(" ", "%20")));
+    CompletableFuture.runAsync(() -> refused(() -> Tools.report(value, ConnectionsTest::asks))).join();
+    // Nor does it help to send that before.
+    String other = "date' or 'b'='b";
+    Tools.report(other, statement::set);
+    arrives("array", asksFor(statement.get().replace(" ", "%20")));
+    arrives("array", asksFor(other.replace(" ", "%20")));
+    CompletableFuture.runAsync(() -> refused(() -> Tools.ask(statement.get(), ConnectionsTest::asks))).join();
+    assertEquals(List.of("query_grammar block", "query_grammar block"), events());
   }
 
   private String address() {

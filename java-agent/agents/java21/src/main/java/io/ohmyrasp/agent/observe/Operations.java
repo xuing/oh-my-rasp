@@ -98,8 +98,9 @@ public final class Operations {
           if (seen.isLoaders()) return null;
           Verdict verdict = Checkpoint.judge(seen);
           if (seen.isUnpacked(verdict)) verdict = Verdict.NOTHING;
+          else if (seen.application(verdict) instanceof Live application) return judge(application, request);
           seen.verdict = verdict;
-          RequestContext asking = seen.request() instanceof Arrival arrival ? arrival.context() : request;
+          RequestContext asking = seen.request() instanceof Arrival || seen.request() instanceof SentFile ? written(seen.request()) : request;
           seen.remember(verdict);
           if (verdict.action() == Action.RECORD && !seen.isNews(verdict)) verdict = Verdict.NOTHING;
           Findings.report(operation, verdict, verdict.author() == Author.CONTENT ? seen.content() : null, asking, started);
@@ -124,6 +125,7 @@ public final class Operations {
   }
 
   private static RequestContext written(Sent request) {
+    if (request instanceof SentFile file) return written(file.message);
     return request instanceof Arrival message ? message.context() : OhMyRaspHooks.currentRequest();
   }
 
@@ -234,11 +236,11 @@ public final class Operations {
   private static void file(Object path, UseFile.Use use) {
     // A path may belong to a file system of its own, inside an archive or in memory. That is not a file of this machine.
     if (off() || path == null || !HostFileSystem.contains(path)) return;
-    String member = use == UseFile.Use.WRITE ? Unpacking.name() : null;
     String name = Ask.text(path);
+    Unpacking archive = use == UseFile.Use.WRITE ? Unpacking.into(name) : null;
     Sent request = sent();
     if (use == UseFile.Use.READ && request == null) Settings.opened(name);
-    judge(new UseFile(name, use, kept(name, use, request)), member == null ? null : new Content(Content.Kind.ARCHIVE, member, false));
+    judge(new UseFile(name, use, kept(name, use, request)), archive == null || !archive.leadsElsewhere() ? null : new Content(Content.Kind.ARCHIVE, archive.name(), false));
   }
 
   /**
@@ -247,7 +249,7 @@ public final class Operations {
    */
   private static UseFile.Kept kept(String file, UseFile.Use use, Sent request) {
     try {
-      if (use == UseFile.Use.WRITE && isRun(file)) return UseFile.Kept.TO_RUN;
+      if (isRun(file, use)) return UseFile.Kept.TO_RUN;
       if (request != null && request.index().namesFiles()) return OwnRights.run((PrivilegedAction<UseFile.Kept>) () -> Keeping.at(file));
     } catch (RuntimeException | Error failure) {
       Findings.failed("UseFile", failure);
@@ -255,8 +257,10 @@ public final class Operations {
     return UseFile.Kept.NOT_KNOWN;
   }
 
-  private static boolean isRun(String file) {
-    return UseFile.isRunnable(file) && WebRoots.serve(file, ServedRequest.object());
+  /** Whether the program puts something where a server runs it, or changes what a server sets an application up by. */
+  private static boolean isRun(String file, UseFile.Use use) {
+    boolean writes = use == UseFile.Use.WRITE;
+    return (writes && UseFile.isRunnable(file) || (writes || use == UseFile.Use.DELETE) && UseFile.isHidden(file)) && WebRoots.serve(file, ServedRequest.object());
   }
 
   public static void connect(URL url) {
@@ -483,7 +487,7 @@ public final class Operations {
       // Nearly all are files of this machine, and their addresses have no host.
       if (host > 2 && host < text.length() && text.charAt(host) != '/') judge(new Load(text, false));
       else if (place instanceof URL file && SentFile.at(file) instanceof SentFile sent) {
-        judge(new Live(new Load(sent.path, false, true), sent), written(sent.message));
+        judge(new Live(new Load(sent.path, false, true), sent), written(sent));
       }
     }
   }
@@ -592,11 +596,15 @@ public final class Operations {
     if (!off() && made != null) Contents.readAs(made);
   }
 
-  /** An engine works on what it made of a text. */
-  public static void workOn(Object made) {
+  /**
+   * An engine works on what it made of a text.
+   *
+   * @param mayBePart whether {@code made} may stand for a part of it. We only know the text of the whole
+   */
+  public static void workOn(Object made, boolean mayBePart) {
     if (off() || made == null) return;
     String text = Contents.readFrom(made);
-    if (!text.isEmpty() && Contents.given(Content.Kind.EXPRESSION, text) instanceof Contents given) given.begin(sent());
+    if (!(mayBePart && text.isEmpty()) && Contents.given(Content.Kind.EXPRESSION, text) instanceof Contents given) given.begin(sent());
   }
 
   /** The program writes something into an open file. What it is matters when this server or another program runs the file. */
@@ -604,7 +612,7 @@ public final class Operations {
     if (isPlain(path) || off() || bytes == null || from < 0 || count <= 0 || count > bytes.length - from) return;
     String text = new String(bytes, from, count, StandardCharsets.UTF_8).trim();
     if (text.isEmpty()) return;
-    judge(new UseFile(path, UseFile.Use.WRITE, isRun(path) ? UseFile.Kept.TO_RUN : UseFile.Kept.NOT_KNOWN, text));
+    judge(new UseFile(path, UseFile.Use.WRITE, isRun(path, UseFile.Use.WRITE) ? UseFile.Kept.TO_RUN : UseFile.Kept.NOT_KNOWN, text));
   }
 
   public static void fill(String path, ByteBuffer buffer) {

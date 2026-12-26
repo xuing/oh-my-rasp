@@ -166,14 +166,32 @@ class SurroundingsTest extends ProgramTest {
       for (String part : parts) allowed(() -> OhMyRaspHooks.beforeWrite("/srv/apps/garden/" + part));
     });
     // Later the same directory is an application like any other.
+    List<String> pages = parts.subList(0, 2);
     serve(FakeRequest.get("/save?" + names).in(manager).user("admin"), () -> {
-      for (String part : parts) refused(() -> OhMyRaspHooks.beforeWrite("/srv/apps/garden/" + part));
+      for (String page : pages) refused(() -> OhMyRaspHooks.beforeWrite("/srv/apps/garden/" + page));
     });
     // Nobody knows whether this one may do that.
     serve(FakeRequest.get("/deploy?path=/garden" + names).in(manager), () -> {
       allowed(() -> OhMyRaspHooks.beforeWrite("/srv/apps/garden.war"));
-      for (String part : parts) refused(() -> OhMyRaspHooks.beforeWrite("/srv/apps/garden/" + part));
+      for (String page : pages) refused(() -> OhMyRaspHooks.beforeWrite("/srv/apps/garden/" + page));
     });
+  }
+
+  /** Every archive of Java code has a directory META-INF, and to unpack one beside the data of a program sets nothing up. */
+  @Test
+  void whatAnApplicationHidesMattersWhereAServerRunsIt() throws Exception {
+    Path shop = Files.createDirectories(directory.resolve("shop/WEB-INF")).getParent();
+    Path data = Files.createDirectories(directory.resolve("data/META-INF")).getParent();
+    for (String file : List.of("WEB-INF/web.xml", "META-INF/context.xml", "deeper/WEB-INF/web.xml")) {
+      serve(FakeRequest.get("/save?file=" + file), () -> {
+        refused(() -> OhMyRaspHooks.beforeWrite(shop.resolve(file).toString()));
+        refused(() -> OhMyRaspHooks.beforeDelete(shop.resolve(file).toString()));
+        allowed(() -> OhMyRaspHooks.beforeWrite(data.resolve(file).toString()));
+        allowed(() -> OhMyRaspHooks.beforeDelete(data.resolve(file).toString()));
+      });
+    }
+    // To read them is another matter: a program hides nothing without a reason.
+    serve(FakeRequest.get("/show?file=WEB-INF/web.xml"), () -> refused(() -> OhMyRaspHooks.beforeRead(data.resolve("WEB-INF/web.xml").toString())));
   }
 
   /** A server does not start an archive that lies among uploads. So it allows nothing. */

@@ -6,6 +6,7 @@ public final class Forgotten {
 
   public static void applications() {
     WebRoots.SEEN.clear();
+    WebRoots.APPLICATIONS.clear();
     Habits.KNOWN.clear();
     Settings.ENVIRONMENTS.clear();
     Settings.last = null;

@@ -102,6 +102,11 @@ final class Arrival extends Sent {
     return end != null && end.isWhole();
   }
 
+  /** Whether the client asks to go on in another protocol after this. */
+  synchronized boolean isLast() {
+    return isWhole() && end.isLast();
+  }
+
   /** Whether the client goes on with a WebSocket after this. */
   synchronized boolean opensSocket() {
     return isWhole() && end.opensSocket();
@@ -219,12 +224,22 @@ final class Arrival extends Sent {
 
   @Override
   synchronized boolean holds(byte[] piece) {
+    return holds(bytes, size, piece) || http() instanceof Http request && request.isPacked() && holds(request.body, request.body.length, piece);
+  }
+
+  private static boolean holds(byte[] bytes, int size, byte[] piece) {
     for (int from = 0; from <= size - piece.length; from++) {
       int at = 0;
       while (at < piece.length && bytes[from + at] == piece[at]) at++;
       if (at == piece.length) return true;
     }
     return false;
+  }
+
+  /** What is no request can hold anything. */
+  @Override
+  public synchronized boolean bringsFile() {
+    return !(http() instanceof Http request) || request.hasFile();
   }
 
   private static boolean isRequest(ByteBuffer piece) {
@@ -405,6 +420,8 @@ final class Arrival extends Sent {
    * A request of HTTP/1. Nothing is checked, because that is what the server does.
    */
   private record Http(String method, String path, String query, Map<String, String> headers, byte[] body) {
+    /** By this a part of a form says that it is a file. */
+    private static final byte[] FILE_NAME = "filename".getBytes(StandardCharsets.US_ASCII);
 
     /** Reads what {@code size} bytes say, or null when they speak something else. */
     static Http read(byte[] bytes, int size) {
@@ -439,9 +456,25 @@ final class Arrival extends Sent {
       return new Http(first[0], path, query, headers, sent);
     }
 
+    /** Whether the client sent the body in another form than it has here. */
+    boolean isPacked() {
+      return headers.containsKey("transfer-encoding") || headers.containsKey("content-encoding");
+    }
+
+    private boolean isMultipart() {
+      return headers.getOrDefault("content-type", "").startsWith("multipart/");
+    }
+
     /** Whether something else than text stands between the texts in the body. We leave files that somebody uploads to others. */
     boolean isBinary() {
-      if (headers.getOrDefault("content-type", "").startsWith("multipart/")) return false;
+      return !isMultipart() && holdsOther();
+    }
+
+    boolean hasFile() {
+      return isMultipart() ? holds(body, body.length, FILE_NAME) : holdsOther();
+    }
+
+    private boolean holdsOther() {
       for (byte each : body) if (each >= 0 && each < '\t') return true;
       return false;
     }

@@ -138,7 +138,8 @@ public final class OhMyRaspHooks {
   public static void beforeEvaluate(String engine, Object source) { if (!inactive()) Operations.evaluate(engine, source); }
   public static void afterReadingText(Object made, Object text) { if (!inactive()) Operations.read(made, text); }
   public static void afterReading(Object made) { if (!inactive()) Operations.readAs(made); }
-  public static void beforeWorkingOn(Object made) { if (!inactive()) Operations.workOn(made); }
+  public static void beforeWorkingOn(Object made) { if (!inactive()) Operations.workOn(made, false); }
+  public static void beforeWorkingOnPart(Object made) { if (!inactive()) Operations.workOn(made, true); }
   public static void beforeSubstitute(String name) { if (!inactive()) Operations.substitute(name); }
   public static void beforeCompile(CharSequence source) { if (!inactive()) Operations.compile(source); }
 

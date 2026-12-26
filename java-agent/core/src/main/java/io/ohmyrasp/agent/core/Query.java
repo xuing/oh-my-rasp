@@ -107,7 +107,7 @@ public record Query(String text, Language language) implements Operation {
   /** What stands in the text and is a whole statement of somebody, with the places filled in that he left open. */
   List<Part> statements(List<Draft> sent) {
     var found = new ArrayList<Part>();
-    Tokens tokens = sent.isEmpty() ? null : Tokens.of(text, language);
+    Tokens tokens = sent.isEmpty() ? null : Tokens.of(text, language).withoutComments();
     for (int first = 0; tokens != null && first < tokens.list().size(); first++) {
       if (!mayBegin(tokens, first)) continue;
       for (Draft draft : sent) if (draft.statement(tokens, first) instanceof Part statement) found.add(statement);

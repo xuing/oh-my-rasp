@@ -20,4 +20,14 @@ public final class Tools {
   public static int count() {
     return KNOWN.length;
   }
+
+  /** What a report needs, for whoever asked for it. */
+  public static void report(String name, Consumer<String> ask) {
+    ask.accept("select total from orders where buyer = '" + name + "'");
+  }
+
+  /** Does what it is told, with words that it does not hold itself. */
+  public static void ask(String statement, Consumer<String> ask) {
+    ask.accept(statement);
+  }
 }
