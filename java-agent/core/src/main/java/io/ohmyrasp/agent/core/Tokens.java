@@ -42,9 +42,10 @@ record Tokens(String text, Language language, List<Token> list) {
 
   private static List<Tokens> readings(Source source) {
     var readings = new ArrayList<Tokens>(2);
-    boolean holdsCode = source.text.indexOf("${") >= 0 || source.text.indexOf("#{") >= 0;
+    String text = source.language.plain(source.text);
+    boolean holdsCode = text.indexOf("${") >= 0 || text.indexOf("#{") >= 0;
     for (String expands : source.language.expands) {
-      if (readings.isEmpty() || holdsCode) readings.add(new Tokens(source.text, source.language, new Lexer(source.text, source.language, expands).cut()));
+      if (readings.isEmpty() || holdsCode) readings.add(new Tokens(text, source.language, new Lexer(text, source.language, expands).cut()));
     }
     return readings;
   }

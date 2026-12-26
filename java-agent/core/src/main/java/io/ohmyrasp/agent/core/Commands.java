@@ -26,7 +26,7 @@ final class Commands {
   /** Nobody writes more into the places that he leaves open in one command. */
   private static final int LONGEST = 1 << 10;
 
-  static final Recent<Tokens.Source, Commands> RECENT = new Recent<>(source -> new Commands(Tokens.of(source.text(), source.language())));
+  static final Recent<Tokens.Source, Commands> RECENT = new Recent<>(source -> new Commands(source.text(), Tokens.of(source.text(), source.language())));
 
   /**
    * The words of one command without their quotes, and where each stands. Nobody can say it of what another command says, as in
@@ -63,12 +63,15 @@ final class Commands {
   /** A file with code, and what that is written in. */
   record Script(String path, Language language) {}
 
+  /** The script as somebody wrote it. The tokens have it as the shell reads it. */
+  private final String script;
   private final Tokens tokens;
   private final List<CommandLine> lines = new ArrayList<>();
   /** For each token, and for the end, the word that it belongs to or stands in front of. */
   private final List<Word> words = new ArrayList<>();
 
-  private Commands(Tokens tokens) {
+  private Commands(String script, Tokens tokens) {
+    this.script = script;
     this.tokens = tokens;
     for (Command command : cut()) lines.add(command.line = CommandLine.of(command.words.stream().map(StringBuilder::toString).collect(Collectors.toList())));
   }
@@ -135,7 +138,6 @@ final class Commands {
 
   private Choice decidedBy(Part part) {
     if (writesGrammar(part)) return Choice.COMMAND_GRAMMAR;
-    String script = tokens.text();
     boolean starts = false;
     Word before = null;
     for (int i : tokens.in(part)) {
@@ -153,12 +155,13 @@ final class Commands {
       if (word.number == line.program()) {
         if (line.isWordOfShell()) continue;
         int next = tokens.at(place.to());
-        boolean isByChance = next < tokens.list().size() && !endsCommand(next) && part.isByChance(script, tokens.text(tokens.list().get(next)));
+        boolean isByChance = next < tokens.list().size() && !endsCommand(next) && part.isByChance(script, script.substring(tokens.list().get(next).from(), tokens.list().get(next).to()));
         starts |= !isByChance && Places.choosesDirectory(here, inside);
       } else if (line.isScript(word.number)) {
         if (word.number == line.script()) from = Math.min(to, from + line.from());
         // The quotes may also stand behind the option, as in --command="ls a".
-        boolean isQuoted = to - from > 1 && tokens.language().quotes.indexOf(script.charAt(from)) >= 0 && script.charAt(to - 1) == script.charAt(from);
+        String read = tokens.text().substring(from, to);
+        boolean isQuoted = read.length() > 1 && tokens.language().quotes.indexOf(read.charAt(0)) >= 0 && read.charAt(read.length() - 1) == read.charAt(0);
         Choice choice = isQuoted ? inScript(line, word.number, script, from + 1, to - 1, part) : inScript(line, word.number, script, from, to, part);
         if (choice != null) return choice;
       } else if (line.runsCode(word.number, here, inside)) {
@@ -182,7 +185,6 @@ final class Commands {
   }
 
   private boolean isWhole(Part part) {
-    String script = tokens.text();
     int[] in = tokens.in(part);
     int begin = begin(part, in[0]);
     int end = in[in.length - 1];
@@ -297,19 +299,19 @@ final class Commands {
 
   /** Whether the part makes a text in quotes run a command or read a variable. */
   private boolean expands(Token literal, Part part) {
-    String script = tokens.text();
-    if (tokens.language().expands.get(0).indexOf(script.charAt(literal.from())) < 0) return false;
+    String read = tokens.text();
+    if (tokens.language().expands.get(0).indexOf(read.charAt(literal.from())) < 0) return false;
     for (int i = Math.max(literal.from(), part.from()) + (isEscaped(literal, part.from()) ? 1 : 0); i < Math.min(literal.to(), part.to()); i++) {
-      char c = script.charAt(i);
+      char c = read.charAt(i);
       if (c == tokens.language().escape) i++;
-      else if (c == '`' || c == '$' && i + 1 < script.length() && "({".indexOf(script.charAt(i + 1)) >= 0) return true;
+      else if (c == '`' || c == '$' && i + 1 < read.length() && "({".indexOf(read.charAt(i + 1)) >= 0) return true;
     }
     return false;
   }
 
   /** Cuts the script into its commands. What stands in parentheses or between backquotes is one of its own. */
   private List<Command> cut() {
-    String script = tokens.text();
+    String read = tokens.text();
     var commands = new ArrayList<Command>();
     Deque<Command> around = new ArrayDeque<>(); // the commands in which another one stands
     var files = new Command(); // where a command reads from and writes to
@@ -333,7 +335,7 @@ final class Commands {
         end = token.to();
         continue;
       }
-      char c = script.charAt(token.to() - 1);
+      char c = read.charAt(token.to() - 1);
       if ("$%".indexOf(c) >= 0) {
         if (goesOn) end = token.to();
         continue;
@@ -350,7 +352,7 @@ final class Commands {
       if (c == '`') isBackQuoted = !isBackQuoted;
       if (c == '(' || c == '`' && !closes) {
         // What it says is a word of the command around it, or goes on with the word that it touches.
-        if (!goesOn && (c == '`' || script.startsWith("$", token.from() - 1))) now.add("", null);
+        if (!goesOn && (c == '`' || read.startsWith("$", token.from() - 1))) now.add("", null);
         around.push(now);
       } else {
         commands.add(now);

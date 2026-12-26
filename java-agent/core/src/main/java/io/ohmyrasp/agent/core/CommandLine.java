@@ -216,7 +216,7 @@ record CommandLine(List<String> words, int program, int option, int script, int 
       char says = ' ';
       int last = -1;
       for (at++; at < words.size(); at++) {
-        String word = words.get(at);
+        String word = language == null ? words.get(at) : language.plain(words.get(at));
         if (!isOption(word)) {
           if (says != ' ' || !has("~") && others-- == 0) break;
           continue;
