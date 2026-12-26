@@ -10,7 +10,7 @@
 |--------|------:|
 | Hook modules (places where the agent watches) | 23 |
 | Rules | 40 |
-| Rules that the rule cases show at work | 25 |
+| Rules that the rule cases show at work | 26 |
 | End-to-end vulnerability acceptance scenarios | 140 |
 
 ## Where the agent watches
@@ -71,7 +71,7 @@ real application. Stored policies may still use the older names in the [registry
 | `page_grammar`<br>Script in a page from outside | Text from the address or a form of a request stands in the page that answers it, in a place where the visitor's browser runs it: as a script, as code of a tag, or as a tag that loads another page. When a page of the same site sent the request, it is only recorded. | [cases](../rules/cases/page_grammar.toml), [entrances](../probes/entrances/), 1 acceptance script |
 | `query_grammar`<br>Query changed from outside | Text from a request is more than a value in a query: it adds a condition, a clause or another statement. | [cases](../rules/cases/query_grammar.toml), [libraries](../probes/libraries/), [platform](../probes/platform/), 3 acceptance scripts |
 | `read_elsewhere`<br>Read outside the chosen folder | A request makes the application read or list something outside the folder the application chose. | [cases](../rules/cases/read_elsewhere.toml), [entrances](../probes/entrances/), [platform](../probes/platform/) |
-| `read_memory`<br>Memory of the program handed out | A request makes the application write down everything it keeps in memory, with the passwords and logins of everybody who uses it. People the application let in may have that, and for a client in the same private network it is only recorded. | [platform](../probes/platform/) |
+| `read_memory`<br>Memory of the program handed out | A request makes the application write down everything it keeps in memory, with the passwords and logins of everybody who uses it. People the application let in may have that, and for a client in the same private network it is only recorded. | [cases](../rules/cases/read_memory.toml), [platform](../probes/platform/) |
 | `read_private`<br>Private file read | A request, or content such as an XML document, makes the application read a file that belongs to the operating system or keeps secrets. | [cases](../rules/cases/read_private.toml), [entrances](../probes/entrances/), [libraries](../probes/libraries/), [own-servers](../probes/own-servers/), [platform](../probes/platform/), [reactive-context](../probes/reactive-context/), 11 acceptance scripts |
 | `readFile_semantic_decision`<br>File read judged by the decision model | The optional decision model judged a suspicious file read, from the path and the request, to be an attack. | - |
 | `request_default_credential`<br>Login with a default password | A request to a login or administration page uses the user name and password that a product is delivered with. It is only recorded, because the login itself is an ordinary one. | [cases](../rules/cases/request_default_credential.toml) |

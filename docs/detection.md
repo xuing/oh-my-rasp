@@ -54,6 +54,7 @@ This is the whole policy. Each line is also the name of a rule, the one you see 
 | `change_settings` | a setting of the framework itself, such as its class loader | no | no |
 | `read_private` | a file that belongs to the operating system or keeps secrets, such as `/etc/passwd` or `WEB-INF/web.xml` | no | no |
 | `read_elsewhere` | a read outside the directory the program chose | no | yes |
+| `read_memory` | that the program writes down all that it has in memory, with the passwords and sessions of others. It counts for whoever asks for it, although nothing in the request says so | no | no |
 | `connect_inside` | a connection to this machine, to the metadata of its hoster, or over another protocol than HTTP | no | yes |
 | `connect_private` | a connection into the private network, where the client cannot go itself | no | yes |
 | `write_code` | what a piece of code does | no | yes |
@@ -102,6 +103,7 @@ Some products exist to do what would be an attack elsewhere: a database console 
 | `write_runnable` | a logged-in user edits a page, and the program's own code knows how the names of pages end. |
 | `read_elsewhere`, `write_elsewhere` | the agent cannot tell whether the client is logged in, and it gives the **whole** path to an ordinary file. For a logged-in user that passes without a record, unless it puts code in place. Somebody who is known not to be logged in is blocked. A path with `../`, or a place of the operating system, is blocked for everybody. |
 | `read_private` | a logged-in user reads by its whole path what the program itself wrote and keeps for itself. |
+| `read_memory` | the client is in the same private network. For a user who is logged in it passes without a record, and so it does when the program writes its memory down by itself. |
 | `connect_private` | a user is logged in. If the agent cannot tell, a client from outside may give the machine, as `geo-db` or `10.1.2.3`, and also a whole address with a name, as `http://geo-db:18080/x`. A whole address with a number, as `http://10.1.2.3/x`, is blocked. Somebody who is known not to be logged in may give only the *name* of a machine. A client in the same network may go there. |
 | `connect_inside` | the request says only which server, and the program says what it asks there. If the request also writes the protocol or the path, or names the metadata address of a hoster, it is blocked. So is a client that the agent knows not to be logged in. A client on the same machine may name another service there with the whole address, as services do that register with each other. If the request shows that a proxy passed it on, or may have, it is blocked. |
 | `start_program`, `load_code`, `read_private`, `connect_inside` | a logged-in user sent the value in an earlier request that was already answered. What administrators send and the program uses later is configuration. What a script or a template does is not: it is judged as if its author asked for it now. |

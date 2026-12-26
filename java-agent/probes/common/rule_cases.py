@@ -91,6 +91,7 @@ OPS = {
     "jndi.lookup": ({"name"}, set()),
     "net.open": ({"url"}, set()),
     "net.socket": ({"address"}, set()),                       # a host and a port, for a program that speaks its own protocol
+    "memory.dump": ({"path"}, set()),
     "classloader.remote": ({"url", "class"}, set()),
     "library.load": ({"path"}, set()),
     "deserialize": ({"class"}, set()),

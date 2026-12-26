@@ -204,6 +204,17 @@
       "path"
     ]
   },
+  "read_memory": {
+    "scope": "general",
+    "method": "direct",
+    "operation": "把内存里的全部内容写成文件",
+    "signal": "判断是谁让应用写下整个内存：没有登录的外部访问者不可以；同一内网的人只记录。内存里有其他用户的密码和会话。",
+    "normal": "已登录的管理员导出内存来排查问题，或者应用在内存不足时自己写下。",
+    "risks": [
+      "leak",
+      "authz"
+    ]
+  },
   "read_private": {
     "scope": "general",
     "method": "direct",

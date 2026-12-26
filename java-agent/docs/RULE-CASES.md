@@ -24,6 +24,7 @@ probe runs every case on every Java version that the agent is tested on. How to 
 | [page_grammar](../rules/cases/page_grammar.toml) | 20 | 18 | 2 | 20 |
 | [query_grammar](../rules/cases/query_grammar.toml) | 17 | 11 | 6 | 14 |
 | [read_elsewhere](../rules/cases/read_elsewhere.toml) | 6 | 6 | 0 | 6 |
+| [read_memory](../rules/cases/read_memory.toml) | 2 | 1 | 1 | 2 |
 | [read_private](../rules/cases/read_private.toml) | 10 | 10 | 0 | 5 |
 | [request_default_credential](../rules/cases/request_default_credential.toml) | 2 | 0 | 2 | 2 |
 | [request_default_jwt_secret](../rules/cases/request_default_jwt_secret.toml) | 1 | 1 | 0 | 2 |
@@ -53,6 +54,7 @@ probe runs every case on every Java version that the agent is tested on. How to 
 - `query_grammar::statement-with-a-place-that-the-program-filled-in`: Schedulers and reports let people leave places open in their own statements, and the program puts a value there.
 - `query_grammar::statement-behind-a-comment-that-says-who-asked`: A console for a database is there to send the queries that its user writes, and this one notes who asked.
 - `query_grammar::filter-of-an-administrator-for-a-directory`: Products that let people in from a directory have a field for a filter of one's own.
+- `read_memory::neighbour-asks-for-the-memory`: Whoever runs the program looks into it from the same network, and may have a login that the agent cannot read.
 - `request_default_credential::password-that-tomcat-was-delivered-with`: The password is right, and the owner may be the one who uses it. He should hear of it and change it.
 - `request_default_credential::password-in-a-form`: The password is right, and the owner may be the one who uses it. He should hear of it and change it.
 - `run_script::the-same-from-somebody-who-logged-in`: Products that manage machines run the commands of their administrators.
