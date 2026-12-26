@@ -237,13 +237,14 @@ class Product:
         """A machine inside with a mail server on port 25 that takes each letter and says it on its console."""
         return self.machine(name, "nginx:1.31.11-alpine-slim", "sh", "-c", 'printf %s "$1" > /mail.sh && exec nc -lk -p 25 -e sh /mail.sh', "sh", MAIL)
 
-    def hears(self, name: str, says: str, seconds: int = 60) -> None:
-        """Waits until the machine `name` says `says` on its console, as a web server does for each request it gets."""
+    def hears(self, name: str, says: str, seconds: int = 60) -> str:
+        """Waits until the machine `name` says `says` on its console, as a web server does for each request it gets, and returns all that stands there."""
         end = time.time() + seconds
         while says not in (heard := subprocess.run(["docker", "logs", f"ohmyrasp-everyday-{self.name}-{name}"], capture_output=True, check=False).stdout.decode(errors="replace")):
             if time.time() > end:
                 raise Refused(f"{name} did not hear {says}: {heard[-300:]}")
             time.sleep(1)
+        return heard
 
     def within(self, name: str, *command: str, stdin: bytes = b"", seconds: int = 120) -> str:
         """Runs a command in the machine `name`, or in the one of the product when that is empty, again and again until it succeeds."""
