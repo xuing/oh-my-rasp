@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.observe;
 
 import io.ohmyrasp.agent.core.Request.Caller;
 import io.ohmyrasp.agent.hook.HookActivation;
+import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import java.lang.ref.WeakReference;
 import java.net.InetSocketAddress;
 import java.util.List;
@@ -30,6 +31,9 @@ public final class Login {
       "org.securityfilter.filter.SecurityRequestWrapper.PRINCIPAL" /* SecurityFilter, as in XWiki */);
   /** It keeps something for guests, too, and that says who was let in. */
   private static final String IN_OPENMRS = "__openmrs_user_context";
+  /** The web pages of Camunda keep a list there of those whose password they have checked. A guest has an empty one. */
+  private static final String IN_CAMUNDA = "authenticatedUser";
+  private static final String KEPT_BY_CAMUNDA = "org.camunda.bpm.webapp.impl.security.auth.Authentications";
   /** Any program may use these names, also for a form that a stranger filled in. So the type of what it keeps there counts, too. */
   private static final Map<String, String> OF_TYPE = Map.of(
       "loginAccount" /* GitBucket, in the session, and in the request of a program with a token */, "gitbucket.core.model.Account",
@@ -97,7 +101,8 @@ public final class Login {
 
   /** @param request the servlet request as the program sees it, or null */
   static Caller caller(Object request) {
-    if (request != null && Ask.of(request, "getUserPrincipal") != null) return Caller.LET_IN;
+    // A login that keeps him to itself said so while this thread was in it.
+    if (request != null && (Ask.of(request, "getUserPrincipal") != null || OhMyRaspHooks.currentRequest().caller() == Caller.LET_IN)) return Caller.LET_IN;
     Caller known = springSecurity();
     if (known == Caller.NOT_KNOWN) known = shiro();
     if (known == Caller.NOT_KNOWN) known = metabase();
@@ -163,6 +168,11 @@ public final class Login {
   /** Kestra has compared the name and the password that {@code request} brings with those of its only user. */
   public static void inKestra(boolean isRight, Object request) {
     if (isRight) note(Ask.of(request, "getRemoteAddress"), Ask.text(Ask.of(request, "getUri"), "getRawPath"), request);
+  }
+
+  /** The API of Camunda has compared the name and the password that the request of this thread brings. */
+  public static void inCamunda(Object result) {
+    if (Boolean.TRUE.equals(Ask.of(result, "isAuthenticated"))) OhMyRaspHooks.currentRequest().setCaller(Caller.LET_IN);
   }
 
   private static Object clientOf(Object served) {
@@ -253,6 +263,8 @@ public final class Login {
     if (session == null) return false;
     for (String name : IN_SESSION) if (Ask.with(session, "getAttribute", name) != null) return true;
     for (Map.Entry<String, String> each : OF_TYPE.entrySet()) if (isOf(each.getValue(), Ask.with(session, "getAttribute", each.getKey()))) return true;
+    Object people = Ask.with(session, "getAttribute", IN_CAMUNDA);
+    if (isOf(KEPT_BY_CAMUNDA, people) && Ask.of(people, "getAuthentications") instanceof List<?> known && !known.isEmpty()) return true;
     return Ask.of(Ask.with(session, "getAttribute", IN_OPENMRS), "getAuthenticatedUser") != null;
   }
 

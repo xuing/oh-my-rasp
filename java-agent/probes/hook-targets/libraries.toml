@@ -795,6 +795,18 @@ versions = ["4.1.2", "5.1.0", "7.0.26", "8.0.5"]
 why = "The administration of GlassFish, one per line that is in use. Payara has the same class and is in no repository."
 
 [[library]]
+group = "org.camunda.bpm"
+artifact = "camunda-engine-rest-core"
+versions = ["7.5.0", "7.15.0", "7.24.0"]
+why = "The API of Camunda 7 for javax servlets: the first there is, one from the middle and the last."
+
+[[library]]
+group = "org.camunda.bpm"
+artifact = "camunda-engine-rest-core-jakarta"
+versions = ["7.20.0", "7.24.0"]
+why = "The same for jakarta servlets, the first and the last."
+
+[[library]]
 group = "org.neo4j"
 artifact = "neo4j-bolt"
 versions = ["5.26.35", "2026.11.0"]

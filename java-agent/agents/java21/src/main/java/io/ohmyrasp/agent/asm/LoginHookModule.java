@@ -1,6 +1,6 @@
 package io.ohmyrasp.agent.asm;
 
-/** Logins of servers that serve more than servlets. Each knows the connection of the one whom it let in. */
+/** Logins of servers that serve more than servlets, where each knows the connection of the one whom it let in, and of one that keeps him to itself. */
 final class LoginHookModule extends HookTable {
   LoginHookModule() {
     // Every way of proving who one is ends there.
@@ -14,5 +14,7 @@ final class LoginHookModule extends HookTable {
         "afterGlassFishLogin(Ljava/lang/Object;Ljava/lang/Object;)V", RESULT, 0);
     // It compares the name and the password that each request brings.
     after("io/kestra/webserver/services/BasicAuthService.isAuthenticated(Lio/micronaut/http/HttpRequest;)Z", "afterKestraLogin(ZLjava/lang/Object;)V", RESULT, 0);
+    // The same for the API of Camunda, which has servlets but says nothing in the request. It gives an answer for somebody it refuses, too.
+    after("org/camunda/bpm/engine/rest/security/auth/impl/HttpBasicAuthenticationProvider.extractAuthenticatedUser", "afterCamundaLogin(Ljava/lang/Object;)V", RESULT);
   }
 }

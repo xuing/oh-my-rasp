@@ -26,6 +26,7 @@ import java.util.stream.Stream;
 import metabase.api.common__init;
 import org.apache.rocketmq.dashboard.model.UserInfo;
 import org.apache.shiro.util.ThreadContext;
+import org.camunda.bpm.webapp.impl.security.auth.Authentications;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -114,6 +115,29 @@ class CallerTest extends ProgramTest {
     String name = "__openmrs_user_context";
     assertEquals(Caller.LET_IN, caller(page().session(new Session(name, new Visitor("alice")))));
     assertEquals(Caller.NOT_KNOWN, caller(page().session(new Session(name, new Visitor(null))).with("getAuthenticatedUser", "alice")));
+  }
+
+  @Test
+  void theWebPagesOfCamundaKnowHim() {
+    String name = "authenticatedUser";
+    assertEquals(Caller.LET_IN, caller(page().session(new Session(name, new Authentications(List.of("alice"))))));
+    for (Object other : List.of(new Authentications(List.of()), "alice", new Visitor("alice"))) assertEquals(Caller.NOT_KNOWN, caller(page().session(new Session(name, other))));
+  }
+
+  /** What the login of Camunda's API says of the password that it has just compared. */
+  public record Checked(boolean isAuthenticated) {}
+
+  /** It says so to nobody else, neither in the request nor in the session. */
+  @Test
+  void aLoginMaySayItOnlyWhileItChecks() {
+    serve(page().with("user", "alice"), () -> {
+      OhMyRaspHooks.afterCamundaLogin(new Checked(false));
+      assertEquals(Caller.NOT_KNOWN, client().caller());
+      OhMyRaspHooks.afterCamundaLogin(new Checked(true));
+      assertEquals(Caller.LET_IN, client().caller());
+      assertEquals(Caller.LET_IN, client().caller());
+    });
+    assertEquals(Caller.NOT_KNOWN, caller(page()), "the next one on the same thread is somebody else");
   }
 
   static Stream<Arguments> ofProducts() {
