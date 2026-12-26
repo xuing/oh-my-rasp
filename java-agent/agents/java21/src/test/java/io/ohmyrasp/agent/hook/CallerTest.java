@@ -3,6 +3,8 @@ package io.ohmyrasp.agent.hook;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import clojure.lang.Symbol;
+import clojure.lang.Var;
 import com.usthe.sureness.util.SurenessContextHolder;
 import gitbucket.core.model.Account;
 import io.dataease.license.utils.LicenseUtil;
@@ -21,6 +23,7 @@ import java.util.Enumeration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Stream;
+import metabase.api.common__init;
 import org.apache.rocketmq.dashboard.model.UserInfo;
 import org.apache.shiro.util.ThreadContext;
 import org.junit.jupiter.api.AfterEach;
@@ -51,7 +54,7 @@ class CallerTest extends ProgramTest {
   @BeforeAll
   static void theProgramLoadedThem() {
     for (Class<?> login : List.of(SecurityContextHolder.class, ThreadContext.class, SurenessContextHolder.class, KeycloakSessionUtil.class,
-        ThreadLocalUserSession.class, AuthUtils.class, LicenseUtil.class)) {
+        ThreadLocalUserSession.class, AuthUtils.class, LicenseUtil.class, Symbol.class, Var.class, common__init.class)) {
       Login.defined(login.getClassLoader(), login.getName().replace('.', '/'));
     }
   }
@@ -205,6 +208,27 @@ class CallerTest extends ProgramTest {
     assertEquals(Caller.NOT_KNOWN, caller(page().header("X-DE-LINK-TOKEN", "eyJ1aWQiOjF9")));
     LicenseUtil.valid = true;
     assertEquals(Caller.NOT_KNOWN, caller(page()));
+  }
+
+  @Test
+  void metabaseKnowsWhomThisThreadServes() {
+    Var.with(1, () -> assertEquals(Caller.LET_IN, caller(page())));
+    // A guest, who may look at some pages.
+    Var.with(null, () -> assertEquals(Caller.STRANGER, caller(page())));
+    // This thread serves nobody.
+    assertEquals(Caller.NOT_KNOWN, caller(page()));
+  }
+
+  /** Clojure throws when somebody asks it for a namespace that it does not have. */
+  @Test
+  void anotherVersionOfMetabaseMayKeepHimElsewhere() {
+    String before = Var.namespace;
+    Var.namespace = "metabase.elsewhere";
+    try {
+      Var.with(1, () -> assertEquals(Caller.NOT_KNOWN, caller(page())));
+    } finally {
+      Var.namespace = before;
+    }
   }
 
   @Test

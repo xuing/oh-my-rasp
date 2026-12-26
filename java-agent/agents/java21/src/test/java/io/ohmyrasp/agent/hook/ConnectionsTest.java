@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import clojure.lang.Symbol;
+import clojure.lang.Var;
 import example.Tools;
 import io.ohmyrasp.agent.fake.Directory;
 import io.ohmyrasp.agent.fake.FakeApplication;
@@ -30,6 +32,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
+import metabase.api.common__init;
 import org.apache.shiro.util.ThreadContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -507,6 +510,27 @@ class ConnectionsTest extends ProgramTest {
       CompletableFuture.runAsync(() -> allowed(() -> OhMyRaspHooks.beforeContent("/srv/jobs/plums.sh", script.getBytes(StandardCharsets.UTF_8)))).join();
     }
     assertEquals(List.of("query_grammar log", "query_grammar log", "query_grammar log"), events());
+  }
+
+  /** Metabase keeps pieces of questions under a name. The thread that asks the database knows whom it does that for. */
+  @ParameterizedTest
+  @CsvSource({"1, true", ", false"})
+  void whoeverIsLoggedInMayPutASavedPieceIntoHisQuestion(Integer user, boolean isAllowed) {
+    for (Class<?> each : List.of(Symbol.class, Var.class, common__init.class)) Login.defined(each.getClassLoader(), each.getName().replace('.', '/'));
+    String piece = "size = 'small' and ripe = 1";
+    arrives("netty", posts("/pieces", "{\"name\": \"small ones\", \"content\": \"" + piece + "\"}"));
+    serve(FakeRequest.post("/pieces", "application/json", "").from("192.0.2.1", 4711), () -> {});
+    arrives("array", posts("/ask", "{\"query\": \"select plum from garden where {{piece: small ones}} order by plum\"}"));
+    CompletableFuture.runAsync(() -> Var.with(user, () -> {
+      Executable asks = () -> asks("-- user 1\nselect plum from garden where " + piece + " order by plum");
+      if (isAllowed) allowed(asks);
+      else refused(asks);
+    })).join();
+    assertEquals(List.of("query_grammar " + (isAllowed ? "log" : "block")), events());
+  }
+
+  private static String posts(String page, String json) {
+    return "POST " + page + " HTTP/1.1\r\nHost: shop\r\nContent-Type: application/json\r\nContent-Length: " + json.length() + "\r\n\r\n" + json;
   }
 
   /** The words of the program around it say that it was put in there, whoever sends the whole statement after that. */
