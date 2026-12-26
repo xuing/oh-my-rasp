@@ -21,16 +21,6 @@ and 1=1 | STRANGER | select doc.id from XWikiDocument as doc , BaseObject as use
 and 1=1 | STRANGER | select id, name, code, description, user_id, flag, create_time, update_time from t_ds_project dp whe... 4790c069
 and 1=1 | STRANGER | select id, name, note, type, user_id, connection_params, create_time, update_time from t_ds_datasour... fe19c7a3
 and 1=1 | STRANGER | select xwikidocum0_.XWD_ID as col_0_0_ from xwikidoc xwikidocum0_ cross join xwikiobjects baseobject... 92e1707d
-and id = ? | NOT_KNOWN | DELETE FROM core_dataset_table WHERE (dataset_group_id = ? AND id NOT IN (?))
-and id = ? | NOT_KNOWN | DELETE FROM core_dataset_table_field WHERE (dataset_group_id = ? AND id NOT IN (?,?,?,?))
-and id = ? | NOT_KNOWN | SELECT id,name,description,type,pid,edit_type,configuration,create_time,update_time,update_by,create... a83e7464
-and id = ? | NOT_KNOWN | SELECT id,name,pid,level,node_type,type,mode,info,create_by,create_time,qrtz_instance,sync_status,up... 9858d48
-and id = ? | NOT_KNOWN | UPDATE remote_sync_worktree SET id = 1 WHERE is_default = TRUE AND id <> 1
-and id = ? | STRANGER | DELETE FROM core_dataset_table WHERE (dataset_group_id = ? AND id NOT IN (?))
-and id = ? | STRANGER | DELETE FROM core_dataset_table_field WHERE (dataset_group_id = ? AND id NOT IN (?,?,?,?))
-and id = ? | STRANGER | SELECT id,name,description,type,pid,edit_type,configuration,create_time,update_time,update_by,create... a83e7464
-and id = ? | STRANGER | SELECT id,name,pid,level,node_type,type,mode,info,create_by,create_time,qrtz_instance,sync_status,up... 9858d48
-and id = ? | STRANGER | UPDATE remote_sync_worktree SET id = 1 WHERE is_default = TRUE AND id <> 1
 create table users (id int primary key, name varchar(255)) | NOT_KNOWN | CREATE TABLE PUBLIC.REALM_ENABLED_EVENT_TYPES (REALM_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
 create table users (id int primary key, name varchar(255)) | NOT_KNOWN | CREATE TABLE PUBLIC.REALM_EVENTS_LISTENERS (REALM_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
 create table users (id int primary key, name varchar(255)) | NOT_KNOWN | CREATE TABLE PUBLIC.REALM_SUPPORTED_LOCALES (REALM_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
@@ -127,12 +117,6 @@ lower(name) | NOT_KNOWN | select sql from sqlite_schema where lower(name) = lowe
 lower(name) | STRANGER | SELECT COUNT(*) FROM location where lower(name) like '%pharmacy%'
 lower(name) | STRANGER | SELECT LIKE('%autoincrement%', LOWER(sql)) FROM sqlite_schema WHERE LOWER(name) = LOWER('disputed_ar... a999e6a
 lower(name) | STRANGER | select sql from sqlite_schema where lower(name) = lower('disputed_areas') and type in ('table', 'vie... dc282fdc
-primary key (id) | NOT_KNOWN | ALTER TABLE PUBLIC.CLUSTER_EVENT ADD CONSTRAINT PK_CLUSTER_EVENT PRIMARY KEY (ID, TARGET_CLUSTER)
-primary key (id) | NOT_KNOWN | CREATE TABLE PUBLIC.ORG_DOMAIN (ID VARCHAR(36) NOT NULL, NAME VARCHAR(255) NOT NULL, VERIFIED BOOLEA... f65badaa
-primary key (id) | NOT_KNOWN | CREATE TABLE t_ds_task_definition ( id int(11) NOT NULL AUTO_INCREMENT, code bigint(20) NOT NULL, na... 239e956b
-primary key (id) | STRANGER | ALTER TABLE PUBLIC.CLUSTER_EVENT ADD CONSTRAINT PK_CLUSTER_EVENT PRIMARY KEY (ID, TARGET_CLUSTER)
-primary key (id) | STRANGER | CREATE TABLE PUBLIC.ORG_DOMAIN (ID VARCHAR(36) NOT NULL, NAME VARCHAR(255) NOT NULL, VERIFIED BOOLEA... f65badaa
-primary key (id) | STRANGER | CREATE TABLE t_ds_task_definition ( id int(11) NOT NULL AUTO_INCREMENT, code bigint(20) NOT NULL, na... 239e956b
 select * from user | STRANGER | select * from user order by id -- comment LIMIT 10
 select count(*) from users | STRANGER | SELECT count(*) FROM users WHERE 1 = 1
 select count(*) from users | STRANGER | select count(*) from users where 1=1
@@ -206,73 +190,3 @@ where id = 1 | STRANGER | SELECT NODE_DATA FROM "B05_HATBOX" WHERE ID = 1
 where id = 1 | STRANGER | SELECT NODE_DATA FROM "CoverageStoreFileValidator6151167164604406682_HATBOX" WHERE ID = 1
 where id = 1 | STRANGER | SELECT NODE_DATA FROM "mosaicfordelete_HATBOX" WHERE ID = 1
 where id = 1 | STRANGER | SELECT node_id FROM node_id WHERE id = 1;
-where id = ? | NOT_KNOWN | SELECT * FROM ai_statistics_health WHERE id = 1
-where id = ? | NOT_KNOWN | SELECT * FROM log4j_visualizer WHERE id = 1;
-where id = ? | NOT_KNOWN | SELECT * FROM realm_configuration WHERE id = 1;
-where id = ? | NOT_KNOWN | SELECT * FROM rhc_configuration WHERE id = 1;
-where id = ? | NOT_KNOWN | SELECT ID FROM PUBLIC.DATABASECHANGELOGLOCK WHERE ID=1 FOR UPDATE
-where id = ? | NOT_KNOWN | SELECT NODE_DATA FROM "B03_HATBOX" WHERE ID = 1
-where id = ? | NOT_KNOWN | SELECT NODE_DATA FROM "B05_HATBOX" WHERE ID = 1
-where id = ? | NOT_KNOWN | SELECT NODE_DATA FROM "CoverageStoreFileValidator6151167164604406682_HATBOX" WHERE ID = 1
-where id = ? | NOT_KNOWN | SELECT NODE_DATA FROM "mosaicfordelete_HATBOX" WHERE ID = 1
-where id = ? | NOT_KNOWN | SELECT count(0) FROM linkis_ps_job_history_group_history WHERE id >= ? AND created_time >= ? AND cre... 1cb1b724
-where id = ? | NOT_KNOWN | SELECT node_id FROM node_id WHERE id = 1;
-where id = ? | NOT_KNOWN | USE [master] ; IF EXISTS (SELECT * FROM dbo.sysobjects WHERE id = OBJECT_ID(N'[dbo].[FK_QRTZ_TRIGGER... e60a1a8
-where id = ? | NOT_KNOWN | select * from t_ds_jdbc_registry_data_change_event where id > ? order by id asc limit 1000
-where id = ? | NOT_KNOWN | select * from test_table where id = 'mem'
-where id = ? | NOT_KNOWN | select * from test_table where id = '{zid}'
-where id = ? | NOT_KNOWN | update Monitor set status = :status where id = :id
-where id = ? | STRANGER | SELECT * FROM ai_statistics_health WHERE id = 1
-where id = ? | STRANGER | SELECT * FROM log4j_visualizer WHERE id = 1;
-where id = ? | STRANGER | SELECT * FROM realm_configuration WHERE id = 1;
-where id = ? | STRANGER | SELECT * FROM rhc_configuration WHERE id = 1;
-where id = ? | STRANGER | SELECT ID FROM PUBLIC.DATABASECHANGELOGLOCK WHERE ID=1 FOR UPDATE
-where id = ? | STRANGER | SELECT NODE_DATA FROM "B03_HATBOX" WHERE ID = 1
-where id = ? | STRANGER | SELECT NODE_DATA FROM "B05_HATBOX" WHERE ID = 1
-where id = ? | STRANGER | SELECT NODE_DATA FROM "CoverageStoreFileValidator6151167164604406682_HATBOX" WHERE ID = 1
-where id = ? | STRANGER | SELECT NODE_DATA FROM "mosaicfordelete_HATBOX" WHERE ID = 1
-where id = ? | STRANGER | SELECT count(0) FROM linkis_ps_job_history_group_history WHERE id >= ? AND created_time >= ? AND cre... 1cb1b724
-where id = ? | STRANGER | SELECT node_id FROM node_id WHERE id = 1;
-where id = ? | STRANGER | USE [master] ; IF EXISTS (SELECT * FROM dbo.sysobjects WHERE id = OBJECT_ID(N'[dbo].[FK_QRTZ_TRIGGER... e60a1a8
-where id = ? | STRANGER | select * from t_ds_jdbc_registry_data_change_event where id > ? order by id asc limit 1000
-where id = ? | STRANGER | select * from test_table where id = 'mem'
-where id = ? | STRANGER | select * from test_table where id = '{zid}'
-where id = ? | STRANGER | update Monitor set status = :status where id = :id
-where name = ? | NOT_KNOWN | DELETE FROM PUBLIC.REALM_ATTRIBUTE WHERE NAME = 'displayName'
-where name = ? | NOT_KNOWN | SELECT COUNT(*) FROM (WITH small AS (SELECT * FROM goods WHERE size < 5) SELECT name, price * 2 AS "... 30c1ffd1
-where name = ? | NOT_KNOWN | SELECT COUNT(*) FROM location_tag where name='Queue Location'
-where name = ? | NOT_KNOWN | SELECT NAME, VALUE FROM INFORMATION_SCHEMA.SETTINGS WHERE NAME IN (?, ?, ?, ?)
-where name = ? | NOT_KNOWN | SELECT reset_val FROM pg_settings WHERE name = 'search_path'
-where name = ? | NOT_KNOWN | UPDATE PUBLIC.RESOURCE_SERVER_RESOURCE SET TYPE = 'Group' WHERE NAME LIKE 'group.resource.%'
-where name = ? | NOT_KNOWN | UPDATE jiveVersion SET name='openfire' WHERE name='wildfire'
-where name = ? | NOT_KNOWN | select name from goods where name like ? order by name
-where name = ? | NOT_KNOWN | update goods set state = 'open' where name like 'Tea%' and price between 1 and 100
-where name = ? | NOT_KNOWN | with small as (select * from goods where size < 5) select name, price * 2 as "twice the price" from ... e954f8f
-where name = ? | STRANGER | DELETE FROM PUBLIC.REALM_ATTRIBUTE WHERE NAME = 'displayName'
-where name = ? | STRANGER | SELECT COUNT(*) FROM (WITH small AS (SELECT * FROM goods WHERE size < 5) SELECT name, price * 2 AS "... 30c1ffd1
-where name = ? | STRANGER | SELECT COUNT(*) FROM location_tag where name='Queue Location'
-where name = ? | STRANGER | SELECT NAME, VALUE FROM INFORMATION_SCHEMA.SETTINGS WHERE NAME IN (?, ?, ?, ?)
-where name = ? | STRANGER | SELECT reset_val FROM pg_settings WHERE name = 'search_path'
-where name = ? | STRANGER | UPDATE PUBLIC.RESOURCE_SERVER_RESOURCE SET TYPE = 'Group' WHERE NAME LIKE 'group.resource.%'
-where name = ? | STRANGER | UPDATE jiveVersion SET name='openfire' WHERE name='wildfire'
-where name = ? | STRANGER | select name from goods where name like ? order by name
-where name = ? | STRANGER | update goods set state = 'open' where name like 'Tea%' and price between 1 and 100
-where name = ? | STRANGER | with small as (select * from goods where size < 5) select name, price * 2 as "twice the price" from ... e954f8f
-where name like ? | NOT_KNOWN | SELECT COUNT(*) FROM (WITH small AS (SELECT * FROM goods WHERE size < 5) SELECT name, price * 2 AS "... 30c1ffd1
-where name like ? | NOT_KNOWN | UPDATE PUBLIC.RESOURCE_SERVER_RESOURCE SET TYPE = 'Group' WHERE NAME LIKE 'group.resource.%'
-where name like ? | NOT_KNOWN | update goods set state = 'open' where name like 'Tea%' and price between 1 and 100
-where name like ? | NOT_KNOWN | with small as (select * from goods where size < 5) select name, price * 2 as "twice the price" from ... e954f8f
-where name like ? | STRANGER | SELECT COUNT(*) FROM (WITH small AS (SELECT * FROM goods WHERE size < 5) SELECT name, price * 2 AS "... 30c1ffd1
-where name like ? | STRANGER | UPDATE PUBLIC.RESOURCE_SERVER_RESOURCE SET TYPE = 'Group' WHERE NAME LIKE 'group.resource.%'
-where name like ? | STRANGER | update goods set state = 'open' where name like 'Tea%' and price between 1 and 100
-where name like ? | STRANGER | with small as (select * from goods where size < 5) select name, price * 2 as "twice the price" from ... e954f8f
-where user_id = ? | NOT_KNOWN | DELETE FROM metabot_feedback WHERE user_id IS NULL
-where user_id = ? | NOT_KNOWN | DELETE FROM oauth_refresh_token WHERE user_id IS NOT NULL AND user_id NOT IN (SELECT id FROM core_us... f831d5ab
-where user_id = ? | NOT_KNOWN | SELECT USER_ID FROM CB_USER WHERE USER_ID IN (?)
-where user_id = ? | NOT_KNOWN | SELECT USER_ID FROM {table_prefix}CB_USER WHERE USER_ID IN (?)
-where user_id = ? | NOT_KNOWN | SELECT USER_ID,TEAM_ID,TEAM_ROLE,GRANT_TYPE,GRANTED_BY FROM CB_USER_TEAM WHERE USER_ID IN (?)
-where user_id = ? | STRANGER | DELETE FROM metabot_feedback WHERE user_id IS NULL
-where user_id = ? | STRANGER | DELETE FROM oauth_refresh_token WHERE user_id IS NOT NULL AND user_id NOT IN (SELECT id FROM core_us... f831d5ab
-where user_id = ? | STRANGER | SELECT USER_ID FROM CB_USER WHERE USER_ID IN (?)
-where user_id = ? | STRANGER | SELECT USER_ID FROM {table_prefix}CB_USER WHERE USER_ID IN (?)
-where user_id = ? | STRANGER | SELECT USER_ID,TEAM_ID,TEAM_ROLE,GRANT_TYPE,GRANTED_BY FROM CB_USER_TEAM WHERE USER_ID IN (?)

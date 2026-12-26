@@ -83,8 +83,18 @@ public record Query(String text, Language language) implements Operation {
   @Override
   public Choice decidedBy(int index, Part part) {
     Tokens tokens = Tokens.of(text, language);
-    if (tokens.fillsInValues(part) || isEnd(part) || HARMLESS.matcher(tokens.shape(part)).matches() || PREPARED.matcher(tokens.words(part)).matches()) return null;
+    if (tokens.fillsInValues(part) || isEnd(part) || asksNothing(tokens, part)) return null;
     return runsCode(tokens, part) ? Choice.LOAD_CODE : Choice.QUERY_GRAMMAR;
+  }
+
+  private static boolean asksNothing(Tokens tokens, Part part) {
+    return HARMLESS.matcher(tokens.shape(part)).matches() || PREPARED.matcher(tokens.words(part)).matches();
+  }
+
+  /** Whether somebody's text asks for anything. When it does not, neither does what is left of it, as {@code where id} of {@code where id = ?}. */
+  boolean asks(String sent) {
+    Tokens tokens = Tokens.of(sent, language);
+    return !asksNothing(tokens, tokens.all());
   }
 
   /** Whether the part only ends the text, where nothing stands behind it that it could cut off. People type that sign, and a tool may write the rest anew. */

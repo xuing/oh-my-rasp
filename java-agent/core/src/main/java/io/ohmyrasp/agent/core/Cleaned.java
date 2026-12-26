@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /**
@@ -67,15 +68,19 @@ final class Cleaned {
     values.computeIfAbsent(letter, key -> new ArrayList<>()).add(new Value(source, first, from, to, last, second));
   }
 
-  /** Finds what is left of a value in {@code text}, which is in one case. */
-  void find(String text, Found found) {
+  /**
+   * Finds what is left of a value in {@code text}, which is in one case.
+   *
+   * @param counts whether anything that is left of a value may matter
+   */
+  void find(String text, Predicate<String> counts, Found found) {
     for (int from = 0; from + STRETCH <= text.length(); from++) {
       if ((letters & 1L << text.charAt(from)) == 0 || !edge(text, from - 1)) continue;
       for (Value value : values.getOrDefault(text.charAt(from), List.of())) {
         if ((left -= VALUE) < 0) return;
         if (value.second != ' ' && value.second != text.charAt(from + 1)) continue;
         int to = end(text, from, value);
-        if (to == -1) continue;
+        if (to == -1 || !counts.test(value.source.text().substring(value.first, value.last))) continue;
         // The signs around it are his as well, as far as they are still there.
         String sent = value.source.text();
         int begin = from;

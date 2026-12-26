@@ -129,7 +129,8 @@ public record Part(Author author, int from, int to, String known, String place) 
     String folded = Index.fold(text);
     seen.request().index().findEach(folded, look, picks(seen.operation(), index), sent);
     // Of a program and of a page more is compared, and a name stays a name.
-    if (seen.operation() instanceof Query || seen.operation().look(index) == Look.STRETCHES) seen.request().index().findCleaned(folded, sent);
+    if (seen.operation() instanceof Query query) seen.request().index().findCleaned(folded, query::asks, sent);
+    else if (seen.operation().look(index) == Look.STRETCHES) seen.request().index().findCleaned(folded, value -> true, sent);
     if (parts.isEmpty()) return parts;
     // Here too the program wrote what its own strings explain as well.
     var explained = new int[text.length()];

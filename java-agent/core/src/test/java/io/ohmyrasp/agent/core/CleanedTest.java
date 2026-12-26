@@ -150,6 +150,8 @@ class CleanedTest {
     sql("select name from teapot where size > 5").sends("query q", "select name from redteapot where size > 5").byStranger().isAllowed();
     sql("select name from teapot where size > 5").sends("query q", "(select name from tea)").byStranger().isAllowed();
     sql("select name, (select mm.word from marks mm) from goods").sends("query q", "select max(id) from").byStranger().isAllowed();
+    // Whoever asks about a comparison leaves its value open, and without that value it is not his.
+    sql("select name from goods where id > 5 order by id").sends("query q", "where id = ?").byStranger().isAllowed();
     // Somebody writes about a statement of the program, and most of his words are not in there.
     sql("select name from users where id = 5").sends("form text", "select a tea, and tell us the name of it. It comes from China, and all users where it rains know id 5").byStranger().isAllowed();
   }
