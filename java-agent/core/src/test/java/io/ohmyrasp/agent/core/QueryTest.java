@@ -459,7 +459,7 @@ class QueryTest {
   @Test
   void aToolMayAskHowAStatementIsCarriedOut() {
     String typed = "select name from goods where price > 1 or name = 'it''s; a < b'";
-    for (String before : List.of("explain ", "EXPLAIN (FORMAT XML) ", "explain (analyze, buffers, format json) ", "EXPLAIN ANALYZE VERBOSE ", "EXPLAIN FORMAT=JSON ", "/* tool */ EXPLAIN (TYPE DISTRIBUTED) ", "set a = 1; explain extended ")) {
+    for (String before : List.of("explain ", "EXPLAIN (FORMAT XML) ", "explain (analyze, buffers, format json) ", "EXPLAIN ANALYZE VERBOSE ", "explain plan for ", "analyze ", "ANALYZE FORMAT=JSON ", "EXPLAIN FORMAT=JSON ", "/* tool */ EXPLAIN (TYPE DISTRIBUTED) ", "set a = 1; explain extended ")) {
       sql(before + typed).sends("form sql", typed).byUser().isRecorded(Choice.QUERY_GRAMMAR);
       sql(before + typed).sends("form sql", typed).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
     }

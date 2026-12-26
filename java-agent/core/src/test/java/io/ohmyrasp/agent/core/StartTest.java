@@ -312,6 +312,28 @@ class StartTest {
     handsIn("export A=1; $(which tea) --cups 4 --hot; date", "export A=1; $(which tea) --cups {{ v }} --hot; date");
   }
 
+  /** Each product has its own sign for a place that it shall fill in. With a sign behind the braces it leaves something out instead. */
+  @Test
+  void aCommandOfOneLineMayHavePlacesForTheProgram() {
+    for (String place : List.of("{{ v }}", "{{v}}", "${v}", "#{v}", "%{v}", "@{v}", "$[v]", "@v@", "@shop.v:1-2@", "${v}{{ w }}", "{{ inputs.how_many_cups_of_tea_somebody_wants_today || 'three' }}")) {
+      for (String before : List.of("", "nohup ", "cd /srv && ")) {
+        start("sh", "-c", before + "tea --cups 4 --hot && date").sends("body", "run: tea --cups " + place + " --hot && date").byUser().isRecorded(Choice.RUN_SCRIPT);
+      }
+    }
+    for (String place : List.of("{{#if v}}", "{{/if}}", "{{^v}}", "{{! v }}", "{{> v}}", "{v}", "$v", "[v]", "@v", "{{ v\n}}", "${ v\n}")) {
+      start("sh", "-c", "tea --cups 4 --hot && date").sends("body", "run: tea --cups " + place + " --hot && date").byUser().isBlocked(Choice.COMMAND_GRAMMAR);
+    }
+    // What he wrote between two places has to be there.
+    for (String place : List.of("{{ v }}", "${v}", "$[v]")) {
+      start("sh", "-c", "tea 1 --hot 2 --fast && date").sends("body", "run: tea " + place + " --cold " + place + " --fast && date").byUser().isBlocked(Choice.COMMAND_GRAMMAR);
+    }
+    // What stands behind the last place may stand behind another one as well, and the command may be long.
+    String options = "--with /srv/tea/leaves ".repeat(60);
+    for (String[] each : new String[][] {{"tar czf a.tgz x; date && tea b.tgz x; date", "run: tar czf ${a}.tgz x; date && tea ${b}.tgz x; date"}, {"nohup tea " + options + "4 brew && date", "run: tea " + options + "{{ v }} brew && date"}}) {
+      start("sh", "-c", each[0]).sends("body", each[1]).byUser().isRecorded(Choice.RUN_SCRIPT);
+    }
+  }
+
   /** He also says where the script shall run, and the program writes that into a line of its own. */
   @Test
   void whoeverHandsInAScriptFillsInValuesAsWell() {

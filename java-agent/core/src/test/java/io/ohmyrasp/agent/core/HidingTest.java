@@ -5,6 +5,7 @@ import static io.ohmyrasp.agent.core.Seen.sql;
 import static io.ohmyrasp.agent.core.Seen.start;
 
 import io.ohmyrasp.agent.core.Content.Kind;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -20,6 +21,21 @@ class HidingTest {
     sql(statement).sends("query sql", statement).isRecorded(Choice.QUERY_GRAMMAR);
     sql(statement).sends("query sql", statement).sends("query sort", "(select 1)").isBlocked(Choice.QUERY_GRAMMAR);
     sql(statement).sends("message", statement).sends("message", "(select 1)").byPeer().isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
+  /** What the program made of the value also stands in the longer text, however he writes that. */
+  @Test
+  void aValueIsStillHisWhenTheProgramWritesItInAnotherWay() {
+    for (String value : List.of("x; id", "x;\n  id", "x;\t\tid")) {
+      String command = "SHOP=" + value.replaceAll("\\s+", " ") + "\ndate";
+      start("sh", "-c", command).sends("form note", command).byUser().isRecorded(Choice.RUN_SCRIPT);
+      start("sh", "-c", command).sends("form note", command).sends("query shop", value).byUser().isBlocked(Choice.COMMAND_GRAMMAR);
+    }
+    // A section of XML with ]]> in it is written in two.
+    String shell = "SHOP=x; [[ 5 ]]>a\ndate";
+    start("sh", "-c", shell).sends("form note", shell).sends("body", "<a><![CDATA[x; [[ 5 ]]]]><![CDATA[>a]]></a>").byUser().isBlocked(Choice.COMMAND_GRAMMAR);
+    // Whoever typed all of it in one place gave no value.
+    start("sh", "-c", "SHOP=x; id").sends("form script", "SHOP=x;   id").byUser().isRecorded(Choice.RUN_SCRIPT);
   }
 
   /** Every way to read the bytes of a message but one is wrong, and what is in there is the client's own statement. */

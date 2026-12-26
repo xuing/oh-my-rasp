@@ -67,7 +67,7 @@ public record Evaluate(String text, Language language) implements Operation {
   boolean isPlaced(Part part) {
     if (!language.isScript()) return false;
     for (Tokens tokens : Tokens.readings(text, language)) {
-      if (tokens.areClosed(part) && (stands(part, "\n;}{", "\n;}") || stands(part, "=(,:[{?&|+-*/%<>!~^n", "\n;}),:].[?&|+-*/%<>=!^") && !tokens.isDivided(part))) return true;
+      if (tokens.areClosed(part) && (stands(part, "\n;}{", "\n;}") || stands(part, "\n;}=(,:[{?&|+-*/%<>!~^n", "\n;}),:].[?&|+-*/%<>=!^") && !tokens.isDivided(part))) return true;
     }
     return false;
   }
@@ -76,11 +76,15 @@ public record Evaluate(String text, Language language) implements Operation {
   private boolean stands(Part part, String before, String behind) {
     int from = part.from() - 1;
     int to = part.to();
-    while (from >= 0 && " \t\r".indexOf(text.charAt(from)) >= 0) from--;
-    while (to < text.length() && " \t\r".indexOf(text.charAt(to)) >= 0) to++;
+    while (from >= 0 && isBlank(from)) from--;
+    while (to < text.length() && isBlank(to)) to++;
     char first = from < 0 ? '\n' : text.charAt(from);
     boolean isFree = before.indexOf(first) >= 0 && (first != 'n' || text.startsWith("return", from - 5));
     return isFree && (to == text.length() || behind.indexOf(text.charAt(to)) >= 0);
+  }
+
+  private boolean isBlank(int at) {
+    return text.charAt(at) <= ' ' && text.charAt(at) != '\n';
   }
 
   /**

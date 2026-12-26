@@ -421,7 +421,7 @@ public final class Index {
     if (!shared || common == 0) return;
     Found picked = picked(folded, mayPick, found);
     // A command of one line has values in it, and one of more lines may be a script of his.
-    Copy copy = look == Look.VALUES || look == Look.STRETCHES && folded.indexOf('\n') >= 0 ? new Copy(folded) : null;
+    Copy copy = look == Look.VALUES || look == Look.STRETCHES && folded.contains("\n") ? new Copy(folded) : null;
     var operand = new Operand(folded, known);
     for (int value : sources.computeIfAbsent(look, this::collect)) {
       Input input = input(value);

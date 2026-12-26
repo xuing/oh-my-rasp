@@ -195,6 +195,27 @@ class ExpressionTest {
     template("${first}${(user.last)!}").sends("form text", "${first}${(user.last)!}").isAllowed();
   }
 
+  /** Where a product has a place for a value, somebody who was let in may type any expression. It goes on with what comes out. */
+  @Test
+  void anExpressionMayStandWhereverAValueMay() {
+    for (String place : List.of("x = §;", "§", " §\t", "x =\t§\t;\r\n", "x = §\r\n", "f(§)", "f(1, §)", "[ § ]", "{ § }", "{ size: § }", "c ? § : 1", "c ? 1 : §", "a && §", "a || §", "a + §", "a - §", "a * §", "a / §", "a % §", "a < §", "a > §", "!§", "~§",
+        "a ^ §", "return §;", "§; a()", "a(); §.trim()", "if (a) { b() } §.trim()", "f(§, 1)", "x = §.trim()", "x = §[0]", "§ && a", "§ || a", "§ + 1", "§ - 1", "§ * 2", "§ / 2", "§ % 2", "§ < 5", "§ > 5", "§ == 5", "§ != 5", "§ ^ 1")) {
+      for (String own : List.of("find(\"tea\")", "find('a', 5).name", "teas[find(1)]", "[find(1), 2]", "find(1)\n  .trim()", "find(1) +\n  find(2)", "find(1) // the first\n  + find(2)", "find(1) + // both\n  find(2)", "[\n  find(1),\n  { size: 5, name: 'tea' }\n]")) {
+        script(place.replace("§", own)).sends("form field", own).byUser().isRecorded(Choice.WRITE_CODE);
+        script(place.replace("§", own)).sends("form field", own).byStranger().isBlocked(Choice.WRITE_CODE);
+      }
+    }
+  }
+
+  /** It ends where its place does, and what stands beside the place is more than a word. */
+  @Test
+  void whoeverBeginsSomethingElseLeavesThePlaceForAValue() {
+    for (String own : List.of("1; find(2)", "find(1); 2", "1, find(2)", "find(1)\nfind(2)", "teas[1]\nfind(2)", "{ 1 }\nfind(2)", "'tea'\nfind(2)", "find(1)\n[2]", "find(1)\n(2)", "find(1)\n{ 2 }", "find(1)\n'tea'", "find(1)); f(find(2)", "find(1)]; [find(2)")) {
+      for (String place : List.of("x = §;", "f(§)", "return §")) script(place.replace("§", own)).sends("form field", own).byUser().isBlocked(Choice.WRITE_CODE);
+    }
+    for (String place : List.of("show §", "§ more", "shop.§", "x = @§", "x = §@a")) script(place.replace("§", "find(1)")).sends("form field", "find(1)").byUser().isBlocked(Choice.WRITE_CODE);
+  }
+
   /** JEXL compares the beginning and the end of a text like that. */
   @Test
   void aComparisonIsNoAssignment() {

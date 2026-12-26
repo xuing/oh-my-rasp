@@ -23,8 +23,8 @@ public record Query(String text, Language language) implements Operation {
   private static final Pattern STATEMENT = Pattern.compile("(?>\\s+|--[^\\n]*\\n|/\\*.*?\\*/)*+(?:" + String.join("|", STATEMENTS) + ")\\b", Pattern.DOTALL);
   /** Nobody fills in places in a longer one. */
   private static final int LONGEST = 1 << 16;
-  private static final List<String> BEFORE_A_STATEMENT = List.of("explain", "analyze", "plan", "for", "as");
-  private static final List<String> EXPLAIN = List.of("explain");
+  private static final List<String> BEFORE_A_STATEMENT = List.of("as");
+  private static final List<String> EXPLAIN = List.of("explain", "analyze");
   private static final Pattern END = Pattern.compile("\\s*+;\\s*+");
   private static final List<String> BEFORE_A_TABLE = List.of("from", "join", "as");
   /**
