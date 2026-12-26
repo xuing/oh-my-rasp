@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.core;
 import java.util.List;
 import java.util.Set;
 import java.util.function.BiFunction;
+import java.util.function.BiPredicate;
 
 /**
  * The detection algorithm. Every operation is cut into parts by who wrote them; each part decided something;
@@ -14,18 +15,21 @@ public final class Judge {
   /** What is being served, or null. */
   private final Request request;
   private final boolean isServed;
+  /** Which part of a text nobody has to answer for. */
+  private final BiPredicate<String, Part> isExcused;
   /** Who sent it, once that was asked. */
   private Request.Caller caller;
 
-  private Judge(Observation seen, boolean isServed) {
+  private Judge(Observation seen, boolean isServed, BiPredicate<String, Part> isExcused) {
     this.seen = seen;
     this.isServed = isServed;
+    this.isExcused = isExcused;
     operation = seen.operation();
     request = seen.request();
   }
 
   public static Verdict judge(Observation seen) {
-    return seen.operation().isHarmless(seen.request()) ? Verdict.NOTHING : new Judge(seen, true).verdict();
+    return seen.operation().isHarmless(seen.request()) ? Verdict.NOTHING : new Judge(seen, true, (text, part) -> false).verdict();
   }
 
   private Verdict verdict() {
@@ -76,8 +80,13 @@ public final class Judge {
    * @param isServed whether this thread is busy with the request
    */
   public static Verdict asked(Request request, Operation operation, boolean isServed) {
+    return asked(request, operation, isServed, (text, part) -> false);
+  }
+
+  /** @param isExcused whether somebody who may said that part of a text of the operation, too */
+  public static Verdict asked(Request request, Operation operation, boolean isServed, BiPredicate<String, Part> isExcused) {
     var seen = new Observation.Known(operation, List.of(), Set.of(), request, null, List.of(), List.of(), false);
-    var judge = new Judge(seen, isServed);
+    var judge = new Judge(seen, isServed, isExcused);
     return judge.lookAtEach(judge.look(false, (text, i) -> Part.split(text, i, seen, false)));
   }
 
@@ -111,7 +120,7 @@ public final class Judge {
           part = new Part(Author.UNKNOWN, part.from(), part.to(), null, null);
           choice = operation.decidedBy(i, part);
         }
-        if (choice != null) here = stronger(here, choice, part, text);
+        if (choice != null && !isExcused.test(text, part)) here = stronger(here, choice, part, text);
       }
       // The first text says what is done, as the path of a file does. What else is known of it says less.
       if (strongest.choice() == null || here.weighs(strongest) > 0) strongest = here;
@@ -157,8 +166,8 @@ public final class Judge {
     if (isScript && part.author() == Author.CONTENT) return request == null ? Action.ALLOW : Action.RECORD;
     // Whoever writes the pages of a wiki asks it for what they show. And one part of a product runs what the other sends it.
     if ((letIn || isPeer && isHere) && sent != null && (isScript || choice == Choice.QUERY_GRAMMAR)) return Action.RECORD;
-    // What people whom the program let in have sent before is how they set it up.
-    boolean isSetting = letIn && part.author() == Author.OUTSIDE && request != null && request.isAnswered();
+    // What people whom the program let in have sent before is how they set it up. A page that one of them wrote is no setting.
+    boolean isSetting = letIn && sent == null && part.author() == Author.OUTSIDE && request != null && request.isAnswered();
     return switch (choice) {
       // Members of a cluster tell each other where they are. When all run on one machine, that is where they are. Products
       // are told the names of their mail server and their database, and many of those run on the same machine too. The
@@ -181,8 +190,12 @@ public final class Judge {
       case QUERY_GRAMMAR, WRITE_CODE, RUN_SCRIPT, DEPLOY -> {
         boolean isQuestion = choice == Choice.QUERY_GRAMMAR || operation instanceof Load
             || operation instanceof Evaluate code && code.language().isScript();
-        // One part of a product may finish what the other began. A script may be whole and still stand below lines of the program.
-        if (choice != Choice.RUN_SCRIPT && !operation.isAll(text, part)) yield isPeer && isHere || letIn && operation instanceof Query query && query.isPattern(part) ? Action.RECORD : Action.BLOCK;
+        // Products keep the templates that people write, and fill them in later for others. What one may do then is judged by itself.
+        boolean isTemplate = operation instanceof Evaluate code && code.language().use == Language.Use.TEXT;
+        if (isTemplate && request != null && request.isAnswered() && !isStranger) yield Action.RECORD;
+        // One part of a product may finish what the other began. And a product may ask people for a piece, and know where it belongs.
+        boolean isPlaced = operation instanceof Query query ? query.isPattern(part) : operation instanceof Evaluate code && code.isPlaced(part);
+        if (!operation.isAll(text, part)) yield isPeer && isHere || letIn && isPlaced ? Action.RECORD : Action.BLOCK;
         // Whoever speaks the protocol of a database does nothing else.
         if (isQuestion && isPeer) yield Action.ALLOW;
         // The members of a cluster hand each other their work.

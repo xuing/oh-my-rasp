@@ -55,7 +55,7 @@ public sealed interface Operation permits Start, Query, Evaluate, UseFile, Conne
     if (!isCode(index)) return !Places.isAbove(text, part.from(), part.to());
     // Many scripts begin alike, and only say in the first line who shall read them.
     int line = text.startsWith("#!", part.from()) ? text.indexOf('\n', part.from()) : part.from();
-    return line >= 0 && line < part.to() && Written.countWords(text, line, part.to()) > 1;
+    return line >= 0 && Written.countWords(text, line, part.to()) > 1;
   }
 
   /**
@@ -74,9 +74,9 @@ public sealed interface Operation permits Start, Query, Evaluate, UseFile, Conne
     return false;
   }
 
-  /** Whether the author of {@code part} says all there is to say in {@code text}, and the program at most adds something around it. */
+  /** Whether the author of {@code part}, which decides something, says all there is to say in {@code text}, and the program at most adds something around it. */
   default boolean isAll(String text, Part part) {
-    return part.covers(0, text.length());
+    return true;
   }
 
   /**

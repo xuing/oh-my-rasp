@@ -50,6 +50,8 @@ class MarkupTest {
         if (size == 1 << 20 && before.startsWith("<img alt='")) assertEquals("f(1)>", read(before + "' onerror=f(1)>").getLast().text());
         assertEquals("f(1)>", read(before + "'\"><a onclick=f(1)>").getLast().text());
       }
+      assertEquals("f(1)>", read("<script>" + much + " a=\"b</script><a onclick=f(1)>").getLast().text());
     }
+    assertEquals("f(1)>", read("<a href=\u0001 onclick=f(1)>").getLast().text());
   }
 }

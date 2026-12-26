@@ -55,6 +55,9 @@ public final class RequestBodySnapshot {
   /** Whether the body is one text, and not a list of parts or bytes that mean something else. */
   public boolean isText() { return kind != RequestBody.MULTIPART && kind != RequestBody.BINARY; }
 
+  /** Whether the request itself calls it a text. */
+  public boolean isSaidToBeText() { return isText() && kind != RequestBody.AUTO; }
+
   /**
    * The body as bytes when something else than text stands between its texts, whatever the request calls it, and nothing
    * otherwise. We leave files that somebody uploads to others.

@@ -4,6 +4,7 @@ import io.ohmyrasp.agent.core.Request.Input;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -22,6 +23,14 @@ public final class Written {
   private static final int DEEPEST = 3;
   /** How often it is decoded. */
   private static final int DECODED = 3;
+  /** How JSON begins. A name may stand there without quotes, and many readers take single ones. */
+  private static final Pattern JSON = Pattern.compile("(?:\\[\\s*+)*+\\{\\s*+(?:[\"'}]|[\\w$-]++\\s*+:[\\s\"'{\\[\\d-])"
+      + "|\\[[\\[\\s]*+(?:[\"'\\]\\d-]|(?:true|false|null)\\b)|\"(?:[^\"\\\\]++|\\\\.|\"\")*+\"\\s*+(?:$|[,;:])", Pattern.DOTALL);
+  /** A line of YAML with the name of a setting at the left, or an item, a comment or something that belongs to the line above. */
+  private static final Pattern LINE = Pattern.compile("(?:(?:-[ \\t]++)*+([\\w.\"'/$-]++[ \\t]*+:)(?=\\s|$)|-[ \\t]|-{3}|\\.{3}|#|[ \\t]|(?=\\r?\\n)).*+(?:\\n|$)|-(?:\\n|$)");
+  /** What stands in such a line in front of the value: the distance, dashes and a name. */
+  private static final Pattern SETTING = Pattern.compile("([ \\t]*+)(?:-[ \\t]++)*+(?:[\\w.\"'/$-]++[ \\t]*+:(?:[ \\t]++|$))?+");
+  private static final String VERBATIM = "<![CDATA[";
   /** What a program writes as one blank when it puts a text into one line. */
   private static final Pattern BLANKS = Pattern.compile("[\\t\\r\\n]\\s*|\\s{2,}");
   /** What may stand between the items of a list. A program looks for one of them, or for any. */
@@ -42,13 +51,32 @@ public final class Written {
 
   /** Whether the text is written in a language for data, so that somebody put each value in it where it is. */
   static boolean isDocument(String text) {
-    int from = 0;
-    while (from < text.length() && text.charAt(from) <= ' ') from++;
-    return from < text.length() && isDocument(text, from);
+    String trimmed = text.trim();
+    return isMarkup(trimmed, 0) || isJson(trimmed, 0, trimmed.length()) || isYaml(trimmed, 0, trimmed.length());
   }
 
-  private static boolean isDocument(String text, int from) {
-    return "{[<\"".indexOf(text.charAt(from)) >= 0;
+  /** Whether a tag begins at {@code at}, and nobody only compares two numbers there. */
+  private static boolean isMarkup(String text, int at) {
+    return text.startsWith("<", at) && at + 1 < text.length() && (Character.isLetter(text.charAt(at + 1)) || "/!?_".indexOf(text.charAt(at + 1)) >= 0);
+  }
+
+  /** Whether it is JSON, or a list of texts in quotes. A script may begin with a list too, and a page of a wiki with a brace. */
+  private static boolean isJson(String text, int from, int to) {
+    int kind = from < to ? "{[\"".indexOf(text.charAt(from)) : -1;
+    return kind >= 0 && text.charAt(to - 1) == "}]\"".charAt(kind) && JSON.matcher(text).region(from, to).lookingAt();
+  }
+
+  /** Whether every line that begins at the left sets something, in more than one line. */
+  private static boolean isYaml(String text, int from, int to) {
+    Matcher line = LINE.matcher(text);
+    int lines = 0;
+    boolean isSet = false;
+    int end = from;
+    for (; end < to && line.region(end, to).lookingAt(); end = line.end()) {
+      isSet |= line.start(1) >= 0;
+      lines++;
+    }
+    return end == to && isSet && lines > 1;
   }
 
   /**
@@ -68,10 +96,6 @@ public final class Written {
 
     String value() {
       return text.substring(from, to);
-    }
-
-    boolean isDocument() {
-      return Written.isDocument(text, from);
     }
 
     /** Where {@code c} stands next, or the end of the piece. */
@@ -159,24 +183,44 @@ public final class Written {
     if (from == to || !isTrimmed && !index.add(sent.number, from, to, sent.isOwn)) return;
     Piece piece = isTrimmed ? sent : new Piece(sent.place, sent.number, sent.text, from, to, sent.kinds, sent.depth, sent.decoded, sent.isOwn);
 
+    if (piece.depth == 0 && piece.place.equals(Input.MESSAGE) && !Kinds.isPlain(piece.kinds)) addBehindLength(piece);
+    if (piece.has(Kinds.RETURN) && to - from <= CHANGED) addForm(piece, piece.value().replace("\r\n", "\n"), piece.isOwn);
+    if (piece.depth < DEEPEST && addDocument(piece)) {
+      index.setDocument(piece.number, from, to);
+      index.setDocument(sent.number, sent.from, sent.to);
+      return;
+    }
     if (piece.decoded < DECODED) decode(piece);
     if (Kinds.mayBeHost(piece.kinds)) addPlainHost(piece);
     if (Kinds.isPlain(piece.kinds)) return;
     if (to - from <= CHANGED) change(piece);
-    if (piece.has(Kinds.DETOUR) && (to - from <= CHANGED || !piece.has(Kinds.SPACE) && !piece.isDocument())) addStraight(piece);
+    if (piece.has(Kinds.SLASH) && (to - from <= CHANGED || !piece.has(Kinds.SPACE))) addStraight(piece);
     if (piece.has(Kinds.CLIMB)) addClimbs(piece);
+    if (piece.has(Kinds.LIST)) for (String separators : LISTS) addPieces(piece, separators);
+    if (piece.has(Kinds.SPACE)) addPieces(piece, " \t\r\n");
     if (piece.depth == DEEPEST) return;
     if (piece.depth == 0 && piece.place.equals("path")) addSteps(piece);
-    if (piece.depth == 0 && piece.place.equals(Input.MESSAGE)) addBehindLength(piece);
-    if (piece.text.charAt(from) == '<') addMarkup(piece);
     if (piece.has(Kinds.EQUALS)) addSettings(piece);
     if (piece.has(Kinds.QUOTE)) addQuoted(piece);
+  }
+
+  /**
+   * Whoever reads a document takes the values out first. What programs do to a value they do to one of these. When we only cut the
+   * document out of something, as out of a script that writes a page, nobody sent the values in it as such. What has no place in a
+   * document is a piece of it like any other, or a text could hide by beginning like one.
+   */
+  private boolean addDocument(Piece piece) {
+    if (isMarkup(piece.text, piece.from)) addMarkup(piece);
+    else if (isJson(piece.text, piece.from, piece.to)) addMembers(piece);
+    else if (isYaml(piece.text, piece.from, piece.to)) addLines(piece);
+    else return false;
+    return true;
   }
 
   private void decode(Piece piece) {
     if (piece.has(Kinds.PERCENT)) addDecoded(piece, Decoded.percent(piece.value()));
     // In a query a plus sign is a blank.
-    if (piece.decoded == 0 && piece.place.equals("query") && piece.text.indexOf('+') >= 0) addDecoded(piece, Decoded.percent(piece.value().replace('+', ' ')));
+    if (piece.place.equals("query")) addDecoded(piece, Decoded.percent(piece.value().replace('+', ' ')));
     if (piece.has(Kinds.BACKSLASH)) addDecoded(piece, Decoded.unicode(piece.value()));
     if (piece.has(Kinds.AMPERSAND)) addDecoded(piece, Decoded.entities(piece.value()));
     if (Kinds.mayBeBase64(piece.kinds)) addDecoded(piece, Decoded.base64(piece.value()));
@@ -205,15 +249,12 @@ public final class Written {
     return number;
   }
 
-  /** What programs do to a value before they use it: they take quotes out, write a host in another way, and split lists. */
+  /** What programs do to a value before they use it: they take quotes and lines out, and write a host in another way. */
   private void change(Piece piece) {
     String text = piece.value();
     if (piece.has(Kinds.QUOTE)) addForm(piece, text.replace("'", "").replace("\"", ""), piece.isOwn);
-    if (piece.has(Kinds.RETURN)) addForm(piece, text.replace("\r\n", "\n"), piece.isOwn);
     if (BLANKS.matcher(text).find()) addForm(piece, BLANKS.matcher(text).replaceAll(" "), piece.isOwn);
     addPlainHost(piece);
-    if (piece.has(Kinds.LIST)) for (String separators : LISTS) addPieces(piece, separators);
-    if (piece.has(Kinds.SPACE)) addPieces(piece, " \t\r\n");
   }
 
   /** Some libraries turn one way of writing a host into another. */
@@ -223,7 +264,7 @@ public final class Written {
     if (!plain.equals(text)) addForm(piece, plain, piece.isOwn);
   }
 
-  /** Java leaves out a slash behind another one, and a program that asks where a path leads the steps that lead nowhere. */
+  /** Java leaves out a slash behind another one or at the end, and a program that asks where a path leads the steps that lead nowhere. */
   private void addStraight(Piece piece) {
     String text = piece.value();
     addForm(piece, Places.withSingleSlashes(text), false);
@@ -231,30 +272,54 @@ public final class Written {
     int number = addForm(piece, straight, false);
     int from = 0;
     while (straight.startsWith("../", from)) from += 3;
-    if (number >= 0 && from > 0) index.add(number, from, straight.length(), false);
+    if (number >= 0) index.addClimb(number, 0, from, straight.length(), piece.isOwn);
   }
 
+  /**
+   * Adds the items of a list. That takes no room, so a list may be as long as somebody likes. When there is a list in each line,
+   * the last item of one and the first of the next stand between the same two separators.
+   */
   private void addPieces(Piece piece, String separators) {
     int from = piece.from;
-    for (int at = from; at <= piece.to; at++) {
-      if (at < piece.to && separators.indexOf(piece.text.charAt(at)) < 0) continue;
-      int end = at;
-      while (from < end && piece.text.charAt(from) <= ' ') from++;
-      while (from < end && piece.text.charAt(end - 1) <= ' ') end--;
-      if (end - from < piece.to - piece.from && !Kinds.isPlain(Kinds.in(piece.text, from, end))) index.add(piece.number, from, end, false);
+    for (int at = from, line = -1, lastLine = -1; at <= piece.to; at++) {
+      char c = at < piece.to ? piece.text.charAt(at) : separators.charAt(0);
+      if (c == '\n') {
+        line = line < from ? at : line;
+        lastLine = at;
+      }
+      if (separators.indexOf(c) < 0) continue;
+      addItem(piece, from, at);
+      if (line >= from && line < at) {
+        addItem(piece, from, line);
+        addItem(piece, lastLine, at);
+      }
       from = at + 1;
     }
   }
 
-  /** What stands behind the steps up in {@code ../../conf/x.xml}. Nothing else is left when a program works out where that leads. */
+  private void addItem(Piece piece, int from, int to) {
+    while (from < to && piece.text.charAt(from) <= ' ') from++;
+    while (from < to && piece.text.charAt(to - 1) <= ' ') to--;
+    if (to - from < piece.to - piece.from && !Kinds.isPlain(Kinds.in(piece.text, from, to))) index.add(piece.number, from, to, false);
+  }
+
+  /**
+   * What stands behind the last step up of a path such as {@code ../../conf/x.xml}. Nothing else is left when a program works out
+   * where that leads.
+   */
   private void addClimbs(Piece piece) {
-    for (int at = piece.text.indexOf("..", piece.from); at >= 0 && at < piece.to; at = piece.text.indexOf("..", at + 1)) {
-      int from = at + 3;
-      if (from >= piece.to || !Places.isSeparator(piece.text.charAt(from - 1)) || piece.text.startsWith("..", from)) continue;
-      int to = from;
-      while (to < piece.to && UseFile.inPath(piece.text.charAt(to))) to++;
-      index.add(piece.number, from, to, false);
-      index.add(piece.number, from, piece.to, false);
+    String text = piece.text;
+    int end = piece.to;
+    for (int at = text.lastIndexOf("..", end - 3), path; at >= piece.from; at = text.lastIndexOf("..", path - 1)) {
+      path = at;
+      if (!Places.isSeparator(text.charAt(at + 2))) continue;
+      while (path > piece.from && UseFile.inPath(text.charAt(path - 1))) path--;
+      int to = at + 3;
+      while (to < end && UseFile.inPath(text.charAt(to))) to++;
+      index.addClimb(piece.number, path, at + 3, to, false);
+      // The name of a file may have blanks and other signs in it. Then it goes on to the next path that goes up.
+      index.addClimb(piece.number, path, at + 3, end, path == piece.from && piece.isOwn);
+      end = path - 1;
     }
   }
 
@@ -305,56 +370,175 @@ public final class Written {
     }
   }
 
-  /** What stands between the tags of a document. The attributes are in quotes. */
+  /** What a reader of YAML hands over: what stands behind a name or a dash in a line, and the lines below {@code script: |}. */
+  private void addLines(Piece piece) {
+    Matcher head = SETTING.matcher(piece.text);
+    for (int at = piece.from; at < piece.to; ) {
+      int end = piece.next('\n', at);
+      head.region(at, end).lookingAt();
+      int from = head.end();
+      at = end + 1;
+      if (from == head.end(1)) addTrimmed(piece, from, end, false);
+      if (from == end || from == head.end(1)) continue;
+      char first = piece.text.charAt(from);
+      int close = first == '"' || first == '\'' ? endOfQuoted(piece, from) : piece.to;
+      if (first == '|' || first == '>') at = addBlock(piece, at, head.end(1) - head.start());
+      else if (close == piece.to) addTrimmed(piece, from, end, piece.isOwn);
+      else {
+        addInQuotes(piece, from + 1, close, first, piece.isOwn);
+        at = piece.next('\n', close) + 1;
+      }
+    }
+  }
+
+  /** Adds the lines from {@code at} on that stand further in than {@code outside}, without the distance that all of them have. */
+  private int addBlock(Piece piece, int at, int outside) {
+    var block = new StringBuilder();
+    int distance = 0;
+    while (at < piece.to) {
+      int end = Math.min(piece.next('\n', at) + 1, piece.to);
+      int first = at;
+      while (first < end && piece.text.charAt(first) <= ' ') first++;
+      if (distance == 0) distance = first - at;
+      if (first < end && (first - at < distance || distance <= outside)) break;
+      block.append(piece.text, Math.min(at + distance, first), end);
+      at = end;
+    }
+    addForm(piece, block.toString(), piece.depth + 1, piece.decoded, piece.isOwn);
+    return at;
+  }
+
+  /** What a reader of XML or of a page hands over: what stands between two tags, and the attributes in one. */
   private void addMarkup(Piece piece) {
+    String text = piece.text;
     boolean isOpen = false;
     for (int at = piece.from; at < piece.to; ) {
-      int open = piece.next('<', at);
-      if (open == piece.to) return;
+      int tag = piece.next('<', at);
+      while (tag < piece.to && !isMarkup(text, tag)) tag = piece.next('<', tag + 1);
       // All that an element holds is a value. A page has pieces of sentences there as well, such as ");" behind a bold word.
-      boolean isWhole = isOpen && piece.text.startsWith("</", open);
-      addTrimmed(piece, at, open, countWords(piece.text, at, open) > (isWhole ? 0 : 1));
-      boolean isVerbatim = piece.text.startsWith("<![CDATA[", open);
-      int close = piece.next('>', open);
-      while (isVerbatim && close < piece.to && !piece.text.startsWith("]]", close - 2)) close = piece.next('>', close + 1);
-      if (close == piece.to) return;
-      if (isVerbatim) addValue(piece, open + 9, close - 2, true);
-      isOpen = piece.text.charAt(open + 1) != '/' && piece.text.charAt(close - 1) != '/';
+      boolean isWhole = isOpen && text.startsWith("</", tag);
+      addTrimmed(piece, at, tag, piece.isOwn && countWords(text, at, tag) > (isWhole ? 0 : 1));
+      if (tag == piece.to) return;
+      if (text.startsWith(VERBATIM, tag)) {
+        at = addVerbatim(piece, tag);
+        continue;
+      }
+      int close = addAttributes(piece, tag);
+      isOpen = close < piece.to && text.charAt(tag + 1) != '/' && text.charAt(close - 1) != '/';
       at = close + 1;
     }
   }
 
-  /**
-   * What stands in quotes, as it is and as the languages read it that double a quote or put a backslash before it. That is
-   * how {@code name = 'x'' or 1=1 --'} is one harmless value here, and an attack in the query that the program makes of it.
-   */
-  private void addQuoted(Piece piece) {
+  /** @return where the tag ends that begins at {@code tag} */
+  private int addAttributes(Piece piece, int tag) {
+    int at = tag + 1;
+    while (at < piece.to && UseFile.inPath(piece.text.charAt(at))) at++;
+    // Some libraries write the class of an object there.
+    if (piece.text.substring(tag, at).indexOf('.') > 0) addValue(piece, tag + 1, at, piece.isOwn);
+    boolean isPlain = true;
+    for (; at < piece.to && piece.text.charAt(at) != '>'; at++) {
+      char c = piece.text.charAt(at);
+      int end = c == '"' || c == '\'' ? piece.next(c, at + 1) : piece.to;
+      if (end < piece.to) {
+        addValue(piece, at + 1, end, piece.isOwn);
+        at = end;
+      } else {
+        isPlain &= c <= ' ' || Part.isWordCharacter(c) || "=/?!:.-".indexOf(c) >= 0;
+      }
+    }
+    if (!isPlain) addTrimmed(piece, tag + 1, at, false);
+    return at;
+  }
+
+  /** Whoever writes a text with {@code ]]>} in it divides it there, and the second part follows at once. */
+  private int addVerbatim(Piece piece, int from) {
+    int end = from;
+    while (piece.text.startsWith(VERBATIM, end)) {
+      int close = piece.next('>', end);
+      while (close < piece.to && !piece.text.startsWith("]]", close - 2)) close = piece.next('>', close + 1);
+      if (close == piece.to) return addRest(piece, end + VERBATIM.length());
+      end = close + 1;
+    }
+    String value = piece.text.substring(from + VERBATIM.length(), end - 3);
+    if (value.contains(VERBATIM)) addForm(piece, value.replace("]]>" + VERBATIM, ""), piece.depth + 1, piece.decoded, piece.isOwn);
+    else addValue(piece, from + VERBATIM.length(), end - 3, piece.isOwn);
+    return end;
+  }
+
+  /** What nobody closes may go on behind what we know. */
+  private int addRest(Piece piece, int from) {
+    addTrimmed(piece, from, piece.to, false);
+    return piece.to;
+  }
+
+  /** What a reader of JSON hands over: the texts. Some take words without quotes for texts, too. */
+  private void addMembers(Piece piece) {
     String text = piece.text;
+    int word = piece.from;
+    for (int at = piece.from; at < piece.to; at++) {
+      char c = text.charAt(at);
+      boolean isQuote = c == '"' || c == '\'' && isBlank(text, word, at);
+      if (isQuote) {
+        int end = endOfQuoted(piece, at);
+        if (end == piece.to) {
+          addRest(piece, at + 1);
+          return;
+        }
+        addInQuotes(piece, at + 1, end, c, piece.isOwn);
+        at = end;
+        word = end + 1;
+      } else if ("{}[],:".indexOf(c) >= 0) {
+        addTrimmed(piece, word, at, false);
+        word = at + 1;
+      }
+    }
+  }
+
+  private static boolean isBlank(String text, int from, int to) {
+    while (from < to && text.charAt(from) <= ' ') from++;
+    return from == to;
+  }
+
+  /** What stands in quotes in any other text. A sentence has quotes as well, and an apostrophe is a letter. */
+  private void addQuoted(Piece piece) {
     // A quote that nobody closes is a letter like any other, as in "don't", and nobody closes the ones behind it either.
     boolean single = true;
     boolean twofold = true;
     for (int at = piece.from; at < piece.to; at++) {
-      char quote = text.charAt(at);
+      char quote = piece.text.charAt(at);
       if (quote == '\'' ? !single : quote != '"' || !twofold) continue;
-      boolean isPlain = true;
-      int end = at + 1;
-      for (; end < piece.to; end++) {
-        char c = text.charAt(end);
-        boolean doubled = c == quote && end + 1 < piece.to && text.charAt(end + 1) == quote;
-        if (c == quote && !doubled) break;
-        if (!doubled && c != '\\') continue;
-        isPlain = false;
-        end++;
-      }
-      if (end >= piece.to) {
+      int end = endOfQuoted(piece, at);
+      if (end == piece.to) {
         if (quote == '"') twofold = false;
         else single = false;
         continue;
       }
-      addValue(piece, at + 1, end, piece.isDocument());
-      if (!isPlain) addForm(piece, unquoted(text, at + 1, end, quote), piece.depth + 1, piece.decoded, piece.isDocument());
+      addInQuotes(piece, at + 1, end, quote, false);
       at = end;
     }
+  }
+
+  /** Where the quote stands that closes the one at {@code at}, or the end of the piece. */
+  private static int endOfQuoted(Piece piece, int at) {
+    char quote = piece.text.charAt(at);
+    for (int end = at + 1; end < piece.to; end++) {
+      char c = piece.text.charAt(end);
+      boolean isDoubled = c == quote && end + 1 < piece.to && piece.text.charAt(end + 1) == quote;
+      if (c == quote && !isDoubled) return end;
+      if (isDoubled || c == '\\') end++;
+    }
+    return piece.to;
+  }
+
+  /**
+   * Adds what stands between two quotes as the languages read it that double a quote or put a backslash before it. That is
+   * how {@code name = 'x'' or 1=1 --'} is one harmless value here, and an attack in the query that the program makes of it.
+   */
+  private void addInQuotes(Piece piece, int from, int to, char quote, boolean isOwn) {
+    String value = unquoted(piece.text, from, to, quote);
+    boolean isPlain = value.length() == to - from;
+    addValue(piece, from, to, isOwn && isPlain);
+    if (!isPlain) addForm(piece, value, piece.depth + 1, piece.decoded, isOwn);
   }
 
   /** What stands between two quotes, as most languages read it. */
@@ -388,8 +572,7 @@ public final class Written {
     static final int EQUALS = 1 << 7;
     /** Two dots, which may be a step up. */
     static final int CLIMB = 1 << 8;
-    /** A slash behind another one or behind a dot, which leads nowhere. */
-    static final int DETOUR = 1 << 11;
+    static final int SLASH = 1 << 11;
     /** Characters that a word, a number or a name does not have. */
     private static final int OTHER = 1 << 9;
     /** Characters that text in Base64 does not have. */
@@ -402,7 +585,7 @@ public final class Written {
       for (int c = 0; c < OF.length; c++) {
         boolean word = c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z';
         OF[c] = (word || "_.@+:-".indexOf(c) >= 0 ? 0 : OTHER) | (word || "+/=-_ \t\r\n".indexOf(c) >= 0 ? 0 : NOT_BASE64)
-            | ("0123456789abcdefABCDEFxX.:".indexOf(c) >= 0 ? 0 : NOT_HOST);
+            | (Character.digit(c, 16) >= 0 || "xX.:".indexOf(c) >= 0 ? 0 : NOT_HOST);
       }
       mark(PERCENT, "%");
       mark(BACKSLASH, "\\");
@@ -412,6 +595,7 @@ public final class Written {
       mark(LIST, ",;|");
       mark(SPACE, " \t\r\n");
       mark(EQUALS, "=");
+      mark(SLASH, "/\\");
     }
 
     private Kinds() {}
@@ -428,7 +612,6 @@ public final class Written {
         // Two dashes begin a comment, or an option.
         if (c == '-' && i > from && text.charAt(i - 1) == '-') kinds |= OTHER;
         if (c == '.' && i > from && text.charAt(i - 1) == '.') kinds |= CLIMB | OTHER;
-        if (Places.isSeparator(c) && i > from && (text.charAt(i - 1) == '.' || Places.isSeparator(text.charAt(i - 1)))) kinds |= DETOUR;
       }
       return kinds;
     }

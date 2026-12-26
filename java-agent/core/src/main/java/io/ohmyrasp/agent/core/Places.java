@@ -115,7 +115,7 @@ final class Places {
     return path.startsWith("/") || path.startsWith("\\") || path.regionMatches(true, 0, "file:", 0, 5) || path.length() > 2 && path.charAt(1) == ':';
   }
 
-  /** Whether the text may hold a path that goes from the root of a disk through a directory. */
+  /** Whether a text in one case may hold a path that goes from the root of a disk through a directory. */
   static boolean holdsPath(String text) {
     for (int at = 0; at + 2 < text.length(); at++) {
       if (!isSeparator(text.charAt(at))) continue;
@@ -123,42 +123,29 @@ final class Places {
       while (name < text.length() && isSeparator(text.charAt(name))) name++;
       int end = name;
       // A name may have a blank in it, and none in front.
-      while (end < text.length() && text.charAt(end) >= (end > name ? ' ' : '!') && "\"'<>|:".indexOf(text.charAt(end)) < 0 && !isSeparator(text.charAt(end))) end++;
-      if (end > name && end < text.length() && isSeparator(text.charAt(end)) && beginsPath(text, at, name)) return true;
+      while (end < text.length() && text.charAt(end) >= (end > name ? ' ' : '!') && "<>|:".indexOf(text.charAt(end)) < 0 && !isSeparator(text.charAt(end))) end++;
+      if (end < text.length() && isSeparator(text.charAt(end)) && beginsPath(text, at)) return true;
       at = end - 1;
     }
     return false;
   }
 
-  /** Whether a path begins with the slashes from {@code at} to {@code name}, and it is no relative one that goes on there. */
-  private static boolean beginsPath(String text, int at, int name) {
+  /** Whether a path begins with the slash at {@code at}, and it is no relative one that goes on there. */
+  private static boolean beginsPath(String text, int at) {
     if (at == 0) return true;
     char before = text.charAt(at - 1);
-    // Two of them stand before the name of a machine, unless it is about a file.
-    if (before == ':') return at > 1 && Character.isLetter(text.charAt(at - 2)) && !isWeb(text, at) && (name - at != 2 || text.regionMatches(true, at - 5, "file:", 0, 5));
+    if (before == ':') return at > 1 && Character.isLetter(text.charAt(at - 2)) && !isWeb(text, at);
     return !Part.isWordCharacter(before) && ".-~)}".indexOf(before) < 0;
   }
 
   /** Whether the address of a page or of a service begins in front of {@code at}, however many slashes follow. */
   private static boolean isWeb(String text, int at) {
-    for (String scheme : new String[] {"http:", "https:", "ws:", "wss:"}) if (text.regionMatches(true, at - scheme.length(), scheme, 0, scheme.length())) return true;
+    for (String scheme : new String[] {"http:", "https:", "ws:", "wss:"}) if (text.startsWith(scheme, at - scheme.length())) return true;
     return false;
   }
 
   static boolean isSeparator(char c) {
     return c == '/' || c == '\\';
-  }
-
-  /** Whether the text may hold a path that goes above the place it starts from. */
-  static boolean holdsClimb(String text) {
-    for (int at = text.indexOf(".."); at >= 0; at = text.indexOf("..", at + 1)) {
-      if (endsName(text, at - 1) && endsName(text, at + 2)) return true;
-    }
-    return false;
-  }
-
-  private static boolean endsName(String text, int at) {
-    return at < 0 || at >= text.length() || text.charAt(at) != '.' && !Part.isWordCharacter(text.charAt(at));
   }
 
   /** Whether what ends at {@code to} in a path is a directory, and more follows. */
@@ -169,7 +156,7 @@ final class Places {
   /** Whether a stretch of a path only leads from the root to a directory above the file or into the middle of a name, or only climbs. */
   static boolean isAbove(String path, int from, int to) {
     boolean goesOn = isDirectory(path, to) || to < path.length() && Part.isWordCharacter(path.charAt(to));
-    return goesOn && Address.host(path).isEmpty() && (isAbsolute(path.substring(from, to)) || Written.countWords(path, from, to) == 0);
+    return goesOn && (isAbsolute(path.substring(from, to)) || Written.countWords(path, from, to) == 0) && Address.host(path).isEmpty();
   }
 
   /** Whether a stretch of a path goes above the place it starts from. Two dots may be the end of a longer name. */
@@ -200,12 +187,14 @@ final class Places {
    * one directory, leads out of the one it stands in, or gives the file its name.
    */
   static boolean choosesFile(String path, Part part) {
-    if (part.covers(0, path.length()) || climbs(path, part.from(), part.to())) return true;
-    if (part.isWordOf(path)) return false;
-    int name = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1;
-    if (part.covers(name, path.length())) return true;
+    return choosesDirectory(path, part) || part.covers(path.length() - name(path).length(), path.length()) && !part.isWordOf(path);
+  }
+
+  /** Whether the part decides where the file lies. In a directory that the program wrote, a name only says which of the files there it is. */
+  static boolean choosesDirectory(String path, Part part) {
     String piece = path.substring(part.from(), part.to());
-    return part.from() == 0 && isAbsolute(piece) && hasDirectories(piece) && !part.isOfAnotherPath(path);
+    return part.covers(0, path.length()) || climbs(path, part.from(), part.to())
+        || part.from() == 0 && isAbsolute(piece) && hasDirectories(piece) && !part.isOfAnotherPath(path);
   }
 
   /** The last name of the path. */
@@ -253,11 +242,11 @@ final class Places {
     return String.join("/", names);
   }
 
-  /** The path with a single slash wherever there are several, as {@code java.io.File} makes it. */
+  /** The path as {@code java.io.File} makes it: with a single slash wherever there are several, and none at the end. */
   static String withSingleSlashes(String path) {
     String single = Index.fold(path);
     while (single.contains("//")) single = single.replace("//", "/");
-    return single;
+    return single.endsWith("/") ? single.substring(0, single.length() - 1) : single;
   }
 
   /** The path as the operating system reads it: one kind of separator, one case, and without what it ignores. */

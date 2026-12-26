@@ -9,6 +9,7 @@ import io.ohmyrasp.agent.core.Request.Input;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadMXBean;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -33,6 +34,26 @@ class IndexTest {
     assertEquals(List.of("s: A SELECT B"), found("(A SELECT B)", Look.PIECES));
     index.add("p", "Quick brown FOX jumps over THE LAZY dog");
     assertEquals(List.of("p: QUICK BROWN fox JUMPS OVER the lazy DOG"), found("QUICK BROWN fox JUMPS OVER the lazy DOG", Look.PIECES));
+  }
+
+  /** Somebody else may fill in a place that he left open, and say there what he said in another place. */
+  @Test
+  void whoeverWroteAScriptAlsoWroteWhatStandsBesideEachPieceOfIt() {
+    index.add("body", "steps:\n    cd /srv/shop; id\n    ping -c 1 ${host}\n    date\n");
+    index.ready();
+    String script = "cd /srv/shop; id\nping -c 1 10.0.0.7; id\ndate\n";
+    int first = script.indexOf("; id");
+    int second = script.lastIndexOf("; id");
+    int date = script.indexOf("date");
+    assertTrue(index.explains(script, first, first + 4));
+    assertTrue(index.explains(script, 0, first + 4));
+    assertTrue(index.explains(script, date, date + 4));
+    assertFalse(index.explains(script, second, second + 4));
+    assertFalse(index.explains(script, 0, script.length()));
+    // Nobody compares so many lines with everything that he sent.
+    String many = "date\n".repeat(2_000);
+    assertTrue(index.explains(many, 0, 5_000));
+    assertFalse(index.explains(many, 0, 10_000));
   }
 
   @Test
@@ -86,6 +107,9 @@ class IndexTest {
     assertEquals(List.of(), found("select * from shop where id = 1 or 11=11", Look.VALUES));
     // The program cut something off.
     assertEquals(List.of("body:  or 11=11"), found("where id = 2 or 11=11", Look.STRETCHES));
+    // One that does not count does not hide a shorter one that does.
+    index.add("q", "1 or 11");
+    assertEquals(List.of("q: 1 or 11"), found("select * from shop where id = 1 or 11=11", Look.VALUES));
   }
 
   @Test
@@ -95,7 +119,31 @@ class IndexTest {
     assertFalse(index.holds("://shop.example", true));
     index.add("parameter url", "http://shop.example/a");
     assertEquals(List.of("parameter url: http://shop.example/a"), found("GET http://shop.example/a", Look.PIECES));
+    assertEquals(List.of("parameter url: http://shop.example/"), found("GET http://shop.example/b", Look.STRETCHES));
     assertTrue(index.holds("://SHOP.example", true));
+  }
+
+  /** Whoever only mentions {@code ../conf} names no file there. Whoever sends it as a value does, and the place that tells the most is named. */
+  @Test
+  void aClimbCountsWhenSomebodySentItAsSuch() {
+    for (String sent : List.of("../conf", "../src")) {
+      for (boolean isFirst : new boolean[] {true, false}) {
+        var written = new Written();
+        if (isFirst) written.addHeader("X-Original-URL", sent);
+        written.addParameter("", List.of("see ../conf for more"));
+        if (!isFirst) written.addHeader("X-Original-URL", sent);
+        var found = new ArrayList<Input>();
+        written.all().findEach("conf/shop.xml", Look.PIECES, (text, source, from, to) -> true, (source, from, to) -> found.add(source));
+        assertEquals(sent.equals("../conf") ? List.of(new Input("body", sent)) : List.of(), found);
+      }
+    }
+  }
+
+  @Test
+  void aFewLettersAreNothingInCommon() {
+    index.add("q", "red shoes");
+    assertTrue(index.ready().mayShare("<p>Red shoes</p>"));
+    assertFalse(index.mayShare("shoes"));
   }
 
   @Test
@@ -147,16 +195,17 @@ class IndexTest {
       assertTrue(new Written(text).all().namesFiles(), text);
     }
     for (String text : new String[] {
-        "/report.txt", "// see below", "yes/no/maybe", "yes / no / maybe", "24/12/2024", "http://example.com/a/b", "./srv/report.txt", "../srv/report.txt", "~/srv/report.txt", "12:/30/x",
-        "${shop}/srv/report.txt", "$(shop)/srv/report.txt", "my-/srv/report.txt", "{\"page\":\"/help\",\"or\":\"tea/milk\"}", "{'page':'/help','or':'tea/milk'}", "/help<br/>", "</b>tea/milk", "/help|tea/milk"}) {
+        "/report.txt", "// see below", "yes/no/maybe", "yes / no / maybe", "24/12/2024", "http://example.com/a/b", "https://example.com/a/b", "ws://example.com/a/b", "wss://example.com/a/b",
+        "./srv/report.txt", "../srv/report.txt", "~/srv/report.txt", "12:/30/x", "${shop}/srv/report.txt", "$(shop)/srv/report.txt", "my-/srv/report.txt", "{\"page\":\"/help\",\"or\":\"tea/milk\"}",
+        "{'page':'/help','or':'tea/milk'}", "/help<br/>", "</b>tea/milk", "/help|tea/milk", "a///"}) {
       assertFalse(new Written(text).all().namesFiles(), text);
     }
     // Every page has an address, and it does not mean this disk.
     var page = new Written();
     page.addPath("/srv/report.txt");
     assertFalse(page.all().namesFiles());
-    for (String text : new String[] {"..", "../a", "a/..", "a\\..\\b", "v1..v2 ../a"}) assertTrue(new Written(text).all().climbs(), text);
-    for (String text : new String[] {"v1..v2", "a../b", "Well...", "a.b"}) assertFalse(new Written(text).all().climbs(), text);
+    for (String text : new String[] {"..", "../a", "a/..", "a\\..\\b", "v1..v2 ../a"}) assertTrue(new Written(text).all().goesUp(), text);
+    for (String text : new String[] {"v1..v2", "a../b", "Well...", "a.b"}) assertFalse(new Written(text).all().goesUp(), text);
   }
 
   /** Nobody can fill the memory with values, and what came first is still there. */
@@ -189,6 +238,53 @@ class IndexTest {
       assertEquals(List.of("a: " + "x".repeat(64) + "29999"), found("(" + "x".repeat(64) + "29999)", Look.PIECES));
       found(("x".repeat(500) + ' ').repeat(400), Look.STRETCHES);
     });
+  }
+
+  /** Two quotes stand in a thousand quotes at 999 places. Not all of them are looked at, but nothing they cover may be left out. */
+  @Test
+  void aValueThatOverlapsItselfExplainsAllThatItCovers() {
+    for (String value : List.of("==", "=-=", "==-==-==", "=".repeat(9), "=-".repeat(40))) {
+      var index = new Index();
+      index.add("q", value);
+      for (String begin : List.of("=", "=-", "==-", value)) {
+        for (String end : List.of("=", "=-", "==-", value)) {
+          for (String middle : List.of("==-", "=-", "-", "===-")) {
+            String text = begin.repeat(90) + middle + end.repeat(90);
+            var covered = new BitSet();
+            var all = new ArrayList<Integer>();
+            for (int at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + 1)) {
+              covered.set(at, at + value.length());
+              all.add(at);
+            }
+            var explained = new BitSet();
+            var places = new ArrayList<Integer>();
+            index.ready().find(text, Look.PIECES, (folded, source, from, to) -> true, (source, from, to) -> {
+              explained.set(from, to);
+              places.add(from);
+            });
+            assertEquals(covered, explained, value + " in " + text);
+            // At both ends of a row something else is near, so none of those may be left out.
+            for (int i = 0; i < all.size(); i++) {
+              int at = all.get(i);
+              int step = i == 0 ? 0 : at - all.get(i - 1);
+              boolean isInside = i >= 4 && i + 4 < all.size() && all.get(i - 4) == at - 4 * step && all.get(i + 4) == at + 4 * step;
+              if (!isInside) assertTrue(places.contains(at), value + " at " + at + " in " + text);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  @Test
+  void aSignThatIsRepeatedCostsNoMoreThanOthers() {
+    for (int length : new int[] {40, 63, 64, 500_000}) {
+      var index = new Index();
+      index.add("q", "=".repeat(length));
+      var places = new ArrayList<Integer>();
+      assertQuick(length + " signs", () -> index.ready().find("=".repeat(1_000_000), Look.PIECES, (text, source, from, to) -> true, (source, from, to) -> places.add(from)));
+      assertTrue(places.size() < 10 + 1_100_000 / length, places.size() + " places for " + length + " signs");
+    }
   }
 
   /** Fails when this thread works on it for more than three seconds. While the machine is busy with something else, it only waits. */

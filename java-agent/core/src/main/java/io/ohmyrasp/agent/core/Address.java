@@ -4,6 +4,7 @@ import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 /** What a URL says about where it leads. */
 public final class Address {
@@ -13,6 +14,8 @@ public final class Address {
   private static final List<String> CONNECTIONS = List.of("tcp", "ssl");
   /** So much may stand between the beginning of a URL and its host. */
   private static final int FARTHEST = 1 << 8;
+  /** How the URL for the driver of a database goes on to its host. */
+  private static final Pattern DATABASE = Pattern.compile("(?i)jdbc:[^\\s\"'<>&]*+$");
 
   private Address() {}
 
@@ -89,7 +92,7 @@ public final class Address {
     return part.isAnywhere(url, end -> {
       int from = end + hostStart(url) - part.to();
       int to = behindPort(known, from + host(url).length());
-      if (!isHostOf(url, known, from + host(url).length()) || isOfDatabase(known, from)) return false;
+      if (!isHostOf(url, known, from + host(url).length()) || DATABASE.matcher(known).region(Math.max(0, from - FARTHEST), from).find()) return false;
       if (to + 1 < known.length() && (known.charAt(to) == '/' || known.charAt(to) == '?') && UseFile.inPath(known.charAt(to + 1))) return true;
       // A name and a password may stand between the protocol and the host.
       for (int least = from - FARTHEST; from > 0 && from > least && UseFile.inPath(known.charAt(from - 1)) && known.charAt(from - 1) != '/'; ) from--;
@@ -97,17 +100,11 @@ public final class Address {
     });
   }
 
-  /** Whether a URL for the driver of a database begins in {@code text} and goes on to {@code at}. */
-  private static boolean isOfDatabase(String text, int at) {
-    for (int i = at - 1; i >= 0 && i > at - FARTHEST && text.charAt(i) > ' ' && "\"'<>&".indexOf(text.charAt(i)) < 0; i--) if (text.regionMatches(true, i, "jdbc:", 0, 5)) return true;
-    return false;
-  }
-
   /** The port that follows a host which ends at {@code end}, without zeros in front, or nothing. */
   private static String port(String text, int end) {
     int to = behindPort(text, end);
     int from = Math.min(end + 1, to);
-    while (from + 1 < to && text.charAt(from) == '0') from++;
+    while (from < to && text.charAt(from) == '0') from++;
     return text.substring(from, to);
   }
 

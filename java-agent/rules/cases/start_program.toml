@@ -150,6 +150,23 @@ request = { params = { tool = "echo" } }
 properties = { "app.tools" = "/bin/echo -n" }
 
 [[case]]
+name = "benign-script-of-the-server-that-the-address-names"
+kind = "benign"
+# Tomcat's servlet for CGI runs what lies in one directory of the application
+op = "script.run"
+args = { path = "{tmp}/cgi/report.sh", content = "echo report", argv = ["sh", "{tmp}/cgi/report.sh"] }
+request = { uri = "/cgi-bin/report.sh", query = "month=7" }
+
+[[case]]
+name = "benign-script-of-the-program-that-a-message-names"
+kind = "benign"
+# Jenkins builds after each push, and the push names the files that somebody changed
+op = "script.run"
+args = { path = "{tmp}/shop/restart.sh", content = "echo restarted", argv = ["sh", "-c", "cd {tmp}/shop && sh ./restart.sh now"] }
+request = { method = "POST", uri = "/github-webhook/", json = { message = "Fix the port", modified = ["config/prod.yml", "restart.sh"] } }
+properties = { "app.job" = "cd {tmp}/shop && sh ./restart.sh now" }
+
+[[case]]
 name = "benign-command-of-the-program-that-reads-like-an-attack"
 kind = "benign"
 op = "process.exec"

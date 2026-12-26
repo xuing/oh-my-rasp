@@ -271,8 +271,8 @@ final class Judge {
     def test_core_needs_nothing_but_java_and_stays_small(self):
         self.tree.write(CORE + "Judge.java", "package io.ohmyrasp.agent.core;\nimport org.objectweb.asm.Type;\nfinal class Judge {}\n")
         self.assertIn("core imports org.objectweb.asm.Type", self.messages(rules.check_core(self.root)))
-        full = "\n".join(["package io.ohmyrasp.agent.core;"] + ["class A {}"] * (rules.CORE_MAX_LINES - 1))
-        self.tree.write(CORE + "Judge.java", full + "\n// a comment is no code\n\n")
+        full = "\n".join(["package io.ohmyrasp.agent.core;", "", "import java.util.List;", ""] + ["class A {}"] * rules.CORE_MAX_LINES)
+        self.tree.write(CORE + "Judge.java", full + "\n// a comment is no code, and an import says nothing about how much there is to understand\n\n")
         self.assertEqual([], rules.check_core(self.root))
         self.tree.write(CORE + "Judge.java", full + "\nclass B {}\n")
         self.assertIn("make it simpler", self.messages(rules.check_core(self.root)))

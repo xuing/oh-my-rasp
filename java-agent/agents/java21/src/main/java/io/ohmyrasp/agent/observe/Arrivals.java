@@ -3,11 +3,14 @@ package io.ohmyrasp.agent.observe;
 import io.ohmyrasp.agent.core.Action;
 import io.ohmyrasp.agent.core.Address;
 import io.ohmyrasp.agent.core.Choice;
+import io.ohmyrasp.agent.core.Evaluate;
 import io.ohmyrasp.agent.core.Judge;
 import io.ohmyrasp.agent.core.Observation;
 import io.ohmyrasp.agent.core.Operation;
+import io.ohmyrasp.agent.core.Part;
 import io.ohmyrasp.agent.core.Query;
 import io.ohmyrasp.agent.core.Request.Caller;
+import io.ohmyrasp.agent.core.Request.Cause;
 import io.ohmyrasp.agent.core.Verdict;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import io.ohmyrasp.agent.hook.ServedRequest;
@@ -31,9 +34,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 import javax.net.ssl.SSLEngine;
 
@@ -159,6 +164,8 @@ public final class Arrivals {
     private final boolean isOfNetty;
     /** What it began with. */
     volatile boolean speaksHttp;
+    /** Whether the program had let in whoever opened a WebSocket here. What comes through that says no more who sent it. */
+    volatile boolean isLetIn;
     private WeakReference<Arrival> last = new WeakReference<>(null);
     private long received;
     /** What comes in is encrypted. It comes a second time when it was decrypted. */
@@ -506,10 +513,19 @@ public final class Arrivals {
   static void answered(Object request, boolean isAwaited) {
     // Nobody sets anything up by looking at a page. But the program may go on with it, and fetch what it names.
     boolean looks = Ask.text(request, "getMethod").equals("GET");
-    if (!any() || looks && !isAwaited && !namesAddress() || !(served(request) instanceof Arrival message)) return;
+    boolean opensSocket = looks && opensSocket();
+    if (!any() || looks && !isAwaited && !opensSocket && !namesAddress() || !(served(request) instanceof Arrival message)) return;
     Caller client = Login.caller(request);
+    // Over HTTP/2 a server in front of this one speaks for many at once.
+    message.connection.isLetIn = opensSocket && client == Caller.LET_IN && message.opensSocket();
     if (looks) message.known(client);
     else message.answered(client);
+  }
+
+  /** Whether the request that this thread serves opens a WebSocket, and no page of another site made the browser do that. */
+  private static boolean opensSocket() {
+    Map<String, String> headers = OhMyRaspHooks.currentRequest().headers();
+    return "websocket".equalsIgnoreCase(headers.get("upgrade")) && Sent.cause(headers) != Cause.ANOTHER_SITE;
   }
 
   /** Whether the request that this thread serves names a whole address. Few pages do, so it costs little to ask who wants to see one. */
@@ -575,22 +591,32 @@ public final class Arrivals {
    * several it is the one that asked for the most, so that nobody hides one behind another. But what the program does for
    * somebody who may ask, nobody else can have stopped by naming it.
    */
-  static Arrival behind(Observation seen) {
+  static Sent behind(Observation seen) {
     if (!any()) return null;
     Operation operation = seen.operation();
+    boolean isProgram = operation instanceof Evaluate;
     Together all = together.get();
     if (all == null || all.isOver()) together = new SoftReference<>(all = new Together());
     // A program does thousands of things of which nobody outside knows, and this is much less work than to ask each message.
-    if (!all.names(operation)) return null;
+    boolean isNamed = all.names(operation);
+    if (!isNamed && !isProgram) return null;
     Arrival served = served(ServedRequest.object());
-    Arrival first = null;
+    Sent first = null;
     Verdict most = Verdict.NOTHING;
-    var asking = new LinkedHashMap<Arrival, Verdict>();
+    var asking = new LinkedHashMap<Sent, Verdict>();
     long now = System.nanoTime();
-    for (Arrival message : lately()) {
-      if (message == served || message.age(now) > LATELY_ENDS) continue;
-      Verdict asked = Judge.asked(message, operation, false);
-      if (asked.choice() == null || isDraft(message, asked, seen)) continue;
+    for (Arrival each : lately()) {
+      if (each.age(now) > LATELY_ENDS) continue;
+      Sent message = each;
+      Verdict asked = !isNamed || each == served ? Verdict.NOTHING : Judge.asked(message, operation, false);
+      // People send the processes of an engine or the pages of a site in an archive.
+      if (asked.choice() == null && isProgram && each.texts() instanceof SentFile texts) {
+        RequestContext serving = OhMyRaspHooks.currentRequest();
+        // Only this thread can ask who sent it.
+        if (each == served && serving.active()) Inputs.of(serving).caller();
+        asked = Judge.asked(message = texts, operation, false);
+      }
+      if (asked.choice() == null || isDraft(each, asked, seen)) continue;
       // Every machine calls itself localhost. A message that has the name too, and no more of the address, asked for nothing.
       if (asked.action() == Action.RECORD && asked.choice() == Choice.CONNECT_INSIDE && Address.isInside(asked.part())) continue;
       if (first == null || asked.action().compareTo(most.action()) > 0) {
@@ -601,27 +627,38 @@ public final class Arrivals {
     }
     if (most.action() != Action.BLOCK) return first;
     asking.keySet().removeIf(message -> asking.get(message).action() != Action.BLOCK && message.caller() != Caller.LET_IN);
-    for (Map.Entry<Arrival, Verdict> each : asking.entrySet()) {
-      Verdict asked = each.getValue();
-      if (asked.action() != Action.BLOCK && asked.text().equals(most.text()) && (operation instanceof Query ? isTheirs(asked, asking) : asked.from() <= most.from() && asked.to() >= most.to())) return each.getKey();
+    for (Map.Entry<Sent, Verdict> each : asking.entrySet()) {
+      if (each.getValue().action() == Action.BLOCK) continue;
+      first = notExcused(operation, asking, each.getKey());
+      if (first == null) return each.getKey();
     }
     return first;
   }
 
   /**
-   * Whether all that somebody put into {@code question}, which a client wrote who was let in, is from others whom the program let
-   * in, too. People keep a piece of a question under a name, and leave a place open for it in another one. A guest may only fill
-   * in a value.
+   * One of those who may not ask for {@code operation} and chose something in it that others did not say, or null when there is
+   * none. Then the program does it for the one who sent {@code message}, whom it let in.
+   *
+   * <p>Whoever names the same file or server as he does chose nothing. Of a script he must have written what stands beside it,
+   * too, because somebody may have filled in a place there. People keep a piece of a question under a name, and leave a place
+   * open for it in another one, so of a question everybody whom the program let in may have written a piece.
    */
-  private static boolean isTheirs(Verdict question, Map<Arrival, Verdict> asking) {
-    for (Verdict piece : asking.values()) {
-      if (piece.action() != Action.BLOCK) continue;
-      if (piece.from() < question.from() || piece.from() > question.to()) return false;
-      boolean isLetIn = false;
-      for (Arrival message : asking.keySet()) isLetIn |= message.brought(piece.part()) && message.caller() == Caller.LET_IN;
-      if (!isLetIn) return false;
+  private static Sent notExcused(Operation operation, Map<Sent, Verdict> asking, Sent message) {
+    Verdict question = asking.get(message);
+    BiPredicate<String, Part> isExcused = (text, part) -> {
+      String piece = text.substring(part.from(), part.to());
+      if (operation instanceof Query) return part.from() >= question.from() && part.from() <= question.to() && isLetIn(asking.keySet(), piece);
+      return operation.isCode(operation.texts().indexOf(text)) ? message.index().explains(text, part.from(), part.to()) : message.brought(piece);
+    };
+    for (Map.Entry<Sent, Verdict> each : asking.entrySet()) {
+      if (each.getValue().action() == Action.BLOCK && Judge.asked(each.getKey(), operation, false, isExcused).action() == Action.BLOCK) return each.getKey();
     }
-    return true;
+    return null;
+  }
+
+  private static boolean isLetIn(Set<Sent> senders, String piece) {
+    for (Sent message : senders) if (message.brought(piece) && message.caller() == Caller.LET_IN) return true;
+    return false;
   }
 
   /**

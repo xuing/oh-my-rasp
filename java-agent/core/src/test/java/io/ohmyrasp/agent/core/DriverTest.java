@@ -24,11 +24,18 @@ class DriverTest {
   /** A type has a package and a name. A file or a product may have a dot and a capital letter too. */
   @Test
   void aValueWithADotIsNotAlwaysAType() {
-    for (String option : new String[] {"sslrootcert=/srv/keys/Shop.Root", "trustStore=file:/srv/keys/Shop.Keys", "ApplicationName=.Net", "user=kim.Lee@example"}) {
+    for (String option : new String[] {"sslrootcert=/srv/keys/Shop.Root", "trustStore=file:/srv/keys/Shop.Keys", "ApplicationName=.Net", "user=kim.Lee@example", "currentSchema=shop.newOrders"}) {
       database("jdbc:postgresql://db/shop?" + option).sends("form url", "jdbc:postgresql://db/shop?" + option).isAllowed();
     }
     String type = "jdbc:postgresql://db/shop?sslfactory=com.example.Page";
     database(type).sends("form url", type).isBlocked(Choice.LOAD_CODE);
+  }
+
+  /** Each of these signs may end a name, and what stands behind it is a value up to the very end. */
+  @Test
+  void aThousandSettingsInOneAnotherTakeNoTime() {
+    String url = "a=".repeat(16_000);
+    IndexTest.assertQuick("16,000 settings", () -> database(url).sends("form url", url).isAllowed());
   }
 
   /** Some letters are two when they are written small. What stands behind them is still found where it is. */

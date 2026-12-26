@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.core;
 
+import static io.ohmyrasp.agent.core.IndexTest.assertQuick;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import java.util.ArrayList;
@@ -11,7 +12,7 @@ class AnyTextTest {
 
   /** Every operation in which {@code text} stands alone, begins something or ends it. */
   private static List<Seen> operations(String text) {
-    var operations = new ArrayList<Seen>(List.of(Seen.start(text), Seen.start("env", text, "id"), Seen.start("sh", "-c", text), Seen.startWith("PATH=" + text, "id"), Seen.startScript(text, "sh", "/tmp/a.sh"),
+    var operations = new ArrayList<Seen>(List.of(Seen.start(text), Seen.start("env", text, "id"), Seen.start("sh", "-c", text), Seen.start("sh", "-c", "'" + text + "' \"" + text + '"'), Seen.startWith("PATH=" + text, "id"), Seen.startScript(text, "sh", "/tmp/a.sh"),
         Seen.read(text), Seen.write(text), Seen.write("/srv/webapps/shop/a.jsp", text), Seen.include(text, text), Seen.serve(text), Seen.forward(text),
         Seen.connect(text), Seen.redirect("http://example.com/", text), Seen.resolve(text), Seen.load(text), Seen.loadLibrary(text), Seen.database(text), Seen.assign(text), Seen.create(text)));
     for (Language language : new Language[] {Language.SQL, Language.SQL_BACKSLASH, Language.LDAP, Language.XPATH}) operations.add(Seen.query(language, text));
@@ -26,6 +27,32 @@ class AnyTextTest {
     for (String text : texts) {
       for (Seen seen : operations(text)) assertNotNull(seen.sends("query text", text).judged(), text);
       for (Seen seen : operations(text)) assertNotNull(seen.sends("body", "a report" + text + "id").holds("a report ").interprets(Content.Kind.DOCUMENT, "a report").judged(), text);
+    }
+  }
+
+  /** What takes minutes helps an attacker as much as what fails. */
+  @Test
+  void aSignMayBeRepeatedAsOftenAsSomebodyLikes() {
+    for (String unit : List.of("'", "\"", "\"\"", "=", "style=\"", "(", "\\")) {
+      String text = unit.repeat((1 << 12) / unit.length());
+      assertQuick("Only " + unit, () -> {
+        for (Seen seen : operations("id " + text + " id")) assertNotNull(seen.sends("query text", text).judged());
+      });
+    }
+  }
+
+  /** Each size is asked only when the one before took no time. */
+  @Test
+  void aStepUpMayBeRepeatedAsOftenAsSomebodyLikes() {
+    for (String unit : List.of("../a/", "/../", "..\\a\\", "%2e%2e/a/", "a/../", "../a,")) {
+      for (int length : new int[] {1 << 12, 1 << 16}) {
+        String sent = unit.repeat(length / unit.length());
+        String text = sent.replace("%2e", ".");
+        assertQuick(length + " characters of " + unit, () -> {
+          for (Seen seen : List.of(Seen.sql("select * from files where name = '" + text + "'"), Seen.read("/srv/files/" + text), Seen.write("/srv/files/" + text), Seen.start("echo", text),
+              Seen.start("sh", "-c", "echo '" + text + "'"), Seen.connect("http://example.com/" + text), Seen.read("/srv/a/a/a.txt"))) assertNotNull(seen.sends("query name", sent).judged());
+        });
+      }
     }
   }
 }

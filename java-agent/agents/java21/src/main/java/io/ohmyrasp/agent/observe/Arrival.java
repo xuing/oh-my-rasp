@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.NavigableSet;
@@ -29,6 +30,7 @@ final class Arrival extends Sent {
   static final int MOST = 1 << 20;
   private static final int MOST_OPENED = 64;
   private static final int MOST_UNPACKED = 1 << 10;
+  private static final SentFile NO_TEXTS = new SentFile(null, List.of());
   /** What follows after such a pause is another message, unless the first one is a request that says how long it is. */
   private static final long PAUSE = 1_000_000_000L;
 
@@ -68,6 +70,8 @@ final class Arrival extends Sent {
   /** What the program found when it decrypted something in here. */
   private final Queue<String> opened = new ConcurrentLinkedQueue<>();
   private SoftReference<Http> http = nothing();
+  /** What the texts say that came in archives, or {@link #NO_TEXTS}. */
+  private SoftReference<SentFile> texts = nothing();
   private SoftReference<RequestContext> context = nothing();
 
   Arrival(Arrivals.Connection connection, Arrivals.Room room, byte[] opening) {
@@ -118,7 +122,7 @@ final class Arrival extends Sent {
 
   /** Whether the client goes on with a WebSocket after this. */
   synchronized boolean opensSocket() {
-    return isWhole() && end.opensSocket();
+    return opening == null && isWhole() && end.opensSocket();
   }
 
   /** The request up to its body. */
@@ -180,6 +184,7 @@ final class Arrival extends Sent {
     size += more;
     touched = System.nanoTime();
     http = nothing();
+    texts = nothing();
     context = nothing();
     saysMore();
     Arrivals.move(piece, piece.limit());
@@ -282,6 +287,19 @@ final class Arrival extends Sent {
 
   private static NavigableSet<String> below(NavigableSet<String> files, String directory) {
     return files.subSet(directory + File.separatorChar, true, directory + (char) (File.separatorChar + 1), false);
+  }
+
+  /**
+   * What the texts say that are in archives in here, or null when there are none. It takes long to unpack them, and few
+   * programs run what is in there, so this waits until somebody asks.
+   */
+  synchronized SentFile texts() {
+    SentFile known = texts.get();
+    if (known == null) {
+      List<String> all = http() instanceof Http request ? Unpacking.texts(request.body) : List.of();
+      texts = new SoftReference<>(known = all.isEmpty() ? NO_TEXTS : new SentFile(this, all));
+    }
+    return known == NO_TEXTS ? null : known;
   }
 
   /** What is no request can hold anything. */
@@ -407,6 +425,7 @@ final class Arrival extends Sent {
   }
 
   private Caller known() {
+    if (opening != null && connection.isLetIn) return Caller.LET_IN;
     Caller last = answered != null ? answered : known;
     return last == null ? Caller.NOT_KNOWN : last;
   }

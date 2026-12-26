@@ -41,6 +41,14 @@ args = { path = "{tmp}/up/7.sh", content = "touch {tmp}/ran\nid", argv = ["sh", 
 request = { method = "POST", uri = "/run/script", params = { scriptFile = "touch {tmp}/ran\nid" } }
 
 [[case]]
+name = "installer-that-was-sent-is-started"
+kind = "attack"
+# The program keeps what people send under names of its own. Behind the lines of this one lies an archive, so nobody can read it as a script.
+op = "script.run"
+args = { path = "{tmp}/files/4711", content = "#!/bin/sh\ntail -n +4 \"$0\" > {tmp}/ran\nexit 0\nPK\u0003\u0004\u0014\u0000\u0000\u0000\b\u0000\u0001\u0002\u0000\u0000\u0003", argv = ["{tmp}/files/4711"] }
+request = { method = "POST", uri = "/upload", headers = { Content-Type = "application/octet-stream" }, body = "#!/bin/sh\ntail -n +4 \"$0\" > {tmp}/ran\nexit 0\nPK\u0003\u0004\u0014\u0000\u0000\u0000\b\u0000\u0001\u0002\u0000\u0000\u0003" }
+
+[[case]]
 name = "parameter-is-one-command-of-a-script"
 kind = "attack"
 op = "process.exec"

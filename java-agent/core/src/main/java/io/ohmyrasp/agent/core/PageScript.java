@@ -32,11 +32,11 @@ record PageScript(Tokens tokens, Part part) {
   }
 
   /**
-   * Whether the part ends token number {@code i}, a text of the program, and goes on with a word or a number in the same line,
-   * as O'Neill does. A browser runs nothing of such a script.
+   * Whether token number {@code i} is a text, and the script goes on with a word or a number in the same line, as it does when
+   * somebody writes O'Neill into a text of the program. A browser runs nothing of such a script.
    */
   private boolean isBroken(int i) {
-    if (i + 1 >= tokens.list().size() || token(i).kind() != Kind.LITERAL || token(i).from() >= part.from()) return false;
+    if (i + 1 >= tokens.list().size() || token(i).kind() != Kind.LITERAL) return false;
     if (token(i + 1).kind() != Kind.WORD && token(i + 1).kind() != Kind.NUMBER || tokens.isOneOf(i + 1, List.of("in", "instanceof"))) return false;
     return tokens.text().substring(token(i).to(), token(i + 1).from()).chars().noneMatch(c -> Language.PAGE.endsLine((char) c));
   }
@@ -60,7 +60,7 @@ record PageScript(Tokens tokens, Part part) {
     return switch (sign) {
       case '(' -> isCall;
       case '@', '#', ';' -> part.covers(token.from(), after.to());
-      case '=' -> !tokens.isComparison(token.from()) && part.covers(before.from(), token.to()) && (part.covers(0, tokens.text().length()) || i > 0 && !tokens.isName(i - 1)
+      case '=' -> i > 0 && !tokens.isComparison(token.from()) && part.covers(before.from(), token.to()) && (part.covers(0, tokens.text().length()) || !tokens.isName(i - 1)
           || part.covers(token.from(), after.from() + 1) && !(isSearch && isLookedFor(i, first, after)));
       default -> false;
     };
@@ -68,7 +68,7 @@ record PageScript(Tokens tokens, Part part) {
 
   /** In a query a name stands before the value. A page that is asked for with {@code sort=name} may say the same in its script. */
   private boolean isBehindName(int first) {
-    return !part.place().startsWith("parameter ") && first + 2 < tokens.list().size() && tokens.is(first + 1, '=')
+    return !part.place().startsWith("parameter ") && first + 1 < tokens.list().size() && tokens.is(first + 1, '=')
         && part.inKnown('=' + tokens.text().substring(part.from(), token(first + 1).to()), 0) < 0;
   }
 

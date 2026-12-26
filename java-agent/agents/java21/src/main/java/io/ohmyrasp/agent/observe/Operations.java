@@ -141,7 +141,11 @@ public final class Operations {
   public static void start(String[] argv) {
     if (off()) return;
     List<String> command = List.of(argv);
-    judge(new Start(command, List.of(), Settings.newScript(Start.scriptsOf(command))));
+    List<String> files = Start.scriptsOf(command);
+    String script = Settings.newScript(files);
+    judge(new Start(command, List.of(), script));
+    // A program that a client sent is code of his, whatever its name is here.
+    for (String file : script == null ? files : List.<String>of()) if (SentFile.at(new File(file)) instanceof SentFile sent) run(sent, false);
   }
 
   /**
@@ -523,7 +527,7 @@ public final class Operations {
   }
 
   private static void run(SentFile sent, boolean isLibrary) {
-    judge(new Live(new Load(sent.path, isLibrary, true), sent), written(sent));
+    judge(new Live(new Load(sent.path(), isLibrary, true), sent), written(sent));
   }
 
   /** Spring builds objects from {@code resource}. Whoever wrote it chose their classes. */

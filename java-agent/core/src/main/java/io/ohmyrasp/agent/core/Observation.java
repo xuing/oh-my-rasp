@@ -27,9 +27,7 @@ public interface Observation {
   Content content();
 
   /** Whether the program does the same without being asked, too: it asked this before, started this, went there or was told to. */
-  default boolean isUsual() {
-    return false;
-  }
+  boolean isUsual();
 
   /** The strings written in the code that is on the stack. */
   Iterable<String> literals();

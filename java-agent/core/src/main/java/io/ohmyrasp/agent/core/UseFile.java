@@ -67,7 +67,7 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
 
   @Override
   public boolean isCode(int index) {
-    return index > (isPage() ? 1 : 0);
+    return index > 1 || index == 1 && !isPage();
   }
 
   /** Whether the server runs the file when somebody asks for it. */
@@ -151,15 +151,16 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
   }
 
   private Choice decidedInCode(Part part) {
-    if (isPage()) return !isCode(content.substring(part.from(), part.to())) ? null : part.covers(0, content.length()) ? Choice.RUN_SCRIPT : Choice.WRITE_CODE;
+    boolean isWhole = part.covers(0, content.length());
     // Anybody may hand in a script to keep. That matters when it is started. Nobody may add to the program's own.
-    if (part.covers(0, content.length())) return null;
-    return new Evaluate(content, language()).decidedBy(0, part);
+    if (isWhole && !isPage()) return null;
+    if (language() instanceof Language language) return new Evaluate(content, language).decidedBy(0, part);
+    return !isCode(content.substring(part.from(), part.to())) ? null : isWhole ? Choice.RUN_SCRIPT : Choice.WRITE_CODE;
   }
 
+  /** What the script is written in that the file holds, or null when it is a page. */
   private Language language() {
-    Language language = Places.scriptLanguage(path);
-    return language == null ? Language.SCRIPT : language;
+    return isPage() ? null : Places.scriptLanguage(path);
   }
 
   /** People who write scripts type them, and the program puts lines of its own around that. A page is the program's as a whole. */
@@ -211,7 +212,7 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
   @Override
   public boolean isHarmless(Request request) {
     if (changes() || Places.isPrivate(path) || Places.climbs(path)) return false;
-    return request == null || !request.index().climbs() && !request.index().namesFiles();
+    return request == null || !request.index().goesUp() && !request.index().namesFiles();
   }
 
   @Override
@@ -219,9 +220,22 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
     return content != null && KnownAttack.isChartThatStartsAProgram(content);
   }
 
+  /** Who writes about a script in a sentence did not write it. */
+  @Override
+  public boolean mayBePicked(int index, String text, Part part) {
+    return !(isCode(index) && !isPage() && part.isMentioned(text, "")) && Operation.super.mayBePicked(index, text, part);
+  }
+
   @Override
   public Look look(int index) {
     return isCode(index) ? Look.VALUES : isKept() ? Look.STRETCHES : Look.PIECES;
+  }
+
+  /** Many programs write a script into a file with a new name each time. What is in there says what it does, unless the place does. */
+  @Override
+  public Object shape() {
+    boolean isAnywhere = content != null && !isPage() && !Places.isMachines(path) && !Places.isSystemScript(path) && !Places.climbs(path);
+    return isAnywhere ? new UseFile("", use, kept, content) : this;
   }
 
   @Override

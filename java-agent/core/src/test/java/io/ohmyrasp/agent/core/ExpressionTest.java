@@ -33,20 +33,20 @@ class ExpressionTest {
     }
   }
 
-  /** Scripts are made of the same few words. Whoever sent half of one has not sent most of it. */
+  /** Scripts are made of the same few words. Whoever sent half of one has not sent most of it. Blanks do not count. */
   @Test
   void whatIsMostOfAScriptIsMoreThanHalf() {
     String half = "a.load(7) + ";
-    script(half + "b.show(8);\n\n").sends("body", "The help says " + half + "and more.").isAllowed();
-    script(half + "b.show(8);\n").sends("body", "The help says " + half + "and more.").isBlocked(Choice.WRITE_CODE);
+    script(half + "b.show(8);").sends("body", "The help says " + half + "and more.").isAllowed();
+    script(half + "b.show(8) \n").sends("body", "The help says " + half + "and more.").isBlocked(Choice.WRITE_CODE);
   }
 
   /** The program cuts off the end of what it was sent. While more than three quarters are left, the script is still his. */
   @Test
   void aScriptThatWasCutIsStillTheClients() {
     String sent = "show(a.load(7))\nshow(b) ";
-    for (int length : new int[] {23, 19}) script("a = 1; b = 2; c = 3; " + sent.substring(0, length)).sends("body", sent).isBlocked(Choice.WRITE_CODE);
-    script("a = 1; b = 2; c = 3; " + sent.substring(0, 18)).sends("body", sent).isAllowed();
+    for (int length : new int[] {23, 18}) script("a = 1; b = 2; c = 3; d = 4; " + sent.substring(0, length)).sends("body", sent).isBlocked(Choice.WRITE_CODE);
+    script("a = 1; b = 2; c = 3; d = 4; " + sent.substring(0, 17)).sends("body", sent).isAllowed();
   }
 
   /** The program may take only a part of what it was sent, and build something longer around it. */
@@ -56,6 +56,11 @@ class ExpressionTest {
     String sent = "0" + call + ".then(more)";
     evaluate("total > 100 && customer.city == 'Paris' && items.size > 3 && " + call).sends("query filter", sent).isBlocked(Choice.WRITE_CODE);
     path("//shop/country[@name = 'France']/city[@name = 'Paris']/street[" + call + "]").sends("query field", sent).isBlocked(Choice.WRITE_CODE);
+  }
+
+  @Test
+  void aPieceOfAListIsStillTheClients() {
+    evaluate("user.run(1)").sends("query fields", "name,run(1),city").isBlocked(Choice.WRITE_CODE);
   }
 
   /** A form holds the text as it was and as it shall be. */
@@ -133,6 +138,21 @@ class ExpressionTest {
     for (String sent : List.of("evaluate''run(1)", "evaluate' 'run(1)")) script("title = '" + sent + "'").sends("form title", sent).writes("title = '").isBlocked(Choice.WRITE_CODE);
   }
 
+  /** There a call needs no parentheses. */
+  @Test
+  void aWordBeforeATextCallsSomething() {
+    for (String sent : List.of("run 'x'", "x = run 'x'")) script(sent).sends("form text", sent).isRecorded(Choice.WRITE_CODE);
+    script("x = run 'x'\nshow(x)").sends("form text", "run 'x'").writes("x = ").isBlocked(Choice.WRITE_CODE);
+  }
+
+  @Test
+  void aWordBetweenTwoValuesComparesThem() {
+    for (String sent : List.of("a and 'b'", "['a', 'b']", "'kim'")) script(sent).sends("form text", sent).isAllowed();
+    for (String value : List.of("f(1) ", "a[1] ")) script(value + "and 'b'").sends("form text", "and 'b'").writes(value).isAllowed();
+    // This is only the end of a word.
+    script("return 'kim'").sends("form text", "n 'kim'").isAllowed();
+  }
+
   /** In Groovy, Ruby, gnuplot and a shell a command ends with its line, and a call needs no parentheses. */
   @Test
   void aNewLineBeginsANewCommand() {
@@ -158,6 +178,7 @@ class ExpressionTest {
   @Test
   void aSettingOfAScriptMayBeNamedLikeOneOfThePage() {
     for (String line : List.of("@size=20", "int[]size=20")) script(line + "\nshow(size)").sends("path", "/list?size=20").sends("query", "size=20").isAllowed();
+    script("$size=20\nshow(size)").sends("query", "$size=20").byUser().isRecorded(Choice.WRITE_CODE);
   }
 
   @Test
@@ -175,6 +196,7 @@ class ExpressionTest {
   /** JEXL compares the beginning and the end of a text like that. */
   @Test
   void aComparisonIsNoAssignment() {
-    for (String text : List.of("name =^ 'kim'", "name =$ 'kim'")) evaluate(text).sends("query filter", text).isAllowed();
+    for (String text : List.of("name =^ 'kim'", "name =$ 'kim'", "name =$'kim'", "name =$\"kim\"", "name =$")) evaluate(text).sends("query filter", text).isAllowed();
+    evaluate("name =$kim").sends("query filter", "name =$kim").isBlocked(Choice.WRITE_CODE);
   }
 }

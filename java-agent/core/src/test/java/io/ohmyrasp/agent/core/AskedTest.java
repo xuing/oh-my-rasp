@@ -65,6 +65,7 @@ class AskedTest {
   @Test
   void aCommandIsTheWorkOfWhoeverSentIt() {
     assertEquals(Choice.START_PROGRAM, new AskedTest().sent("form command", "id").in(start("id")));
+    assertEquals(Choice.START_PROGRAM, new AskedTest().sent("form command", "id").elsewhereIn(start("id"), false));
     assertEquals(Choice.COMMAND_GRAMMAR, new AskedTest().sent("form file", "report.txt; id").in(start("sh", "-c", "wc report.txt; id")));
     assertNull(new AskedTest().sent("form name", "Kim").in(start("id")));
     assertNull(new AskedTest().sent("form file", "report.txt").in(start("sh", "-c", "wc report.txt; id")));
@@ -139,6 +140,7 @@ class AskedTest {
   void anApplicationIsTheWorkOfWhoeverNamedIt() {
     var application = writes("/srv/apps/plum.war", null);
     assertEquals(Choice.DEPLOY, new AskedTest().sent("query url", "http://203.0.113.9/plum.war").elsewhereIn(application, false));
+    assertEquals(Choice.DEPLOY, new AskedTest().sent("query files", "plum.war,pear.war").elsewhereIn(application, false));
     assertNull(new AskedTest().sent("query url", "/tmp/pear.war").elsewhereIn(application, false));
     assertNull(new AskedTest().sent("path", "/plum.war").elsewhereIn(application, false));
     assertEquals(Choice.DEPLOY, new AskedTest().sent("path", "/files/plum.war").elsewhereIn(application, true));
