@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
@@ -21,23 +20,17 @@ public final class HostFileSystem {
     return ((Path) operand).getFileSystem() == host;
   }
 
-  /** A copy onto the same regular file writes no bytes. Do not resolve aliases,
-   *  follow links, or query a path implemented by the application. */
-  public static boolean selfCopy(Object source, Object target) {
-    if (!(source instanceof Path) || !(target instanceof Path)
-        || source.getClass() != target.getClass() || source.getClass().getClassLoader() != null) return false;
+  /**
+   * The file that {@code path} names below an open directory.
+   *
+   * @param directory the number of the directory's descriptor
+   * @return {@code path} alone when the system does not say which directory that is
+   */
+  public static Path below(int directory, Path path) {
     try {
-      Path path = (Path) source;
-      return path.equals(target) && contains(path) && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS);
-    } catch (RuntimeException unavailable) {
-      return false;
+      return Files.readSymbolicLink(Paths.get("/proc/self/fd/" + directory)).resolve(path);
+    } catch (IOException | RuntimeException unknown) {
+      return path;
     }
-  }
-
-  public static Path absoluteOperand(Path path, int directoryFd) throws IOException {
-    if (path.isAbsolute() || directoryFd < 0) return path.toAbsolutePath();
-    Path handle = Paths.get("/proc/self/fd", Integer.toString(directoryFd));
-    Path directory = Files.readSymbolicLink(handle);
-    return directory.isAbsolute() && Files.isSameFile(directory, handle) ? directory.resolve(path) : null;
   }
 }

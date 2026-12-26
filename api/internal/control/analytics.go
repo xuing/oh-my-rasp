@@ -124,10 +124,11 @@ func resolveRange(from, to *time.Time, now time.Time) (end, start time.Time, err
 // AttackCounts splits attacks by what the agent did about them. Unknown holds
 // attacks whose action is missing or not one the control plane knows.
 type AttackCounts struct {
-	Total   int
-	Blocked int
-	Logged  int
-	Unknown int
+	Total     int
+	Blocked   int
+	Monitored int
+	Logged    int
+	Unknown   int
 }
 
 // Add counts n attacks whose reported action is action.
@@ -136,6 +137,8 @@ func (c *AttackCounts) Add(action string, n int) {
 	switch EventActionClass(action) {
 	case "blocked":
 		c.Blocked += n
+	case "monitored":
+		c.Monitored += n
 	case "logged":
 		c.Logged += n
 	default:

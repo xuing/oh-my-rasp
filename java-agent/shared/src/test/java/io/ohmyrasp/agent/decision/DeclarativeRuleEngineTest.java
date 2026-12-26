@@ -17,53 +17,13 @@ import org.junit.jupiter.api.Test;
 
 final class DeclarativeRuleEngineTest {
 
-  private static String reportRule(String id, String source, String field, String expected) {
-    return "{\"id\":\"" + id + "\",\"type\":\"declarative\",\"hook\":\"request\","
-        + (source == null ? "" : "\"uriSource\":" + source + ",")
-        + "\"when\":[{\"field\":\"" + field + "\",\"op\":\"equals\",\"value\":\"" + expected + "\"}]}";
-  }
-
-  @Test
-  void uriSourcesRespectRuleOrderAndUseOneRouteForBothPredicateAndRequestArgument() {
-    String raw = reportRule("raw", "\"container\"", "arg", "GET /original?page=1");
-    String legacy = reportRule("legacy", null, "request.uri", "/view");
-    DeclarativeRuleEngine engine = DeclarativeRuleEngine.fromControlAndPolicy(null, "{\"rules\":[" + raw + "," + legacy + "]}");
-    DeclarativeRule.Context wrapper = new DeclarativeRule.Context("GET /view?page=1", true, "GET", "/view",
-        "page=1", null, null, "", null, null);
-    DeclarativeRule.Context nativeView = wrapper.withUri("/original", true);
-    assertEquals("raw", engine.evaluate(SemanticConfig.HOOK_REQUEST, wrapper, nativeView, null).ruleId);
-    assertEquals("legacy", engine.evaluate(SemanticConfig.HOOK_REQUEST, wrapper, null, null).ruleId);
-    assertEquals(1L, engine.rules().get(0).unavailableUriEvaluations());
-    DeclarativeRuleEngine reordered = DeclarativeRuleEngine.fromControlAndPolicy(null, "{\"rules\":[" + legacy + "," + raw + "]}");
-    assertEquals("legacy", reordered.evaluate(SemanticConfig.HOOK_REQUEST, wrapper, nativeView, null).ruleId);
-    DeclarativeRuleEngine changed = DeclarativeRuleEngine.fromControlAndPolicy(null, "{\"rules\":[" + raw.replace("container","wrapper") + "," + legacy + "]}");
-    assertFalse(engine.sameRules(changed));
-  }
-
-  @Test
-  void unknownViewsNeverBecomeWrapperRulesAndDetachedRequestsCanStillMatchMethodRules() {
-    String raw = reportRule("raw", "\"unsupported\"", "request.uri", "/native");
-    String wrongType = reportRule("number", "7", "request.uri", "/native");
-    String uri = reportRule("view", null, "request.uri", "/native");
-    String method = reportRule("method", null, "request.method", "GET");
-    DeclarativeRuleEngine engine = DeclarativeRuleEngine.fromControlAndPolicy(null,
-        "{\"rules\":[" + raw + "," + wrongType + "," + uri + "," + method + "]}");
-    assertEquals(2, engine.size());
-    assertFalse(DeclarativeRuleEngine.fromControlAndPolicy(null, "{\"rules\":[" + method + "]}").needsWrapperUri());
-    DeclarativeRule.Context captured = new DeclarativeRule.Context("GET /native", true, "GET", "/native",
-        "", null, null, "", null, null);
-    DeclarativeRule.Context unobserved = captured.withUri(null, true, 12L);
-    assertEquals("method", engine.evaluate(SemanticConfig.HOOK_REQUEST, unobserved, captured, null).ruleId);
-    assertEquals(1L, engine.rules().get(0).unavailableUriEvaluations());
-  }
-
   @Test
   void invalidConjunctionNeverTurnsIntoAPartialMatch() {
     String prefix = "{\"rules\":[{\"id\":\"sample_rule\",\"hook\":\"request\",\"type\":\"declarative\",";
     String valid = "{\"field\":\"arg.contains\",\"op\":\"==\",\"value\":\"sample\"}";
-    assertEquals(1, DeclarativeRuleEngine.fromControlAndPolicy(null, prefix + "\"when\":[" + valid + "]}]}").size());
-    assertFalse(DeclarativeRuleEngine.fromControlAndPolicy(null, prefix + "\"when\":[" + valid + ",{}]}]}").isActive());
-    assertFalse(DeclarativeRuleEngine.fromControlAndPolicy(null, prefix + "\"when\":[" + valid
+    assertEquals(1, DeclarativeRuleEngine.fromPolicy(prefix + "\"when\":[" + valid + "]}]}").rules().size());
+    assertFalse(DeclarativeRuleEngine.fromPolicy(prefix + "\"when\":[" + valid + ",{}]}]}").isActive());
+    assertFalse(DeclarativeRuleEngine.fromPolicy(prefix + "\"when\":[" + valid
         + "],\"expression\":\"missing.field == 1\"}]}").isActive());
   }
 
@@ -118,10 +78,9 @@ final class DeclarativeRuleEngineTest {
     ControlDocument.Parsed parsed = ControlDocument.parse(json);
     assertEquals(2, parsed.customRules.size(), "malformed rule must be skipped without dropping valid ones");
 
-    ControlSnapshot snap =
-        ControlSnapshot.startup(StartupSettings.Mode.BLOCK)
-            .apply(parsed, ControlSnapshot.startup(StartupSettings.Mode.BLOCK));
-    DeclarativeRuleEngine engine = snap.declarativeRules;
+    DeclarativeRuleEngine engine =
+        DeclarativeRuleEngine.mergeControlRules(parsed.customRules, DeclarativeRuleEngine.EMPTY);
+    ControlSnapshot snap = ControlSnapshot.startup(StartupSettings.Mode.BLOCK);
     assertTrue(engine.isActive());
     assertTrue(engine.hasHook(SemanticConfig.HOOK_DESERIALIZATION));
     assertTrue(engine.hasHook(SemanticConfig.HOOK_COMMAND));
@@ -213,18 +172,10 @@ final class DeclarativeRuleEngineTest {
             + "   \"expression\":\"arg.contains == \\\"169.254.170.2\\\" && request.header.x-forwarded-for contains \\\"10.\\\"\"}"
             + "]"
             + "}";
-    String controlJson =
-        "{"
-            + "\"mode\":\"block\","
-            + "\"policy\":\"" + policyJson.replace("\\", "\\\\").replace("\"", "\\\"") + "\","
-            + "\"algorithms\":{\"cloud_cve_2026_0001\":true}"
-            + "}";
-
-    ControlSnapshot startup = ControlSnapshot.startup(StartupSettings.Mode.BLOCK);
-    ControlSnapshot active = startup.apply(ControlDocument.parse(controlJson), startup);
-    assertEquals(1, active.declarativeRules.size());
-    assertTrue(active.declarativeRules.hasHook(SemanticConfig.HOOK_SSRF));
-    assertFalse(active.declarativeRules.hasHook(SemanticConfig.HOOK_SQL));
+    DeclarativeRuleEngine engine = DeclarativeRuleEngine.fromPolicy(policyJson);
+    assertEquals(1, engine.rules().size());
+    assertTrue(engine.hasHook(SemanticConfig.HOOK_SSRF));
+    assertFalse(engine.hasHook(SemanticConfig.HOOK_SQL));
 
     DeclarativeRule.Context ctx =
         new DeclarativeRule.Context(
@@ -238,15 +189,18 @@ final class DeclarativeRuleEngineTest {
             "",
             null,
             null);
-    DeclarativeRule.Match match = active.declarativeRules.evaluate(SemanticConfig.HOOK_SSRF, ctx, active);
+    DeclarativeRule.Match match =
+        engine.evaluate(SemanticConfig.HOOK_SSRF, ctx, switched("cloud_cve_2026_0001", true));
     assertNotNull(match);
     assertEquals("cloud_cve_2026_0001", match.ruleId);
     assertTrue(match.blocksByRule);
 
     // Disabling the declarative rule via algorithms map suppresses it cleanly.
-    String disabledJson = controlJson.replace("\"cloud_cve_2026_0001\":true", "\"cloud_cve_2026_0001\":false");
-    ControlSnapshot disabled = active.apply(ControlDocument.parse(disabledJson), startup);
-    assertNull(disabled.declarativeRules.evaluate(SemanticConfig.HOOK_SSRF, ctx, disabled));
-    assertTrue(disabled.generation > active.generation);
+    assertNull(engine.evaluate(SemanticConfig.HOOK_SSRF, ctx, switched("cloud_cve_2026_0001", false)));
+  }
+
+  private static ControlSnapshot switched(String rule, boolean on) {
+    return new ControlSnapshot(
+        StartupSettings.Mode.BLOCK, true, Collections.singletonMap(rule, on), null, null, null, 1L);
   }
 }

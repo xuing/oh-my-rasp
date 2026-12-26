@@ -1,0 +1,23 @@
+# The customer has a pattern that he never wants to see in code that is evaluated.
+
+[[case]]
+name = "script-with-the-pattern"
+kind = "attack"
+op = "groovy.evaluate"
+args = { text = "def loader = 'defineClass'; loader.size()" }
+
+[case.control.policy]
+version = 1
+status = "active"
+rules = [{ id = "a", hook = "eval", algorithm = "eval_regex", action = "block", expression = "code matches \"defineClass\"" }]
+
+[[case]]
+name = "benign-script-without-it"
+kind = "benign"
+op = "groovy.evaluate"
+args = { text = "def loader = 'none'; loader.size()" }
+
+[case.control.policy]
+version = 1
+status = "active"
+rules = [{ id = "a", hook = "eval", algorithm = "eval_regex", action = "block", expression = "code matches \"defineClass\"" }]

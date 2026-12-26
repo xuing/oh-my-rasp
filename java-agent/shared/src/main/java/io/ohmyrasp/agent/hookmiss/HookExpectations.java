@@ -10,7 +10,6 @@ import java.security.CodeSource;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -25,10 +24,10 @@ import java.util.zip.ZipEntry;
  * instrument and the methods it instruments there.
  *
  * <p>The table is generated, never written by hand: {@code java-agent/scripts/gen-hook-targets.py} derives it from
- * the recorded hook maps ({@code probes/hook-targets/recorded/<family>.txt}) and the reviewed exceptions in
- * {@code probes/hook-targets/hook-miss.toml}, into {@code META-INF/ohmyrasp/hook-expectations/<family>.txt} of the
- * {@code :shared} module, so every agent JAR carries both families. Lines that start with {@code #} are comments,
- * apart from two that start with {@code #!}: {@code #! family <family>} before the first row, and
+ * the recorded hook map ({@code probes/hook-targets/recorded/primary.txt}) and the reviewed exceptions in
+ * {@code probes/hook-targets/hook-miss.toml}, into {@code META-INF/ohmyrasp/hook-expectations/primary.txt} of the
+ * {@code :shared} module, which the agent JAR carries. Lines that start with {@code #} are comments,
+ * apart from two that start with {@code #!}: {@code #! family primary} before the first row, and
  * {@code #! end rows=<n> sha256=<hex>} as the last line, where the digest is the SHA-256 of every byte before that
  * line. Between them, one line per pair, fields separated by one space:
  *
@@ -39,26 +38,24 @@ import java.util.zip.ZipEntry;
  * and each {@code callee} the name of an agent method the unit's hook calls from that method.
  *
  * <p>{@link #load} reads the table from the agent JAR that holds this class and publishes it only when it is the
- * table of the family asked for, no larger than {@link #MAX_BYTES}, complete (the digest and the row count match)
- * and well formed: complete descriptors, a unit of the family, no pair twice. Anything else is an
- * {@link IOException} or {@link IllegalArgumentException}, and the line starts with the report off.
+ * table asked for by name, no larger than {@link #MAX_BYTES}, complete (the digest and the row count match)
+ * and well formed: complete descriptors, no pair twice. Anything else is an
+ * {@link IOException} or {@link IllegalArgumentException}, and the agent starts with the report off.
  */
 public final class HookExpectations {
-  /** The resource directory; the table of a family is {@code <family>.txt} in it. */
+  /** The resource directory; the table named {@code primary} is {@code primary.txt} in it. */
   public static final String RESOURCE_DIRECTORY = "META-INF/ohmyrasp/hook-expectations/";
-  /** The largest table {@link #load} reads, in bytes; the shipped ones are about a tenth of it. */
+  /** The largest table {@link #load} reads, in bytes; the shipped one is about a tenth of it. */
   public static final int MAX_BYTES = 1 << 20;
 
   private static final String FAMILY_PREFIX = "#! family ";
   private static final String END_PREFIX = "#! end ";
 
   private final Map<String, HookExpectation[]> byClass;
-  private final Map<String, Map<String, HookExpectation>> byUnit;
   private final int size;
 
   private HookExpectations(List<HookExpectation> entries) {
     Map<String, List<HookExpectation>> classes = new HashMap<String, List<HookExpectation>>();
-    Map<String, Map<String, HookExpectation>> units = new HashMap<String, Map<String, HookExpectation>>();
     for (HookExpectation entry : entries) {
       List<HookExpectation> same = classes.get(entry.className);
       if (same == null) {
@@ -66,19 +63,12 @@ public final class HookExpectations {
         classes.put(entry.className, same);
       }
       same.add(entry);
-      Map<String, HookExpectation> unit = units.get(entry.unit);
-      if (unit == null) {
-        unit = new HashMap<String, HookExpectation>();
-        units.put(entry.unit, unit);
-      }
-      unit.put(entry.className, entry);
     }
     Map<String, HookExpectation[]> arrays = new HashMap<String, HookExpectation[]>(classes.size() * 2);
     for (Map.Entry<String, List<HookExpectation>> entry : classes.entrySet()) {
       arrays.put(entry.getKey(), entry.getValue().toArray(new HookExpectation[0]));
     }
     this.byClass = arrays;
-    this.byUnit = units;
     this.size = entries.size();
   }
 
@@ -92,9 +82,9 @@ public final class HookExpectations {
   }
 
   /**
-   * Parses a generated table of {@code family} ({@code primary} or {@code backport}): as {@link #parse}, and the
-   * table must also name that family, end with a line whose row count and SHA-256 match what precedes it, give
-   * every method a callee and hold only units of the family.
+   * Parses a generated table named {@code family} (the shipped one is {@code primary}): as {@link #parse}, and the
+   * table must also carry that name, end with a line whose row count and SHA-256 match what precedes it, and give
+   * every method a callee.
    */
   public static HookExpectations parseVerified(String text, String family) {
     return parse(text, family);
@@ -144,7 +134,7 @@ public final class HookExpectations {
       if (trimmed.startsWith("#")) {
         if (trimmed.startsWith(FAMILY_PREFIX)) {
           if (family != null && !trimmed.substring(FAMILY_PREFIX.length()).trim().equals(family)) {
-            throw new IllegalArgumentException("the table is for another family than " + family + ": " + trimmed);
+            throw new IllegalArgumentException("the table is not the one named " + family + ": " + trimmed);
           }
           named = true;
         }
@@ -156,9 +146,6 @@ public final class HookExpectations {
       String[] fields = trimmed.split(" ");
       if (fields.length < 4 || !("report".equals(fields[2]) || "absent".equals(fields[2]))) {
         throw new IllegalArgumentException("not a hook expectation line: " + trimmed);
-      }
-      if (family != null && fields[0].startsWith("Java{N}") != "backport".equals(family)) {
-        throw new IllegalArgumentException("a unit of another family than " + family + ": " + fields[0]);
       }
       if (fields[1].isEmpty() || fields[1].indexOf('.') >= 0 || fields[1].indexOf(';') >= 0) {
         throw new IllegalArgumentException("not an internal class name: " + fields[1] + " in " + trimmed);
@@ -287,13 +274,13 @@ public final class HookExpectations {
   }
 
   /**
-   * The table of {@code family} ({@code primary} or {@code backport}), read from the agent JAR that holds this
+   * The table named {@code family} (the shipped one is {@code primary}), read from the agent JAR that holds this
    * class, so a table of the same name on the application's class path cannot stand in for it; when this class does
    * not come from a JAR file (a class directory, the bootstrap class path), through the class loader that defined
    * it or the system class loader. It is published only when {@link #parseVerified} accepts it.
    *
    * @throws IOException when the table is missing, too large or cannot be read
-   * @throws IllegalArgumentException when it is not the complete, well formed table of the family
+   * @throws IllegalArgumentException when it is not the complete, well formed table of that name
    */
   public static HookExpectations load(String family) throws IOException {
     return load(family, ownJar());
@@ -364,26 +351,8 @@ public final class HookExpectations {
     return byClass.get(className);
   }
 
-  /** The pairs of one unit, by class internal name, or null when the unit expects to hook no library class. */
-  public Map<String, HookExpectation> forUnit(String unit) {
-    Map<String, HookExpectation> found = byUnit.get(unit);
-    return found == null ? null : Collections.unmodifiableMap(found);
-  }
-
   /** The number of pairs. */
   public int size() {
     return size;
-  }
-
-  /**
-   * The name a unit has in the table: a backport transformer's simple name with its line's number written
-   * {@code {N}} ({@code Java8JdbcTransformer} is {@code Java{N}JdbcTransformer}); any other name as it is.
-   */
-  public static String unitName(String simpleName) {
-    int digits = 4;
-    while (simpleName.startsWith("Java") && digits < simpleName.length() && Character.isDigit(simpleName.charAt(digits))) {
-      digits++;
-    }
-    return digits == 4 ? simpleName : "Java{N}" + simpleName.substring(digits);
   }
 }

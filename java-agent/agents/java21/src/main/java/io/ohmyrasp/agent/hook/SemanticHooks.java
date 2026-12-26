@@ -4,9 +4,10 @@ import io.ohmyrasp.agent.decision.DeclarativeRule;
 import io.ohmyrasp.agent.decision.DeclarativeRuleEngine;
 import io.ohmyrasp.agent.http.RequestBody;
 import io.ohmyrasp.agent.http.RequestBodyCapture;
-import io.ohmyrasp.agent.http.ServletDispatchScope;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.policy.PolicyEvaluation;
+import io.ohmyrasp.agent.redact.EventRedactor;
 import io.ohmyrasp.agent.rules.OutsideRequest;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
@@ -16,33 +17,32 @@ import io.ohmyrasp.agent.semantic.SemanticContext;
 import io.ohmyrasp.agent.semantic.SemanticDecisionEngine;
 import io.ohmyrasp.agent.semantic.SemanticHookSupport;
 import io.ohmyrasp.agent.semantic.SemanticRequestTrace;
+import io.ohmyrasp.agent.util.ThreadMark;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 /**
- * Optional semantic decision-model hook delegates across all 11 semantic entry points on the
- * primary (JDK 21/25) agent.
- *
- * <p>When {@code decision_model.enabled} is {@code false} (the default), every entry point returns
- * after a single volatile read with zero allocations. Each hook method explicitly references its
- * canonical {@code *_semantic_decision} rule ID so static wiring analysis ({@code rule_wiring.py})
- * verifies reachability.
+ * What customers add to the rules: rules of their own, and a model that is asked about what the rules let pass. Each kind of
+ * operation has a rule id of its own for what the model finds. Without either, a hook reads one volatile field and goes on.
  */
 final class SemanticHooks {
   private static final SemanticBrokerClient.OwnIoGuard OWN_IO_GUARD =
       new SemanticBrokerClient.OwnIoGuard() {
         @Override
-        public boolean enter() {
+        public ThreadMark enter() {
           return AgentOwnIo.enter();
         }
 
         @Override
-        public void exit(boolean entered) {
+        public void exit(ThreadMark entered) {
           AgentOwnIo.exit(entered);
         }
       };
+
+  /** The operation of a rule that looks at the body of a request, which no event may quote. */
+  private static final String BODY = "HttpServlet.requestBody";
 
   private SemanticHooks() {}
 
@@ -53,121 +53,61 @@ final class SemanticHooks {
   }
 
   static void probeCommand(String operation, String command, RequestContext request) {
-    probe(SemanticConfig.HOOK_COMMAND, "command", "command_semantic_decision", operation, command, request);
+    probe(SemanticConfig.HOOK_COMMAND, "command", "command_semantic_decision", operation, command, request, true);
   }
 
-  static void probeDeserialization(String operation, String target, RequestContext request) {
-    probe(
-        SemanticConfig.HOOK_DESERIALIZATION,
-        "deserialization",
-        "deserialization_semantic_decision",
-        operation,
-        target,
-        request);
+  static void probeDeserialization(String operation, String type, RequestContext request) {
+    probe(SemanticConfig.HOOK_DESERIALIZATION, "deserialization", "deserialization_semantic_decision", operation, type, request, true);
   }
 
   static void probeExpression(String operation, String expression, RequestContext request) {
-    probe(
-        SemanticConfig.HOOK_EXPRESSION,
-        "expression",
-        "expression_semantic_decision",
-        operation,
-        expression,
-        request);
+    probe(SemanticConfig.HOOK_EXPRESSION, "expression", "expression_semantic_decision", operation, expression, request, true);
   }
 
-  static void probeFileUpload(String operation, String filename, RequestContext request) {
-    probe(
-        SemanticConfig.HOOK_FILEUPLOAD,
-        "fileupload",
-        "fileUpload_semantic_decision",
-        operation,
-        filename,
-        request);
+  static void probeFileUpload(String operation, String file, RequestContext request) {
+    probe(SemanticConfig.HOOK_FILEUPLOAD, "fileupload", "fileUpload_semantic_decision", operation, file, request, true);
   }
 
-  static void probeJndi(String operation, String lookup, RequestContext request) {
-    probe(SemanticConfig.HOOK_JNDI, "jndi", "jndi_semantic_decision", operation, lookup, request);
+  static void probeJndi(String operation, String name, RequestContext request) {
+    probe(SemanticConfig.HOOK_JNDI, "jndi", "jndi_semantic_decision", operation, name, request, true);
   }
 
   static void probeReadFile(String operation, String path, RequestContext request) {
-    probe(
-        SemanticConfig.HOOK_READFILE,
-        "readfile",
-        "readFile_semantic_decision",
-        operation,
-        path,
-        request);
+    probe(SemanticConfig.HOOK_READFILE, "readfile", "readFile_semantic_decision", operation, path, request, true);
   }
 
-  static void probeRequest(String operation, RequestContext request, boolean modelOnMiss) {
+  static void probeSql(String operation, String query, RequestContext request) {
+    probe(SemanticConfig.HOOK_SQL, "sql", "sql_semantic_decision", operation, query, request, true);
+  }
+
+  static void probeSsrf(String operation, String url, RequestContext request) {
+    // An HTTP client may be at work for a request that another thread answers.
+    probe(SemanticConfig.HOOK_SSRF, "ssrf", "ssrf_semantic_decision", operation, url, request, request == OhMyRaspHooks.currentRequest());
+  }
+
+  static void probeWriteFile(String operation, String path, RequestContext request) {
+    probe(SemanticConfig.HOOK_WRITEFILE, "writefile", "writeFile_semantic_decision", operation, path, request, true);
+  }
+
+  static void probeXxe(String operation, String location, RequestContext request) {
+    probe(SemanticConfig.HOOK_XXE, "xxe", "xxe_semantic_decision", operation, location, request, true);
+  }
+
+  /** @param askModel whether the request just came in. A model is asked once, and the rules again whenever we know more. */
+  static void probeRequest(String operation, RequestContext request, boolean askModel) {
     AgentRuntime.ControlState state = AgentRuntime.get().state();
-    boolean model = modelOnMiss && state.decisionModel().enabled;
-    if (!model && !state.declarativeRules().hasHook(SemanticConfig.HOOK_REQUEST)) return;
-    boolean useWrapper = model || state.declarativeRules().needsWrapperUri(SemanticConfig.HOOK_REQUEST);
-    String payload = request == null ? "" : SemanticHookSupport.buildRequestPayload(request.method(),
-        useWrapper ? RequestHooks.policyUri(request) : request.uri(), request.query());
-    if (!modelOnMiss) {
-      evaluateDeclarative(state.declarativeRules(), state, SemanticConfig.HOOK_REQUEST, "request",
-          operation, payload, request, true);
-      return;
-    }
-    probe(
-        SemanticConfig.HOOK_REQUEST,
-        "request",
-        "request_semantic_decision",
-        operation,
-        payload,
-        request);
+    boolean rules = state.declarativeRules().hasHook(SemanticConfig.HOOK_REQUEST);
+    if (!rules && !(askModel && state.decisionModel().enabled)) return;
+    String line = SemanticHookSupport.buildRequestPayload(request.method(), request.uri(), request.query());
+    if (askModel) probe(SemanticConfig.HOOK_REQUEST, "request", "request_semantic_decision", operation, line, request, true);
+    else evaluateDeclarative(state.declarativeRules(), state, SemanticConfig.HOOK_REQUEST, "request", operation, line, request, true);
   }
 
   static void probeRequestBody(RequestContext request, String body) {
     AgentRuntime.ControlState state = AgentRuntime.get().state();
     if (state.declarativeRules().hasHook(SemanticConfig.HOOK_REQUEST)) {
-      evaluateDeclarative(state.declarativeRules(), state, SemanticConfig.HOOK_REQUEST,
-          "request", "HttpServlet.requestBody", body, request, false);
+      evaluateDeclarative(state.declarativeRules(), state, SemanticConfig.HOOK_REQUEST, "request", BODY, body, request, false);
     }
-  }
-
-  static void probeSql(String operation, String query, RequestContext request) {
-    probe(SemanticConfig.HOOK_SQL, "sql", "sql_semantic_decision", operation, query, request);
-  }
-
-  static void probeSsrf(String operation, String target, RequestContext request) {
-    probe(
-        SemanticConfig.HOOK_SSRF,
-        "ssrf",
-        "ssrf_semantic_decision",
-        operation,
-        target,
-        request,
-        true);
-  }
-
-  static void probeSsrf(
-      String operation, String target, RequestContext request, boolean mayRedirect) {
-    probe(
-        SemanticConfig.HOOK_SSRF,
-        "ssrf",
-        "ssrf_semantic_decision",
-        operation,
-        target,
-        request,
-        mayRedirect);
-  }
-
-  static void probeWriteFile(String operation, String path, RequestContext request) {
-    probe(
-        SemanticConfig.HOOK_WRITEFILE,
-        "writefile",
-        "writeFile_semantic_decision",
-        operation,
-        path,
-        request);
-  }
-
-  static void probeXxe(String operation, String target, RequestContext request) {
-    probe(SemanticConfig.HOOK_XXE, "xxe", "xxe_semantic_decision", operation, target, request);
   }
 
   /**
@@ -191,9 +131,7 @@ final class SemanticHooks {
         || SemanticBrokerClient.inEvaluation()) {
       return null;
     }
-    int hookIdx =
-        SemanticHookSupport.hookIndexForAlgorithm(
-            finding.algorithm(), finding.details().get("decision_basis"));
+    int hookIdx = SemanticHookSupport.hookIndexForAlgorithm(finding.algorithm());
     if (hookIdx < 0) {
       return null;
     }
@@ -291,86 +229,31 @@ final class SemanticHooks {
     }
   }
 
-  private static boolean evaluateDeclarative(
-      DeclarativeRuleEngine engine,
-      AgentRuntime.ControlState state,
-      int hookIndex,
-      String hookName,
-      String operation,
-      String sinkPayload,
-      RequestContext request,
-      boolean mayRedirect) {
-    if (AgentOwnIo.active()
-        || !state.detectionEnabled()
-        || Thread.currentThread() instanceof Warmup.Worker) {
-      return false;
-    }
+  /** @return whether a rule matched */
+  private static boolean evaluateDeclarative(DeclarativeRuleEngine rules, AgentRuntime.ControlState state, int hook, String hookName, String operation,
+      String argument, RequestContext request, boolean mayRedirect) {
+    if (AgentOwnIo.active() || !state.detectionEnabled() || Warmup.Worker.current() != null) return false;
     long started = System.nanoTime();
-    RequestContext effectiveRequest = request != null ? request : OhMyRaspHooks.currentRequest();
-    boolean inReq = effectiveRequest != null && effectiveRequest.active();
-    DeclarativeRule.Context ctx =
-        new DeclarativeRule.Context(
-            sinkPayload,
-            inReq,
-            inReq ? effectiveRequest.method() : "",
-            inReq ? effectiveRequest.uri() : "",
-            inReq ? effectiveRequest.query() : "",
-            inReq ? effectiveRequest.headers() : Map.of(),
-            inReq ? effectiveRequest.inputParameters() : Map.of(),
-            inReq ? effectiveRequest.body() : "",
-            null,
-            null);
-    String nativeUri = inReq ? effectiveRequest.containerUri() : null;
-    boolean requestLine = hookIndex == SemanticConfig.HOOK_REQUEST && !"HttpServlet.requestBody".equals(operation);
-    DeclarativeRule.Context container = nativeUri == null ? null : ctx.withUri(nativeUri, requestLine);
-    if (nativeUri != null && engine.needsWrapperUri(hookIndex)) {
-      ctx = ctx.withUri(RequestHooks.policyUri(effectiveRequest), requestLine, effectiveRequest.uriCaptureGeneration());
-    }
-    DeclarativeRule.Match match = engine.evaluate(hookIndex, ctx, container, state.snapshot());
-    if (match == null) {
-      return false;
-    }
-    if (hookIndex == SemanticConfig.HOOK_REQUEST && inReq
-        && !RequestHooks.dispatch().firstRequestRule(state.generation(), match.ruleId, RequestHooks.dispatch().servletRequest())) return true;
+    boolean inRequest = request.active();
+    var context = new DeclarativeRule.Context(argument, inRequest, request.method(), request.uri(), request.query(), request.headers(),
+        request.inputParameters(), request.body(), null, null);
+    DeclarativeRule.Match match = rules.evaluate(hook, context, state.snapshot());
+    if (match == null) return false;
+    // We look at a request again whenever the program has read more of it.
+    if (hook == SemanticConfig.HOOK_REQUEST && !request.isNew(List.of("declarative", state.generation(), match.ruleId))) return true;
     Map<String, String> details = new LinkedHashMap<>();
     details.put("decision_basis", "declarative_rule");
-    if (inReq && nativeUri != null && (match.rule.needsUri || match.rule.containerUri)
-        && !"HttpServlet.requestBody".equals(operation)) {
+    boolean isBody = BODY.equals(operation);
+    if (inRequest && !isBody && (match.rule.needsUri || match.rule.containerUri)) {
       details.put("uri_source", match.rule.containerUri ? "container" : "wrapper");
-      details.put("container_uri", io.ohmyrasp.agent.http.TomcatDispatchUri.eventPath(nativeUri));
-      if (engine.needsWrapperUri(hookIndex) && ctx.uriObserved) {
-        details.put("request_uri", io.ohmyrasp.agent.http.TomcatDispatchUri.eventPath(ctx.requestUri));
-      }
+      details.put("container_uri", EventRedactor.requestPath(request.uri()));
+      details.put("request_uri", EventRedactor.requestPath(request.uri()));
     }
-    sinkPayload = match.rule.containerUri ? container.argument : ctx.argument;
-    details.put("operation", operation == null ? "" : operation);
-    if (!"HttpServlet.requestBody".equals(operation) && sinkPayload != null && !sinkPayload.isEmpty()) {
-      details.put(
-          "payload",
-          sinkPayload.length() <= 1200 ? sinkPayload : sinkPayload.substring(0, 1200));
-    }
-    Detection detection =
-        new Detection(
-            Instant.now(),
-            hookName,
-            match.ruleId,
-            match.blocksByRule ? "block" : "log",
-            match.confidence,
-            match.message,
-            effectiveRequest,
-            details);
-    HookEmission.emitDeclarative(detection, match.blocksByRule, match.outsideRequest, mayRedirect, started);
+    details.put("operation", operation);
+    if (!isBody && !argument.isEmpty()) details.put("payload", argument.substring(0, Math.min(argument.length(), 1200)));
+    HookEmission.emitDeclarative(new Detection(Instant.now(), hookName, match.ruleId, match.blocksByRule ? "block" : "log", match.confidence, match.message,
+        request, details), match.blocksByRule, match.outsideRequest, mayRedirect, started);
     return true;
-  }
-
-  private static void probe(
-      int hookIndex,
-      String hookName,
-      String ruleId,
-      String operation,
-      String sinkPayload,
-      RequestContext request) {
-    probe(hookIndex, hookName, ruleId, operation, sinkPayload, request, true);
   }
 
   private static void probe(
@@ -397,15 +280,14 @@ final class SemanticHooks {
     }
     if (AgentOwnIo.active()
         || SemanticBrokerClient.inEvaluation()
-        || Thread.currentThread() instanceof Warmup.Worker) {
+        || Warmup.Worker.current() != null) {
       return;
     }
     if (!state.detectionEnabled() || !state.isAlgorithmEnabled(ruleId)) {
       return;
     }
     long genBefore = state.generation();
-    RequestContext effectiveRequest = request != null ? request : OhMyRaspHooks.currentRequest();
-    boolean inReq = effectiveRequest != null && effectiveRequest.active();
+    boolean inReq = request.active();
     // Evaluate operator policy (allowlists, ignore rules, and per-rule log overrides) BEFORE
     // calling /observe or /evaluate so ignored findings are never persisted by the daemon and
     // policy-demoted log-only rules take the non-blocking async observe path even in BLOCK mode.
@@ -417,9 +299,9 @@ final class SemanticHooks {
             "block",
             85,
             "",
-            effectiveRequest,
+            request,
             Map.of("decision_basis", "semantic_decision_model"));
-    io.ohmyrasp.agent.policy.PolicyEvaluation policyEval =
+    PolicyEvaluation policyEval =
         state.policy().evaluate(probeTemplate, state.policyAgentKey());
     if (policyEval.ignored()) {
       return;
@@ -442,8 +324,8 @@ final class SemanticHooks {
             hookIndex,
             operation,
             sinkPayload,
-            toRequestInfo(effectiveRequest),
-            effectiveRequest == null ? "" : effectiveRequest.remoteAddr(),
+            toRequestInfo(request),
+            request.remoteAddr(),
             OWN_IO_GUARD,
             canBlock,
             trace,
@@ -485,41 +367,33 @@ final class SemanticHooks {
             outcome.shouldBlock() ? "block" : "log",
             confidence,
             message,
-            effectiveRequest,
+            request,
             details);
     if (outcome.shouldBlock()) {
-      HookEmission.emit(Optional.of(detection), null, mayRedirect);
+      HookEmission.emit(detection, System.nanoTime(), mayRedirect);
     } else {
       HookEmission.emitAdvisoryLog(detection);
     }
   }
 
-  private static SemanticRequestTrace currentRequestTrace(
-      long stateGeneration, boolean sameRequestAsCurrentThread) {
-    if (!sameRequestAsCurrentThread) {
-      return null;
-    }
-    ServletDispatchScope<RequestContext, Object> dispatch = RequestHooks.dispatch();
-    if (!dispatch.inRequest()) {
-      return null;
-    }
-    Object existing = dispatch.semanticTrace();
-    if (existing instanceof SemanticRequestTrace trace) {
-      trace.ensureGeneration(stateGeneration);
-      return trace;
-    }
-    SemanticRequestTrace created = new SemanticRequestTrace(stateGeneration);
-    dispatch.setSemanticTrace(created);
-    return created;
+  /** What the model was told about the request before, or null when another thread answers it. */
+  private static SemanticRequestTrace currentRequestTrace(long generation, boolean isThisThread) {
+    RequestScope scope = isThisThread ? RequestScope.current() : null;
+    if (scope == null) return null;
+    if (scope.trace == null) scope.trace = new SemanticRequestTrace(generation);
+    else scope.trace.ensureGeneration(generation);
+    return scope.trace;
   }
 
-  private static SemanticContext.RequestInfo toRequestInfo(RequestContext req) {
-    if (req == null || !req.active()) {
-      return null;
+  /** What the model is told of a request. Parameters that may be from its body stay here, as they do in events. */
+  private static SemanticContext.RequestInfo toRequestInfo(RequestContext request) {
+    if (request == null || !request.active()) return null;
+    RequestBody body = RequestBodyCapture.current();
+    Map<String, String> parameters = new LinkedHashMap<>();
+    if (!request.bodyDerived() && (body == null || body.version() == 0)) {
+      request.parameters().forEach((name, values) -> parameters.put(name, String.join(",", values)));
     }
-    // The same test as HookEmission.publicView: parameters that may be a body's never leave the JVM.
-    RequestBody currentBody = RequestBodyCapture.current();
-    boolean bodied = req.bodyDerived() || (currentBody != null && currentBody.version() > 0);
-    return SemanticHookSupport.requestInfo(req, bodied);
+    return new SemanticContext.RequestInfo(
+        request.method(), request.uri(), request.query(), request.headerValue("content-type"), request.headers(), parameters);
   }
 }

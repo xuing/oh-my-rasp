@@ -19,30 +19,28 @@ public final class Decision {
 
   public final Outcome outcome;
   public final String action;
-  public final String canonicalAlgorithm;
   public final int scope;
 
-  private Decision(Outcome outcome, String action, String canonicalAlgorithm, int scope) {
+  private Decision(Outcome outcome, String action, int scope) {
     this.outcome = outcome;
     this.action = action;
-    this.canonicalAlgorithm = canonicalAlgorithm;
     this.scope = scope;
   }
 
-  public static Decision suppress(String canonicalAlgorithm, int scope) {
-    return new Decision(Outcome.SUPPRESS, "", canonicalAlgorithm, scope);
+  public static Decision suppress(int scope) {
+    return new Decision(Outcome.SUPPRESS, "", scope);
   }
 
-  public static Decision log(String canonicalAlgorithm, int scope) {
-    return new Decision(Outcome.LOG, "log", canonicalAlgorithm, scope);
+  public static Decision log(int scope) {
+    return new Decision(Outcome.LOG, "log", scope);
   }
 
-  public static Decision monitor(String canonicalAlgorithm, int scope) {
-    return new Decision(Outcome.MONITOR, "monitor", canonicalAlgorithm, scope);
+  public static Decision monitor(int scope) {
+    return new Decision(Outcome.MONITOR, "monitor", scope);
   }
 
-  public static Decision block(String canonicalAlgorithm, int scope) {
-    return new Decision(Outcome.BLOCK, "block", canonicalAlgorithm, scope);
+  public static Decision block(int scope) {
+    return new Decision(Outcome.BLOCK, "block", scope);
   }
 
   public boolean suppressed() {

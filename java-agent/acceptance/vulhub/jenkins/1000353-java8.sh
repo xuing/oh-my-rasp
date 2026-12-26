@@ -11,7 +11,8 @@ protected_port="${OHMYRASP_VULHUB_JENKINS_1000353_PROTECTED_PORT:-19145}"
 marker="${OHMYRASP_VULHUB_JENKINS_1000353_MARKER:-/tmp/ohmyrasp-jenkins-1000353-success}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+source acceptance/lib/events.sh
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 payload_tool_url="${OHMYRASP_JENKINS_1000353_TOOL_URL:-https://github.com/vulhub/CVE-2017-1000353/releases/download/1.1/CVE-2017-1000353-1.1-SNAPSHOT-all.jar}"
 payload_tool_dir="${OHMYRASP_JENKINS_1000353_TOOL_DIR:-/tmp/ohmyrasp-jenkins-1000353}"
 openjdk8u292_image="${OHMYRASP_OPENJDK_8U292_IMAGE:-openjdk:8u292}"
@@ -208,36 +209,14 @@ wait_for_marker() {
 
 wait_for_protected_startup() {
   for attempt in $(seq 1 180); do
-    if grep -Fq '"event":"ohmyrasp-java8-agent-start"' "$protected_log"; then
+    if ohmyrasp_agent_started "$protected_log"; then
       printf 'agent_start_attempt=%s\n' "$attempt" >> "${protected_dir}/attempts.log"
       return
     fi
     sleep 1
   done
   cat "$protected_log" >&2 || true
-  echo "missing Java 8 startup event for Jenkins CVE-2017-1000353" >&2
-  exit 1
-}
-
-deserialization_block_count() {
-  grep -Ec '"algorithm":"java8_deserialization_gadget_class".*"action":"block"' \
-    "$protected_log" 2>/dev/null || true
-}
-
-wait_for_deserialization_block() {
-  local previous="$1"
-  local count
-  for attempt in $(seq 1 60); do
-    count="$(deserialization_block_count)"
-    if (( count > previous )); then
-      printf 'deserialization_block_attempt=%s count=%s\n' "$attempt" "$count" \
-        >> "${protected_dir}/attempts.log"
-      return
-    fi
-    sleep 1
-  done
-  cat "$protected_log" >&2 || true
-  echo "missing java8_deserialization_gadget_class block event for Jenkins CVE-2017-1000353" >&2
+  echo "missing agent start event for Jenkins CVE-2017-1000353" >&2
   exit 1
 }
 
@@ -258,24 +237,22 @@ run_baseline() {
 run_protected() {
   docker run -d --init --name "$protected_name" \
     -p "${protected_port}:8080" \
-    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
     -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-    -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+    -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
     "$image" >/dev/null
 
   wait_for_protected_startup
   wait_for_jenkins "$protected_name" "$protected_port" "$protected_dir"
-  if grep -Fq '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -Fq '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2
     echo "Jenkins CVE-2017-1000353 protected startup produced a detection before exploit traffic" >&2
     exit 1
   fi
 
-  local previous_count
-  previous_count="$(deserialization_block_count)"
   docker exec "$protected_name" rm -f "$marker"
   send_cli_payload "$protected_port" "${protected_dir}/cli-exploit.response"
-  wait_for_deserialization_block "$previous_count"
+  ohmyrasp_expect_block "$protected_log" "Jenkins CVE-2017-1000353" create_type
   if container_has_marker "$protected_name"; then
     cat "$protected_log" >&2 || true
     echo "Jenkins CVE-2017-1000353 protected marker was created despite block" >&2
@@ -283,7 +260,7 @@ run_protected() {
   fi
 }
 
-ohmyrasp_build :agents:java8:agentJava8Jar >/dev/null
+ohmyrasp_build :agents:all:agentAllJar >/dev/null
 
 rm -rf "$baseline_dir" "$protected_dir" "$payload_dir"
 mkdir -p "$baseline_dir" "$protected_dir" "$payload_dir"

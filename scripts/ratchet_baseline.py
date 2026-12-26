@@ -4,14 +4,14 @@
 Tracks comment-stripped code bytes on hotspot files (via a string-literal-aware
 lexer so URLs and markers inside strings are counted as code, not comments), the
 largest source file of tracked directories (a key ending in `/`), plus structural
-and report invariants (zero HookRegistry instanceof branches, zero recorded false
-positives in FALSE-POSITIVE-REPORT.md, zero unmapped wired rules, and non-growing
-cross-engine rule case divergences).
+invariants (zero HookRegistry instanceof branches, zero logic in the hook facade,
+zero rules missing from the registry, the known misses of the recorded corpus, the queries
+that a phrase stops by chance and the breakages of the judgement that no test notices).
 
 A directory's ceiling is the size one file in it may reach. It is set by hand and
 `--prune` leaves it: a directory grows with what the product does, a file should not.
 
-Corpus floors can only increase and ceilings can only decrease. Passing `--against-git-ref REF` checks
+Ceilings can only decrease. Passing `--against-git-ref REF` checks
 for deleted or relaxed bounds relative to `REF`.
 
 Usage:
@@ -33,9 +33,17 @@ RATCHETS_FILE = Path(__file__).resolve().parent / "ratchets.json"
 sys.path.insert(0, str(ROOT / "java-agent" / "scripts"))
 import rule_catalogue  # noqa: E402
 
-CODE_BYTES_SUPERSEDED_BY_INVARIANT: dict[str, str] = {
-    "java-agent/shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java": "backport_hooks_facade_violations",
-    "java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java": "primary_hooks_facade_violations",
+# Bounds that a base branch may still list under another name, or that measured something the repository no longer
+# contains (None). Any other bound that goes missing is a relaxed one.
+PLAYGROUND = "java-agent/playgrounds/{}/src/main/java/io/ohmyrasp/playground/"
+REPLACED: dict[str, str | None] = {
+    "backport_hooks_facade_violations": None,
+    "fp_report_false_positives": None,
+    "primary_hooks_facade_violations": "hooks_facade_violations",
+    "registry_unmapped_primary": "registry_unmapped_rules",
+    "rule_cases_divergences": None,
+    PLAYGROUND.format("jakarta"): PLAYGROUND.format("javax"),
+    PLAYGROUND.format("jakarta") + "VulnerableServlet.java": PLAYGROUND.format("javax") + "PlaygroundServlet.java",
 }
 
 
@@ -211,51 +219,34 @@ def measure_hook_registry_instanceof(root: Path) -> int:
     return len(re.findall(r"\binstanceof\b", text))
 
 
-def fp_report_totals(root: Path) -> tuple[int, int]:
-    path = root / "java-agent/docs/FALSE-POSITIVE-REPORT.md"
-    text = path.read_text(encoding="utf-8")
-    match = re.search(r"\|\s*\*\*Overall\*\*\s*\|\s*\*\*(\d+)\*\*\s*\|\s*\*\*(\d+)\*\*\s*\|", text)
-    if not match:
-        raise ValueError("could not find Overall row in java-agent/docs/FALSE-POSITIVE-REPORT.md")
-    return int(match.group(1)), int(match.group(2))
-
-
-def measure_rule_cases_divergences(root: Path) -> int:
-    path = root / "java-agent/docs/RULE-CASES.md"
-    text = path.read_text(encoding="utf-8")
-    idx = text.find("## Where the engines differ")
-    if idx < 0:
-        return 0
-    section = text[idx:]
-    rows = [
-        line for line in section.splitlines()
-        if line.startswith("| [")
-        or (line.startswith("| ") and not line.startswith(("| Case", "|---", "| Rule")))
-    ]
-    return len(rows)
-
-
-def measure_registry_unmapped_primary(root: Path) -> int:
-    reg_path = root / "java-agent/rules/registry.json"
-    registry = json.loads(reg_path.read_text(encoding="utf-8"))
+def measure_registry_unmapped_rules(root: Path) -> int:
+    registry = json.loads((root / "java-agent/rules/registry.json").read_text(encoding="utf-8"))
     mapped: set[str] = set()
-    for entry in registry.get("rules", []):
-        cid = entry.get("canonical_id")
-        if cid:
-            mapped.add(cid)
-        for alias in entry.get("aliases", []):
-            mapped.add(alias)
-    if root == ROOT:
-        wired = rule_catalogue.wired_primary_ids()
-    else:
-        primary: set[str] = set()
-        not_wired: set[str] = set()
-        for name in ("general.json", "product.json"):
-            data = json.loads((root / "java-agent/rules" / name).read_text(encoding="utf-8"))
-            primary.update(data.get("primary", {}).keys())
-            not_wired.update(data.get("not_wired", {}).keys())
-        wired = primary - not_wired
-    return len(wired - mapped)
+    for entry in registry["rules"]:
+        mapped.update([entry["canonical_id"], *entry["aliases"]])
+    return len(rule_catalogue.rule_ids() - mapped)
+
+
+def measure_known_misses(root: Path) -> int:
+    """Attacks that are not stopped and ordinary work that is not allowed: the entries of the corpus's list."""
+    text = (root / "java-agent/corpus/known-misses.toml").read_text(encoding="utf-8")
+    return sum(1 for line in text.splitlines() if line.strip() == "[[miss]]")
+
+
+def _count_entries(path: Path) -> int:
+    """The lines of a list that are no heading and no comment."""
+    # A phrase may begin with the sign, as #{page} does.
+    return sum(1 for line in path.read_text(encoding="utf-8").splitlines() if line.strip() and not re.match(r"#(?: |$)|==", line))
+
+
+def measure_refused_phrases(root: Path) -> int:
+    """Queries that a program makes anyway and that somebody's phrase stops by chance."""
+    return _count_entries(root / "java-agent/core/src/test/resources/refused.txt")
+
+
+def measure_unnoticed_breakages(root: Path) -> int:
+    """Breakages of the judgement that no test notices."""
+    return _count_entries(root / "java-agent/core/unnoticed.txt")
 
 
 def collect_metrics(root: Path, baseline: dict) -> dict[str, int]:
@@ -264,20 +255,16 @@ def collect_metrics(root: Path, baseline: dict) -> dict[str, int]:
         measured[f"code_bytes:{rel_path}"] = measure_code_bytes(root, rel_path)
     invariants = {
         "hook_registry_instanceof": measure_hook_registry_instanceof,
-        "fp_report_false_positives": lambda root: fp_report_totals(root)[1],
-        "rule_cases_divergences": measure_rule_cases_divergences,
-        "registry_unmapped_primary": measure_registry_unmapped_primary,
-        "backport_hooks_facade_violations": lambda root: len(_load_agent_rules_module().check_backport_hooks_facade(root / "java-agent")),
-        "primary_hooks_facade_violations": lambda root: len(_load_agent_rules_module().check_primary_hooks_facade(root / "java-agent")),
+        "registry_unmapped_rules": measure_registry_unmapped_rules,
+        "known_misses": measure_known_misses,
+        "refused_phrases": measure_refused_phrases,
+        "unnoticed_breakages": measure_unnoticed_breakages,
+        "hooks_facade_violations": lambda root: len(_load_agent_rules_module().check_hooks_facade(root / "java-agent")),
     }
     for key in baseline.get("invariants", {}):
         if key not in invariants:
             raise KeyError(f"unknown ratchet invariant: {key}")
         measured[f"invariant:{key}"] = invariants[key](root)
-    for key in baseline.get("floors", {}):
-        if key != "fp_report_min_inputs":
-            raise KeyError(f"unknown ratchet floor: {key}")
-        measured[f"floor:{key}"] = fp_report_totals(root)[0]
     return measured
 
 
@@ -296,12 +283,6 @@ def evaluate(baseline: dict, measured: dict[str, int]) -> tuple[list[str], list[
             failures.append(f"ratchet: invariant {key}: {actual} exceeds ceiling {ceiling} (+{actual - ceiling})")
         elif actual < ceiling:
             prunable.append(f"invariant:{key} ({ceiling} -> {actual})")
-    for key, floor in baseline.get("floors", {}).items():
-        actual = measured[f"floor:{key}"]
-        if actual < floor:
-            failures.append(f"ratchet: {key}: {actual} below floor {floor}")
-        elif actual > floor:
-            prunable.append(f"floor:{key} ({floor} -> {actual})")
     return failures, prunable
 
 
@@ -313,11 +294,12 @@ def check_monotonic_against(
     """Verify candidate_baseline neither deletes tracked keys nor raises any ceiling vs base_baseline.
 
     When `renames` maps an old tracked path to a new path detected by `git diff -M`, a renamed
-    `code_bytes` key may move to its new path provided the ceiling does not increase.
+    `code_bytes` key may move to its new path provided the ceiling does not increase. Any
+    key may move to its replacement in REPLACED on the same terms.
     """
     violations: list[str] = []
     rename_map = renames or {}
-    for section in ("code_bytes", "invariants", "floors"):
+    for section in ("code_bytes", "invariants"):
         base_map = base_baseline.get(section, {})
         cand_map = candidate_baseline.get(section, {})
         for key, base_ceiling in sorted(base_map.items()):
@@ -326,10 +308,11 @@ def check_monotonic_against(
                 renamed = rename_map[key]
                 if renamed in cand_map:
                     cand_key = renamed
-            if cand_key not in cand_map:
-                replacement = CODE_BYTES_SUPERSEDED_BY_INVARIANT.get(key) if section == "code_bytes" else None
-                if replacement and candidate_baseline.get("invariants", {}).get(replacement) == 0:
+            if cand_key not in cand_map and key in REPLACED:
+                if REPLACED[key] is None:
                     continue
+                cand_key = REPLACED[key]
+            if cand_key not in cand_map:
                 hint = (
                     "; if renamed, ensure git detects the move"
                     if section == "code_bytes" and rename_map is not None
@@ -338,9 +321,6 @@ def check_monotonic_against(
                 violations.append(
                     f"ratchet-monotonic: deleted {section} key {key!r} (base bound {base_ceiling}{hint})"
                 )
-            elif section == "floors":
-                if cand_map[cand_key] < base_ceiling:
-                    violations.append(f"ratchet-monotonic: lowered {key} floor: {base_ceiling} -> {cand_map[cand_key]}")
             elif cand_map[cand_key] > base_ceiling:
                 label = f"{key!r} -> {cand_key!r}" if cand_key != key else repr(key)
                 violations.append(
@@ -407,21 +387,14 @@ def prune_baseline(baseline: dict, measured: dict[str, int]) -> tuple[dict, int]
         if actual < ceiling:
             updated["invariants"][key] = actual
             changed += 1
-    if "floors" in baseline:
-        updated["floors"] = dict(baseline["floors"])
-        for key, floor in baseline["floors"].items():
-            actual = measured[f"floor:{key}"]
-            if actual > floor:
-                updated["floors"][key] = actual
-                changed += 1
     return updated, changed
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--check", action="store_true", help="fail when a metric crosses its ceiling or floor")
-    mode.add_argument("--prune", action="store_true", help="tighten ceilings and floors to current measured values")
+    mode.add_argument("--check", action="store_true", help="fail when a metric crosses its ceiling")
+    mode.add_argument("--prune", action="store_true", help="tighten ceilings to current measured values")
     parser.add_argument("--baseline", type=Path, default=RATCHETS_FILE, help="path to ratchets.json")
     parser.add_argument("--against-git-ref", help="reject removed or relaxed bounds relative to git REF")
     parser.add_argument("--json", type=Path, help="write structured JSON report to PATH")

@@ -7,11 +7,9 @@ This runbook covers cutting and verifying immutable OhMyRASP releases across Git
 Each release (`v<MAJOR>.<MINOR>.<PATCH>` or `v<MAJOR>.<MINOR>.<PATCH>-<pre>.<n>`) publishes:
 
 **GitHub Release assets**:
-- Standard Java agents: `ohmyrasp-agent-java8.jar`, `ohmyrasp-agent-java11.jar`, `ohmyrasp-agent-java17.jar`, `ohmyrasp-agent-java21.jar`
-- Universal agent JAR, every Java line behind one launcher: `ohmyrasp-agent-all.jar`
-- Universal standalone daemonless shirudo Java upatch JAR, the default for a shirudo host: `ohmyrasp.jar`
-- Standalone daemonless shirudo Java upatch JARs, one per line: `ohmyrasp-java8.jar`, `ohmyrasp-java11.jar`, `ohmyrasp-java17.jar`, `ohmyrasp-java21.jar`
-- shirudo Beefile bundle: `ohmyrasp-shirudo-upatches-<version>.tar.gz` (the universal `ohmyrasp` package and the per-line package directories, with their `Beefile`s, `README.md`s, `build.sh` and staged JARs)
+- Java agent, one JAR for Java 8 and every later version: `ohmyrasp-agent-all.jar`
+- Standalone daemonless shirudo Java upatch JAR: `ohmyrasp.jar`
+- shirudo Beefile bundle: `ohmyrasp-shirudo-upatches-<version>.tar.gz` (the `ohmyrasp` package directory with its `Beefile`, `README.md`, `build.sh` and staged JAR, plus `README.md` and `verify-shirudo-upatch.sh`)
 - Rust host daemon: `ohmyrasp-daemon-linux-amd64.tar.gz`
 - Helm chart archive: `ohmyrasp-control-<version>.tgz`
 - Checksums: `SHA256SUMS.txt`
@@ -20,7 +18,7 @@ Each release (`v<MAJOR>.<MINOR>.<PATCH>` or `v<MAJOR>.<MINOR>.<PATCH>-<pre>.<n>`
 - Control-plane image (API, web console and migration binary): `ghcr.io/<namespace>/control-api:<version>` and `ghcr.io/<namespace>/control-api:sha-<short-sha>`
 - Helm chart: `oci://ghcr.io/<namespace>/charts/ohmyrasp-control` (`--version <version>`)
 - BuildKit SBOM and max-mode provenance attestations on the container image
-- GitHub signed provenance attestations for the control-plane image, Helm chart archive, Java agent JARs, shirudo upatch JARs and bundle, and daemon tarball
+- GitHub signed provenance attestations for the control-plane image, Helm chart archive, Java agent JAR, shirudo upatch JAR and bundle, and daemon tarball
 - Trivy CVE scan gate on `control-api` before packaging the Helm chart
 
 The GitHub Release publisher (`deploy/scripts/publish-github-release.sh`) is idempotent: a rerun updates notes, `--clobber`s assets, verifies the expected assets (`EXPECTED_ASSETS` in `release.yml`) are uploaded, marks pre-releases (`-*`) as prerelease without `Latest`, and reconciles `Latest` by SemVer so backfilling an older tag never steals `Latest` from a newer release.
@@ -62,7 +60,7 @@ deploy/scripts/validate-helm-manifests.sh
 deploy/scripts/validate-observability-assets.sh
 ```
 
-Before a release that changes agent code, replay the advisories the `ohmyrasp` package lists in `fixes` against the universal JAR. This is a manual step: it needs Docker, network to pull the `vulhub/*` images, and a Vulhub checkout.
+Before a release that changes agent code, replay the advisories the `ohmyrasp` package lists in `fixes` against `ohmyrasp-agent-all.jar`. This is a manual step: it needs Docker, network to pull the `vulhub/*` images, and a Vulhub checkout.
 
 ```bash
 OHMYRASP_VULHUB_ROOT=<vulhub-checkout> deploy/shirudo/replay-fixes.sh
@@ -70,7 +68,7 @@ OHMYRASP_VULHUB_ROOT=<vulhub-checkout> deploy/shirudo/replay-fixes.sh
 
 When every advisory passes, set `replayed` to the UTC date of the run on each entry of `deploy/shirudo/fixes.toml`, run `python3 deploy/shirudo/gen-readmes.py`, and commit the result. An advisory that fails stays out of `fixes.toml` until it passes. Only a block build lists `fixes`: `deploy/shirudo/ohmyrasp/build.sh --mode monitor` builds from a Beefile without it.
 
-If you have already staged the `ohmyrasp-<track>.jar` files under `deploy/shirudo/ohmyrasp-<track>/`, omit `--beefile-only` on `./deploy/shirudo/verify-shirudo-upatch.sh` (pass `--version <version>` if checking non-default Beefile versions) to validate the JAR manifests and `META-INF/ohmyrasp-shirudo.properties` as well.
+If you have already staged `ohmyrasp.jar` under `deploy/shirudo/ohmyrasp/` (`./deploy/shirudo/stage-jars.sh` does it), omit `--beefile-only` on `./deploy/shirudo/verify-shirudo-upatch.sh` (pass `--version <version>` if checking a non-default Beefile version) to validate the JAR manifest and `META-INF/ohmyrasp-shirudo.properties` as well.
 
 Update [CHANGELOG.md](../../CHANGELOG.md) if cutting a changelogged release, then create and push the tag:
 

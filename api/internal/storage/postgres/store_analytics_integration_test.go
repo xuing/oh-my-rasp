@@ -426,7 +426,7 @@ func TestOverviewFoldsActionPadding(t *testing.T) {
 // application it ingested for, for withOutboxCleanup to remove.
 func TestOverviewFoldsAlgorithmAliases(t *testing.T) {
 	store, admin := openStore(t)
-	const alias, canonical = "command_execution_shell_meta", "command_userinput"
+	const alias, canonical = "command_userinput", "command_grammar"
 	if control.CanonicalAlgorithm(alias) != canonical {
 		t.Fatalf("%s is no longer an alias of %s", alias, canonical)
 	}

@@ -1,0 +1,36 @@
+# The test classes of vertx that together show every kind of operation its complete suite shows.
+# Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
+# 33 of 78 classes, 273 of 575 seconds, 75 kinds.
+io.vertx.it.networklogging.Http2Test
+io.vertx.it.networklogging.Http3Test
+io.vertx.tests.addressresolver.ResolvingHttpClientTest
+io.vertx.tests.benchmark.Http1xServerConnectionTest
+io.vertx.tests.http.CompositeHttpServerTest
+io.vertx.tests.http.Http1xProxyTest
+io.vertx.tests.http.Http1xTest
+io.vertx.tests.http.Http2ClientResponseParserTest
+io.vertx.tests.http.Http2ClientTimeoutTest
+io.vertx.tests.http.Http2HAProxyTest
+io.vertx.tests.http.Http2MultiplexClientTest
+io.vertx.tests.http.Http2MultiplexServerTest
+io.vertx.tests.http.Http2MultiplexTest
+io.vertx.tests.http.HttpAlternativesTest
+io.vertx.tests.http.HttpClientResolverTest
+io.vertx.tests.http.HttpDomainSocketTest
+io.vertx.tests.http.HttpResponseExpectationTest
+io.vertx.tests.http.HttpsProxyTest
+io.vertx.tests.http.SharedHttpClientTest
+io.vertx.tests.http.VertxHttpRequestDecoderTest
+io.vertx.tests.http.compression.Http1xCompressionTest
+io.vertx.tests.http.fileupload.Http1xClientFileUploadTest
+io.vertx.tests.http.fileupload.Http2MultiplexServerFileUploadTest
+io.vertx.tests.http.http3.Http3ClientFileUploadTest
+io.vertx.tests.http.http3.Http3ServerTest
+io.vertx.tests.http.http3.Http3TracerTest
+io.vertx.tests.http.http3.Http3TracingTest
+io.vertx.tests.http.sendfile.Http2MultiplexSendFileTest
+io.vertx.tests.metrics.Http1xMetricsTest
+io.vertx.tests.metrics.Http1xWorkerMetricsTest
+io.vertx.tests.metrics.Http2MetricsTest
+io.vertx.tests.tls.Http2TLSTest
+io.vertx.tests.tracing.Http1xTracerTest

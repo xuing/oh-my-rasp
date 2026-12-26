@@ -8,16 +8,16 @@ This guide covers two ways to run OhMyRASP: downloading pre-built release artifa
 
 ### Option A: Pre-built releases
 
-Download immutable release artifacts from [GitHub Releases](https://github.com/xuing/oh-my-rasp/releases). Each release ships the artifacts listed in the [Release Runbook](runbooks/release.md) (the universal and per-line standard Java agent JARs, the universal and per-line standalone shirudo upatch JARs and the bundle, the Rust host daemon tarball, the Helm chart archive, and checksums) plus GHCR container images (`ghcr.io/<namespace>/control-api:<version>`, the API with the web console) and an OCI Helm chart (`oci://ghcr.io/<namespace>/charts/ohmyrasp-control`).
+Download immutable release artifacts from [GitHub Releases](https://github.com/xuing/oh-my-rasp/releases). Each release ships the artifacts listed in the [Release Runbook](runbooks/release.md) (the Java agent JAR, the standalone shirudo upatch JAR and its bundle, the Rust host daemon tarball, the Helm chart archive, and checksums) plus GHCR container images (`ghcr.io/<namespace>/control-api:<version>`, the API with the web console) and an OCI Helm chart (`oci://ghcr.io/<namespace>/charts/ohmyrasp-control`).
 
-Start with the universal agent JAR, `ohmyrasp-agent-all.jar`: it runs on Java 8 to 25 and starts the agent line that fits the JVM. To pin one line instead, pick the standard agent JAR that matches your JDK: `ohmyrasp-agent-java21.jar` (JDK 21 and JDK 25), `ohmyrasp-agent-java17.jar` (JDK 17), `ohmyrasp-agent-java11.jar` (JDK 11), `ohmyrasp-agent-java8.jar` (JDK 8). For shirudo, install the universal upatch `ohmyrasp` (`ohmyrasp.jar`); the per-line shirudo upatch JARs follow the same pattern (`ohmyrasp-{java21,java17,java11,java8}.jar`).
+The agent JAR is `ohmyrasp-agent-all.jar`: one file for Java 8 and every later version. For shirudo, install the `ohmyrasp` package (`ohmyrasp.jar`), which is the same agent with its settings baked in.
 
 Verify checksums and GitHub provenance attestations after downloading:
 
 ```bash
 VERSION="<version>"   # the release you downloaded, without the leading v
 sha256sum -c SHA256SUMS.txt
-gh attestation verify ohmyrasp-agent-java21.jar -R xuing/oh-my-rasp
+gh attestation verify ohmyrasp-agent-all.jar -R xuing/oh-my-rasp
 gh attestation verify "ohmyrasp-shirudo-upatches-${VERSION}.tar.gz" -R xuing/oh-my-rasp
 gh attestation verify ohmyrasp-daemon-linux-amd64.tar.gz -R xuing/oh-my-rasp
 gh attestation verify "ohmyrasp-control-${VERSION}.tgz" -R xuing/oh-my-rasp
@@ -170,39 +170,9 @@ docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
   gradle --no-daemon :agents:all:agentAllJar
 ```
 
-Output: `java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar`, the universal JAR for any supported Java. For a JAR that holds only the Java 21 and later line (JDK 21 and JDK 25), build `:agents:java21:agentJava21Jar` instead (`java-agent/agents/java21/build/libs/ohmyrasp-agent-java21.jar`).
+Output: `java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar`, the JAR to attach on any supported Java.
 
-> **Note:** Always use the shaded fat JAR produced by `agentAllJar` or `agentJava{8,11,17,21}Jar`. The thin JAR (`ohmyrasp-agent-java21-thin.jar`) produced by the plain `jar` task lacks relocated ASM dependencies.
-
-#### Per-line agents (Java 8 / 11 / 17 / 21+)
-
-Run these from `java-agent/` with `GRADLE_IMAGE` set as above.
-
-```bash
-# Java 8:
-docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
-  -v "$PWD":/workspace -w /workspace "$GRADLE_IMAGE" \
-  gradle --no-daemon :agents:java8:agentJava8Jar
-# Output: java-agent/agents/java8/build/libs/ohmyrasp-agent-java8.jar
-
-# Java 11:
-docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
-  -v "$PWD":/workspace -w /workspace "$GRADLE_IMAGE" \
-  gradle --no-daemon :agents:java11:agentJava11Jar
-# Output: java-agent/agents/java11/build/libs/ohmyrasp-agent-java11.jar
-
-# Java 17:
-docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
-  -v "$PWD":/workspace -w /workspace "$GRADLE_IMAGE" \
-  gradle --no-daemon :agents:java17:agentJava17Jar
-# Output: java-agent/agents/java17/build/libs/ohmyrasp-agent-java17.jar
-
-# Java 21+ (JDK 21 and JDK 25):
-docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
-  -v "$PWD":/workspace -w /workspace "$GRADLE_IMAGE" \
-  gradle --no-daemon :agents:java21:agentJava21Jar
-# Output: java-agent/agents/java21/build/libs/ohmyrasp-agent-java21.jar
-```
+> **Note:** Always attach the JAR that `agentAllJar` builds. The plain `jar` task of `agents/java21` packs Java 21 classes without the ASM library the agent needs, so its JAR cannot run as an agent.
 
 ### Attach the agent: standalone mode
 
@@ -223,7 +193,7 @@ echo '{"mode":"block"}' > /tmp/ohmyrasp-control.json
 
 ### Attach the agent: daemonless shirudo mode
 
-For immutable, daemonless deployments without `/tmp/ohmyrasp-control.json` or `/tmp/ohmyrasp-events.jsonl`, install the universal shirudo upatch `ohmyrasp` (`ohmyrasp.jar`, built by `:agents:all:shirudoUpatchJar`): every JVM on the host gets the line that fits its Java version. Hosts pinned to one Java version can use the per-line upatch JARs (`ohmyrasp-{java8,java11,java17,java21}.jar`) built via `:agents:java{8,11,17,21}:shirudoUpatchJar`. They embed signed `META-INF/ohmyrasp-shirudo.properties` (`standalone=true`, `lock_config=true`, `mode=block`, `control=none`, `log=stderr`, `latency_sample=0`), start zero background threads by default (no control poller, and no file-writer thread unless `log` is overridden to a file at start-up), and install via `shirudo bpm install` or `-javaagent:/run/shirudo-java/<name>.jar`. See [Shirudo Java Upatches](../deploy/shirudo/README.md).
+For immutable, daemonless deployments without `/tmp/ohmyrasp-control.json` or `/tmp/ohmyrasp-events.jsonl`, install the shirudo upatch `ohmyrasp` (`ohmyrasp.jar`, built by `:agents:all:shirudoUpatchJar`): it protects every JVM on the host from Java 8 on. The JAR embeds signed `META-INF/ohmyrasp-shirudo.properties` (`standalone=true`, `lock_config=true`, `mode=block`, `outside_request=block`, `control=none`, `log=stderr`, `latency_sample=0`), starts zero background threads by default (no control poller, and no file-writer thread unless `log` is overridden to a file at start-up), and installs via `shirudo bpm install` or `-javaagent:/run/shirudo-java/ohmyrasp.jar`. See [Shirudo Java Upatches](../deploy/shirudo/README.md).
 
 ### Attach the agent: connected to the control plane
 
@@ -285,13 +255,13 @@ curl -i -G --data-urlencode "value=' OR '1'='1" \
   "http://localhost:${OHMYRASP_DEMO_PORT:-18090}/rasp/sql"
 ```
 
-Expected result: `HTTP/1.1 302` with `Location: /rasp/blocked?hook=sql&algorithm=sql_userinput&...`. Inspect the logged `sql_userinput` block event from the daemon API or view it in a browser at `http://localhost:7070`:
+Expected result: `HTTP/1.1 302` with `Location: /rasp/blocked?hook=sql&algorithm=query_grammar&...`. The request decided the grammar of a query, not only a value in it ([how the agent decides](detection.md)). Inspect the logged `query_grammar` block event from the daemon API or view it in a browser at `http://localhost:7070`:
 
 ```bash
 curl -s "http://localhost:${OHMYRASP_DAEMON_CONSOLE_PORT:-7070}/api/events?limit=5"
 ```
 
-If the request returns `200 rows=1`, the volume still holds `monitor` from an earlier run or a console switch. Reset the volume with `docker compose -f docker-compose.daemon.yml down -v`.
+If the request returns `200 rows=2`, the volume still holds `monitor` from an earlier run or a console switch. Reset the volume with `docker compose -f docker-compose.daemon.yml down -v`.
 
 Open `http://localhost:7070` in a browser. The daemon console shows the attack log, a switch for the mode, and switches for the detection algorithms that fired most often. The **Business latency impact** panel shows percentiles of the time that single hook calls took. The samples come from live traffic, including the demo's health check.
 
@@ -312,16 +282,7 @@ docker compose up -d --build
 | 10 | `http://localhost:18082/rasp/ui` | `http://localhost:18083/rasp/ui` |
 | 11 | `http://localhost:18084/rasp/ui` | `http://localhost:18085/rasp/ui` |
 
-`/rasp/ui` fires test cases across SQL injection, command injection, JNDI/Log4Shell, deserialization, XXE, file read/write, SSRF, Base64 AVX-512 tail-underflow, and expression injection (OGNL/SpEL/FreeMarker) covering the algorithm signatures asserted in the acceptance scripts listed in [DETECTION-COVERAGE.md](../java-agent/docs/DETECTION-COVERAGE.md).
-
-### Option C: Automated acceptance script
-
-```bash
-cd java-agent
-bash acceptance/runtime/java25.sh
-```
-
-This builds the agent and playground WARs (`playground` and `playgrounds/javax`), starts all three Tomcat baseline/protected pairs, runs the attack suite, and verifies that protected ports redirect to `/rasp/blocked` and emit the expected NDJSON records while baselines do not.
+`/rasp/ui` lists test cases for SQL and command injection, JNDI, deserialization, XXE, file access, SSRF and expression injection. Each has an attack and an ordinary request, and you can change what is sent. On a protected port, a blocked attack leads to `/rasp/blocked`, and its event is in `java-agent/logs/tomcat{9,10,11}-protected/events.jsonl`.
 
 ## 5. Local Development Setup
 

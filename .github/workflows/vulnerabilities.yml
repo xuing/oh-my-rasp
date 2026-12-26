@@ -1,0 +1,38 @@
+name: vulnerabilities
+
+# Builds the list of all known Java vulnerabilities again every day, from public sources. The run fails when CISA has
+# added one that is used in real attacks and java-agent/vulnerabilities/exploited.tsv does not say what the agent does
+# about it, or when there is a new kind of vulnerability that no card is about. The summary of the run names them.
+# java-agent/vulnerabilities/README.md says what to do then. The run commits nothing and opens no issue.
+
+on:
+  schedule:
+    # 05:41 UTC, after the databases have been written for the day before
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-list:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the records
+        run: python3 java-agent/vulnerabilities/download.py "$RUNNER_TEMP/downloads"
+      - name: Build the list and look for what has no answer
+        run: |
+          python3 java-agent/vulnerabilities/build.py "$RUNNER_TEMP/downloads" "$RUNNER_TEMP/known-java-vulnerabilities.csv" --check > report.txt && status=0 || status=$?
+          { echo '```'; cat report.txt; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Keep the list
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: known-java-vulnerabilities
+          path: ${{ runner.temp }}/known-java-vulnerabilities.csv
+          retention-days: 14

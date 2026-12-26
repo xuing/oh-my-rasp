@@ -1,0 +1,36 @@
+# The test classes of curator that together show every kind of operation its complete suite shows.
+# Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
+# 33 of 86 classes, 895 of 2840 seconds, 40 kinds.
+org.apache.curator.framework.imps.TestFramework
+org.apache.curator.framework.imps.TestNeverConnected
+org.apache.curator.framework.imps.TestReadOnly
+org.apache.curator.framework.imps.TestReconfiguration
+org.apache.curator.framework.imps.TestTempFramework
+org.apache.curator.framework.recipes.atomic.TestCachedAtomicCounter
+org.apache.curator.framework.recipes.atomic.TestDistributedAtomicLong
+org.apache.curator.framework.recipes.barriers.TestDistributedBarrier
+org.apache.curator.framework.recipes.barriers.TestDistributedDoubleBarrier
+org.apache.curator.framework.recipes.cache.TestCuratorCacheBridge
+org.apache.curator.framework.recipes.cache.TestCuratorCacheEventOrdering
+org.apache.curator.framework.recipes.cache.TestCuratorCacheWrappers
+org.apache.curator.framework.recipes.cache.TestNodeCache
+org.apache.curator.framework.recipes.cache.TestPathChildrenCacheInCluster
+org.apache.curator.framework.recipes.cache.TestTreeCacheIteratorAndSize
+org.apache.curator.framework.recipes.cache.TestTreeCacheRandomTree
+org.apache.curator.framework.recipes.leader.TestLeaderLatch
+org.apache.curator.framework.recipes.leader.TestLeaderLatchCluster
+org.apache.curator.framework.recipes.leader.TestLeaderSelectorEdges
+org.apache.curator.framework.recipes.locks.TestInterProcessMultiMutex
+org.apache.curator.framework.recipes.locks.TestInterProcessSemaphoreMutex
+org.apache.curator.framework.recipes.locks.TestLockACLs
+org.apache.curator.framework.recipes.nodes.TestGroupMember
+org.apache.curator.framework.recipes.queue.TestDistributedDelayQueue
+org.apache.curator.framework.recipes.queue.TestDistributedIdQueue
+org.apache.curator.framework.recipes.queue.TestDistributedPriorityQueue
+org.apache.curator.framework.recipes.queue.TestLongNetworkPartition
+org.apache.curator.framework.recipes.queue.TestQueueSharder
+org.apache.curator.framework.recipes.queue.TestSimpleDistributedQueue
+org.apache.curator.framework.recipes.shared.TestSharedCount
+org.apache.curator.framework.schema.TestSchema
+org.apache.curator.framework.state.TestCircuitBreaker
+org.apache.curator.framework.state.TestCircuitBreakingConnectionStateListener

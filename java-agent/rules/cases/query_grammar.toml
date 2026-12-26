@@ -1,0 +1,242 @@
+# The request writes more than a value into a query.
+
+[[case]]
+name = "name-that-closes-its-quote"
+kind = "attack"
+op = "h2.execute"
+args = { text = "SELECT * FROM people WHERE name = 'Anna' OR '1'='1'" }
+request = { uri = "/people", params = { name = "Anna' OR '1'='1" } }
+
+[[case]]
+name = "the-same-from-somebody-who-logged-in"
+kind = "attack"
+op = "sql.execute"
+args = { sql = "SELECT * FROM people WHERE name = 'Anna' OR '1'='1'" }
+request = { client = "let-in", uri = "/people", json = { name = "Anna' OR '1'='1" } }
+
+[[case]]
+name = "number-that-goes-on"
+kind = "attack"
+op = "sql.execute"
+args = { sql = "SELECT * FROM orders WHERE id = 7 OR 1=1" }
+request = { uri = "/orders", params = { id = "7 OR 1=1" } }
+
+[[case]]
+name = "column-that-is-a-query"
+kind = "attack"
+op = "sql.execute"
+args = { sql = "SELECT * FROM orders ORDER BY (CASE WHEN (SELECT 1)=1 THEN id ELSE total END) DESC" }
+request = { uri = "/orders", params = { sort = "(CASE WHEN (SELECT 1)=1 THEN id ELSE total END)" } }
+
+[[case]]
+name = "filter-that-closes-a-literal"
+kind = "attack"
+# GeoServer, CVE-2023-25157
+op = "sql.execute"
+args = { sql = "SELECT count(*) FROM example WHERE name::text LIKE 'x') = true and 1=(SELECT CAST ((SELECT version()) AS integer)) -- %' = true" }
+request = { uri = "/geoserver/ows", params = { CQL_FILTER = "strStartsWith(name,'x'') = true and 1=(SELECT CAST ((SELECT version()) AS integer)) -- ') = true" } }
+
+[[case]]
+name = "name-in-an-xml-query"
+kind = "attack"
+op = "xpath.evaluate"
+args = { expression = "/r/item[. = 'x' or '1'='1']" }
+request = { params = { item = "x' or '1'='1" } }
+
+[[case]]
+name = "query-of-somebody-who-is-not-logged-in"
+kind = "attack"
+op = "h2.execute"
+args = { text = "SELECT name, city FROM people WHERE name LIKE 'A%'" }
+request = { client = "stranger", method = "POST", uri = "/console/query", params = { sql = "SELECT name, city FROM people WHERE name LIKE 'A%'" } }
+
+[[case]]
+name = "query-console-for-somebody-who-logged-in"
+kind = "attack"
+expect = "log"
+why = "A console for a database is there to send the queries that its user writes."
+op = "h2.execute"
+args = { text = "SELECT name, city FROM people WHERE name LIKE 'A%'" }
+request = { client = "let-in", method = "POST", uri = "/console/query", params = { sql = "SELECT name, city FROM people WHERE name LIKE 'A%'" } }
+
+[[case]]
+name = "query-for-a-program-without-a-login"
+kind = "attack"
+expect = "log"
+why = "A server that is asked in SQL gets whole queries from its clients, and nothing says that this one may not ask."
+op = "sql.execute"
+args = { sql = "SELECT name, city FROM people WHERE name LIKE 'A%'" }
+request = { method = "POST", uri = "/query", params = { sql = "SELECT name, city FROM people WHERE name LIKE 'A%'" } }
+
+[[case]]
+name = "benign-name"
+kind = "benign"
+op = "h2.execute"
+args = { text = "SELECT * FROM people WHERE name = 'Anna'" }
+request = { uri = "/people", params = { name = "Anna" } }
+
+[[case]]
+name = "benign-form-with-which-a-payment-service-sends-somebody-back"
+kind = "benign"
+op = "h2.execute"
+args = { text = "SELECT * FROM people WHERE name = 'Anna'" }
+request = { client = "let-in", method = "POST", uri = "/paid", headers = { Sec-Fetch-Site = "cross-site" }, params = { name = "Anna", paid = "12.50" } }
+
+[[case]]
+name = "benign-name-with-a-quote-that-the-program-doubles"
+kind = "benign"
+op = "h2.execute"
+args = { text = "SELECT * FROM people WHERE name = 'O''Brien'" }
+request = { uri = "/people", params = { name = "O'Brien" } }
+
+[[case]]
+name = "benign-text-about-queries"
+kind = "benign"
+op = "h2.execute"
+args = { text = "INSERT INTO people VALUES ('how to: SELECT * FROM t WHERE 1=1 -- x', 'Leiden')" }
+request = { json = { title = "how to: SELECT * FROM t WHERE 1=1 -- x" } }
+
+[[case]]
+name = "benign-column-to-sort-by"
+kind = "benign"
+op = "h2.execute"
+args = { text = "SELECT * FROM people ORDER BY city DESC" }
+request = { uri = "/people", params = { sort = "city" } }
+
+[[case]]
+name = "benign-query-of-the-program-that-reads-like-an-attack"
+kind = "benign"
+op = "h2.execute"
+args = { text = "SELECT * FROM people WHERE 1=1 OR 1=1" }
+request = { uri = "/people", params = { id = "7" } }
+
+[[case]]
+name = "benign-xml-query"
+kind = "benign"
+op = "xpath.evaluate"
+args = { expression = "count(/r/item[. = 'weekly'])" }
+request = { params = { item = "weekly" } }
+
+[[case]]
+name = "question-in-a-template-of-somebody-who-logged-in"
+kind = "attack"
+expect = "log"
+also = ["write_code"]
+why = "A wiki lets people write scripts into its pages, and such a script asks the wiki for other pages."
+# XWiki puts the beginning in front of the condition. Velocity reads a template first and runs it later.
+op = "velocity.merge"
+args = { text = "#set($found = $person.having(\"where city = 'Leiden' order by name desc\")) $found" }
+request = { client = "let-in", uri = "/preview", params = { page = "#set($found = $person.having(\"where city = 'Leiden' order by name desc\")) $found" } }
+
+[[case]]
+name = "statement-with-a-place-that-the-program-filled-in"
+kind = "attack"
+expect = "log"
+why = "Schedulers and reports let people leave places open in their own statements, and the program puts a value there."
+# DolphinScheduler, an SQL task
+op = "sql.execute"
+args = { sql = "SELECT state, count(*) AS size FROM orders WHERE state <> 'closed' GROUP BY state ORDER BY 2 DESC" }
+request = { client = "let-in", uri = "/tasks", json = { name = "daily", sql = "SELECT state, count(*) AS size FROM orders WHERE state <> '${who}' GROUP BY state ORDER BY 2 DESC" } }
+
+[[case]]
+name = "statement-behind-a-comment-that-says-who-asked"
+kind = "attack"
+expect = "log"
+why = "A console for a database is there to send the queries that its user writes, and this one notes who asked."
+# Metabase, a native question
+op = "sql.execute"
+args = { sql = "-- Metabase:: userID: 1 queryType: native queryHash: 762c5f\nSELECT name, city FROM people WHERE name LIKE 'A%'" }
+request = { client = "let-in", uri = "/api/dataset", json = { query = "SELECT name, city FROM people WHERE name LIKE 'A%'" } }
+
+[[case]]
+name = "value-that-goes-beyond-the-place-in-a-statement"
+kind = "attack"
+op = "sql.execute"
+args = { sql = "SELECT state FROM orders WHERE state = 'x' OR lower('a') = 'a'" }
+request = { client = "let-in", uri = "/reports", params = { sql = "SELECT state FROM orders WHERE state = '${who}'", who = "x' OR lower('a') = 'a" } }
+
+[[case]]
+name = "star-as-a-name-in-a-directory"
+kind = "attack"
+# CVE-2015-1169 (Apereo CAS), CVE-2022-24832 (GoCD): whoever logs in as a star is the first one in the directory
+op = "ldap.filter"
+args = { text = "(&(objectClass=person)(uid=*))" }
+request = { uri = "/login", params = { username = "*", password = "x" } }
+
+[[case]]
+name = "name-that-closes-the-filter-of-a-directory"
+kind = "attack"
+op = "ldap.filter"
+args = { text = "(&(uid=kim)(|(uid=*))(role=user))" }
+request = { client = "let-in", uri = "/people", params = { user = "kim)(|(uid=*)" } }
+
+[[case]]
+name = "filter-of-an-administrator-for-a-directory"
+kind = "attack"
+expect = "log"
+why = "Products that let people in from a directory have a field for a filter of one's own."
+# Nexus Repository, the field User filter, which stands between parentheses of the program
+op = "ldap.filter"
+args = { text = "(&(objectClass=inetOrgPerson)(uid=*)(|(uid=fry)(uid=leela)))" }
+request = { client = "let-in", uri = "/settings/ldap", json = { userLdapFilter = "|(uid=fry)(uid=leela)" } }
+
+[[case]]
+name = "benign-name-in-a-directory-that-holds-equals-signs"
+kind = "benign"
+# Jenkins, the button Test LDAP settings
+op = "ldap.filter"
+args = { text = "(|(member=cn=Philip J. Fry,ou=people,dc=example,dc=com)(memberUid=fry))" }
+request = { client = "stranger", uri = "/validate", params = { base = "ou=people,dc=example,dc=com", user = "fry" } }
+
+[[case]]
+name = "benign-domain-in-front-of-a-name-in-a-directory"
+kind = "benign"
+op = "ldap.filter"
+args = { text = '(sAMAccountName=CORP\5ckim)' }
+request = { client = "stranger", uri = "/login", params = { username = 'CORP\kim' } }
+
+[[case]]
+name = "benign-filter-in-another-language"
+kind = "benign"
+# GeoServer writes the statement itself
+op = "sql.execute"
+args = { sql = "SELECT count(*) AS gt_result_ FROM (SELECT * FROM \"public\".\"places\" WHERE (lower(\"name\") LIKE '%brien%' OR (\"name\" = 'a < b; SELECT 1 -- x' AND \"name\" IS NOT NULL )) LIMIT 1000000) gt_limited_" }
+request = { client = "stranger", uri = "/geoserver/ows", params = { CQL_FILTER = "strToLowerCase(name) LIKE '%brien%' OR name = 'a < b; SELECT 1 -- x'" } }
+
+[[case]]
+name = "benign-comparison-from-a-list"
+kind = "benign"
+op = "sql.execute"
+args = { sql = "SELECT id FROM orders WHERE size >= 5" }
+request = { client = "stranger", uri = "/orders", params = { how = ">=", size = "5" } }
+
+[[case]]
+name = "benign-test-of-a-connection-while-somebody-writes-about-one"
+kind = "benign"
+# SonarQube, a comment with an example in it
+op = "sql.execute"
+args = { sql = "SELECT 1" }
+request = { client = "stranger", uri = "/comments", params = { text = "How do I test a connection?\n```\nSELECT 1 -- like this?\n```" } }
+
+[[case]]
+name = "benign-words-about-queries-that-the-program-uses-too"
+kind = "benign"
+# Flowable, a field of a form. MyBatis reads the statement from a file, so no code of the program holds its words.
+op = "sql.execute"
+args = { sql = "SELECT RES.* from ACT_RU_TASK RES WHERE RES.NAME_ like '%order%' and exists ( select 1 from ACT_RU_VARIABLE V WHERE RES.PROC_INST_ID_ = V.PROC_INST_ID_ and (V.TEXT_ = 'x' ) ) order by RES.ID_ asc" }
+request = { client = "stranger", method = "POST", uri = "/tasks", params = { note = "It's a < b; 50% off -- ${1+1} | SELECT 1; count(*) is slow" } }
+
+[[case]]
+name = "benign-test-of-a-pool-that-a-driver-goes-on-from"
+kind = "benign"
+# The driver of PostgreSQL asks for the columns of a table by its number.
+op = "sql.execute"
+args = { sql = "SELECT c.oid, a.attnum FROM pg_catalog.pg_class c JOIN (SELECT 16385 AS oid , 1 AS attnum) vals ON (c.oid = vals.oid)" }
+request = { client = "stranger", method = "POST", uri = "/pools", json = { name = "reports", validationQuery = "SELECT 1" } }
+
+[[case]]
+name = "call-in-place-of-a-number"
+kind = "attack"
+op = "sql.execute"
+args = { sql = "SELECT name FROM people WHERE id = sleep(9) AND state = 1" }
+request = { uri = "/people", params = { id = "sleep(9)" } }

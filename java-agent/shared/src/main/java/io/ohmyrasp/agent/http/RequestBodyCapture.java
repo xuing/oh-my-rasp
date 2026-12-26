@@ -1,339 +1,177 @@
 package io.ohmyrasp.agent.http;
 
+import io.ohmyrasp.agent.hook.NotOurs;
+import io.ohmyrasp.agent.hookmiss.HookMisses;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 
 /**
- * The request-body hooks of every agent line: which thread serves a request, and what its body read calls
+ * The request-body hooks: which thread serves a request, and what its body read calls
  * returned (see {@link RequestBody}). {@link RequestBodyVisitor} injects {@link #enter} at the start of each
- * read method of a servlet input stream (or container reader), an exit call with the read's result at each
- * return and {@link #abort} where the read throws; the engines call the lifetime methods from their servlet entry
- * and exit.
+ * read method of a servlet input stream (or container reader) and an exit call with the read's result at each
+ * return; where the read throws, the injected code empties what {@link #enter} gave out. {@link #begin} and {@link #end} are
+ * called where the request enters the program and where it leaves.
  *
  * <p>Costs on an application thread: a read on a thread that serves no request is one thread-local read and a
- * branch in {@link #enter} and in its exit; one past the cap or after the body completed adds a counter.
+ * branch in {@link #enter} and a branch in its exit, and so is one past the cap or after the body completed.
  * A read inside another recorded read (a wrapper's read calling the container's, or a stream's read(byte[])
  * calling its own read()) records nothing: only the outermost read on the thread does. A read of another
  * stream than the one whose read first returned data inside the request (a mock stream, a replay of cached
  * bytes, another request's stream) records nothing either.
  *
- * <p>A dispatch of a distinct request inside another one (its request object is neither the outer one nor a
- * wrapper around it, nor wrapped by it) gets a recorder of its own while it lasts, and the outer request's
- * recorder is current again when it leaves: one request's body is never decided under another's dispatch.
- *
- * <p>Nothing here throws to the application, except {@link #enter} with the block the engine latched by
- * {@link #deny}, and only for a read of the stream whose data the blocked request recorded, outside the
- * agent's own inspection: a failure while recording stops recording for the request.
- * The exit methods return true when the read completed a body that has a state no decision has seen,
- * and the engine then decides the rules that read the body.
+ * <p>Nothing here throws to the application, except {@link #enter} with the block latched by {@link #deny}, only for
+ * a read of the stream whose data the blocked request recorded, and what {@link NotOurs} passes on. A failure while
+ * recording stops recording for the request, whose body counts as cut from then on. The exit methods return true when
+ * the read completed a body that has a state no decision has seen, and the engine then decides the rules that read the
+ * body.
  */
 public final class RequestBodyCapture {
   private static final ThreadLocal<RequestBody> CURRENT = new ThreadLocal<RequestBody>();
 
   private RequestBodyCapture() {}
 
-  // ---- lifetime, from the engines' servlet entry and exit ------------------------------------------------------
-
-  private static final ThreadLocal<ServletDispatchScope<?, ?>> DENIAL_SCOPE =
-      new ThreadLocal<ServletDispatchScope<?, ?>>();
-
-  public static void rememberParameterDenial(ServletDispatchScope<?, ?> scope, RuntimeException block) {
-    scope.rememberParameterDenial(block);
-    DENIAL_SCOPE.set(scope);
-  }
-
-  public static RuntimeException parameterDenial() {
-    ServletDispatchScope<?, ?> scope = DENIAL_SCOPE.get();
-    return scope == null ? null : scope.currentParameterDenial();
-  }
-
-  public static RuntimeException parameterDenial(Object receiver) {
-    ServletDispatchScope<?, ?> scope = DENIAL_SCOPE.get();
-    return scope == null ? null : scope.parameterDenial(receiver);
-  }
-
-  public static void clearParameterDenial() {
-    DENIAL_SCOPE.remove();
-  }
-
-  /** Called before a servlet multipart lookup can consume or return any parts. */
-  public static void beforePartLookup(Object receiver) {
-    if (io.ohmyrasp.agent.hook.HookActivation.inactive()) return;
-    ServletDispatchScope<?, ?> scope = DENIAL_SCOPE.get();
-    if (scope == null || !MultipartFilename.servletRequest(receiver)) return;
-    RuntimeException block = scope.parameterDenial(receiver);
-    if (block != null) throw block;
-  }
-
-  /**
-   * A servlet dispatch was entered on this thread and is being inspected: reads from now until
-   * {@link #applicationEntered} are the agent's own (a parameter lookup can make the container read a form
-   * body) and are not recorded.
-   */
-  public static void dispatchEntered() {
+  /** This thread serves {@code servletRequest} from now on. What it reads of the body is recorded. */
+  public static void begin(Object servletRequest) {
     RequestBody body = CURRENT.get();
-    if (body == null) return;
-    body.dispatches++;
-    body.inspecting(true);
+    if (body == null) CURRENT.set(body = new RequestBody()); // once per thread; reused by every later request on it
+    body.start(servletRequest);
   }
 
-  /**
-   * The application runs inside the dispatch. The outermost dispatch of a request starts recording for
-   * {@code servletRequest} when {@code record} (detection is on); an inner dispatch of the same request resumes
-   * the request's recorder, and one of a distinct request starts a recorder of its own until it leaves.
-   */
-  public static void applicationEntered(boolean outermost, Object servletRequest, boolean record) {
+  /** The request is over, and nothing of its body stays. */
+  public static void end() {
     RequestBody body = CURRENT.get();
-    if (outermost) {
-      if (body != null) body = root(body);
-      if (!record) {
-        if (body != null) body.end();
-        return;
-      }
-      if (body == null) {
-        body = new RequestBody(); // once per thread; reused by every later request on it
-      }
-      CURRENT.set(body);
-      body.start(servletRequest);
-    } else if (body != null) {
-      body.inspecting(false);
-      if (record && body.active() && servletRequest != null
-          && !sameRequest(body.servletRequest(), servletRequest)) {
-        // This dispatch belongs to the inner recorder from now on.
-        body.dispatches--;
-        RequestBody inner = new RequestBody();
-        inner.parent = body;
-        inner.start(servletRequest);
-        CURRENT.set(inner);
-      }
-    }
+    if (body != null) body.end();
   }
 
-  /**
-   * A dispatch left; when it was the outermost ({@code requestEnded}), the request's record is dropped, and
-   * when it was the last of a distinct inner request, the outer request's recorder is current again.
-   */
-  public static void dispatchExited(boolean requestEnded) {
-    RequestBody body = CURRENT.get();
-    if (body == null) return;
-    if (requestEnded) {
-      while (body.parent != null) {
-        RequestBody outer = body.parent;
-        body.parent = null;
-        body.end();
-        body = outer;
-      }
-      CURRENT.set(body);
-      body.end();
-      return;
-    }
-    if (body.dispatches > 0) body.dispatches--;
-    if (body.dispatches == 0 && body.parent != null) {
-      RequestBody outer = body.parent;
-      body.parent = null;
-      body.end();
-      CURRENT.set(outer);
-      outer.inspecting(false);
-    } else {
-      body.inspecting(false);
-    }
-  }
-
-  /** The body of the request this thread serves, or null outside a request. */
+  /** The body of the request this thread serves, or null when it never served one. */
   public static RequestBody current() {
     return CURRENT.get();
   }
 
-  /** The recorder itself is retained between requests on a worker thread. */
-  public static boolean active() {
-    RequestBody body = CURRENT.get();
-    return body != null && body.active();
-  }
-
-  private static RequestBody root(RequestBody body) {
-    RequestBody outermost = body;
-    while (outermost.parent != null) {
-      RequestBody outer = outermost.parent;
-      outermost.parent = null;
-      outermost.end();
-      outermost = outer;
-    }
-    return outermost;
-  }
-
-  /** A servlet dispatch can reuse the recorder for the same request or one of its API wrappers. */
-  static boolean sameRequest(Object outer, Object inner) {
-    return outer == null || inner == null || MultipartFilename.relatedRequests(outer, inner);
-  }
-
   /**
-   * At the start of a read of {@code source}: the recorder when this read is the outermost one of a request and
+   * At the start of a read of {@code source}: what the read hands in at its end when it is the outermost one of a request and
    * {@code source} is the stream or reader the request reads its body from (or, before any read returned data,
-   * may be), else null. After a block on the request's body, every read of that stream throws the block again
-   * (not a read of another stream, and not the agent's own reads while it inspects a dispatch).
+   * may be), else null. After a block on the request's body, every read of that stream throws the block again.
    */
-  public static Object enter(Object source) {
+  public static Object[] enter(Object source) {
     RequestBody body = CURRENT.get();
     if (body == null) return null;
     RuntimeException denial = body.denial;
-    if (denial != null && !body.inspecting() && body.owns(source)) throw denial;
-    return body.claim(source) ? body : null;
+    if (denial != null && body.owns(source)) throw denial;
+    return body.claim(source);
   }
 
   /** {@link #enter} for a read into an NIO buffer: notes where the buffer stood, where the read puts its data. */
-  public static Object enter(Object source, Buffer buffer) {
-    Object token = enter(source);
-    if (token != null) ((RequestBody) token).bufferStart = buffer == null ? -1 : buffer.position();
+  public static Object[] enter(Object source, Buffer buffer) {
+    int start = buffer == null ? -1 : buffer.position();
+    Object[] token = enter(source);
+    if (token != null) ((RequestBody) token[0]).bufferStart = start;
     return token;
   }
 
-  /** A read threw: when it held the claim, the recorder is free for the request's next read. */
-  public static void abort() {
-    try {
-      RequestBody body = CURRENT.get();
-      if (body != null) body.abort();
-    } catch (Throwable ignored) {
-      // The application's own throwable goes on.
-    }
-  }
-
   /**
-   * The engine blocked the request on its body: from now until the request ends, every read of the stream the
-   * request's body was recorded from throws {@code block}, and {@link #denial} returns it to the engine's hooks.
+   * The request was refused: from now until it ends, every read of the stream its body was recorded from
+   * throws {@code block}.
    */
   public static void deny(RuntimeException block) {
     RequestBody body = CURRENT.get();
     if (body != null && body.active() && body.denial == null) body.denial = block;
   }
 
-  /** The block the current request's body was denied with, or null. */
-  public static RuntimeException denial() {
-    RequestBody body = CURRENT.get();
-    return body == null ? null : body.denial;
+  /** The recorder of the read that hands in {@code token}, which begins to record, or null when the read is not recorded. */
+  private static RequestBody recorder(Object[] token) {
+    RequestBody body = token == null ? null : (RequestBody) token[0];
+    if (body != null) body.recording = true;
+    return body;
   }
 
-  /** A read that holds no claim returned. */
-  private static boolean unclaimed() {
-    try {
-      RequestBody body = CURRENT.get();
-      if (body != null) body.leave();
-    } catch (Throwable ignored) {
-      // The next request on the thread starts from a clean recorder.
-    }
-    return false;
+  /** What was recorded stays, and the body counts as cut. The request is looked at once more because of that. */
+  private static boolean failed(RequestBody body, Throwable failure) {
+    // The read ends with it then, and that a record broke off is seen later.
+    NotOurs.passOn(failure);
+    HookMisses.failed("requestBody", failure);
+    body.breakOff();
+    return true;
   }
 
-  private static void release(RequestBody body) {
+  public static boolean exitByte(int result, Object[] token) {
+    RequestBody body = recorder(token);
+    if (body == null) return false;
     try {
-      body.release();
-    } catch (Throwable ignored) {
-      // As above.
-    }
-  }
-
-  public static boolean exitByte(int result, Object token) {
-    if (token == null) return unclaimed();
-    RequestBody body = (RequestBody) token;
-    try {
-      return body.recordByte(result);
+      return body.release(body.recordByte(result));
     } catch (Throwable failure) {
-      return stop(body);
-    } finally {
-      release(body);
+      return failed(body, failure);
     }
   }
 
-  public static boolean exitBytes(int result, Object token, byte[] buffer, int offset) {
-    if (token == null) return unclaimed();
-    RequestBody body = (RequestBody) token;
+  public static boolean exitBytes(int result, Object[] token, byte[] buffer, int offset) {
+    RequestBody body = recorder(token);
+    if (body == null) return false;
     try {
-      return body.recordBytes(buffer, offset, result);
+      return body.release(body.recordBytes(buffer, offset, result));
     } catch (Throwable failure) {
-      return stop(body);
-    } finally {
-      release(body);
+      return failed(body, failure);
     }
   }
 
-  public static boolean exitBuffer(int result, Object token, ByteBuffer buffer) {
-    if (token == null) return unclaimed();
-    RequestBody body = (RequestBody) token;
+  public static boolean exitBuffer(int result, Object[] token, ByteBuffer buffer) {
+    RequestBody body = recorder(token);
+    if (body == null) return false;
     try {
-      return body.recordBuffer(buffer, result);
+      return body.release(body.recordBuffer(buffer, result));
     } catch (Throwable failure) {
-      return stop(body);
-    } finally {
-      release(body);
+      return failed(body, failure);
     }
   }
 
-  public static boolean exitAll(byte[] result, Object token, boolean toEnd) {
-    if (token == null) return unclaimed();
-    RequestBody body = (RequestBody) token;
+  public static boolean exitAll(byte[] result, Object[] token, boolean toEnd) {
+    RequestBody body = recorder(token);
+    if (body == null) return false;
     try {
-      return body.recordAll(result, toEnd);
+      return body.release(body.recordAll(result, toEnd));
     } catch (Throwable failure) {
-      return stop(body);
-    } finally {
-      release(body);
+      return failed(body, failure);
     }
   }
 
-  public static boolean exitChar(int result, Object token) {
-    if (token == null) return unclaimed();
-    RequestBody body = (RequestBody) token;
+  public static boolean exitChar(int result, Object[] token) {
+    RequestBody body = recorder(token);
+    if (body == null) return false;
     try {
-      return body.recordChar(result);
+      return body.release(body.recordChar(result));
     } catch (Throwable failure) {
-      return stop(body);
-    } finally {
-      release(body);
+      return failed(body, failure);
     }
   }
 
-  public static boolean exitChars(int result, Object token, char[] buffer, int offset) {
-    if (token == null) return unclaimed();
-    RequestBody body = (RequestBody) token;
+  public static boolean exitChars(int result, Object[] token, char[] buffer, int offset) {
+    RequestBody body = recorder(token);
+    if (body == null) return false;
     try {
-      return body.recordChars(buffer, offset, result);
+      return body.release(body.recordChars(buffer, offset, result));
     } catch (Throwable failure) {
-      return stop(body);
-    } finally {
-      release(body);
+      return failed(body, failure);
     }
   }
 
-  public static boolean exitCharBuffer(int result, Object token, CharBuffer buffer) {
-    if (token == null) return unclaimed();
-    RequestBody body = (RequestBody) token;
+  public static boolean exitCharBuffer(int result, Object[] token, CharBuffer buffer) {
+    RequestBody body = recorder(token);
+    if (body == null) return false;
     try {
-      return body.recordCharBuffer(buffer, result);
+      return body.release(body.recordCharBuffer(buffer, result));
     } catch (Throwable failure) {
-      return stop(body);
-    } finally {
-      release(body);
+      return failed(body, failure);
     }
   }
 
-  public static boolean exitLine(String result, Object token) {
-    if (token == null) return unclaimed();
-    RequestBody body = (RequestBody) token;
+  public static boolean exitLine(String result, Object[] token) {
+    RequestBody body = recorder(token);
+    if (body == null) return false;
     try {
-      return body.recordLine(result);
+      return body.release(body.recordLine(result));
     } catch (Throwable failure) {
-      return stop(body);
-    } finally {
-      release(body);
-    }
-  }
-
-  /** Recording failed: keep what was recorded and record nothing more; decide it if it was not. */
-  private static boolean stop(RequestBody body) {
-    try {
-      return body.stop();
-    } catch (Throwable ignored) {
-      return false;
+      return failed(body, failure);
     }
   }
 }

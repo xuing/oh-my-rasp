@@ -5,9 +5,10 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+source acceptance/lib/events.sh
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 
-ohmyrasp_build :agents:java8:agentJava8Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 image="${OHMYRASP_VULHUB_FASTJSON1283_IMAGE:-vulhub/fastjson:1.2.83}"
 baseline_name="${OHMYRASP_VULHUB_FASTJSON1283_BASELINE_NAME:-ohmyrasp-vulhub-fastjson1283-baseline}"
@@ -128,20 +129,20 @@ docker run -d --name "$baseline_name" \
 
 docker run -d --name "$protected_name" \
   -p "127.0.0.1:${protected_port}:8090" \
-  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-  -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+  -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
   "$image" >/dev/null
 
 wait_for "$baseline_name" "$baseline_port" "${baseline_dir}/ready.json"
 wait_for "$protected_name" "$protected_port" "${protected_dir}/ready.json"
 
-if ! grep -q '"event":"ohmyrasp-java8-agent-start"' "$protected_log"; then
+if ! ohmyrasp_agent_started "$protected_log"; then
   cat "$protected_log" >&2 || true
-  echo "missing Java 8 startup event in Fastjson 1.2.83 protected container" >&2
+  echo "missing agent start event in Fastjson 1.2.83 protected container" >&2
   exit 1
 fi
-if grep -q '"event":"ohmyrasp-detection"' "$protected_log"; then
+if grep -q '"kind":"detection"' "$protected_log"; then
   cat "$protected_log" >&2
   echo "Fastjson 1.2.83 protected startup/readiness produced a false-positive detection" >&2
   exit 1
@@ -160,7 +161,7 @@ if [[ "$protected_benign_status" != "200" ]] || ! grep -Fq '"weekly"' "${protect
   echo "protected Fastjson 1.2.83 benign POST failed; status=${protected_benign_status}" >&2
   exit 1
 fi
-if grep -q '"event":"ohmyrasp-detection"' "$protected_log"; then
+if grep -q '"kind":"detection"' "$protected_log"; then
   cat "$protected_log" >&2
   echo "protected Fastjson 1.2.83 benign JSON POST produced a false-positive detection" >&2
   exit 1
@@ -208,15 +209,11 @@ if [[ "$stage1_protected_status" =~ ^2 ]]; then
   echo "protected Fastjson 1.2.83 stage-1 probe unexpectedly returned ${stage1_protected_status}" >&2
   exit 1
 fi
-if ! grep -q '"hook":"ParserConfig.checkAutoType.getResourceAsStream".*"algorithm":"java8_deserialization_fastjson_resource_url".*"action":"block"' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing java8_deserialization_fastjson_resource_url block event for Fastjson 1.2.83 stage-1" >&2
-  exit 1
-fi
+ohmyrasp_expect_block "$protected_log" "Fastjson 1.2.83 stage-1" load_code
 
 # Stage 2: cached file-descriptor class-resource lookup (jar:file:/proc/self/fd/N and /dev/fd/N)
 # is also blocked at ParserConfig.checkAutoType.getResourceAsStream.
-before_blocks="$(grep -c '"algorithm":"java8_deserialization_fastjson_resource_url".*"action":"block"' "$protected_log" || true)"
+before_blocks="$(grep -c '"kind":"detection"' "$protected_log" || true)"
 stage2_status="$(send_json "$protected_port" '{"@type":"jar:file:/proc/self/fd/3!/Probe"}' "${protected_dir}/stage2-proc.response")"
 if [[ "$stage2_status" =~ ^2 ]]; then
   cat "${protected_dir}/stage2-proc.response" >&2 || true
@@ -229,7 +226,13 @@ if [[ "$stage2_dev_status" =~ ^2 ]]; then
   echo "protected Fastjson 1.2.83 stage-2 /dev/fd probe unexpectedly returned ${stage2_dev_status}" >&2
   exit 1
 fi
-after_blocks="$(grep -c '"algorithm":"java8_deserialization_fastjson_resource_url".*"action":"block"' "$protected_log" || true)"
+for _ in $(seq 1 30); do
+  after_blocks="$(grep -c '"kind":"detection"' "$protected_log" || true)"
+  (( after_blocks < before_blocks + 2 )) || break
+  sleep 1
+done
+sleep 2
+after_blocks="$(grep -c '"kind":"detection"' "$protected_log" || true)"
 if (( after_blocks < before_blocks + 2 )); then
   cat "$protected_log" >&2
   echo "expected stage-2 proc/dev fd resource probes to emit two additional block events (before=${before_blocks}, after=${after_blocks})" >&2
@@ -243,7 +246,7 @@ if [[ "$post_benign_status" != "200" ]] || ! grep -Fq '"post-check"' "${protecte
   echo "protected Fastjson 1.2.83 benign POST after block failed; status=${post_benign_status}" >&2
   exit 1
 fi
-final_blocks="$(grep -c '"event":"ohmyrasp-detection"' "$protected_log" || true)"
+final_blocks="$(grep -c '"kind":"detection"' "$protected_log" || true)"
 if (( final_blocks != after_blocks )); then
   cat "$protected_log" >&2
   echo "protected Fastjson 1.2.83 post-check benign POST produced an unexpected detection" >&2

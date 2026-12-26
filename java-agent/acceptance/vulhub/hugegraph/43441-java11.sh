@@ -10,13 +10,14 @@ baseline_port="${OHMYRASP_VULHUB_HUGEGRAPH_43441_BASELINE_PORT:-18432}"
 protected_port="${OHMYRASP_VULHUB_HUGEGRAPH_43441_PROTECTED_PORT:-18433}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java11/build/libs/ohmyrasp-agent-java11.jar")"
+source acceptance/lib/events.sh
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-hugegraph-1.3.0-43441-java11-baseline"
 protected_dir="logs/vulhub-hugegraph-1.3.0-43441-java11-protected"
 protected_log="${protected_dir}/events.jsonl"
 default_jwt="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX25hbWUiOiJhZG1pbiIsInVzZXJfaWQiOiItMzA6YWRtaW4iLCJleHAiOjk3Mzk1MjM0ODN9.mnafQi6x9nlMz1OcPQu4xAyiq91Ig5tUFhGsktNXKqg"
 
-ohmyrasp_build :agents:java11:agentJava11Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"
@@ -85,19 +86,19 @@ get_graphs() {
 
 wait_for_protected_startup() {
   for attempt in $(seq 1 180); do
-    if grep -Fq '"event":"ohmyrasp-java11-agent-start"' "$protected_log"; then
+    if ohmyrasp_agent_started "$protected_log"; then
       printf 'agent_start_attempt=%s\n' "$attempt" >> "${protected_dir}/attempts.log"
       return
     fi
     sleep 1
   done
   cat "$protected_log" >&2 || true
-  echo "missing Java 11 startup event in HugeGraph protected container" >&2
+  echo "missing agent start event in HugeGraph protected container" >&2
   exit 1
 }
 
 default_jwt_block_count() {
-  grep -Ec '"algorithm":"java11_request_default_jwt_secret".*"action":"block"' "$protected_log" \
+  grep -Ec '"algorithm":"request_default_jwt_secret".*"action":"block"' "$protected_log" \
     || true
 }
 
@@ -114,7 +115,7 @@ wait_for_default_jwt_block() {
     sleep 1
   done
   cat "$protected_log" >&2 || true
-  echo "missing java11_request_default_jwt_secret block event for HugeGraph CVE-2024-43441" >&2
+  echo "missing request_default_jwt_secret block event for HugeGraph CVE-2024-43441" >&2
   exit 1
 }
 
@@ -152,14 +153,14 @@ run_baseline() {
 run_protected() {
   docker run -d --name "$protected_name" -p "${protected_port}:8080" \
     -e PASSWORD=vulhub \
-    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java11.jar:ro" \
+    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
     -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-    -e JAVA_OPTIONS="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java11.jar -Dohmyrasp.java11.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java11.block=true" \
+    -e JAVA_OPTIONS="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
     "$image" >/dev/null
 
   wait_for_protected_startup
   wait_for_hugegraph_auth "$protected_name" "$protected_port" "$protected_dir"
-  if grep -Fq '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -Fq '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2
     echo "HugeGraph protected startup produced a detection before default-JWT traffic" >&2
     exit 1
@@ -174,7 +175,7 @@ run_protected() {
     echo "protected HugeGraph did not preserve unauthenticated /graphs behavior" >&2
     exit 1
   fi
-  if grep -Fq '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -Fq '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2
     echo "HugeGraph protected unauthenticated request produced a detection" >&2
     exit 1

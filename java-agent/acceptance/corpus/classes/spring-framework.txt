@@ -1,0 +1,31 @@
+# The test classes of spring-framework that together show every kind of operation its complete suite shows.
+# Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
+# 28 of 57 classes, 27 of 38 seconds, 87 kinds.
+org.springframework.aot.generate.FileSystemGeneratedFilesTests
+org.springframework.aot.generate.GeneratedClassesTests
+org.springframework.aot.hint.JdkProxyHintExtensionsTests
+org.springframework.aot.hint.ReflectionHintsExtensionsTests
+org.springframework.aot.hint.annotation.ReflectiveRuntimeHintsRegistrarTests
+org.springframework.aot.hint.support.KotlinDetectorRuntimeHintsTests
+org.springframework.aot.nativex.FileNativeConfigurationWriterTests
+org.springframework.aot.nativex.RuntimeHintsWriterTests
+org.springframework.build.multirelease.MultiReleaseJarPluginTests
+org.springframework.core.CoroutinesUtilsTests
+org.springframework.core.MethodParameterKotlinTests
+org.springframework.core.ReactiveAdapterRegistryTests
+org.springframework.core.codec.ByteArrayDecoderTests
+org.springframework.core.io.PathResourceTests
+org.springframework.core.io.ResourceTests
+org.springframework.core.io.buffer.DataBufferUtilsTests
+org.springframework.core.io.support.PathMatchingResourcePatternResolverTests
+org.springframework.core.io.support.PropertySourceProcessorTests
+org.springframework.core.io.support.SpringFactoriesLoaderKotlinTests
+org.springframework.core.type.AnnotationMetadataTests
+org.springframework.core.type.AspectJTypeFilterTests
+org.springframework.core.type.classreading.DefaultAnnotationMetadataTests
+org.springframework.core.type.classreading.MergedAnnotationMetadataVisitorTests
+org.springframework.util.FileCopyUtilsTests
+org.springframework.util.FileSystemUtilsTests
+org.springframework.util.xml.StaxEventHandlerTests
+org.springframework.util.xml.StaxEventXMLReaderTests
+org.springframework.util.xml.StaxSourceTests

@@ -11,8 +11,7 @@ import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 import io.ohmyrasp.agent.config.StartupSettings;
 import io.ohmyrasp.agent.decision.ControlDocument;
-import io.ohmyrasp.agent.decision.ControlSnapshot;
-import io.ohmyrasp.agent.http.ServletDispatchScope;
+import io.ohmyrasp.agent.util.ThreadMark;
 import io.ohmyrasp.agent.util.TrustedControlFiles;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -220,14 +219,14 @@ final class SemanticDecisionEngineTest {
       SemanticBrokerClient.OwnIoGuard guard =
           new SemanticBrokerClient.OwnIoGuard() {
             @Override
-            public boolean enter() {
+            public ThreadMark enter() {
               enterCount.incrementAndGet();
-              return true;
+              return ThreadMark.of(new ThreadLocal<ThreadMark>());
             }
 
             @Override
-            public void exit(boolean entered) {
-              if (entered) {
+            public void exit(ThreadMark entered) {
+              if (entered != null) {
                 exitCount.incrementAndGet();
               }
             }
@@ -262,7 +261,7 @@ final class SemanticDecisionEngineTest {
       // 0a. Rogue listener failing challenge proof receives ZERO /api/decision/evaluate calls (H3)!
       badChallengeMode.set(1);
       SemanticDecisionEngine.Outcome rogueChallenge =
-          SemanticDecisionEngine.evaluate(
+          evaluate(
               client,
               cfg,
               SemanticConfig.HOOK_SQL,
@@ -280,7 +279,7 @@ final class SemanticDecisionEngineTest {
       badChallengeMode.set(2);
       client.resetCircuitBreaker();
       SemanticDecisionEngine.Outcome chunkedChallenge =
-          SemanticDecisionEngine.evaluate(
+          evaluate(
               client,
               cfg,
               SemanticConfig.HOOK_SQL,
@@ -299,7 +298,7 @@ final class SemanticDecisionEngineTest {
       // 1. Authentic encrypted handshake succeeds -> BLOCK; wire bytes hide plaintext; sentinel
       //    secret absent from ENTIRE decrypted JSON!
       SemanticDecisionEngine.Outcome blockOutcome =
-          SemanticDecisionEngine.evaluate(
+          evaluate(
               client,
               cfg,
               SemanticConfig.HOOK_SQL,
@@ -341,7 +340,7 @@ final class SemanticDecisionEngineTest {
       responseJson.set(
           "{\"schema_version\":1,\"probability\":0.65,\"decision\":\"log\",\"provider\":\"jev\",\"model\":\"jev-latest\",\"cached\":false,\"degraded\":false}");
       SemanticDecisionEngine.Outcome logOutcome =
-          SemanticDecisionEngine.evaluate(
+          evaluate(
               client,
               cfg,
               SemanticConfig.HOOK_SQL,
@@ -357,7 +356,7 @@ final class SemanticDecisionEngineTest {
       responseJson.set(
           "{\"schema_version\":1,\"probability\":0.15,\"decision\":\"allow\",\"provider\":\"jev\",\"model\":\"jev-latest\",\"cached\":false,\"degraded\":false}");
       SemanticDecisionEngine.Outcome allowOutcome =
-          SemanticDecisionEngine.evaluate(
+          evaluate(
               client,
               cfg,
               SemanticConfig.HOOK_SQL,
@@ -374,7 +373,7 @@ final class SemanticDecisionEngineTest {
           new SemanticContext.RequestInfo(
               "GET", "/api/healthz", "", "", null, null);
       SemanticDecisionEngine.Outcome excludedOutcome =
-          SemanticDecisionEngine.evaluate(
+          evaluate(
               client,
               cfg,
               SemanticConfig.HOOK_SQL,
@@ -388,7 +387,7 @@ final class SemanticDecisionEngineTest {
 
       // 5. Non-whitelisted hook (readfile) skips without hitting broker.
       SemanticDecisionEngine.Outcome skippedHook =
-          SemanticDecisionEngine.evaluate(
+          evaluate(
               client,
               cfg,
               SemanticConfig.HOOK_READFILE,
@@ -453,7 +452,7 @@ final class SemanticDecisionEngineTest {
     daemonSharedEnv.put("OHMYRASP_DECISION_MODEL_ENDPOINT", "https://api.typesafe.ai/v1/systemone");
     SemanticConfig sharedResult =
         SemanticConfig.resolveStartup(
-            null, null, StartupSettings.emptyLookup(), StartupSettings.lookupOf(daemonSharedEnv), false);
+            null, null, StartupSettings.emptyLookup(), daemonSharedEnv::get, false);
     assertFalse(sharedResult.enabled);
 
     Map<String, String> brokerEnv = new HashMap<String, String>();
@@ -462,7 +461,7 @@ final class SemanticDecisionEngineTest {
     brokerEnv.put("OHMYRASP_DECISION_BROKER_TOKEN", "broker_secret_tok");
     SemanticConfig unlocked =
         SemanticConfig.resolveStartup(
-            null, null, StartupSettings.emptyLookup(), StartupSettings.lookupOf(brokerEnv), false);
+            null, null, StartupSettings.emptyLookup(), brokerEnv::get, false);
     assertTrue(unlocked.enabled);
     assertEquals("http://127.0.0.2:19801/api/decision/evaluate", unlocked.endpoint);
 
@@ -472,7 +471,7 @@ final class SemanticDecisionEngineTest {
             new Properties(),
             null,
             StartupSettings.emptyLookup(),
-            StartupSettings.lookupOf(brokerEnv),
+            brokerEnv::get,
             true);
     assertFalse(locked.enabled, "lock_config=true must refuse external decision_model activation");
 
@@ -518,7 +517,7 @@ final class SemanticDecisionEngineTest {
     pendingBootEnv.put("OHMYRASP_DECISION_BROKER_TOKEN", "should_not_be_used");
     SemanticConfig pendingPinned =
         SemanticConfig.resolveStartup(
-            null, null, StartupSettings.emptyLookup(), StartupSettings.lookupOf(pendingBootEnv), false);
+            null, null, StartupSettings.emptyLookup(), pendingBootEnv::get, false);
     assertTrue(pendingPinned.bootstrapExplicit);
     assertTrue(pendingPinned.transportPinned);
     assertFalse(pendingPinned.enabled, "pending explicit bootstrap must not fall back to env vars");
@@ -528,7 +527,7 @@ final class SemanticDecisionEngineTest {
     bootEnv.put("OHMYRASP_DECISION_BROKER_BOOTSTRAP", bootstrap.toString());
     SemanticConfig pinnedStartup =
         SemanticConfig.resolveStartup(
-            null, null, StartupSettings.emptyLookup(), StartupSettings.lookupOf(bootEnv), false);
+            null, null, StartupSettings.emptyLookup(), bootEnv::get, false);
     assertTrue(pinnedStartup.transportPinned);
     assertEquals("boot_tok_999", pinnedStartup.token);
 
@@ -552,40 +551,34 @@ final class SemanticDecisionEngineTest {
     ControlDocument.Parsed parsed = ControlDocument.parse(controlJson);
     assertNull(parsed.decisionModel.endpoint, "control.json must never parse endpoint");
     assertNull(parsed.decisionModel.token, "control.json must never parse token");
-    ControlSnapshot pinnedSnap =
-        ControlSnapshot.startup(StartupSettings.Mode.BLOCK, false, true, pinnedStartup);
-    ControlSnapshot merged = pinnedSnap.apply(parsed, pinnedSnap, true);
-    assertTrue(merged.decisionModel.enabled);
-    assertEquals("http://127.0.0.1:19801/api/decision/evaluate", merged.decisionModel.endpoint);
-    assertEquals("boot_tok_999", merged.decisionModel.token);
-    assertEquals(0.90d, merged.decisionModel.blockThreshold, 1e-6);
+    SemanticConfig.BootstrapInfo pinned =
+        new SemanticConfig.BootstrapInfo(
+            pinnedStartup.endpoint, pinnedStartup.unixSocket, pinnedStartup.token);
+    SemanticConfig merged =
+        SemanticConfig.resolveManaged(parsed.decisionModel, pinnedStartup, pinned);
+    assertTrue(merged.enabled);
+    assertEquals("http://127.0.0.1:19801/api/decision/evaluate", merged.endpoint);
+    assertEquals("boot_tok_999", merged.token);
+    assertEquals(0.90d, merged.blockThreshold, 1e-6);
 
     // Daemon restart rotating bootstrap token updates active transport cleanly!
     SemanticConfig.BootstrapInfo rotated =
         new SemanticConfig.BootstrapInfo(
             "http://127.0.0.1:19802/api/decision/evaluate", null, "rotated_tok_2");
-    ControlSnapshot afterRestart = merged.apply(parsed, pinnedSnap, true, rotated);
-    assertEquals("http://127.0.0.1:19802/api/decision/evaluate", afterRestart.decisionModel.endpoint);
-    assertEquals("rotated_tok_2", afterRestart.decisionModel.token);
-    assertTrue(afterRestart.generation > merged.generation);
+    SemanticConfig afterRestart =
+        SemanticConfig.resolveManaged(parsed.decisionModel, pinnedStartup, rotated);
+    assertEquals("http://127.0.0.1:19802/api/decision/evaluate", afterRestart.endpoint);
+    assertEquals("rotated_tok_2", afterRestart.token);
 
-    // Untrusted control file (trustedControlFile=false) rejects the ENTIRE update (mode, switches,
-    // AND semantic config stay at previous trusted state)!
-    ControlSnapshot monitorBaseline = ControlSnapshot.startup(StartupSettings.Mode.MONITOR);
-    ControlSnapshot ignoredUntrusted = monitorBaseline.apply(parsed, monitorBaseline, false);
-    assertEquals(StartupSettings.Mode.MONITOR, ignoredUntrusted.mode);
-    assertFalse(ignoredUntrusted.decisionModel.enabled);
-    assertEquals(monitorBaseline.generation, ignoredUntrusted.generation);
-
-    // Trusted control file paired with live bootstrap works normally and omitting decision_model reverts cleanly.
-    ControlSnapshot unpinned = ControlSnapshot.startup(StartupSettings.Mode.BLOCK);
-    ControlSnapshot applied = unpinned.apply(parsed, unpinned, true, rotated);
-    assertTrue(applied.decisionModel.enabled);
-    assertEquals("rotated_tok_2", applied.decisionModel.token);
+    // A control file paired with live bootstrap works normally and omitting decision_model reverts cleanly.
+    SemanticConfig applied =
+        SemanticConfig.resolveManaged(parsed.decisionModel, SemanticConfig.DISABLED, rotated);
+    assertTrue(applied.enabled);
+    assertEquals("rotated_tok_2", applied.token);
     ControlDocument.Parsed withoutDm = ControlDocument.parse("{\"mode\":\"block\",\"revision\":6}");
     assertNull(withoutDm.decisionModel);
-    ControlSnapshot reverted = applied.apply(withoutDm, unpinned, true, rotated);
-    assertFalse(reverted.decisionModel.enabled);
+    assertFalse(
+        SemanticConfig.resolveManaged(null, SemanticConfig.DISABLED, rotated).enabled);
   }
 
   @Test
@@ -623,7 +616,7 @@ final class SemanticDecisionEngineTest {
       SemanticBrokerClient client = new SemanticBrokerClient();
       for (int i = 0; i < 6; i++) {
         SemanticDecisionEngine.Outcome o =
-            SemanticDecisionEngine.evaluate(
+            evaluate(
                 client,
                 cfg,
                 SemanticConfig.HOOK_SQL,
@@ -824,7 +817,7 @@ final class SemanticDecisionEngineTest {
               null,
               null);
       SemanticDecisionEngine.Outcome skipped =
-          SemanticDecisionEngine.evaluate(
+          evaluate(
               new SemanticBrokerClient(),
               cfg,
               SemanticConfig.HOOK_SQL,
@@ -838,7 +831,7 @@ final class SemanticDecisionEngineTest {
 
       mode.set(1);
       SemanticDecisionEngine.Outcome rogue =
-          SemanticDecisionEngine.evaluate(
+          evaluate(
               new SemanticBrokerClient(),
               cfg,
               SemanticConfig.HOOK_SQL,
@@ -856,55 +849,8 @@ final class SemanticDecisionEngineTest {
   }
 
   @Test
-  void requestTraceIsolatesPooledAndNestedDispatchesReservesSinkBudgetAndRoutesAsyncObserve()
+  void requestTraceReservesSinkBudgetAndRoutesAsyncObserve()
       throws Exception {
-    // 1. ServletDispatchScope lifecycle: pooled threads, nested dispatch isolation, overload sharing.
-    ServletDispatchScope<String, String> scope =
-        new ServletDispatchScope<String, String>(
-            new ThreadLocal<String>(), new ThreadLocal<String>(), new ThreadLocal<String>());
-    Object reqA = new Object();
-    Object reqB = new Object();
-    Object reqC = new Object();
-
-    // Generic + typed service overload pair for the same request shares one trace.
-    scope.enter(reqA, true);
-    scope.enter(reqA, false);
-    SemanticRequestTrace traceA = new SemanticRequestTrace(1L);
-    scope.setSemanticTrace(traceA);
-    traceA.recordBreadcrumb(
-        1L, SemanticConfig.HOOK_FILEUPLOAD, "MultipartUpload", SemanticRequestTrace.VERDICT_MISS, null);
-
-    // Distinct nested dispatch (reqB) gets its own isolated trace and restores reqA on exit.
-    scope.enter(reqB, false);
-    assertNull(scope.semanticTrace(), "distinct nested request must start with clean trace");
-    SemanticRequestTrace traceB = new SemanticRequestTrace(1L);
-    scope.setSemanticTrace(traceB);
-    traceB.recordBreadcrumb(
-        1L, SemanticConfig.HOOK_READFILE, "File.read", SemanticRequestTrace.VERDICT_MISS, null);
-    scope.exit(); // exit reqB
-
-    // Same-object nested RequestDispatcher.forward/include re-enters genericService=true and MUST
-    // ALSO start with an isolated trace rather than sharing reqA's outer history & budget.
-    scope.enter(reqA, true);
-    assertNull(scope.semanticTrace(), "same-object nested generic redispatch must be isolated");
-    SemanticRequestTrace traceNestedSame = new SemanticRequestTrace(1L);
-    scope.setSemanticTrace(traceNestedSame);
-    traceNestedSame.recordBreadcrumb(
-        1L, SemanticConfig.HOOK_SQL, "Jdbc.execute", SemanticRequestTrace.VERDICT_MISS, null);
-    scope.exit(); // exit nested same-object dispatch
-
-    assertEquals(traceA, scope.semanticTrace(), "parent trace must be restored after nested dispatch");
-    assertEquals(1, traceA.breadcrumbCount());
-    scope.exit(); // exit typed reqA
-    assertEquals(traceA, scope.semanticTrace(), "outer generic overload shares trace with inner typed overload");
-    scope.exit(); // exit outermost reqA
-    assertNull(scope.semanticTrace(), "outermost exit must clear trace for pooled worker thread");
-
-    // Next request on the same pooled thread (reqC) starts completely clean.
-    scope.enter(reqC, false);
-    assertNull(scope.semanticTrace());
-    scope.exit();
-
     // Pure zero-I/O UTC RFC-3339 formatter sanity (epoch + leap day + modern date).
     assertEquals("1970-01-01T00:00:00.000Z", SemanticDecisionEngine.formatUtcIso(0L));
     assertEquals("2024-02-29T23:59:59.987Z", SemanticDecisionEngine.formatUtcIso(1709251199987L));
@@ -940,7 +886,7 @@ final class SemanticDecisionEngineTest {
     assertTrue(compactObs.contains("\"request_seq\":7"), compactObs);
     assertTrue(compactObs.contains("\"remote_addr\":\"203.0.113.7\""), compactObs);
 
-    // 2. Budget & sink-diversity reservation + observation-only dedup + policy-generation reset.
+    // Budget & sink-diversity reservation + observation-only dedup + policy-generation reset.
     final String token = "phase2_tok_abc";
     final AtomicInteger evalCalls = new AtomicInteger();
     final AtomicInteger observeCalls = new AtomicInteger();
@@ -1266,6 +1212,22 @@ final class SemanticDecisionEngineTest {
     } finally {
       server.stop(0);
     }
+  }
+
+  /** One evaluation that can block, without a request trace. */
+  private static SemanticDecisionEngine.Outcome evaluate(
+      SemanticBrokerClient client,
+      SemanticConfig config,
+      int hookIndex,
+      String operation,
+      String phase,
+      String sinkPayload,
+      SemanticContext.RequestInfo request,
+      SemanticContext.FindingInfo deterministicFinding,
+      SemanticBrokerClient.OwnIoGuard ownIoGuard) {
+    return SemanticDecisionEngine.evaluate(
+        client, config, hookIndex, operation, phase, sinkPayload, request, null, deterministicFinding,
+        ownIoGuard, true, null, 0L);
   }
 
   private static byte[] readBytes(InputStream in) throws IOException {

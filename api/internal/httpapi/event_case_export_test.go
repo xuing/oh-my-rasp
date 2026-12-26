@@ -129,7 +129,7 @@ func TestExportEventCaseKeepsOnlyDetectorInputsAndChecksAccess(t *testing.T) {
 	if out["event_id"] != id || out["kind"] != "benign" || out["case_name"] != "fp-order-query" || sanitized["case_name"] != "fp-order-query" {
 		t.Fatalf("unexpected export header: %v", out)
 	}
-	if sanitized["message"] != "benign case for rule sql_statement_injection on hook sql" || out["rule_family"] != "sql_statement_injection" {
+	if sanitized["message"] != "benign case for rule query_grammar on hook sql" || out["rule_family"] != "query_grammar" {
 		t.Fatalf("expected a message written from the kind, hook and rule family, got %v", sanitized)
 	}
 	if preview := stringValue(t, out, "toml_preview"); !slices.Contains(strings.Split(preview, "\n"), `expect = "allow"`) {

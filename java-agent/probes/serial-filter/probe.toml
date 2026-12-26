@@ -1,8 +1,0 @@
-[applies]
-family = "primary"
-why = "the fixture asserts the primary agent's stream-filter receipts and fails on the backport agents"
-
-[[fixture]]
-flag = "--c3p0-dir"
-path = "agents/java21/build/c3p0-probe"
-gradle = ":agents:java21:stageC3p0Probe"

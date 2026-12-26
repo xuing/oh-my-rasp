@@ -14,7 +14,8 @@ repo_root="$(cd -- "${script_dir}/../../../.." && pwd)"
 agent_root="${repo_root}/java-agent"
 # shellcheck source=acceptance/lib/agent-build.sh
 source "${agent_root}/acceptance/lib/agent-build.sh"
-agent_jar="$(ohmyrasp_agent_jar "${agent_root}/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+source "${agent_root}/acceptance/lib/events.sh"
+agent_jar="$(ohmyrasp_agent_jar "${agent_root}/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 work_dir="${OHMYRASP_VULHUB_DRUID_25194_WORK_DIR:-/tmp/ohmyrasp-druid25194}"
 baseline_response="${work_dir}/baseline-response.txt"
 protected_response="${work_dir}/protected-response.txt"
@@ -162,11 +163,7 @@ send_sampler_with_listener() {
   wait "${listener_pid}" || true
 }
 
-jaas_block_count() {
-  grep -Ec '"algorithm":"java8_jaas_jndi_remote_provider".*"action":"block"' "${protected_log}" 2>/dev/null || true
-}
-
-ohmyrasp_build :agents:java8:agentJava8Jar >/dev/null
+ohmyrasp_build :agents:all:agentAllJar >/dev/null
 
 rm -rf "${work_dir}"
 mkdir -p "${protected_logs}"
@@ -182,9 +179,9 @@ docker run -d \
   --name "${protected_name}" \
   --add-host=host.docker.internal:host-gateway \
   -p "${protected_port}:8888" \
-  -v "${agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+  -v "${agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "${protected_logs}:/opt/ohmyrasp/logs" \
-  -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+  -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
   "${image}" >/dev/null
 
 wait_for_http "${baseline_port}" "${baseline_name}"
@@ -192,15 +189,15 @@ wait_for_http "${protected_port}" "${protected_name}"
 wait_for_sampler_route "${baseline_port}" "${baseline_name}"
 wait_for_sampler_route "${protected_port}" "${protected_name}"
 
-if ! grep -q '"jaas_hook":"installed"' "${protected_log}"; then
-  echo "protected Druid Java8 agent did not report installed JAAS hook" >&2
+if ! ohmyrasp_agent_started "${protected_log}"; then
+  echo "missing agent start event for Druid CVE-2023-25194" >&2
   cat "${protected_log}" >&2 || true
   exit 1
 fi
 
 read_home "${protected_port}" "${protected_home}"
 
-if grep -q '"event":"ohmyrasp-detection"' "${protected_log}"; then
+if grep -q '"kind":"detection"' "${protected_log}"; then
   echo "protected Druid logged a detection before the sampler request" >&2
   cat "${protected_log}" >&2
   exit 1
@@ -222,7 +219,6 @@ if [[ "${baseline_status}" != "400" ]] || ! grep -q "Connection received" "${bas
   exit 1
 fi
 
-before_count="$(jaas_block_count)"
 protected_status="$(
   send_sampler_with_listener \
     "${protected_port}" \
@@ -231,14 +227,7 @@ protected_status="$(
     "${protected_response}" \
     "${protected_ldap_log}"
 )"
-after_count="$(jaas_block_count)"
-
-if [[ "${after_count}" -le "${before_count}" ]]; then
-  echo "missing java8_jaas_jndi_remote_provider block event for Druid CVE-2023-25194; status=${protected_status}" >&2
-  cat "${protected_log}" >&2 || true
-  cat "${protected_response}" >&2 || true
-  exit 1
-fi
+ohmyrasp_expect_block "${protected_log}" "Druid CVE-2023-25194" load_code
 
 if grep -q "Connection received" "${protected_ldap_log}"; then
   echo "protected Druid CVE-2023-25194 reached attacker LDAP despite RASP; status=${protected_status}" >&2

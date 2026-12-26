@@ -7,10 +7,11 @@ image_35476="${OHMYRASP_VULHUB_OPENTSDB_35476_IMAGE:-vulhub/opentsdb:2.4.0}"
 image_25826="${OHMYRASP_VULHUB_OPENTSDB_25826_IMAGE:-vulhub/opentsdb:2.4.1}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+source acceptance/lib/events.sh
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 base_dir="logs/vulhub-opentsdb-java8"
 
-ohmyrasp_build :agents:java8:agentJava8Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 rm -rf "$base_dir"
 mkdir -p "$base_dir"
@@ -65,9 +66,9 @@ start_container() {
     rm -f "${dir}/events.jsonl"
     docker run -d --name "$name" \
       -p 127.0.0.1::4242 \
-      -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+      -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
       -v "$(pwd)/${dir}:/opt/ohmyrasp/logs" \
-      -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+      -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
       "$image" >/dev/null
   else
     docker run -d --name "$name" \
@@ -141,26 +142,11 @@ assert_marker_absent() {
 
 assert_protected_startup_quiet() {
   local log="$1"
-  if grep -Fq '"event":"ohmyrasp-detection"' "$log" 2>/dev/null; then
+  if grep -Fq '"kind":"detection"' "$log" 2>/dev/null; then
     cat "$log" >&2 || true
     echo "OpenTSDB protected startup produced a detection before exploit traffic" >&2
     exit 1
   fi
-}
-
-wait_for_plot_block() {
-  local log="$1"
-  local dir="$2"
-  for attempt in $(seq 1 30); do
-    printf 'plot_block_attempt=%s\n' "$attempt" >> "${dir}/attempts.log"
-    if grep -Eq '"algorithm":"java8_file_generated_plot_script_command".*"action":"block"' "$log" 2>/dev/null; then
-      return
-    fi
-    sleep 1
-  done
-  cat "$log" >&2 2>/dev/null || true
-  echo "missing java8_file_generated_plot_script_command block event for OpenTSDB" >&2
-  exit 1
 }
 
 exploit_35476() {
@@ -217,7 +203,7 @@ run_case() {
   put_metric "$port" "$protected_dir"
   wait_for_metric "$port" "$protected_dir"
   "$exploit_fn" "$port" "$marker" "$protected_dir"
-  wait_for_plot_block "$protected_log" "$protected_dir"
+  ohmyrasp_expect_block "$protected_log" "OpenTSDB ${suffix}" write_code
   sleep 5
   assert_marker_absent "$protected_name" "$marker" "$protected_dir"
   docker rm -f "$protected_name" >/dev/null 2>&1 || true

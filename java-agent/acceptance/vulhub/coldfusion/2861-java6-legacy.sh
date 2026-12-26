@@ -8,7 +8,7 @@ baseline_name="${OHMYRASP_VULHUB_COLDFUSION_2861_BASELINE_NAME:-ohmyrasp-coldfus
 baseline_port="${OHMYRASP_VULHUB_COLDFUSION_2861_BASELINE_PORT:-19660}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-coldfusion-8.0.1-2861-java6-baseline"
 protected_dir="logs/vulhub-coldfusion-8.0.1-2861-java6-protected"
 
@@ -39,8 +39,8 @@ curl_status() {
   printf "%s" "$status"
 }
 
-build_java8_agent() {
-  ohmyrasp_build :agents:java8:agentJava8Jar >/dev/null
+build_agent() {
+  ohmyrasp_build :agents:all:agentAllJar >/dev/null
 }
 
 verify_java6_boundary() {
@@ -55,22 +55,22 @@ verify_java6_boundary() {
 
   set +e
   docker run --rm --entrypoint sh \
-    -v "${host_agent_jar}:/tmp/ohmyrasp-agent-java8.jar:ro" \
+    -v "${host_agent_jar}:/tmp/ohmyrasp-agent-all.jar:ro" \
     "$image" -lc \
-    '/opt/coldfusion8/runtime/jre/bin/java -javaagent:/tmp/ohmyrasp-agent-java8.jar -version' \
-    > "${protected_dir}/java8-agent-on-java6.log" 2>&1
+    '/opt/coldfusion8/runtime/jre/bin/java -javaagent:/tmp/ohmyrasp-agent-all.jar -version' \
+    > "${protected_dir}/agent-on-java6.log" 2>&1
   local status="$?"
   set -e
-  printf 'java8_agent_on_java6_status=%s\n' "$status" > "${protected_dir}/attempts.log"
+  printf 'agent_on_java6_status=%s\n' "$status" > "${protected_dir}/attempts.log"
   # The agent cannot protect Java 6. Its entry class (class-file version 49) loads, finds that the Java 8
   # launcher cannot, prints one skip line and returns, so the JVM starts unprotected.
-  local log="${protected_dir}/java8-agent-on-java6.log"
+  local log="${protected_dir}/agent-on-java6.log"
   if [[ "$status" != 0 ]] || ! grep -Fq 'java version "1.6.0_04"' "$log"; then
     cat "$log" >&2 || true
-    echo "Java 6 ColdFusion did not start with the Java 8 agent attached (exit ${status})" >&2
+    echo "Java 6 ColdFusion did not start with the agent attached (exit ${status})" >&2
     exit 1
   fi
-  if ! grep -Fq '{"event":"ohmyrasp-agent-skipped","reason":"unsupported-java","java_version":"1.6","entry":"io.ohmyrasp.agent.launch.Java8Entry"' "$log"; then
+  if ! grep -Fq '{"event":"ohmyrasp-agent-skipped","reason":"unsupported-java","java_version":"1.6","entry":"io.ohmyrasp.agent.launch.AgentEntry"' "$log"; then
     cat "$log" >&2 || true
     echo "Java 6 ColdFusion did not print the agent's unsupported-java skip line" >&2
     exit 1
@@ -130,7 +130,7 @@ wait_for_passwd_disclosure() {
   exit 1
 }
 
-build_java8_agent
+build_agent
 
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"

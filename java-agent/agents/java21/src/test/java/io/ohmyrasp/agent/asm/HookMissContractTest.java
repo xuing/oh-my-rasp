@@ -9,11 +9,13 @@ import static io.ohmyrasp.agent.asm.HookMissReportTest.jar;
 import static io.ohmyrasp.agent.asm.HookMissReportTest.transform;
 
 import io.ohmyrasp.agent.contract.ContractFiles;
+import io.ohmyrasp.agent.hook.Findings;
 import io.ohmyrasp.agent.hookmiss.HookExpectations;
 import io.ohmyrasp.agent.hookmiss.HookMissSink;
 import io.ohmyrasp.agent.hookmiss.HookMisses;
 import io.ohmyrasp.agent.log.HookMissLines;
 import io.ohmyrasp.agent.log.JsonEventLogger;
+import io.ohmyrasp.agent.util.ThreadMark;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.file.Path;
@@ -22,7 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * The hook-miss lines of the primary agent, made by the real transformer and module and written by the real
+ * The hook-miss lines of the agent, made by the real transformer and module and written by the real
  * {@link JsonEventLogger}, against {@code contracts/agent-daemon/events/primary/}. The daemon parses the same
  * files ({@code model.rs}).
  */
@@ -36,7 +38,7 @@ final class HookMissContractTest {
   void aHookThatDidNotApply(@TempDir Path dir) throws Exception {
     Path log = dir.resolve("events.jsonl");
     HookMisses.start(HookExpectations.parse(TABLE), new HookMissLines(logger(log)), true);
-    Path jar = jar(dir.resolve("mybatis-9.9.9.jar"), "9.9.9");
+    Path jar = jar(dir.resolve("struts2-core-9.9.9.jar"), "9.9.9");
 
     transform(HANDLER, classWith(HANDLER, CHANGED), domain(jar.toUri().toURL()));
 
@@ -49,7 +51,7 @@ final class HookMissContractTest {
     HookMissLines real = new HookMissLines(logger(log));
     StringBuilder table = new StringBuilder();
     for (int i = 0; i <= HookMisses.LIMIT; i++) {
-      table.append("SqlHookModule org/h2/jdbc/Missing").append(i).append(" report execute(Ljava/lang/String;)Z\n");
+      table.append("EvaluateHookModule org/h2/jdbc/Missing").append(i).append(" report execute(Ljava/lang/String;)Z\n");
     }
     // Only the last line reaches the log: the lines before it are the other golden file's kind.
     HookMisses.start(HookExpectations.parse(table.toString()), new HookMissSink() {
@@ -59,11 +61,11 @@ final class HookMissContractTest {
         }
       }
 
-      @Override public boolean enterOwnIo() {
+      @Override public ThreadMark enterOwnIo() {
         return real.enterOwnIo();
       }
 
-      @Override public void exitOwnIo(boolean entered) {
+      @Override public void exitOwnIo(ThreadMark entered) {
         real.exitOwnIo(entered);
       }
     }, true);
@@ -74,6 +76,21 @@ final class HookMissContractTest {
 
     ContractFiles.assertGolden("events/primary/diagnostic-hook-miss-suppressed.json",
         ContractFiles.normalizeEvent(ContractFiles.onlyLine(log)));
+  }
+
+  /** What failed may have had the client's words before it, so the line has no message of its own. */
+  @Test
+  void aFailureOfTheAgent(@TempDir Path dir) {
+    Path log = dir.resolve("events.jsonl");
+    HookMisses.start(HookExpectations.parse(""), new HookMissLines(logger(log)), true);
+    var failure = new IllegalStateException("password=hunter2");
+    failure.setStackTrace(new StackTraceElement[] {
+        new StackTraceElement("java.util.HashMap", "hash", "HashMap.java", 338),
+        new StackTraceElement("io.ohmyrasp.agent.observe.Keeping", "at", "Keeping.java", 88)});
+
+    Findings.failed("UseFile", failure);
+
+    ContractFiles.assertGolden("events/primary/diagnostic-hook-failure.json", ContractFiles.normalizeEvent(ContractFiles.onlyLine(log)));
   }
 
   private static JsonEventLogger logger(Path log) {

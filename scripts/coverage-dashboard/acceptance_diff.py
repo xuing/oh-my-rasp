@@ -1,40 +1,7 @@
-"""Compare full quick checks under the same inputs and readers, without changing either verdict."""
+"""Compare two saved quick checks that had the same inputs and readers, without changing either verdict."""
 from collections import defaultdict
-import json
-from pathlib import Path
-import shutil
 
-from cohort_audit import digest, encode
 from coverage_data import valid_sha
-
-HERE = Path(__file__).resolve().parent
-READERS = ("analysis_catalogue.py", "verification_plan.py", "stages.py", "protection_result.py", "runner_findings.py", "request_rule_controls.py", "RequestRuleControls.java", "application_measurements.py", "junit_inputs.py", "archive_reads.py", "ArchiveReadHooks.java", "offline_acceptance.py", "acceptance_layers.py", "acceptance_diff.py", "detector_replay.py",
-           "jetty_fixture.py", "servlet_controls.py", "OfflinePolicy.java", "ArchivedClassifiers.java",
-           "JettyFixtureWrites.java", "ServletControls.java", "detector_fields.py", "detector_operands.py",
-           "protocol_types.py", "ProtocolTypes.java")
-
-
-def environment(java):
-    files = {name: digest((HERE / name).read_bytes()) for name in READERS}
-    executable = shutil.which(java)
-    if executable:
-        release = Path(executable).resolve().parents[1] / "release"
-        if release.is_file():
-            files["jdk-release"] = digest(release.read_bytes())
-    return digest(encode(files))
-
-
-def previous(path):
-    if path.name == "latest-layers.json":
-        pointer = json.loads(path.read_bytes())
-        if pointer["schema"] != 1 or not valid_sha(pointer["report_sha256"]):
-            raise ValueError("Invalid comparison pointer")
-        path = path.with_name("layers-" + pointer["report_sha256"] + ".json")
-    checksum = path.stem.removeprefix("layers-")
-    data = path.read_bytes()
-    if not valid_sha(checksum) or digest(data) != checksum:
-        raise ValueError("Invalid comparison report digest")
-    return checksum, json.loads(data)
 
 
 def signature(report, row, layer):

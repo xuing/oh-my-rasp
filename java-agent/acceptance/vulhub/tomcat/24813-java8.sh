@@ -11,9 +11,10 @@ baseline_port="${OHMYRASP_VULHUB_TOMCAT_24813_BASELINE_PORT:-19146}"
 protected_port="${OHMYRASP_VULHUB_TOMCAT_24813_PROTECTED_PORT:-19147}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+source acceptance/lib/events.sh
 # shellcheck source=acceptance/lib/attack-tools.sh
 source acceptance/lib/attack-tools.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 ysoserial_dir="${OHMYRASP_YSOSERIAL_DIR:-/tmp/ohmyrasp-ysoserial}"
 openjdk8u292_image="${OHMYRASP_OPENJDK_8U292_IMAGE:-openjdk:8u292}"
 baseline_dir="logs/vulhub-tomcat-9.0.97-24813-java8-baseline"
@@ -146,14 +147,14 @@ wait_for_tomcat() {
 
 wait_for_protected_startup() {
   for attempt in $(seq 1 120); do
-    if grep -Fq '"event":"ohmyrasp-java8-agent-start"' "$protected_log"; then
+    if ohmyrasp_agent_started "$protected_log"; then
       printf 'agent_start_attempt=%s\n' "$attempt" >> "${protected_dir}/attempts.log"
       return
     fi
     sleep 1
   done
   cat "$protected_log" >&2 || true
-  echo "missing Java 8 startup event for Tomcat CVE-2025-24813" >&2
+  echo "missing agent start event for Tomcat CVE-2025-24813" >&2
   exit 1
 }
 
@@ -203,28 +204,6 @@ assert_no_dns_query() {
   fi
 }
 
-session_file_block_count() {
-  grep -Ec '"algorithm":"java8_request_session_file_deserialization".*"action":"block"' \
-    "$protected_log" 2>/dev/null || true
-}
-
-wait_for_session_file_block() {
-  local previous="$1"
-  local count
-  for attempt in $(seq 1 30); do
-    count="$(session_file_block_count)"
-    if (( count > previous )); then
-      printf 'session_file_block_attempt=%s count=%s\n' "$attempt" "$count" \
-        >> "${protected_dir}/attempts.log"
-      return
-    fi
-    sleep 1
-  done
-  cat "$protected_log" >&2 || true
-  echo "missing java8_request_session_file_deserialization block event for Tomcat CVE-2025-24813" >&2
-  exit 1
-}
-
 verify_image_java8() {
   docker run --rm "$image" java -version > "${payload_dir}/image-java-version.txt" 2>&1 || true
   if ! grep -Fq '1.8.0_' "${payload_dir}/image-java-version.txt"; then
@@ -257,37 +236,35 @@ run_protected() {
   docker run -d --name "$protected_name" \
     --dns "$dns_host" \
     -p "${protected_port}:8080" \
-    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
     -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-    -e "CATALINA_OPTS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+    -e "CATALINA_OPTS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
     "$image" >/dev/null
 
   wait_for_protected_startup
   wait_for_tomcat "$protected_name" "$protected_port" "$protected_dir"
-  if grep -Fq '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -Fq '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2
     echo "Tomcat CVE-2025-24813 protected startup produced a detection before exploit traffic" >&2
     exit 1
   fi
 
   local status
-  local previous_count
   status="$(put_session_payload "$protected_port" "${payload_dir}/protected-urldns.ser" "${protected_dir}/partial-put.response")"
   printf 'protected_put_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
-  if grep -Fq '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -Fq '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2
     echo "Tomcat CVE-2025-24813 protected partial PUT produced a detection before session load" >&2
     exit 1
   fi
-  previous_count="$(session_file_block_count)"
   status="$(trigger_session_load "$protected_port" "${protected_dir}/session-load.response")"
   printf 'protected_session_load_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
-  wait_for_session_file_block "$previous_count"
+  ohmyrasp_expect_block "$protected_log" "Tomcat CVE-2025-24813" create_type
   sleep 2
   assert_no_dns_query "$protected_domain"
 }
 
-ohmyrasp_build :agents:java8:agentJava8Jar >/dev/null
+ohmyrasp_build :agents:all:agentAllJar >/dev/null
 
 rm -rf "$baseline_dir" "$protected_dir" "$payload_dir"
 mkdir -p "$baseline_dir" "$protected_dir" "$payload_dir"

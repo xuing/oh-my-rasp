@@ -43,7 +43,7 @@ final class ControlContractTest {
 
   /**
    * An operator edits the daemon's file by hand ({@code control/hand-edited/}): every spelling of
-   * the mode that both agent engines accept, in any letter case. The agent must read each as
+   * the mode that the agent accepts, in any letter case. The agent must read each as
    * {@code control/hand-edited/expected.properties} says; the daemon reads the same documents.
    */
   @Test

@@ -1,5 +1,4 @@
 """Ordered test stages. A successful check never establishes a result for a later stage."""
-from collections import Counter
 import hashlib
 import json
 
@@ -10,16 +9,6 @@ MATCHED = frozenset({"clean", "recorded-only", "matched-tests-different-labels"}
 SHARED_FAILURES = frozenset({"shared-failures", "different-failure-messages"})
 COMPARABLE = MATCHED | SHARED_FAILURES | {"detections", "different-outcomes", "differs", "different-repetitions",
                         "uncompared-tests", "command-failed"}
-
-
-def classifier_sources(stage):
-    if stage is None:
-        return EXAMPLES | RECORDINGS
-    if stage == "examples":
-        return EXAMPLES
-    if stage == "recordings":
-        return RECORDINGS
-    return frozenset()
 
 
 def split(row):
@@ -69,45 +58,6 @@ def latest_per_workload(attempts):
 
 def sample_changed(behavior, blocked):
     return behavior in COMPARABLE and (bool(blocked) or behavior not in MATCHED | SHARED_FAILURES)
-
-
-def sample_status(samples):
-    """Compare current partial runs separately. A retry replaces only the same test selection."""
-    latest = latest_per_workload((run, item.get("selection_sha256", item["workload_sha256"]), item)
-                                 for run, item in samples.items())
-    if any(sample_changed(item["behavior"], item["blocked"]) for item in latest):
-        return "changed"
-    if any(item["behavior"] not in MATCHED or not item["tests"] for item in latest):
-        return "unknown"
-    if latest:
-        return "equal"
-    return "no-input"
-
-
-def status(row, stage):
-    if stage == "full":
-        verdict = row["behavior"]
-        if verdict == "unverified":
-            return "no-input"
-        if verdict in SHARED_FAILURES or verdict in ("baseline-too-small", "baseline-timed-out"):
-            return "unknown"
-        return "equal" if verdict in MATCHED else "changed"
-    state = split(row)[stage]["status"]
-    if stage == "components":
-        partial = sample_status(row.get("measured_samples", {}))
-        if state != "changed" and (partial in ("changed", "unknown") or state == "no-input"):
-            return partial
-    return state
-
-
-def counts(rows, stage):
-    return dict(Counter(status(row, stage) for row in rows.values()))
-
-
-def exit_code(result):
-    if result.get("changed"):
-        return 1
-    return 0 if result.get("equal") and set(result) == {"equal"} else 2
 
 
 def capture(case, row):

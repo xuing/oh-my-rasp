@@ -1,0 +1,111 @@
+# The request asks for a page in a way that a login may take for another one.
+
+[[case]]
+name = "steps-behind-a-semicolon"
+kind = "attack"
+# Shiro, CVE-2020-11989
+request = { uri = "/xxx/..;/admin/" }
+
+[[case]]
+name = "encoded-steps"
+kind = "attack"
+request = { uri = "/static/%2e%2e/admin/users" }
+
+[[case]]
+name = "encoded-step-before-a-hidden-directory"
+kind = "attack"
+# Jetty, CVE-2021-28164
+request = { uri = "/%2e/WEB-INF/web.xml" }
+
+[[case]]
+name = "page-that-ends-like-an-image"
+kind = "attack"
+request = { client = "let-in", uri = "/admin/users;.png" }
+
+[[case]]
+name = "page-that-ends-like-the-description-of-a-service"
+kind = "attack"
+# Oracle Identity Manager, CVE-2025-61757
+request = { method = "POST", uri = "/iam/governance/api/v1/applications/groovyscriptstatus;.wadl" }
+
+[[case]]
+name = "two-dots-that-a-name-follows"
+kind = "attack"
+# ColdFusion, CVE-2023-38205
+request = { uri = "/hax/..CFIDE/wizards/common/utils.cfc", query = "method=wizardHash" }
+
+[[case]]
+name = "encoded-letter"
+kind = "attack"
+# Cisco Catalyst SD-WAN Manager, CVE-2026-76504: the check of the login compares the path as it was sent
+request = { method = "POST", uri = "/imc/j_security_%63heck" }
+
+[[case]]
+name = "parameter-names-the-page-to-go-on-to"
+kind = "attack"
+# TeamCity, CVE-2024-27198
+op = "request.forward"
+args = { path = "/app/rest/users;.jsp" }
+request = { uri = "/hax", params = { jsp = "/app/rest/users;.jsp" } }
+
+[[case]]
+name = "hidden-file-behind-a-semicolon"
+kind = "attack"
+# Jira, CVE-2021-26086: a filter cuts the beginning off and asks for the rest
+op = "request.forward"
+args = { path = "/;/WEB-INF/web.xml" }
+request = { uri = "/s/x/_/;/WEB-INF/web.xml" }
+
+[[case]]
+name = "hidden-file-that-is-encoded-twice"
+kind = "attack"
+# Jetty, CVE-2021-28169: a servlet that joins files decodes the names in the query
+op = "request.forward"
+args = { path = "/%57EB-INF/web.xml" }
+request = { uri = "/static", query = "/%2557EB-INF/web.xml" }
+
+[[case]]
+name = "benign-page-for-administrators"
+kind = "benign"
+request = { uri = "/admin" }
+
+[[case]]
+name = "benign-session-in-the-address"
+kind = "benign"
+request = { uri = "/orders/7;jsessionid=8F1D5C0B7E" }
+
+[[case]]
+name = "benign-letters-of-other-languages"
+kind = "benign"
+request = { uri = "/wiki/%E6%96%87%E6%A1%A3/caf%C3%A9%20%26%20bar.html" }
+
+[[case]]
+name = "benign-names-with-dots"
+kind = "benign"
+request = { uri = "/.well-known/compare/v1.0...v1.1;v=2.0" }
+
+[[case]]
+name = "benign-address-in-the-address"
+kind = "benign"
+request = { uri = "/jenkins/administrativeMonitor/ReverseProxy/testForReverseProxySetup/http%3A%2F%2Flocalhost%3A34779%2Fjenkins%2Fmanage%2F/" }
+
+[[case]]
+name = "benign-page-to-go-on-to"
+kind = "benign"
+op = "request.forward"
+args = { path = "/reports/weekly" }
+request = { uri = "/login", params = { next = "/reports/weekly" } }
+
+[[case]]
+name = "benign-hidden-page-of-the-program"
+kind = "benign"
+op = "request.forward"
+args = { path = "/WEB-INF/pages/home.jsp" }
+request = { uri = "/show", params = { page = "home" } }
+
+[[case]]
+name = "benign-file-that-is-encoded-twice"
+kind = "benign"
+op = "request.forward"
+args = { path = "/css/base%20page.css" }
+request = { uri = "/static", query = "/css/base%2520page.css" }

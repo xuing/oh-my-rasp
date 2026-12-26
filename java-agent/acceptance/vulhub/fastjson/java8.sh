@@ -7,9 +7,9 @@ cd "$(dirname "$0")/../../.."
 source acceptance/lib/agent-build.sh
 # shellcheck source=acceptance/lib/events.sh
 source acceptance/lib/events.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 
-ohmyrasp_build :agents:java8:agentJava8Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 cleanup_names=()
 
@@ -108,17 +108,12 @@ send_payload() {
 expect_startup_without_detection() {
   local log="$1"
   local label="$2"
-  if ! grep -q '"event":"ohmyrasp-java8-agent-start"' "$log"; then
+  if ! ohmyrasp_agent_started "$log"; then
     cat "$log" >&2 || true
-    echo "missing Java 8 startup event in ${label}" >&2
+    echo "missing agent start event in ${label}" >&2
     exit 1
   fi
-  if ! grep -q '"jndi_hook":"installed"' "$log"; then
-    cat "$log" >&2
-    echo "missing Java 8 JNDI hook startup marker in ${label}" >&2
-    exit 1
-  fi
-  if grep -q '"event":"ohmyrasp-detection"' "$log"; then
+  if grep -q '"kind":"detection"' "$log"; then
     cat "$log" >&2
     echo "${label} produced a detection before the exploit request" >&2
     exit 1
@@ -158,12 +153,12 @@ run_case() {
   docker run -d --name "$protected_name" \
     --add-host host.docker.internal:host-gateway \
     -p "${protected_port}:8090" \
-    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
     -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
     "$image" \
-    java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar \
-      -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl \
-      -Dohmyrasp.java8.block=true \
+    java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar \
+      -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl \
+      -Dohmyrasp.block=true \
       -Dserver.address=0.0.0.0 \
       -Dserver.port=8090 \
       -jar /usr/src/fastjsondemo.jar \
@@ -218,7 +213,7 @@ run_case() {
     echo "protected Fastjson ${version} exploit payload unexpectedly returned ${protected_status}" >&2
     exit 1
   fi
-  ohmyrasp_expect_block "$protected_log" "Fastjson ${version}" java8_jndi_remote_lookup
+  ohmyrasp_expect_block "$protected_log" "Fastjson ${version}" create_type
 }
 
 run_case \

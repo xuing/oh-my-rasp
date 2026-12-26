@@ -1,12 +1,11 @@
 """Unit tests for check-dynamic-calls.py. No JDK needed: class files are assembled from bytes here.
 
-The parser was also compared against `javap -c -p -v` on every class of the four agent JARs
+The parser was also compared against `javap -c -p -v` on every class of the agent JARs of its time
 (see the commit that added the tool); these tests keep the corner cases it found from regressing.
 """
 import contextlib
 import importlib.util
 import io
-import json
 import struct
 import sys
 import tempfile
@@ -161,45 +160,14 @@ class ParseTest(unittest.TestCase):
                  "java/lang/runtime/SwitchBootstraps.enumSwitch": cdc.SWITCH, CONDY: cdc.OTHER,
                  "x/Y.z": cdc.OTHER}
         for bootstrap, kind in kinds.items():
-            self.assertEqual(cdc.Site("l", "c", "m()V", bootstrap).kind, kind, bootstrap)
+            self.assertEqual(cdc.Site("c", "m()V", bootstrap).kind, kind, bootstrap)
 
 
-def site(cls, kind_bootstrap, method="m()V", line="java17"):
-    return cdc.Site(line, cls, method, kind_bootstrap)
+def site(cls, kind_bootstrap, method="m()V"):
+    return cdc.Site(cls, method, kind_bootstrap)
 
 
-class CompareTest(unittest.TestCase):
-    base = {"a/Foo": {"lambda": 1}}
-
-    def test_same_counts_pass(self):
-        self.assertEqual(cdc.compare(self.base, [site("a/Foo", LAMBDA)]), [])
-
-    def test_fewer_sites_pass(self):
-        self.assertEqual(cdc.compare(self.base, []), [])
-
-    def test_extra_lambda_fails_and_names_class_method_and_construct(self):
-        found = cdc.compare(self.base, [site("a/Foo", LAMBDA), site("a/Foo", LAMBDA, "hook(Ljava/lang/String;)V")])
-        self.assertEqual(len(found), 1)
-        for text in ("a/Foo", "hook(Ljava/lang/String;)V", "lambda or method reference", "allows 1"):
-            self.assertIn(text, found[0])
-
-    def test_class_missing_from_baseline_fails(self):
-        found = cdc.compare(self.base, [site("a/New", RECORD, "toString()Ljava/lang/String;")])
-        self.assertEqual(len(found), 1)
-        self.assertIn("not in the baseline", found[0])
-        self.assertIn("record", found[0])
-
-    def test_switch_and_other_are_gated(self):
-        self.assertEqual(len(cdc.compare({}, [site("a/S", SWITCH)])), 1)
-        self.assertEqual(len(cdc.compare({}, [site("a/O", CONDY)])), 1)
-
-    def test_string_concat_is_gated_too(self):
-        # The backport lines compile their own sources with -XDstringConcat=inline: none is allowed.
-        self.assertEqual(len(cdc.compare({}, [site("a/Concat", CONCAT)] * 5)), 1)
-
-    def test_one_kind_cannot_borrow_another_kinds_allowance(self):
-        self.assertEqual(len(cdc.compare(self.base, [site("a/Foo", LAMBDA), site("a/Foo", RECORD)])), 1)
-
+class SummaryTest(unittest.TestCase):
     def test_summarize_counts_per_class_and_kind_in_stable_order(self):
         table = cdc.summarize([site("b/B", CONCAT), site("a/A", LAMBDA), site("a/A", LAMBDA), site("a/A", RECORD)])
         self.assertEqual(table, {"a/A": {"lambda": 2, "record": 1}, "b/B": {"string-concat": 1}})
@@ -221,77 +189,39 @@ def class_with(name: str, *bootstraps: str) -> bytes:
 
 
 class CommandTest(unittest.TestCase):
-    """The whole command against fake JARs laid out the way --build-root expects."""
+    """The whole command against a fake JAR laid out the way --build-root expects."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.baseline = self.root / "baseline.json"
-        self.builds = {"java8": "agents/java8/libs/ohmyrasp-agent-java8.jar",
-                       "java11": "agents/java11/libs/ohmyrasp-agent-java11.jar",
-                       "java17": "agents/java17/libs/ohmyrasp-agent-java17.jar",
-                       "java21": "agents/java21/libs/ohmyrasp-agent-java21.jar"}
 
-    def build(self, **classes_by_line):
-        for line, relative in self.builds.items():
-            jar_with(self.root / relative, classes_by_line.get(line, {}))
+    def build(self, classes):
+        jar_with(self.root / "agents/all/libs" / cdc.JAR, classes)
 
     def run_cli(self, *args):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cdc.main(["--build-root", str(self.root), "--baseline", str(self.baseline), *args])
+            code = cdc.main(["--build-root", str(self.root), *args])
         return code, out.getvalue(), err.getvalue()
 
-    def test_update_then_check_passes_and_primary_line_is_not_gated(self):
-        self.build(java17={"a/Foo": class_with("a/Foo")}, java21={"a/P": class_with("a/P", RECORD)})
-        self.assertEqual(self.run_cli("--update")[0], 0)
-        baseline = json.loads(self.baseline.read_text())["lines"]
-        self.assertEqual(baseline["java17"], {})
-        self.assertEqual(baseline["java21"], {"a/P": {"record": 1}})
-        self.build(java17={"a/Foo": class_with("a/Foo")},
-                   java21={"a/P": class_with("a/P", RECORD, RECORD, LAMBDA)})  # primary line grew: still fine
+    def test_a_jar_without_call_sites_passes(self):
+        self.build({"a/Foo": class_with("a/Foo")})
         code, out, _ = self.run_cli("--check")
         self.assertEqual(code, 0, out)
-        self.assertIn("java17: ok; sites lambda=0, string-concat=0", out)
-        self.assertIn("java21: primary line, recorded but not gated", out)
+        self.assertIn("ok; sites lambda=0, string-concat=0, record=0", out)
 
-    def test_a_string_concat_site_on_the_primary_line_fails(self):
-        # agents/java21 compiles with -XDstringConcat=inline: a StringConcatFactory site there means the flag is gone.
-        self.build(java21={"a/P": class_with("a/P", LAMBDA)})
-        self.assertEqual(self.run_cli("--update")[0], 0)
-        self.build(java21={"a/P": class_with("a/P", LAMBDA, CONCAT)})
-        code, out, err = self.run_cli("--check")
-        self.assertEqual(code, 1, out)
-        self.assertIn("java21: a/P.f()V uses " + CONCAT, err)
-        self.assertIn("string-concat=FAIL", out)
-
-    def test_check_fails_for_a_new_lambda_with_actionable_message(self):
-        self.build(java11={"a/Foo": class_with("a/Foo")})
-        self.run_cli("--update")
-        self.build(java11={"a/Foo": class_with("a/Foo", LAMBDA)})
-        code, _, err = self.run_cli("--check")
-        self.assertEqual(code, 1)
-        for text in ("java11", "a/Foo", "f()V", "lambda or method reference", "anonymous class", "allow no call site"):
-            self.assertIn(text, err)
-
-    def test_update_does_not_record_a_backport_site(self):
-        self.build(java17={"a/Foo": class_with("a/Foo", LAMBDA, CONCAT)})
-        code, _, err = self.run_cli("--update")
-        self.assertEqual(code, 1)
-        self.assertIn("java17", err)
-        self.assertFalse(self.baseline.exists(), "nothing written")
-
-    def test_a_baseline_entry_does_not_allow_a_backport_site(self):
-        self.build(java11={"a/Foo": class_with("a/Foo", LAMBDA)})
-        self.baseline.write_text(json.dumps({"comment": "", "lines": {"java11": {"a/Foo": {"lambda": 1}}}}))
-        code, _, err = self.run_cli("--check")
-        self.assertEqual(code, 1, err)
+    def test_every_kind_of_call_site_fails_and_names_its_method(self):
+        for bootstrap, words in ((LAMBDA, "lambda or method reference"), (CONCAT, "string concatenation"),
+                                 (RECORD, "record"), (SWITCH, "switch"), (CONDY, "bootstrap method of its own")):
+            self.build({"a/Foo": class_with("a/Foo", bootstrap)})
+            code, _, err = self.run_cli("--check")
+            self.assertEqual(code, 1, bootstrap)
+            for text in ("a/Foo.f()V", words, bootstrap, "lowering"):
+                self.assertIn(text, err)
 
     def test_shaded_classes_are_scanned(self):
-        self.build(java8={cdc.SHADED_PREFIX + "asm/X": class_with(cdc.SHADED_PREFIX + "asm/X", LAMBDA)})
-        self.assertEqual(self.run_cli("--update")[0], 1)
-        self.baseline.write_text(json.dumps({"comment": "", "lines": {}}))
+        self.build({cdc.SHADED_PREFIX + "asm/X": class_with(cdc.SHADED_PREFIX + "asm/X", LAMBDA)})
         code, _, err = self.run_cli("--check")
         self.assertEqual(code, 1)
         self.assertIn(cdc.SHADED_PREFIX + "asm/X", err)
@@ -299,14 +229,14 @@ class CommandTest(unittest.TestCase):
     def test_missing_jar_is_a_clear_error(self):
         code, _, err = self.run_cli("--check")
         self.assertEqual(code, 2)
-        self.assertIn("build them first", err)
+        self.assertIn("build it first", err)
 
-    def test_default_mode_lists_every_site_with_four_columns(self):
-        self.build(java8={"a/Foo": class_with("a/Foo", LAMBDA, LAMBDA)})
+    def test_default_mode_lists_every_site_with_three_columns(self):
+        self.build({"a/Foo": class_with("a/Foo", LAMBDA, LAMBDA)})
         code, out, _ = self.run_cli()
         self.assertEqual(code, 0)
         rows = [line.split("\t") for line in out.splitlines()]
-        self.assertEqual(rows, [["java8", "a/Foo", "f()V", LAMBDA]] * 2)
+        self.assertEqual(rows, [["a/Foo", "f()V", LAMBDA]] * 2)
 
 
 if __name__ == "__main__":

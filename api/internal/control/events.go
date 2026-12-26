@@ -20,7 +20,7 @@ import (
 var (
 	EventTypes      = []string{"attack", "hook", "performance", "crash", "error"}
 	EventSeverities = []string{"critical", "high", "medium", "low", "info", "unknown"}
-	EventActions    = []string{"blocked", "logged", "unknown"}
+	EventActions    = []string{"blocked", "monitored", "logged", "unknown"}
 )
 
 // EventSeverityAliases maps a reported severity, lowercased and without
@@ -39,8 +39,10 @@ var EventSeverityAliases = map[string]string{
 // asciiLowerTrim, to the action it reads as; anything else, or none, reads as
 // "unknown". Postgres renders the same table and fold as SQL, so the event
 // list, its filters and facets, and the overview's counts classify alike.
+// An agent in monitor mode reports "monitor" for what it would have blocked.
 var EventActionAliases = map[string]string{
 	"block": "blocked", "blocked": "blocked",
+	"monitor": "monitored", "monitored": "monitored",
 	"log": "logged", "logged": "logged",
 }
 
@@ -112,9 +114,9 @@ func EventAction(attributes map[string]any) string {
 	return EventActionClass(reported)
 }
 
-// EventActionClass is the action a reported one reads as: blocked, logged or
-// unknown, ignoring ASCII case and the control characters and spaces around
-// it, as agents' rule ids are read.
+// EventActionClass is the action a reported one reads as, one of EventActions,
+// ignoring ASCII case and the control characters and spaces around it, as
+// agents' rule ids are read.
 func EventActionClass(reported string) string {
 	if action, ok := EventActionAliases[asciiLowerTrim(reported)]; ok {
 		return action

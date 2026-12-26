@@ -12,89 +12,20 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 final class AgentPolicyTest {
+  /** Only a policy that names it asks for a rule that is off otherwise. A rule about its whole kind does not mean it. */
   @Test
-  void locationReflectionAndOrdinaryDirectoryInputEachRequireExactSelection() {
-    var broad = AgentPolicy.parse("""
-        {"rules":[{"hook":"directory","action":"block"}]}
-        """);
-    Map.of("directory_userinput", "requested_path_only", "directory_unwanted", "directory_location",
-        "directory_reflect", "directory_dispatch").forEach((algorithm, basis) -> {
-      var candidate = Detection.log("directory", algorithm, 65, "directory policy", RequestContext.empty(),
-          Map.of("path", "/srv/reports", "decision_basis", basis));
-      assertTrue(AgentPolicy.absent().evaluate(candidate, "").ignored());
-      assertTrue(broad.evaluate(candidate, "").ignored());
-      var selected = AgentPolicy.parse("""
-          {"rules":[{"algorithm":"%s","action":"log"}]}
-          """.formatted(algorithm));
-      assertEquals("log", selected.evaluate(candidate, "").detection().action());
-    });
-  }
-
-  @Test
-  void reflectiveProcessDispatchRequiresItsOwnRule() {
-    var candidate = Detection.log("command", "command_reflect", 70, "reflective dispatch",
-        RequestContext.empty(), Map.of("decision_basis", "process_dispatch"));
+  void aRuleThatIsOffByItselfHasToBeNamed() {
+    var candidate = Detection.log("response", "response_dataLeak", 80, "answer", RequestContext.empty(), Map.of("kind", "Bank Card"));
     assertTrue(AgentPolicy.absent().evaluate(candidate, "").ignored());
     assertTrue(AgentPolicy.parse("""
-        {"rules":[{"hook":"command","action":"block"}]}
+        {"rules":[{"hook":"response","action":"block"}]}
         """).evaluate(candidate, "").ignored());
-    assertEquals("log", AgentPolicy.parse("""
-        {"rules":[{"algorithm":"command_reflect","action":"log"}]}
-        """).evaluate(candidate, "").detection().action());
-  }
-
-  @Test
-  void systemDirectoryReadRequiresAnExplicitFileRule() {
-    var candidate = Detection.log("readFile", "readFile_outsideWebroot", 65, "system directory",
-        RequestContext.empty(), Map.of("decision_basis", "system_directory", "path", "/etc/service/config"));
-    assertTrue(AgentPolicy.absent().evaluate(candidate, "").ignored());
-    var broad = AgentPolicy.parse("""
-        {"rules":[{"hook":"readFile","action":"block"}]}
-        """);
-    assertTrue(broad.evaluate(candidate, "").ignored());
-    for (String action : List.of("log", "block")) {
-      var explicit = AgentPolicy.parse("""
-          {"rules":[{"algorithm":"readFile_outsideWebroot","action":"%s"}]}
-          """.formatted(action));
-      assertEquals(action, explicit.evaluate(candidate, "").detection().action());
+    for (String rule : List.of("\"algorithm\":\"response_dataLeak\"", "\"expression\":\"event.algorithm == 'response_dataLeak'\"")) {
+      for (String action : List.of("log", "block")) {
+        var named = AgentPolicy.parse("{\"rules\":[{" + rule + ",\"action\":\"" + action + "\"}]}");
+        assertEquals(action, named.evaluate(candidate, "").detection().action());
+      }
     }
-  }
-
-  @Test
-  void onlyAnExplicitInputRuleSelectsAnOrdinaryRequestedFile() {
-    var candidate = Detection.log("readFile", "readFile_userinput", 65, "requested path",
-        RequestContext.empty(), Map.of("decision_basis", "requested_path_only", "path", "/srv/reports/inventory.csv"));
-    assertTrue(AgentPolicy.absent().evaluate(candidate, "").ignored());
-    assertTrue(AgentPolicy.parse("""
-        {"rules":[{"hook":"readFile","action":"block"}]}
-        """).evaluate(candidate, "").ignored());
-    var rule = AgentPolicy.parse("""
-        {"rules":[{"algorithm":"readFile_userinput","action":"log"}]}
-        """);
-    assertEquals("log", rule.evaluate(candidate, "").detection().action());
-  }
-
-  @Test
-  void requiresExplicitPolicySelectionForArchiveMetadata() {
-    var candidate = Detection.log("fileUpload", "fileUpload_java_archive", 90, "archive",
-        RequestContext.empty(), Map.of("decision_basis", "deployment_context"));
-    assertTrue(AgentPolicy.absent().evaluate(candidate, "").ignored());
-    for (String field : List.of("algorithm", "event.algorithm")) {
-      var monitor = AgentPolicy.parse("""
-          {"status":"active","rules":[
-            {"hook":"fileUpload","action":"block"},
-            {"expression":"%s == 'fileUpload_java_archive'","action":"log"}]}
-          """.formatted(field));
-      assertEquals("log", monitor.evaluate(candidate, "").detection().action());
-    }
-    var broad = AgentPolicy.parse("""
-        {"rules":[{"hook":"fileUpload","action":"block"}]}
-        """);
-    assertTrue(broad.evaluate(candidate, "").ignored());
-    var block = AgentPolicy.parse("""
-        {"rules":[{"algorithm":"fileUpload_java_archive","action":"block"}]}
-        """);
-    assertEquals("block", block.evaluate(candidate, "").detection().action());
   }
 
   @Test
@@ -111,10 +42,10 @@ final class AgentPolicyTest {
                   "id": "rul_sql",
                   "name": "SQL block",
                   "hook": "sql",
-                  "algorithm": "sql_userinput",
+                  "algorithm": "query_grammar",
                   "action": "block",
                   "severity": "critical",
-                  "expression": "algorithm == \\"sql_userinput\\""
+                  "expression": "algorithm == \\"query_grammar\\""
                 }
               ]
             }
@@ -140,9 +71,9 @@ final class AgentPolicyTest {
                 {
                   "name": "Command only",
                   "hook": "command",
-                  "algorithm": "command_common",
+                  "algorithm": "start_program",
                   "action": "block",
-                  "expression": "algorithm == \\"command_common\\""
+                  "expression": "algorithm == \\"start_program\\""
                 }
               ]
             }
@@ -188,13 +119,7 @@ final class AgentPolicyTest {
     assertTrue(policy.evaluate(sqlDetection("/health/live"), "agent-one").ignored());
 
     Detection explicitOnly =
-        Detection.log(
-            "fileUpload",
-            "fileUpload_java_archive",
-            90,
-            "archive",
-            RequestContext.empty(),
-            Map.of("decision_basis", "deployment_context"));
+        Detection.log("response", "response_dataLeak", 80, "answer", RequestContext.empty(), Map.of("kind", "Bank Card"));
     assertTrue(policy.evaluate(explicitOnly, "agent-one").ignored());
   }
 
@@ -211,9 +136,9 @@ final class AgentPolicyTest {
                 {
                   "name": "Ignore SQL",
                   "hook": "sql",
-                  "algorithm": "sql_userinput",
+                  "algorithm": "query_grammar",
                   "action": "ignore",
-                  "expression": "algorithm == \\"sql_userinput\\""
+                  "expression": "algorithm == \\"query_grammar\\""
                 }
               ]
             }
@@ -229,9 +154,9 @@ final class AgentPolicyTest {
                 {
                   "name": "SQL block",
                   "hook": "sql",
-                  "algorithm": "sql_userinput",
+                  "algorithm": "query_grammar",
                   "action": "block",
-                  "expression": "algorithm == \\"sql_userinput\\""
+                  "expression": "algorithm == \\"query_grammar\\""
                 }
               ]
             }
@@ -247,9 +172,9 @@ final class AgentPolicyTest {
                 {
                   "name": "SQL block",
                   "hook": "sql",
-                  "algorithm": "sql_userinput",
+                  "algorithm": "query_grammar",
                   "action": "block",
-                  "expression": "algorithm == \\"sql_userinput\\""
+                  "expression": "algorithm == \\"query_grammar\\""
                 }
               ]
             }
@@ -262,13 +187,7 @@ final class AgentPolicyTest {
     assertFalse(zeroEval.controlled());
     assertFalse(zeroEval.ignored());
     Detection explicitOnly =
-        Detection.log(
-            "fileUpload",
-            "fileUpload_java_archive",
-            90,
-            "archive",
-            RequestContext.empty(),
-            Map.of("decision_basis", "deployment_context"));
+        Detection.log("response", "response_dataLeak", 80, "answer", RequestContext.empty(), Map.of("kind", "Bank Card"));
     assertTrue(zeroCanary.evaluate(explicitOnly, "agent-one").ignored());
 
     String inBucket = null;
@@ -349,9 +268,9 @@ final class AgentPolicyTest {
                 {
                   "name": "SQL block",
                   "hook": "sql",
-                  "algorithm": "sql_userinput",
+                  "algorithm": "query_grammar",
                   "action": "block",
-                  "expression": "algorithm == \\"sql_userinput\\""
+                  "expression": "algorithm == \\"query_grammar\\""
                 }
               ]
             }
@@ -391,7 +310,7 @@ final class AgentPolicyTest {
   }
 
   @Test
-  void matchesCanonicalPrimaryDetectionAgainstAliasedRuleSelectorAndExpression() {
+  void matchesACanonicalDetectionAgainstAliasedRuleSelectorAndExpression() {
     AgentPolicy aliasPolicy =
         AgentPolicy.parse(
             """
@@ -411,17 +330,17 @@ final class AgentPolicyTest {
             }
             """);
 
-    Detection primaryWrite =
+    Detection scriptWrite =
         Detection.log(
             "writefile",
-            "writeFile_script",
+            "write_runnable",
             95,
             "Script file write detected",
             RequestContext.empty(),
             Map.of("path", "/srv/app/shell.jsp"));
 
-    assertTrue(aliasPolicy.selectsAlgorithm("writeFile_script"));
-    PolicyEvaluation matched = aliasPolicy.evaluate(primaryWrite, "agent-one");
+    assertTrue(aliasPolicy.selectsAlgorithm("write_runnable"));
+    PolicyEvaluation matched = aliasPolicy.evaluate(scriptWrite, "agent-one");
     assertTrue(matched.controlled());
     assertFalse(matched.ignored());
     assertEquals("block", matched.detection().action());
@@ -443,7 +362,7 @@ final class AgentPolicyTest {
               ]
             }
             """);
-    PolicyEvaluation notIgnored = negatedAliasPolicy.evaluate(primaryWrite, "agent-one");
+    PolicyEvaluation notIgnored = negatedAliasPolicy.evaluate(scriptWrite, "agent-one");
     assertFalse(notIgnored.controlled());
     assertFalse(notIgnored.ignored());
   }
@@ -453,7 +372,6 @@ final class AgentPolicyTest {
     AgentPolicy absent = AgentPolicy.absent();
     assertFalse(absent.responseInspectionEnabled());
     assertFalse(absent.sqlRegexSelected());
-    assertFalse(absent.sqlExceptionSelected());
     assertFalse(absent.evalRegexSelected());
     assertTrue(absent.compiledPatternsFor("sql_regex").isEmpty());
 
@@ -487,13 +405,6 @@ final class AgentPolicyTest {
                   "expression": "code matches \\"defineClass\\""
                 },
                 {
-                  "name": "SQL error probe",
-                  "hook": "sql_exception",
-                  "algorithm": "sql_exception",
-                  "action": "log",
-                  "expression": "algorithm == \\"sql_exception\\""
-                },
-                {
                   "name": "Response PII",
                   "hook": "response",
                   "algorithm": "response_dataLeak",
@@ -506,39 +417,11 @@ final class AgentPolicyTest {
 
     assertTrue(optIn.responseInspectionEnabled());
     assertTrue(optIn.sqlRegexSelected());
-    assertTrue(optIn.sqlExceptionSelected());
     assertTrue(optIn.evalRegexSelected());
     assertEquals(1, optIn.compiledPatternsFor("sql_regex").size());
     assertEquals("EXFIL_MARKER_\\d+", optIn.compiledPatternsFor("sql_regex").get(0).pattern());
     assertEquals(1, optIn.compiledPatternsFor("eval_regex").size());
     assertEquals("defineClass", optIn.compiledPatternsFor("eval_regex").get(0).pattern());
-
-    // Explicit-only bases on newly wired rules must not be selected by broad hook rules.
-    var broad = AgentPolicy.parse("""
-        {"rules":[
-          {"hook":"include","action":"block"},
-          {"hook":"sql","action":"block"},
-          {"hook":"sql_exception","action":"block"},
-          {"hook":"eval","action":"block"},
-          {"hook":"webshell","action":"block"},
-          {"hook":"response","action":"block"}
-        ]}
-        """);
-    Map.of(
-        "include_userinput", "requested_include_path_only",
-        "sql_exception", "sql_error_signal",
-        "sql_regex", "policy_regex",
-        "eval_regex", "policy_regex",
-        "webshell_command", "request_command_only",
-        "webshell_eval", "request_eval_only",
-        "webshell_callable", "reflective_callable_only"
-    ).forEach((algorithm, basis) -> {
-      var candidate = Detection.log("test", algorithm, 70, "explicit rule", RequestContext.empty(),
-          Map.of("decision_basis", basis));
-      assertTrue(candidate.requiresExplicitRule(), algorithm + " must require explicit rule");
-      assertTrue(AgentPolicy.absent().evaluate(candidate, "").ignored());
-      assertTrue(broad.evaluate(candidate, "").ignored());
-    });
   }
 
   private static Detection sqlDetection() {
@@ -549,7 +432,7 @@ final class AgentPolicyTest {
     return new Detection(
         Instant.parse("2026-06-01T00:00:00Z"),
         "sql",
-        "sql_userinput",
+        "query_grammar",
         "log",
         95,
         "SQL query structure appears altered by request input",
@@ -561,7 +444,7 @@ final class AgentPolicyTest {
     return new Detection(
         Instant.parse("2026-06-01T00:00:00Z"),
         "command",
-        "command_common",
+        "start_program",
         "log",
         90,
         "Command execution observed",

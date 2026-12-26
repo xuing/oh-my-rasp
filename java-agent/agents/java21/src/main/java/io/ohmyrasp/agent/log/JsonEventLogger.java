@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.log;
 
 import io.ohmyrasp.agent.config.StartupSettings;
+import io.ohmyrasp.agent.hook.NotOurs;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.redact.EventRedactor;
@@ -8,6 +9,7 @@ import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
 import io.ohmyrasp.agent.runtime.ShirudoDefaults;
 import io.ohmyrasp.agent.telemetry.RuleTimer;
+import io.ohmyrasp.agent.util.ThreadMark;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.ByteBuffer;
@@ -66,8 +68,7 @@ public final class JsonEventLogger {
    * feeds the daemon's business-impact panel without being a detection. An agent
    * diagnostic never uses this queue: see {@link #recordDiagnostic}.
    */
-  private record Sample(Detection detection, String telemetryHook, long latencyUs, long ruleEvaluationUs,
-                        boolean background) {}
+  private record Sample(Detection detection, String telemetryHook, long latencyUs, long ruleEvaluationUs) {}
 
   private enum LogTarget {
     FILE,
@@ -382,11 +383,7 @@ public final class JsonEventLogger {
 
   /** True if the configured output accepted the event, including admission to its asynchronous queue. */
   public boolean tryRecord(Detection detection, long latencyUs, long ruleEvaluationUs) {
-    return tryRecord(detection, latencyUs, ruleEvaluationUs, false);
-  }
-
-  public boolean tryRecord(Detection detection, long latencyUs, long ruleEvaluationUs, boolean background) {
-    return detection != null && submit(new Sample(detection, null, latencyUs, ruleEvaluationUs, background));
+    return detection != null && submit(new Sample(detection, null, latencyUs, ruleEvaluationUs));
   }
 
   /**
@@ -403,7 +400,7 @@ public final class JsonEventLogger {
     if (latencySampleRate > 1 && sampleCounter.incrementAndGet() % latencySampleRate != 0) {
       return;
     }
-    submit(new Sample(null, hook == null ? "" : hook, latencyUs, -1, false));
+    submit(new Sample(null, hook == null ? "" : hook, latencyUs, -1));
   }
 
   /**
@@ -479,7 +476,7 @@ public final class JsonEventLogger {
       builder.append(fields).append('}');
       byte[] line = (withoutUnpairedSurrogates(builder.toString()) + System.lineSeparator())
           .getBytes(StandardCharsets.UTF_8);
-      boolean ownIo = AgentOwnIo.enter();
+      ThreadMark ownIo = AgentOwnIo.enter();
       try {
         Path parent = logPath.getParent();
         if (parent != null) {
@@ -560,6 +557,7 @@ public final class JsonEventLogger {
 
   private boolean submit(Sample sample) {
     if (cancelled || target == LogTarget.NONE) return false;
+    NotOurs.needRoom();
     if (target != LogTarget.FILE || syncWrites) return flush(List.of(sample));
     if (closed || !queue.offer(sample)) {
       dropped.incrementAndGet();
@@ -657,7 +655,7 @@ public final class JsonEventLogger {
       fileBuffer.append(line).append(separator);
     }
     byte[] bytes = fileBuffer.toString().getBytes(StandardCharsets.UTF_8);
-    boolean ownIo = AgentOwnIo.enter();
+    ThreadMark ownIo = AgentOwnIo.enter();
     try {
       if (lockWrites()) {
         try {
@@ -687,7 +685,7 @@ public final class JsonEventLogger {
 
   /** Writes a batch as the agent's own I/O, invisible to the hooks. */
   private boolean flush(List<Sample> batch) {
-    boolean ownIo = AgentOwnIo.enter();
+    ThreadMark ownIo = AgentOwnIo.enter();
     try {
       return write(batch);
     } finally {
@@ -706,7 +704,7 @@ public final class JsonEventLogger {
       String json =
           sample.detection() == null
               ? telemetryJson(sample.telemetryHook(), sample.latencyUs())
-              : toJson(sample.detection(), sample.latencyUs(), sample.background());
+              : toJson(sample.detection(), sample.latencyUs());
       if (fileBuffer != null) {
         fileBuffer.append(json).append(separator);
       }
@@ -780,16 +778,7 @@ public final class JsonEventLogger {
       boolean standalone) {
     boolean lockConfig = defaults != null && defaults.lockConfig();
     String bakedLog = defaults == null ? null : defaults.log();
-    return StartupSettings.resolveLogTarget(
-        lockConfig,
-        bakedLog,
-        argLog,
-        null,
-        sysLog,
-        envLog,
-        standalone,
-        StartupSettings.PRIMARY_DEFAULT_LOG,
-        StartupSettings.STANDALONE_DEFAULT_LOG);
+    return StartupSettings.resolveLogTarget(lockConfig, bakedLog, argLog, sysLog, envLog, standalone);
   }
 
   /**
@@ -983,17 +972,14 @@ public final class JsonEventLogger {
     return builder.toString();
   }
 
-  private static String toJson(Detection detection, long latencyUs, boolean background) {
+  private static String toJson(Detection detection, long latencyUs) {
     var builder = new StringBuilder(512);
     builder.append('{');
     field(builder, "timestamp", detection.timestamp().toString()).append(',');
-    boolean observation = "observe".equals(detection.action()) && ("fileUpload_multipart_html".equals(detection.algorithm())
-        || "writeFile_script".equals(detection.algorithm()));
-    field(builder, "kind", observation ? "observation" : "detection").append(',');
+    field(builder, "kind", "detection").append(',');
     field(builder, "hook", detection.hook()).append(',');
     field(builder, "algorithm", detection.algorithm()).append(',');
     field(builder, "action", detection.action()).append(',');
-    if (background) field(builder, "evidence_scope", "background").append(',');
     numberField(builder, "confidence", detection.confidence()).append(',');
     if (latencyUs >= 0) {
       longField(builder, "latency_us", latencyUs).append(',');

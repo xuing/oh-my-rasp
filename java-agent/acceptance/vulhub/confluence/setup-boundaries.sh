@@ -9,6 +9,11 @@ current_web=""
 current_db=""
 current_net=""
 run_tag="${OHMYRASP_VULHUB_CONFLUENCE_RUN_TAG:-$$}"
+# shellcheck source=acceptance/lib/agent-build.sh
+source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 
 cleanup_current() {
   if [[ -n "$current_web" ]]; then
@@ -206,6 +211,33 @@ probe_22515() {
   fi
 }
 
+# What opens the installation again is stopped before Confluence looks at anything else, so this needs no license.
+probe_22515_protected() {
+  local port="$1"
+  local dir="$2"
+  local log="${base_dir}/logs/events.jsonl"
+  local status location
+  if ! ohmyrasp_agent_started "$log"; then
+    cat "$log" >&2 || true
+    echo "missing agent start event in the protected Confluence" >&2
+    exit 1
+  fi
+  if grep '"kind":"detection"' "$log" >&2; then
+    echo "The agent reported something while Confluence started" >&2
+    exit 1
+  fi
+  curl_capture "${dir}/server-info-reset.response" \
+    "http://127.0.0.1:${port}/server-info.action?bootstrapStatusProvider.applicationConfig.setupComplete=false" >/dev/null
+  ohmyrasp_expect_block "$log" "Confluence CVE-2023-22515" known_vulnerability
+  status="$(curl_capture "${dir}/afterwards.html" "http://127.0.0.1:${port}/server-info.action")"
+  location="$(location_header "${dir}/afterwards.html.headers" || true)"
+  if [[ "$status" != "302" || "$location" != *"/bootstrap/selectsetupstep.action"* ]]; then
+    cat "${dir}/afterwards.html.headers" >&2 || true
+    echo "The protected Confluence does not answer an ordinary request as the other one does" >&2
+    exit 1
+  fi
+}
+
 probe_22527() {
   local port="$1"
   local dir="$2"
@@ -231,6 +263,8 @@ run_case() {
   local java_marker="$4"
   local probe="$5"
   local port="$6"
+  shift 6
+  # Whatever follows are options of docker run for Confluence.
   current_dir="${base_dir}/${id}"
   current_web="ohmyrasp-confluence-${id}-${run_tag}-web"
   current_db="ohmyrasp-confluence-${id}-${run_tag}-db"
@@ -267,7 +301,7 @@ run_case() {
   local web_started="false"
   for attempt in $(seq 1 3); do
     if docker run -d --name "$current_web" --network "$current_net" \
-      -p "${port}:8090" "$image" >/dev/null; then
+      -p "${port}:8090" "$@" "$image" >/dev/null; then
       web_started="true"
       break
     fi
@@ -285,6 +319,7 @@ run_case() {
   cleanup_current
 }
 
+ohmyrasp_build :agents:all:agentAllJar
 rm -rf "$base_dir"
 mkdir -p "$base_dir"
 
@@ -292,6 +327,14 @@ run_case "3396" "vulhub/confluence:6.10.2" "postgres:10.7-alpine" '1.8.0_171' pr
 run_case "26084" "vulhub/confluence:7.4.10" "postgres:12.8-alpine" '11.0.11' probe_26084 "$((base_port + 1))"
 run_case "26134" "vulhub/confluence:7.13.6" "postgres:12.8-alpine" '11.' probe_26134 "$((base_port + 2))"
 run_case "22515" "vulhub/confluence:8.5.1" "postgres:15.4-alpine" '11.0.20.1' probe_22515 "$((base_port + 3))"
+# Confluence runs as a user of its own, who has to be able to write the log that we read.
+mkdir -p "${base_dir}/logs"
+: > "${base_dir}/logs/events.jsonl"
+chmod 777 "${base_dir}/logs"
+chmod 666 "${base_dir}/logs/events.jsonl"
+run_case "22515-protected" "vulhub/confluence:8.5.1" "postgres:15.4-alpine" '11.0.20.1' probe_22515_protected "$((base_port + 5))" \
+  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" -v "$(pwd)/${base_dir}/logs:/opt/ohmyrasp/logs" \
+  -e "JVM_SUPPORT_RECOMMENDED_ARGS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true"
 run_case "22527" "vulhub/confluence:8.5.3" "postgres:15.4-alpine" '11.0.21' probe_22527 "$((base_port + 4))"
 
 echo "vulhub Confluence setup/license boundary probes passed"

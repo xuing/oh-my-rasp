@@ -1,0 +1,45 @@
+# The test classes of hadoop-common that together show every kind of operation its complete suite shows.
+# Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
+# 42 of 67 classes, 123 of 167 seconds, 145 kinds.
+org.apache.hadoop.fs.TestFileSystemCaching
+org.apache.hadoop.fs.TestFileSystemInitialization
+org.apache.hadoop.fs.TestFileSystemStorageStatistics
+org.apache.hadoop.fs.TestFileSystemTokens
+org.apache.hadoop.fs.TestFileUtil
+org.apache.hadoop.fs.TestFilterFileSystem
+org.apache.hadoop.fs.TestFsShell
+org.apache.hadoop.fs.TestFsShellCopy
+org.apache.hadoop.fs.TestLocalFileSystem
+org.apache.hadoop.fs.TestLocalFileSystemPermission
+org.apache.hadoop.fs.TestPath
+org.apache.hadoop.security.TestAuthenticationFilter
+org.apache.hadoop.security.TestCredentials
+org.apache.hadoop.security.TestDoAsEffectiveUser
+org.apache.hadoop.security.TestFixKerberosTicketOrder
+org.apache.hadoop.security.TestGroupFallback
+org.apache.hadoop.security.TestKDiag
+org.apache.hadoop.security.TestLdapGroupsMapping
+org.apache.hadoop.security.TestRuleBasedLdapGroupsMapping
+org.apache.hadoop.security.TestSecurityUtil
+org.apache.hadoop.security.TestShellBasedIdMapping
+org.apache.hadoop.security.TestUGIWithMiniKdc
+org.apache.hadoop.security.TestUserGroupInformation
+org.apache.hadoop.security.TestWhitelistBasedResolver
+org.apache.hadoop.security.alias.TestCredShell
+org.apache.hadoop.security.alias.TestCredentialProvider
+org.apache.hadoop.security.authentication.server.TestProxyUserAuthenticationFilter
+org.apache.hadoop.security.authorize.TestProxyServers
+org.apache.hadoop.security.authorize.TestServiceAuthorization
+org.apache.hadoop.security.http.TestCrossOriginFilter
+org.apache.hadoop.security.http.TestRestCsrfPreventionFilter
+org.apache.hadoop.security.ssl.TestDelegatingSSLSocketFactory
+org.apache.hadoop.security.ssl.TestReloadingX509KeyManager
+org.apache.hadoop.security.ssl.TestReloadingX509TrustManager
+org.apache.hadoop.security.ssl.TestSSLFactory
+org.apache.hadoop.security.token.TestDtUtilShell
+org.apache.hadoop.security.token.TestToken
+org.apache.hadoop.security.token.delegation.TestDelegationToken
+org.apache.hadoop.security.token.delegation.TestZKDelegationTokenSecretManager
+org.apache.hadoop.security.token.delegation.web.TestDelegationTokenAuthenticationHandlerWithMocks
+org.apache.hadoop.security.token.delegation.web.TestWebDelegationToken
+org.apache.hadoop.util.TestShell

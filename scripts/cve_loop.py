@@ -2,15 +2,14 @@
 """Autonomous 4-stage CVE Coverage Loop orchestrator for OhMyRASP.
 
 Closes the Red/Blue/Verifier engineering loop without relying on fragile ad-hoc checklists:
-  1. `triage`      — Classify a CVE brief into target hook(s), existing Primary/Backport/Vulhub
+  1. `triage`      — Classify a CVE brief into target hook(s), existing rule and Vulhub
                      coverage, and recommended defense track (hot declarative rule + shared Java).
   2. `mutate`      — Generate deterministic Red-Team semantic payload mutations (URL, double-URL,
                      Unicode escape, HTML entity, case/comment/whitespace, Base64) AND Blue-Team
                      adversarial-benign lookalikes (rich text, docs, short-param collisions, safe
                      equivalents) that MUST incur 0 false positives.
-  3. `verify`      — Uncheatable multi-gate Verifier enforcing docs/ratchets/backport-drift/
-                     rule-cases/probes/zero-secret checks (plus live multi-JDK FpReport,
-                     benign-app-replay, invokedynamic, and rule-cases in --mode standard) and
+  3. `verify`      — Uncheatable multi-gate Verifier enforcing docs/ratchets/rule-cases/
+                     probes/zero-secret checks (plus benign-app-replay, invokedynamic, and rule-cases in --mode standard) and
                      emitting a machine-readable JSON verdict.
   4. `canary-plan` — Emit a staged Go Control Plane policy + `control.json` declarative rule
                      rollout plan (5% -> 25% -> 100% monitor -> 10% -> 100% block) with automated
@@ -117,7 +116,7 @@ def triage_brief(brief: dict) -> dict:
         "existing_vulhub_acceptance": vulhub_scripts,
         "already_covered_in_vulhub": len(vulhub_scripts) > 0,
         "recommended_tracks": recommended_tracks,
-        "dual_engine_requirement": "Implement in java-agent/shared (--release 8, 0 invokedynamic) so Primary and Backports stay at 0 divergences.",
+        "implementation_requirement": "Say in java-agent/core what the operation is and which part of it others may not choose; a hook module under java-agent/agents/java21 only reports it. The one JAR runs on JDK 8 and later, so its rule case must pass on every tested JDK.",
     }
 
 
@@ -250,7 +249,6 @@ def verify_loop(mode: str, feedback_dir: Path | None = None, benign_only: bool =
         run_gate("docs", ["python3", "scripts/check-docs.py"]),
         run_gate("ratchet", ["python3", "scripts/ratchet_baseline.py", "--check"]),
         run_gate("java-size", ["python3", "scripts/check-java-size.py"]),
-        run_gate("backport-drift", ["python3", "java-agent/scripts/check-backport-drift.py"]),
         run_gate("rule-cases-unit", ["python3", "java-agent/scripts/test_rule_cases.py"]),
         run_gate("probe-registry", ["python3", "-m", "unittest", "discover", "-s", "java-agent/probes", "-p", "test_*.py"]),
     ]
@@ -272,8 +270,7 @@ def verify_loop(mode: str, feedback_dir: Path | None = None, benign_only: bool =
         case_args = ["--benign-only"] if benign_only else []
         gates.extend(
             [
-                run_gate("backport-invokedynamic", ["python3", "java-agent/scripts/check-dynamic-calls.py", "--check"]),
-                run_gate("fp-report", ["bash", "java-agent/scripts/run-fp-report.sh", "--check"]),
+                run_gate("no-invokedynamic", ["python3", "java-agent/scripts/check-dynamic-calls.py", "--check"]),
                 run_gate("benign-app-replay", ["bash", "java-agent/scripts/check-agent.sh", "--line", "java8,java21", "benign-app-replay"]),
                 run_gate("rule-cases-jvm", ["bash", "java-agent/scripts/check-agent.sh", "--line", "java8,java21", "rule-cases", *case_args]),
             ]

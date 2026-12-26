@@ -5,11 +5,12 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java17/build/libs/ohmyrasp-agent-java17.jar")"
+source acceptance/lib/events.sh
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 base_port="${OHMYRASP_VULHUB_STRUTS2_UPLOAD_BASE_PORT:-18520}"
 shell_path="/usr/local/tomcat/webapps/ROOT/shell.jsp"
 
-ohmyrasp_build :agents:java17:agentJava17Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 wait_for() {
   local name="$1"
@@ -47,7 +48,6 @@ run_case() {
   local filename_field="$4"
   local baseline_port="$5"
   local protected_port="$6"
-  local algorithm="$7"
   local marker="ohmyrasp-${slug}"
   local baseline_name="ohmyrasp-vulhub-${slug}-baseline"
   local protected_name="ohmyrasp-vulhub-${slug}-protected"
@@ -66,9 +66,9 @@ run_case() {
     "$image" >/dev/null
 
   docker run -d --name "$protected_name" -p "${protected_port}:8080" \
-    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java17.jar:ro" \
+    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
     -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-    -e CATALINA_OPTS="-agentlib:jdwp=transport=dt_socket,address=*:5005,server=y,suspend=n -javaagent:/opt/ohmyrasp/ohmyrasp-agent-java17.jar -Dohmyrasp.java17.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java17.block=true" \
+    -e CATALINA_OPTS="-agentlib:jdwp=transport=dt_socket,address=*:5005,server=y,suspend=n -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
     "$image" >/dev/null
 
   cleanup_case() {
@@ -80,13 +80,13 @@ run_case() {
   wait_for "$baseline_name" "$baseline_port"
   wait_for "$protected_name" "$protected_port"
 
-  if ! grep -q '"event":"ohmyrasp-java17-agent-start"' "$protected_log"; then
+  if ! ohmyrasp_agent_started "$protected_log"; then
     cat "$protected_log" >&2 || true
     cleanup_case
-    echo "missing Java 17 startup event in ${slug} protected container" >&2
+    echo "missing agent start event in ${slug} protected container" >&2
     exit 1
   fi
-  if grep -q '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -q '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2
     cleanup_case
     echo "Struts2 ${slug} protected startup produced a detection before the exploit request" >&2
@@ -114,7 +114,7 @@ run_case() {
 
   local protected_status
   protected_status="$(upload_shell "$protected_port" "${protected_dir}/upload.response" "$file_field" "$filename_field" "$marker")"
-  if [[ "$protected_status" != "200" ]]; then
+  if [[ "$protected_status" != "200" && "$protected_status" != "302" ]]; then
     cat "${protected_dir}/upload.response" >&2 || true
     cleanup_case
     echo "protected Struts2 ${slug} upload returned unexpected status ${protected_status}" >&2
@@ -122,17 +122,13 @@ run_case() {
   fi
   if docker exec "$protected_name" test -e "$shell_path"; then
     cleanup_case
-    echo "protected Struts2 ${slug} wrote shell.jsp despite Java17 RASP" >&2
+    echo "protected Struts2 ${slug} wrote shell.jsp despite the agent" >&2
     exit 1
   fi
-  # Struts may render the original upload form after the Java17 file-write hook
-  # blocks the sink. The authoritative evidence is the missing shell plus the
-  # structured RASP block event below, not whether the framework exposes the
-  # exception text in the HTTP response.
-  if ! grep -q "\"algorithm\":\"${algorithm}\".*\"action\":\"block\"" "$protected_log"; then
-    cat "$protected_log" >&2
+  # Struts catches the block and renders the upload form again, so the evidence is the missing shell and the
+  # block event, not the response.
+  if ! (ohmyrasp_expect_block "$protected_log" "Struts2 ${slug}" write_runnable); then
     cleanup_case
-    echo "missing ${algorithm} block event for Struts2 ${slug}" >&2
     exit 1
   fi
 
@@ -141,6 +137,6 @@ run_case() {
 }
 
 run_case "s2-066" "${OHMYRASP_VULHUB_STRUTS2_S2066_IMAGE:-vulhub/struts2:s2-066}" \
-  "File" "fileFileName" "$base_port" "$((base_port + 1))" "fileUpload_multipart_script"
+  "File" "fileFileName" "$base_port" "$((base_port + 1))"
 run_case "s2-067" "${OHMYRASP_VULHUB_STRUTS2_S2067_IMAGE:-vulhub/struts2:s2-067}" \
-  "file" "top.fileFileName" "$((base_port + 2))" "$((base_port + 3))" "fileUpload_multipart_script"
+  "file" "top.fileFileName" "$((base_port + 2))" "$((base_port + 3))"

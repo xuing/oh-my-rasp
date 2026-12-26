@@ -1,3 +1,0 @@
-[applies]
-family = "backport"
-why = "the fixture asserts the backport agents' plot write receipts and fails on the primary agent"

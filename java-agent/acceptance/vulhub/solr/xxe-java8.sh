@@ -7,9 +7,9 @@ cd "$(dirname "$0")/../../.."
 source acceptance/lib/agent-build.sh
 # shellcheck source=acceptance/lib/events.sh
 source acceptance/lib/events.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 
-ohmyrasp_build :agents:java8:agentJava8Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 baseline_name="${OHMYRASP_VULHUB_SOLR12629_XXE_BASELINE_NAME:-ohmyrasp-vulhub-solr12629-xxe-baseline}"
 protected_name="${OHMYRASP_VULHUB_SOLR12629_XXE_PROTECTED_NAME:-ohmyrasp-vulhub-solr12629-xxe-protected}"
@@ -47,17 +47,12 @@ wait_for() {
 }
 
 expect_protected_startup_without_detection() {
-  if ! grep -q '"event":"ohmyrasp-java8-agent-start"' "$protected_log"; then
+  if ! ohmyrasp_agent_started "$protected_log"; then
     cat "$protected_log" >&2 || true
-    echo "missing Java 8 startup event in protected Solr container" >&2
+    echo "missing agent start event in protected Solr container" >&2
     exit 1
   fi
-  if ! grep -q '"xxe_hook":"installed"' "$protected_log"; then
-    cat "$protected_log" >&2
-    echo "missing Java 8 XXE hook startup marker in protected Solr container" >&2
-    exit 1
-  fi
-  if grep -q '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -q '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2
     echo "protected Solr container produced a detection before exploit traffic" >&2
     exit 1
@@ -106,9 +101,9 @@ docker run -d --name "$baseline_name" \
 
 docker run -d --name "$protected_name" \
   -p "${protected_port}:8983" \
-  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-  -e "SOLR_OPTS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+  -e "SOLR_OPTS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
   "$image" >/dev/null
 
 wait_for "$baseline_name" "$baseline_port"
@@ -131,12 +126,6 @@ if [[ "$protected_status" == "000" ]] \
   echo "protected Solr XML parser payload was not blocked before passwd disclosure" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Solr XML parser XXE" java8_xxe_external_entity_protocol
-if ! grep -q 'Java8RaspBlockException' "${protected_dir}/xxe.response" "$protected_log"; then
-  cat "${protected_dir}/xxe.response" >&2 || true
-  cat "$protected_log" >&2
-  echo "missing Java8RaspBlockException evidence for protected Solr XML parser XXE" >&2
-  exit 1
-fi
+ohmyrasp_expect_block "$protected_log" "Solr XML parser XXE" read_private
 
 echo "vulhub Solr CVE-2017-12629 XML parser XXE Java8 acceptance passed"

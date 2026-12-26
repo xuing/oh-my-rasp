@@ -7,6 +7,9 @@ import re
 
 SHA = re.compile(r"[0-9a-f]{64}\Z")
 TOKEN = re.compile(r"[A-Za-z0-9_]{1,160}\Z")
+# A decision is recorded for 4 situations, numbered 4 + 2 (inside a request) + 1 (the host lets the agent block outside
+# requests). Recordings from before 25 December 2026 also hold 0 to 3, the decisions of an agent for older Java versions.
+SCENARIOS = "4567"
 
 
 def require(condition):
@@ -110,7 +113,10 @@ def read(path, scenario_id, known_cases, aliases):
         decisions[key][scenario] = before != after
         if not after[0]:
             unknown.add(key)
-    require(all(len(table) == 8 for table in decisions.values()))
+    for table in decisions.values():
+        # Reports from before 25 December 2026 also hold a "backport" engine, an agent for older Java versions.
+        engines = {engine for engine, _, _ in table}
+        require("primary" in engines and len(table) == len(SCENARIOS) * len(engines))
     total_cases = len(doc["cohort"])
     covered, observed, cases = set(), 0, {}
     for name, case in doc["cohort"].items():

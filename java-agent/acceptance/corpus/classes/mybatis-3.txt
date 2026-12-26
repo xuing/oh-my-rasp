@@ -1,0 +1,33 @@
+# The test classes of mybatis-3 that together show every kind of operation its complete suite shows.
+# Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
+# 30 of 237 classes, 12 of 55 seconds, 59 kinds.
+org.apache.ibatis.autoconstructor.AutoConstructorTest
+org.apache.ibatis.binding.BindingTest
+org.apache.ibatis.binding.FlushTest
+org.apache.ibatis.binding.MapperMethodParamTest
+org.apache.ibatis.cache.SerializedCacheTest
+org.apache.ibatis.datasource.jndi.JndiDataSourceFactoryTest
+org.apache.ibatis.datasource.pooled.PooledDataSourceTest
+org.apache.ibatis.executor.BatchExecutorTest
+org.apache.ibatis.io.ExternalResourcesTest
+org.apache.ibatis.io.ResolverUtilTest
+org.apache.ibatis.io.ResourcesTest
+org.apache.ibatis.logging.LogFactoryTest
+org.apache.ibatis.logging.jdbc.BaseJdbcLoggerTest
+org.apache.ibatis.logging.jdbc.ConnectionLoggerTest
+org.apache.ibatis.logging.jdbc.PreparedStatementLoggerTest
+org.apache.ibatis.logging.jdbc.StatementLoggerTest
+org.apache.ibatis.plugin.PluginTest
+org.apache.ibatis.reflection.wrapper.MapWrapperUnitTest
+org.apache.ibatis.scripting.xmltags.TrimSqlNodeTest
+org.apache.ibatis.session.SqlSessionManagerTest
+org.apache.ibatis.session.defaults.ExtendedSqlSessionFactoryTest
+org.apache.ibatis.submitted.blocking_cache.BlockingCacheTest
+org.apache.ibatis.submitted.custom_collection_handling.CustomCollectionHandlingTest
+org.apache.ibatis.submitted.dynsql.DynSqlTest
+org.apache.ibatis.submitted.enum_interface_type_handler.EnumInterfaceTypeHandlerTest
+org.apache.ibatis.submitted.enum_with_method.EnumWithMethodTest
+org.apache.ibatis.submitted.language.LanguageTest
+org.apache.ibatis.submitted.repeatable.RepeatableUpdateTest
+org.apache.ibatis.submitted.sqlprovider.ProviderMethodResolutionTest
+org.apache.ibatis.submitted.sqlprovider.SqlProviderTest

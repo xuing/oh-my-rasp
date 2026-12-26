@@ -54,19 +54,17 @@ class RequestBodyVisitorTest {
 
   /**
    * The hooks the rewritten methods call: the capture, with failures to inject on demand. Each is written as the
-   * lines' hooks are: its Java body catches every throwable and lets out only the line's block.
+   * agent's hooks are: its Java body catches every throwable and lets out only the agent's block.
    */
   public static final class Hooks {
     static volatile Error enterError;
     static volatile Error exitError;
-    static volatile Error abortError;
     static volatile Block exitBlock;
     static final List<Integer> completed = new ArrayList<Integer>();
-    static final java.util.concurrent.atomic.AtomicInteger aborts = new java.util.concurrent.atomic.AtomicInteger();
 
     private Hooks() {}
 
-    public static Object enterBodyRead(Object source) {
+    public static Object[] enterBodyRead(Object source) {
       try {
         if (enterError != null) throw enterError;
         return RequestBodyCapture.enter(source);
@@ -77,7 +75,7 @@ class RequestBodyVisitorTest {
       }
     }
 
-    public static Object enterBodyRead(Object source, Buffer buffer) {
+    public static Object[] enterBodyRead(Object source, Buffer buffer) {
       try {
         if (enterError != null) throw enterError;
         return RequestBodyCapture.enter(source, buffer);
@@ -85,16 +83,6 @@ class RequestBodyVisitorTest {
         throw block;
       } catch (Throwable dropped) {
         return null;
-      }
-    }
-
-    public static void abortBodyRead() {
-      try {
-        aborts.incrementAndGet();
-        if (abortError != null) throw abortError;
-        RequestBodyCapture.abort();
-      } catch (Throwable dropped) {
-        // The application's own throwable goes on.
       }
     }
 
@@ -113,35 +101,35 @@ class RequestBodyVisitorTest {
       }
     }
 
-    public static void exitBodyRead(int result, Object token) {
+    public static void exitBodyRead(int result, Object[] token) {
       exited(RequestBodyCapture.exitByte(result, token), result);
     }
 
-    public static void exitBodyRead(int result, Object token, byte[] buffer, int offset) {
+    public static void exitBodyRead(int result, Object[] token, byte[] buffer, int offset) {
       exited(RequestBodyCapture.exitBytes(result, token, buffer, offset), result);
     }
 
-    public static void exitBodyRead(int result, Object token, ByteBuffer buffer) {
+    public static void exitBodyRead(int result, Object[] token, ByteBuffer buffer) {
       exited(RequestBodyCapture.exitBuffer(result, token, buffer), result);
     }
 
-    public static void exitBodyRead(byte[] result, Object token, boolean toEnd) {
+    public static void exitBodyRead(byte[] result, Object[] token, boolean toEnd) {
       exited(RequestBodyCapture.exitAll(result, token, toEnd), result == null ? -1 : result.length);
     }
 
-    public static void exitBodyChars(int result, Object token) {
+    public static void exitBodyChars(int result, Object[] token) {
       exited(RequestBodyCapture.exitChar(result, token), result);
     }
 
-    public static void exitBodyChars(int result, Object token, char[] buffer, int offset) {
+    public static void exitBodyChars(int result, Object[] token, char[] buffer, int offset) {
       exited(RequestBodyCapture.exitChars(result, token, buffer, offset), result);
     }
 
-    public static void exitBodyChars(int result, Object token, CharBuffer buffer) {
+    public static void exitBodyChars(int result, Object[] token, CharBuffer buffer) {
       exited(RequestBodyCapture.exitCharBuffer(result, token, buffer), result);
     }
 
-    public static void exitBodyLine(String result, Object token) {
+    public static void exitBodyLine(String result, Object[] token) {
       exited(RequestBodyCapture.exitLine(result, token), result == null ? -1 : result.length());
     }
   }
@@ -215,7 +203,7 @@ class RequestBodyVisitorTest {
       try {
         return position < data.length ? data[position++] & 0xff : -1;
       } catch (RuntimeException swallowed) {
-        return -2; // a handler of the read's own around its return: the line's block must not end here
+        return -2; // a handler of the read's own around its return: the agent's block must not end here
       }
     }
   }
@@ -240,16 +228,13 @@ class RequestBodyVisitorTest {
   void reset() {
     Hooks.enterError = null;
     Hooks.exitError = null;
-    Hooks.abortError = null;
     Hooks.exitBlock = null;
     Hooks.completed.clear();
-    Hooks.aborts.set(0);
-    RequestBodyCapture.dispatchExited(true);
+    RequestBodyCapture.end();
   }
 
   private static RequestBody request(String contentType, long length) {
-    RequestBodyCapture.dispatchEntered();
-    RequestBodyCapture.applicationEntered(true, new Request(contentType, length), true);
+    RequestBodyCapture.begin(new Request(contentType, length));
     return RequestBodyCapture.current();
   }
 
@@ -264,7 +249,7 @@ class RequestBodyVisitorTest {
           String[] exceptions) {
         MethodVisitor original = super.visitMethod(access, name, descriptor, signature, exceptions);
         return original == null ? null
-            : RequestBodyVisitor.wrap(reader, original, owner, access, name, descriptor, HOOKS);
+            : RequestBodyVisitor.wrap(reader, original, access, name, descriptor, HOOKS);
       }
     }, ClassReader.EXPAND_FRAMES);
     return writer.toByteArray();
@@ -346,7 +331,6 @@ class RequestBodyVisitorTest {
     } catch (IOException own) {
       assertSame(hiccup, own, "the same throwable object, not a copy or a wrapper");
     }
-    assertEquals(1, Hooks.aborts.get(), "the release hook ran once");
     assertEquals(data.length, in.read(buffer, 0, buffer.length));
     assertEquals("{\"cmd\":\"id\"}", body.snapshot().text(), "the retry after the failure is recorded");
     assertEquals(1, Hooks.completed.size());
@@ -393,7 +377,7 @@ class RequestBodyVisitorTest {
     request("text/plain", data.length);
     InputStream in = rewritten(CatchingStream.class);
     set(in, "data", data);
-    Block block = new Block("the line's block");
+    Block block = new Block("the agent's block");
     Hooks.exitBlock = block;
     try {
       in.read();
@@ -425,25 +409,24 @@ class RequestBodyVisitorTest {
   }
 
   @Test
-  void aFailingReleaseHookNeverReplacesTheApplicationsThrowable() throws Exception {
+  void theApplicationGetsItsOwnThrowableWhetherTheReadWasRecordedOrNot() throws Exception {
     Throwable[] failures = {new IOException("own"), new IllegalStateException("own"), new StackOverflowError(),
         new Block("a block from deeper in the application")};
     for (Throwable failure : failures) {
-      request("text/plain", -1);
-      InputStream in = rewritten(ScriptedStream.class);
-      set(in, "data", "abc".getBytes(StandardCharsets.UTF_8));
-      set(in, "failAt", 1);
-      set(in, "failure", failure);
-      Hooks.abortError = new NoClassDefFoundError("the release failed inside the hook");
-      try {
-        in.read(new byte[4], 0, 4);
-        fail("the read returned");
-      } catch (Throwable thrown) {
-        assertSame(failure, thrown, "the application's own " + failure.getClass().getSimpleName());
+      for (boolean isServed : new boolean[] {true, false}) {
+        if (isServed) request("text/plain", -1);
+        InputStream in = rewritten(ScriptedStream.class);
+        set(in, "data", "abc".getBytes(StandardCharsets.UTF_8));
+        set(in, "failAt", 1);
+        set(in, "failure", failure);
+        try {
+          in.read(new byte[4], 0, 4);
+          fail("the read returned");
+        } catch (Throwable thrown) {
+          assertSame(failure, thrown, "the application's own " + failure.getClass().getSimpleName());
+        }
+        RequestBodyCapture.end();
       }
-      assertEquals(1, Hooks.aborts.get());
-      Hooks.aborts.set(0);
-      RequestBodyCapture.dispatchExited(true);
     }
   }
 
@@ -683,13 +666,13 @@ class RequestBodyVisitorTest {
     byte[] buffer = new byte[64];
     assertEquals(data.length, in.read(buffer, 0, 64));
     assertEquals(new String(data, StandardCharsets.UTF_8), body.snapshot().text());
-    RequestBodyCapture.dispatchExited(true);
+    RequestBodyCapture.end();
     // A block at that return: the read's own handler catches it (it covers the return), the read returns, and the
     // block is latched: the next read of the stream throws the same block.
     request("application/json", data.length);
     in = verified(name, rewrite(original, false));
     in.data = data;
-    Block block = new Block("the line's block");
+    Block block = new Block("the agent's block");
     Hooks.exitBlock = block;
     assertEquals(data.length, in.read(buffer, 0, 64), "the read's own handler returned its local");
     assertEquals(1, in.errors, "the handler ran, with its receiver");
@@ -700,7 +683,7 @@ class RequestBodyVisitorTest {
     } catch (Block thrown) {
       assertSame(block, thrown);
     }
-    RequestBodyCapture.dispatchExited(true);
+    RequestBodyCapture.end();
 
     name = "io/ohmyrasp/test/TableSwitch";
     original = readWithATableSwitch(name);
@@ -710,7 +693,7 @@ class RequestBodyVisitorTest {
     in.data = data;
     for (int i = 0; i < data.length; i++) assertEquals(data[i], (byte) in.read());
     assertEquals(new String(data, StandardCharsets.UTF_8), body.snapshot().text());
-    RequestBodyCapture.dispatchExited(true);
+    RequestBodyCapture.end();
 
     name = "io/ohmyrasp/test/Nested";
     original = readsThatCallRewrittenReads(name);
@@ -720,7 +703,7 @@ class RequestBodyVisitorTest {
     in.data = data;
     assertEquals(data.length, in.read(new byte[data.length]));
     assertEquals(new String(data, StandardCharsets.UTF_8), body.snapshot().text(), "recorded once, by the outermost read");
-    RequestBodyCapture.dispatchExited(true);
+    RequestBodyCapture.end();
 
     name = "io/ohmyrasp/test/Reassigned";
     original = readThatReassignsItsParameterSlots(name);
@@ -730,7 +713,7 @@ class RequestBodyVisitorTest {
     in.data = data;
     assertEquals(data.length, in.read(new byte[64], 0, 64));
     assertEquals(new String(data, StandardCharsets.UTF_8), body.snapshot().text(), "the array and offset as the read got them");
-    RequestBodyCapture.dispatchExited(true);
+    RequestBodyCapture.end();
 
     // The local sorter numbers the method's locals in the order they are used: slot 65534 becomes a low one, and
     // the rewritten method needs few slots. (No method within the 65535-byte code limit uses enough distinct
@@ -791,7 +774,7 @@ class RequestBodyVisitorTest {
         assertNotNull(body.snapshot(), label);
         assertEquals(new String(data, StandardCharsets.UTF_8), body.snapshot().text(), label);
         assertTrue(body.done(), label);
-        RequestBodyCapture.dispatchExited(true);
+        RequestBodyCapture.end();
       }
     }
     // The array read of the same class, and a read on a thread that serves no request.
@@ -800,10 +783,10 @@ class RequestBodyVisitorTest {
     byte[] all = new byte[128];
     assertEquals(data.length, in.read(all, 0, all.length));
     assertEquals(new String(data, StandardCharsets.UTF_8), body.snapshot().text(), "Tomcat " + line + " read(byte[])");
-    RequestBodyCapture.dispatchExited(true);
+    RequestBodyCapture.end();
     InputStream outside = tomcatStream(loader, data, data.length);
     assertEquals(data.length, outside.read(all, 0, all.length), "outside a request the read is the container's own");
-    assertNull(RequestBodyCapture.current() == null ? null : RequestBodyCapture.current().lastSnapshot());
+    assertNull(RequestBodyCapture.current() == null ? null : RequestBodyCapture.current().snapshot());
   }
 
   /** Tomcat's CoyoteInputStream over its InputBuffer over a coyote request that serves {@code data} in chunks. */

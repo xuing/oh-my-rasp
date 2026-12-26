@@ -8,16 +8,16 @@
 
 ### 方式 A：使用预构建 Release 制品
 
-从 [GitHub Releases](https://github.com/xuing/oh-my-rasp/releases) 下载不可变的发布制品。每个版本都会发布[发布手册](runbooks/release.md)中列出的全部资产（通用与按线路拆分的标准 Java Agent JAR、通用与按线路拆分的独立 shirudo upatch JAR 及打包制品、Rust 宿主机守护进程压缩包、Helm chart 压缩包和校验和文件），同时发布 GHCR 容器镜像（`ghcr.io/<namespace>/control-api:<version>`，含 API 与 Web 控制台）以及 OCI Helm chart（`oci://ghcr.io/<namespace>/charts/ohmyrasp-control`）。
+从 [GitHub Releases](https://github.com/xuing/oh-my-rasp/releases) 下载不可变的发布制品。每个版本都会发布[发布手册](runbooks/release.md)中列出的全部资产（Java Agent JAR、独立 shirudo upatch JAR 及其打包制品、Rust 宿主机守护进程压缩包、Helm chart 压缩包和校验和文件），同时发布 GHCR 容器镜像（`ghcr.io/<namespace>/control-api:<version>`，含 API 与 Web 控制台）以及 OCI Helm chart（`oci://ghcr.io/<namespace>/charts/ohmyrasp-control`）。
 
-首选通用 Agent JAR `ohmyrasp-agent-all.jar`：它可在 Java 8 以及从 Java 11 起的各版本上运行，并自动启动最匹配当前 JVM 的线路。如需固定某一条线路，请选择与目标 JDK 对应的标准 Agent JAR：`ohmyrasp-agent-java21.jar`（JDK 21 与 JDK 25）、`ohmyrasp-agent-java17.jar`（JDK 17）、`ohmyrasp-agent-java11.jar`（JDK 11）、`ohmyrasp-agent-java8.jar`（JDK 8）。对于 shirudo，首选通用 upatch `ohmyrasp`（`ohmyrasp.jar`）；按线路拆分的 shirudo upatch JAR 命名规律相同（`ohmyrasp-{java21,java17,java11,java8}.jar`）。
+Agent JAR 是 `ohmyrasp-agent-all.jar`：同一个文件适用于 Java 8 及之后的所有版本。对于 shirudo，请安装 `ohmyrasp` 包（`ohmyrasp.jar`），它是同一个 Agent，配置已烘焙在 JAR 内。
 
 下载后校验哈希值与 GitHub 构建证明：
 
 ```bash
 VERSION="<version>"   # 下载的 Release 版本号，不含开头的 v
 sha256sum -c SHA256SUMS.txt
-gh attestation verify ohmyrasp-agent-java21.jar -R xuing/oh-my-rasp
+gh attestation verify ohmyrasp-agent-all.jar -R xuing/oh-my-rasp
 gh attestation verify "ohmyrasp-shirudo-upatches-${VERSION}.tar.gz" -R xuing/oh-my-rasp
 gh attestation verify ohmyrasp-daemon-linux-amd64.tar.gz -R xuing/oh-my-rasp
 gh attestation verify "ohmyrasp-control-${VERSION}.tgz" -R xuing/oh-my-rasp
@@ -169,39 +169,9 @@ docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
   gradle --no-daemon :agents:all:agentAllJar
 ```
 
-产物为 `java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar`，即适用于所有受支持 Java 版本的通用 JAR。如需只包含 Java 21 及更高版本线路（JDK 21 与 JDK 25）的 JAR，请改跑 `:agents:java21:agentJava21Jar`（产物 `java-agent/agents/java21/build/libs/ohmyrasp-agent-java21.jar`）。
+产物为 `java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar`，可挂载到任一受支持的 Java 版本。
 
-> **注意：** 请始终使用 `agentAllJar` 或 `agentJava{8,11,17,21}Jar` 产出的 shade 胖包。普通 `jar` 任务产出的瘦包（`ohmyrasp-agent-java21-thin.jar`）缺少重定位后的 ASM 依赖。
-
-#### 按线路拆分构建（Java 8 / 11 / 17 / 21+）
-
-在 `java-agent/` 目录下执行，并按上面方式设置好 `GRADLE_IMAGE`。
-
-```bash
-# Java 8：
-docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
-  -v "$PWD":/workspace -w /workspace "$GRADLE_IMAGE" \
-  gradle --no-daemon :agents:java8:agentJava8Jar
-# 产物：java-agent/agents/java8/build/libs/ohmyrasp-agent-java8.jar
-
-# Java 11：
-docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
-  -v "$PWD":/workspace -w /workspace "$GRADLE_IMAGE" \
-  gradle --no-daemon :agents:java11:agentJava11Jar
-# 产物：java-agent/agents/java11/build/libs/ohmyrasp-agent-java11.jar
-
-# Java 17：
-docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
-  -v "$PWD":/workspace -w /workspace "$GRADLE_IMAGE" \
-  gradle --no-daemon :agents:java17:agentJava17Jar
-# 产物：java-agent/agents/java17/build/libs/ohmyrasp-agent-java17.jar
-
-# Java 21+（JDK 21 与 JDK 25）：
-docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
-  -v "$PWD":/workspace -w /workspace "$GRADLE_IMAGE" \
-  gradle --no-daemon :agents:java21:agentJava21Jar
-# 产物：java-agent/agents/java21/build/libs/ohmyrasp-agent-java21.jar
-```
+> **注意：** 请始终挂载 `agentAllJar` 构建的 JAR。`agents/java21` 的普通 `jar` 任务打包的是 Java 21 类文件，且不含 Agent 所需的 ASM 库，不能作为 Agent 运行。
 
 ### 挂载 Agent：独立模式
 
@@ -222,7 +192,7 @@ echo '{"mode":"block"}' > /tmp/ohmyrasp-control.json
 
 ### 挂载 Agent：无守护进程 shirudo 模式
 
-如需不依赖 `/tmp/ohmyrasp-control.json` 或 `/tmp/ohmyrasp-events.jsonl` 的不可变、无守护进程部署，请安装通用 shirudo upatch `ohmyrasp`（`ohmyrasp.jar`，由 `:agents:all:shirudoUpatchJar` 构建）：主机上每个 JVM 都会启动匹配自身 Java 版本的线路。固定单一 Java 版本的主机也可以使用 `:agents:java{8,11,17,21}:shirudoUpatchJar` 构建的单线路 upatch JAR（`ohmyrasp-{java8,java11,java17,java21}.jar`）。这些包内置已签名的 `META-INF/ohmyrasp-shirudo.properties`（`standalone=true`、`lock_config=true`、`mode=block`、`control=none`、`log=stderr`、`latency_sample=0`），默认不启动控制文件轮询线程和日志写盘线程（除非启动时将 `log` 覆盖为文件），可通过 `shirudo bpm install` 或 `-javaagent:/run/shirudo-java/<name>.jar` 安装。详见 [Shirudo Java Upatches](../deploy/shirudo/README.md)（英文）。
+如需不依赖 `/tmp/ohmyrasp-control.json` 或 `/tmp/ohmyrasp-events.jsonl` 的不可变、无守护进程部署，请安装 shirudo upatch `ohmyrasp`（`ohmyrasp.jar`，由 `:agents:all:shirudoUpatchJar` 构建）：它保护主机上 Java 8 及更高版本的每个 JVM。JAR 内置已签名的 `META-INF/ohmyrasp-shirudo.properties`（`standalone=true`、`lock_config=true`、`mode=block`、`outside_request=block`、`control=none`、`log=stderr`、`latency_sample=0`），默认不启动控制文件轮询线程和日志写盘线程（除非启动时将 `log` 覆盖为文件），可通过 `shirudo bpm install` 或 `-javaagent:/run/shirudo-java/ohmyrasp.jar` 安装。详见 [Shirudo Java Upatches](../deploy/shirudo/README.md)（英文）。
 
 ### 挂载 Agent：接入控制平面
 
@@ -284,13 +254,13 @@ curl -i -G --data-urlencode "value=' OR '1'='1" \
   "http://localhost:${OHMYRASP_DEMO_PORT:-18090}/rasp/sql"
 ```
 
-预期结果：返回 `HTTP/1.1 302`，`Location: /rasp/blocked?hook=sql&algorithm=sql_userinput&...`。从 daemon API 查询记录下的 `sql_userinput` 阻断事件，或在浏览器打开 `http://localhost:7070` 查看：
+预期结果：返回 `HTTP/1.1 302`，`Location: /rasp/blocked?hook=sql&algorithm=query_grammar&...`。也就是说，请求改动了查询语句的结构，而不只是填了一个值（见[Agent 怎样判断](detection.zh-CN.md)）。从 daemon API 查询记录下的 `query_grammar` 阻断事件，或在浏览器打开 `http://localhost:7070` 查看：
 
 ```bash
 curl -s "http://localhost:${OHMYRASP_DAEMON_CONSOLE_PORT:-7070}/api/events?limit=5"
 ```
 
-如果请求返回 `200 rows=1`，说明卷里仍保留着之前运行或在控制台切换时写入的 `monitor` 模式。执行 `docker compose -f docker-compose.daemon.yml down -v` 重置卷即可。
+如果请求返回 `200 rows=2`，说明卷里仍保留着之前运行或在控制台切换时写入的 `monitor` 模式。执行 `docker compose -f docker-compose.daemon.yml down -v` 重置卷即可。
 
 在浏览器中打开 `http://localhost:7070`。daemon 控制台显示攻击日志、运行模式开关，以及触发次数最多的那些检测算法的开关。**Business latency impact** 面板显示单次 hook 调用耗时的分位数，样本来自实时流量（包括演示自带的健康检查）。
 
@@ -311,16 +281,7 @@ docker compose up -d --build
 | 10 | `http://localhost:18082/rasp/ui` | `http://localhost:18083/rasp/ui` |
 | 11 | `http://localhost:18084/rasp/ui` | `http://localhost:18085/rasp/ui` |
 
-`/rasp/ui` 提供覆盖 SQL 注入、命令注入、JNDI/Log4Shell、反序列化、XXE、文件读写、SSRF、Base64 AVX-512 尾部越界以及表达式注入（OGNL/SpEL/FreeMarker）的测试用例，对应 [DETECTION-COVERAGE.md](../java-agent/docs/DETECTION-COVERAGE.md) 中验收脚本断言的算法签名。
-
-### 方式 C：自动化验收脚本
-
-```bash
-cd java-agent
-bash acceptance/runtime/java25.sh
-```
-
-该脚本构建 Agent 和靶场 WAR 包（`playground` 与 `playgrounds/javax`），启动全部三组 Tomcat 基线/受保护容器，运行攻击套件，并验证受保护端口重定向到 `/rasp/blocked` 且输出预期 NDJSON 记录而基线端口不受阻断。
+`/rasp/ui` 列出 SQL 注入、命令注入、JNDI、反序列化、XXE、文件访问、SSRF 和表达式注入的测试用例。每个用例有一个攻击和一个正常请求，发送的内容可以修改。在受保护的端口上，被拦截的攻击会跳转到 `/rasp/blocked`，事件写在 `java-agent/logs/tomcat{9,10,11}-protected/events.jsonl`。
 
 ## 5. 本地开发环境搭建
 

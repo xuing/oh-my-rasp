@@ -13,12 +13,12 @@ protected_port="${OHMYRASP_VULHUB_JETTY_28164_PROTECTED_PORT:-19132}"
 source acceptance/lib/agent-build.sh
 # shellcheck source=acceptance/lib/events.sh
 source acceptance/lib/events.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-jetty-28164-java8-baseline"
 protected_dir="logs/vulhub-jetty-28164-java8-protected"
 protected_log="${protected_dir}/events.jsonl"
 
-ohmyrasp_build :agents:java8:agentJava8Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"
@@ -41,9 +41,9 @@ docker run -d --name "$baseline_name" -p "127.0.0.1:${baseline_port}:8080" \
 
 docker run -d --name "$protected_name" -p "127.0.0.1:${protected_port}:8080" \
   -v "${src_dir}:/opt/jetty/webapps/ROOT:ro" \
-  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-  -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+  -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
   "$image" >/dev/null
 
 wait_for() {
@@ -69,18 +69,18 @@ wait_for "$baseline_name" "$baseline_port" "$baseline_dir"
 wait_for "$protected_name" "$protected_port" "$protected_dir"
 
 for attempt in $(seq 1 60); do
-  if grep -Fq '"event":"ohmyrasp-java8-agent-start"' "$protected_log"; then
+  if ohmyrasp_agent_started "$protected_log"; then
     printf 'agent_start_attempt=%s\n' "$attempt" >> "${protected_dir}/attempts.log"
     break
   fi
   if [[ "$attempt" == "60" ]]; then
     cat "$protected_log" >&2 || true
-    echo "missing Java8 startup event in protected Jetty container" >&2
+    echo "missing agent start event in protected Jetty container" >&2
     exit 1
   fi
   sleep 1
 done
-if grep -Fq '"event":"ohmyrasp-detection"' "$protected_log"; then
+if grep -Fq '"kind":"detection"' "$protected_log"; then
   cat "$protected_log" >&2
   echo "Jetty protected startup produced a detection before exploit traffic" >&2
   exit 1
@@ -117,7 +117,7 @@ if grep -Fq "<web-app>" "${protected_dir}/exploit-webinf.body"; then
   echo "protected Jetty CVE-2021-28164 request still disclosed WEB-INF/web.xml" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Jetty CVE-2021-28164" java8_request_path_confusion
+ohmyrasp_expect_block "$protected_log" "Jetty CVE-2021-28164" mislead_check
 printf 'blocked=1\n' >> "${protected_dir}/attempts.log"
 
 echo "vulhub Jetty 9.4.37 CVE-2021-28164 Java8 acceptance passed"

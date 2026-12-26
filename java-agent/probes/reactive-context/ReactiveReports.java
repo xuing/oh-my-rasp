@@ -1,14 +1,9 @@
-import java.util.Arrays;
-import java.util.concurrent.atomic.AtomicReference;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
+import io.micrometer.context.ContextRegistry;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
-import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.http.server.reactive.ReactorHttpHandlerAdapter;
 import org.springframework.web.server.ServerWebExchange;
@@ -22,150 +17,77 @@ import reactor.netty.DisposableServer;
 import reactor.netty.http.server.HttpServer;
 import reactor.netty.resources.LoopResources;
 
-public class ReactiveReports {
-  private final boolean agentPresent, attributed;
-  private final AtomicReference<Thread> httpThread = new AtomicReference<>();
-  private static final ThreadLocal<String> APP_LOCAL = new ThreadLocal<>();
+/**
+ * An application without servlets. One thread reads all requests, and one other thread does most of the work. A request
+ * names a file to read, or a word to print with a command.
+ */
+public final class ReactiveReports {
+  private static final String KEY = "app-report-key";
+  private static final ThreadLocal<String> LOCAL = new ThreadLocal<>();
+  /** Whether Reactor takes the values of a thread along to the next one. */
+  private final boolean carries;
+  private final Scheduler worker = Schedulers.newSingle("report-worker");
   private final AtomicInteger arrived = new AtomicInteger();
   private final Sinks.One<Boolean> both = Sinks.one();
-  private final Scheduler worker = Schedulers.newSingle("report-worker");
-  private final CompletableFuture<String> cancelled = new CompletableFuture<>();
 
-  ReactiveReports(boolean agentPresent, boolean attributed) {
-    this.agentPresent = agentPresent;
-    this.attributed = attributed;
+  private ReactiveReports(boolean carries) {
+    this.carries = carries;
   }
 
-  private String current() {
-    if (!agentPresent) return "";
-    try {
-      Class<?> hooks = Class.forName("io.ohmyrasp.agent.hook.OhMyRaspHooks");
-      Object request = hooks.getMethod("currentRequest").invoke(null);
-      String uri = (String) request.getClass().getMethod("uri").invoke(request);
-      Map<?,?> parameters = (Map<?,?>) request.getClass().getMethod("inputParameters").invoke(request);
-      return uri.isEmpty() ? "" : uri + ":" + parameters.get("label");
-    } catch (ReflectiveOperationException e) {
-      throw new AssertionError(e);
-    }
+  private String read(String file) throws Exception {
+    return Files.readString(Path.of("data").resolve(file));
   }
 
-  private void check(String expected) {
-    String actual = current();
-    if (!(attributed ? expected : "").equals(actual)) throw new AssertionError("expected " + expected + ", got " + actual);
+  private String print(String word) throws Exception {
+    Process process = new ProcessBuilder("printf", "%s", word).start();
+    return new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
   }
 
   private Mono<Void> handle(ServerWebExchange exchange) {
-    String path = exchange.getRequest().getURI().getPath();
-    String label = exchange.getRequest().getQueryParams().getFirst("label");
-    String expected = path + ":[" + label + "]";
-    httpThread.compareAndSet(null, Thread.currentThread());
-    if (Thread.currentThread() != httpThread.get()) throw new AssertionError("HTTP requests used different workers");
-    check(expected); // synchronous assembly
-    Mono<String> task;
-    if (path.equals("/latency")) {
-      task = Mono.fromCallable(() -> { check(expected); return "ok"; }).subscribeOn(worker);
-    } else if (path.equals("/detach")) {
-      task = Mono.fromCallable(() -> {
-        check(expected);
-        var activation = Class.forName("io.ohmyrasp.agent.hook.HookActivation");
-        activation.getMethod("deactivate").invoke(null);
-        Class.forName("io.ohmyrasp.agent.hook.WebFluxRequestScope").getMethod("stop").invoke(null);
-        activation.getMethod("activate").invoke(null);
-        check("");
-        return "detached";
-      }).subscribeOn(worker);
-    } else if (path.equals("/cancel")) {
-      task = Mono.<String>never().doOnCancel(() -> cancelled.complete(current()))
-          .timeout(Duration.ofMillis(30)).onErrorReturn("cancelled");
-    } else if (path.equals("/error")) {
-      AtomicInteger attempts = new AtomicInteger();
-      task = Mono.defer(() -> {
-        check(expected);
-        if (attempts.incrementAndGet() == 1) return Mono.error(new IllegalArgumentException("retry"));
-        return Mono.just("recovered");
-      }).cast(String.class).subscribeOn(worker).retry(1);
-    } else {
-      // Both subscribers exist on the same Netty event loop before either can run the recording sink.
-      task = Mono.defer(() -> {
+    String name = exchange.getRequest().getQueryParams().getFirst("name");
+    AtomicInteger attempts = new AtomicInteger();
+    Mono<String> work = switch (exchange.getRequest().getURI().getPath()) {
+      case "/here" -> Mono.fromCallable(() -> read(name));
+      case "/worker" -> Mono.fromCallable(() -> read(name)).subscribeOn(worker);
+      case "/retry" -> Mono.fromCallable(() -> {
+        if (attempts.incrementAndGet() == 1) throw new IllegalStateException("not yet");
+        return read(name);
+      }).subscribeOn(worker).retry(1);
+      case "/timeout" -> Mono.<String>never().timeout(Duration.ofMillis(30)).onErrorResume(late -> Mono.fromCallable(() -> read(name)));
+      // Each of two requests waits for the other one, and then the worker does the work for both in turn.
+      case "/both" -> Mono.defer(() -> {
         if (arrived.incrementAndGet() == 2) both.tryEmitValue(true);
         return both.asMono();
-      }).publishOn(worker).flatMap(ignore -> Mono.deferContextual(ctx -> {
-        check(expected);
-        if (!"kept".equals(ctx.get("app-report-key")) || (attributed && !"kept".equals(APP_LOCAL.get()))) throw new AssertionError("application context lost");
-        if (attributed) {
-          // A separate, empty-context subscription must clear the outer scope, then restore it.
-          String[] nested = {null};
-          Mono.just("nested").map(v -> current()).contextWrite(ignored -> reactor.util.context.Context.empty())
-              .subscribe(value -> nested[0] = value);
-          if (!"".equals(nested[0])) throw new AssertionError("empty nested subscription inherited " + nested[0]);
-          check(expected);
-        }
-        try {
-          Process p = new ProcessBuilder("printf", "%s", "reactive-report-marker").start();
-          if (!"reactive-report-marker".equals(new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8)) || p.waitFor() != 0)
-            throw new AssertionError("report output changed");
-        } catch (Exception e) { throw new IllegalStateException(e); }
-        return Mono.just(label);
-      })).contextWrite(ctx -> ctx.put("app-report-key", "kept"));
-    }
-    return task.flatMap(result -> {
-      check(path.equals("/detach") ? "" : expected);
-      byte[] content = result.getBytes(StandardCharsets.UTF_8);
-      return exchange.getResponse().writeWith(Mono.just(exchange.getResponse().bufferFactory().wrap(content)));
-    });
+      }).publishOn(worker).flatMap(ready -> Mono.deferContextual(context -> {
+        // What the application itself gives along is still there.
+        if (!"kept".equals(context.get(KEY)) || carries && !"kept".equals(LOCAL.get())) return Mono.error(new AssertionError("context lost"));
+        return Mono.fromCallable(() -> print(name));
+      })).contextWrite(context -> context.put(KEY, "kept"));
+      default -> Mono.just("nothing");
+    };
+    return work.flatMap(text -> exchange.getResponse().writeWith(Mono.just(
+        exchange.getResponse().bufferFactory().wrap(text.getBytes(StandardCharsets.UTF_8)))));
   }
 
-  private CompletableFuture<String> get(HttpClient client, int port, String target) {
-    var req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+target)).header("Authorization", "test-only-reactive-header").timeout(Duration.ofSeconds(15)).build();
-    return client.sendAsync(req, HttpResponse.BodyHandlers.ofString()).thenApply(response -> {
-      if (response.statusCode() != 200) throw new AssertionError(target + ": " + response.statusCode());
-      return response.body();
-    });
-  }
-
-  private void run() throws Exception {
-    LoopResources loops = LoopResources.create("single-report-http", 1, true);
-    var adapter = new HttpWebHandlerAdapter(this::handle);
-    DisposableServer server = HttpServer.create().host("127.0.0.1").port(0).runOn(loops, false)
-        .handle(new ReactorHttpHandlerAdapter(adapter)).bindNow();
-    try (HttpClient client = HttpClient.newHttpClient()) {
-      int port = server.port();
-      var alpha = get(client, port, "/a?label=alpha");
-      var beta = get(client, port, "/b?label=beta");
-      if (!alpha.get().equals("alpha") || !beta.get().equals("beta")) throw new AssertionError("mixed responses");
-      if (!get(client, port, "/error?label=retry").get().equals("recovered")) throw new AssertionError("retry lost");
-      if (!get(client, port, "/cancel?label=cancel").get().equals("cancelled")) throw new AssertionError("cancel lost");
-      if (attributed && !cancelled.get(3, TimeUnit.SECONDS).equals("/cancel:[cancel]")) throw new AssertionError("cancel scope");
-      if (attributed && !get(client, port, "/detach?label=old").get().equals("detached")) throw new AssertionError("detach lost");
-      long[] latency = new long[64];
-      for (int i = 0; i < latency.length; i++) {
-        long start = System.nanoTime();
-        if (!"ok".equals(get(client, port, "/latency?label=timer").get())) throw new AssertionError("lost response");
-        latency[i] = System.nanoTime() - start;
-      }
-      Arrays.sort(latency);
-      System.out.printf("latency_us requests=%d p50=%d p95=%d p99=%d%n", latency.length,
-          latency[31]/1000, latency[60]/1000, latency[63]/1000);
-      CompletableFuture<String> after = new CompletableFuture<>();
-      worker.schedule(() -> after.complete(current()));
-      if (!after.get(3, TimeUnit.SECONDS).isEmpty()) throw new AssertionError("request leaked onto worker");
-      if (!loops.onServer(false).next().submit(this::current).get().isEmpty()) throw new AssertionError("request leaked onto event loop");
-    } finally {
-      server.disposeNow();
-      worker.dispose();
-      loops.disposeLater().block(Duration.ofSeconds(10));
-    }
-  }
-
+  /** @param args {@code carried} when Reactor is to take values along, which needs a library */
   public static void main(String[] args) throws Exception {
-    boolean automatic = !args[0].equals("limited");
-    if (automatic) {
-      var registry = Class.forName("io.micrometer.context.ContextRegistry");
-      registry.getMethod("registerThreadLocalAccessor", String.class, ThreadLocal.class)
-          .invoke(registry.getMethod("getInstance").invoke(null), "app-report-key", APP_LOCAL);
+    boolean carries = args[0].equals("carried");
+    if (carries) {
+      Registering.register();
       Hooks.enableAutomaticContextPropagation();
     }
-    try { new ReactiveReports(!args[0].equals("baseline"), args[0].equals("attributed")).run(); }
-    finally { if (automatic) Hooks.disableAutomaticContextPropagation(); }
+    var adapter = new HttpWebHandlerAdapter(new ReactiveReports(carries)::handle);
+    DisposableServer server = HttpServer.create().host("127.0.0.1").port(0).runOn(LoopResources.create("report-http", 1, true), false)
+        .handle(new ReactorHttpHandlerAdapter(adapter)).bindNow();
+    System.out.println("port " + ((InetSocketAddress) server.address()).getPort());
+    while (System.in.read() >= 0) {}
+    System.exit(0);
+  }
+
+  /** The library is not always there, so only this class names it. */
+  private static final class Registering {
+    static void register() {
+      ContextRegistry.getInstance().registerThreadLocalAccessor(KEY, LOCAL);
+    }
   }
 }

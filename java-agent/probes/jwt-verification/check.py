@@ -12,8 +12,7 @@ import sys
 
 COMMON = Path(__file__).resolve().parent.parent / "common"
 sys.path.insert(0, str(COMMON))
-import agent_track  # noqa: E402
-from servlet_fixture import api_jar
+from servlet_fixture import api_jar  # noqa: E402
 
 ARTIFACTS = (
     # java-jwt API used by the audited DataEase filter.
@@ -60,7 +59,6 @@ def main():
     if not args.agent:
         parser.error("provide an agent JAR or --stage-dir")
     agent = args.agent.resolve(strict=True)
-    track = agent_track.track(agent) or "main"
     with tempfile.TemporaryDirectory(prefix="jwt-filter-") as tmp:
         work = Path(tmp)
         paths = [tmp, str(api_jar("jakarta", work, args.api_dir or args.jar_dir))]
@@ -73,17 +71,17 @@ def main():
             log = work / f"{mode}.jsonl"
             command = ["java", "-Xverify:all", f"-javaagent:{agent}", "-Dohmyrasp.standalone=true",
                        "-Dohmyrasp.control=none", "-Dohmyrasp.log.sync=true", f"-Dohmyrasp.log={log}",
-                       f"-Dohmyrasp.mode={mode}", "-cp", cp, "JwtVerificationCheck", mode, track]
+                       f"-Dohmyrasp.mode={mode}", "-cp", cp, "JwtVerificationCheck", mode]
             run = subprocess.run(command, capture_output=True, text=True, timeout=45)
             if run.returncode:
                 raise SystemExit(run.stdout + run.stderr)
             rows = [json.loads(line) for line in log.read_text().splitlines()]
-            events = [r for r in rows if r.get("kind") == "detection" or r.get("event") == "ohmyrasp-detection"]
-            rule = ("" if track == "main" else f"java{track}_") + "request_jwt_verification_failure"
-            if len(events) != 2 or any(e["algorithm"] != rule or (e["action"] == "block") != (mode == "block")
+            events = [r for r in rows if r.get("kind") == "detection"]
+            if len(events) != 2 or any(e["algorithm"] != "request_jwt_verification_failure"
+                                       or (e["action"] == "block") != (mode == "block")
                                        or e["details"].get("decision_basis") != "rejected_token_dispatch"
                                        or "eyJ" in json.dumps(e) for e in events):
-                raise SystemExit(f"incorrect JWT dispatch evidence in {mode} mode")
+                raise SystemExit(f"incorrect JWT dispatch evidence in {mode} mode: {events}")
 
 
 if __name__ == "__main__":

@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * The primary line's start with the JVM's real Instrumentation, in a JVM of its own ({@link RealJvmStartMain}):
+ * The agent's start with the JVM's real Instrumentation, in a JVM of its own ({@link RealJvmStartMain}):
  * classes the transformer really rewrote keep the injected calls when the start then fails, and those calls must do
  * nothing; and a start during JVM shutdown fails without leaving anything behind.
  */
@@ -101,12 +101,12 @@ final class BootstrapAgentRealJvmTest {
   }
 
   /**
-   * Preloading {@code NetworkHost} must not initialise {@code InetAddress}, which reads {@code jdk.net.hosts.file}
+   * Preloading what deals with addresses must not initialise {@code InetAddress}, which reads {@code jdk.net.hosts.file}
    * once: an application that sets it after the agent started gets its own hosts file, as without the agent.
    */
   @Test
-  void aStartThatPreloadsNetworkHostLeavesTheHostsFileSettingToTheApplication() throws Exception {
-    Result result = run("hosts-file-after-start", "io.ohmyrasp.agent.net.NetworkHost");
+  void aStartLeavesTheHostsFileSettingToTheApplication() throws Exception {
+    Result result = run("hosts-file-after-start", "io.ohmyrasp.agent.core.Address", "io.ohmyrasp.agent.observe.Arrivals", "io.ohmyrasp.agent.observe.OwnConnections");
     assertEquals("started", result.ended);
     assertEquals("10.11.12.13", result.lookup, "the application's hosts file was ignored: InetAddress initialised early");
   }

@@ -1,0 +1,269 @@
+# What `gradle :core:mutation` breaks in the judgement without any test or any recorded operation of the corpus
+# noticing. Each group stands under the reason why no verdict depends on it. That no test uses a place is no reason:
+# then a test is missing, or the place does nothing and can go.
+#
+# The check fails when a breakage is unnoticed and not listed, and when a listed one is noticed, so this file follows
+# the code. It may only get shorter: the number of its entries is the ceiling "unnoticed_breakages" in
+# scripts/ratchets.json. To take an entry out, write the test in src/test/java that fails when the judgement is broken
+# there, or for an entry of a table the line in src/test/resources/tables.txt.
+#
+# The edge of A < B is A <= B. The two differ only where A and B are equal.
+
+
+# 1. The two sides are never equal.
+
+== It stands behind something else, so it is never the first character of the text: behind the bracket or the signs that open it, behind "://", behind "eyJ", or behind where the search begins.
+Written.isToken: edge of text.indexOf('.', from) > 0
+
+== A form of a text is added after the text itself, so its number is never 0.
+Written.addForm: edge of number >= 0
+Written.addForm: edge of number >= 0 (2)
+Written.addStraight: edge of number >= 0
+
+== A text is taken apart without the blanks at its ends, so its last line is neither empty nor blank.
+Written.addSettings: edge of from < to
+Written.addSettings: edge of line < piece.to
+
+== At each place the values are tried from the longest to the shortest, and each length once.
+Index.isReadBetter: edge of at < from
+Index.isReadBetter: edge of ends[from] > end
+
+== At one of them stands a slash, the beginning of a comment or a value, and at the other a sign that sets or calls something.
+PageScript.runs: edge of from < last
+
+== One is where a slash stands, and the other where a dot does.
+Index.addClimb: edge of text.lastIndexOf('/', to - 1) < ending
+
+== What names the program is asked before, by other rules.
+CommandLine.runsCode: edge of index < program
+
+
+# 2. Where the two sides are equal, both ways lead to the same.
+
+== Nothing is left there to look at.
+Draft.Comparison.translation: edge of there < draft.size
+Index.explains: edge of line < to
+Lexer.template: edge of at < text.length()
+Part.each: edge of from < part.to
+Written.addFields: edge of at < piece.to
+Written.addLines: edge of at < piece.to
+Written.addMarkup: edge of at < piece.to
+Written.addSettings: edge of equals < end
+Written.takeApart: edge of from < to (2)
+
+== The breakage does once more what was done: it cuts a text at its own length, moves an end to where it is, finds the same sign again, or adds the whole text as a piece of itself.
+Index.add: edge of text.length() > LONGEST
+WebPath.hasSegmentOfDots: edge of end > at
+Written.addSettings: edge of equals < line
+
+== The last four letters give the same number one by one as they do together.
+Hash.of: edge of at + 4 <= to
+
+== Both halves of the question count a zero among the bytes that no text has.
+Decoded.text: edge of b >= 0
+
+== Character 128 is a control character: no letter, no digit, and no part of an address.
+Markup.open: edge of c < 128
+Markup.readVerbatim: edge of c < 128
+WebPath.isAmbiguous: edge of letter < 128
+
+== A segment that begins with a semicolon does not begin with a dot.
+WebPath.hasSegmentOfDots: edge of end < 0
+
+== A zero in a path makes it ambiguous whatever follows, and a name with a zero in it is not that of a hidden directory.
+WebPath.decode: edge of octet >= 0 (2)
+WebPath.decode: edge of wide >= 0 (2)
+
+== The last of the four digits would be the quote that ends the text, and that is no digit.
+Written.unquoted: edge of at + 4 < to
+
+== What decides in a text of two letters is the whole of it, and the first look has found who sent that.
+Index.findEach: edge of text.length() < 2
+
+== His text begins with the script, so he also wrote the name of its program, and another rule says that the script is his.
+Commands.inScript: edge of part.inKnown(script, 0) >= 0
+
+== Nothing stands behind it in his text, and nothing is found everywhere.
+Part.isMentioned: edge of end + 1 >= known.length()
+
+== No word goes on in front of the part, so the loop stops there either way.
+Part.sent: edge of to > from
+
+== What is left of the part there is empty, and nothing decides nothing.
+Part.touches: edge of this.from < to
+
+== A quote that is alone stands at the end of the script
+Commands.decidedBy: edge of read.length() > 1
+
+== They are equal for a blank, and then the next question is whether it is one.
+Part.isMentioned: edge of known.charAt(behind) > ' '
+
+== Without its ending a path counts only where the file's own ends, and nobody asks there whether that is a directory.
+Index.addClimb: not isSent (2)
+
+== In each of these languages the tilde is a letter by itself.
+Language.inWord: edge of c > '~'
+
+
+# 3. Only the time changes.
+
+== Nothing in the text was sent, so the search that is not left out finds nothing.
+Index.find: edge of folded.length() < STRETCH
+Index.search: edge of open < 0
+
+== The second count finds this byte too, as a letter that stands for none, and is at least as strict.
+Decoded.text: edge of b >= (byte) 0xF5
+
+== The value that is about to come is entered twice, once in a place where every search passes it by.
+Index.grow: edge of value < count
+
+== The size of the table says how often a text is looked at in vain, not what is found in it.
+Index.ready: edge of characters / 16 > stretches.length
+
+== The shortest of these names has seven characters, so one of six is compared in vain.
+KnownAttack.namesCallback: edge of at - from > 6
+
+== One word by itself decides nothing, so it only takes room to keep it.
+Cleaned.addWords: not false
+
+== A value that is looked at in one more place of a row says nothing new there.
+Index.Rows.isInside: edge of from + step <= row[1] + length
+Index.Rows.repeats: edge of from + step + length <= text.length()
+Index.Rows.repeats: edge of from >= 0
+
+
+# 4. The program is the same, or nobody asks.
+
+== The next choice may be made by the same authors, and that is all that the judge asks about the choice of a whole operation. The agent also counts under its name how long the judgement took.
+Connect.whole: another Choice.CONNECT_INSIDE
+Evaluate.whole: another Choice.WRITE_CODE
+Query.whole: another Choice.QUERY_GRAMMAR
+UseFile.whole: another Choice.READ_ELSEWHERE
+
+== The rules for a file say the same about listing as about reading, and only of a file that is written whether the server runs it.
+Connect.decidedBy: another UseFile.Kept.NOT_KNOWN
+Connect.decidedBy: another UseFile.Use.READ
+
+== What stands for a value in the shape of a query only has to be the same in all of them, and in no query as such.
+Tokens.shape: without "'"
+
+== The question that is asked there does not depend on who wrote the part.
+Database.whole: another Author.CONTENT
+Part.picks: another Author.OUTSIDE
+Tokens.all: another Author.UNKNOWN
+
+== The judge stops a known attack by itself and asks nobody whether he may decide it.
+Choice.KNOWN_ATTACK: another Data.MAY_NOT
+
+== The judge passes over what the program wrote and never asks what it may decide.
+Choice.when: another Action.ALLOW (3)
+
+== The variable gets another value before anybody reads this one.
+Judge.nobodyNames: not false
+Written.addMembers: not false
+
+== Only blanks and the last closing brace of a template stand behind the last token, and no rule asks about them.
+Tokens.insideOne: not false
+
+== Any sign in what he sent may stand for the blank in the statement, and may be gone as well.
+Cleaned.add: without " "
+
+== A quote that stands alone in its line says nothing in a page, neither as a sign nor as text.
+Lexer.literal: another Kind.SYMBOL
+
+== A document begins with its first tag, so nothing stands in front of that tag which this could be about.
+Written.addMarkup: not false
+
+== Only a part of a request decides what runs in a page, so nobody asks whether the data of a document may.
+Choice.PAGE_GRAMMAR: another Data.MAY
+
+== The script that is at work stands in no header, so none of it is a return address.
+Content.holds: not false
+
+== Of a word that is made of several tokens only its place is asked, and whether it is a text in quotes.
+Commands.Command.extend: another Kind.WORD
+Commands.Command.extend: not true
+
+== Only a request asks for what the program remembers, so nobody asks whether data may.
+Choice.READ_MEMORY: another Data.MAY_NOT
+
+== When each value is asked by itself, whole values and pieces are looked for in the same way.
+Part.each: another Look.VALUES
+
+== The agent hands over no strings of the program when it asks whose work something is, so nothing depends on looking at them.
+Judge.asked: not false (4)
+
+== A value of a document also stands in the text of that document, and both came in the same place.
+Index.whole: another Look.WHOLE
+
+
+# 5. The verdict changes only for something that does nothing.
+
+== A shell opens this place only behind < or >, so a script that begins with it opens nothing.
+KnownAttack.isReverseShell: edge of script.indexOf("/dev/tcp/") < 0
+KnownAttack.isReverseShell: edge of script.indexOf("/dev/udp/") < 0
+
+== Who writes the "!/" as well still names only something in the archive that the program chose.
+Include.decidedBy: edge of part.from() > archive
+
+== No parser takes a document with a CDATA section that does not end.
+Written.addMarkup: edge of close < piece.to
+
+== Two sent texts explain the operand equally well. When the chosen one does not block, each is asked by itself, so it is blocked either way, and only the reason that the report names can be another one.
+Index.addClimb: edge of now.end.weight() > old.end.weight()
+
+== The limit moves by one step, and it only has to be somewhere near: a name in DNS has at most 253 characters, unpacking stops 4 KB later, and a text is decoded once more or takes the last room.
+Address.isMoreThanHost: edge of from > least
+CommandLine.of: edge of at < Math.min(last, program + SEARCHED)
+Commands.isWhole: edge of i < MOST
+Copy.find: edge of 2 * each.size > program.words.length()
+Copy.find: edge of 2 * size <= width
+Copy.find: edge of 4 * each.size > 3 * sent.words.length()
+Copy.find: edge of 4 * size > 3 * sent.words.length()
+Copy.find: edge of last.endThere() - first.there > 2 * width
+Copy.inOrder: edge of left > 0
+Copy.linesOf: edge of to - from < LONG
+Decoded.unpacked: edge of whole.size() < most
+Draft.Comparison.filled: edge of left-- <= 0
+Draft.Comparison.filled: edge of next - behind < MOST
+Draft.Comparison.isSame: edge of left-- <= 0
+Draft.behindPlace: edge of behind - at < MOST
+Index.around: edge of around.size() < AROUND
+Index.explains: edge of ++lines > LINES
+Index.explains: edge of left > 0
+Cleaned.addWords: edge of to - tail < MOST_TAKEN
+Cleaned.find: edge of (left -= VALUE) < 0
+Index.isPiece: edge of 4 * length(value) <= 3 * sourceOf(value).text().length()
+Index.setOwn: edge of statements.size() < STATEMENTS
+Lexer.isLost: edge of misses > MOST
+Lexer.next: edge of within > MOST
+Operand.findShared: edge of left < 0
+Cleaned.taken: edge of same < GOES_ON
+Cleaned.splitsWord: edge of here - begin < MOST_TAKEN
+Cleaned.taken: edge of size <= MOST_TAKEN
+Part.isNoise: edge of known.length() < SURE
+Query.isStatement: edge of to - from <= LONGEST
+Show.isPutIn: edge of 4 * (part.to() - part.from()) > 3 * part.known().length()
+Written.addForm: edge of text.length() > room
+Written.takeApart: edge of piece.decoded < DECODED
+Written.takeApart: edge of piece.depth < DEEPEST
+Written.takeApart: edge of to - from <= CHANGED
+Written.takeApart: edge of to - from <= CHANGED (3)
+
+== A browser runs nothing of a script in which a quote follows a text at once.
+Language.PAGE: another Use.VALUES
+
+== Nobody calls a pattern or sets it to something, so a page may take it for a word.
+Lexer.next: another Kind.TEXT
+
+== Behind an equals sign no other one sets anything, and a browser runs nothing of such a script.
+PageScript.isLookedFor: edge of i < first
+
+== He wrote all of the script but its first character, so it is his either way.
+Commands.begin: returns 0 for 0
+
+
+# 6. The place is wrong, so a test that notices the breakage would hold on to the mistake.
+
+== The name of a program with one letter, such as w, is found neither in the request nor in the code. The breakage finds it.
+Operand.find: edge of text.length() > 1

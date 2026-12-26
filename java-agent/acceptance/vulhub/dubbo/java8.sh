@@ -5,11 +5,12 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+source acceptance/lib/events.sh
 # shellcheck source=acceptance/lib/attack-tools.sh
 source acceptance/lib/attack-tools.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 
-ohmyrasp_build :agents:java8:agentJava8Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 image="${OHMYRASP_VULHUB_DUBBO_IMAGE:-vulhub/dubbo:2.7.3}"
 zk_image="${OHMYRASP_VULHUB_DUBBO_ZK_IMAGE:-zookeeper:3.7.0}"
@@ -99,14 +100,14 @@ wait_for_dubbo() {
 
 wait_for_protected_startup() {
   for attempt in $(seq 1 120); do
-    if grep -Fq '"event":"ohmyrasp-java8-agent-start"' "$protected_log"; then
+    if ohmyrasp_agent_started "$protected_log"; then
       printf 'agent_start_attempt=%s\n' "$attempt" >> "${protected_dir}/attempts.log"
       return
     fi
     sleep 1
   done
   cat "$protected_log" >&2 || true
-  echo "missing Java8 agent startup event for Dubbo protected container" >&2
+  echo "missing agent start event for Dubbo protected container" >&2
   exit 1
 }
 
@@ -146,10 +147,10 @@ start_stack() {
     docker run -d --name "$app_name" \
       --network "$network" \
       -p "${app_port}:8080" \
-      -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+      -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
       -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
       -e DUBBO_REGISTRY=zookeeper://zookeeper:2181 \
-      -e JAVA_TOOL_OPTIONS="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+      -e JAVA_TOOL_OPTIONS="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
       "$image" >/dev/null
     wait_for_protected_startup
   else
@@ -196,7 +197,7 @@ run_protected() {
   start_stack \
     "$protected_net" "$protected_zk_name" "$protected_name" \
     "$protected_port" "$protected_zk_port" "$protected_dir" "protected"
-  if grep -Fq '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -Fq '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2
     echo "Dubbo protected container produced a detection before exploit traffic" >&2
     exit 1
@@ -212,15 +213,10 @@ run_protected() {
   fi
   sleep 2
   if docker exec "$protected_name" test -e "$success_file"; then
-    echo "protected Dubbo created ${success_file} despite Java8 RASP" >&2
+    echo "protected Dubbo created ${success_file} despite the agent" >&2
     exit 1
   fi
-  if ! grep -Eq '"algorithm":"java8_deserialization_gadget_class".*"action":"block"' "$protected_log"; then
-    cat "$protected_log" >&2 || true
-    cat "${protected_dir}/cve-2019-17564.response" >&2 || true
-    echo "missing java8_deserialization_gadget_class block event for Dubbo CVE-2019-17564" >&2
-    exit 1
-  fi
+  ohmyrasp_expect_block "$protected_log" "Dubbo CVE-2019-17564" create_type
 }
 
 rm -rf "$baseline_dir" "$protected_dir"

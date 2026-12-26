@@ -12,12 +12,12 @@ protected_port="${OHMYRASP_VULHUB_SPRING_BOOT_JETTY_PROTECTED_PORT:-18721}"
 source acceptance/lib/agent-build.sh
 # shellcheck source=acceptance/lib/events.sh
 source acceptance/lib/events.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java17/build/libs/ohmyrasp-agent-java17.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-spring-boot-jetty-3.2.4-java17-baseline"
 protected_dir="logs/vulhub-spring-boot-jetty-3.2.4-java17-protected"
 protected_log="${protected_dir}/events.jsonl"
 
-ohmyrasp_build :agents:java17:agentJava17Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"
@@ -37,13 +37,13 @@ docker run -d --name "$baseline_name" -p "${baseline_port}:8080" \
   "$image" >/dev/null
 
 docker run -d --name "$protected_name" -p "${protected_port}:8080" \
-  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java17.jar:ro" \
+  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
   "$image" \
   java -Djava.security.egd=file:/dev/./urandom \
-    -javaagent:/opt/ohmyrasp/ohmyrasp-agent-java17.jar \
-    -Dohmyrasp.java17.log=/opt/ohmyrasp/logs/events.jsonl \
-    -Dohmyrasp.java17.block=true \
+    -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar \
+    -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl \
+    -Dohmyrasp.block=true \
     -jar /app/app.jar >/dev/null
 
 wait_for() {
@@ -107,17 +107,12 @@ PY
 wait_for "$baseline_name" "$baseline_port"
 wait_for "$protected_name" "$protected_port"
 
-if ! grep -q '"event":"ohmyrasp-java17-agent-start"' "$protected_log"; then
+if ! ohmyrasp_agent_started "$protected_log"; then
   cat "$protected_log" >&2 || true
-  echo "missing Java 17 startup event in Spring Boot Jetty protected container" >&2
+  echo "missing agent start event in Spring Boot Jetty protected container" >&2
   exit 1
 fi
-if ! grep -q '"request_hook":"installed"' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing Java 17 request hook startup marker in Spring Boot Jetty protected container" >&2
-  exit 1
-fi
-if grep -q '"event":"ohmyrasp-detection"' "$protected_log"; then
+if grep -q '"kind":"detection"' "$protected_log"; then
   cat "$protected_log" >&2
   echo "Spring Boot Jetty protected startup produced a detection before the exploit request" >&2
   exit 1
@@ -149,7 +144,7 @@ if grep -q '^root:.*:0:0:' "${protected_dir}/ghostbits-passwd.body"; then
   echo "protected Spring Boot Jetty CVE-2025-41242 request still read /etc/passwd" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Spring Boot Jetty CVE-2025-41242" java17_request_path_confusion
+ohmyrasp_expect_block "$protected_log" "Spring Boot Jetty CVE-2025-41242" mislead_check read_private
 if [[ "$protected_status" == "200" ]]; then
   cat "${protected_dir}/ghostbits-passwd.headers" >&2 || true
   cat "${protected_dir}/ghostbits-passwd.body" >&2 || true

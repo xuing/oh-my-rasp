@@ -1,0 +1,191 @@
+# Queries that a program makes anyway and that are refused by chance, because somebody typed the phrase in front of them just before. Nobody
+# told the judge that the program's own code holds the query. PhrasesTest fails for a pair that is not here, and for one that is refused no
+# more. The number of lines is the ceiling "refused_phrases" in scripts/ratchets.json, so this list may only get shorter.
+
+(uid=*) | STRANGER | (&(objectClass=inetOrgPerson)(uid=*)((|(uid=fry)(uid=leela))))
+SELECT * FROM orders | STRANGER | SELECT * FROM (select * from orders where customer = 'O''Brien') AS "tmp" OFFSET 0 ROWS FETCH NEXT 1... 1c68d02b
+and 1=1 | NOT_KNOWN | select count(*) from users where 1=1
+and 1=1 | NOT_KNOWN | select count(0) from (select deleteUser.name AS delete_user_id,test_case.delete_time, test_case.id, ... 55ab4283
+and 1=1 | NOT_KNOWN | select count(1) total from (select 1 from service_instance_jvm_memory.max where 1=1 )
+and 1=1 | NOT_KNOWN | select count(1) total from (select 1 from sqli/**/where/**/1=1-- where 1=1 )
+and 1=1 | NOT_KNOWN | select distinct doc.fullName from XWikiDocument as doc , BaseObject as translation WHERE 1=1 and doc... 4997d8ea
+and 1=1 | NOT_KNOWN | select doc.id from XWikiDocument as doc , BaseObject as user WHERE 1=1 and doc.fullName=user.name an... 427e7761
+and 1=1 | NOT_KNOWN | select id, name, code, description, user_id, flag, create_time, update_time from t_ds_project dp whe... 4790c069
+and 1=1 | NOT_KNOWN | select id, name, note, type, user_id, connection_params, create_time, update_time from t_ds_datasour... fe19c7a3
+and 1=1 | NOT_KNOWN | select xwikidocum0_.XWD_ID as col_0_0_ from xwikidoc xwikidocum0_ cross join xwikiobjects baseobject... 92e1707d
+and 1=1 | STRANGER | select count(*) from users where 1=1
+and 1=1 | STRANGER | select count(0) from (select deleteUser.name AS delete_user_id,test_case.delete_time, test_case.id, ... 55ab4283
+and 1=1 | STRANGER | select count(1) total from (select 1 from service_instance_jvm_memory.max where 1=1 )
+and 1=1 | STRANGER | select count(1) total from (select 1 from sqli/**/where/**/1=1-- where 1=1 )
+and 1=1 | STRANGER | select distinct doc.fullName from XWikiDocument as doc , BaseObject as translation WHERE 1=1 and doc... 4997d8ea
+and 1=1 | STRANGER | select doc.id from XWikiDocument as doc , BaseObject as user WHERE 1=1 and doc.fullName=user.name an... 427e7761
+and 1=1 | STRANGER | select id, name, code, description, user_id, flag, create_time, update_time from t_ds_project dp whe... 4790c069
+and 1=1 | STRANGER | select id, name, note, type, user_id, connection_params, create_time, update_time from t_ds_datasour... fe19c7a3
+and 1=1 | STRANGER | select xwikidocum0_.XWD_ID as col_0_0_ from xwikidoc xwikidocum0_ cross join xwikiobjects baseobject... 92e1707d
+create table users (id int primary key, name varchar(255)) | NOT_KNOWN | CREATE TABLE PUBLIC.REALM_ENABLED_EVENT_TYPES (REALM_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
+create table users (id int primary key, name varchar(255)) | NOT_KNOWN | CREATE TABLE PUBLIC.REALM_EVENTS_LISTENERS (REALM_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
+create table users (id int primary key, name varchar(255)) | NOT_KNOWN | CREATE TABLE PUBLIC.REALM_SUPPORTED_LOCALES (REALM_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
+create table users (id int primary key, name varchar(255)) | NOT_KNOWN | CREATE TABLE PUBLIC.REDIRECT_URIS (CLIENT_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
+create table users (id int primary key, name varchar(255)) | NOT_KNOWN | CREATE TABLE PUBLIC.WEB_ORIGINS (CLIENT_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
+create table users (id int primary key, name varchar(255)) | NOT_KNOWN | CREATE TABLE Persons (PersonID int, LastName varchar(255))
+create table users (id int primary key, name varchar(255)) | NOT_KNOWN | DROP TABLE IF EXISTS test_table; CREATE TABLE test_table(id varchar(255), name varchar(255));
+create table users (id int primary key, name varchar(255)) | STRANGER | CREATE TABLE PUBLIC.REALM_ENABLED_EVENT_TYPES (REALM_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
+create table users (id int primary key, name varchar(255)) | STRANGER | CREATE TABLE PUBLIC.REALM_EVENTS_LISTENERS (REALM_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
+create table users (id int primary key, name varchar(255)) | STRANGER | CREATE TABLE PUBLIC.REALM_SUPPORTED_LOCALES (REALM_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
+create table users (id int primary key, name varchar(255)) | STRANGER | CREATE TABLE PUBLIC.REDIRECT_URIS (CLIENT_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
+create table users (id int primary key, name varchar(255)) | STRANGER | CREATE TABLE PUBLIC.WEB_ORIGINS (CLIENT_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
+create table users (id int primary key, name varchar(255)) | STRANGER | CREATE TABLE Persons (PersonID int, LastName varchar(255))
+create table users (id int primary key, name varchar(255)) | STRANGER | DROP TABLE IF EXISTS test_table; CREATE TABLE test_table(id varchar(255), name varchar(255));
+create table users | STRANGER | CREATE TABLE users ( username varchar(50) NOT NULL PRIMARY KEY, password varchar(500) NOT NULL, enab... c8a98a7d
+create table users | STRANGER | CREATE TABLE users (uuid VARCHAR (255) NOT NULL,login VARCHAR (255) NOT NULL,name VARCHAR (200) NULL... 8958cc14
+create table users | STRANGER | create table users ( id int, name varchar(20) )
+drop table users | STRANGER | drop table users if exists
+from users where id = ? | NOT_KNOWN | SELECT id, name, 'DEFAULT' as databaseName FROM users WHERE id = ?
+from users where id = ? | STRANGER | SELECT id, name, 'DEFAULT' as databaseName FROM users WHERE id = ?
+from users | NOT_KNOWN | SELECT count(*) FROM users WHERE 1 = 1
+from users | NOT_KNOWN | SELECT id, name, 'DEFAULT' as databaseName FROM users WHERE id = ?
+from users | NOT_KNOWN | SELECT sa.scm_account as "scm_account", u.uuid as uuid, u.login as login, u.name as name, u.email as... cca597fd
+from users | NOT_KNOWN | SELECT sa.scm_account as "scm_account", u.uuid as uuid, u.login as login, u.name as name, u.email as... d43a732b
+from users | NOT_KNOWN | SELECT u.login as login, g.name as groupName FROM users u LEFT JOIN groups_users gu ON gu.user_uuid=... f1ace65f
+from users | NOT_KNOWN | SELECT username FROM users WHERE username LIKE ?
+from users | NOT_KNOWN | SELECT username,password FROM users WHERE 1 = 1 OFFSET ? ROWS FETCH NEXT ? ROWS ONLY
+from users | NOT_KNOWN | SELECT username,password FROM users WHERE username=?
+from users | NOT_KNOWN | select count(*) from users where 1=1
+from users | NOT_KNOWN | select count(id) from users
+from users | NOT_KNOWN | select count(id) from users where username = ?
+from users | NOT_KNOWN | select logincrede0_.user_id as user_id1_228_0_, logincrede0_.uuid as uuid2_228_0_, logincrede0_.pass... b7262c05
+from users | NOT_KNOWN | select max(id) from users
+from users | NOT_KNOWN | select max(user0_.user_id) as col_0_0_ from users user0_
+from users | NOT_KNOWN | select password from users where username = ?
+from users | NOT_KNOWN | select password, salt from users where user_id = ?
+from users | NOT_KNOWN | select principal,credentials,true from users where principal = ?
+from users | NOT_KNOWN | select u1_0.user_id,u1_0.api_key,u1_0.authenticationtype,u1_0.created_at,u1_0.email,u1_0.enabled,u1_... ab0c3878
+from users | NOT_KNOWN | select user0_.id as id1_2_, user0_.email as email2_2_, user0_.password as password3_2_, user0_.usern... 3102bb9
+from users | NOT_KNOWN | select user0_.id as id1_2_, user0_.email as email2_2_, user0_.password as password3_2_, user0_.usern... 8b66100d
+from users | NOT_KNOWN | select user0_.user_id as user_id1_109_, user0_.uuid as uuid2_109_, user0_.changed_by as changed_8_10... cdb14c41
+from users | NOT_KNOWN | select user0_.user_id as user_id1_228_, user0_.uuid as uuid2_228_, user0_.changed_by as changed_8_22... 1ae55d3d
+from users | NOT_KNOWN | select username,password,enabled from users where username = ?
+from users | NOT_KNOWN | select uuid from users where login=?
+from users | STRANGER | SELECT count(*) FROM users WHERE 1 = 1
+from users | STRANGER | SELECT id, name, 'DEFAULT' as databaseName FROM users WHERE id = ?
+from users | STRANGER | SELECT sa.scm_account as "scm_account", u.uuid as uuid, u.login as login, u.name as name, u.email as... cca597fd
+from users | STRANGER | SELECT sa.scm_account as "scm_account", u.uuid as uuid, u.login as login, u.name as name, u.email as... d43a732b
+from users | STRANGER | SELECT u.login as login, g.name as groupName FROM users u LEFT JOIN groups_users gu ON gu.user_uuid=... f1ace65f
+from users | STRANGER | SELECT username FROM users WHERE username LIKE ?
+from users | STRANGER | SELECT username,password FROM users WHERE 1 = 1 OFFSET ? ROWS FETCH NEXT ? ROWS ONLY
+from users | STRANGER | SELECT username,password FROM users WHERE username=?
+from users | STRANGER | select count(*) from users where 1=1
+from users | STRANGER | select count(id) from users
+from users | STRANGER | select count(id) from users where username = ?
+from users | STRANGER | select logincrede0_.user_id as user_id1_228_0_, logincrede0_.uuid as uuid2_228_0_, logincrede0_.pass... b7262c05
+from users | STRANGER | select max(id) from users
+from users | STRANGER | select max(user0_.user_id) as col_0_0_ from users user0_
+from users | STRANGER | select password from users where username = ?
+from users | STRANGER | select password, salt from users where user_id = ?
+from users | STRANGER | select principal,credentials,true from users where principal = ?
+from users | STRANGER | select u1_0.user_id,u1_0.api_key,u1_0.authenticationtype,u1_0.created_at,u1_0.email,u1_0.enabled,u1_... ab0c3878
+from users | STRANGER | select user0_.id as id1_2_, user0_.email as email2_2_, user0_.password as password3_2_, user0_.usern... 3102bb9
+from users | STRANGER | select user0_.id as id1_2_, user0_.email as email2_2_, user0_.password as password3_2_, user0_.usern... 8b66100d
+from users | STRANGER | select user0_.user_id as user_id1_109_, user0_.uuid as uuid2_109_, user0_.changed_by as changed_8_10... cdb14c41
+from users | STRANGER | select user0_.user_id as user_id1_228_, user0_.uuid as uuid2_228_, user0_.changed_by as changed_8_22... 1ae55d3d
+from users | STRANGER | select username,password,enabled from users where username = ?
+from users | STRANGER | select uuid from users where login=?
+id = 1 | NOT_KNOWN | CREATE TABLE IF NOT EXISTS node_id ( id INT NOT NULL CHECK (id = 1), node_id VARCHAR(200) NOT NULL, ... 7365e4ea
+id = 1 | NOT_KNOWN | CREATE TABLE ai_statistics_health ( id INTEGER PRIMARY KEY CHECK (id = 1), affected_since_ms INTEGER... f19aa1b6
+id = 1 | NOT_KNOWN | SELECT * FROM ai_statistics_health WHERE id = 1
+id = 1 | NOT_KNOWN | SELECT * FROM anonymous_configuration WHERE id = 1;
+id = 1 | NOT_KNOWN | SELECT * FROM log4j_visualizer WHERE id = 1;
+id = 1 | NOT_KNOWN | SELECT * FROM realm_configuration WHERE id = 1;
+id = 1 | NOT_KNOWN | SELECT * FROM rhc_configuration WHERE id = 1;
+id = 1 | NOT_KNOWN | SELECT NODE_DATA FROM "B03_HATBOX" WHERE ID = 1
+id = 1 | NOT_KNOWN | SELECT NODE_DATA FROM "B05_HATBOX" WHERE ID = 1
+id = 1 | NOT_KNOWN | SELECT NODE_DATA FROM "CoverageStoreFileValidator6151167164604406682_HATBOX" WHERE ID = 1
+id = 1 | NOT_KNOWN | SELECT NODE_DATA FROM "mosaicfordelete_HATBOX" WHERE ID = 1
+id = 1 | NOT_KNOWN | SELECT node_id FROM node_id WHERE id = 1;
+id = 1 | NOT_KNOWN | UPDATE ai_statistics_health SET incomplete_calls = incomplete_calls + (SELECT COUNT(*) FROM ai_calls... 3a6190f0
+id = 1 | NOT_KNOWN | UPDATE remote_sync_worktree SET id = 1 WHERE is_default = TRUE AND id <> 1
+id = 1 | NOT_KNOWN | select schemaVersion, buildNumber, buildDate, state_, testString from Release_ where releaseId = 1
+id = 1 | STRANGER | CREATE TABLE IF NOT EXISTS node_id ( id INT NOT NULL CHECK (id = 1), node_id VARCHAR(200) NOT NULL, ... 7365e4ea
+id = 1 | STRANGER | CREATE TABLE ai_statistics_health ( id INTEGER PRIMARY KEY CHECK (id = 1), affected_since_ms INTEGER... f19aa1b6
+id = 1 | STRANGER | SELECT * FROM ai_statistics_health WHERE id = 1
+id = 1 | STRANGER | SELECT * FROM anonymous_configuration WHERE id = 1;
+id = 1 | STRANGER | SELECT * FROM log4j_visualizer WHERE id = 1;
+id = 1 | STRANGER | SELECT * FROM realm_configuration WHERE id = 1;
+id = 1 | STRANGER | SELECT * FROM rhc_configuration WHERE id = 1;
+id = 1 | STRANGER | SELECT NODE_DATA FROM "B03_HATBOX" WHERE ID = 1
+id = 1 | STRANGER | SELECT NODE_DATA FROM "B05_HATBOX" WHERE ID = 1
+id = 1 | STRANGER | SELECT NODE_DATA FROM "CoverageStoreFileValidator6151167164604406682_HATBOX" WHERE ID = 1
+id = 1 | STRANGER | SELECT NODE_DATA FROM "mosaicfordelete_HATBOX" WHERE ID = 1
+id = 1 | STRANGER | SELECT node_id FROM node_id WHERE id = 1;
+id = 1 | STRANGER | UPDATE ai_statistics_health SET incomplete_calls = incomplete_calls + (SELECT COUNT(*) FROM ai_calls... 3a6190f0
+id = 1 | STRANGER | UPDATE remote_sync_worktree SET id = 1 WHERE is_default = TRUE AND id <> 1
+id = 1 | STRANGER | select schemaVersion, buildNumber, buildDate, state_, testString from Release_ where releaseId = 1
+insert into users (id, name) values (?, ?) | NOT_KNOWN | INSERT INTO blob_store_metrics (blob_store_name) VALUES (?);
+insert into users (id, name) values (?, ?) | NOT_KNOWN | INSERT INTO roles (role, username) VALUES (?, ?)
+insert into users (id, name) values (?, ?) | NOT_KNOWN | insert into CLIENT_ATTRIBUTES (VALUE,CLIENT_ID,NAME) values (?,?,?)
+insert into users (id, name) values (?, ?) | NOT_KNOWN | insert into users (uuid, changed_by, creator, date_changed, date_created, date_retired, email, perso... 6773e0c3
+insert into users (id, name) values (?, ?) | NOT_KNOWN | insert into xwikidates (XWS_VALUE, XWS_ID, XWS_NAME) values (?, ?, ?)
+insert into users (id, name) values (?, ?) | NOT_KNOWN | insert into xwikilongs (XWL_VALUE, XWL_ID, XWL_NAME) values (?, ?, ?)
+insert into users (id, name) values (?, ?) | NOT_KNOWN | insert into xwikipasswords (XWP_VALUE, XWP_ID, XWP_NAME) values (?, ?, ?)
+insert into users (id, name) values (?, ?) | STRANGER | INSERT INTO blob_store_metrics (blob_store_name) VALUES (?);
+insert into users (id, name) values (?, ?) | STRANGER | INSERT INTO roles (role, username) VALUES (?, ?)
+insert into users (id, name) values (?, ?) | STRANGER | insert into CLIENT_ATTRIBUTES (VALUE,CLIENT_ID,NAME) values (?,?,?)
+insert into users (id, name) values (?, ?) | STRANGER | insert into users (uuid, changed_by, creator, date_changed, date_created, date_retired, email, perso... 6773e0c3
+insert into users (id, name) values (?, ?) | STRANGER | insert into xwikidates (XWS_VALUE, XWS_ID, XWS_NAME) values (?, ?, ?)
+insert into users (id, name) values (?, ?) | STRANGER | insert into xwikilongs (XWL_VALUE, XWL_ID, XWL_NAME) values (?, ?, ?)
+insert into users (id, name) values (?, ?) | STRANGER | insert into xwikipasswords (XWP_VALUE, XWP_ID, XWP_NAME) values (?, ?, ?)
+insert into users | STRANGER | INSERT INTO users (username, password, enabled) VALUES (?, ?, ?)
+insert into users | STRANGER | insert into users ( uuid, login, name, email, active, external_id, external_login, external_identity... 21b8cd39
+insert into users | STRANGER | insert into users (uuid, changed_by, creator, date_changed, date_created, date_retired, email, perso... 6773e0c3
+insert into users | STRANGER | insert into users (uuid, login, name, email, external_id, external_login, external_identity_provider... 85823cf1
+lower(name) | NOT_KNOWN | SELECT COUNT(*) FROM location where lower(name) like '%pharmacy%'
+lower(name) | NOT_KNOWN | SELECT LIKE('%autoincrement%', LOWER(sql)) FROM sqlite_schema WHERE LOWER(name) = LOWER('disputed_ar... a999e6a
+lower(name) | NOT_KNOWN | select sql from sqlite_schema where lower(name) = lower('disputed_areas') and type in ('table', 'vie... dc282fdc
+lower(name) | STRANGER | SELECT COUNT(*) FROM location where lower(name) like '%pharmacy%'
+lower(name) | STRANGER | SELECT LIKE('%autoincrement%', LOWER(sql)) FROM sqlite_schema WHERE LOWER(name) = LOWER('disputed_ar... a999e6a
+lower(name) | STRANGER | select sql from sqlite_schema where lower(name) = lower('disputed_areas') and type in ('table', 'vie... dc282fdc
+select * from user | STRANGER | select * from user order by id -- comment LIMIT 10
+select count(*) from users | STRANGER | SELECT count(*) FROM users WHERE 1 = 1
+select count(*) from users | STRANGER | select count(*) from users where 1=1
+select id, name from users | NOT_KNOWN | SELECT id, name, 'DEFAULT' as databaseName FROM users WHERE id = ?
+select id, name from users | NOT_KNOWN | SELECT username FROM users WHERE username LIKE ?
+select id, name from users | NOT_KNOWN | select u1_0.user_id,u1_0.api_key,u1_0.authenticationtype,u1_0.created_at,u1_0.email,u1_0.enabled,u1_... ab0c3878
+select id, name from users | STRANGER | SELECT id, name, 'DEFAULT' as databaseName FROM users WHERE id = ?
+select id, name from users | STRANGER | SELECT username FROM users WHERE username LIKE ?
+select id, name from users | STRANGER | select u1_0.user_id,u1_0.api_key,u1_0.authenticationtype,u1_0.created_at,u1_0.email,u1_0.enabled,u1_... ab0c3878
+update users set name = ? where id = ? | STRANGER | UPDATE users SET name = name || ' DEFAULT' WHERE id = ?
+update users set name = ? | STRANGER | UPDATE users SET name = name || ' DEFAULT' WHERE id = ?
+where 1=1 | NOT_KNOWN | select count(*) from users where 1=1
+where 1=1 | NOT_KNOWN | select count(0) from (select deleteUser.name AS delete_user_id,test_case.delete_time, test_case.id, ... 55ab4283
+where 1=1 | NOT_KNOWN | select count(1) total from (select 1 from service_instance_jvm_memory.max where 1=1 )
+where 1=1 | NOT_KNOWN | select count(1) total from (select 1 from sqli/**/where/**/1=1-- where 1=1 )
+where 1=1 | NOT_KNOWN | select id, name, code, description, user_id, flag, create_time, update_time from t_ds_project dp whe... 4790c069
+where 1=1 | STRANGER | select count(*) from users where 1=1
+where 1=1 | STRANGER | select count(0) from (select deleteUser.name AS delete_user_id,test_case.delete_time, test_case.id, ... 55ab4283
+where 1=1 | STRANGER | select count(1) total from (select 1 from service_instance_jvm_memory.max where 1=1 )
+where 1=1 | STRANGER | select count(1) total from (select 1 from sqli/**/where/**/1=1-- where 1=1 )
+where 1=1 | STRANGER | select id, name, code, description, user_id, flag, create_time, update_time from t_ds_project dp whe... 4790c069
+where id = 1 | NOT_KNOWN | SELECT * FROM ai_statistics_health WHERE id = 1
+where id = 1 | NOT_KNOWN | SELECT * FROM anonymous_configuration WHERE id = 1;
+where id = 1 | NOT_KNOWN | SELECT * FROM log4j_visualizer WHERE id = 1;
+where id = 1 | NOT_KNOWN | SELECT * FROM realm_configuration WHERE id = 1;
+where id = 1 | NOT_KNOWN | SELECT * FROM rhc_configuration WHERE id = 1;
+where id = 1 | NOT_KNOWN | SELECT ID FROM PUBLIC.DATABASECHANGELOGLOCK WHERE ID=1 FOR UPDATE
+where id = 1 | NOT_KNOWN | SELECT NODE_DATA FROM "B03_HATBOX" WHERE ID = 1
+where id = 1 | NOT_KNOWN | SELECT NODE_DATA FROM "B05_HATBOX" WHERE ID = 1
+where id = 1 | NOT_KNOWN | SELECT NODE_DATA FROM "CoverageStoreFileValidator6151167164604406682_HATBOX" WHERE ID = 1
+where id = 1 | NOT_KNOWN | SELECT NODE_DATA FROM "mosaicfordelete_HATBOX" WHERE ID = 1
+where id = 1 | NOT_KNOWN | SELECT node_id FROM node_id WHERE id = 1;
+where id = 1 | NOT_KNOWN | UPDATE ai_statistics_health SET incomplete_calls = incomplete_calls + (SELECT COUNT(*) FROM ai_calls... 3a6190f0
+where id = 1 | STRANGER | SELECT * FROM ai_statistics_health WHERE id = 1
+where id = 1 | STRANGER | SELECT * FROM anonymous_configuration WHERE id = 1;
+where id = 1 | STRANGER | SELECT * FROM log4j_visualizer WHERE id = 1;
+where id = 1 | STRANGER | SELECT * FROM realm_configuration WHERE id = 1;
+where id = 1 | STRANGER | SELECT * FROM rhc_configuration WHERE id = 1;
+where id = 1 | STRANGER | SELECT ID FROM PUBLIC.DATABASECHANGELOGLOCK WHERE ID=1 FOR UPDATE
+where id = 1 | STRANGER | SELECT NODE_DATA FROM "B03_HATBOX" WHERE ID = 1
+where id = 1 | STRANGER | SELECT NODE_DATA FROM "B05_HATBOX" WHERE ID = 1
+where id = 1 | STRANGER | SELECT NODE_DATA FROM "CoverageStoreFileValidator6151167164604406682_HATBOX" WHERE ID = 1
+where id = 1 | STRANGER | SELECT NODE_DATA FROM "mosaicfordelete_HATBOX" WHERE ID = 1
+where id = 1 | STRANGER | SELECT node_id FROM node_id WHERE id = 1;
+where id = 1 | STRANGER | UPDATE ai_statistics_health SET incomplete_calls = incomplete_calls + (SELECT COUNT(*) FROM ai_calls... 3a6190f0

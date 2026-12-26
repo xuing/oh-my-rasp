@@ -4,8 +4,6 @@ import io.ohmyrasp.agent.config.StartupSettings;
 import io.ohmyrasp.agent.rules.OutsideRequest;
 import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.semantic.SemanticConfig;
-import java.io.IOException;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -14,8 +12,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Shared strict RFC 8259 parser for {@code control.json}, used by both the primary and backport
- * Java agents.
+ * Strict RFC 8259 parser for {@code control.json}, the file the agent polls for its settings.
  *
  * <p>Reads top-level {@code mode}, {@code outside_request}, {@code algorithms} (normalized through
  * {@link RuleIds#canonical(String)}), {@code revision}, {@code policy} (raw JSON string), and
@@ -64,8 +61,6 @@ public final class ControlDocument {
     public final int policyState;
     /** Raw policy JSON string when {@link #policyState} is {@link #POLICY_PRESENT}, else {@code null}. */
     public final String rawPolicyJson;
-    /** Whether the policy (when present) permits blocking outside a request. */
-    public final boolean policyPermitsOutsideBlock;
     /** Trimmed non-empty {@code agent_id}, or {@code null}. */
     public final String agentId;
     /** Optional non-secret {@code decision_model} projection from daemon, or {@code null}. */
@@ -81,7 +76,6 @@ public final class ControlDocument {
         Long revision,
         int policyState,
         String rawPolicyJson,
-        boolean policyPermitsOutsideBlock,
         String agentId,
         SemanticConfig decisionModel,
         List<DeclarativeRule> customRules) {
@@ -92,22 +86,11 @@ public final class ControlDocument {
       this.revision = revision;
       this.policyState = policyState;
       this.rawPolicyJson = rawPolicyJson;
-      this.policyPermitsOutsideBlock = policyPermitsOutsideBlock;
       this.agentId = agentId;
       this.decisionModel = decisionModel;
       this.customRules =
           customRules == null ? Collections.<DeclarativeRule>emptyList() : customRules;
     }
-  }
-
-  /**
-   * Reads a control file with bounded size and strict UTF-8 decoding.
-   *
-   * @throws IllegalArgumentException if larger than {@code maxBytes} or not valid UTF-8
-   * @throws IOException if the file cannot be read
-   */
-  public static String read(Path path, int maxBytes) throws IOException {
-    return io.ohmyrasp.agent.util.ControlDocument.read(path, maxBytes);
   }
 
   /**
@@ -152,7 +135,6 @@ public final class ControlDocument {
           null,
           POLICY_ABSENT,
           null,
-          true,
           null,
           null,
           Collections.<DeclarativeRule>emptyList());
@@ -260,8 +242,6 @@ public final class ControlDocument {
         continue;
       }
       expect('}');
-      boolean policyPermitsOutside =
-          policyState == POLICY_PRESENT ? OutsideRequest.policyPermitsBlocking(rawPolicyJson) : true;
       return new Parsed(
           mode,
           outsideState,
@@ -270,7 +250,6 @@ public final class ControlDocument {
           revision,
           policyState,
           rawPolicyJson,
-          policyPermitsOutside,
           agentId,
           decisionModel,
           customRules);

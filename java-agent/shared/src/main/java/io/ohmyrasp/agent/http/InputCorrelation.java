@@ -9,10 +9,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Shared token-boundary-aware, multi-representation request-to-sink input correlation.
- *
- * <p>Used by both primary ({@code agents/java21}) and backport ({@code agents/java8/11/17})
- * engines to determine whether an HTTP request parameter or body contributed to a sink operand:
+ * Whether an HTTP request parameter or the request's body contributed to a sink operand:
  * <ul>
  *   <li>Short alphanumeric tokens ({@code 2..3} chars of {@code [A-Za-z0-9_]}) require non-word
  *       boundaries on both sides so parameters like {@code id}, {@code or}, {@code in}, {@code en},
@@ -23,14 +20,12 @@ import java.util.Map;
  *       HTML entities, and strict printable-ASCII Base64) preserves correlation when an application
  *       decodes an obfuscated request parameter before passing it to a sink.</li>
  * </ul>
- *
- * <p>Plain Java 8 with zero {@code invokedynamic}.
  */
 public final class InputCorrelation {
   private static final int MAX_PARAMETERS = 64;
   private static final int MAX_VALUES_PER_PARAM = 32;
-  private static final int MAX_DECODE_LEN = 4096;
-  private static final int MAX_BODY_DECODE_LEN = 8192;
+  /** Whoever hides something behind a long beginning must not get past us, so a text is decoded as far as we keep it. */
+  private static final int MAX_DECODE_LEN = 1 << 20;
   private static final int MAX_VARIANTS = 8;
 
   private InputCorrelation() {}
@@ -71,9 +66,9 @@ public final class InputCorrelation {
         return true;
       }
       String boundedBody =
-          rawBody.length() <= MAX_BODY_DECODE_LEN
+          rawBody.length() <= MAX_DECODE_LEN
               ? rawBody
-              : rawBody.substring(0, MAX_BODY_DECODE_LEN);
+              : rawBody.substring(0, MAX_DECODE_LEN);
       if (boundedBody.indexOf('%') >= 0) {
         String decoded = PercentEncodedText.decode(boundedBody, true);
         if (!decoded.equals(boundedBody)

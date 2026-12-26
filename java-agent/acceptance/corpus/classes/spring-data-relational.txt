@@ -1,0 +1,11 @@
+# The test classes of spring-data-relational that together show every kind of operation its complete suite shows.
+# Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
+# 8 of 19 classes, 8 of 21 seconds, 41 kinds.
+org.springframework.data.jdbc.core.mapping.schema.LiquibaseChangeSetWriterUnitTests
+org.springframework.data.jdbc.repository.JdbcRepositoryCreateIfNotFoundLookUpStrategyTests
+org.springframework.data.jdbc.repository.config.JdbcRepositoryConfigExtensionUnitTests
+org.springframework.data.relational.DependencyTests
+org.springframework.data.relational.core.conversion.MappingRelationalConverterUnitTests
+org.springframework.data.relational.core.conversion.RelationalEntityUpsertWriterUnitTests
+org.springframework.data.relational.core.query.CriteriaKtUnitTests
+org.springframework.data.relational.core.query.CriteriaStepExtensionsTests

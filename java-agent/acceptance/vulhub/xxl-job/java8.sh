@@ -7,9 +7,9 @@ cd "$(dirname "$0")/../../.."
 source acceptance/lib/agent-build.sh
 # shellcheck source=acceptance/lib/events.sh
 source acceptance/lib/events.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 
-ohmyrasp_build :agents:java8:agentJava8Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 admin_image="${OHMYRASP_VULHUB_XXLJOB_ADMIN_IMAGE:-vulhub/xxl-job:2.2.0-admin}"
 executor_image="${OHMYRASP_VULHUB_XXLJOB_EXECUTOR_IMAGE:-vulhub/xxl-job:2.2.0-executor}"
@@ -73,9 +73,9 @@ start_stack() {
       --network "$project" \
       --network-alias executor \
       -p 127.0.0.1::9999 \
-      -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+      -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
       -v "$(pwd)/${log_dir}:/opt/ohmyrasp/logs" \
-      -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+      -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
       "$executor_image" >/dev/null
   else
     docker run -d --name "${project}-executor" \
@@ -113,14 +113,14 @@ wait_for_executor() {
 
 wait_for_protected_startup() {
   for attempt in $(seq 1 120); do
-    if grep -Fq '"event":"ohmyrasp-java8-agent-start"' "$protected_log" 2>/dev/null; then
+    if ohmyrasp_agent_started "$protected_log"; then
       printf 'agent_start_attempt=%s\n' "$attempt" >> "${protected_dir}/attempts.log"
       return
     fi
     sleep 1
   done
   cat "$protected_log" >&2 2>/dev/null || true
-  echo "missing Java8 agent startup event for XXL-JOB protected executor" >&2
+  echo "missing agent start event for XXL-JOB protected executor" >&2
   exit 1
 }
 
@@ -172,7 +172,7 @@ run_protected() {
   printf 'executor_port=%s\n' "$port" >> "${protected_dir}/attempts.log"
   wait_for_protected_startup
   wait_for_executor "$protected_project" "$port" "$protected_dir"
-  if grep -Fq '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -Fq '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2 || true
     echo "XXL-JOB protected startup produced a detection before exploit traffic" >&2
     exit 1
@@ -185,7 +185,7 @@ run_protected() {
     echo "XXL-JOB protected executor still created ${marker}" >&2
     exit 1
   fi
-  ohmyrasp_expect_block "$protected_log" "XXL-JOB /run" java8_command_execution_shell_meta
+  ohmyrasp_expect_block "$protected_log" "XXL-JOB /run" run_script
   copy_artifacts "$protected_project" "$protected_dir"
   cleanup_project "$protected_project"
 }

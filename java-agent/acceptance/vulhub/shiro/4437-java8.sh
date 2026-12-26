@@ -9,9 +9,9 @@ source acceptance/lib/agent-build.sh
 source acceptance/lib/events.sh
 # shellcheck source=acceptance/lib/attack-tools.sh
 source acceptance/lib/attack-tools.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 
-ohmyrasp_build :agents:java8:agentJava8Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 image="${OHMYRASP_VULHUB_SHIRO_4437_IMAGE:-vulhub/shiro:1.2.4}"
 baseline_name="${OHMYRASP_VULHUB_SHIRO_4437_BASELINE_NAME:-ohmyrasp-vulhub-shiro-4437-baseline}"
@@ -113,17 +113,12 @@ send_cookie() {
 }
 
 expect_startup_without_detection() {
-  if ! grep -q '"event":"ohmyrasp-java8-agent-start"' "$protected_log"; then
+  if ! ohmyrasp_agent_started "$protected_log"; then
     sed -n '1,120p' "$protected_log" >&2 || true
-    echo "missing Java 8 startup event for Shiro CVE-2016-4437" >&2
+    echo "missing agent start event for Shiro CVE-2016-4437" >&2
     exit 1
   fi
-  if ! grep -q '"request_hook":"installed"' "$protected_log"; then
-    sed -n '1,120p' "$protected_log" >&2
-    echo "missing Java 8 request hook startup marker for Shiro CVE-2016-4437" >&2
-    exit 1
-  fi
-  if grep -q '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -q '"kind":"detection"' "$protected_log"; then
     sed -n '1,160p' "$protected_log" >&2
     echo "Shiro CVE-2016-4437 produced a detection before the rememberMe request" >&2
     exit 1
@@ -147,12 +142,12 @@ if ! docker exec "$baseline_name" test -f "$marker"; then
 fi
 
 docker run -d --name "$protected_name" -p "${protected_port}:8080" \
-  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
   "$image" \
-  java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar \
-    -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl \
-    -Dohmyrasp.java8.block=true \
+  java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar \
+    -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl \
+    -Dohmyrasp.block=true \
     -jar /shirodemo-1.0-SNAPSHOT.jar \
   >/dev/null
 
@@ -160,7 +155,7 @@ wait_for_shiro "$protected_name" "$protected_port" "$protected_dir"
 expect_startup_without_detection
 protected_status="$(send_cookie "$protected_port" "${protected_dir}/rememberme.response")"
 printf 'protected_rememberme_status=%s\n' "$protected_status" >> "${protected_dir}/attempts.log"
-ohmyrasp_expect_block "$protected_log" "Shiro CVE-2016-4437" java8_request_default_crypto_cookie
+ohmyrasp_expect_block "$protected_log" "Shiro CVE-2016-4437" create_type
 if docker exec "$protected_name" test -f "$marker"; then
   docker exec "$protected_name" ls -la "$marker" >&2 || true
   echo "Shiro CVE-2016-4437 protected marker was created despite block" >&2

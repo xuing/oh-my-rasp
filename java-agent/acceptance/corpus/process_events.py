@@ -93,12 +93,12 @@ def correlate(detections, starts, window_ms):
     by_command = {}
     for i, start in enumerate(starts):
         by_command.setdefault(start["command_sha256"], []).append(i)
-    unknown_times = {d["command_sha256"] for d in detections if d["action"] == "log" and d["timestamp_ms"] is None}
+    unknown_times = {d["command_sha256"] for d in detections if d["action"] != "block" and d["timestamp_ms"] is None}
     links = []
     uses = {}
     for det in detections:
         possibilities = []
-        if det["action"] == "log" and det["timestamp_ms"] is not None:
+        if det["action"] != "block" and det["timestamp_ms"] is not None:
             for i in by_command.get(det["command_sha256"], []):
                 delta = starts[i]["timestamp_ms"] - det["timestamp_ms"]
                 if 0 <= delta <= window_ms:
@@ -108,7 +108,7 @@ def correlate(detections, starts, window_ms):
     rows = []
     for det, possibilities in zip(detections, links):
         row = dict(det)
-        if det["action"] != "log":
+        if det["action"] == "block":
             row["status"] = "not-compared"
         elif det["timestamp_ms"] is None:
             row["status"] = "timestamp-unavailable"

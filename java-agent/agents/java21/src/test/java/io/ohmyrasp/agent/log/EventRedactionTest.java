@@ -16,14 +16,14 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /**
- * Verifies unified {@link io.ohmyrasp.agent.redact.EventRedactor} scrubbing on the primary
- * {@link JsonEventLogger} output: Referer URL credentials, rule messages without a request body,
+ * What {@link io.ohmyrasp.agent.redact.EventRedactor} removes from the output of
+ * {@link JsonEventLogger}: Referer URL credentials, rule messages without a request body,
  * SQL literal passwords, JNDI URL credentials, and OS command secrets.
  */
 final class EventRedactionTest {
 
   @Test
-  void primaryJsonEventRedactsRefererUriMessageSqlJndiAndCommandSecrets() {
+  void theJsonEventRedactsRefererUriMessageSqlJndiAndCommandSecrets() {
     ByteArrayOutputStream stdout = new ByteArrayOutputStream();
     ByteArrayOutputStream stderr = new ByteArrayOutputStream();
     JsonEventLogger logger =
@@ -59,7 +59,7 @@ final class EventRedactionTest {
         new Detection(
             Instant.parse("2026-01-01T00:00:00Z"),
             "sql",
-            "sql_policy",
+            "query_grammar",
             "block",
             95,
             "Blocked access via https://msg_user:msg_pass@example.com/ with PASSWORD 'msg_sql_pw'",
@@ -90,7 +90,7 @@ final class EventRedactionTest {
           "msg_pass",
           "msg_sql_pw",
         }) {
-      assertFalse(json.contains(secret), "secret leaked into primary JSON event: " + secret + "\n" + json);
+      assertFalse(json.contains(secret), "secret leaked into the JSON event: " + secret + "\n" + json);
     }
 
     // Investigation structure remains intact.
@@ -104,7 +104,7 @@ final class EventRedactionTest {
   }
 
   @Test
-  void primaryRedactsLongSqlBeforeTruncationPercentEncodedQueryUrlsAndPreservesFilePaths() {
+  void redactsLongSqlBeforeTruncationPercentEncodedQueryUrlsAndPreservesFilePaths() {
     ByteArrayOutputStream stdout = new ByteArrayOutputStream();
     ByteArrayOutputStream stderr = new ByteArrayOutputStream();
     JsonEventLogger logger =
@@ -116,7 +116,6 @@ final class EventRedactionTest {
             new PrintStream(stdout, true, StandardCharsets.UTF_8),
             new PrintStream(stderr, true, StandardCharsets.UTF_8));
 
-    // SQL whose IDENTIFIED BY password literal straddles JdbcDetector's 240-char abbreviation cutoff.
     String pad = "a".repeat(215);
     String longSql =
         "SELECT '" + pad + "' FROM dual WHERE 1=1 OR 1=1; ALTER USER u IDENTIFIED BY 'long_sql_secret_tail_999'";
@@ -130,14 +129,14 @@ final class EventRedactionTest {
             "");
 
     Detection sqlFinding =
-        io.ohmyrasp.agent.detect.JdbcDetector.detectSql(longSql, request).orElseThrow();
+        Detection.log("sql", "query_grammar", 95, "The request decided what a query means, with \"" + longSql + "\".", request, Map.of("query", longSql));
     logger.log(sqlFinding);
 
     Detection pathFinding =
         new Detection(
             Instant.parse("2026-01-01T00:00:00Z"),
-            "file",
-            "file_sensitive_read",
+            "readfile",
+            "read_private",
             "log",
             80,
             "Read /srv/reports/Quarterly -preview final.txt",

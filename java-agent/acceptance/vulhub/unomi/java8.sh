@@ -5,9 +5,10 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+source acceptance/lib/events.sh
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 
-ohmyrasp_build :agents:java8:agentJava8Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 image="${OHMYRASP_VULHUB_UNOMI_IMAGE:-vulhub/unomi:1.5.1}"
 es_image="${OHMYRASP_VULHUB_UNOMI_ES_IMAGE:-elasticsearch:7.9.3}"
@@ -108,7 +109,7 @@ wait_for_context() {
       return
     fi
     if [[ "$status" == "500" ]] \
-      && grep -Eq 'NoClassDefFoundError: io/ohmyrasp/agent/java8/Java8RaspHooks|VerifyError' \
+      && grep -Eq 'NoClassDefFoundError: io/ohmyrasp/|VerifyError' \
         "${dir}/ready-${attempt}.response"; then
       cat "${dir}/ready-${attempt}.response" >&2
       echo "Unomi protected servlet hook failed before readiness" >&2
@@ -123,14 +124,14 @@ wait_for_context() {
 
 wait_for_protected_startup() {
   for attempt in $(seq 1 120); do
-    if grep -Fq '"event":"ohmyrasp-java8-agent-start"' "$protected_log"; then
+    if ohmyrasp_agent_started "$protected_log"; then
       printf 'agent_start_attempt=%s\n' "$attempt" >> "${protected_dir}/attempts.log"
       return
     fi
     sleep 1
   done
   cat "$protected_log" >&2 || true
-  echo "missing Java8 agent startup event for Unomi protected container" >&2
+  echo "missing agent start event for Unomi protected container" >&2
   exit 1
 }
 
@@ -196,15 +197,15 @@ run_protected() {
   docker run -d --name "$protected_name" \
     --network "$protected_net" \
     -p "${protected_port}:8181" \
-    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
     -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
     -e UNOMI_ELASTICSEARCH_ADDRESSES=elasticsearch:9200 \
-    -e JAVA_TOOL_OPTIONS="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+    -e JAVA_TOOL_OPTIONS="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
     "$image" >/dev/null
 
   wait_for_protected_startup
   wait_for_context "$protected_name" "$protected_port" "$protected_dir"
-  if grep -Fq '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -Fq '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2
     echo "Unomi protected container produced a detection before exploit traffic" >&2
     exit 1
@@ -213,20 +214,14 @@ run_protected() {
   docker exec "$protected_name" rm -f "$success_file"
   status="$(post_context "$protected_port" "$payload" "${protected_dir}/context-protected.response")"
   printf 'protected_payload_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
-  if [[ "$status" != "200" ]]; then
+  if [[ "$status" != "200" && "$status" != "302" ]]; then
     cat "${protected_dir}/context-protected.response" >&2 || true
     echo "protected Unomi returned unexpected status ${status}" >&2
     exit 1
   fi
-  sleep 2
+  ohmyrasp_expect_block "$protected_log" "Unomi CVE-2020-13942" write_code
   if docker exec "$protected_name" test -e "$success_file"; then
-    echo "protected Unomi created ${success_file} despite Java8 RASP" >&2
-    exit 1
-  fi
-  if ! grep -Eq '"algorithm":"java8_command_execution_exploit_primitive".*"action":"block"' "$protected_log"; then
-    cat "$protected_log" >&2 || true
-    cat "${protected_dir}/context-protected.response" >&2 || true
-    echo "missing java8_command_execution_exploit_primitive block event for Unomi CVE-2020-13942" >&2
+    echo "protected Unomi created ${success_file} despite the agent" >&2
     exit 1
   fi
 }

@@ -1,0 +1,1 @@
+{"timestamp":"2026-01-01T00:00:00Z","kind":"diagnostic","diagnostic":"hook_failure","hook":"UseFile","exception":"java.lang.IllegalStateException","at":"io.ohmyrasp.agent.observe.Keeping.at:88","message":"The agent failed inside this hook. The program went on, and the call was not checked. Report this line."}

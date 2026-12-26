@@ -1,0 +1,7 @@
+# The test classes of mybatis-pagehelper that together show every kind of operation its complete suite shows.
+# Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
+# 4 of 51 classes, 3 of 5 seconds, 27 kinds.
+com.github.pagehelper.rowbounds.test.PageRowBoundsTest
+com.github.pagehelper.test.basic.cache.SecondCacheTest
+com.github.pagehelper.test.basic.provider.TestProviderInteceptor
+com.github.pagehelper.test.features.autodialect.DataSourceNegotiationAutoDialectTest

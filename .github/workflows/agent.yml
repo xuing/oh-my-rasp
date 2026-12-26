@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 jobs:
-  build-agents:
+  build-agent:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,16 +37,11 @@ jobs:
         run: python3 -m unittest discover -s java-agent/probes -p 'test_*.py'
       - name: Check the rule-case files against the catalogue and the uncovered list
         run: python3 -m unittest discover -s java-agent/scripts -p 'test_rule_cases.py'
-      - name: Check that the backport lines differ only where recorded
+      - name: Check the cards about known vulnerabilities
         run: |
           set -euo pipefail
-          python3 -m unittest discover -s java-agent/scripts -p 'test_check_backport_drift.py'
-          python3 java-agent/scripts/check-backport-drift.py
-      - name: Check detector false-positive-suppression parity
-        working-directory: java-agent
-        run: bash scripts/check-detector-parity.sh
-      - name: Test the parity check's call-site filter
-        run: python3 -m unittest discover -s java-agent/scripts -p 'test_check_detector_parity.py'
+          python3 -m unittest discover -s java-agent/vulnerabilities -p 'test_*.py'
+          python3 java-agent/vulnerabilities/cards.py --check
       - name: Reuse downloaded Gradle dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -56,7 +51,7 @@ jobs:
             !${{ runner.temp }}/gradle-home/caches/modules-2/**/gc.properties
           key: gradle-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('java-agent/Dockerfile', 'java-agent/**/*.gradle.kts', 'java-agent/**/gradle.properties', 'java-agent/gradle/*.toml', 'java-agent/probes/hook-targets/libraries.toml') }}
           restore-keys: gradle-deps-${{ runner.os }}-${{ runner.arch }}-
-      - name: Test and package every agent compatibility line
+      - name: Test and package the agent
         run: |
           set -euo pipefail
           gradle_image="$(awk '$1 == "FROM" && $2 ~ /^gradle:/ { print $2; exit }' java-agent/Dockerfile)"
@@ -74,14 +69,8 @@ jobs:
             -v "$PWD/java-agent:/workspace" \
             -w /workspace \
             "$gradle_image" \
-            gradle --no-daemon --no-problems-report clean check :stageYarnProbe :stageServletProbe :stageJettyDispatchProbe :stageReactiveContext :stageReplayJdbc :stageElasticLz4Probe :stageSpringProcessProbe :stageOpenWireProbe :stageHessianProbe :stageXmlRpcProbe :stageCollectionsProbe :stageHookTargets \
-            :agents:java21:agentJava21Jar :agents:java21:stageC3p0Probe \
-            :agents:java8:agentJava8Jar :agents:java11:agentJava11Jar :agents:java17:agentJava17Jar \
-            :agents:all:agentAllJar :agents:all:shirudoUpatchJar \
-            :agents:java8:shirudoUpatchJar \
-            :agents:java11:shirudoUpatchJar \
-            :agents:java17:shirudoUpatchJar \
-            :agents:java21:shirudoUpatchJar \
+            gradle --no-daemon --no-problems-report clean check :stageYarnProbe :stageServletProbe :stageRuleCasesProbe :stageReactiveContext :stageReplayJdbc :stageElasticLz4Probe :stageHookTargets :stageEntrancesProbe :stageConnectionsProbe :stageLibrariesProbe :stageOwnServersProbe :stageObservedProbe \
+            :agents:all:agentAllJar :agents:all:recordingAgentJar :agents:all:shirudoUpatchJar \
             :playgrounds:jakarta:war \
             :playgrounds:javax:war "${replay_tasks[@]}")
           log="$RUNNER_TEMP/gradle-build.log"
@@ -103,44 +92,20 @@ jobs:
         env:
           OHMYRASP_SKIP_AGENT_BUILD: "1"
         run: java-agent/acceptance/benign/replay.sh --spring-only
-      - name: Verify the offline readers against the packaged agent without private recordings
-        env:
-          OHMYRASP_SKIP_AGENT_BUILD: "1"
-        run: scripts/coverage-dashboard/check-packaged-readers.sh
-      - name: Gate invokedynamic call sites in the backport agent JARs
+      - name: Gate invokedynamic call sites in the agent JAR
         run: |
           set -euo pipefail
           python3 -m unittest discover -s java-agent/scripts -p 'test_check_dynamic_calls.py'
           python3 java-agent/scripts/check-dynamic-calls.py --check
-      - name: Verify benign corpus and generated false-positive report
-        working-directory: java-agent
-        run: |
-          set -euo pipefail
-          gradle_image="$(awk '$1 == "FROM" && $2 ~ /^gradle:/ { print $2; exit }' Dockerfile)"
-          docker run --rm --pull never --network none -v "$PWD:/workspace:ro" -w /workspace \
-            "$gradle_image" java -cp agents/java21/build/libs/ohmyrasp-agent-java21.jar \
-            scripts/FpReport.java --check | diff -u docs/FALSE-POSITIVE-REPORT.md -
-      - name: Inspect the Vulhub-version OpenWire constructor sites offline
-        working-directory: java-agent
-        run: |
-          gradle_image="$(awk '$1 == "FROM" && $2 ~ /^gradle:/ { print $2; exit }' Dockerfile)"
-          docker run --rm --pull never --network none -v "$PWD:/workspace:ro" -w /workspace \
-            "$gradle_image" java -cp agents/java11/build/libs/ohmyrasp-agent-java11.jar \
-            probes/openwire-throwable/OpenWireLayoutCheck.java build/openwire-probe/layout/*.jar
       - name: Verify Elasticsearch transport block isolation
         working-directory: java-agent
         run: |
           gradle_image="$(awk '$1 == "FROM" && $2 ~ /^gradle:/ { print $2; exit }' Dockerfile)"
           docker run --rm --pull never --network none --hostname localhost -v "$PWD:/workspace:ro" -w /workspace \
             "$gradle_image" python3 probes/run.py run --line java25 --isolated elastic-lz4
-          docker run --rm --pull never --network none --hostname localhost -v "$PWD:/workspace:ro" -w /workspace \
-            "$gradle_image" python3 probes/run.py run --line java25 --artifact all --isolated elastic-lz4
-      - name: Stage and validate shirudo upatch packages
+      - name: Stage and validate the shirudo upatch package
         run: |
           set -euo pipefail
-          # stage-jars.sh stages ohmyrasp.jar (the universal package) with the per-line JARs, and
-          # verify-shirudo-upatch.sh checks all five packages: the universal one for its launcher entry,
-          # all four lines, and its baked properties exactly once.
           ./deploy/shirudo/stage-jars.sh
           ./deploy/shirudo/verify-shirudo-upatch.sh
       - name: Upload YARN fixture libraries
@@ -161,56 +126,75 @@ jobs:
           retention-days: 1
       - name: Stage fixture JARs for the runtime matrix
         run: python3 java-agent/probes/run.py stage
-      - name: Upload agent compatibility artifacts
+      - name: Upload the agent and the probe fixtures
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: java-agents
+          name: java-agent
           path: |
-            java-agent/build/collections-probe/*.jar
-            java-agent/build/hessian-probe/*.jar
-            java-agent/build/openwire-probe/fixed/*.jar
-            java-agent/build/spring-process-probe/**/*.jar
             java-agent/build/runtime-probes/*.jar
-            java-agent/build/xmlrpc-probe/*.jar
             java-agent/build/reactive-context/*.jar
             java-agent/build/replay-jdbc/*.jar
             java-agent/build/servlet-probe/*.jar
-            java-agent/build/jetty-dispatch/ee10/*.jar
-            java-agent/build/jetty-dispatch/ee11/*.jar
-            java-agent/agents/java8/build/libs/ohmyrasp-agent-java8.jar
-            java-agent/agents/java11/build/libs/ohmyrasp-agent-java11.jar
-            java-agent/agents/java17/build/libs/ohmyrasp-agent-java17.jar
-            java-agent/agents/java21/build/libs/ohmyrasp-agent-java21.jar
-            java-agent/agents/java21/build/c3p0-probe/*.jar
-            java-agent/agents/java8/build/libs/ohmyrasp-java8.jar
-            java-agent/agents/java11/build/libs/ohmyrasp-java11.jar
-            java-agent/agents/java17/build/libs/ohmyrasp-java17.jar
-            java-agent/agents/java21/build/libs/ohmyrasp-java21.jar
+            java-agent/build/rule-cases-probe/**/*.jar
+            java-agent/build/entrances-probe/**/*.jar
+            java-agent/build/connections-probe/*.jar
+            java-agent/build/libraries-probe/**/*.jar
+            java-agent/build/netty-probe/**/*.jar
+            java-agent/build/own-servers-probe/**
+            java-agent/build/observed-probe/**
             java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar
+            java-agent/agents/all/build/libs/ohmyrasp-agent-recording.jar
             java-agent/agents/all/build/libs/ohmyrasp.jar
           if-no-files-found: error
           retention-days: 1
 
+  # Breaks the judgement in one place after the other and asks whether a test notices. That is much work, so four machines share it.
+  mutation-check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        share: ["1/4", "2/4", "3/4", "4/4"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Reuse downloaded Gradle dependencies
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/gradle-home/caches/modules-2
+            !${{ runner.temp }}/gradle-home/caches/modules-2/**/*.lock
+            !${{ runner.temp }}/gradle-home/caches/modules-2/**/gc.properties
+          key: gradle-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('java-agent/Dockerfile', 'java-agent/**/*.gradle.kts', 'java-agent/**/gradle.properties', 'java-agent/gradle/*.toml', 'java-agent/probes/hook-targets/libraries.toml') }}
+          restore-keys: gradle-deps-${{ runner.os }}-${{ runner.arch }}-
+      - name: Break the judgement in every place of share ${{ matrix.share }}
+        env:
+          OHMYRASP_GRADLE_HOME: ${{ runner.temp }}/gradle-home
+        run: |
+          set -euo pipefail
+          source java-agent/acceptance/lib/agent-build.sh
+          ohmyrasp_build -q :core:mutation "-Pshare=${{ matrix.share }}"
+
   windows-file-streams:
-    needs: build-agents
+    needs: build-agent
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: java-agent/probes
-      - name: Download agent compatibility artifacts
+      - name: Download the agent and the probe fixtures
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: java-agents
+          name: java-agent
           path: java-agent
-      - name: Install the primary JDK
+      - name: Install JDK 25
         id: latest-jdk
         continue-on-error: true
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "25"
-          check-latest: true
+          # The weekly run looks for a newer patch release. The others take the one the runner has.
+          check-latest: ${{ github.event_name == 'schedule' }}
       # The runner image carries every JDK we test, a few weeks old at most. An outage of the download service must
       # not turn the Windows probes red.
       - name: Use the runner's own Temurin 25 instead
@@ -223,7 +207,7 @@ jobs:
         run: python java-agent/probes/run.py run --line java25 --windows --keep-going
 
   runtime-compatibility:
-    needs: build-agents
+    needs: build-agent
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -231,35 +215,34 @@ jobs:
         include:
           - line: java8
             java: "8"
-            jar: agents/java8/build/libs/ohmyrasp-agent-java8.jar
+            jar: agents/all/build/libs/ohmyrasp-agent-all.jar
+            upatch: agents/all/build/libs/ohmyrasp.jar
           - line: java11
             java: "11"
-            jar: agents/java11/build/libs/ohmyrasp-agent-java11.jar
+            jar: agents/all/build/libs/ohmyrasp-agent-all.jar
+            upatch: agents/all/build/libs/ohmyrasp.jar
           - line: java17
             java: "17"
-            jar: agents/java17/build/libs/ohmyrasp-agent-java17.jar
-          - line: java17-on-21
-            java: "21"
-            jar: agents/java17/build/libs/ohmyrasp-agent-java17.jar
+            jar: agents/all/build/libs/ohmyrasp-agent-all.jar
+            upatch: agents/all/build/libs/ohmyrasp.jar
           - line: java21
             java: "21"
-            jar: agents/java21/build/libs/ohmyrasp-agent-java21.jar
-            upatch: agents/java21/build/libs/ohmyrasp-java21.jar
+            jar: agents/all/build/libs/ohmyrasp-agent-all.jar
+            upatch: agents/all/build/libs/ohmyrasp.jar
           - line: java25
             java: "25"
-            jar: agents/java21/build/libs/ohmyrasp-agent-java21.jar
-            upatch: agents/java21/build/libs/ohmyrasp-java21.jar
+            jar: agents/all/build/libs/ohmyrasp-agent-all.jar
+            upatch: agents/all/build/libs/ohmyrasp.jar
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: |
             java-agent/probes
             java-agent/rules/cases
-            java-agent/playgrounds/jakarta/src/main/java/io/ohmyrasp/playground
-      - name: Download agent compatibility artifacts
+      - name: Download the agent and the probe fixtures
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: java-agents
+          name: java-agent
           path: java-agent
       - name: Install latest Temurin ${{ matrix.java }}
         id: latest-jdk
@@ -268,7 +251,8 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
-          check-latest: true
+          # The weekly run looks for a newer patch release. The others take the one the runner has.
+          check-latest: ${{ github.event_name == 'schedule' }}
       # An outage of Temurin's download service must not turn a compatibility job red. Azul builds the same
       # versions and serves them from elsewhere; the runner image itself has no JDK 8.
       - name: Install Zulu ${{ matrix.java }} instead
@@ -291,8 +275,5 @@ jobs:
           path: java-agent/build/hook-targets
       - name: Run every probe registered for ${{ matrix.line }}
         run: python3 java-agent/probes/run.py run --line "${{ matrix.line }}" --keep-going
-      - name: Run the same probes against the universal JAR on JDK ${{ matrix.java }}
-        run: python3 java-agent/probes/run.py run --line "${{ matrix.line }}" --artifact all --keep-going
       - name: Start the standalone agent on JDK ${{ matrix.java }}
-        if: matrix.upatch
         run: java -javaagent:"java-agent/${{ matrix.upatch }}" -version

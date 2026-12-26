@@ -12,7 +12,6 @@ import io.ohmyrasp.agent.runtime.AgentRuntime;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.lang.reflect.Method;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -54,10 +53,8 @@ final class WarmupTest {
     System.setProperty("ohmyrasp.debug", "true");
 
     // The control: the same logger and the same setting do write an event for a real detection, so an empty
-    // log after the warm-up means the warm-up detected nothing and not that nothing could be written. It is made
-    // outside a request, where a metadata destination follows outside_request: blocked by default.
-    URL metadata = new URL("http://169.254.169.254/latest/meta-data/");
-    assertThrows(OhMyRaspBlockException.class, () -> OhMyRaspHooks.beforeUrlOpen(metadata));
+    // log after the warm-up means the warm-up detected nothing and not that nothing could be written.
+    assertThrows(OhMyRaspBlockException.class, () -> OhMyRaspHooks.beforeDnsLookup("a1.dnslog.cn"));
     assertTrue(Files.size(log) > 0, "the control detection was not written");
     Files.delete(log);
 
@@ -89,8 +86,8 @@ final class WarmupTest {
     OhMyRaspHooks.reportTo(logger(log));
     apply("{\"mode\":\"block\"}");
     OhMyRaspHooks.installPolicy(AgentPolicy.parse("""
-        {"rules":[{"algorithm":"xss_userinput","action":"block"},{"algorithm":"request_scanner","action":"block"},
-                  {"algorithm":"sql_userinput","action":"block"},{"algorithm":"sql_identifier_injection","action":"block"}]}
+        {"rules":[{"algorithm":"page_grammar","action":"block"},{"algorithm":"request_scanner","action":"block"},
+                  {"algorithm":"query_grammar","action":"block"},{"algorithm":"sql_regex","action":"block","expression":"query contains 'items'"}]}
         """), "agent-one");
 
     assertEquals(Warmup.STEPS, Warmup.run());

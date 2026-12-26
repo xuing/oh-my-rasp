@@ -8,7 +8,7 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Shared zero-allocation-when-inactive declarative rule engine loaded atomically inside
+ * Zero-allocation-when-inactive declarative rule engine loaded atomically inside
  * {@link ControlSnapshot}.
  *
  * <p>Hooks guard evaluation with {@link #hasHook(int)} (a single volatile read + bitwise AND).
@@ -27,14 +27,12 @@ public final class DeclarativeRuleEngine {
   private final List<DeclarativeRule> allRules;
   private final DeclarativeRule[][] byHook;
   public final int hookMask;
-  private final int wrapperHooks;
 
   private DeclarativeRuleEngine(List<DeclarativeRule> rules) {
     if (rules == null || rules.isEmpty()) {
       this.allRules = Collections.emptyList();
       this.byHook = new DeclarativeRule[HOOK_SLOTS][];
       this.hookMask = 0;
-      this.wrapperHooks = 0;
       return;
     }
     int capped = Math.min(rules.size(), MAX_RULES);
@@ -42,7 +40,6 @@ public final class DeclarativeRuleEngine {
     @SuppressWarnings("unchecked")
     List<DeclarativeRule>[] buckets = new List[HOOK_SLOTS];
     int mask = 0;
-    int wrapperMask = 0;
     for (int i = 0; i < capped; i++) {
       DeclarativeRule r = rules.get(i);
       if (r == null || r.hookIndex < 0 || r.hookIndex >= HOOK_SLOTS) {
@@ -50,7 +47,6 @@ public final class DeclarativeRuleEngine {
       }
       copy.add(r);
       mask |= (1 << r.hookIndex);
-      if (!r.containerUri && r.needsUri) wrapperMask |= (1 << r.hookIndex);
       if (buckets[r.hookIndex] == null) {
         buckets[r.hookIndex] = new ArrayList<DeclarativeRule>(2);
       }
@@ -64,33 +60,24 @@ public final class DeclarativeRuleEngine {
       }
     }
     this.hookMask = mask;
-    this.wrapperHooks = wrapperMask;
   }
 
-  public static DeclarativeRuleEngine of(List<DeclarativeRule> rules) {
-    if (rules == null || rules.isEmpty()) {
-      return EMPTY;
-    }
-    return new DeclarativeRuleEngine(rules);
+  /** The declarative rules carried inside a cloud {@code policy} JSON string, the first of each rule ID. */
+  public static DeclarativeRuleEngine fromPolicy(String rawPolicyJson) {
+    return mergeLists(
+        Collections.<DeclarativeRule>emptyList(), parsePolicyDeclarativeRules(rawPolicyJson));
   }
 
   /**
-   * Merges explicit {@code custom_rules} from {@code control.json} with any declarative rules
-   * carried inside a cloud {@code policy} JSON string. Explicit {@code custom_rules} take
-   * precedence when the same rule ID appears in both.
+   * Merges explicit {@code custom_rules} from {@code control.json} with the rules of the installed
+   * policy. Explicit {@code custom_rules} take precedence when the same rule ID appears in both.
    */
-  public static DeclarativeRuleEngine fromControlAndPolicy(
-      List<DeclarativeRule> controlRules, String rawPolicyJson) {
-    return mergeLists(controlRules, parsePolicyDeclarativeRules(rawPolicyJson));
-  }
-
   public static DeclarativeRuleEngine mergeControlRules(List<DeclarativeRule> controlRules, DeclarativeRuleEngine policy) {
     if (controlRules == null || controlRules.isEmpty()) return policy;
     return mergeLists(controlRules, policy.rules());
   }
 
   private static DeclarativeRuleEngine mergeLists(List<DeclarativeRule> controlRules, List<DeclarativeRule> policyRules) {
-    if (controlRules == null) controlRules = Collections.emptyList();
     if (controlRules.isEmpty() && policyRules.isEmpty()) return EMPTY;
     List<DeclarativeRule> merged = new ArrayList<DeclarativeRule>();
     Set<String> seen = new HashSet<String>();
@@ -113,33 +100,16 @@ public final class DeclarativeRuleEngine {
     return hookIndex >= 0 && hookIndex < HOOK_SLOTS && (hookMask & (1 << hookIndex)) != 0;
   }
 
-  public int size() {
-    return allRules.size();
-  }
-
-  public boolean needsWrapperUri(int hookIndex) {
-    return hasHook(hookIndex) && (wrapperHooks & (1 << hookIndex)) != 0;
-  }
-
-  public boolean needsWrapperUri() {
-    return wrapperHooks != 0;
-  }
-
   public List<DeclarativeRule> rules() {
     return allRules;
   }
 
   /**
-   * Evaluates declarative rules registered for {@code hookIndex} against {@code ctx}, respecting
-   * {@code control.isAlgorithmEnabled(rule.id)}. Returns the first matching rule or {@code null}.
+   * Evaluates declarative rules registered for {@code hookIndex}, respecting
+   * {@code control.isAlgorithmEnabled(rule.id)}: a rule on the container's URI against {@code container}, any other
+   * against {@code wrapper}. Returns the first matching rule or {@code null}.
    */
-  public DeclarativeRule.Match evaluate(
-      int hookIndex, DeclarativeRule.Context ctx, ControlSnapshot control) {
-    return evaluate(hookIndex, ctx, null, control);
-  }
-
-  public DeclarativeRule.Match evaluate(int hookIndex, DeclarativeRule.Context wrapper,
-      DeclarativeRule.Context container, ControlSnapshot control) {
+  public DeclarativeRule.Match evaluate(int hookIndex, DeclarativeRule.Context ctx, ControlSnapshot control) {
     if (!hasHook(hookIndex)) {
       return null;
     }
@@ -152,18 +122,8 @@ public final class DeclarativeRuleEngine {
       if (control != null && !control.isAlgorithmEnabled(rule.id)) {
         continue;
       }
-      DeclarativeRule.Context ctx = rule.containerUri ? container : wrapper;
-      if (ctx == null) {
-        if (rule.containerUri) rule.missingUri(wrapper == null ? -1 : wrapper.captureGeneration, control == null ? -1 : control.generation);
-        continue;
-      }
       boolean matched = true;
       for (int c = 0; c < rule.conditions.length; c++) {
-        if (!ctx.uriObserved && rule.conditions[c].usesUri(ctx.requestLineArgument)) {
-          rule.missingUri(ctx.captureGeneration, control == null ? -1 : control.generation);
-          matched = false;
-          break;
-        }
         if (!rule.conditions[c].matches(ctx)) {
           matched = false;
           break;
@@ -272,7 +232,6 @@ public final class DeclarativeRuleEngine {
     return new DeclarativeRule(
         id,
         hookIndex,
-        DeclarativeRule.canonicalHookName(hookIndex),
         action,
         confidence,
         message,

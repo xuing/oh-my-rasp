@@ -59,7 +59,7 @@ func openAPIOverview(overview control.Overview, fleet control.FleetHealth) gener
 }
 
 func openAPIAttackCounts(counts control.AttackCounts) generated.AttackCounts {
-	return generated.AttackCounts{Total: counts.Total, Blocked: counts.Blocked, Logged: counts.Logged, Unknown: counts.Unknown}
+	return generated.AttackCounts{Total: counts.Total, Blocked: counts.Blocked, Monitored: counts.Monitored, Logged: counts.Logged, Unknown: counts.Unknown}
 }
 
 func openAPIKeyCounts(counts []control.KeyCount) []generated.KeyCount {

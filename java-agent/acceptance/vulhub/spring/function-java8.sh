@@ -7,9 +7,9 @@ cd "$(dirname "$0")/../../.."
 source acceptance/lib/agent-build.sh
 # shellcheck source=acceptance/lib/events.sh
 source acceptance/lib/events.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 
-ohmyrasp_build :agents:java8:agentJava8Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 image="${OHMYRASP_VULHUB_SPRING_FUNCTION_IMAGE:-vulhub/spring-cloud-function:3.2.2}"
 baseline_name="${OHMYRASP_VULHUB_SPRING_FUNCTION_BASELINE_NAME:-ohmyrasp-vulhub-spring22963-baseline}"
@@ -48,17 +48,12 @@ wait_for_function() {
 }
 
 expect_protected_startup_without_detection() {
-  if ! grep -q '"event":"ohmyrasp-java8-agent-start"' "$protected_log"; then
+  if ! ohmyrasp_agent_started "$protected_log"; then
     cat "$protected_log" >&2 || true
-    echo "missing Java 8 startup event in protected Spring Cloud Function container" >&2
+    echo "missing agent start event in protected Spring Cloud Function container" >&2
     exit 1
   fi
-  if ! grep -q '"command_hook":"installed"' "$protected_log"; then
-    cat "$protected_log" >&2
-    echo "missing Java 8 command hook startup marker in protected Spring Cloud Function container" >&2
-    exit 1
-  fi
-  if grep -q '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -q '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2
     echo "protected Spring Cloud Function container produced a detection before exploit traffic" >&2
     exit 1
@@ -87,9 +82,9 @@ docker run -d --name "$baseline_name" \
 
 docker run -d --name "$protected_name" \
   -p "${protected_port}:8080" \
-  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-  -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+  -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
   "$image" >/dev/null
 
 wait_for_function "$baseline_name" "$baseline_port"
@@ -119,10 +114,9 @@ if [[ "$protected_status" == "000" ]]; then
   exit 1
 fi
 if docker exec "$protected_name" sh -c "test -e '${success_file}'"; then
-  echo "protected Spring Cloud Function created ${success_file} despite Java8 RASP" >&2
+  echo "protected Spring Cloud Function created ${success_file} despite the agent" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Spring Cloud Function CVE-2022-22963" \
-  java8_command_execution_exploit_primitive
+ohmyrasp_expect_block "$protected_log" "Spring Cloud Function CVE-2022-22963" write_code
 
 echo "vulhub Spring Cloud Function CVE-2022-22963 Java8 acceptance passed"

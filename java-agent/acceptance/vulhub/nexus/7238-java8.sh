@@ -13,7 +13,8 @@ repo_root="$(cd -- "${script_dir}/../../../.." && pwd)"
 agent_root="${repo_root}/java-agent"
 # shellcheck source=acceptance/lib/agent-build.sh
 source "${agent_root}/acceptance/lib/agent-build.sh"
-agent_jar="$(ohmyrasp_agent_jar "${agent_root}/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+source "${agent_root}/acceptance/lib/events.sh"
+agent_jar="$(ohmyrasp_agent_jar "${agent_root}/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 work_dir="${OHMYRASP_VULHUB_NEXUS_7238_WORK_DIR:-/tmp/ohmyrasp-nexus7238}"
 artifact="${work_dir}/artifact/demo-1.0.jar"
 baseline_response="${work_dir}/baseline-response.txt"
@@ -105,11 +106,7 @@ send_exploit() {
     --data-binary "${payload}"
 }
 
-jexl_block_count() {
-  grep -Ec '"algorithm":"java8_jexl_runtime_execution".*"action":"block"' "${protected_log}" 2>/dev/null || true
-}
-
-ohmyrasp_build :agents:java8:agentJava8Jar >/dev/null
+ohmyrasp_build :agents:all:agentAllJar >/dev/null
 
 rm -rf "${work_dir}"
 mkdir -p "${work_dir}/artifact" "${protected_logs}"
@@ -124,21 +121,21 @@ docker run -d \
 docker run -d \
   --name "${protected_name}" \
   -p "${protected_port}:8081" \
-  -v "${agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+  -v "${agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "${protected_logs}:/opt/ohmyrasp/logs" \
-  -e "INSTALL4J_ADD_VM_PARAMS=-Xms1200m -Xmx1200m -XX:MaxDirectMemorySize=2g -Djava.util.prefs.userRoot=/nexus-data/javaprefs -javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+  -e "INSTALL4J_ADD_VM_PARAMS=-Xms1200m -Xmx1200m -XX:MaxDirectMemorySize=2g -Djava.util.prefs.userRoot=/nexus-data/javaprefs -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
   "${image}" >/dev/null
 
 wait_for_http "${baseline_port}" "${baseline_name}"
 wait_for_http "${protected_port}" "${protected_name}"
 
-if ! grep -q '"jexl_hook":"installed"' "${protected_log}"; then
-  echo "protected Nexus Java8 agent did not report installed JEXL hook" >&2
+if ! ohmyrasp_agent_started "${protected_log}"; then
+  echo "missing agent start event in the protected Nexus container" >&2
   cat "${protected_log}" >&2 || true
   exit 1
 fi
 
-if grep -q '"event":"ohmyrasp-detection"' "${protected_log}"; then
+if grep -q '"kind":"detection"' "${protected_log}"; then
   echo "protected Nexus logged a detection before the exploit" >&2
   cat "${protected_log}" >&2
   exit 1
@@ -162,39 +159,12 @@ if ! docker exec "${baseline_name}" test -f "${marker}"; then
   exit 1
 fi
 
-before_count="$(jexl_block_count)"
 send_exploit "${protected_port}" "${protected_response}"
-for _ in $(seq 1 20); do
-  after_count="$(jexl_block_count)"
-  if [[ "${after_count}" -gt "${before_count}" ]]; then
-    break
-  fi
-  sleep 1
-done
-
-after_count="$(jexl_block_count)"
-if [[ "${after_count}" -le "${before_count}" ]]; then
-  echo "missing java8_jexl_runtime_execution block event for Nexus CVE-2019-7238" >&2
-  cat "${protected_log}" >&2 || true
-  cat "${protected_response}" >&2 || true
-  exit 1
-fi
+ohmyrasp_expect_block "${protected_log}" "Nexus CVE-2019-7238" start_program
 
 if docker exec "${protected_name}" test -f "${marker}"; then
   echo "protected Nexus CVE-2019-7238 exploit created marker despite RASP" >&2
   cat "${protected_log}" >&2 || true
-  exit 1
-fi
-
-if grep -q '"algorithm":"java8_command_execution_exploit_primitive"' "${protected_log}"; then
-  echo "Nexus CVE-2019-7238 reached Runtime.exec instead of stopping at JEXL evaluation" >&2
-  cat "${protected_log}" >&2
-  exit 1
-fi
-
-if grep -q 'ohmyrasp-nexus7238-success' "${protected_log}"; then
-  echo "protected JEXL event leaked the raw Nexus payload marker" >&2
-  cat "${protected_log}" >&2
   exit 1
 fi
 

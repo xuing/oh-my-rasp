@@ -1513,9 +1513,9 @@ export type EventType = 'attack' | 'hook' | 'performance' | 'crash' | 'error';
 export type EventSeverity = 'critical' | 'high' | 'medium' | 'low' | 'info' | 'unknown';
 
 /**
- * From the agent's action, ignoring ASCII case and the ASCII spaces and control characters around it: block or blocked→blocked, log or logged→logged, anything else or missing→unknown. The overview's attack counts classify actions the same way.
+ * From the agent's action, ignoring ASCII case and the ASCII spaces and control characters around it: block or blocked→blocked, monitor or monitored→monitored (an agent in monitor mode let through what it would block in block mode), log or logged→logged, anything else or missing→unknown. The overview's attack counts classify actions the same way.
  */
-export type EventAction = 'blocked' | 'logged' | 'unknown';
+export type EventAction = 'blocked' | 'monitored' | 'logged' | 'unknown';
 
 export type EventAgentRef = {
     id: string;
@@ -1552,6 +1552,7 @@ export type EventFacets = {
 export type AttackCounts = {
     total: number;
     blocked: number;
+    monitored: number;
     logged: number;
     unknown: number;
 };

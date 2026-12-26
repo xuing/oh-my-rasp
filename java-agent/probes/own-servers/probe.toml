@@ -1,0 +1,4 @@
+[[fixture]]
+flag = "--libraries"
+path = "build/own-servers-probe"
+gradle = ":stageOwnServersProbe"

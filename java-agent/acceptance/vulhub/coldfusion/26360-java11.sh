@@ -11,7 +11,8 @@ protected_port="${OHMYRASP_VULHUB_COLDFUSION_26360_PROTECTED_PORT:-19501}"
 protected_debug_port="${OHMYRASP_VULHUB_COLDFUSION_26360_PROTECTED_DEBUG_PORT:-19505}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java11/build/libs/ohmyrasp-agent-java11.jar")"
+source acceptance/lib/events.sh
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-coldfusion-2018.0.15-26360-java11-baseline"
 protected_dir="logs/vulhub-coldfusion-2018.0.15-26360-java11-protected"
 payload_dir="logs/vulhub-coldfusion-2018.0.15-26360-java11-payload"
@@ -72,11 +73,11 @@ start_protected() {
     -p "${protected_debug_port}:5005" \
     -e password=vulhub \
     -e acceptEULA=YES \
-    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java11.jar:ro" \
+    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
     -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
     --entrypoint sh \
     "$image" \
-    -lc 'sed -i "s#^java.args=#java.args=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java11.jar -Dohmyrasp.java11.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java11.block=true #" /opt/coldfusion/cfusion/bin/jvm.config && exec sh /opt/startup/start-coldfusion.sh start' \
+    -lc 'sed -i "s#^java.args=#java.args=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true #" /opt/coldfusion/cfusion/bin/jvm.config && exec sh /opt/startup/start-coldfusion.sh start' \
     >/dev/null
 }
 
@@ -92,7 +93,7 @@ wait_for_coldfusion() {
     startup="yes"
     if [[ "$require_startup" == "true" ]]; then
       startup="no"
-      grep -Fq '"event":"ohmyrasp-java11-agent-start"' "$protected_log" && startup="yes"
+      ohmyrasp_agent_started "$protected_log" && startup="yes"
     fi
     printf 'ready_attempt=%s status=%s startup=%s\n' "$attempt" "$status" "$startup" \
       >> "${dir}/attempts.log"
@@ -127,35 +128,8 @@ response_contains_environment() {
   tr '\000' '\n' < "$file" | grep -Fq 'USER=cfuser'
 }
 
-file_read_block_count() {
-  grep -Ec '"hook":"FileInputStream.open".*"algorithm":"java11_file_sensitive_read".*"action":"block"' \
-    "$protected_log" 2>/dev/null || true
-}
-
-wait_for_file_read_block() {
-  local previous="$1"
-  local count
-  for attempt in $(seq 1 30); do
-    count="$(file_read_block_count)"
-    if (( count > previous )); then
-      printf 'file_read_block_attempt=%s count=%s\n' "$attempt" "$count" \
-        >> "${protected_dir}/attempts.log"
-      return
-    fi
-    sleep 1
-  done
-  cat "$protected_log" >&2 || true
-  echo "missing java11_file_sensitive_read block event for ColdFusion CVE-2023-26360" >&2
-  exit 1
-}
-
 assert_protected_startup_quiet() {
-  if ! grep -Fq '"request_hook":"installed"' "$protected_log"; then
-    cat "$protected_log" >&2 || true
-    echo "missing Java 11 request hook startup marker in protected ColdFusion container" >&2
-    exit 1
-  fi
-  if grep -Fq '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -Fq '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2
     echo "protected ColdFusion produced a detection before metadata classname traffic" >&2
     exit 1
@@ -183,8 +157,7 @@ run_protected() {
   wait_for_coldfusion "$protected_name" "$protected_port" "$protected_dir" true
   assert_protected_startup_quiet
 
-  local previous_count status
-  previous_count="$(file_read_block_count)"
+  local status
   status="$(send_metadata_lfi "$protected_port" "${protected_dir}/environ.response")"
   printf 'protected_lfi_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
   if response_contains_environment "${protected_dir}/environ.response"; then
@@ -192,15 +165,10 @@ run_protected() {
     echo "protected ColdFusion CVE-2023-26360 still disclosed /proc/self/environ" >&2
     exit 1
   fi
-  wait_for_file_read_block "$previous_count"
-  if ! grep -Fq '/proc/self/environ' "$protected_log"; then
-    cat "$protected_log" >&2 || true
-    echo "ColdFusion CVE-2023-26360 block event did not record /proc/self/environ" >&2
-    exit 1
-  fi
+  ohmyrasp_expect_block "$protected_log" "ColdFusion CVE-2023-26360" read_private
 }
 
-ohmyrasp_build :agents:java11:agentJava11Jar >/dev/null
+ohmyrasp_build :agents:all:agentAllJar >/dev/null
 
 rm -rf "$baseline_dir" "$protected_dir" "$payload_dir"
 mkdir -p "$baseline_dir" "$protected_dir" "$payload_dir"

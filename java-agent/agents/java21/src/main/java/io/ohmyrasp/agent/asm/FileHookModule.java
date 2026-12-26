@@ -1,201 +1,123 @@
 package io.ohmyrasp.agent.asm;
 
+import java.util.List;
 import org.objectweb.asm.MethodVisitor;
-import io.ohmyrasp.agent.file.UnixReadVisitor;
-import io.ohmyrasp.agent.file.DirectoryListVisitor;
-import io.ohmyrasp.agent.file.PlotWriteVisitor;
-import io.ohmyrasp.agent.file.StreamReadVisitor;
+import org.objectweb.asm.Type;
+import org.objectweb.asm.commons.Method;
 
-final class FileHookModule implements HookModule {
+/** Where the platform opens, deletes, moves and lists files, and what is written into them. */
+final class FileHookModule extends HookTable {
+  private static final String READ = "beforeRead(Ljava/lang/Object;)V";
+  private static final String WRITE = "beforeWrite(Ljava/lang/Object;)V";
+  private static final String DELETE = "beforeDelete(Ljava/lang/Object;)V";
+  private static final String MOVE = "beforeMove(Ljava/lang/Object;Ljava/lang/Object;)V";
+  private static final String DUMP = "beforeDump(Ljava/lang/String;)V";
+  private static final String LIST = "afterList(Ljava/lang/Object;Ljava/lang/Object;)V";
+  private static final String BUFFER = "beforeContent(Ljava/lang/String;Ljava/nio/ByteBuffer;)V";
+  private static final Field PATH = new Field("path", "Ljava/lang/String;");
+  private static final String OLD_LIST = "java/io/File.list()[Ljava/lang/String;";
+  private static final String NEW_LIST = "normalizedList()[Ljava/lang/String;";
+  private static final String ARCHIVE = "java/util/zip/ZipFile.<init>(Ljava/io/File;ILjava/nio/charset/Charset;)V";
+  private static final String OLD_ARCHIVE = "open(Ljava/lang/String;IJZ)J";
+
+  FileHookModule() {
+    before("java/io/FileInputStream.open(Ljava/lang/String;)V", READ, 0);
+    before("java/io/FileOutputStream.open(Ljava/lang/String;Z)V", WRITE, 0);
+    before("java/io/RandomAccessFile.open(Ljava/lang/String;I)V", "beforeRandomAccess(Ljava/lang/String;I)V", 0, 1);
+    String channel = "beforeChannel(ILjava/lang/Object;ZZ)V";
+    before("sun/nio/fs/UnixChannelFactory.open(ILsun/nio/fs/UnixPath;Lsun/nio/fs/UnixChannelFactory$Flags;I)Ljava/io/FileDescriptor;",
+        channel, 0, 1, flag(2, "read"), flag(2, "write"));
+    before("sun/nio/fs/UnixChannelFactory.open(ILsun/nio/fs/UnixPath;Ljava/lang/String;Lsun/nio/fs/UnixChannelFactory$Flags;I)Ljava/io/FileDescriptor;",
+        channel, 0, 1, flag(3, "read"), flag(3, "write"));
+    before("sun/nio/fs/WindowsNativeDispatcher.CreateFile(Ljava/lang/String;IIJII)J", "beforeWindowsChannel(Ljava/lang/String;I)V", 0, 1);
+    before("java/io/File.createNewFile()Z", WRITE, THIS);
+    before(ARCHIVE, READ, 0);
+    before("sun/management/HotSpotDiagnostic.dumpHeap(Ljava/lang/String;Z)V", DUMP, 0);
+    before("com/sun/management/internal/HotSpotDiagnostic.dumpHeap(Ljava/lang/String;Z)V", DUMP, 0);
+
+    String copy = "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)Ljava/nio/file/Path;";
+    // What is copied may be in an archive that the platform shows as a file system.
+    String member = "beforeMember(Ljava/lang/Object;Ljava/lang/Object;)V";
+    before("java/nio/file/Files.copy" + copy, member, 0, 0);
+    before("java/nio/file/Files.move" + copy, member, 0, 0);
+    // Files has this done by the file system, and a program can ask that by itself.
+    for (String system : List.of("sun/nio/fs/UnixFileSystemProvider", "sun/nio/fs/WindowsFileSystemProvider")) {
+      before(system + ".copy", READ, 0);
+      before(system + ".copy", WRITE, 1);
+      before(system + ".copy", MOVE, 0, 1);
+      before(system + ".move", DELETE, 0);
+      before(system + ".move", WRITE, 1);
+      before(system + ".move", MOVE, 0, 1);
+      // Whoever reads the link reads what it leads to.
+      for (String link : List.of(".createLink", ".createSymbolicLink")) {
+        before(system + link, READ, 1);
+        before(system + link, WRITE, 0);
+      }
+      after(system + ".newDirectoryStream", LIST, RESULT, 0);
+    }
+    before("sun/nio/fs/AbstractFileSystemProvider.delete", DELETE, 0);
+    before("sun/nio/fs/AbstractFileSystemProvider.deleteIfExists", DELETE, 0);
+    // An open directory does it with the names that are in it.
+    String directory = "sun/nio/fs/UnixSecureDirectoryStream";
+    String move = ".move(Ljava/nio/file/Path;Ljava/nio/file/SecureDirectoryStream;Ljava/nio/file/Path;)V";
+    before(directory + move, DELETE, in(THIS, 0));
+    Operand target = in((method, code) -> code.loadArg(1), 2);
+    before(directory + move, WRITE, target);
+    before(directory + move, MOVE, in(THIS, 0), target);
+    before(directory + ".deleteFile(Ljava/nio/file/Path;)V", DELETE, in(THIS, 0));
+    before(directory + ".deleteDirectory(Ljava/nio/file/Path;)V", DELETE, in(THIS, 0));
+    after(directory + ".newDirectoryStream(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Ljava/nio/file/SecureDirectoryStream;", LIST, RESULT, in(THIS, 0));
+
+    before("java/io/File.renameTo(Ljava/io/File;)Z", DELETE, THIS);
+    before("java/io/File.renameTo(Ljava/io/File;)Z", WRITE, 0);
+    before("java/io/File.renameTo(Ljava/io/File;)Z", MOVE, THIS, 0);
+    before("java/io/File.delete()Z", DELETE, THIS);
+    before("java/io/File.deleteOnExit()V", DELETE, THIS);
+
+    after(OLD_LIST, LIST, RESULT, THIS);
+    after("java/io/File." + NEW_LIST, LIST, RESULT, THIS);
+
+    for (String type : List.of("java/io/FileOutputStream", "java/io/RandomAccessFile")) {
+      before(type + ".write([B)V", "beforeContent(Ljava/lang/String;[B)V", PATH, 0);
+      before(type + ".write([BII)V", "beforeContent(Ljava/lang/String;[BII)V", PATH, 0, 1, 2);
+    }
+    before("java/io/RandomAccessFile.writeBytes(Ljava/lang/String;)V", "beforeContent(Ljava/lang/String;Ljava/lang/String;)V", PATH, 0);
+    before("sun/nio/ch/FileChannelImpl.write(Ljava/nio/ByteBuffer;)I", BUFFER, PATH, 0);
+    before("sun/nio/ch/FileChannelImpl.write(Ljava/nio/ByteBuffer;J)I", BUFFER, PATH, 0);
+    before("sun/nio/ch/FileChannelImpl.write([Ljava/nio/ByteBuffer;II)J", "beforeContent(Ljava/lang/String;[Ljava/nio/ByteBuffer;II)V", PATH, 0, 1, 2);
+    // Only since Java 25 does this channel know the path of its file.
+    before("sun/nio/ch/SimpleAsynchronousFileChannelImpl.implWrite", BUFFER, PATH, 0);
+  }
+
+  /** The path of what an open directory knows as {@code name}, which is an argument. */
+  private static Operand in(Operand directory, int name) {
+    return (method, code) -> {
+      Type entries = Type.getObjectType("sun/nio/fs/UnixDirectoryStream");
+      directory.push(method, code);
+      code.checkCast(Type.getObjectType(method.type().name()));
+      code.getField(Type.getObjectType(method.type().name()), "ds", entries);
+      code.invokeVirtual(entries, new Method("directory", "()Lsun/nio/fs/UnixPath;"));
+      code.loadArg(name);
+      code.invokeVirtual(Type.getObjectType("sun/nio/fs/UnixPath"), new Method("resolve", "(Ljava/nio/file/Path;)Lsun/nio/fs/UnixPath;"));
+    };
+  }
+
+  /** What the flags with which a file is opened say about {@code use}. */
+  private static Operand flag(int argument, String use) {
+    return (method, code) -> {
+      code.loadArg(argument);
+      code.getField(Type.getObjectType("sun/nio/fs/UnixChannelFactory$Flags"), use, Type.BOOLEAN_TYPE);
+    };
+  }
+
+  /**
+   * Later versions of Java have a method of its own for the names in a directory, which the old one calls, and open an
+   * archive with a RandomAccessFile.
+   */
   @Override
-  public boolean matchesClass(String className) {
-    return (java.io.File.separatorChar == '\\' && WindowsStreamWriteAdvice.DISPATCHER.equals(className))
-        || className.equals(UnixReadVisitor.FACTORY) || StreamReadVisitor.matches(className)
-        || className.equals("java/io/FileOutputStream")
-        || DirectoryListVisitor.matches(className)
-        || className.equals("java/nio/file/Files");
+  public MethodVisitor add(Target method, MethodVisitor visitor) {
+    boolean twice = method.toString().equals(OLD_LIST) && method.type().declares(NEW_LIST)
+        || method.toString().equals(ARCHIVE) && !method.type().declares(OLD_ARCHIVE);
+    return twice ? visitor : super.add(method, visitor);
   }
-
-  @Override
-  public MethodVisitor visitMethod(
-      String className,
-      MethodVisitor methodVisitor,
-      int access,
-      String methodName,
-      String descriptor) {
-    if (java.io.File.separatorChar == '\\')
-      methodVisitor = WindowsStreamWriteAdvice.wrap(className, methodVisitor, access, methodName, descriptor);
-    methodVisitor = io.ohmyrasp.agent.file.UnixDeleteVisitor.wrap(className, methodVisitor, methodName, descriptor,
-        "io/ohmyrasp/agent/hook/OhMyRaspHooks");
-    if (DirectoryListVisitor.matches(className)) {
-      methodVisitor = DirectoryListVisitor.wrap(className, methodVisitor, access, methodName, descriptor, "io/ohmyrasp/agent/hook/OhMyRaspHooks");
-    }
-    if (className.equals(UnixReadVisitor.FACTORY)) {
-      return UnixReadVisitor.method(methodVisitor, methodName, descriptor, "io/ohmyrasp/agent/hook/OhMyRaspHooks");
-    }
-    if (StreamReadVisitor.matches(className)) {
-      return StreamReadVisitor.wrap(className, methodVisitor, methodName, descriptor, "io/ohmyrasp/agent/hook/OhMyRaspHooks", false);
-    }
-    if (PlotWriteVisitor.OWNER.equals(className)) {
-      methodVisitor = PlotWriteVisitor.wrap(methodVisitor, access, methodName, descriptor,
-          org.objectweb.asm.Type.getObjectType("io/ohmyrasp/agent/hook/OhMyRaspHooks"));
-    }
-    if (className.equals("java/io/FileOutputStream") && methodName.equals("open")) {
-      return StreamReadVisitor.outputOpen(methodVisitor, methodName, descriptor, "io/ohmyrasp/agent/hook/OhMyRaspHooks");
-    }
-    if (className.equals("java/io/FileOutputStream") && methodName.equals("<init>")) {
-      return StreamReadVisitor.outputConstructor(methodVisitor, access, descriptor,
-          "io/ohmyrasp/agent/hook/OhMyRaspHooks", false);
-    }
-    if (className.equals("java/io/File")) {
-      return fileMethod(methodVisitor, access, methodName, descriptor);
-    }
-    if (className.equals("java/nio/file/Files")) {
-      return nioFilesMethod(methodVisitor, access, methodName, descriptor);
-    }
-    return methodVisitor;
-  }
-
-  private MethodVisitor fileMethod(
-      MethodVisitor methodVisitor, int access, String methodName, String descriptor) {
-    if (methodName.equals("renameTo") && descriptor.equals("(Ljava/io/File;)Z")) {
-      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-        @Override
-        protected void onMethodEnter() {
-          loadThis();
-          loadArg(0);
-          invokeHook("beforeRenameObject", "(Ljava/lang/Object;Ljava/lang/Object;)V");
-        }
-      };
-    }
-    if ((methodName.equals("delete") || methodName.equals("deleteOnExit"))
-        && descriptor.startsWith("()")) {
-      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-        @Override
-        public void visitMethodInsn(int op, String owner, String name, String desc, boolean itf) {
-          if (op == INVOKEVIRTUAL && "java/io/FileSystem".equals(owner) && "delete".equals(name)
-              && "(Ljava/io/File;)Z".equals(desc)) {
-            dup();
-            visitFieldInsn(GETFIELD, "java/io/File", "path", "Ljava/lang/String;");
-            push("file_api_delete");
-            invokeHook("beforeFileDeletePath", "(Ljava/lang/String;Ljava/lang/String;)V");
-          } else if (op == INVOKESTATIC && "java/io/DeleteOnExitHook".equals(owner) && "add".equals(name)
-              && "(Ljava/lang/String;)V".equals(desc)) {
-            dup();
-            push("delete_on_exit_registration");
-            invokeHook("beforeFileDeletePath", "(Ljava/lang/String;Ljava/lang/String;)V");
-          }
-          super.visitMethodInsn(op, owner, name, desc, itf);
-        }
-      };
-    }
-    return methodVisitor;
-  }
-
-  private MethodVisitor nioFilesMethod(
-      MethodVisitor methodVisitor, int access, String methodName, String descriptor) {
-    boolean pathCopy = descriptor.equals(
-        "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)Ljava/nio/file/Path;");
-    if (methodName.equals("copy")
-        && (pathCopy || descriptor.startsWith("(Ljava/io/InputStream;Ljava/nio/file/Path;"))) {
-      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-        @Override
-        protected void onMethodEnter() {
-          if (pathCopy) loadArg(0);
-          loadArg(1);
-          if (pathCopy) invokeHook("beforePathCopy", "(Ljava/lang/Object;Ljava/lang/Object;)V");
-          else invokeHook("beforePathWrite", "(Ljava/lang/Object;)V");
-        }
-      };
-    }
-    if (!descriptor.startsWith("(Ljava/nio/file/Path;")) {
-      return methodVisitor;
-    }
-    if (methodName.equals("writeString") || (methodName.equals("write")
-        && descriptor.startsWith("(Ljava/nio/file/Path;Ljava/lang/Iterable;"))) {
-      return GeneratedWriteAdvice.wrap(methodVisitor, access, methodName, descriptor);
-    }
-    if (methodName.equals("write") && descriptor.startsWith("(Ljava/nio/file/Path;[B")) {
-      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-        @Override
-        protected void onMethodEnter() {
-          loadArg(0);
-          loadArg(1);
-          invokeHook(
-              "beforeGeneratedScriptFileWrite", "(Ljava/lang/Object;Ljava/lang/Object;)V");
-          loadArg(0);
-          invokeHook("beforePathWrite", "(Ljava/lang/Object;)V");
-        }
-      };
-    }
-    if (methodName.equals("readAllBytes")
-        || methodName.equals("readAllLines")
-        || methodName.equals("readString")
-        || methodName.equals("newBufferedReader")
-        || (methodName.equals("copy") && descriptor.startsWith("(Ljava/nio/file/Path;Ljava/io/OutputStream;"))
-        || methodName.equals("newInputStream")
-        || methodName.equals("lines")) {
-      return io.ohmyrasp.agent.file.FacadeReadVisitor.wrap(methodVisitor, access, methodName, descriptor,
-          org.objectweb.asm.Type.getObjectType("io/ohmyrasp/agent/hook/OhMyRaspHooks"), false);
-    }
-    if (methodName.startsWith("write")
-        || methodName.equals("newOutputStream")
-        || methodName.equals("createFile")) {
-      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-        @Override
-        protected void onMethodEnter() {
-          loadArg(0);
-          invokeHook("beforePathWrite", "(Ljava/lang/Object;)V");
-        }
-      };
-    }
-    if (methodName.equals("move")
-        && descriptor.startsWith("(Ljava/nio/file/Path;Ljava/nio/file/Path;")) {
-      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-        @Override
-        protected void onMethodEnter() {
-          loadArg(0);
-          loadArg(1);
-          invokeHook("beforeRenameObject", "(Ljava/lang/Object;Ljava/lang/Object;)V");
-        }
-      };
-    }
-    if (methodName.equals("createLink")
-        && descriptor.equals("(Ljava/nio/file/Path;Ljava/nio/file/Path;)Ljava/nio/file/Path;")) {
-      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-        @Override
-        protected void onMethodEnter() {
-          // Files.createLink(link, existing): arg1 is source (existing), arg0 is destination (new link).
-          loadArg(1);
-          loadArg(0);
-          push("hard");
-          invokeHook("beforeLinkObject", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/String;)V");
-        }
-      };
-    }
-    if (methodName.equals("createSymbolicLink")
-        && descriptor.startsWith("(Ljava/nio/file/Path;Ljava/nio/file/Path;")) {
-      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-        @Override
-        protected void onMethodEnter() {
-          // Files.createSymbolicLink(link, target, attrs): arg1 is target (source), arg0 is new symlink (destination).
-          loadArg(1);
-          loadArg(0);
-          push("symbolic");
-          invokeHook("beforeLinkObject", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/String;)V");
-        }
-      };
-    }
-    if (methodName.equals("delete") || methodName.equals("deleteIfExists")) {
-      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-        @Override
-        protected void onMethodEnter() {
-          loadArg(0);
-          invokeHook("beforePortablePathDelete", "(Ljava/lang/Object;)V");
-        }
-      };
-    }
-    return methodVisitor;
-  }
-
 }

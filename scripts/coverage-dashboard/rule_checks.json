@@ -1,15 +1,4 @@
 {
-  "archive_traversal": {
-    "scope": "general",
-    "method": "direct",
-    "operation": "解压文件",
-    "signal": "核对归档条目和最终写入位置是否越过解压目录。",
-    "normal": "解压到目标目录内的多级子目录。",
-    "risks": [
-      "path",
-      "write"
-    ]
-  },
   "base64_avx512_tail_underflow": {
     "scope": "specific",
     "method": "direct",
@@ -20,86 +9,22 @@
       "memory"
     ]
   },
-  "classloader_remote": {
+  "change_settings": {
     "scope": "general",
     "method": "direct",
-    "operation": "加载 Java 类",
-    "signal": "核对类定义使用的内容来源，或 RMI 实际选用的类加载位置。",
-    "normal": "加载应用自带的本地依赖，或只解析一个网址。",
+    "operation": "修改框架或驱动的设置",
+    "signal": "判断请求是否碰到了不该由它修改的设置，例如表单字段背后的类加载器。",
+    "normal": "表单字段逐个写入业务对象。",
     "risks": [
-      "loading"
-    ]
-  },
-  "command_common": {
-    "scope": "general",
-    "method": "direct",
-    "operation": "命令读取受保护文件",
-    "signal": "根据实际启动的程序和参数判断文件读取目标是否受限。",
-    "normal": "查看普通报告文件，文件名只出现在提示文本中。",
-    "risks": [
-      "command"
-    ]
-  },
-  "command_config_injection": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "消息代理启动辅助程序",
-    "signal": "检查进程启动是否来自 RocketMQ 的过滤服务配置流程，再结合参数判断其风险。",
-    "normal": "代理按固定配置启动受信任的辅助进程。",
-    "risks": [
-      "command",
       "config"
     ]
   },
-  "command_config_listener": {
-    "scope": "specific",
+  "command_grammar": {
+    "scope": "general",
     "method": "direct",
-    "operation": "搜索服务的事件监听器",
-    "signal": "检查进程调用栈能否确认是 Solr 的程序监听器启动了进程。",
-    "normal": "管理员配置的正常索引维护作业。",
-    "risks": [
-      "command",
-      "config"
-    ]
-  },
-  "command_dnslog": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "网络工具启动",
-    "signal": "识别网络程序使用的实际目标参数，检查是否指向已知外部回调服务。",
-    "normal": "调用内部健康检查工具，或参数中仅引用文档网址。",
-    "risks": [
-      "command"
-    ]
-  },
-  "command_error": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "解释器命令语法",
-    "signal": "识别命令文本中可能改变操作含义的语法，结合具体参数核对。",
-    "normal": "运维脚本中正常的输出重定向。",
-    "risks": [
-      "command"
-    ]
-  },
-  "command_execution_exploit_primitive": {
-    "scope": "general",
-    "method": "heuristic",
     "operation": "启动系统进程",
-    "signal": "在进程启动前检查调用来源和参数。表达式求值、反序列化、脚本和定时任务需要结合不同上下文判断。",
-    "normal": "构建脚本调用 Git 查询版本。能确认有进程启动请求，仍需核实用途。",
-    "risks": [
-      "command",
-      "expression",
-      "object"
-    ]
-  },
-  "command_reflect": {
-    "scope": "general",
-    "method": "direct",
-    "operation": "通过反射启动进程",
-    "signal": "在策略明确要求检查时，确认反射调用是否到达进程接口。",
-    "normal": "框架通过反射启动事先指定的本地工具。",
+    "signal": "判断外来文字是否成了命令语法的一部分：多出一条命令、一个能执行代码的选项，或一个会加载程序库的环境变量。",
+    "normal": "用户填写的内容只作为一个完整参数传给程序。",
     "risks": [
       "command"
     ]
@@ -114,185 +39,45 @@
       "command"
     ]
   },
-  "command_spring_remote_init": {
-    "scope": "specific",
-    "method": "direct",
-    "operation": "Spring 初始化回调",
-    "signal": "关联远程配置提供的初始化设置和 Spring 实际分派的启动操作。",
-    "normal": "来自本地应用定义的正常初始化方法。",
-    "risks": [
-      "command",
-      "loading"
-    ]
-  },
-  "command_userinput": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "启动系统进程",
-    "signal": "检查请求输入是否影响解释器实际处理的命令结构。",
-    "normal": "用户提供一个作为普通参数传递的报表名称。",
-    "risks": [
-      "command"
-    ]
-  },
-  "deleteFile_userinput": {
+  "connect_inside": {
     "scope": "general",
     "method": "direct",
-    "operation": "删除文件",
-    "signal": "核对请求选择的删除目标是否超出配置允许的文件根目录。",
-    "normal": "删除用户自己的临时导出文件。",
+    "operation": "连接网络地址",
+    "signal": "判断请求是否让应用连接本机、云平台存放凭据的地址，或使用不适合取文档的协议。",
+    "normal": "应用按配置访问本机的缓存服务。",
     "risks": [
-      "path"
+      "outbound"
     ]
   },
-  "deserialization_blacklist": {
-    "scope": "specific",
-    "method": "direct",
-    "operation": "解析对象类型",
-    "signal": "核对还原过程中选中的类型是否在受限类型清单内。",
-    "normal": "同一类库中的普通业务数据类型。",
-    "risks": [
-      "object"
-    ]
-  },
-  "deserialization_cluster_message": {
-    "scope": "specific",
-    "method": "direct",
-    "operation": "接收集群消息",
-    "signal": "用调用栈确认对象还原发生在集群消息处理过程中。",
-    "normal": "可信节点正常同步状态。",
-    "risks": [
-      "object"
-    ]
-  },
-  "deserialization_fastjson_resource_url": {
-    "scope": "specific",
-    "method": "direct",
-    "operation": "Fastjson 创建对象",
-    "signal": "核对自动类型处理期间是否实际进入了外部资源查找流程。",
-    "normal": "把网址作为普通字符串读进数据对象。",
-    "risks": [
-      "object"
-    ]
-  },
-  "deserialization_gadget": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "检查对象还原调用关系",
-    "signal": "结合参与对象和调用方式识别可能引起额外操作的还原过程。",
-    "normal": "业务框架在还原状态时执行正常的初始化。",
-    "risks": [
-      "object"
-    ]
-  },
-  "deserialization_gadget_class": {
+  "connect_private": {
     "scope": "general",
     "method": "direct",
-    "operation": "Java 还原对象",
-    "signal": "在解析类或代理接口时核对所选类型是否列入限制清单。",
-    "normal": "业务对象或已知的普通远程接口。类型匹配本身不能证明发生了后续执行。",
+    "operation": "连接网络地址",
+    "signal": "判断来自外部的请求是否让应用连接它自己到不了的内网地址。",
+    "normal": "内网用户让应用读取内网里的文档。",
     "risks": [
-      "object"
+      "outbound"
     ]
   },
-  "deserialization_hessian_type": {
-    "scope": "specific",
-    "method": "direct",
-    "operation": "Hessian 分配对象",
-    "signal": "在解码器选定类之后、分配对象时核对该类是否受策略限制。",
-    "normal": "按接口约定分配普通数据对象。",
-    "risks": [
-      "object"
-    ]
-  },
-  "deserialization_http_invoker": {
-    "scope": "specific",
-    "method": "direct",
-    "operation": "Spring 远程调用",
-    "signal": "检查已配置的 HTTP Invoker 服务是否开始读取序列化的调用数据。",
-    "normal": "内部服务使用固定接口传送受信任数据。",
-    "risks": [
-      "object"
-    ]
-  },
-  "deserialization_http_object_stream": {
+  "create_type": {
     "scope": "general",
     "method": "direct",
-    "operation": "从 HTTP 输入流读取对象",
-    "signal": "在启用相应策略时，关联对象输入流和原始请求数据流。",
-    "normal": "只从受信任的本地文件恢复对象。",
+    "operation": "还原对象",
+    "signal": "判断数据里写明的类型是否对应用没有用处，而且一创建就会造成危害。",
+    "normal": "从 JSON 或序列化数据还原业务对象。",
     "risks": [
       "object"
     ]
   },
-  "deserialization_jms_object_message": {
-    "scope": "specific",
-    "method": "direct",
-    "operation": "JMS 对象消息",
-    "signal": "核对对象还原是否由消息服务读取对象正文触发。",
-    "normal": "消费只包含文本的消息，或处理已验证来源的业务对象。",
-    "risks": [
-      "object"
-    ]
-  },
-  "deserialization_logging_message": {
-    "scope": "specific",
-    "method": "direct",
-    "operation": "还原网络日志",
-    "signal": "检查当前对象读取是否来自网络日志接收组件。",
-    "normal": "将普通日志文本写入本地文件。",
-    "risks": [
-      "object"
-    ]
-  },
-  "deserialization_polymorphic_type": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "多态类型解析",
-    "signal": "检查解析器根据输入选中的具体类型和已知受限类型的关系。",
-    "normal": "从固定的业务子类集合中还原数据。",
-    "risks": [
-      "object"
-    ]
-  },
-  "deserialization_protocol_class": {
-    "scope": "specific",
-    "method": "direct",
-    "operation": "OpenWire 解析异常",
-    "signal": "在构造消息携带的异常对象之前，检查所选类型是否符合协议规定的异常类型。",
-    "normal": "正常传递业务异常和错误说明。",
-    "risks": [
-      "object"
-    ]
-  },
-  "deserialization_remoting_transport": {
-    "scope": "specific",
-    "method": "direct",
-    "operation": "远程调用传输层",
-    "signal": "从调用上下文判断对象还原是否发生在远程通信组件。",
-    "normal": "内部调用方使用严格约束的参数对象。",
-    "risks": [
-      "object"
-    ]
-  },
-  "deserialization_rmi_registry_bind": {
+  "deploy": {
     "scope": "general",
     "method": "direct",
-    "operation": "远程注册 RMI 服务",
-    "signal": "按明确启用的策略检查远程注册和重新绑定操作。",
-    "normal": "受信任服务在启动时注册普通远程接口。",
+    "operation": "部署应用",
+    "signal": "判断请求是否带来一个完整的应用，由这台服务器运行。已登录用户的部署只记录。",
+    "normal": "管理员在控制台部署新版本。",
     "risks": [
-      "object"
-    ]
-  },
-  "deserialization_rmi_transport": {
-    "scope": "general",
-    "method": "direct",
-    "operation": "RMI 传输层读对象",
-    "signal": "关联对象输入流和远程方法调用的传输上下文。",
-    "normal": "已经过身份和参数校验的远程调用。",
-    "risks": [
-      "object"
+      "upload",
+      "authz"
     ]
   },
   "deserialization_semantic_decision": {
@@ -305,98 +90,6 @@
       "object"
     ]
   },
-  "deserialization_session_file": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "加载持久化会话",
-    "signal": "结合会话标识、文件来源和容器持久化流程识别可疑的会话还原。",
-    "normal": "服务器重启后恢复正常保存的会话。",
-    "risks": [
-      "object",
-      "session"
-    ]
-  },
-  "deserialization_signed_object": {
-    "scope": "specific",
-    "method": "direct",
-    "operation": "读取签名对象内容",
-    "signal": "确认反序列化发生在读取签名对象所封装的内容时。",
-    "normal": "验证签名和来源后读取已知类型的业务数据。",
-    "risks": [
-      "object"
-    ]
-  },
-  "deserialization_webflow_state": {
-    "scope": "specific",
-    "method": "direct",
-    "operation": "恢复页面流程状态",
-    "signal": "依据 Spring Web Flow 的状态恢复调用识别对象还原。",
-    "normal": "应用从服务端保存的可信状态恢复流程。",
-    "risks": [
-      "session",
-      "object"
-    ]
-  },
-  "deserialization_xmlrpc_serialized": {
-    "scope": "specific",
-    "method": "direct",
-    "operation": "XML-RPC 解码对象扩展",
-    "signal": "在显式策略下识别 XML-RPC 解码器读取 Java 对象扩展的行为。",
-    "normal": "只读取标准 XML-RPC 标量和数组。",
-    "risks": [
-      "object"
-    ]
-  },
-  "directory_reflect": {
-    "scope": "general",
-    "method": "direct",
-    "operation": "通过反射列出目录",
-    "signal": "按策略核对是否通过反射调用了目录查询接口。",
-    "normal": "框架用反射列举项目静态资源。",
-    "risks": [
-      "read"
-    ]
-  },
-  "directory_unwanted": {
-    "scope": "general",
-    "method": "direct",
-    "operation": "访问受限目录",
-    "signal": "检查目录列举或遍历操作实际选择的位置是否受策略限制。",
-    "normal": "定时任务遍历授权的数据目录。",
-    "risks": [
-      "read"
-    ]
-  },
-  "directory_userinput": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "列出目录",
-    "signal": "检查实际列举或遍历的目录与请求输入之间的关系，并核对受保护范围。",
-    "normal": "只列出用户获准访问的项目文件。",
-    "risks": [
-      "read"
-    ]
-  },
-  "dns_blacklist": {
-    "scope": "general",
-    "method": "direct",
-    "operation": "解析域名",
-    "signal": "将待解析的名称与配置或内置的域名清单核对。",
-    "normal": "查询企业内部服务发现名称。",
-    "risks": [
-      "outbound"
-    ]
-  },
-  "el_runtime": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "EL 表达式求值",
-    "signal": "检查表达式是否涉及执行程序或调用高风险运行时功能。",
-    "normal": "页面模板读取属性、格式化日期。",
-    "risks": [
-      "expression"
-    ]
-  },
   "eval_regex": {
     "scope": "general",
     "method": "heuristic",
@@ -405,16 +98,6 @@
     "normal": "教程和普通公式中也可能出现相同的字符。",
     "risks": [
       "code"
-    ]
-  },
-  "expression_runtime": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "表达式访问运行时功能",
-    "signal": "检查表达式语义或求值时的实际调用是否涉及系统执行能力。",
-    "normal": "表达式只完成算术、取值和格式化。",
-    "risks": [
-      "expression"
     ]
   },
   "expression_semantic_decision": {
@@ -427,70 +110,6 @@
       "expression"
     ]
   },
-  "fileUpload_java_archive": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "上传 Java 程序包",
-    "signal": "结合请求中的程序包和应用声明的部署上下文判断是否属于策略限制的部署操作。",
-    "normal": "已授权的管理员安装插件。仅有文件扩展名不足以证明执行。",
-    "risks": [
-      "upload",
-      "loading"
-    ]
-  },
-  "fileUpload_multipart_exe": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "上传可执行文件",
-    "signal": "检查分段上传的文件名是否具有可执行程序的特征。",
-    "normal": "合法的软件分发服务接收已签名的安装包。",
-    "risks": [
-      "upload"
-    ]
-  },
-  "fileUpload_multipart_expression": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "上传文件名中的表达式",
-    "signal": "检查提交的文件名是否带有可能被框架再次解释的表达式。",
-    "normal": "文件名本身带有括号或模板字符。",
-    "risks": [
-      "upload",
-      "expression"
-    ]
-  },
-  "fileUpload_multipart_html": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "上传网页内容",
-    "signal": "识别上传文件名中的活动网页类型。这类记录本身不证明浏览器执行了内容。",
-    "normal": "静态网站管理功能接收获准发布的页面。",
-    "risks": [
-      "upload",
-      "browser"
-    ]
-  },
-  "fileUpload_multipart_script": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "解析上传文件",
-    "signal": "检查上传文件名是否指向脚本或可被服务器当成活动内容的文件。",
-    "normal": "上传用于存档的源码。文件名不能证明内容已写入或执行。",
-    "risks": [
-      "upload"
-    ]
-  },
-  "fileUpload_path_traversal": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "上传文件名中的路径",
-    "signal": "判断文件名是否包含可能改变保存目录的路径结构。",
-    "normal": "带有普通目录层次的批量上传。",
-    "risks": [
-      "upload",
-      "path"
-    ]
-  },
   "fileUpload_semantic_decision": {
     "scope": "general",
     "method": "heuristic",
@@ -499,162 +118,6 @@
     "normal": "保存普通办公文档。",
     "risks": [
       "upload"
-    ]
-  },
-  "fileUpload_webdav": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "WebDAV 写文件",
-    "signal": "结合操作方法和资源目标判断是否会写入脚本或不允许的位置。",
-    "normal": "同步目录内的办公文档。",
-    "risks": [
-      "upload",
-      "write"
-    ]
-  },
-  "file_sensitive_read": {
-    "scope": "general",
-    "method": "direct",
-    "operation": "打开文件读取",
-    "signal": "核对实际打开的文件是否位于受保护位置，部分检查还关联请求或解析后的路径。",
-    "normal": "服务在启动时读取获准使用的配置。",
-    "risks": [
-      "read"
-    ]
-  },
-  "include_protocol": {
-    "scope": "general",
-    "method": "direct",
-    "operation": "包含外部资源",
-    "signal": "检查被包含资源的协议是否受限制。",
-    "normal": "引用应用内的普通页面片段。",
-    "risks": [
-      "read"
-    ]
-  },
-  "include_userinput": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "请求选择包含资源",
-    "signal": "关联请求参数与应用实际选择的包含路径。",
-    "normal": "从固定模板列表中选择页面片段。",
-    "risks": [
-      "read"
-    ]
-  },
-  "java_compile_runtime": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "Java 编译器接收源码",
-    "signal": "识别与启动进程、反射查找或脚本执行相关的源码特征。编译时命中不能证明程序已执行。",
-    "normal": "代码示例、注释或普通工程编译。单独启动 Java 线程也需要与进程调用区分。",
-    "risks": [
-      "code"
-    ]
-  },
-  "javascript_runtime": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "JavaScript 引擎访问系统功能",
-    "signal": "检查脚本内容或执行上下文中涉及宿主运行时的操作。",
-    "normal": "在受限脚本环境执行普通计算。",
-    "risks": [
-      "code"
-    ]
-  },
-  "jdbc_derby_code_loading": {
-    "scope": "specific",
-    "method": "direct",
-    "operation": "Derby 加载代码",
-    "signal": "按照驱动连接选项的语义，判断是否启用额外代码加载。",
-    "normal": "连接既有数据库并执行普通读写。",
-    "risks": [
-      "database",
-      "loading"
-    ]
-  },
-  "jdbc_h2_init": {
-    "scope": "specific",
-    "method": "direct",
-    "operation": "建立 H2 数据库连接",
-    "signal": "按驱动的连接参数规则，检查是否配置了会在连接时执行的初始化操作。",
-    "normal": "应用使用固定的数据库连接，或由管理员批准的初始化。",
-    "risks": [
-      "database",
-      "code"
-    ]
-  },
-  "jdbc_mysql_deserialization": {
-    "scope": "specific",
-    "method": "direct",
-    "operation": "建立 MySQL 连接",
-    "signal": "按驱动的参数含义识别允许自动还原对象的设置。",
-    "normal": "普通连接配置字符集或超时时间。",
-    "risks": [
-      "database",
-      "object"
-    ]
-  },
-  "jexl_runtime": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "JEXL 表达式求值",
-    "signal": "检查表达式是否涉及超出计算和取值范围的运行时执行能力。",
-    "normal": "报表表达式计算金额、筛选记录。",
-    "risks": [
-      "expression"
-    ]
-  },
-  "jiffle_runtime": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "栅格计算脚本",
-    "signal": "检查 Jiffle 源码或运行环境是否引入图像计算之外的运行时操作。",
-    "normal": "只对像素值求和、比较和分类。",
-    "risks": [
-      "code"
-    ]
-  },
-  "jmx_file_write": {
-    "scope": "specific",
-    "method": "direct",
-    "operation": "JMX 管理操作写文件",
-    "signal": "核对管理操作中的文件参数与本次打开写入的脚本路径是否一致。",
-    "normal": "管理任务写出普通运行报告。打开文件不代表已经写完。",
-    "risks": [
-      "config",
-      "write"
-    ]
-  },
-  "jmx_remote_config": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "JMX 加载消息代理配置",
-    "signal": "分析管理操作提供的配置位置，识别间接引用的远程配置来源。",
-    "normal": "加载本地预先部署的配置文件。",
-    "risks": [
-      "config"
-    ]
-  },
-  "jndi_disable_all": {
-    "scope": "general",
-    "method": "direct",
-    "operation": "JNDI 命名查询",
-    "signal": "核对名称解析实际选择的协议或查询方式是否受策略限制。",
-    "normal": "容器使用本地命名空间获取已注册的数据源。",
-    "risks": [
-      "naming"
-    ]
-  },
-  "jndi_jaas_config": {
-    "scope": "specific",
-    "method": "direct",
-    "operation": "登录组件发起名称查询",
-    "signal": "结合 JAAS 登录流程和 JNDI 实际选择的服务协议检查访问目标。",
-    "normal": "使用固定登录配置和获准的企业目录服务。",
-    "risks": [
-      "naming",
-      "config"
     ]
   },
   "jndi_semantic_decision": {
@@ -667,75 +130,68 @@
       "naming"
     ]
   },
-  "link_webshell": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "创建文件链接",
-    "signal": "检查链接操作是否把文件暴露到可执行脚本的位置。",
-    "normal": "建立普通数据分区之间的链接。",
-    "risks": [
-      "write"
-    ]
-  },
-  "loadLibrary_unc": {
+  "known_attack": {
     "scope": "general",
     "method": "direct",
-    "operation": "加载原生库",
-    "signal": "检查实际交给本地库加载器的位置是否为网络共享。",
-    "normal": "加载随服务安装的本地运行库。",
+    "operation": "只有攻击者才需要的操作",
+    "signal": "识别任何应用都不需要的操作：把命令行接到别的机器、查询通知攻击者的域名、绘图时执行命令、让数据库驱动运行远程脚本。",
+    "normal": "用固定的绘图脚本生成图表，或查询普通域名。",
     "risks": [
-      "loading"
+      "command",
+      "outbound"
     ]
   },
-  "ognl_blacklist": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "OGNL 受限表达式",
-    "signal": "核对表达式引用的功能是否符合受限清单。",
-    "normal": "页面读取普通属性和值。",
-    "risks": [
-      "expression"
-    ]
-  },
-  "ognl_length_limit": {
+  "known_vulnerability": {
     "scope": "specific",
     "method": "direct",
-    "operation": "OGNL 输入长度",
-    "signal": "把表达式实际长度与明确配置的长度限制比较。",
-    "normal": "合法的复杂表单或较长计算公式。",
+    "operation": "收到请求",
+    "signal": "请求里有只有攻击某个产品的某个已公开漏洞才会出现的东西，例如绕过 TeamCity 登录的路径（CVE-2023-42793）、随 Confluence 扩展带来的固定账号（CVE-2022-26138）。事件会写明是哪个漏洞、哪个产品。",
+    "normal": "同一个产品的正常登录、接口调用和页面访问。",
     "risks": [
-      "expression"
+      "authn",
+      "authz"
     ]
   },
-  "ognl_runtime": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "OGNL 调用运行时",
-    "signal": "检查表达式中与系统执行有关的调用或求值上下文。",
-    "normal": "普通表单属性绑定。",
-    "risks": [
-      "expression"
-    ]
-  },
-  "readFile_argument_expansion": {
-    "scope": "specific",
-    "method": "direct",
-    "operation": "命令行参数读取文件",
-    "signal": "核对请求中的参数是否由参数解析器展开为实际文件读取。",
-    "normal": "命令行工具按本地配置读取获准的参数文件。",
-    "risks": [
-      "read"
-    ]
-  },
-  "readFile_outsideWebroot": {
+  "load_code": {
     "scope": "general",
     "method": "direct",
-    "operation": "读取网站目录外的文件",
-    "signal": "将文件位置与配置的网站资源根目录比较。",
-    "normal": "应用从单独的配置目录读取配置文件。",
+    "operation": "加载代码或远程对象",
+    "signal": "判断请求或日志消息等外来内容是否选定了代码的来源，例如远程类、命名目录、原生库或数据库脚本。",
+    "normal": "从应用自带的目录加载依赖，或查询配置里写明的数据源。",
     "risks": [
-      "read",
-      "path"
+      "loading",
+      "naming"
+    ]
+  },
+  "mislead_check": {
+    "scope": "general",
+    "method": "direct",
+    "operation": "解析请求路径，或转发到应用内的页面",
+    "signal": "判断路径的写法是否会让登录检查和服务器认出不同的页面，或者请求是否让应用转发到服务器本来不公开的页面。",
+    "normal": "正常编码的文件名，以及应用自己决定的转发。",
+    "risks": [
+      "routing",
+      "authn"
+    ]
+  },
+  "page_grammar": {
+    "scope": "general",
+    "method": "direct",
+    "operation": "把页面发给浏览器",
+    "signal": "判断链接或表单带来的文字是否原样进了页面，并且决定了浏览器会执行什么：脚本、事件属性或 javascript: 地址。",
+    "normal": "页面把搜索词转义后显示，或编辑者预览自己写的富文本。",
+    "risks": [
+      "browser"
+    ]
+  },
+  "query_grammar": {
+    "scope": "general",
+    "method": "direct",
+    "operation": "执行 SQL 等查询",
+    "signal": "判断请求里的文字是否超出了一个值的范围，改变了查询的条件、子句或语句数量。",
+    "normal": "名字里带引号的内容经过正确转义，或用户选择排序字段。",
+    "risks": [
+      "sql"
     ]
   },
   "readFile_semantic_decision": {
@@ -748,66 +204,36 @@
       "read"
     ]
   },
-  "readFile_unwanted": {
+  "read_elsewhere": {
     "scope": "general",
     "method": "direct",
-    "operation": "读取受限路径",
-    "signal": "核对所选文件位置与读取策略中的受限范围。",
-    "normal": "备份服务读取获准访问的文件。",
-    "risks": [
-      "read"
-    ]
-  },
-  "readFile_userinput": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "请求影响文件读取",
-    "signal": "判断文件读取目标是否来自请求参数或路径，部分匹配需明确启用策略。",
-    "normal": "用户下载自己有权访问的报告。",
-    "risks": [
-      "read"
-    ]
-  },
-  "readFile_userinput_http": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "请求影响远程读取",
-    "signal": "检查由请求选中的读取位置是否为外部资源。",
-    "normal": "读取事先批准的网站资源。",
+    "operation": "读取文件或列出目录",
+    "signal": "判断请求是否让应用离开它自己选定的目录去读取内容。",
+    "normal": "在固定目录里按文件名下载报表。",
     "risks": [
       "read",
-      "outbound"
+      "path"
     ]
   },
-  "readFile_userinput_unwanted": {
+  "read_memory": {
     "scope": "general",
-    "method": "heuristic",
-    "operation": "用户指定受限文件",
-    "signal": "同时检查请求对路径的影响和实际文件的受保护范围。",
-    "normal": "按固定编号从授权目录读文件。",
+    "method": "direct",
+    "operation": "把内存里的全部内容写成文件",
+    "signal": "判断是谁让应用写下整个内存：没有登录的外部访问者不可以；同一内网的人只记录。内存里有其他用户的密码和会话。",
+    "normal": "已登录的管理员导出内存来排查问题，或者应用在内存不足时自己写下。",
+    "risks": [
+      "leak",
+      "authz"
+    ]
+  },
+  "read_private": {
+    "scope": "general",
+    "method": "direct",
+    "operation": "读取文件",
+    "signal": "判断请求或 XML 等外来内容是否让应用读取系统文件或存放密钥的文件。",
+    "normal": "应用启动时读取自己的配置和证书。",
     "risks": [
       "read"
-    ]
-  },
-  "rename_webshell": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "文件改名或移动",
-    "signal": "检查操作是否把普通文件移动到脚本可执行的位置。",
-    "normal": "上传完成后在数据目录内改名。",
-    "risks": [
-      "write"
-    ]
-  },
-  "request_debug_process_launch": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "调试接口接收请求",
-    "signal": "核对调试路由和可执行程序参数是否同时出现。这里观察的是请求。",
-    "normal": "查询调试状态或查看配置，不要求启动程序。",
-    "risks": [
-      "command",
-      "authz"
     ]
   },
   "request_default_credential": {
@@ -820,17 +246,6 @@
       "authn"
     ]
   },
-  "request_default_crypto_cookie": {
-    "scope": "specific",
-    "method": "direct",
-    "operation": "Shiro 读取登录状态",
-    "signal": "核对登录状态数据是否符合预期格式，且使用已知的默认加密密钥。",
-    "normal": "使用独立密钥生成的正常登录状态。",
-    "risks": [
-      "authn",
-      "session"
-    ]
-  },
   "request_default_jwt_secret": {
     "scope": "specific",
     "method": "direct",
@@ -839,90 +254,6 @@
     "normal": "使用每个实例独立保管的签名密钥。",
     "risks": [
       "authn"
-    ]
-  },
-  "request_dynamic_script_config": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "读取应用配置请求",
-    "signal": "检查配置字段是否直接引入脚本内容或改变模板加载能力。",
-    "normal": "普通报表参数、静态模板名称或管理员变更。",
-    "risks": [
-      "code",
-      "config"
-    ]
-  },
-  "request_empty_credential_bypass": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "登录请求",
-    "signal": "结合凭据是否为空和应用特定的登录或安装状态字段，识别可能绕过身份检查的请求。",
-    "normal": "匿名浏览或正常安装流程。需结合入口要求判断。",
-    "risks": [
-      "authn",
-      "authz"
-    ]
-  },
-  "request_expression_header": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "请求头中的表达式",
-    "signal": "检查请求头是否包含表达式求值特征。",
-    "normal": "自定义请求头承载普通模板描述。",
-    "risks": [
-      "expression"
-    ]
-  },
-  "request_expression_parameter": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "请求参数值",
-    "signal": "识别参数值中的表达式或模板语法，只能确认输入特征。",
-    "normal": "搜索框、教程或文档中包含代码示例。",
-    "risks": [
-      "expression"
-    ]
-  },
-  "request_expression_parameter_name": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "参数名称绑定",
-    "signal": "检查字段名是否带有超出普通属性选择的表达式结构。",
-    "normal": "带层级的表单字段和列表下标。",
-    "risks": [
-      "expression"
-    ]
-  },
-  "request_expression_path": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "请求路由",
-    "signal": "检查路径中的表达式语法是否可能进入路由求值。",
-    "normal": "文件名或编码后的普通文档路径。",
-    "risks": [
-      "expression"
-    ]
-  },
-  "request_forged_include_attribute": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "容器分派请求",
-    "signal": "检查内部资源包含属性与实际分派上下文是否一致。",
-    "normal": "容器正常执行的页面包含和内部转发。",
-    "risks": [
-      "routing",
-      "read"
-    ]
-  },
-  "request_internal_forward": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "选择转发目标",
-    "signal": "检查转发参数是否指向敏感功能。仅凭请求参数无法确认最终发生了转发。",
-    "normal": "公开页面之间的正常重定向。",
-    "risks": [
-      "routing",
-      "authz"
     ]
   },
   "request_internal_identity": {
@@ -935,47 +266,6 @@
       "authn"
     ]
   },
-  "request_internal_resource": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "请求内部资源",
-    "signal": "检查不同路径表示是否可能映射到受保护的站内资源。",
-    "normal": "由容器发起的正常内部页面包含。",
-    "risks": [
-      "routing",
-      "path"
-    ]
-  },
-  "request_java_bean_pollution": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "绑定 JavaBean 属性",
-    "signal": "检查外部提供的绑定字段是否触及类或加载器元数据。",
-    "normal": "仅绑定表单声明的业务属性。",
-    "risks": [
-      "config"
-    ]
-  },
-  "request_jndi_lookup": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "请求内容",
-    "signal": "识别疑似命名查询或外部实体引用的文本。实际资源访问需要后续记录。",
-    "normal": "提交配置说明、示例网址或普通 XML 文档。",
-    "risks": [
-      "naming"
-    ]
-  },
-  "request_json_patch_expression": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "解析 JSON Patch",
-    "signal": "检查补丁路径是否包含超出字段选择能力的表达式。",
-    "normal": "修改固定字段或数组内的普通元素。",
-    "risks": [
-      "expression"
-    ]
-  },
   "request_jwt_verification_failure": {
     "scope": "specific",
     "method": "direct",
@@ -984,69 +274,6 @@
     "normal": "无效令牌被正常拒绝，或用户使用了验证通过的令牌。",
     "risks": [
       "authn"
-    ]
-  },
-  "request_message_selector_expression": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "消息过滤条件",
-    "signal": "识别选择消息的条件中是否出现超出筛选范围的执行表达式。",
-    "normal": "按消息属性和数值比较筛选。",
-    "risks": [
-      "expression"
-    ]
-  },
-  "request_ogc_filter_sql_injection": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "解析地图过滤条件",
-    "signal": "同时检查地图服务入口、过滤字段和可能改变 SQL 结构的内容。尚未观察到实际 SQL 执行。",
-    "normal": "常规地理范围、比较条件或带引号的地名。",
-    "risks": [
-      "sql"
-    ]
-  },
-  "request_path_confusion": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "解析请求路径",
-    "signal": "检查路径表示与受保护路由的关系，识别可能因不同解析方式而改变访问范围的路径。",
-    "normal": "正常编码的文件名、合法应用前缀和受控转发。",
-    "risks": [
-      "routing",
-      "path"
-    ]
-  },
-  "request_plot_command_injection": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "读取绘图参数",
-    "signal": "识别绘图参数中可能改变解释器行为的命令指令。",
-    "normal": "设置图表的标题、颜色和数值区间。",
-    "risks": [
-      "command"
-    ]
-  },
-  "request_remote_content_stream": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "请求指定内容来源",
-    "signal": "检查控制资源流的参数是否选择了不应由用户决定的资源地址。",
-    "normal": "内部任务选用管理员配置的固定数据源。",
-    "risks": [
-      "read",
-      "outbound"
-    ]
-  },
-  "request_remote_import_script_write": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "接收资源导入请求",
-    "signal": "结合导入字段、远程来源和疑似脚本目标识别风险。实际写入需要文件记录。",
-    "normal": "导入普通数据，保存到受限的数据目录。",
-    "risks": [
-      "write",
-      "config"
     ]
   },
   "request_remote_job_submission": {
@@ -1060,17 +287,6 @@
       "authz"
     ]
   },
-  "request_repository_webroot_write": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "配置仓库写入目录",
-    "signal": "检查仓库或快照配置是否可能将数据写入网页可执行目录。",
-    "normal": "备份任务写入独立的数据目录。",
-    "risks": [
-      "write",
-      "config"
-    ]
-  },
   "request_scanner": {
     "scope": "general",
     "method": "heuristic",
@@ -1079,17 +295,6 @@
     "normal": "经过授权的维护工具或自动化测试。",
     "risks": [
       "probe"
-    ]
-  },
-  "request_scheduler_shell_job": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "创建调度任务",
-    "signal": "检查作业类型和任务内容是否共同指定由命令解释器执行的操作。",
-    "normal": "管理员登记经过审批的日常作业。",
-    "risks": [
-      "job",
-      "command"
     ]
   },
   "request_semantic_decision": {
@@ -1102,143 +307,6 @@
       "probe"
     ]
   },
-  "request_serialized_client_state": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "请求携带序列化状态",
-    "signal": "识别客户端状态中 Java 对象流的格式特征。是否实际还原需另行确认。",
-    "normal": "受完整性保护的会话状态。",
-    "risks": [
-      "session",
-      "object"
-    ]
-  },
-  "request_server_side_script_put": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "HTTP 文件上传",
-    "signal": "结合请求方法和目标路径，判断是否请求写入服务端脚本。",
-    "normal": "上传图片或文本到不可执行的存储区。",
-    "risks": [
-      "upload",
-      "write"
-    ]
-  },
-  "request_setup_state_reset": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "检查安装状态变更",
-    "signal": "结合应用入口和状态字段，判断请求是否尝试在运行中改变安装状态。",
-    "normal": "首次部署或经管理员授权的维护操作。",
-    "risks": [
-      "authz",
-      "config"
-    ]
-  },
-  "request_sql_identifier_injection": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "查询中的字段名",
-    "signal": "启用相应策略后检查字段名参数是否携带改变 SQL 结构的内容。",
-    "normal": "从允许字段列表选择一个名称。",
-    "risks": [
-      "sql"
-    ]
-  },
-  "request_sql_sort_injection": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "查询的排序条件",
-    "signal": "按策略检查排序字段和方向参数是否超出普通排序语法。",
-    "normal": "选择允许的排序列和方向。",
-    "risks": [
-      "sql"
-    ]
-  },
-  "request_template_loader_enable": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "修改模板加载配置",
-    "signal": "检查请求是否启用可从外部输入读取模板的功能。",
-    "normal": "管理员设置固定模板目录。",
-    "risks": [
-      "config",
-      "expression"
-    ]
-  },
-  "request_template_parameter": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "解析模板参数",
-    "signal": "检查参数中的模板语法和调用特征。仅凭请求内容无法确认服务器已执行模板。",
-    "normal": "编辑模板、填写说明或提交包含示例语法的文档。",
-    "risks": [
-      "expression"
-    ]
-  },
-  "request_template_source": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "模板或预览请求",
-    "signal": "识别由外部参数指定的远程模板来源，需要结合路由和参数用途判断。",
-    "normal": "选择已部署的模板，传入供展示的普通数据。",
-    "risks": [
-      "expression",
-      "outbound"
-    ]
-  },
-  "request_typed_parameter_deserialization": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "参数类型绑定",
-    "signal": "检查参数里的类型声明和已知高风险类型组合。",
-    "normal": "绑定到接口明确声明的业务对象。",
-    "risks": [
-      "object"
-    ]
-  },
-  "request_typed_payload_deserialization": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "解析请求体",
-    "signal": "检查外部数据中的类型信息是否指向受限对象。后续实际还原由其他检查确认。",
-    "normal": "只提交结构固定的普通数据。",
-    "risks": [
-      "object"
-    ]
-  },
-  "request_upload_filename_override": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "覆盖上传文件名",
-    "signal": "识别文件上传和参数绑定同时修改文件名的情况。",
-    "normal": "用户只修改附件的显示标题。",
-    "risks": [
-      "upload",
-      "path"
-    ]
-  },
-  "request_xml_polymorphic_gadget": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "处理带类型信息的 XML",
-    "signal": "结合 XML 的类型选择结构和已知高风险类识别异常输入。",
-    "normal": "按固定数据模型读取报文，不从内容选择任意实现类。",
-    "risks": [
-      "object",
-      "xml"
-    ]
-  },
-  "request_xxe_payload": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "请求中的 XML 外部引用",
-    "signal": "检查提交内容中可能触发外部实体解析的结构。",
-    "normal": "上传作为资料保存的示例 XML。",
-    "risks": [
-      "xml"
-    ]
-  },
   "response_dataLeak": {
     "scope": "general",
     "method": "heuristic",
@@ -1249,87 +317,15 @@
       "leak"
     ]
   },
-  "script_runtime": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "脚本引擎执行前",
-    "signal": "检查脚本中的系统执行能力或求值上下文，识别超出普通计算的操作。",
-    "normal": "在受限环境计算表达式或生成报表。",
-    "risks": [
-      "code"
-    ]
-  },
-  "spel_runtime": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "Spring 表达式求值",
-    "signal": "检查 Spring 表达式中是否包含运行系统功能的调用。",
-    "normal": "读取应用上下文中公开的业务字段。",
-    "risks": [
-      "expression"
-    ]
-  },
-  "spring_remote_config": {
-    "scope": "specific",
-    "method": "direct",
-    "operation": "Spring 加载远程配置",
-    "signal": "确认 Spring 资源加载器接收到的配置来自远程位置。",
-    "normal": "由受信任的企业配置中心下发配置。",
-    "risks": [
-      "config",
-      "loading"
-    ]
-  },
-  "sql_derby_code_execution": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "Derby 数据库处理语句",
-    "signal": "按数据库语法检查可能创建或调用可执行逻辑的 SQL。",
-    "normal": "读取业务数据或管理员执行经过批准的迁移。",
-    "risks": [
-      "sql",
-      "code"
-    ]
-  },
-  "sql_exception": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "数据库返回错误",
-    "signal": "检查 JDBC 返回的错误是否符合配置中的可疑数据库操作。",
-    "normal": "应用升级导致的字段缺失或临时连接故障。",
-    "risks": [
-      "sql"
-    ]
-  },
-  "sql_h2_code_execution": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "H2 数据库处理语句",
-    "signal": "检查 SQL 是否使用允许执行 Java 逻辑的数据库特性。",
-    "normal": "普通参数化查询或固定的表结构变更。",
-    "risks": [
-      "sql",
-      "code"
-    ]
-  },
-  "sql_identifier_injection": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "数据库接收 SQL",
-    "signal": "检查请求值是否进入字段名等语句结构。部分映射框架还核对该值的替换来源。",
-    "normal": "由固定允许列表选择排序字段，普通值通过参数绑定。",
-    "risks": [
-      "sql"
-    ]
-  },
-  "sql_policy": {
+  "run_script": {
     "scope": "general",
     "method": "direct",
-    "operation": "SQL 操作策略",
-    "signal": "在数据库调用时将语句与配置的操作限制进行比较。",
-    "normal": "授权的表维护或迁移任务。",
+    "operation": "运行整段脚本",
+    "signal": "判断请求是否直接交来一整段脚本，由应用执行。已登录用户的同类操作只记录。",
+    "normal": "运维平台的管理员提交维护脚本。",
     "risks": [
-      "sql"
+      "code",
+      "command"
     ]
   },
   "sql_regex": {
@@ -1352,76 +348,6 @@
       "sql"
     ]
   },
-  "sql_statement_injection": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "SQL 语句结构",
-    "signal": "在提交语句时识别可能改变查询控制逻辑的语法。",
-    "normal": "预先定义的复杂查询或批处理。",
-    "risks": [
-      "sql"
-    ]
-  },
-  "sql_userinput": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "用户数据进入 SQL",
-    "signal": "关联用户提供的内容和数据库实际收到的语句结构。",
-    "normal": "通过绑定参数传入普通筛选值。",
-    "risks": [
-      "sql"
-    ]
-  },
-  "ssrf_aws": {
-    "scope": "specific",
-    "method": "direct",
-    "operation": "连接云元数据服务",
-    "signal": "结合云厂商的地址和请求位置判断是否访问实例元数据。",
-    "normal": "获准的运维程序读取实例信息。",
-    "risks": [
-      "outbound"
-    ]
-  },
-  "ssrf_common": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "访问外部回调服务",
-    "signal": "识别外部连接目标与已知回调服务的关联。",
-    "normal": "运维平台上经过批准的回调地址。",
-    "risks": [
-      "outbound"
-    ]
-  },
-  "ssrf_loopback_admin": {
-    "scope": "general",
-    "method": "direct",
-    "operation": "连接本机管理服务",
-    "signal": "检查实际访问的本机目标是否符合管理接口限制。",
-    "normal": "健康检查从本机读取服务状态。",
-    "risks": [
-      "outbound"
-    ]
-  },
-  "ssrf_obfuscate": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "外部地址表示异常",
-    "signal": "检查目标地址的表示是否可能导致不一致的网络解析结果。",
-    "normal": "合法的 IPv6 地址和标准域名。",
-    "risks": [
-      "outbound"
-    ]
-  },
-  "ssrf_protocol": {
-    "scope": "general",
-    "method": "direct",
-    "operation": "外部连接协议",
-    "signal": "核对选定的非 HTTP 协议是否受策略限制。",
-    "normal": "服务从明确授权的内部来源读取资源。",
-    "risks": [
-      "outbound"
-    ]
-  },
   "ssrf_semantic_decision": {
     "scope": "general",
     "method": "heuristic",
@@ -1432,128 +358,14 @@
       "outbound"
     ]
   },
-  "ssrf_userinput": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "发起外部连接",
-    "signal": "结合请求输入、实际连接目标和协议判断是否访问受限位置。",
-    "normal": "访问获准的服务，或只创建网址对象而不建立连接。",
-    "risks": [
-      "outbound"
-    ]
-  },
-  "template_runtime": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "模板调用系统功能",
-    "signal": "检查模板表达式或求值上下文是否触及运行时执行能力。",
-    "normal": "模板只渲染普通文本和格式化字段。",
-    "risks": [
-      "expression"
-    ]
-  },
-  "webshell_callable": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "动态调用函数",
-    "signal": "检查动态选择的函数是否具有高风险系统能力。",
-    "normal": "调用预先注册的业务处理函数。",
-    "risks": [
-      "code"
-    ]
-  },
-  "webshell_command": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "页面触发系统命令",
-    "signal": "结合命令内容和调用来源判断网页功能是否引入非预期命令。",
-    "normal": "授权的管理操作执行固定任务。",
-    "risks": [
-      "command",
-      "code"
-    ]
-  },
-  "webshell_eval": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "执行动态页面代码",
-    "signal": "检查动态求值的内容是否具有高风险脚本特征。",
-    "normal": "受限的模板表达式只读取数据。",
-    "risks": [
-      "code"
-    ]
-  },
-  "webshell_file_put_contents": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "写入活动页面内容",
-    "signal": "检查文件保存操作是否把脚本内容写入可被服务器执行的位置。",
-    "normal": "将文本保存到普通数据目录。",
-    "risks": [
-      "write",
-      "code"
-    ]
-  },
-  "webshell_ld_preload": {
+  "start_program": {
     "scope": "general",
     "method": "direct",
-    "operation": "进程加载环境设置",
-    "signal": "检查创建进程时是否存在影响动态库加载的受限环境设置。",
-    "normal": "经审批的调试工具使用预期的运行库。",
+    "operation": "启动系统进程",
+    "signal": "判断要启动的程序是不是由请求，或由模板、序列化对象这类外来内容选定的。",
+    "normal": "应用自己选定程序，用户只提供报表名称这样的参数。",
     "risks": [
-      "loading"
-    ]
-  },
-  "writeFile_NTFS": {
-    "scope": "specific",
-    "method": "direct",
-    "operation": "NTFS 命名数据流写入",
-    "signal": "启用策略时检查可写方式打开的 Windows 命名数据流。",
-    "normal": "文件系统工具写入合法的附件信息。",
-    "risks": [
-      "write"
-    ]
-  },
-  "writeFile_config_path": {
-    "scope": "specific",
-    "method": "direct",
-    "operation": "保存消息代理配置",
-    "signal": "通过 RocketMQ 配置持久化的实际调用检查文件写入位置。",
-    "normal": "代理保存由管理员批准的配置。",
-    "risks": [
-      "config",
-      "write"
-    ]
-  },
-  "writeFile_generated_script": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "写入生成的脚本",
-    "signal": "检查请求可影响的脚本文件是否包含解释器执行指令。",
-    "normal": "生成只包含图表数据和固定显示选项的文件。",
-    "risks": [
-      "write",
       "command"
-    ]
-  },
-  "writeFile_reflect": {
-    "scope": "general",
-    "method": "direct",
-    "operation": "反射调用文件写入",
-    "signal": "核对写入操作的反射调用来源和文件写入策略。",
-    "normal": "框架通过反射写入临时文件。",
-    "risks": [
-      "write"
-    ]
-  },
-  "writeFile_script": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "写入文件",
-    "signal": "结合目标位置、文件用途、调用来源和脚本特征判断写入风险。具体条件因写入方式而异。",
-    "normal": "受信任的容器部署、页面编译或保存不可执行的源码。",
-    "risks": [
-      "write"
     ]
   },
   "writeFile_semantic_decision": {
@@ -1566,78 +378,37 @@
       "write"
     ]
   },
-  "xml_decoder_runtime": {
-    "scope": "specific",
+  "write_code": {
+    "scope": "general",
     "method": "direct",
-    "operation": "JavaBeans XML 解码时调用运行时",
-    "signal": "结合解码上下文和实际调用检查是否触发系统运行时功能。",
-    "normal": "从可信文件还原普通 JavaBean 属性。",
+    "operation": "表达式、模板或脚本求值",
+    "signal": "判断请求里的文字是否会作为代码执行：调用方法、指定类型或创建对象。",
+    "normal": "用户提交价格公式，或文字作为变量的值传入模板。",
     "risks": [
-      "object",
-      "xml",
+      "expression",
       "code"
     ]
   },
-  "xml_decoder_webshell": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "JavaBeans XML 解码时写脚本",
-    "signal": "结合解码上下文检查文件写入操作和脚本目标。",
-    "normal": "还原界面配置时保存普通设置。",
-    "risks": [
-      "xml",
-      "write"
-    ]
-  },
-  "xpath_runtime": {
-    "scope": "specific",
-    "method": "heuristic",
-    "operation": "XPath 求值",
-    "signal": "识别表达式中的运行时调用特征。",
-    "normal": "根据固定字段选择 XML 节点。",
-    "risks": [
-      "expression"
-    ]
-  },
-  "xss_echo": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "响应回显请求内容",
-    "signal": "按策略核对响应是否原样包含请求中带有页面标记的文本。",
-    "normal": "页面正确转义用户输入，或以纯文本格式返回。",
-    "risks": [
-      "browser"
-    ]
-  },
-  "xss_userinput": {
-    "scope": "general",
-    "method": "heuristic",
-    "operation": "请求中的页面标记",
-    "signal": "按策略识别输入中的活动页面内容，尚不能确认浏览器是否执行。",
-    "normal": "富文本编辑器或提交 HTML 示例。",
-    "risks": [
-      "browser"
-    ]
-  },
-  "xxe_file": {
+  "write_elsewhere": {
     "scope": "general",
     "method": "direct",
-    "operation": "XML 解析器访问文件",
-    "signal": "检查外部实体是否解析为文件资源。",
-    "normal": "解析器使用已部署的可信本地文档定义。",
+    "operation": "写入、移动或删除文件",
+    "signal": "判断请求或压缩包条目是否让应用离开选定的目录去写入或删除。",
+    "normal": "把压缩包解压到目标目录内的多级子目录。",
     "risks": [
-      "xml",
-      "read"
+      "write",
+      "path"
     ]
   },
-  "xxe_protocol": {
+  "write_runnable": {
     "scope": "general",
     "method": "direct",
-    "operation": "XML 解析器解析外部资源",
-    "signal": "检查解析器实际选择的外部协议与资源来源，部分检查会核对本地资源目录。",
-    "normal": "使用可信本地目录中的固定文档定义。",
+    "operation": "写入文件",
+    "signal": "判断请求是否指定了一个服务器会当作程序执行的文件，例如 JSP 页面。",
+    "normal": "上传图片，或把源码作为附件存档。",
     "risks": [
-      "xml"
+      "write",
+      "upload"
     ]
   },
   "xxe_semantic_decision": {

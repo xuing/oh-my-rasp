@@ -1,27 +1,28 @@
 #!/usr/bin/env python3
-"""Find invokedynamic call sites in the packaged agent JARs and gate the backport lines.
+"""Find invokedynamic call sites in the agent JAR; the JAR may hold none.
 
 Why: the agent JAR sits on the bootstrap class path and its hook methods run inside
 JDK classes (FileInputStream, URL, ProcessImpl, Base64$Decoder, ...). An invokedynamic
 call site (a lambda or method reference, a record's toString/equals/hashCode, a
 pattern-matching switch, string concatenation compiled with --release 9 or later) is
 linked on its first execution. Linking loads and spins classes and can read files, which
-can re-enter the hooked API or fail during early startup. Plain `var`, text blocks, switch
-expressions over strings or enums and instanceof patterns compile without invokedynamic.
+can re-enter the hooked API or fail during early startup.
 
-  check-dynamic-calls.py                 every call site: line, class, method, bootstrap method
-  check-dynamic-calls.py --summary       counts per line and bootstrap kind, top classes
-  check-dynamic-calls.py --check         fail when a backport line has a site its baseline does not record
-  check-dynamic-calls.py --update        rewrite dynamic-calls.baseline.json from the JARs
+The source may use all of these. The build removes them (agents/all): the lowering turns
+records and pattern switches into plain code and every lambda into a plain class, and the
+sources compile with -XDstringConcat=inline. So a call site in the JAR means a class
+reached it without being lowered, or the compiler flag is gone. This script is the check.
 
-The JARs are the ones java-agent/probes/lines.toml names; build them first (see
+  check-dynamic-calls.py                 every call site: class, method, bootstrap method
+  check-dynamic-calls.py --summary       counts per bootstrap kind, and the classes
+  check-dynamic-calls.py --check         fail when the JAR holds a call site
+
+The JAR is java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar; build it first (see
 java-agent/AGENTS.md). Standard library only; no JDK needed.
 """
 from __future__ import annotations
 
 import argparse
-import importlib.util
-import json
 import struct
 import sys
 import zipfile
@@ -30,15 +31,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-BASELINE = HERE / "dynamic-calls.baseline.json"
+JAR = "ohmyrasp-agent-all.jar"
 SHADED_PREFIX = "io/ohmyrasp/agent/shaded/"
-LINES = ("java8", "java11", "java17", "java21")  # lines.toml ids recorded in the baseline
 
 LAMBDA, CONCAT, RECORD, SWITCH, OTHER = "lambda", "string-concat", "record", "switch", "other"
 KINDS = (LAMBDA, CONCAT, RECORD, SWITCH, OTHER)
-# Every kind is gated on the backport lines, string concatenation too: their own sources compile with
-# -XDstringConcat=inline, and their baseline records no site at all.
-GATED_KINDS = KINDS
 BOOTSTRAP_KIND = {
     "java/lang/invoke/LambdaMetafactory": LAMBDA,
     "java/lang/invoke/StringConcatFactory": CONCAT,
@@ -64,7 +61,6 @@ INVOKEDYNAMIC, LDC, LDC_W, LDC2_W, TABLESWITCH, LOOKUPSWITCH, WIDE = 0xBA, 0x12,
 
 @dataclass(frozen=True)
 class Site:
-    line: str
     cls: str       # internal name, e.g. io/ohmyrasp/agent/Foo
     method: str    # name + descriptor of the method that holds the call site
     bootstrap: str  # owner.name of the bootstrap method, e.g. java/lang/invoke/LambdaMetafactory.metafactory
@@ -190,7 +186,7 @@ def _dynamic_refs(data: bytes, start: int, length: int, pool) -> list[int]:
     return refs
 
 
-def scan_jar(line: str, jar: Path) -> list[Site]:
+def scan_jar(jar: Path) -> list[Site]:
     sites = []
     with zipfile.ZipFile(jar) as archive:
         for entry in sorted(archive.namelist()):
@@ -202,7 +198,7 @@ def scan_jar(line: str, jar: Path) -> list[Site]:
             except (ClassFormatError, IndexError, struct.error, TypeError) as error:
                 raise SystemExit(f"{jar}: cannot parse {entry}: {error}") from error
             prefix = entry[:entry.rindex("/") + 1] if entry.startswith("META-INF/") else ""
-            sites.extend(Site(line, prefix + name, method, bootstrap) for method, bootstrap in found)
+            sites.extend(Site(prefix + name, method, bootstrap) for method, bootstrap in found)
     return sites
 
 
@@ -214,87 +210,36 @@ def summarize(sites: list[Site]) -> dict[str, dict[str, int]]:
     return {cls: {k: table[cls][k] for k in KINDS if table[cls][k]} for cls in sorted(table)}
 
 
-def totals(table: dict[str, dict[str, int]]) -> Counter:
-    result: Counter = Counter()
-    for kinds in table.values():
-        result.update(kinds)
-    return result
-
-
-def compare(baseline: dict[str, dict[str, int]], sites: list[Site]) -> list[str]:
-    """One message per class whose gated site count grew past the baseline (or is new)."""
-    current = summarize(sites)
-    messages = []
-    for cls, kinds in current.items():
-        grown = [k for k in GATED_KINDS if kinds.get(k, 0) > baseline.get(cls, {}).get(k, 0)]
-        for kind in grown:
-            allowed = baseline.get(cls, {}).get(kind, 0)
-            where = sorted({s.method for s in sites if s.cls == cls and s.kind == kind})
-            messages.append(
-                f"{sites[0].line}: {cls} has {kinds[kind]} call site(s) of {KIND_WORDS[kind]}, "
-                f"the baseline allows {allowed}"
-                + (" (the class is not in the baseline)" if cls not in baseline else "")
-                + "\n    in method(s): " + "; ".join(where)
-                + ("" if cls not in baseline else
-                   "\n    (the baseline counts per class, so the new site may be any of these)"))
-    return messages
+def describe(sites: list[Site]) -> list[str]:
+    """One message per call site."""
+    return [f"{site.cls}.{site.method} holds {KIND_WORDS[site.kind]}: {site.bootstrap}" for site in sites]
 
 
 FIX = """\
 A call site like this is linked the first time it runs. Linking loads and generates classes and can
 read files, which can re-enter a hooked JDK API or fail during early startup, and this agent's
-hook methods run inside those APIs. Instead:
-  - use an anonymous class or a static nested class for a lambda or method reference;
-  - write equals/hashCode/toString by hand instead of a record or pattern-matching switch;
-  - use if/else on instanceof where a pattern-matching switch was meant;
-  - compile string concatenation with -XDstringConcat=inline (the backport modules do).
-The backport lines allow no call site at all, shaded classes included: the rule is in this script, and
---update does not record one."""
+hook methods run inside those APIs. The build removes every one of them from the agent's classes:
+  - A lambda, a method reference, a record's methods or a pattern-matching switch left in a class of
+    agents/java21 means the class did not go through the lowering (agents/all/build.gradle.kts).
+  - In :shared, which is Java 8 source and is not lowered, write a named or anonymous class instead
+    of a lambda.
+  - String concatenation through StringConcatFactory: compile with -XDstringConcat=inline, as
+    agents/java21 and shared's jdk9 source set do."""
 
 
-def load_lines():
-    spec = importlib.util.spec_from_file_location("ohmyrasp_probe_runner", HERE.parent / "probes" / "run.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module  # dataclasses resolves string annotations through sys.modules
-    spec.loader.exec_module(module)
-    return module
+def jar_path(java_agent: Path, build_root: Path | None) -> Path:
+    if build_root is not None:
+        return build_root / "agents" / "all" / "libs" / JAR
+    return java_agent / "agents" / "all" / "build" / "libs" / JAR
 
 
-def jar_paths(java_agent: Path, build_root: Path | None) -> dict[str, tuple[str, Path]]:
-    runner = load_lines()
-    lines = runner.load_lines()
-    missing = [name for name in LINES if name not in lines]
-    if missing:
-        raise SystemExit(f"lines.toml has no line {', '.join(missing)}")
-    resolved = {}
-    for name in LINES:
-        path = runner.locate(lines[name].jar, build_root)
-        if build_root is None and java_agent != runner.JAVA_AGENT:
-            path = java_agent / lines[name].jar
-        resolved[name] = (lines[name].family, path)
-    return resolved
-
-
-def read_baseline(path: Path) -> dict[str, dict[str, dict[str, int]]]:
-    return json.loads(path.read_text())["lines"]
-
-
-def write_baseline(path: Path, lines: dict[str, dict[str, dict[str, int]]]) -> None:
-    document = {
-        "comment": "Generated by java-agent/scripts/check-dynamic-calls.py --update. Invokedynamic call sites "
-                   "per agent line, per class, per bootstrap kind. Counts, not line numbers. Do not hand-edit.",
-        "lines": lines,
-    }
-    path.write_text(json.dumps(document, indent=1, sort_keys=False) + "\n")
-
-
-def print_summary(line: str, sites: list[Site], top: int = 5) -> None:
+def print_summary(sites: list[Site]) -> None:
     table = summarize(sites)
-    count = totals(table)
-    print(f"{line}: {sum(count.values())} sites in {len(table)} classes; "
-          + ", ".join(f"{k}={count[k]}" for k in KINDS))
-    ranked = sorted(table.items(), key=lambda item: (-sum(item[1].values()), item[0]))[:top]
-    for cls, kinds in ranked:
+    count: Counter = Counter()
+    for kinds in table.values():
+        count.update(kinds)
+    print(f"{sum(count.values())} sites in {len(table)} classes; " + ", ".join(f"{k}={count[k]}" for k in KINDS))
+    for cls, kinds in table.items():
         print(f"    {sum(kinds.values()):4d}  {cls}  " + " ".join(f"{k}={n}" for k, n in kinds.items()))
 
 
@@ -304,70 +249,29 @@ def main(argv: list[str] | None = None) -> int:
                         help="the java-agent directory (default: this script's parent's parent)")
     parser.add_argument("--build-root", type=Path,
                         help="Gradle build root when build directories are redirected (as for probes/run.py)")
-    parser.add_argument("--baseline", type=Path, default=BASELINE, help=argparse.SUPPRESS)
+    parser.add_argument("--jar", type=Path, help="read this JAR instead of the built one")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--check", action="store_true", help="fail when a backport line gained a gated call site")
-    mode.add_argument("--update", action="store_true", help="rewrite the baseline from the JARs")
-    mode.add_argument("--summary", action="store_true", help="counts per line and kind, and the top classes")
-    parser.add_argument("--line", help="comma-separated lines to read instead of all of them (not with --update)")
+    mode.add_argument("--check", action="store_true", help="fail when the JAR holds a call site")
+    mode.add_argument("--summary", action="store_true", help="counts per kind, and the classes")
     args = parser.parse_args(argv)
 
-    java_agent = args.java_agent.resolve()
-    jars = jar_paths(java_agent, args.build_root)
-    if args.line:
-        wanted = args.line.split(",")
-        if args.update or any(line not in jars for line in wanted):
-            parser.error(f"--line takes any of {', '.join(jars)} and cannot be combined with --update")
-        jars = {line: jars[line] for line in wanted}
-    absent = [str(path) for _, path in jars.values() if not path.is_file()]
-    if absent:
-        print("missing JAR(s), build them first (`gradle :agents:java8:agentJava8Jar ...`):\n  "
-              + "\n  ".join(absent), file=sys.stderr)
+    jar = args.jar or jar_path(args.java_agent.resolve(), args.build_root)
+    if not jar.is_file():
+        print(f"missing JAR, build it first (`gradle :agents:all:agentAllJar`):\n  {jar}", file=sys.stderr)
         return 2
-    scanned = {line: scan_jar(line, path) for line, (_, path) in jars.items()}
+    sites = scan_jar(jar)
 
-    if args.update:
-        recorded = {line: summarize(sites) for line, sites in scanned.items()}
-        refused = [line for line, (family, _) in jars.items() if family == "backport" and recorded[line]]
-        if refused:
-            # Zero is the rule for the backport lines, not a number of the baseline.
-            for line in refused:
-                print_summary(line, scanned[line])
-            print(f"\nnot written: {', '.join(refused)} hold invokedynamic call sites, and the backport lines "
-                  "allow none\n\n" + FIX, file=sys.stderr)
-            return 1
-        write_baseline(args.baseline, recorded)
-        for line, sites in scanned.items():
-            print_summary(line, sites)
-        print(f"wrote {args.baseline}")
-        return 0
     if args.summary:
-        for line, sites in scanned.items():
-            print_summary(line, sites)
+        print_summary(sites)
         return 0
     if not args.check:
-        for sites in scanned.values():
-            for site in sites:
-                print(f"{site.line}\t{site.cls}\t{site.method}\t{site.bootstrap}")
+        for site in sites:
+            print(f"{site.cls}\t{site.method}\t{site.bootstrap}")
         return 0
 
-    baseline = read_baseline(args.baseline)
-    failures = []
-    for line, (family, _) in jars.items():
-        count = totals(summarize(scanned[line]))
-        if family != "backport":
-            # agents/java21 compiles with -XDstringConcat=inline, so it has no StringConcatFactory site: a concat site
-            # links on its first use, inside a hook. That one kind is gated; lambdas and records stay recorded.
-            concat = [f"{line}: {site.cls}.{site.method} uses {site.bootstrap}"
-                      for site in scanned[line] if site.kind == CONCAT]
-            failures.extend(concat)
-            print(f"{line}: primary line, recorded but not gated ({sum(count.values())} sites); "
-                  f"string-concat={'FAIL' if concat else 'ok'}")
-            continue
-        found = compare({}, scanned[line])  # none allowed, whatever the baseline file says
-        failures.extend(found)
-        print(f"{line}: {'FAIL' if found else 'ok'}; sites "
-              + ", ".join(f"{k}={count[k]}" for k in GATED_KINDS))
+    failures = describe(sites)
+    count = Counter(site.kind for site in sites)
+    print(f"{jar.name}: {'FAIL' if failures else 'ok'}; sites " + ", ".join(f"{k}={count[k]}" for k in KINDS))
     if failures:
         print("\ninvokedynamic check failed:\n", file=sys.stderr)
         print("\n".join(failures), file=sys.stderr)

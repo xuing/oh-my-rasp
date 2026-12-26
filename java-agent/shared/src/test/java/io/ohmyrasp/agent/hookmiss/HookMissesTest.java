@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.ohmyrasp.agent.util.ThreadMark;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -29,7 +30,7 @@ import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
-/** The parts of the hook-miss report that do not depend on an agent line. */
+/** The hook-miss report itself: its table, what counts as a call into the agent, its text and its queue. */
 final class HookMissesTest {
   @AfterEach
   void stop() {
@@ -37,42 +38,34 @@ final class HookMissesTest {
   }
 
   @Test
-  void theTableIsReadByClassAndByUnit() {
+  void theTableIsReadByClass() {
     HookExpectations table = HookExpectations.parse("# comment\n\n"
-        + "SqlHookModule a/B report m(I)V m(J)V n()V\n"
-        + "Java{N}JdbcTransformer a/B absent m(I)V\n");
+        + "QueryHookModule a/B report m(I)V m(J)V n()V\n"
+        + "EvaluateHookModule a/B absent m(I)V\n");
 
     assertEquals(2, table.size());
-    assertEquals(2, table.forClass("a/B").length);
+    HookExpectation[] pairs = table.forClass("a/B");
+    assertEquals(2, pairs.length);
     assertNull(table.forClass("a/C"));
-    HookExpectation primary = table.forUnit("SqlHookModule").get("a/B");
-    assertArrayEquals(new String[] {"m(I)V", "m(J)V", "n()V"}, primary.methods);
-    assertArrayEquals(new String[] {"m", "n"}, primary.names);
-    assertFalse(primary.absentIsVersionGap);
-    assertArrayEquals(new String[0], primary.callees[0], "a table written by hand may leave a callee out");
-    assertTrue(table.forUnit("Java{N}JdbcTransformer").get("a/B").absentIsVersionGap);
-    assertNull(table.forUnit("FileHookModule"));
+    assertEquals("QueryHookModule", pairs[0].unit);
+    assertArrayEquals(new String[] {"m(I)V", "m(J)V", "n()V"}, pairs[0].methods);
+    assertArrayEquals(new String[] {"m", "n"}, pairs[0].names);
+    assertFalse(pairs[0].absentIsVersionGap);
+    assertArrayEquals(new String[0], pairs[0].callees[0], "a table written by hand may leave a callee out");
+    assertEquals("EvaluateHookModule", pairs[1].unit);
+    assertTrue(pairs[1].absentIsVersionGap);
   }
 
   @Test
   void aMalformedTableIsRejected() {
-    for (String line : Arrays.asList("SqlHookModule a/B report", "SqlHookModule a/B maybe m()V", "SqlHookModule a/B report m")) {
+    for (String line : Arrays.asList("QueryHookModule a/B report", "QueryHookModule a/B maybe m()V", "QueryHookModule a/B report m")) {
       assertThrows(IllegalArgumentException.class, () -> HookExpectations.parse(line + "\n"), line);
     }
   }
 
   @Test
-  void aBackportTransformerIsNamedWithItsTokenInTheTable() {
-    assertEquals("Java{N}JdbcTransformer", HookExpectations.unitName("Java8JdbcTransformer"));
-    assertEquals("Java{N}JavaBeansTransformer", HookExpectations.unitName("Java17JavaBeansTransformer"));
-    assertEquals("JavaBeansHookModule", HookExpectations.unitName("JavaBeansHookModule"));
-    assertEquals("SqlHookModule", HookExpectations.unitName("SqlHookModule"));
-  }
-
-  @Test
-  void theShippedTablesParse() throws Exception {
+  void theShippedTableParses() throws Exception {
     assertTrue(HookExpectations.load("primary").size() > 0);
-    assertTrue(HookExpectations.load("backport").size() > 0);
   }
 
   @Test
@@ -186,14 +179,14 @@ final class HookMissesTest {
         written.add(fields);
       }
 
-      @Override public boolean enterOwnIo() {
-        return false;
+      @Override public ThreadMark enterOwnIo() {
+        return null;
       }
 
-      @Override public void exitOwnIo(boolean entered) {}
+      @Override public void exitOwnIo(ThreadMark entered) {}
     }, true);
 
-    HookMisses.miss(HookMisses.table().forClass("a/B")[0], "U", classCalling("a/B", null), null, HookMisses.NO_AGENT_CALL, null);
+    HookMisses.miss(HookMisses.table().forClass("a/B")[0], classCalling("a/B", null), null, HookMisses.NO_AGENT_CALL, null);
 
     assertEquals(1, written.size());
     assertTrue(written.get(0).contains("\"m15()V\"],\"found\":[],\"looked_for_omitted\":3,"), written.get(0));
@@ -204,8 +197,33 @@ final class HookMissesTest {
   @Test
   void nothingIsReportedWhileTheReportIsOff() {
     HookExpectations table = HookExpectations.parse("U a/B report m()V\n");
-    HookMisses.miss(table.forClass("a/B")[0], "U", classCalling("a/B", null), null, HookMisses.NO_AGENT_CALL, null);
+    HookMisses.miss(table.forClass("a/B")[0], classCalling("a/B", null), null, HookMisses.NO_AGENT_CALL, null);
     assertNull(HookMisses.table());
+  }
+
+  @Test
+  void aFailureOfTheAgentIsToldOnceForEachPlace() {
+    List<String> written = new ArrayList<String>();
+    HookMisses.start(HookExpectations.parse(""), recorder(written), true);
+    for (int i = 0; i < 3; i++) {
+      HookMisses.failed("UseFile", failureAt("Keeping", 88, "password=" + i));
+    }
+    HookMisses.failed("UseFile", failureAt("Keeping", 90, ""));
+    assertEquals(2, written.size(), written.toString());
+    assertTrue(written.get(0).contains("\"at\":\"io.ohmyrasp.agent.observe.Keeping.at:88\""), written.get(0));
+    assertFalse(written.toString().contains("password"), "a message may quote what a client sent");
+    for (int i = 0; i < 2 * HookMisses.LIMIT; i++) {
+      HookMisses.failed("Start", failureAt("Code", i, ""));
+    }
+    assertEquals(HookMisses.LIMIT, written.size());
+  }
+
+  private static RuntimeException failureAt(String type, int line, String message) {
+    RuntimeException failure = new IllegalStateException(message);
+    failure.setStackTrace(new StackTraceElement[] {
+        new StackTraceElement("java.util.HashMap", "hash", "HashMap.java", 338),
+        new StackTraceElement("io.ohmyrasp.agent.observe." + type, "at", type + ".java", line)});
+    return failure;
   }
 
   // ---- what a queued miss keeps and how much of it -----------------------------------------------------
@@ -219,7 +237,7 @@ final class HookMissesTest {
         null, loader, null);
     WeakReference<ClassLoader> weak = new WeakReference<ClassLoader>(loader);
 
-    HookMisses.miss(HookMisses.table().forClass("a/B")[0], "U", classCalling("a/B", null), domain, HookMisses.NO_AGENT_CALL, null);
+    HookMisses.miss(HookMisses.table().forClass("a/B")[0], classCalling("a/B", null), domain, HookMisses.NO_AGENT_CALL, null);
     assertEquals(1, HookMisses.queued());
     loader = null;
     domain = null;
@@ -252,7 +270,7 @@ final class HookMissesTest {
     for (int i = 0; i < HookMisses.LIMIT + 50; i++) {
       HookExpectation pair = HookMisses.table().forClass("a/B" + i)[0];
       boolean wanted = HookMisses.wants(pair);
-      HookMisses.miss(pair, "U", classCalling("a/B" + i, null), null, HookMisses.NO_AGENT_CALL, null);
+      HookMisses.miss(pair, classCalling("a/B" + i, null), null, HookMisses.NO_AGENT_CALL, null);
       assertEquals(i <= HookMisses.LIMIT, wanted, "once suppression is final, a candidate is not even read: " + i);
     }
 
@@ -265,11 +283,11 @@ final class HookMissesTest {
     HookMisses.start(HookExpectations.parse("U a/B absent m(I)V\n"), recorder(written), true);
     HookExpectation pair = HookMisses.table().forClass("a/B")[0];
 
-    HookMisses.miss(pair, "U", classWith("a/B", "other", "()V"), null, HookMisses.NO_AGENT_CALL, null);
+    HookMisses.miss(pair, classWith("a/B", "other", "()V"), null, HookMisses.NO_AGENT_CALL, null);
     assertEquals(0, written.size(), "an older release, before the hooked method existed");
     assertTrue(HookMisses.wants(pair), "and the pair is still open");
 
-    HookMisses.miss(pair, "U", classWith("a/B", "m", "(J)V"), null, HookMisses.NO_AGENT_CALL, null);
+    HookMisses.miss(pair, classWith("a/B", "m", "(J)V"), null, HookMisses.NO_AGENT_CALL, null);
     assertEquals(1, written.size(), "the same method with another descriptor, loaded later, is reported");
   }
 
@@ -280,15 +298,15 @@ final class HookMissesTest {
         throw new IllegalStateException("sink down");
       }
 
-      @Override public boolean enterOwnIo() {
-        return false;
+      @Override public ThreadMark enterOwnIo() {
+        return null;
       }
 
-      @Override public void exitOwnIo(boolean entered) {}
+      @Override public void exitOwnIo(ThreadMark entered) {}
     });
 
-    HookMisses.miss(HookMisses.table().forClass("a/B")[0], "U", classCalling("a/B", null), null, HookMisses.NO_AGENT_CALL, null);
-    HookMisses.miss(HookMisses.table().forClass("a/C")[0], "U", classCalling("a/C", null), null, HookMisses.NO_AGENT_CALL, null);
+    HookMisses.miss(HookMisses.table().forClass("a/B")[0], classCalling("a/B", null), null, HookMisses.NO_AGENT_CALL, null);
+    HookMisses.miss(HookMisses.table().forClass("a/C")[0], classCalling("a/C", null), null, HookMisses.NO_AGENT_CALL, null);
 
     long deadline = System.nanoTime() + 10_000_000_000L;
     while (HookMisses.sinkFailures() < 2 && System.nanoTime() < deadline) {
@@ -325,21 +343,22 @@ final class HookMissesTest {
     java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("hook-miss-origin");
     try {
       final List<String> marks = new ArrayList<String>();
+      final ThreadMark mark = ThreadMark.of(new ThreadLocal<ThreadMark>());
       HookMissSink sink = new HookMissSink() {
         @Override public void write(String diagnostic, String fields) {}
 
-        @Override public boolean enterOwnIo() {
+        @Override public ThreadMark enterOwnIo() {
           marks.add("enter");
-          return true;
+          return mark;
         }
 
-        @Override public void exitOwnIo(boolean entered) {
-          marks.add("exit " + entered);
+        @Override public void exitOwnIo(ThreadMark entered) {
+          marks.add(entered == mark ? "exit" : "exit without the mark");
         }
       };
       java.io.File small = jarWithManifest(dir.resolve("small-1.2.3.jar"), "Implementation-Version: 1.2.3\n");
       assertEquals("1.2.3", originOf(small).version(sink));
-      assertEquals(Arrays.asList("enter", "exit true"), marks, "the mark is set before the first file call and cleared after");
+      assertEquals(Arrays.asList("enter", "exit"), marks, "the mark is set before the first file call and cleared after");
 
       marks.clear();
       StringBuilder padding = new StringBuilder("Implementation-Version: 9.9.9\n");
@@ -351,7 +370,7 @@ final class HookMissesTest {
 
       marks.clear();
       assertNull(originOf(new java.io.File(dir.toFile(), "missing.jar")).version(sink), "no such file");
-      assertEquals(Arrays.asList("enter", "exit true"), marks, "the mark covers the check that the file exists too");
+      assertEquals(Arrays.asList("enter", "exit"), marks, "the mark covers the check that the file exists too");
 
       marks.clear();
       HookMisses.Origin directory = HookMisses.Origin.of(new ProtectionDomain(
@@ -395,11 +414,11 @@ final class HookMissesTest {
         written.add(fields);
       }
 
-      @Override public boolean enterOwnIo() {
-        return false;
+      @Override public ThreadMark enterOwnIo() {
+        return null;
       }
 
-      @Override public void exitOwnIo(boolean entered) {}
+      @Override public void exitOwnIo(ThreadMark entered) {}
     };
   }
 

@@ -1,0 +1,331 @@
+# What the judgement is known to get wrong on the corpus: an attack in which no operation is blocked, or ordinary work
+# that is blocked, recorded, or would be blocked for a word that a request happens to share with it ("by chance") or if
+# its client, who nearly always ran on the machine of the application, were somewhere else ("from afar").
+#
+# CorpusTest (java-agent/core) fails for a miss that is not listed here, and for an entry that is no miss any more.
+# scripts/ratchets.json holds how many entries there may be (known_misses), and CI refuses a pull request that raises
+# the number. So this list only gets shorter, unless somebody raises the number where a reviewer sees it.
+#
+# [[miss]]
+# file = "attacks/NAME" or "ordinary/NAME"
+# kind = "..."      # for ordinary work: the kind of operation, as the failing test prints it after the file
+# reason = "..."    # why it is wrong, and what would have to change
+
+[[miss]]
+file = "attacks/dataease-2.10.7-cve-2025-49001-java21"
+reason = "The rule request_jwt_verification_failure stops the attack (dataease/49001-java21.sh). The filter of DataEase finds the token wrong and lets the request pass, and the agent ends it there, before any operation."
+
+[[miss]]
+file = "attacks/dataease-2.10.7-java21"
+reason = "The rule request_jwt_verification_failure stops the attack (dataease/32966-java21.sh). Its token is forged as well, so the request ends before the program opens the address of a database that it brings."
+
+[[miss]]
+file = "attacks/hadoop-yarn-java8"
+reason = "The rule request_remote_job_submission stops the attack (hadoop/yarn-java8.sh). The program does with such a request what it is made for, so none of its operations shows the misuse."
+
+[[miss]]
+file = "attacks/hugegraph-1.3.0-43441-java11"
+reason = "The rule request_default_jwt_secret stops the attack (hugegraph/43441-java11.sh). The program does with such a request what it is made for, so none of its operations shows the misuse."
+
+[[miss]]
+file = "attacks/nacos-2021-29441-java8"
+reason = "The rule request_internal_identity stops the attack (nacos/29441-java8.sh). The program does with such a request what it is made for, so none of its operations shows the misuse."
+
+[[miss]]
+file = "attacks/spark-unacc-java8"
+reason = "The rule request_remote_job_submission stops the attack (spark/java8.sh). The program does with such a request what it is made for, so none of its operations shows the misuse."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: Connect REDIRECTED http | CONNECT_INSIDE"
+reason = "A stranger's request that holds localhost or 127.0.0.1 in a field of its own, at the moment when the program connects to such an address that neither its code nor its configuration names, is taken to have chosen it. The Host header does not count."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: Connect REDIRECTED tcp | CONNECT_INSIDE"
+reason = "A stranger's request that holds localhost or 127.0.0.1 in a field of its own, at the moment when the program connects to such an address that neither its code nor its configuration names, is taken to have chosen it. The Host header does not count."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: Connect http | CONNECT_INSIDE"
+reason = "A stranger's request that holds localhost or 127.0.0.1 in a field of its own, at the moment when the program connects to such an address that neither its code nor its configuration names, is taken to have chosen it. The Host header does not count."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: Connect http | CONNECT_PRIVATE"
+reason = "A stranger's request that holds a private address in a field of its own, at the moment when the program connects to the same one and neither its code nor its configuration names it, is taken to have chosen it. The Host header does not count."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: Connect https | CONNECT_INSIDE"
+reason = "A stranger's request that holds localhost or 127.0.0.1 in a field of its own, at the moment when the program connects to such an address that neither its code nor its configuration names, is taken to have chosen it. The Host header does not count."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: Connect tcp | CONNECT_INSIDE"
+reason = "A stranger's request that holds localhost or 127.0.0.1 in a field of its own, at the moment when the program connects to such an address that neither its code nor its configuration names, is taken to have chosen it. The Host header does not count."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: Connect tcp | CONNECT_PRIVATE"
+reason = "A stranger's request that holds a private address in a field of its own, at the moment when the program connects to the same one and neither its code nor its configuration names it, is taken to have chosen it. The Host header does not count."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: Evaluate JAVA | WRITE_CODE"
+reason = "Somebody looks for now() when a thread that does not serve him compiles a page with that call for the first time. A call without arguments is a piece of code, however short, and the compiler gets the page with everything in it as one text."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: Include DEFINITION | READ_ELSEWHERE"
+reason = "A request that holds the name of a definition file that the parser includes anyway is taken to have chosen the file."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: Load LIBRARY | LOAD_CODE"
+reason = "A request that holds the name of a library that the program has just unpacked, with its random number, is taken to have chosen it. Nobody holds such a name by chance."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: Query SQL | QUERY_GRAMMAR"
+reason = "A request that quotes the end of a statement, such as where id = in front of an empty text, is taken to have written it when the program asks a statement with the same words for the first time since it started. Once the program has asked it by itself, nobody has to answer for it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: Start echo | START_PROGRAM"
+reason = "Somebody looks for echo hello, and at the same moment the program starts echo with the word Hello, which no setting and no code of it names. That is the whole command, and nobody can tell that he did not ask for it."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: Start groups | START_PROGRAM"
+reason = "A request that holds the name of the program that is started, when no method that is running holds that name, is taken to have chosen it. An attacker who wants to know whether he gets in sends just such a word (TeamCity CVE-2023-42793 with the command id)."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: Start hostname | START_PROGRAM"
+reason = "A request that holds the name of the program that is started, when no method that is running holds that name, is taken to have chosen it. An attacker who wants to know whether he gets in sends just such a word (TeamCity CVE-2023-42793 with the command id)."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: Start tesseract | START_PROGRAM"
+reason = "A request that holds the name of the program that is started, when no method that is running holds that name, is taken to have chosen it. An attacker who wants to know whether he gets in sends just such a word (TeamCity CVE-2023-42793 with the command id)."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: UseFile LIST NOT_KNOWN | READ_PRIVATE"
+reason = "A request that holds the whole path of a directory that is private, such as /proc, is taken to have chosen it when the program lists that directory. The recorded operation is the program looking at its own machine."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: UseFile WRITE TO_RUN | DEPLOY"
+reason = "A request that holds the name of an application is taken to have named it when the program writes the archive of that name. The recorded operation is the build of a test."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: UseFile WRITE TO_RUN | WRITE_RUNNABLE"
+reason = "A request that holds the ending of a page, jsp, is taken to have chosen it when the program writes such a page. The recorded operation unpacks an application, which happens when no request is there."
+
+[[miss]]
+file = "ordinary/activemq"
+kind = "Create  for NOT_KNOWN FAR in OBJECTS | BLOCK CREATE_TYPE OUTSIDE | com.thoughtworks.xstream.mapper.CachingMapper"
+reason = "The block is right. ActiveMQ's own test testTransformationSendXMLObjectNotAllowed (StompNIOSSLTest) sends an XStream document that names java.lang.ProcessBuilder, to see that the broker refuses it. The entry stands because the recording is filed under ordinary work."
+
+[[miss]]
+file = "ordinary/activemq"
+kind = "Create  for NOT_KNOWN FAR in OBJECTS | BLOCK CREATE_TYPE OUTSIDE | com.thoughtworks.xstream.mapper.DefaultMapper"
+reason = "The block is right. ActiveMQ's own test testTransformationSendXMLObjectNotAllowed (StompNIOSSLTest) sends an XStream document that names java.lang.ProcessBuilder, to see that the broker refuses it. The entry stands because the recording is filed under ordinary work."
+
+[[miss]]
+file = "ordinary/activemq"
+kind = "Create  in OBJECTS | BLOCK CREATE_TYPE CONTENT | com.thoughtworks.xstream.mapper.CachingMapper"
+reason = "The block is right. ActiveMQ's own test testTransformationSendXMLObjectNotAllowed (StompNIOSSLTest) sends an XStream document that names java.lang.ProcessBuilder, to see that the broker refuses it. Here only the document was found."
+
+[[miss]]
+file = "ordinary/activemq"
+kind = "Create  in OBJECTS | BLOCK CREATE_TYPE CONTENT | com.thoughtworks.xstream.mapper.DefaultMapper"
+reason = "The block is right. ActiveMQ's own test testTransformationSendXMLObjectNotAllowed (StompNIOSSLTest) sends an XStream document that names java.lang.ProcessBuilder, to see that the broker refuses it. Here only the document was found."
+
+[[miss]]
+file = "ordinary/cxf"
+kind = "from afar: Connect http | CONNECT_INSIDE"
+reason = "The block is right from afar. CXF7990Test calls a service that loads whatever address its caller gives it, and gives it one on this machine."
+
+[[miss]]
+file = "ordinary/geoserver"
+kind = "Connect file for NOT_KNOWN SEEMS_HERE | BLOCK CONNECT_INSIDE OUTSIDE | org.geoserver.wms.legendgraphic.GetLegendGraphicKvpReader"
+reason = "The block is right. WMSServiceExceptionTest lets a stranger name a file as the style of a legend, with a script in its name, to see how the error page shows it."
+
+[[miss]]
+file = "ordinary/geoserver"
+kind = "Connect file for NOT_KNOWN SEEMS_HERE | BLOCK READ_ELSEWHERE OUTSIDE | org.geotools.xsd.Parser"
+reason = "The block is right. ExternalEntitiesTest sends a document that names a schema by the address of a file on the disk of the server, to see that it is not read."
+
+[[miss]]
+file = "ordinary/geoserver"
+kind = "Connect file for NOT_KNOWN SEEMS_HERE | BLOCK READ_ELSEWHERE OUTSIDE | org.vfny.geoserver.util.Requests"
+reason = "The block is right. GetMapIntegrationTest lets a stranger name a style by the address of a file on the disk of the server, externalEntities.sld."
+
+[[miss]]
+file = "ordinary/geoserver"
+kind = "Connect http for NOT_KNOWN SEEMS_HERE | RECORD CONNECT_INSIDE OUTSIDE | org.apache.batik.util.ParsedURLData"
+reason = "It is recorded and not blocked. The client and the server that its style names are on the same machine as GeoServer."
+
+[[miss]]
+file = "ordinary/geoserver"
+kind = "Connect tcp for NOT_KNOWN SEEMS_HERE | RECORD CONNECT_INSIDE OUTSIDE | org.apache.batik.util.ParsedURLData"
+reason = "It is recorded and not blocked. The client and the server that its style names are on the same machine as GeoServer."
+
+[[miss]]
+file = "ordinary/geoserver"
+kind = "Connect tcp for NOT_KNOWN SEEMS_HERE | RECORD CONNECT_INSIDE OUTSIDE | org.apache.http.conn.socket.PlainConnectionSocketFactory"
+reason = "It is recorded and not blocked. The client and the server that its style names are on the same machine as GeoServer."
+
+[[miss]]
+file = "ordinary/geoserver"
+kind = "Include  for NOT_KNOWN SEEMS_HERE in DOCUMENT | BLOCK READ_ELSEWHERE OUTSIDE | org.geotools.xsd.Parser"
+reason = "The block is right. ExternalEntitiesTest sends a document that includes a file from the disk of the server, to see that it is not read."
+
+[[miss]]
+file = "ordinary/geoserver"
+kind = "UseFile READ NOT_KNOWN for NOT_KNOWN SEEMS_HERE | RECORD READ_ELSEWHERE OUTSIDE | org.geoserver.wms.legendgraphic.GetLegendGraphicKvpReader"
+reason = "It is recorded and not blocked. WMSServiceExceptionTest lets a stranger name a file as the style of a legend, with a script in its name, to see how the error page shows it."
+
+[[miss]]
+file = "ordinary/geoserver"
+kind = "UseFile READ NOT_KNOWN for NOT_KNOWN SEEMS_HERE | RECORD READ_ELSEWHERE OUTSIDE | org.vfny.geoserver.util.Requests"
+reason = "It is recorded and not blocked. GetMapIntegrationTest lets a stranger name a style by the path of a file on the disk of the server, externalEntities.sld."
+
+[[miss]]
+file = "ordinary/geoserver"
+kind = "from afar: Connect http | CONNECT_INSIDE"
+reason = "The block is right from afar. GetMapURLCheckersTest names a style by an address on this machine, to see that GeoServer has its own list of allowed addresses."
+
+[[miss]]
+file = "ordinary/geoserver"
+kind = "from afar: Connect tcp | CONNECT_INSIDE"
+reason = "The block is right from afar. GetMapURLCheckersTest names a style by an address on this machine, to see that GeoServer has its own list of allowed addresses."
+
+[[miss]]
+file = "ordinary/javalin"
+kind = "Serve CLIENT for NOT_KNOWN SEEMS_HERE | BLOCK MISLEAD_CHECK OUTSIDE | jakarta.servlet.http.HttpServlet"
+reason = "The block is right. TestStaticFilesPathTraversal asks for /%252e%252e/secret.txt, to see that no file outside the public directory is sent."
+
+[[miss]]
+file = "ordinary/javalin"
+kind = "from afar: Serve CLIENT | MISLEAD_CHECK"
+reason = "The block is right from afar. The test of the server asks for an address such as /foo/..%2fpath, which no browser sends, to see what the server makes of it."
+
+[[miss]]
+file = "ordinary/jenkins"
+kind = "Connect file for STRANGER FAR | BLOCK READ_ELSEWHERE OUTSIDE | hudson.remoting.RemoteClassLoader"
+reason = "The block is right. Security3430Test does the attack of CVE-2024-43044: a build agent asks for secret.key of the controller as if it were a JAR."
+
+[[miss]]
+file = "ordinary/jenkins"
+kind = "Connect tcp for LET_IN SEEMS_HERE | RECORD CONNECT_INSIDE OUTSIDE | hidden.jth.org.apache.http.conn.socket.PlainConnectionSocketFactory"
+reason = "It is recorded and not blocked. Security3501Test tells Jenkins from outside at which address it finds itself, and has it fetch a page from there."
+
+[[miss]]
+file = "ordinary/jenkins"
+kind = "Evaluate EXPRESSION for NOT_KNOWN HERE | BLOCK WRITE_CODE OUTSIDE | org.apache.commons.jexl.ExpressionFactory"
+reason = "The block is right. Security857Test sends a script to /eval without a login, and Jenkins runs it."
+
+[[miss]]
+file = "ordinary/jenkins"
+kind = "UseFile READ FOR_CLIENTS for STRANGER FAR | BLOCK READ_PRIVATE OUTSIDE | hudson.remoting.RemoteClassLoader"
+reason = "Build agents from before August 2024 ask for a JAR by its path on the disk of the controller, just as the attack of CVE-2024-43044 does. docs/detection.md says so."
+
+[[miss]]
+file = "ordinary/jetty"
+kind = "Serve CLIENT for NOT_KNOWN NEAR | BLOCK MISLEAD_CHECK OUTSIDE | jakarta.servlet.http.HttpServlet"
+reason = "The block is right. Jetty's own tests ask for addresses such as /context/%0a, /%2e/%2e/test.xml and /../roger/that, to see that Jetty is not misled."
+
+[[miss]]
+file = "ordinary/jetty"
+kind = "Serve CLIENT for NOT_KNOWN NEAR | BLOCK MISLEAD_CHECK OUTSIDE | org.eclipse.jetty.ee10.servlet.ServletHolder"
+reason = "The block is right. Jetty's own tests ask for addresses such as /context/%0a, /%2e/%2e/test.xml and /../roger/that, to see that Jetty is not misled."
+
+[[miss]]
+file = "ordinary/jetty"
+kind = "Serve PROGRAM for NOT_KNOWN NEAR | BLOCK MISLEAD_CHECK OUTSIDE | org.eclipse.jetty.ee10.servlet.ServletContextHandler"
+reason = "The block is right. Jetty's own tests ask for addresses such as /context/%0a, /%2e/%2e/test.xml and /../roger/that, to see that Jetty is not misled."
+
+[[miss]]
+file = "ordinary/jetty"
+kind = "from afar: Serve CLIENT | MISLEAD_CHECK"
+reason = "The block is right from afar. The test of the server asks for an address such as /foo/..%2fpath, which no browser sends, to see what the server makes of it."
+
+[[miss]]
+file = "ordinary/solr"
+kind = "from afar: Connect http | CONNECT_INSIDE"
+reason = "The block is right from afar. TestRemoteStreaming names an address on this machine in stream.url, which Solr only reads when its configuration allows that."
+
+[[miss]]
+file = "ordinary/solr"
+kind = "from afar: Connect tcp | CONNECT_INSIDE"
+reason = "The block is right from afar. TestRemoteStreaming names an address on this machine in stream.url, which Solr only reads when its configuration allows that."
+
+[[miss]]
+file = "ordinary/spring-cloud-gateway"
+kind = "from afar: Connect http | CONNECT_INSIDE"
+reason = "The block is right from afar. The header X-CF-Forwarded-Url names the server to which the gateway sends the request, and only the router of Cloud Foundry is meant to send it."
+
+[[miss]]
+file = "ordinary/spring-security"
+kind = "Connect http for NOT_KNOWN SEEMS_HERE | RECORD CONNECT_INSIDE OUTSIDE | org.springframework.http.client.SimpleClientHttpRequestFactory"
+reason = "It is recorded and not blocked. The token of the request says that a server on this machine has signed it, and no configuration names that server here."
+
+[[miss]]
+file = "ordinary/spring-security"
+kind = "from afar: Connect http | CONNECT_INSIDE"
+reason = "The token of the request says that a server on this machine has signed it. The test starts that server at a random port, so no configuration names it, as that of a real program does."
+
+[[miss]]
+file = "ordinary/tomcat9"
+kind = "from afar: Serve CLIENT | MISLEAD_CHECK"
+reason = "The block is right from afar. The test of the server asks for an address such as /foo/..%2fpath, which no browser sends, to see what the server makes of it."
+
+[[miss]]
+file = "ordinary/tomcat9"
+kind = "from afar: Serve PROGRAM | MISLEAD_CHECK"
+reason = "The block is right from afar. The test of the server asks for an address such as /foo/..%2fpath, which no browser sends, to see what the server makes of it."
+
+[[miss]]
+file = "ordinary/undertow"
+kind = "from afar: Serve PROGRAM | MISLEAD_CHECK"
+reason = "The block is right from afar. DispatcherForwardTestCase names in a header of its own to which address the program forwards, with a climb in it."
+
+[[miss]]
+file = "ordinary/zeppelin"
+kind = "Start bash for PEER HERE | RECORD RUN_SCRIPT OUTSIDE | org.apache.commons.exec.launcher.Java13CommandLauncher"
+reason = "It is recorded and not blocked. A notebook runs the commands that its users type, and here ShellInterpreterTest types one."
+
+[[miss]]
+file = "ordinary/zeppelin"
+kind = "from afar: Start bash | RUN_SCRIPT"
+reason = "A notebook runs the commands that its users type. The message with the command comes from another process of Zeppelin on the same machine and not from afar."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: Query SQL_BACKSLASH | QUERY_GRAMMAR"
+reason = "The same as for SQL: a request that quotes the end of a statement, such as where id = in front of an empty text, is taken to have written it when the program asks a statement with the same words for the first time since it started."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: Start nohup SCRIPT | RUN_SCRIPT"
+reason = "A stranger's request that holds nothing but one whole command of a script, such as date or pwd, is taken to have written it when the program runs that script for the first time since it started. This one is what Jenkins writes around each step of a pipeline."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: Start sh SCRIPT | RUN_SCRIPT"
+reason = "A stranger's request that holds nothing but one whole command of a script, such as date or pwd, is taken to have written it when the program runs that script for the first time since it started. This one is what Rundeck makes of a script in a job."
+
+[[miss]]
+file = "ordinary"
+kind = "by chance: Start sudo SCRIPT | RUN_SCRIPT"
+reason = "A stranger's request that holds nothing but one whole command of a script, such as date or pwd, is taken to have written it when the program runs that script for the first time since it started. This one is what DolphinScheduler writes around a task."
+
+[[miss]]
+file = "everyday/openrefine"
+kind = "Connect tcp for NOT_KNOWN FAR | BLOCK CONNECT_PRIVATE OUTSIDE | org.apache.hc.client5.http.impl.io.DefaultHttpClientConnectionOperator"
+reason = "On purpose. OpenRefine has no login, and somebody from the internet gives it the address of a machine inside by its number. acceptance/everyday/products/openrefine.py expects the refusal."

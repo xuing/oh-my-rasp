@@ -1,0 +1,42 @@
+# The test classes of apollo that together show every kind of operation its complete suite shows.
+# Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
+# 39 of 109 classes, 112 of 209 seconds, 154 kinds.
+com.ctrip.framework.apollo.adminservice.controller.AppControllerTest
+com.ctrip.framework.apollo.adminservice.controller.ItemControllerTest
+com.ctrip.framework.apollo.adminservice.controller.NamespaceBranchControllerTest
+com.ctrip.framework.apollo.adminservice.controller.ReleaseControllerTest
+com.ctrip.framework.apollo.adminservice.controller.ServerConfigControllerTest
+com.ctrip.framework.apollo.adminservice.filter.AdminServiceAuthenticationIntegrationTest
+com.ctrip.framework.apollo.biz.registry.DatabaseDiscoveryIntegrationTest
+com.ctrip.framework.apollo.biz.repository.ReleaseHistoryRetentionMigrationSqlTest
+com.ctrip.framework.apollo.biz.service.ItemSetServiceTest
+com.ctrip.framework.apollo.biz.service.NamespaceBranchServiceTest
+com.ctrip.framework.apollo.biz.service.ReleaseHistoryServiceTest
+com.ctrip.framework.apollo.configservice.filter.AccessKeyFilterMvcAgreementTest
+com.ctrip.framework.apollo.configservice.integration.ConfigFileControllerIntegrationTest
+com.ctrip.framework.apollo.configservice.integration.NotificationControllerIntegrationTest
+com.ctrip.framework.apollo.configservice.service.config.ConfigServiceWithCacheTest
+com.ctrip.framework.apollo.configservice.service.config.DefaultIncrementalSyncServiceTest
+com.ctrip.framework.apollo.configservice.util.AccessKeyUtilTest
+com.ctrip.framework.apollo.openapi.service.ConsumerRoleManagementIntegrationTest
+com.ctrip.framework.apollo.openapi.v1.controller.ApolloOpenApiJavaClientCompatibilityTest
+com.ctrip.framework.apollo.openapi.v1.controller.AppControllerTest
+com.ctrip.framework.apollo.openapi.v1.controller.ItemControllerParamBindLowLevelTest
+com.ctrip.framework.apollo.openapi.v1.controller.NamespaceControllerWithAuthorizationTest
+com.ctrip.framework.apollo.openapi.v1.controller.OrganizationControllerTest
+com.ctrip.framework.apollo.openapi.v1.controller.PortalManagementControllerTest
+com.ctrip.framework.apollo.portal.component.config.SpringSessionConfigTest
+com.ctrip.framework.apollo.portal.component.emailbuilder.ConfigPublishEmailBuilderTest
+com.ctrip.framework.apollo.portal.controller.InstanceControllerTest
+com.ctrip.framework.apollo.portal.controller.ItemControllerTest
+com.ctrip.framework.apollo.portal.controller.ServerConfigControllerTest
+com.ctrip.framework.apollo.portal.environment.PortalMetaDomainServiceTest
+com.ctrip.framework.apollo.portal.filter.PortalOpenApiAuthenticationScenariosTest
+com.ctrip.framework.apollo.portal.filter.UserTokenAuthenticationFilterTest
+com.ctrip.framework.apollo.portal.filter.UserTypeResolverFilterTest
+com.ctrip.framework.apollo.portal.service.AppNamespaceDeletionMixedVersionTest
+com.ctrip.framework.apollo.portal.service.AppServiceTest
+com.ctrip.framework.apollo.portal.service.ConfigsExportServiceTest
+com.ctrip.framework.apollo.portal.service.NamespaceBranchServiceCheckBranchTest
+com.ctrip.framework.apollo.portal.spi.configuration.PortalAuthenticationConfigurationTest
+com.ctrip.framework.apollo.portal.spi.configuration.PortalOidcExpiredSessionHttpTest

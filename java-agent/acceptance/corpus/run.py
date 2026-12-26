@@ -11,6 +11,14 @@ reuse their checkout across arms.
   block     the universal agent JAR on every JVM the command starts (the build tool, its test JVMs and
             the JVMs those start), standalone, mode=block, events appended to one file.
   monitor   the same with mode=monitor: nothing is blocked, so a test goes on past a finding.
+  record    monitor with the recording JAR (:agents:all:recordingAgentJar): every operation that the agent judged is
+            written to logs/corpus/<app>/record/operations-<pid>.jsonl.gz, with the test class that was running.
+            These are the raw recordings that the corpus (java-agent/corpus) and the choice of test classes are made from.
+
+Every arm also writes classes.tsv: each test class of the JUnit reports with its seconds, tests and failures.
+With --chosen an arm runs only the test classes that classes/<app>.txt names (see CHOSEN below).
+With --recheck, test classes that failed in an agent arm run once more in the baseline arm, so that a test
+which fails without the agent too is not held against it; live.py reads both.
 
 An arm writes logs/corpus/<app>/<arm>/: summary.json, tests.json (testcase id -> status), events.jsonl
 (what the agents wrote) and test.console.log. summary.json holds
@@ -67,6 +75,7 @@ import uuid
 import tomllib
 import xml.etree.ElementTree as ET
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -76,8 +85,12 @@ DEFAULT_AGENT = AGENT_DIR / "agents" / "all" / "build" / "libs" / "ohmyrasp-agen
 RESULTS = AGENT_DIR / "logs" / "corpus"
 CACHE = Path(os.environ.get("OHMYRASP_CORPUS_CACHE") or Path.home() / ".cache" / "ohmyrasp-corpus")
 
-ARMS = ("baseline", "block", "monitor")
-AGENT_ARMS = ("block", "monitor")
+ARMS = ("baseline", "block", "monitor", "record")
+AGENT_ARMS = ("block", "monitor", "record")
+# The test classes that together show every kind of operation the complete suite shows, one file per app.
+# `gradle :core:chooseClasses` writes them from a record arm; an app without a file runs its complete suite.
+CHOSEN = HERE / "classes"
+EXPECTED = HERE / "expected.toml"
 REPORT_GLOBS = (
     "**/surefire-reports/TEST-*.xml",
     "**/failsafe-reports/TEST-*.xml",
@@ -189,10 +202,11 @@ def agent_identity(jar: Path) -> dict:
 def arm_environment(arm: str) -> dict[str, str]:
     if arm not in AGENT_ARMS:
         return {"JAVA_TOOL_OPTIONS": f"-Dohmyrasp.corpus.arm={arm}"}
+    recording = " -Dohmyrasp.record=/ohmyrasp/out/operations-%p.jsonl.gz" if arm == "record" else ""
     return {
-        "JAVA_TOOL_OPTIONS": f"-javaagent:/ohmyrasp/agent.jar -Dohmyrasp.corpus.arm={arm}",
+        "JAVA_TOOL_OPTIONS": f"-javaagent:/ohmyrasp/agent.jar -Dohmyrasp.corpus.arm={arm}{recording}",
         "OHMYRASP_STANDALONE": "true",
-        "OHMYRASP_MODE": arm,
+        "OHMYRASP_MODE": "monitor" if arm == "record" else arm,
         "OHMYRASP_LOG": "/ohmyrasp/out/events.jsonl",
         "OHMYRASP_LOG_SYNC": "true",
     }
@@ -439,6 +453,11 @@ def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, 
                                        stdout=log, stderr=subprocess.STDOUT, timeout=12)
                     except subprocess.TimeoutExpired:
                         pass
+                else:
+                    # Where every JVM in the container stands is the only thing that says why it hangs.
+                    with contextlib.suppress(subprocess.TimeoutExpired), (out / "threads.txt").open("wb") as threads:
+                        subprocess.run(["docker", "exec", container, "bash", "-c", "unset JAVA_TOOL_OPTIONS; jcmd 0 Thread.print"],
+                                       stdout=threads, stderr=subprocess.STDOUT, timeout=60)
                 subprocess.run(["docker", "kill", container], capture_output=True)
                 code = process.wait()
         final_info = json.loads(subprocess.check_output(["docker", "inspect", container], text=True))[0]
@@ -702,6 +721,101 @@ def run_arm(app: dict, arm: str, src: Path, agent: Path | None, archive=None) ->
         return measure(workspace, fixture_receipt(workspace, relative, archive.store if archive else None))
 
 
+def chosen_classes(app: dict, part: str = "1/1") -> list[str] | None:
+    """The test classes of classes/<app>.txt, or None when the app has no such file and its complete suite runs.
+
+    `part` I/K takes every K-th class from the I-th on, for an app whose chosen classes are too long for one job.
+    """
+    path = CHOSEN / f"{app['name']}.txt"
+    if not path.is_file():
+        return None
+    index, parts = (int(number) for number in part.split("/"))
+    return [line.strip() for line in path.read_text().splitlines() if line.strip() and not line.startswith("#")][index - 1::parts]
+
+
+def may_fail(name: str) -> Callable[[str], bool]:
+    """Whether expected.toml lets a test of this app fail, by its class or by `class#method`."""
+    listed = {test for each in tomllib.loads(EXPECTED.read_text())["expected"] if each["app"] == name for test in each.get("tests", [])}
+
+    def listed_test(test: str) -> bool:
+        owner, _, method = test.partition("#")
+        owner = owner.split("$")[0]
+        return owner in listed or owner + "#" + re.match(r"\w*", method)[0] in listed
+    return listed_test
+
+
+def failed_classes(name: str, arm: str) -> list[str]:
+    """The test classes that classes.tsv of an arm marks as failed, but for those in which only failed what may."""
+    rows = [line.split("\t") for line in (RESULTS / name / arm / "classes.tsv").read_text().splitlines()]
+    results, listed = json.loads((RESULTS / name / arm / "tests.json").read_text()), may_fail(name)
+    failed: dict[str, list[bool]] = {}
+    for test, status in results.items():
+        if status == "failed":
+            failed.setdefault(test.split("#")[0].split("$")[0], []).append(listed(test))
+    return [row[0] for row in rows if int(row[3]) and not all(failed.get(row[0], [False]))]
+
+
+def failed_only_in(name: str, arm: str) -> list[str]:
+    """The classes with a test that failed in `arm`, not in the baseline of the same classes, and for no known reason."""
+    results, baseline = (json.loads((RESULTS / name / each / "tests.json").read_text()) for each in (arm, "baseline"))
+    listed = may_fail(name)
+    return sorted({test.split("#")[0].split("$")[0] for test, status in results.items()
+                   if status == "failed" and baseline.get(test) != "failed" and not listed(test)})
+
+
+@contextlib.contextmanager
+def only_classes(app: dict, classes: list[str] | None, env: dict[str, str]):
+    """Yields the app's test command and environment for a run of `classes` alone. The command stays as it is.
+
+    Gradle reads every script in its home: one there narrows the filter of every test task, and what the command
+    filters itself still holds. Maven's test plugin takes -Dtest from the JVM that Maven runs in; a -Dtest in the
+    command would win over it, so that one is taken out, and what it leaves out (`!*#huge`) stays out. A class
+    that a module does not have is no error. Tomcat's Ant build does the same with files in test.name.
+    """
+    steps = app["test"]
+    if classes is None:
+        yield steps, env
+        return
+    script = CACHE / "home" / app["name"] / ".gradle" / "init.d" / "ohmyrasp-chosen.gradle"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    names = ", ".join(f"'{name}'" for name in classes)
+    script.write_text("// Written by run.py for a run of the chosen test classes, and removed after it.\n"
+                      f"def chosen = [{names}]\n"
+                      "allprojects { tasks.withType(Test).configureEach { filter {\n"
+                      "    chosen.each { includeTestsMatching it }\n    failOnNoMatchingTests = false\n} } }\n")
+    left_out = re.findall(r"![\w.$*]*#\w+", steps if isinstance(steps, str) else " ".join(steps))
+    without = re.compile(r"""\s-Dtest(?:\.name)?=(?:'[^']*'|"[^"]*"|\S+)""")
+    steps = without.sub("", steps) if isinstance(steps, str) else [without.sub("", step) for step in steps]
+    maven = f"-Dtest={','.join([*classes, *left_out])} -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false"
+    ant = "-Dtest.name=" + ",".join(f"{name.replace('.', '/')}.java" for name in classes)
+    try:
+        yield steps, {**env, "MAVEN_OPTS": maven, "ANT_ARGS": ant}
+    finally:
+        script.unlink(missing_ok=True)
+
+
+def write_class_times(out: Path, files: list[Path], arm: str) -> None:
+    """classes.tsv: what each test class took in this arm. A nested class counts for the class it is in."""
+    rows: dict[str, list[float]] = {}
+    for path in files:
+        try:
+            root = ET.parse(path).getroot()
+        except ET.ParseError:
+            continue
+        if report_arm(root) not in (None, arm):
+            continue
+        for suite in [root, *root.iter("testsuite")] if root.tag != "testsuite" else [root]:
+            name = (suite.get("name") or "").split("$")[0]
+            if not name or suite.get("tests") is None:
+                continue
+            row = rows.setdefault(name, [0.0, 0, 0])
+            row[0] += float((suite.get("time") or "0").replace(",", ""))
+            row[1] += int(suite.get("tests"))
+            row[2] += int(suite.get("failures") or 0) + int(suite.get("errors") or 0)
+    (out / "classes.tsv").write_text("".join(f"{name}\t{seconds:.3f}\t{tests}\t{failed}\n"
+                                             for name, (seconds, tests, failed) in sorted(rows.items())))
+
+
 def test_command(steps, receipt_path="/ohmyrasp/out/test-steps.tsv"):
     """Run all declared commands and retain any failure independently of the final command."""
     if isinstance(steps, str):
@@ -739,20 +853,23 @@ def measure_arm(app: dict, arm: str, src: Path, agent: Path | None, fixture: dic
     for stale in report_files(src, app["reports"]):
         stale.unlink()
     factor = app["agent_timeout_factor"] if arm in AGENT_ARMS else 1
+    timeout = min(app["timeout_minutes"] * 60 * factor, app.get("limit") or float("inf"))
     identity = agent_identity(agent) if arm in AGENT_ARMS else None
     source_tree = None
     if archive:
         from evidence import tracked_source, write_json
         source_tree = tracked_source(src, archive.store)
     try:
-        run = docker_run(app, "test", arm, test_command(app["test"]), arm_environment(arm), src, out,
-                         agent if arm in AGENT_ARMS else None, int(app["timeout_minutes"] * 60 * factor), archive=archive)
+        with only_classes(app, app.get("only"), arm_environment(arm)) as (steps, environment):
+            run = docker_run(app, "test", arm, test_command(steps), environment, src, out,
+                             agent if arm in AGENT_ARMS else None, int(timeout), archive=archive)
     finally:
         if source_tree is not None:
             write_json(out / "source-tree.json", source_tree)
         if app.get("junit_platform_ids"):
             import platform_ids
             platform_ids.pack(out)
+    write_class_times(out, report_files(src, app["reports"]), arm)
     return summarize_arm(app, arm, src, out, agent, identity, run, archive, source_tree)
 
 
@@ -1069,8 +1186,16 @@ def main() -> None:
     parser.add_argument("--app", action="append", default=[], help="an app of apps.toml; repeat for several")
     parser.add_argument("--arm", action="append", default=[], choices=ARMS, help="default: baseline, block")
     parser.add_argument("--agent", type=Path, help="the universal agent JAR (also checks its identity with --report)")
+    parser.add_argument("--recorder", type=Path, help="the recording JAR for the record arm (default: beside the agent JAR)")
+    parser.add_argument("--chosen", action="store_true", help="run only the test classes of classes/<app>.txt")
+    parser.add_argument("--part", default="1/1", metavar="I/K", help="with --chosen: every K-th class of the list from the I-th on")
+    parser.add_argument("--limit", type=float, metavar="SECONDS",
+                        help="end an arm after so long, also when apps.toml gives it more time, and keep a thread dump in threads.txt")
+    parser.add_argument("--recheck", action="store_true",
+                        help="after an agent arm in which test classes failed, run just those in the baseline arm")
     preparation = parser.add_mutually_exclusive_group()
     preparation.add_argument("--skip-prepare", action="store_true", help="use the existing prepared checkout")
+    preparation.add_argument("--prepare-only", action="store_true", help="clone and build a new checkout, and stop there (for prepared.py pack)")
     preparation.add_argument("--fresh-prepare", action="store_true",
                              help="prepare a temporary clean checkout at the pinned commit using the existing dependency cache")
     parser.add_argument("--purge", action="store_true", help="remove the app's checkout and home afterwards")
@@ -1078,6 +1203,7 @@ def main() -> None:
     parser.add_argument("--report", action="store_true")
     parser.add_argument("--json", action="store_true", help="with --report: the rows as JSON")
     parser.add_argument("--archive-dir", type=Path, help="parent for immutable local run directories (git config ohmyrasp.evidenceDir)")
+    parser.add_argument("--no-archive", action="store_true", help="keep nothing but logs/corpus/<app>, whatever git config says")
     parser.add_argument("--label", help="human-readable experiment label in the local archive and SQLite index")
     parser.add_argument("--jfr", action=argparse.BooleanOptionalAction, default=None,
                         help="record each HotSpot JVM when archiving (git config ohmyrasp.evidenceJfr)")
@@ -1098,10 +1224,13 @@ def main() -> None:
         return
     if not options.app:
         fail("name an app with --app, or use --list or --report")
-    arms = options.arm or ["baseline", "block"]
+    arms = [] if options.prepare_only else options.arm or ["baseline", "block"]
     agent = (options.agent or DEFAULT_AGENT).resolve()
-    if any(arm in AGENT_ARMS for arm in arms) and not agent.is_file():
+    recorder = (options.recorder or agent.with_name("ohmyrasp-agent-recording.jar")).resolve()
+    if any(arm in AGENT_ARMS and arm != "record" for arm in arms) and not agent.is_file():
         fail(f"no agent JAR at {agent}; build :agents:all:agentAllJar or pass --agent")
+    if "record" in arms and not recorder.is_file():
+        fail(f"no recording JAR at {recorder}; build :agents:all:recordingAgentJar or pass --recorder")
     if set(options.app) - apps.keys():
         fail("unknown app in selection")
     if len(set(arms)) != len(arms) or len(set(options.app)) != len(options.app):
@@ -1109,7 +1238,7 @@ def main() -> None:
     for name in options.app:
         check_socket_access(apps[name])
     root = options.archive_dir
-    if root is None:
+    if root is None and not options.no_archive:
         configured = subprocess.run(["git", "config", "--path", "--get", "ohmyrasp.evidenceDir"],
                                     cwd=HERE, capture_output=True, text=True, check=False)
         if configured.returncode == 0:
@@ -1159,10 +1288,14 @@ def main() -> None:
             platform_ids.built_listener()
         for name in options.app:
             with lock_app(name, RESULTS, CACHE), measurement_slot(CACHE, host_budget().get("corpusMaxApps")), contextlib.ExitStack() as temporary:
-                app = apps[name]
+                app = {**apps[name], "only": chosen_classes(apps[name], options.part) if options.chosen else None, "limit": options.limit}
+                new = not (CACHE / "src" / name).exists()
+                if options.prepare_only and not new:
+                    fail(f"{name}: --prepare-only makes a new checkout; remove {CACHE / 'src' / name}")
                 cached = checkout(app)
                 src = cached
-                if options.fresh_prepare or (app["fresh_prepare"] and not options.skip_prepare):
+                # What was cloned just now is as clean as a clone of it.
+                if not new and (options.fresh_prepare or (app["fresh_prepare"] and not options.skip_prepare)):
                     folder = temporary.enter_context(tempfile.TemporaryDirectory(prefix=name + "-prepare-", dir=CACHE))
                     src = clean_template(cached, Path(folder) / "src", app)
                 if app["prepare"] and not options.skip_prepare:
@@ -1178,10 +1311,27 @@ def main() -> None:
                     if prepared["exit_code"] != 0:
                         fail(f"{name}: prepare failed ({prepared['exit_code']}), see {prepared['console']}")
                 for arm in arms:
-                    summary = run_arm(app, arm, src, agent, archive=archive)
+                    jar = recorder if arm == "record" else agent
+                    summary = run_arm(app, arm, src, jar, archive=archive)
                     print(f"{name} {arm}: exit {summary['exit_code']}, {summary['tests']['total']} testcases, "
                           f"{summary['tests']['failed']} failed, agent starts {summary['agent']['starts']}, "
                           f"{sum(g['count'] for g in summary['detections'])} detections, {summary['seconds']} s")
+                    failed = failed_classes(name, arm) if options.recheck and arm in AGENT_ARMS else []
+                    if failed:
+                        summary = run_arm({**app, "only": failed}, "baseline", src, None, archive=archive)
+                        print(f"{name} baseline of the {len(failed)} classes that failed: {summary['tests']['total']} testcases, "
+                              f"{summary['tests']['failed']} failed, {summary['seconds']} s")
+                        doubtful = failed_only_in(name, arm)
+                        if doubtful:
+                            # The first results stay where they are, and these go beside them.
+                            results, first = RESULTS / name / arm, RESULTS / name / "first"
+                            results.rename(first)
+                            summary = run_arm({**app, "only": doubtful}, arm, src, jar, archive=archive)
+                            shutil.rmtree(RESULTS / name / "again", ignore_errors=True)
+                            results.rename(RESULTS / name / "again")
+                            first.rename(results)
+                            print(f"{name} {arm} of the {len(doubtful)} classes that failed only there: {summary['tests']['total']} testcases, "
+                                  f"{summary['tests']['failed']} failed, {summary['seconds']} s")
                 if options.purge:
                     for path in (cached, CACHE / "home" / name):
                         shutil.rmtree(path, ignore_errors=True)

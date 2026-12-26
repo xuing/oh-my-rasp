@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Run every rule case in java-agent/rules/cases on the packaged agent and compare each engine's effect and rule id.
+"""Run every rule case in java-agent/rules/cases on the packaged agent and compare its answer and its rule.
 
-A case counts only when the line under test started in its JVM: the driver reports the line the launcher
-published (system property ohmyrasp.agent.line) and the line's own start output must be in the JVM's
-output or event file, or the case is broken. The events a case is judged on are the ones written between
-the driver's marks around the operation, not everything in the event file.
+A case counts only when the agent started in its JVM: the driver reports the state the launcher published
+(system property ohmyrasp.agent.state), which must be installed, and the agent's own start line must be in the
+JVM's output, or the case is broken. The events a case is judged on are the ones written between the driver's
+marks around the operation, not everything in the event file.
 
 Each case JVM also logs class loading (-verbose:class on Java 8, -Xlog:class+load on 9 and later), and the
 driver loads a marker class at each end of the operation. A class of the agent (io.ohmyrasp.agent.) that
 loads between the marks loaded inside a hook or a transformer, inside the JDK call the hook instruments,
-where loading a class can re-enter the hook: the case fails and names the class, on every line, since each loads at
-start, from the list in its JAR, what its hooks use. A lambda's hidden class (Foo$$Lambda/0x...) cannot be on a list,
+where loading a class can re-enter the hook: the case fails and names the class, since the agent loads at start,
+from the list in its JAR, what its hooks use. A lambda's hidden class (Foo$$Lambda/0x...) cannot be on a list,
 because it does not exist until its call site first runs. The probe counts these per source class and fails a case
-when either engine links one during the operation.
+that links one during the operation.
 
 A case with a request body is also broken when an event carries text of that body other than the one input field
 the event names as matched (its input_field and input_value details). The texts looked for are every key and value of
@@ -50,7 +50,7 @@ from urllib.parse import parse_qsl, quote, quote_plus, unquote, unquote_plus
 HERE = Path(__file__).resolve().parent
 COMMON = HERE.parent / "common"
 sys.path.insert(0, str(COMMON))
-import agent_track  # noqa: E402
+import agent_jvm  # noqa: E402
 import rule_cases  # noqa: E402
 from servlet_fixture import api_jar  # noqa: E402
 
@@ -63,15 +63,15 @@ LOADED = re.compile(r"^\[Loaded (\S+) from |\[class,load\]\s+(\S+)")
 LOAD_THREAD = re.compile(r"^\[[^\]]*\]\[(\d+)\]")
 LOAD_SOURCE = re.compile(r"(?: from | source: )(.*?)\]?$")
 MARKS = ("RuleCaseDriver$OperationStart", "RuleCaseDriver$OperationEnd")
-# The guard fails a case on both families: a named class of the agent that loads during the operation is a
-# class missing from the line's preload list. A lambda's hidden class is reported separately, and fails a case
-# on both engines. A lambda linked at startup does not count as a load during the operation.
-ENFORCED_ENGINES = ("backport", "primary")
-ENFORCED_HIDDEN = ENFORCED_ENGINES
+# The class that calls the library of an operation, by the library or by the operation. The Java sources are in library/.
+LIBRARY_CLASSES = {"commons-text": "CommonsText", "fastjson": "Fastjson", "freemarker": "Freemarker", "groovy": "Groovy", "h2": "H2",
+                   "commons-jxpath": "JxPath", "log4j-core": "Log4j", "ognl": "Ognl", "rhino": "Rhino", "snakeyaml": "SnakeYaml",
+                   "spring-expression": "Spel", "unboundid-ldapsdk": "UnboundId", "velocity-engine-core": "Velocity", "velocity.merge": "VelocityTemplate", "xstream": "Xstream"}
+# A named class of the agent that loads during the operation is a class missing from the agent's preload list. A
+# lambda's hidden class is reported separately. A lambda linked at startup does not count as a load during the operation.
 HIDDEN = re.compile(r"^(.*)\$\$Lambda(\$\d+)?/(0x[0-9a-f]+|\d+)$")
 
 
-CANARY = "hunter2-Secret"
 # Detail keys whose values are a rule's own constants (BodyEvidence.RULE_CONSTANTS): not request text.
 RULE_CONSTANTS = {"decision_basis", "policy_basis", "process_operation", "argument_count", "multipart_source",
                   "archive_policy_sha256", "kind"}
@@ -86,7 +86,7 @@ PIECE = 3
 
 def body_parts(body: str, content_type: str) -> tuple[list[str], list[str]]:
     """The keys and values of a request body (see the module docstring)."""
-    keys, values = [], [CANARY]
+    keys, values = [], [rule_cases.CANARY]
     try:
         document = json.loads(body)
     except ValueError:
@@ -176,15 +176,13 @@ def event_texts(event: dict) -> tuple[list[tuple[str, str]], bool]:
 
 def body_text_in_events(case: rule_cases.Case, events: list[dict]) -> str | None:
     """The first body text an event carries, as 'rule: where carries text', or None."""
-    request = case.request or {}
-    if "body" not in request:
+    sent = rule_cases.sent(case.request) if case.request is not None else None
+    if sent is None or sent.body is None:
         return None
-    headers = request.get("headers") or {}
-    content_type = next((v for k, v in headers.items() if k.lower() == "content-type"), "")
-    keys, values = body_parts(request["body"], content_type)
+    content_type = next((v for k, v in sent.headers if k.lower() == "content-type"), "")
+    keys, values = body_parts(case.request.get("body", sent.body), content_type)
     # What the case's request line and headers hold is not the body's: an event may show it.
-    own = " ".join([str(request.get(k, "")) for k in ("method", "uri", "query")]
-                   + [f"{k} {v}" for k, v in headers.items()]).lower()
+    own = " ".join([sent.method, sent.uri, sent.query or ""] + [f"{k} {v}" for k, v in sent.headers]).lower()
     whole = set()
     for text in keys + values:
         whole |= transformations(text)
@@ -258,12 +256,6 @@ def late_agent_classes(text: str) -> LateLoads | None:
     return LateLoads(tuple(named), tuple(hidden), where)
 
 
-def engine_of(agent: Path) -> tuple[str, str | None]:
-    """("backport", "8"|"11"|"17") or ("primary", None): the line probes/run.py names, or the one line the JAR holds."""
-    track = agent_track.track(agent)
-    return ("backport", track) if track else ("primary", None)
-
-
 @dataclass
 class Actual:
     effect: str            # block | log | none, or broken
@@ -276,51 +268,52 @@ class Actual:
 
 
 def spec_lines(case: rule_cases.Case, tmp: Path, classes: Path) -> str:
-    def sub(value: str) -> str:
-        return value.replace("{tmp}", str(tmp)).replace("{classes}", str(classes))
-
-    pairs: list[tuple[str, str]] = [("via", case.via), ("tmp", str(tmp)), ("classes", str(classes))]
+    pairs: list[tuple[str, str]] = [("tmp", str(tmp)), ("classes", str(classes))]
     if case.op:
         pairs.append(("op", case.op))
+    if case.op in rule_cases.LIBRARIES:
+        pairs.append(("library", LIBRARY_CLASSES.get(case.op) or LIBRARY_CLASSES[rule_cases.LIBRARIES[case.op]]))
     for key, value in case.args.items():
-        if isinstance(value, list):
-            pairs += [(f"{key}.{i}", sub(v)) for i, v in enumerate(value)]
-        else:
-            pairs.append((key, sub(value)))
+        pairs += [(f"{key}.{i}", v) for i, v in enumerate(value)] if isinstance(value, list) else [(key, value)]
     if case.completes_with:
         pairs.append(("completes_with", ",".join(case.completes_with)))
-    if case.request:
-        r = case.request
-        pairs += [("request.method", r["method"]), ("request.uri", sub(r["uri"]))]
-        query = r.get("query")
-        if query is not None:
-            pairs.append(("request.query", sub(query)))
-        if "body" in r:
-            pairs += [("request.body", sub(r["body"]) * r.get("body_repeat", 1)),
-                      ("request.bodyApi", r.get("body_api", "stream")), ("request.bodyRead", r.get("body_read", "all"))]
-            if "body_chunk" in r:
-                pairs.append(("request.bodyChunk", str(r["body_chunk"])))
-        params = r.get("params")
-        if params is None:
-            params = {}
-            for name, value in parse_qsl(sub(query or ""), keep_blank_values=True):
-                params.setdefault(name, []).append(value)
-        for prefix, table in (("param", params), ("header", r.get("headers", {})), ("attr", r.get("attributes", {}))):
-            index = 0
-            for name, values in table.items():
-                for value in ([values] if isinstance(values, str) else values):
-                    pairs += [(f"{prefix}.{index}.name", name), (f"{prefix}.{index}.value", sub(value))]
-                    index += 1
-    return "".join(f"{k}={v.encode().hex()}\n" for k, v in pairs)
+    sent = rule_cases.sent(case.request) if case.request is not None else None
+    if sent:
+        pairs += [("request.method", sent.method), ("request.uri", sent.uri),
+                  ("request.address", case.request.get("address", "203.0.113.9"))]
+        if sent.query is not None:
+            pairs.append(("request.query", sent.query))
+        if sent.body is not None:
+            pairs.append(("request.body", sent.body))
+        if "body_api" in case.request:
+            pairs.append(("request.reader", ""))
+        if "body_chunk" in case.request:
+            pairs.append(("request.chunk", str(case.request["body_chunk"])))
+        if case.request.get("client") == "let-in":
+            pairs.append(("request.let-in", ""))
+        if case.request.get("client") == "stranger":
+            pairs.append(("login", "org.springframework.security.core.context.SecurityContextHolder"))
+        attributes = list(case.request.get("attributes", {}).items())
+        for prefix, entries in (("param", sent.params), ("header", sent.headers), ("attribute", attributes)):
+            for i, (name, value) in enumerate(entries):
+                pairs += [(f"{prefix}.{i}.name", name), (f"{prefix}.{i}.value", value)]
+    body = sent.body if sent and sent.body else ""
+    fill = lambda text: text.replace("{body}", body).replace("{tmp}", str(tmp)).replace("{classes}", str(classes))  # noqa: E731
+    return "".join(f"{key}={fill(value).encode().hex()}\n" for key, value in pairs)
 
 
-def run_case(case, agent, classpath, classes, work, track, major) -> tuple[Actual, str]:
-    tmp = work / "cases" / f"{case.file}--{case.name}"
+def run_case(case, agent, classpath, libraries, classes, work, major) -> tuple[Actual, str]:
+    tmp = work / "cases" / f"{case.rule}--{case.name}"
     tmp.mkdir(mode=0o700)
     for name in case.setup.get("files", []):
         path = Path(name.replace("{tmp}", str(tmp)))
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("rule case fixture\n")
+    if case.op in rule_cases.LIBRARIES:
+        jars = sorted((libraries / rule_cases.LIBRARIES[case.op]).glob("*.jar"))
+        classpath = os.pathsep.join((classpath, *map(str, jars)))
+    if case.request and case.request.get("client") == "stranger":
+        classpath = os.pathsep.join((classpath, str(work / "stranger")))
     if case.stubs:
         stub_dir = tmp / "stubs"
         sources = []
@@ -344,7 +337,11 @@ def run_case(case, agent, classpath, classes, work, track, major) -> tuple[Actua
     if case.control:
         # Daemon-managed: the agent reads the control document at start, as it reads the daemon's.
         control = tmp / "control.json"
-        control.write_text(json.dumps({"mode": "block", **case.control}, indent=2) + "\n")
+        members = {"mode": "block", **case.control}
+        # The document carries the policy as the text that the control plane signed for.
+        if "policy" in members:
+            members["policy"] = json.dumps(members["policy"])
+        control.write_text(json.dumps(members, indent=2) + "\n")
         control.chmod(0o600)
         settings = ["-Dohmyrasp.standalone=false", f"-Dohmyrasp.control={control}"]
     else:
@@ -364,24 +361,21 @@ def run_case(case, agent, classpath, classes, work, track, major) -> tuple[Actua
     if run.returncode or not result_lines:
         return Actual("broken", None, (), f"driver exited {run.returncode}"), output
     result = dict(part.split("=", 1) for part in result_lines[-1].split("\t")[1:])
-    logged = log.read_bytes() if log.exists() else b""
-    not_started = agent_not_started(track, result, output + logged.decode(errors="replace"))
+    not_started = agent_not_started(result, output)
     if not_started:
         return Actual("broken", None, (), not_started), output
+    logged = log.read_bytes() if log.exists() else b""
     events = []
     # Only what the operation wrote: an event from before the driver marked its start (the agent's startup, a
     # class the JVM loaded on the way) belongs to nothing the case did.
     start, end = int(result["log_start"]), int(result["log_end"])
     for line in logged[start:end].decode().splitlines():
         event = json.loads(line)
-        if event.get("kind") == "detection" or event.get("event") == "ohmyrasp-detection":
+        if event.get("kind") == "detection":
             events.append(event)
-    prefix = f"java{track}_" if track else ""
-
-    def family(rule: str) -> str:
-        return rule[len(prefix):] if prefix and rule.startswith(prefix) else rule
-
-    actual = classify(case, result, [(family(e["algorithm"]), e["action"]) for e in events])
+    actual = classify(case, result, [(e["algorithm"], e["action"]) for e in events])
+    if failures := agent_jvm.own_failures(log):
+        actual = Actual("broken", actual.rule, actual.also, "the agent itself failed: " + "; ".join(failures))
     leak = body_text_in_events(case, events)
     if leak:
         actual = Actual("broken", actual.rule, actual.also, f"an event carries request-body text ({leak})")
@@ -394,17 +388,13 @@ def run_case(case, agent, classpath, classes, work, track, major) -> tuple[Actua
     return actual, output
 
 
-def agent_not_started(track: str | None, result: dict, text: str) -> str | None:
-    """Why the line under test did not start in this JVM, or None when it did. A JVM without the agent lets
-    everything through, so a case that expects "none" would otherwise pass on a launcher that skipped or failed."""
-    expected = agent_track.PRIMARY if track is None else track
-    name = agent_track.LINE_NAMES[expected]
-    if result.get("agent_line") != name:
-        return (f"the {name} line did not start: the launcher published ohmyrasp.agent.line="
-                f"'{result.get('agent_line', '')}' (no agent, or another line)")
-    started = {agent_track.start_track(line) for line in text.splitlines()}
-    if expected not in started:
-        return f"the {name} line published its name but its start line is in neither the JVM's output nor the event file"
+def agent_not_started(result: dict, output: str) -> str | None:
+    """Why the agent did not start in this JVM, or None when it did. A JVM without the agent lets everything
+    through, so a case that expects "none" would otherwise pass on a launcher that skipped or failed."""
+    if result.get("agent_state") != "installed":
+        return f"the agent did not start: the launcher published ohmyrasp.agent.state='{result.get('agent_state', '')}'"
+    if not agent_jvm.starts(output):
+        return "the launcher published that the agent is installed, but the agent's start line is not in the JVM's output"
     return None
 
 
@@ -420,13 +410,15 @@ def classify(case, result: dict, events: list[tuple[str, str]]) -> Actual:
 
 def effect_of(case, result: dict, events: list[tuple[str, str]]) -> Actual:
     entry, handler, op, ending = result.get("entry"), result.get("handler"), result.get("op"), result.get("ending", "")
-    if case.via == "sink":
+    if case.request is None:
         outcome, note = op, ending
     elif handler == "yes" and result.get("body", "").startswith("blocked"):
         # The agent's exception ended the application's own read of the body: the read decided the body.
         outcome, note = "blocked", f"in the handler, while it read the body ({result['body']})"
+    elif handler == "yes" and op == "not-run" and entry == "blocked":
+        outcome, note = "blocked", f"in the handler, while it asked for the parameters ({result.get('entry_ending', '')})"
     elif handler == "yes":
-        outcome, note = ("ran", "handler ran") if case.via == "request" else (op, f"in the handler: {ending}")
+        outcome, note = ("ran", "handler ran") if case.op is None else (op, f"in the handler: {ending}")
         if "body" in result:
             note += f", body {result['body']}"
     elif entry in ("blocked", "blocked-redirect"):
@@ -463,59 +455,42 @@ def effect_of(case, result: dict, events: list[tuple[str, str]]) -> Actual:
     return Actual("none", None, (), note)
 
 
-def matches(expect: rule_cases.Expect, actual: Actual) -> bool:
-    if actual.effect == "broken":
+def matches(case: rule_cases.Case, actual: Actual) -> bool:
+    if actual.effect != case.effect or set(case.rules) != ({actual.rule, *actual.also} if actual.rule else set()):
         return False
-    if expect.effect in ("none", "unreachable"):
-        return actual.effect == "none"
-    if expect.effect != actual.effect:
-        return False
-    return {expect.rule, *expect.also} == {actual.rule, *actual.also} and (
-        expect.rule == actual.rule or expect.effect == "log")
+    # Only one rule can stop an operation. Of rules that record it, any may come first.
+    return case.effect != "block" or actual.rule == case.rule
 
 
-def describe(expect: rule_cases.Expect | Actual) -> str:
-    text = expect.effect + (f" {expect.rule}" if expect.rule else "")
-    return text + (f" (also {', '.join(expect.also)})" if expect.also else "")
-
-
-def as_toml(case, engine: str, actual: Actual) -> str:
-    lines = [f"# {case.id}: {actual.note}", f"[case.{engine}]", f'effect = "{actual.effect}"']
-    if actual.rule:
-        lines.append(f'rule = "{actual.rule}"')
-    if actual.also:
-        lines.append("also = [" + ", ".join(f'"{r}"' for r in actual.also) + "]")
-    old = case.expect[engine]
-    if old.why and actual.effect != "block":
-        lines.append(f"why = {json.dumps(old.why)}")
-    return "\n".join(lines)
+def describe(effect: str, rules: tuple[str, ...]) -> str:
+    return " ".join((effect, ", ".join(rules))).strip()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("agent", type=Path)
     parser.add_argument("--api-dir", type=Path, help="directory holding the staged servlet API JAR")
-    parser.add_argument("--file", action="append", default=[], help="run only this case file (rule id); repeatable")
+    parser.add_argument("--libraries", type=Path, required=True, help="directory holding the staged libraries, each in its own directory")
+    parser.add_argument("--file", action="append", default=[], help="run only the cases of this rule; repeatable")
     parser.add_argument("--case", action="append", default=[], help="run only cases with this name; repeatable")
     parser.add_argument("--print-actual", action="store_true",
-                        help="print what this engine did for each case as a [case.<engine>] table, and do not fail")
+                        help="print what the agent answered to each case, tab-separated, and do not fail")
     parser.add_argument("--benign-only", action="store_true", help="only replay normal application cases")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 4, help="driver JVMs at once")
     parser.add_argument("--cases-dir", type=Path, default=rule_cases.CASES, help=argparse.SUPPRESS)
     args = parser.parse_args()
     agent = args.agent.resolve(strict=True)
-    engine, track = engine_of(agent)
     cases = rule_cases.load(args.cases_dir)
     if args.benign_only:
         cases = [c for c in cases if c.kind == "benign"]
-    known_files = {c.file for c in cases}
+    known_files = {c.rule for c in cases}
     unknown = [f for f in args.file if f not in known_files]
     if unknown:
         raise SystemExit(f"no case file {', '.join(unknown)} in {args.cases_dir}")
-    cases = [c for c in cases if (not args.file or c.file in args.file) and (not args.case or c.name in args.case)]
+    cases = [c for c in cases if (not args.file or c.rule in args.file) and (not args.case or c.name in args.case)]
     if not cases:
         raise SystemExit("no case selected")
-    major = agent_track.java_major()
+    major = agent_jvm.java_major()
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="rule-cases-") as directory:
         work = Path(directory)
@@ -524,28 +499,25 @@ def main():
         (work / "cases").mkdir(mode=0o700)
         classes, remote = work / "classes", work / "remote"
         api = api_jar("javax", work, args.api_dir)
-        for output, sources, extra in ((classes, ["RuleCaseDriver.java", "StubStatement.java", "ManagementCases.java", "RegistryReports.java",
-                                                  "fixture/ldap/ldapURLContextFactory.java"], ["-cp", str(api)]),
-                                       (remote, ["RemoteGreeting.java"], [])):
+        jars = os.pathsep.join(map(str, [api, *args.libraries.glob("*/*.jar")]))
+        for output, sources, options in ((classes, [*HERE.glob("*.java"), *HERE.glob("library/*.java"), *HERE.glob("fixture/ldap/*.java"), *HERE.glob("fixture/server/*.java")], ["-cp", jars]),
+                                         (remote, [HERE / "remote/RemoteGreeting.java"], []),
+                                         (work / "stranger", HERE.glob("fixture/stranger/*.java"), [])):
             output.mkdir()
-            compiled = subprocess.run(["javac", *extra, "-d", str(output), *(str(HERE / s) for s in sources)],
-                                      capture_output=True, text=True)
+            compiled = subprocess.run(["javac", "-nowarn", "-proc:none", *options, "-d", str(output), *map(str, sources)], capture_output=True, text=True)
             if compiled.returncode:
                 raise SystemExit(compiled.stdout + compiled.stderr)
         classpath = os.pathsep.join((str(classes), str(api)))
         with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-            results = list(pool.map(lambda c: run_case(c, agent, classpath, remote, work, track, major), cases))
+            results = list(pool.map(lambda c: run_case(c, agent, classpath, args.libraries.resolve(), remote, work, major), cases))
         failures = 0
         late_failures = 0
         late_by_class: dict[str, list[str]] = {}
         hidden_by_source: dict[str, list[int]] = {}   # per source class, how many hidden classes each case loaded
         hidden_cases: dict[str, list[str]] = {}
-        enforced = engine in ENFORCED_ENGINES
-        hidden_enforced = engine in ENFORCED_HIDDEN
         for case, (actual, output) in zip(cases, results):
-            expect = case.expect[engine]
             if args.print_actual:
-                print(as_toml(case, engine, actual) + "\n")
+                print(case.id, case.kind, describe(actual.effect, (actual.rule, *actual.also) if actual.rule else ()), actual.note, sep="\t")
                 continue
             late = list(dict.fromkeys(actual.late))
             for name in late:
@@ -553,39 +525,35 @@ def main():
             for source in dict.fromkeys(actual.hidden):
                 hidden_by_source.setdefault(source, []).append(actual.hidden.count(source))
                 hidden_cases.setdefault(source, []).append(case.id)
-            if late and enforced:
+            if late:
                 late_failures += 1
                 where = actual.late_where or {}
                 print(f"LATE {case.id}: agent classes loaded during the operation: "
                       + ", ".join(f"{name} ({where[name]})" if name in where else name for name in late))
-            if actual.hidden and hidden_enforced:
+            if actual.hidden:
                 late_failures += 1
                 print(f"HIDDEN {case.id}: lambda classes created during the operation, from: "
                       f"{', '.join(dict.fromkeys(actual.hidden))}")
-            if not matches(expect, actual):
+            if not matches(case, actual):
                 failures += 1
-                print(f"FAIL {case.id} ({case.kind}, via {case.via}) on the {engine}\n"
-                      f"  declared: {describe(expect)}\n  actual:   {describe(actual)}\n  ended:    {actual.note}")
+                print(f"FAIL {case.id} ({case.kind})\n  expected: {describe(case.effect, case.rules)}\n"
+                      f"  answered: {describe(actual.effect, (actual.rule, *actual.also) if actual.rule else ())}\n  ended:    {actual.note}")
                 if actual.effect == "broken" and output.strip():
                     print("  driver output:\n    " + "\n    ".join(output.strip().splitlines()[-15:]))
     elapsed = time.monotonic() - started
-    label = f"{engine}{' java' + track if track else ''}"
     if args.print_actual:
-        print(f"# {len(cases)} case(s) on the {label} agent in {elapsed:.1f}s")
+        print(f"# {len(cases)} case(s) in {elapsed:.1f}s")
         return
-    print(f"{len(cases) - failures}/{len(cases)} rule case(s) matched on the {label} agent in {elapsed:.1f}s "
-          f"({args.jobs} at once)")
+    print(f"{len(cases) - failures}/{len(cases)} rule case(s) matched in {elapsed:.1f}s ({args.jobs} at once)")
     affected = len({case_id for ids in late_by_class.values() for case_id in ids})
-    print(f"{len(late_by_class)} agent class(es) loaded during an operation, in {affected} of {len(cases)} case(s)"
-          + ("" if enforced else f"; reported, not enforced on the {engine} line (see ENFORCED_ENGINES)"))
+    print(f"{len(late_by_class)} agent class(es) loaded during an operation, in {affected} of {len(cases)} case(s)")
     for name, ids in sorted(late_by_class.items()):
         print(f"  late {name}: {len(ids)} case(s), first {ids[0]}")
     # The most hidden classes one case loaded from a source class is the least number of lambda sites it has that
     # the cases reach; the same class from two cases may be two sites or one.
     sites = {source: max(counts) for source, counts in hidden_by_source.items()}
     print(f"{sum(sites.values())} hidden lambda class(es) at least, from {len(sites)} source class(es), created during "
-          "an operation" + ("" if hidden_enforced else f"; reported, not enforced on the {engine} line "
-                                                       "(see ENFORCED_HIDDEN)"))
+          "an operation")
     for source, count in sorted(sites.items()):
         print(f"  hidden {source}: {count} lambda class(es) in one case, {len(hidden_cases[source])} case(s), "
               f"first {hidden_cases[source][0]}")

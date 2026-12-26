@@ -5,14 +5,15 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-ohmyrasp_build :agents:java17:agentJava17Jar
+source acceptance/lib/events.sh
+ohmyrasp_build :agents:all:agentAllJar
 
 image="${OHMYRASP_VULHUB_TEAMCITY_27198_IMAGE:-vulhub/teamcity:2023.11.3}"
 baseline_name="${OHMYRASP_VULHUB_TEAMCITY_27198_BASELINE_NAME:-ohmyrasp-vulhub-teamcity-27198-baseline}"
 protected_name="${OHMYRASP_VULHUB_TEAMCITY_27198_PROTECTED_NAME:-ohmyrasp-vulhub-teamcity-27198-protected}"
 baseline_port="${OHMYRASP_VULHUB_TEAMCITY_27198_BASELINE_PORT:-19198}"
 protected_port="${OHMYRASP_VULHUB_TEAMCITY_27198_PROTECTED_PORT:-19199}"
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java17/build/libs/ohmyrasp-agent-java17.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-teamcity-2024-27198-java17-baseline"
 protected_dir="logs/vulhub-teamcity-2024-27198-java17-protected"
 payload_dir="logs/vulhub-teamcity-2024-27198-java17-payload"
@@ -58,7 +59,8 @@ wait_for_teamcity() {
   for attempt in $(seq 1 180); do
     status="$(curl_status "${dir}/ready-${attempt}.response" "http://127.0.0.1:${port}/login.html")"
     printf 'ready_attempt=%s status=%s\n' "$attempt" "$status" >> "${dir}/attempts.log"
-    if [[ "$status" == "200" ]]; then
+    # The image makes its administrator, whom the attack needs, only some time after the first page is there.
+    if [[ "$status" == "200" ]] && docker logs "$name" 2>&1 | grep -F 'Admin user created' >/dev/null; then
       return
     fi
     if ! docker ps --filter "name=${name}" --filter status=running --format '{{.Names}}' \
@@ -93,42 +95,19 @@ write_user_payload() {
 }
 
 detection_count() {
-  grep -Fc '"event":"ohmyrasp-detection"' "$protected_log" 2>/dev/null || true
-}
-
-internal_forward_block_count() {
-  grep -Ec '"algorithm":"java17_request_internal_forward".*"action":"block"' \
-    "$protected_log" 2>/dev/null || true
+  grep -Fc '"kind":"detection"' "$protected_log" 2>/dev/null || true
 }
 
 wait_for_protected_startup() {
   for attempt in $(seq 1 120); do
-    if grep -Fq '"event":"ohmyrasp-java17-agent-start"' "$protected_log" \
-      && grep -Fq '"request_hook":"installed"' "$protected_log"; then
+    if ohmyrasp_agent_started "$protected_log"; then
       printf 'agent_start_attempt=%s\n' "$attempt" >> "${protected_dir}/attempts.log"
       return
     fi
     sleep 1
   done
   cat "$protected_log" >&2 || true
-  echo "missing Java 17 startup/request-hook marker for protected TeamCity" >&2
-  exit 1
-}
-
-wait_for_internal_forward_block() {
-  local previous="$1"
-  local count
-  for attempt in $(seq 1 30); do
-    count="$(internal_forward_block_count)"
-    if (( count > previous )); then
-      printf 'internal_forward_block_attempt=%s count=%s\n' "$attempt" "$count" \
-        >> "${protected_dir}/attempts.log"
-      return
-    fi
-    sleep 1
-  done
-  cat "$protected_log" >&2 || true
-  echo "missing java17_request_internal_forward block event for TeamCity CVE-2024-27198" >&2
+  echo "missing agent start event for protected TeamCity" >&2
   exit 1
 }
 
@@ -166,12 +145,11 @@ run_baseline() {
 
 run_protected() {
   local status
-  local before
   docker run -d --name "$protected_name" \
     -p "${protected_port}:8111" \
     -e "TEAMCITY_SERVER_OPTS=${teamcity_opts}" \
-    -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java17.jar -Dohmyrasp.java17.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java17.block=true" \
-    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java17.jar:ro" \
+    -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
+    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
     -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
     "$image" >/dev/null
 
@@ -191,7 +169,6 @@ run_protected() {
     exit 1
   fi
 
-  before="$(internal_forward_block_count)"
   status="$(curl_status "${protected_dir}/users-blocked.response" \
     "http://127.0.0.1:${protected_port}${exploit_path}")"
   if [[ "$status" == "200" ]] && grep -Fq '<users count=' "${protected_dir}/users-blocked.response"; then
@@ -199,9 +176,9 @@ run_protected() {
     echo "protected TeamCity CVE-2024-27198 still exposed unauthenticated users XML" >&2
     exit 1
   fi
-  wait_for_internal_forward_block "$before"
+  OHMYRASP_EVENT_TEXT='"method":"GET"' \
+    ohmyrasp_expect_block "$protected_log" "TeamCity CVE-2024-27198, reading the users" mislead_check
 
-  before="$(internal_forward_block_count)"
   status="$(curl_status "${protected_dir}/create-admin-blocked.response" \
     -H "Content-Type: application/json" \
     --data-binary "@${payload_dir}/protected-user.json" \
@@ -211,7 +188,8 @@ run_protected() {
     echo "protected TeamCity CVE-2024-27198 still accepted unauthenticated admin creation" >&2
     exit 1
   fi
-  wait_for_internal_forward_block "$before"
+  OHMYRASP_EVENT_TEXT='"method":"POST"' \
+    ohmyrasp_expect_block "$protected_log" "TeamCity CVE-2024-27198, creating an administrator" mislead_check
 }
 
 mkdir -p "$baseline_dir" "$protected_dir" "$payload_dir"

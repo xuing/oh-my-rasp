@@ -35,7 +35,7 @@ public final class AgentPolicy {
       int canaryPercent,
       List<PolicyRule> rules,
       PolicyConfig config, String rawJson) {
-    this.declarativeRules = DeclarativeRuleEngine.fromControlAndPolicy(null, rawJson);
+    this.declarativeRules = DeclarativeRuleEngine.fromPolicy(rawJson);
     this.loaded = loaded;
     this.version = version;
     this.status = status == null ? "" : status;
@@ -44,7 +44,7 @@ public final class AgentPolicy {
     this.config = config == null ? PolicyConfig.empty() : config;
     boolean active = !"empty".equalsIgnoreCase(this.status);
     this.responseInspectionEnabled =
-        active && (matchesAnyRule(this.rules, "response_dataLeak") || matchesAnyRule(this.rules, "xss_echo"));
+        active && matchesAnyRule(this.rules, "response_dataLeak");
     this.sqlRegexSelected = active && matchesAnyRule(this.rules, "sql_regex");
     this.sqlExceptionSelected = active && matchesAnyRule(this.rules, "sql_exception");
     this.evalRegexSelected = active && matchesAnyRule(this.rules, "eval_regex");
@@ -114,7 +114,7 @@ public final class AgentPolicy {
     return matchesAnyRule(rules, algorithm);
   }
 
-  /** Fast precomputed guard for response-body hooks ({@code response_dataLeak} / {@code xss_echo}). */
+  /** Fast precomputed guard for response-body hooks ({@code response_dataLeak}). */
   public boolean responseInspectionEnabled() {
     return responseInspectionEnabled;
   }
@@ -365,14 +365,14 @@ public final class AgentPolicy {
         return null;
       }
       String hook = normalize(detection.hook());
-      if (blockProcessExecution && ("command".equals(hook) || "process".equals(hook))) {
+      if (blockProcessExecution && ("command".equals(hook) || "process".equals(hook) || "attack".equals(hook))) {
         return detection.withAction("block");
       }
       if (blockReflectionAbuse
           && ("eval".equals(hook)
-              || "ognl".equals(hook)
+              || "expression".equals(hook)
               || "deserialization".equals(hook)
-              || "jndi".equals(hook))) {
+              || "classloader".equals(hook))) {
         return detection.withAction("block");
       }
       return null;

@@ -1,0 +1,275 @@
+# Statements that products made while people worked with them (acceptance/everyday), beside the queries of the corpus: up to five for
+# each phrase that has ever stopped one. \n in a line is the end of a line. PhrasesTest judges them.
+
+# activemq
+INSERT INTO items (name, count) VALUES (?, ?)
+SELECT id, name FROM items WHERE id = ?
+
+# cloudbeaver
+SELECT    attempt.AUTH_STATUS,    attempt.CREATE_TIME FROM    CB_AUTH_ATTEMPT attempt        JOIN    CB_AUTH_ATTEMPT_INFO info ON attempt.AUTH_ID = info.AUTH_ID WHERE AUTH_PROVIDER_ID = ? AND AUTH_USERNAME = ? AND attempt.CREATE_TIME > ? ORDER BY attempt.CREATE_TIME DESC LIMIT 10 OFFSET 0
+SELECT    attempt.AUTH_STATUS,    attempt.CREATE_TIME FROM    {table_prefix}CB_AUTH_ATTEMPT attempt        JOIN    {table_prefix}CB_AUTH_ATTEMPT_INFO info ON attempt.AUTH_ID = info.AUTH_ID WHERE AUTH_PROVIDER_ID = ? AND AUTH_USERNAME = ? AND attempt.CREATE_TIME > ? ORDER BY attempt.CREATE_TIME DESC LIMIT 10 OFFSET 0
+SELECT * FROM pg_catalog.pg_enum WHERE 1<>1 LIMIT 1
+SELECT 1 FROM CB_AUTH_SUBJECT WHERE SUBJECT_ID=?
+SELECT 1 FROM {table_prefix}CB_AUTH_SUBJECT WHERE SUBJECT_ID=?
+SELECT COUNT(*) FROM (WITH small AS (SELECT * FROM goods WHERE size < 5) SELECT name, price * 2 AS "twice the price" FROM small WHERE name LIKE '%O''Brien%' OR price > 1 ) dbvrcnt
+SELECT USER_ID FROM CB_USER WHERE USER_ID IN (?)
+SELECT USER_ID FROM {table_prefix}CB_USER WHERE USER_ID IN (?)
+SELECT USER_ID,TEAM_ID,TEAM_ROLE,GRANT_TYPE,GRANTED_BY FROM CB_USER_TEAM WHERE USER_ID IN (?)
+SELECT reltype FROM pg_catalog.pg_class WHERE 1<>1 LIMIT 1
+SELECT reset_val FROM pg_settings WHERE name = 'search_path'
+select name, price, 'a; "b", c' as more from goods order by id
+update goods set state = 'open' where name like 'Tea%' and price between 1 and 100
+with small as (select * from goods where size < 5) select name, price * 2 as "twice the price" from small where name like '%O''Brien%' or price > 1
+
+# dataease
+ALTER TABLE  `core_font` ADD COLUMN `size_type` varchar(255) NULL AFTER `size`
+ALTER TABLE `per_auth_busi_role`     ADD COLUMN `ext` int(0) NOT NULL DEFAULT 0 COMMENT '独立权限' AFTER `inherit`
+ALTER TABLE `visualization_link_jump_info`     ADD COLUMN `window_size` varchar(255) NULL DEFAULT 'middle' COMMENT '窗口大小large middle small'
+ALTER TABLE `visualization_subject`     MODIFY COLUMN `create_num` int(0) NOT NULL DEFAULT 0 COMMENT '创建序号' AFTER `cover_url`
+ALTER TABLE `xpack_report_info`     ADD COLUMN `retry_enable` tinyint(1) NOT NULL DEFAULT 0 COMMENT '是否开启失败重试' AFTER `task_id`
+ALTER TABLE `xpack_sys_variable_value`     ADD COLUMN `value_desc` VARCHAR(255) NULL COMMENT '描述' AFTER `end`
+CREATE TABLE IF NOT EXISTS `excel_O'Brien's orders_89be0d4b2f`(`customer` longtext,`cups` bigint(20),`remark` longtext);
+CREATE TABLE IF NOT EXISTS license ( id bigint, update_time bigint default NULL, license longtext default NULL, f2c_license longtext default NULL, PRIMARY KEY(id) )
+CREATE TABLE `per_sync_task_lock` (     `id`              varchar(255) NOT NULL,     `expiration_time` datetime     NOT NULL COMMENT '过期时间',     `lock_tag`        varchar(64)  NOT NULL COMMENT '标签',     PRIMARY KEY (`id`),     UNIQUE KEY `per_sync_task_lock_pk` (`lock_tag`) ) ENGINE=InnoDB
+DELETE FROM core_dataset_table      WHERE  (dataset_group_id = ? AND id NOT IN (?))
+DELETE FROM core_dataset_table_field      WHERE  (dataset_group_id = ? AND id NOT IN (?,?,?,?))
+DROP TABLE IF EXISTS QRTZ_CALENDARS
+DROP TABLE IF EXISTS QRTZ_LOCKS
+DROP TABLE IF EXISTS QRTZ_TRIGGERS
+SELECT  id,name,description,type,pid,edit_type,configuration,create_time,update_time,update_by,create_by,status,qrtz_instance,task_status,enable_data_fill  FROM core_datasource      WHERE  (pid = ? AND name = ? AND id <> ? AND type <> ?)
+SELECT  id,name,pid,level,node_type,type,mode,info,create_by,create_time,qrtz_instance,sync_status,update_by,last_update_time,union_sql,is_cross  FROM core_dataset_group      WHERE  (pid = ? AND name = ? AND id <> ? AND node_type = ?)
+SELECT * FROM (select * from orders where customer = 'O''Brien') AS "tmp" OFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY
+SELECT * FROM `dataease`.`de_standalone_version` FOR UPDATE
+SELECT SUM(found) FROM ((SELECT 1 as found FROM information_schema.tables WHERE table_schema=?) UNION ALL (SELECT 1 as found FROM information_schema.views WHERE table_schema=? LIMIT 1) UNION ALL (SELECT 1 as found FROM information_schema.table_constraints WHERE table_schema=? LIMIT 1) UNION ALL (SELECT 1 as found FROM information_schema.triggers WHERE event_object_schema=?  LIMIT 1) UNION ALL (SELECT 1 as found FROM information_schema.routines WHERE routine_schema=? LIMIT 1) UNION ALL (SELECT 1 as found FROM information_schema.events WHERE event_schema=? LIMIT 1)) as all_found
+alter table `per_data_filling_task_sub_instance`     modify `data_id` varchar(255) null comment '数据ID'
+alter table per_data_filling_commit_log     modify data_id varchar(255) null comment '操作的数据ID'
+
+# dolphinscheduler
+CREATE TABLE t_ds_queue ( id int(11) NOT NULL AUTO_INCREMENT, queue_name varchar(64) DEFAULT NULL, queue varchar(64) DEFAULT NULL, create_time datetime DEFAULT NULL, update_time datetime DEFAULT NULL, PRIMARY KEY (id), UNIQUE KEY unique_queue_name (queue_name) )
+CREATE TABLE t_ds_relation_project_user ( id int(11) NOT NULL AUTO_INCREMENT, user_id int(11) NOT NULL, project_id int(11) DEFAULT NULL, perm int(11) DEFAULT '1', create_time datetime DEFAULT NULL, update_time datetime DEFAULT NULL, PRIMARY KEY (id), UNIQUE KEY uniq_uid_pid(user_id,project_id) )
+CREATE TABLE t_ds_relation_sub_workflow ( id BIGINT AUTO_INCREMENT NOT NULL, parent_workflow_instance_id BIGINT NOT NULL, parent_task_code BIGINT NOT NULL, sub_workflow_instance_id BIGINT NOT NULL, PRIMARY KEY (id), INDEX idx_parent_workflow_instance_id (parent_workflow_instance_id), INDEX idx_parent_task_code (parent_task_code), INDEX idx_sub_workflow_instance_id (sub_workflow_instance_id) ) ENGINE=InnoDB AUTO_INCREMENT=1 DEFAULT CHARSET=utf8
+CREATE TABLE t_ds_task_definition ( id int(11) NOT NULL AUTO_INCREMENT, code bigint(20) NOT NULL, name varchar(255) DEFAULT NULL, version int(11) NOT NULL DEFAULT '1', description text, project_code bigint(20) NOT NULL, user_id int(11) DEFAULT NULL, task_type varchar(50) NOT NULL, task_execute_type int(11) DEFAULT '0', task_params longtext, flag tinyint(2) DEFAULT NULL, task_priority tinyint(4) DEFAULT '2', worker_group varchar(200) DEFAULT NULL, environment_code bigint(20) DEFAULT '-1', fail_retry_times int(11) DEFAULT NULL, fail_retry_interval int(11) DEFAULT NULL, timeout_flag tinyint(2) DEFAULT '0', timeout_notify_strategy tinyint(4) DEFAULT NULL, timeout int(11) DEFAULT '0', delay_time int(11) DEFAULT '0', task_group_id int(11) DEFAULT NULL, task_group_priority tinyint(4) DEFAULT '0', cpu_quota int(11) DEFAULT '-1' NOT NULL, memory_max int(11) DEFAULT '-1' NOT NULL, resource_ids text, create_time datetime NOT NULL, update_time datetime DEFAULT NULL, PRIMARY KEY (id, code) )
+CREATE TABLE t_ds_version ( id int(11) NOT NULL AUTO_INCREMENT, version varchar(63) NOT NULL, PRIMARY KEY (id), UNIQUE KEY version_UNIQUE (version) )
+CREATE TABLE t_ds_worker_group ( id bigint(11) NOT NULL AUTO_INCREMENT, name varchar(255) NOT NULL, addr_list text NULL DEFAULT NULL, create_time datetime NULL DEFAULT NULL, update_time datetime NULL DEFAULT NULL, description text NULL DEFAULT NULL, PRIMARY KEY (id), UNIQUE KEY name_unique (name) )
+DROP TABLE IF EXISTS t_ds_k8s
+INSERT INTO t_ds_version VALUES ('1', '3.4.3')
+select                   id, name, code, description, user_id, flag, create_time, update_time               from t_ds_project dp         where  1=1
+select                   id, name, note, type, user_id, connection_params, create_time, update_time               from t_ds_datasource         where 1=1
+select * from t_ds_jdbc_registry_data_change_event where id > ? order by id asc limit 1000
+select max(id) from t_ds_jdbc_registry_data_change_event
+
+# flowable
+CREATE TABLE IF NOT EXISTS SESSIONS(ID INT PRIMARY KEY, URL VARCHAR, `USER` VARCHAR, CONNECTED TIMESTAMP(9) WITH TIME ZONE)
+CREATE UNIQUE INDEX ACT_IDX_APP_DEF_UNIQ ON ACT_APP_APPDEF(KEY_, VERSION_, TENANT_ID_)
+CREATE UNIQUE INDEX ACT_IDX_DMN_DEC_UNIQ ON ACT_DMN_DECISION(KEY_, VERSION_, TENANT_ID_)
+alter table ACT_ID_MEMBERSHIP  add constraint ACT_FK_MEMB_GROUP  foreign key (GROUP_ID_)  references ACT_ID_GROUP
+alter table ACT_ID_MEMBERSHIP  add constraint ACT_FK_MEMB_USER  foreign key (USER_ID_)  references ACT_ID_USER
+alter table ACT_RU_JOB  add constraint ACT_FK_JOB_PROC_DEF  foreign key (PROC_DEF_ID_)  references ACT_RE_PROCDEF
+create table ACT_RE_PROCDEF (  ID_ varchar(64) NOT NULL,  REV_ integer,  CATEGORY_ varchar(255),  NAME_ varchar(255),  KEY_ varchar(255) NOT NULL,  VERSION_ integer NOT NULL,  DEPLOYMENT_ID_ varchar(64),  RESOURCE_NAME_ varchar(4000),  DGRM_RESOURCE_NAME_ varchar(4000),  DESCRIPTION_ varchar(4000),  HAS_START_FORM_KEY_ bit,  HAS_GRAPHICAL_NOTATION_ bit,  SUSPENSION_STATE_ integer,  TENANT_ID_ varchar(255) default '',  DERIVED_FROM_ varchar(64),  DERIVED_FROM_ROOT_ varchar(64),  DERIVED_VERSION_ integer NOT NULL default 0,  ENGINE_VERSION_ varchar(255),  primary key (ID_)  )
+select distinct T.*     from ACT_RU_TASK T     where T.EXECUTION_ID_ = ?
+
+# geoserver
+SELECT "id","name","size" FROM "public"."places" ORDER BY "size" DESC LIMIT 1
+SELECT LIKE('%autoincrement%', LOWER(sql)) FROM sqlite_schema WHERE LOWER(name) = LOWER('disputed_areas') AND TYPE IN ('table', 'view')
+SELECT count(*) AS gt_result_ FROM (SELECT * FROM "public"."places" ORDER BY "size" DESC LIMIT 1) gt_limited_
+select sql from sqlite_schema where lower(name) = lower('disputed_areas') and type in ('table', 'view')
+
+# gitbucket
+ALTER TABLE PUBLIC.GIST ADD CONSTRAINT IDX_GIST_FK0 FOREIGN KEY (USER_NAME) REFERENCES PUBLIC.ACCOUNT (USER_NAME)
+CREATE TABLE PUBLIC.GPG_KEY (USER_NAME VARCHAR(100) NOT NULL, KEY_ID INT GENERATED BY DEFAULT AS IDENTITY NOT NULL, GPG_KEY_ID BIGINT NOT NULL, TITLE VARCHAR(100) NOT NULL, PUBLIC_KEY CLOB NOT NULL, UNIQUE (KEY_ID))
+DROP TABLE PUBLIC.ACTIVITY
+
+# halo
+CREATE TABLE ai_statistics_health (   id INTEGER PRIMARY KEY CHECK (id = 1),   affected_since_ms INTEGER, affected_until_ms INTEGER, last_write_error_at_ms INTEGER,   dropped_events INTEGER NOT NULL DEFAULT 0,   incomplete_calls INTEGER NOT NULL DEFAULT 0,   write_failures INTEGER NOT NULL DEFAULT 0,   initialization_error TEXT, integrity_error TEXT ) STRICT 
+SELECT * FROM ai_statistics_health WHERE id = 1
+
+# hertzbeat
+     create table hzb_grafana_dashboard (         monitor_id bigint not null,         enabled boolean not null,         folder_uid varchar(255),         slug varchar(255),         status varchar(255),         uid varchar(255),         url varchar(255),         version bigint,         primary key (monitor_id)     )
+     create table hzb_metrics_favorite (         id bigint generated by default as identity,         create_time timestamp(6),         creator varchar(255) not null,         metrics_name varchar(255) not null,         monitor_id bigint not null,         primary key (id)     )
+     create table hzb_plugin_param (         id bigint generated by default as identity,         field varchar(100) not null,         gmt_create timestamp(6),         gmt_update timestamp(6),         param_value varchar(8126),         plugin_metadata_id bigint not null,         type tinyint not null check ((type>=0)),         primary key (id)     )
+ALTER TABLE HZB_ALERT_DEFINE ADD COLUMN IF NOT EXISTS preset boolean
+ALTER TABLE HZB_TAG ADD COLUMN IF NOT EXISTS "value" VARCHAR(255)
+CREATE UNIQUE INDEX UK_HZB_PARAM_MONITOR_FIELD ON HZB_PARAM(MONITOR_ID, FIELD)
+SELECT c FROM Collector c WHERE c.name = :name
+SELECT c FROM CollectorMonitorBind c WHERE c.monitorId = :monitorId
+SELECT m FROM Monitor m WHERE m.app = :app
+SELECT m FROM Monitor m WHERE m.name = :name
+SELECT m FROM Monitor m WHERE m.status NOT IN :status AND m.jobId IS NOT NULL
+SELECT m FROM Monitor m WHERE m.type = :type
+SELECT m FROM MonitorBind m WHERE m.bizId = :bizId
+select * from "PUBLIC"."flyway_schema_history" for update
+
+# keycloak
+ALTER TABLE PUBLIC.AUTHENTICATOR ADD CONSTRAINT FK_AUTH_REALM FOREIGN KEY (REALM_ID) REFERENCES PUBLIC.REALM (ID)
+ALTER TABLE PUBLIC.CLIENT ADD NODE_REREG_TIMEOUT INT DEFAULT 0
+ALTER TABLE PUBLIC.CLUSTER_EVENT ADD CONSTRAINT PK_CLUSTER_EVENT PRIMARY KEY (ID, TARGET_CLUSTER)
+ALTER TABLE PUBLIC.CREDENTIAL ADD COUNTER INT DEFAULT 0
+ALTER TABLE PUBLIC.CREDENTIAL ADD VERSION INT DEFAULT 0
+ALTER TABLE PUBLIC.CREDENTIAL ALTER COLUMN  DIGITS SET DEFAULT NULL
+ALTER TABLE PUBLIC.KEYCLOAK_GROUP ADD TYPE INT DEFAULT 0
+ALTER TABLE PUBLIC.ORG_DOMAIN ADD CONSTRAINT FK_ORG_DOMAIN_ORG FOREIGN KEY (ORG_ID) REFERENCES PUBLIC.ORG (ID) ON DELETE CASCADE
+ALTER TABLE PUBLIC.REALM ADD OTP_POLICY_COUNTER INT DEFAULT 0
+ALTER TABLE PUBLIC.USER_ENTITY ALTER COLUMN  TOTP SET DEFAULT NULL
+CREATE TABLE PUBLIC.ORG_DOMAIN (ID VARCHAR(36) NOT NULL, NAME VARCHAR(255) NOT NULL, VERIFIED BOOLEAN NOT NULL, ORG_ID VARCHAR(255) NOT NULL, CONSTRAINT PK_ORG_DOMAIN PRIMARY KEY (ID, NAME))
+CREATE TABLE PUBLIC.REALM_ENABLED_EVENT_TYPES (REALM_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
+CREATE TABLE PUBLIC.REALM_EVENTS_LISTENERS (REALM_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
+CREATE TABLE PUBLIC.REALM_SUPPORTED_LOCALES (REALM_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
+CREATE TABLE PUBLIC.REDIRECT_URIS (CLIENT_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
+CREATE TABLE PUBLIC.REVOKED_TOKEN (ID VARCHAR(255) NOT NULL, EXPIRE BIGINT NOT NULL)
+CREATE TABLE PUBLIC.SINGLE_USE_OBJECT (ID VARCHAR(255) NOT NULL, NOTES CLOB, EXPIRE BIGINT NOT NULL, CONSTRAINT PK_SINGLE_USE_OBJECT PRIMARY KEY (ID))
+CREATE TABLE PUBLIC.WEB_ORIGINS (CLIENT_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
+DELETE FROM PUBLIC.REALM_ATTRIBUTE WHERE NAME = 'displayName'
+DROP TABLE PUBLIC.REALM_CLIENT
+DROP TABLE PUBLIC.USER_SESSION
+SELECT COUNT(*) FROM PUBLIC.CLIENT
+SELECT COUNT(*) FROM PUBLIC.REALM
+SELECT ID FROM PUBLIC.DATABASECHANGELOGLOCK WHERE ID=1 FOR UPDATE
+SELECT ID FROM PUBLIC.REALM
+UPDATE PUBLIC.RESOURCE_SERVER_RESOURCE SET TYPE = 'Group' WHERE NAME LIKE 'group.resource.%'
+insert into CLIENT_ATTRIBUTES (VALUE,CLIENT_ID,NAME) values (?,?,?)
+select ce1_0.ID from CLIENT ce1_0 where ce1_0.ID=? for update
+select distinct ce1_0.REALM_ID from COMPONENT ce1_0 where ce1_0.PROVIDER_TYPE=?
+select pcse1_0.VERSION from OFFLINE_CLIENT_SESSION pcse1_0 where pcse1_0.USER_SESSION_ID=? and pcse1_0.OFFLINE_FLAG=? and pcse1_0.CLIENT_ID=? and pcse1_0.EXTERNAL_CLIENT_ID=? and pcse1_0.CLIENT_STORAGE_PROVIDER=? for update skip locked
+select puse1_0.VERSION from OFFLINE_USER_SESSION puse1_0 where puse1_0.USER_SESSION_ID=? and puse1_0.OFFLINE_FLAG=? for update skip locked
+select wo1_0.CLIENT_ID,wo1_0.VALUE from WEB_ORIGINS wo1_0 where wo1_0.CLIENT_ID in (?,?,?,?,?,?,?,?)
+
+# metabase
+ALTER TABLE action ADD COLUMN worktree_id INTEGER DEFAULT 1 NOT NULL
+ALTER TABLE action ADD CONSTRAINT fk_action_worktree_id FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE
+ALTER TABLE comment ADD COLUMN worktree_id INTEGER DEFAULT 1 NOT NULL
+ALTER TABLE comment ADD CONSTRAINT fk_comment_worktree_id FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE
+ALTER TABLE measure ADD CONSTRAINT fk_measure_worktree_id FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE
+ALTER TABLE pulse ADD COLUMN worktree_id INTEGER DEFAULT 1 NOT NULL
+ALTER TABLE pulse ADD CONSTRAINT fk_pulse_worktree_id FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE
+CREATE TABLE "PUBLIC"."SEQUENCES" ("NAME" VARCHAR(50) NOT NULL, "NEXT_VAL" BIGINT NOT NULL, CONSTRAINT "PK_SEQUENCES" PRIMARY KEY ("NAME"))
+CREATE UNIQUE INDEX idx_document_public_uuid ON document (public_uuid, worktree_id)
+CREATE UNIQUE INDEX idx_transform_tag_name ON transform_tag (name, worktree_id)
+DELETE FROM "SEARCH_INDEX_METADATA" WHERE ("VERSION" NOT IN (?)) OR (("VERSION" NOT IN (?, ?)) AND ("UPDATED_AT" < ?))
+DELETE FROM "SETTING" WHERE "KEY" = ?
+DELETE FROM metabot_feedback WHERE user_id IS NULL
+DELETE FROM model_action
+DELETE FROM notification
+DELETE FROM oauth_refresh_token WHERE user_id IS NOT NULL   AND user_id NOT IN (SELECT id FROM core_user)
+INSERT INTO collection (name, slug, type, namespace, location, entity_id, description, archived, archived_directly, archive_operation_id) SELECT 'Tenant Collection: ' || t.name, substr(lower(regexp_replace('Tenant Collection: ' || t.name, '[^a-zA-Z0-9]', '_')), 1, 510), 'tenant-specific-root-collection', 'tenant-specific', '/', substr(replace(cast(random_uuid() as varchar), '-', ''), 1, 21), 'tenant-collection-repair:' || t.id, CASE WHEN t.is_active THEN FALSE ELSE TRUE END, CASE WHEN t.is_active THEN NULL ELSE TRUE END, CASE WHEN t.is_active THEN NULL ELSE cast(random_uuid() as varchar) END FROM tenant t WHERE NOT EXISTS (SELECT 1 FROM collection c WHERE c.id = t.tenant_collection_id)
+INSERT INTO metabot_permissions (group_id, perm_type, perm_value) SELECT pg.id, d.perm_type, d.perm_value FROM permissions_group pg CROSS JOIN (   SELECT 'permission/metabot' AS perm_type, 'yes' AS perm_value   UNION ALL SELECT 'permission/metabot-sql-generation', 'yes'   UNION ALL SELECT 'permission/metabot-nlq', 'yes'   UNION ALL SELECT 'permission/metabot-other-tools', 'yes' ) AS d WHERE pg.magic_group_type IN ('admin', 'all-internal-users', 'data-analyst', 'all-external-users')   AND NOT EXISTS (     SELECT 1 FROM metabot_permissions mp     WHERE mp.group_id = pg.id AND mp.perm_type = d.perm_type   )
+SELECT "ID" FROM "METABASE_DATABASE" WHERE "ID" IN (2) FOR UPDATE
+SELECT "ID", "AUTHOR" FROM "DATABASECHANGELOG" WHERE ("FILENAME" IN (?, ?)) AND ("ID" NOT LIKE ?)
+SELECT "ID", "FILENAME", "DEPLOYMENT_ID" FROM "DATABASECHANGELOG" ORDER BY "DATEEXECUTED" DESC, "ORDEREXECUTED" DESC LIMIT 1
+SELECT * FROM "METABASE_DATABASE" WHERE (("IS_SAMPLE" = true) AND ("METADATA_SYNC_SCHEDULE" = ?)) OR ("METADATA_SYNC_SCHEDULE" IN (?, ?)) OR ("CACHE_FIELD_VALUES_SCHEDULE" IN (?, ?))
+SELECT * FROM "PULSE" WHERE ("ALERT_CONDITION" IN (?, ?)) AND (NOT ("ARCHIVED"))
+SELECT CASE WHEN COUNT(*) > 0 THEN 1 ELSE 0 END FROM core_user 
+SELECT EXISTS (SELECT 1 FROM "METRIC") AS "EXISTS"
+SELECT count(*) AS "COUNT", "CARD_ID" FROM (SELECT "CARD_ID" FROM "REPORT_DASHBOARDCARD" WHERE "CARD_ID" IN (40) UNION ALL SELECT "CARD_ID" FROM "DASHBOARDCARD_SERIES" WHERE "CARD_ID" IN (40)) AS "PLACEMENTS" GROUP BY "CARD_ID"
+UPDATE dependency_status SET stale_count = CASE WHEN stale THEN 1 ELSE 0 END
+UPDATE remote_sync_worktree SET id = 1 WHERE is_default = TRUE AND id <> 1
+WITH created_ats AS (   SELECT min(created_at) AS created_at, collection_id   FROM (     SELECT created_at, collection_id FROM app                  UNION ALL     SELECT created_at, collection_id FROM report_card          UNION ALL     SELECT created_at, collection_id FROM report_dashboard     UNION ALL     SELECT created_at, collection_id FROM pulse                UNION ALL     SELECT created_at, collection_id FROM timeline             UNION ALL     SELECT created_at, collection_id FROM native_query_snippet   ) created_ats   GROUP BY collection_id ) UPDATE collection c SET created_at = (   SELECT created_ats.created_at   FROM created_ats   WHERE created_ats.collection_id = c.id ) WHERE EXISTS (   SELECT created_ats.collection_id   FROM created_ats   WHERE c.id = created_ats.collection_id     AND c.personal_owner_id IS NULL )
+create view v_alerts as select     n.id as entity_id,     'notification_' || n.id as entity_qualified_id,     n.created_at,     n.updated_at,     n.creator_id,     nc.card_id,     'card_' || nc.card_id as card_qualified_id,     case         when nc.send_condition = 'has_result' then 'rows'         when nc.send_condition in ('goal_above', 'goal_below') then 'goal'     end as alert_condition,     case         when REGEXP_SUBSTR(ns.cron_schedule, '^([^ ]+ ){3}([^ ]+)', 1, 1, '', 2) != '*' and              (REGEXP_SUBSTR(ns.cron_schedule, '^([^ ]+ ){5}([^ ]+)', 1, 1, '', 2) = '?' or               REGEXP_LIKE(REGEXP_SUBSTR(ns.cron_schedule, '^([^ ]+ ){5}([^ ]+)', 1, 1, '', 2), '^[0-9]#1$') or               REGEXP_LIKE(REGEXP_SUBSTR(ns.cron_schedule, '^([^ ]+ ){5}([^ ]+)', 1, 1, '', 2), '^[0-9]L$')) then 'monthly'         when REGEXP_SUBSTR(ns.cron_schedule, '^([^ ]+ ){5}([^ ]+)', 1, 1, '', 2) != '?' and               REGEXP_SUBSTR(ns.cron_schedule, '^([^ ]+ ){5}([^ ]+)', 1, 1, '', 2) != '*' then 'weekly'         when REGEXP_SUBSTR(ns.cron_schedule, '^([^ ]+ ){2}([^ ]+)', 1, 1, '', 2) != '*' then 'daily'         else 'hourly'     end as schedule_type,     case         when REGEXP_LIKE(REGEXP_SUBSTR(ns.cron_schedule, '^([^ ]+ ){5}([^ ]+)', 1, 1, '', 2), '^1') then 'sun'         when REGEXP_LIKE(REGEXP_SUBSTR(ns.cron_schedule, '^([^ ]+ ){5}([^ ]+)', 1, 1, '', 2), '^2') then 'mon'         when REGEXP_LIKE(REGEXP_SUBSTR(ns.cron_schedule, '^([^ ]+ ){5}([^ ]+)', 1, 1, '', 2), '^3') then 'tue'         when REGEXP_LIKE(REGEXP_SUBSTR(ns.cron_schedule, '^([^ ]+ ){5}([^ ]+)', 1, 1, '', 2), '^4') then 'wed'         when REGEXP_LIKE(REGEXP_SUBSTR(ns.cron_schedule, '^([^ ]+ ){5}([^ ]+)', 1, 1, '', 2), '^5') then 'thu'         when REGEXP_LIKE(REGEXP_SUBSTR(ns.cron_schedule, '^([^ ]+ ){5}([^ ]+)', 1, 1, '', 2), '^6') then 'fri'         when REGEXP_LIKE(REGEXP_SUBSTR(ns.cron_schedule, '^([^ ]+ ){5}([^ ]+)', 1, 1, '', 2), '^7') then 'sat'         else null     end as schedule_day,     case         when REGEXP_SUBSTR(ns.cron_schedule, '^([^ ]+ ){2}([^ ]+)', 1, 1, '', 2) = '*' then null         else cast(REGEXP_SUBSTR(ns.cron_schedule, '^([^ ]+ ){2}([^ ]+)', 1, 1, '', 2) as integer)     end as schedule_hour,     not n.active as archived,     nh.channel_type as recipient_type,     (select GROUP_CONCAT(cu.email)      from notification_recipient nr      left join core_user cu on nr.user_id = cu.id and nr.type = 'notification-recipient/user'      where nr.notification_handler_id = nh.id) as recipients,     (select GROUP_CONCAT(nr.details)      from notification_recipient nr      where nr.notification_handler_id = nh.id      and nr.type = 'notification-recipient/raw-value') as recipient_external from notification n join notification_card nc on n.payload_id = nc.id join notification_subscription ns on n.id = ns.notification_id left join notification_handler nh on n.id = nh.notification_id where n.payload_type = 'notification/card' and ns.type = 'notification-subscription/cron'
+create view v_worktree_table as select     w.id as worktree_id,     b.active,     b.archived_at,     coalesce(u.caveats, b.caveats) as caveats,     b.created_at,     coalesce(u.data_authority, b.data_authority) as data_authority,     case when u.data_layer_set then u.data_layer else b.data_layer end as data_layer,     case when u.data_source_set then u.data_source else b.data_source end as data_source,     b.database_require_filter,     b.db_id,     b.deactivated_at,     case when u.description_set then u.description else b.description end as description,     coalesce(u.display_name, b.display_name) as display_name,     coalesce(u.entity_type, b.entity_type) as entity_type,     b.estimated_row_count,     coalesce(u.field_order, b.field_order) as field_order,     b.id,     b.initial_sync_status,     b.is_defective_duplicate,     b.is_upload,     b.is_writable,     b.name,     coalesce(u.owner_email, b.owner_email) as owner_email,     coalesce(u.owner_user_id, b.owner_user_id) as owner_user_id,     coalesce(u.points_of_interest, b.points_of_interest) as points_of_interest,     b.schema,     coalesce(u.show_in_getting_started, b.show_in_getting_started) as show_in_getting_started,     b.transform_target,     b.unique_table_helper,     b.updated_at,     b.view_count from metabase_table b cross join remote_sync_worktree w left join metabase_table_user_settings u on u.table_id = b.id and u.worktree_id = w.id
+select name from goods where state = 'open' and size < 5  order by name
+
+# nacos
+ALTER TABLE config_info  ADD src_ip varchar(50)  DEFAULT NULL
+ALTER TABLE his_config_info ADD ext_info CLOB   DEFAULT NULL
+CREATE TABLE users (                        username varchar(50) NOT NULL PRIMARY KEY,                        password varchar(500) NOT NULL,                        enabled boolean NOT NULL DEFAULT true )
+INSERT INTO permissions (role, resource, action) VALUES (?, ?, ?)
+INSERT INTO roles (role, username) VALUES (?, ?)
+INSERT INTO users (username, password, enabled) VALUES (?, ?, ?)
+SELECT MAX(id) FROM config_info
+SELECT count(*) FROM users  WHERE 1 = 1 
+SELECT username,password FROM users WHERE username=? 
+
+# nexus
+CREATE TABLE IF NOT EXISTS key_store_data (       name    VARCHAR(200)   NOT NULL,       bytes   BYTEA NOT NULL,        CONSTRAINT pk_key_store_data_name PRIMARY KEY (name)     );
+CREATE TABLE IF NOT EXISTS node_id (       id         INT          NOT NULL CHECK (id = 1),       node_id    VARCHAR(200) NOT NULL,        CONSTRAINT pk_node_id_id PRIMARY KEY (id)     );
+DELETE FROM repository WHERE name = ?;
+INSERT INTO blob_store_metrics (blob_store_name) VALUES (?);
+SELECT *       FROM upgrade_tasks      ORDER BY id ASC      LIMIT 1;
+SELECT * FROM key_store_data WHERE name = ?;
+SELECT * FROM log4j_visualizer WHERE id = 1;
+SELECT * FROM privilege WHERE id = ?;
+SELECT * FROM realm_configuration WHERE id = 1;
+SELECT * FROM repository WHERE id = ?;
+SELECT * FROM repository WHERE name = ?;
+SELECT * FROM repository WHERE recipe_name = ? ORDER by id ASC;
+SELECT * FROM rhc_configuration WHERE id = 1;
+SELECT * FROM role WHERE id = ?;
+SELECT * FROM security_user WHERE id = ?;
+SELECT node_id FROM node_id WHERE id = 1;
+
+# nifi
+SELECT c.oid, a.attnum, a.attname, c.relname, n.nspname, a.attnotnull OR (t.typtype = 'd' AND t.typnotnull), a.attidentity != '' OR pg_catalog.pg_get_expr(d.adbin, d.adrelid) LIKE '%nextval(%' FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON (c.relnamespace = n.oid) JOIN pg_catalog.pg_attribute a ON (c.oid = a.attrelid) JOIN pg_catalog.pg_type t ON (a.atttypid = t.oid) LEFT JOIN pg_catalog.pg_attrdef d ON (d.adrelid = a.attrelid AND d.adnum = a.attnum) JOIN (SELECT 16385 AS oid , 1 AS attnum UNION ALL SELECT 16385, 2) vals ON (c.oid = vals.oid AND a.attnum = vals.attnum) where c.oid in (16385)
+
+# ofbiz
+SELECT PRODUCT_ID, PRODUCT_NAME FROM PRODUCT WHERE PRODUCT_NAME LIKE '%Brien''s%' ORDER BY 1
+
+# openfire
+ CREATE INDEX ofRoster_jid_idx ON ofRoster (jid);
+ INSERT INTO ofID (idType, id) VALUES (18, 1);
+INSERT INTO ofID (id, idType) VALUES (1, ?)
+INSERT INTO ofUserProp (username, name, propValue) VALUES (?, ?, ?)
+SELECT 1 FROM ofMucRoomRetiree WHERE serviceID=? AND name=?
+SELECT DISTINCT serviceID FROM ofPubsubNode WHERE serviceID=?
+SELECT count(*) FROM ofID
+SELECT id FROM ofID WHERE idType=?
+SELECT name FROM ofMucRoom WHERE serviceID=?
+SELECT name, propValue, encrypted, iv FROM ofProperty
+
+# openmrs
+SELECT COUNT(*) FROM location where lower(name) like '%pharmacy%'
+SELECT COUNT(*) FROM location_tag where name='Queue Location'
+insert into role (uuid, description, role) values (?, ?, ?)
+insert into users (uuid, changed_by, creator, date_changed, date_created, date_retired, email, person_id, retire_reason, retired, retired_by, system_id, username) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+select c from CashPoint c where c.uuid = :uuid
+select count(*) as y0_ from stockmgmt_batch_job this_ where this_.status in (?, ?) and this_.voided=?
+select count(obs0_.obs_id) as col_0_0_ from obs obs0_ where obs0_.concept_id in (?)
+select max(user0_.user_id) as col_0_0_ from users user0_
+select password, salt from users where user_id = ?
+
+# sonarqube
+CREATE INDEX arch_models_uuid ON arch_models (uuid)
+CREATE INDEX idx_qualifier ON projects (qualifier)
+CREATE INDEX issues_assignee ON issues (assignee)
+CREATE INDEX users_email ON users (email)
+CREATE TABLE atlassian_auth_details (client_id VARCHAR (4000) NOT NULL,secret VARCHAR (4000) NOT NULL,created_at BIGINT NOT NULL,updated_at BIGINT NOT NULL)
+CREATE TABLE notifications (uuid VARCHAR (40) NOT NULL,data BLOB NULL,created_at BIGINT NOT NULL, CONSTRAINT pk_notifications PRIMARY KEY (uuid))
+CREATE TABLE users (uuid VARCHAR (255) NOT NULL,login VARCHAR (255) NOT NULL,name VARCHAR (200) NULL,email VARCHAR (100) NULL,crypted_password VARCHAR (100) NULL,salt VARCHAR (40) NULL,hash_method VARCHAR (10) NULL,active BOOLEAN DEFAULT true NULL,external_login VARCHAR (255) NOT NULL,external_identity_provider VARCHAR (100) NOT NULL,external_id VARCHAR (255) NOT NULL,user_local BOOLEAN NOT NULL,homepage_type VARCHAR (40) NULL,homepage_parameter VARCHAR (40) NULL,last_connection_date BIGINT NULL,created_at BIGINT NULL,updated_at BIGINT NULL,reset_password BOOLEAN NOT NULL,last_sonarlint_connection BIGINT NULL, CONSTRAINT pk_users PRIMARY KEY (uuid))
+SELECT 1 FROM sca_ref_kev_vulns
+SELECT uuid FROM quality_gates WHERE name = ?
+SELECT uuid, UPPER(name) FROM permission_templates ORDER BY UPPER(name), CASE WHEN created_at IS NULL THEN 1 ELSE 0 END, created_at, uuid
+delete from quality_gate_conditions     where not exists (select 1 from metrics m where m.enabled=true and m.uuid = metric_uuid)
+drop table if exists agentic_job
+insert into schema_migrations(version) values (?)
+insert into users (         uuid,         login,         name,         email,         active,         external_id,         external_login,         external_identity_provider,         user_local,         salt,         crypted_password,         hash_method,         last_sonarlint_connection,         reset_password,         homepage_type,         homepage_parameter,         created_at,         updated_at         ) values (         ?,         ?,         ?,         ?,         ?,         ?,         ?,         ?,         ?,         ?,         ?,         ?,         ?,         ?,         ?,         ?,         ?,         ?         )
+insert into users (uuid, login, name, email, external_id, external_login, external_identity_provider, user_local, crypted_password, salt, hash_method, reset_password, created_at, updated_at) values (?, ?, 'Administrator', null, 'admin', 'admin', 'sonarqube', ?, ?, ?, 'PBKDF2', ?, ?, ?)
+select       uuid,     name,     url,     project_uuid as projectUuid,     secret,     created_at as createdAt,     updated_at as updatedAt         from webhooks     where project_uuid = ?     order by name asc
+select uuid from users where login=?
+select val_type from metrics where name = ?
+
+# wildfly
+select name from goods where name like ? order by name
+
+# xwiki
+ select distinct doc.fullName from XWikiDocument as doc , BaseObject as translation WHERE 1=1  and doc.fullName=translation.name and translation.className='XWiki.TranslationDocumentClass' 
+ select doc.id from XWikiDocument as doc , BaseObject as user WHERE 1=1  and doc.fullName=user.name and user.className='XWiki.XWikiUsers' 
+create sequence public.hibernate_sequence start 1 increment 1
+delete from xwikiid
+insert into xwikidates (XWS_VALUE, XWS_ID, XWS_NAME) values (?, ?, ?)
+insert into xwikidbversion (XWV_VERSION) values (?)
+insert into xwikiid (XWI_ID) values (?)
+select xwikidocum0_.XWD_ID as col_0_0_ from xwikidoc xwikidocum0_ cross join xwikiobjects baseobject1_ where 1=1 and xwikidocum0_.XWD_FULLNAME=baseobject1_.XWO_NAME and baseobject1_.XWO_CLASSNAME='XWiki.XWikiUsers' limit ?
+select xwikircsno0_.XWR_DOCID as xwr_doci1_34_, xwikircsno0_.XWR_VERSION1 as xwr_vers2_34_, xwikircsno0_.XWR_VERSION2 as xwr_vers3_34_, xwikircsno0_.XWR_DATE as xwr_date4_34_, xwikircsno0_.XWR_COMMENT as xwr_comm5_34_, xwikircsno0_.XWR_AUTHOR as xwr_auth6_34_, xwikircsno0_.XWR_ISDIFF as xwr_isdi7_34_ from xwikircs xwikircsno0_ where xwikircsno0_.XWR_DOCID=8518115932467899791 and (xwikircsno0_.XWR_ISDIFF is not null) and (xwikircsno0_.XWR_DATE between ? and ?)
+
+# xxljob
+INSERT INTO xxl_job_log_report ( \t\t\t`trigger_day`, \t\t\t`running_count`, \t\t\t`suc_count`, \t\t\t`fail_count`, \t\t\t`update_time` \t\t) VALUES ( \t\t\t ?, \t\t\t ?, \t\t\t ?, \t\t\t ?, \t\t\t ? \t\t ) \t\tON DUPLICATE KEY UPDATE \t\t\t`running_count` = ?, \t\t\t`suc_count` = ?, \t\t\t`fail_count` = ?, \t\t\t`update_time` = ?
+SELECT \t\t\tIFNULL(COUNT(handle_code),0) triggerDayCount, \t\t\tIFNULL(SUM(CASE WHEN (trigger_code in (0, 200) and handle_code = 0) then 1 else 0 end),0) as triggerDayCountRunning, \t\t\tIFNULL(SUM(CASE WHEN handle_code = 200 then 1 else 0 end),0) as triggerDayCountSuc \t\tFROM xxl_job_log \t\tWHERE trigger_time BETWEEN ? and ?
+SELECT   \t\tt.id, \t\tt.job_group, \t\tt.name, \t\tt.add_time, \t\tt.update_time, \t\tt.author, \t\tt.alarm_email, \t\tt.schedule_type, \t\tt.schedule_conf, \t\tt.misfire_strategy, \t\tt.executor_route_strategy, \t\tt.executor_handler, \t\tt.executor_param, \t\tt.executor_block_strategy, \t\tt.executor_timeout, \t\tt.executor_fail_retry_count, \t\tt.glue_type, \t\tt.glue_source, \t\tt.glue_remark, \t\tt.glue_updatetime, \t\tt.child_jobid, \t\tt.trigger_status, \t\tt.trigger_last_time, \t\tt.trigger_next_time \t  \t\tFROM xxl_job_info AS t \t\t WHERE  t.job_group = ? \t\t\t              \t\t\t \t\t\t \t\t\t \t\t\t\tAND t.author like CONCAT(CONCAT('%', ?), '%')  \t\tORDER BY id DESC \t\tLIMIT ?, ?
+SELECT   \t\tt.id, \t\tt.job_id, \t\tt.glue_type, \t\tt.glue_source, \t\tt.glue_remark, \t\tt.add_time, \t\tt.update_time \t  \t\tFROM xxl_job_logglue AS t \t\tWHERE t.job_id = ? \t\tORDER BY id DESC
+SELECT count(1) \t\tFROM xxl_job_group AS t \t\t WHERE  t.app_name like CONCAT(CONCAT('%', ?), '%')
+SELECT count(1) \t\tFROM xxl_job_log AS t \t\t WHERE  t.job_group = ? \t\t\t \t\t\t \t\t\t\tAND t.job_id = ?
+SELECT id FROM xxl_job_log \t\t WHERE  trigger_time  <=  ?  \t\torder by id asc \t\tLIMIT ?
+SELECT t.id \t\tFROM xxl_job_registry AS t \t\tWHERE t.update_time   <   DATE_ADD(?,INTERVAL -? SECOND)
+
+# xxljob2
+SELECT \t\t\tCOUNT(handle_code) triggerDayCount, \t\t\tSUM(CASE WHEN (trigger_code in (0, 200) and handle_code = 0) then 1 else 0 end) as triggerDayCountRunning, \t\t\tSUM(CASE WHEN handle_code = 200 then 1 else 0 end) as triggerDayCountSuc \t\tFROM xxl_job_log \t\tWHERE trigger_time BETWEEN ? and ?
+SELECT count(1) \t\tFROM xxl_job_group AS t
+SELECT count(1) \t\tFROM xxl_job_log AS t \t\t WHERE  t.job_id = ?

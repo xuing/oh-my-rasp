@@ -44,7 +44,7 @@ class VulhubRunnerTest(unittest.TestCase):
         self.assertEqual(sorted(seen), sorted(all_targets))
         self.assertEqual(len(seen), len(set(seen)))
 
-    def test_smoke_targets_all_exist_and_cover_all_lts_lines(self):
+    def test_smoke_targets_all_exist_and_cover_java_8_11_and_17(self):
         smoke = vulhub_runner.discover_scripts(smoke=True)
         self.assertEqual(len(smoke), 5)
         self.assertTrue(any("java8" in s for s in smoke))
@@ -161,32 +161,38 @@ class VulhubRunnerTest(unittest.TestCase):
             reloaded["fastjson/java8.sh"]["status"] = "failed"
             self.assertEqual(vulhub_runner.target_freshness("fastjson/java8.sh", reloaded), "failed")
 
-    def test_impacted_scripts_maps_xml_and_naming_changes(self):
-        all_scripts = vulhub_runner.discover_scripts(skip_legacy=True)
-        xml_impacted = vulhub_runner.impacted_scripts_from_paths(
-            ["java-agent/shared/src/main/java/io/ohmyrasp/agent/xml/XmlCatalogResolution.java"],
-            all_scripts,
-        )
-        self.assertGreater(len(xml_impacted), 0)
-        self.assertLess(len(xml_impacted), len(all_scripts))
+    def test_a_changed_operation_runs_the_scripts_that_expect_its_rules(self):
+        scripts = vulhub_runner.discover_scripts(skip_legacy=True)
+        core = "java-agent/core/src/main/java/io/ohmyrasp/agent/core/"
 
-        jndi_impacted = vulhub_runner.impacted_scripts_from_paths(
-            ["java-agent/shared/src/main/java/io/ohmyrasp/agent/naming/LookupRoute.java"],
-            all_scripts,
-        )
-        self.assertIn("weblogic/21839-java8.sh", jndi_impacted)
-        self.assertLess(len(jndi_impacted), len(all_scripts))
+        def impacted(*paths):
+            return vulhub_runner.impacted_scripts_from_paths(list(paths), scripts)
 
-        direct_only = vulhub_runner.impacted_scripts_from_paths(
-            ["java-agent/acceptance/vulhub/geoserver/24816-java17.sh"],
-            all_scripts,
-        )
-        self.assertEqual(direct_only, ["geoserver/24816-java17.sh"])
+        evaluated = impacted(core + "Evaluate.java")
+        self.assertIn("spring/gateway-java8.sh", evaluated)
+        self.assertNotIn("weblogic/21839-java8.sh", evaluated)
+        self.assertIn("weblogic/21839-java8.sh", impacted(core + "Load.java"))
+        # The judge and the hooks serve every operation.
+        self.assertEqual(scripts, impacted(core + "Judge.java"))
+        self.assertEqual(scripts, impacted("java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/hook/X.java"))
+        script = "geoserver/24816-java17.sh"
+        self.assertEqual([script], impacted("java-agent/acceptance/vulhub/" + script, "java-agent/README.md",
+                                            "java-agent/core/src/test/java/X.java"))
+
+    def test_jdk_tag_comes_from_the_script_name(self):
+        for script, jdk in (
+            ("fastjson/java8.sh", "java8"),
+            ("dataease/32966-java21.sh", "java21"),
+            ("weblogic/2628-java6-legacy.sh", "legacy"),
+            ("confluence/setup-boundaries.sh", None),
+        ):
+            self.assertEqual(vulhub_runner.target_jdk(script), jdk)
+        self.assertIn("java21", vulhub_runner.infer_script_tags("dataease/32966-java21.sh", ""))
 
     def test_status_cli_and_tag_filtering(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(vulhub_runner.main(["--cache-dir", tmp, "--status", "--skip-legacy"]), 0)
-            self.assertEqual(vulhub_runner.main(["--cache-dir", tmp, "--tag", "jndi", "--list"]), 0)
+            self.assertEqual(vulhub_runner.main(["--cache-dir", tmp, "--tag", "load_code", "--list"]), 0)
 
 
 class TestSuiteDryRunTest(unittest.TestCase):

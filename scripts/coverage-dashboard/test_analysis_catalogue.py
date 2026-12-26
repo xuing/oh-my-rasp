@@ -6,7 +6,6 @@ import unittest
 
 import analysis_catalogue
 import coverage_data
-import layer_view
 import progress_store
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -81,19 +80,3 @@ class ExplanationsTest(unittest.TestCase):
             self.assertFalse(any(r["occurrences"] for r in case["rules"]))
             self.assertFalse(case["has_full"])
             self.assertFalse(case.get("actions"))
-
-    def test_policy_actions_require_matching_inputs_and_all_conditions(self):
-        key = "example|event"
-        seed = {"observations": [key]}
-        policy = dict(status="equal", comparisons=8, differences=0, rules=["example"])
-        row = {"layers": {"policy": policy}}
-        expected = {key: {str(i): [True, "example", "BLOCK" if i & 2 else "LOG"] for i in range(8)}}
-        actual = layer_view.policy_actions(seed, expected, row, {})
-        self.assertEqual({"example": {"request": {"BLOCK": 4}, "background": {"LOG": 4}}}, actual)
-        with self.assertRaises(ValueError):
-            layer_view.policy_actions(seed, expected, row, {key: {"0": {}}})
-        del expected[key]["7"]
-        with self.assertRaises(ValueError):
-            layer_view.policy_actions(seed, expected, row, {})
-        policy["status"] = "changed"
-        self.assertFalse(layer_view.policy_actions(seed, expected, row, {}))

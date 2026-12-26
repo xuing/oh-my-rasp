@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Generate Java RuleIds and Go policy catalogue_gen.go from java-agent/rules/.
 
-registry.json holds the canonical rule IDs, hook names, titles, explicit semantically equivalent
-aliases, and default_policy membership across the Java agents and Go control plane. The sentence
-that describes a rule comes from general.json or product.json.
+registry.json holds the canonical rule IDs, hook names, titles, aliases, and default_policy membership
+for the Java agent and the Go control plane. The aliases are ids that released agents reported and that
+stored events and policies still name; each stands for the rule that covers the same attack now. A stored
+policy names a hook beside the id: former_hooks lists the hooks that the aliases of a rule had, where they
+are not its own. The sentence that describes a rule comes from general.json or product.json.
 
 Usage:
     python3 java-agent/scripts/gen-rule-registry.py [--check]
@@ -29,13 +31,6 @@ ID_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 # A title names a rule in lists: short, and a phrase rather than a sentence.
 TITLE_MAX = 60
 
-# Pairs that must NEVER share a canonical ID (distinct detection semantics).
-FORBIDDEN_EQUIVALENCES = (
-    ("jdbc_derby_code_loading", "sql_derby_code_execution"),
-    ("jdbc_h2_code_execution", "sql_h2_code_execution"),
-    ("jdbc_h2_init", "sql_h2_code_execution"),
-)
-
 
 def load_registry(path: Path = REGISTRY_PATH) -> list[dict]:
     raw = json.loads(path.read_text(encoding="utf-8"))
@@ -55,17 +50,15 @@ def title_problem(title: object) -> str | None:
 
 
 def validate_registry(rules: list[dict] | None = None) -> dict[str, str]:
-    """Validate registry entries against rules/general.json, rules/product.json, and backport findings.
+    """Validate registry entries against rules/general.json and rules/product.json.
 
     Returns a mapping of ascii-lower(id_or_alias) -> canonical_id.
     """
     if rules is None:
         rules = load_registry()
 
-    wired_primary = rule_catalogue.wired_primary_ids()
-    not_wired = set(rule_catalogue.not_wired().keys())
-    backport_families = rule_catalogue.backport_families()
-    emitted_backport = {name for names in rule_catalogue.backport_findings().values() for name in names}
+    described = rule_catalogue.rule_ids()
+    older = rule_catalogue.older_ids()
 
     canonical_ids: set[str] = set()
     lookup: dict[str, str] = {}
@@ -78,7 +71,7 @@ def validate_registry(rules: list[dict] | None = None) -> dict[str, str]:
             continue
         expected_keys = {"canonical_id", "hook", "title", "aliases", "default_policy"}
         missing = expected_keys - entry.keys()
-        extra = entry.keys() - expected_keys
+        extra = entry.keys() - expected_keys - {"former_hooks"}
         if missing:
             errors.append(f"rules[{idx}]: missing keys {sorted(missing)}")
             continue
@@ -98,6 +91,9 @@ def validate_registry(rules: list[dict] | None = None) -> dict[str, str]:
         if not isinstance(aliases, list) or not all(isinstance(a, str) and ID_PATTERN.match(a) for a in aliases):
             errors.append(f"{cid}: aliases must be a list of valid identifier strings")
             continue
+        former = entry.get("former_hooks", [])
+        if not isinstance(former, list) or not all(isinstance(h, str) and HOOK_PATTERN.match(h) and h != hook for h in former):
+            errors.append(f"{cid}: former_hooks must be a list of hook names other than {hook!r}")
         if not isinstance(default_policy, bool):
             errors.append(f"{cid}: default_policy must be a boolean, got {default_policy!r}")
 
@@ -106,9 +102,6 @@ def validate_registry(rules: list[dict] | None = None) -> dict[str, str]:
             errors.append(f"{cid}: title {problem}, got {entry['title']!r}")
         elif titles.setdefault(entry["title"].lower(), cid) != cid:
             errors.append(f"{cid}: title {entry['title']!r} is also the title of {titles[entry['title'].lower()]}")
-
-        if cid in not_wired:
-            errors.append(f"{cid}: marked not_wired in general/product catalogue; must not be in registry.json")
 
         key = cid.lower()
         if key in lookup:
@@ -126,31 +119,19 @@ def validate_registry(rules: list[dict] | None = None) -> dict[str, str]:
             else:
                 lookup[akey] = cid
 
-    # Every wired primary rule must have its own canonical entry.
-    missing_primary = sorted(wired_primary - canonical_ids)
-    if missing_primary:
-        errors.append(f"wired primary rules missing canonical entries: {missing_primary}")
+    # A rule has its entry here and its sentence there.
+    for rule in sorted(described ^ canonical_ids):
+        errors.append(f"{rule}: {'described, but not in the registry' if rule in described else 'in the registry, but without a description'}")
 
-    # Every canonical entry must belong to wired primary or backport families.
-    unknown_canonical = sorted(canonical_ids - (wired_primary | backport_families))
-    if unknown_canonical:
-        errors.append(f"canonical_ids not in wired primary or backport families: {unknown_canonical}")
-
-    # Every backport family and every emitted backport wire ID must resolve in the registry.
-    missing_families = sorted(bf for bf in backport_families if bf.lower() not in lookup)
-    if missing_families:
-        errors.append(f"backport families missing from registry: {missing_families}")
-
-    missing_emitted = sorted(eid for eid in emitted_backport if eid.lower() not in lookup)
-    if missing_emitted:
-        errors.append(f"emitted backport rule IDs missing from registry: {missing_emitted}")
-
-    # Semantic separation checks.
-    for left, right in FORBIDDEN_EQUIVALENCES:
-        lc = lookup.get(left.lower())
-        rc = lookup.get(right.lower())
-        if lc is not None and rc is not None and lc == rc:
-            errors.append(f"forbidden semantic alias: {left!r} and {right!r} both map to {lc!r}")
+    # Every id of the older agents must resolve: on its own, and with each Java version in front unless they sent
+    # it without one.
+    for old in sorted(older):
+        rule = lookup.get(old.lower())
+        prefixed = {lookup.get(f"{prefix}_{old}".lower()) for prefix in rule_catalogue.OLDER_PREFIXES}
+        if rule is None:
+            errors.append(f"{old}: an id of the older agents, missing from the registry")
+        elif prefixed not in ({None}, {rule}):
+            errors.append(f"{old}: its {', '.join(rule_catalogue.OLDER_PREFIXES)} forms must all be aliases of {rule}, or none")
 
     # Canonical entries should stay deterministically sorted.
     actual_order = [e["canonical_id"] for e in rules if isinstance(e, dict) and "canonical_id" in e]
@@ -196,7 +177,7 @@ def render_java(rules: list[dict] | None = None) -> str:
         " * Do not edit by hand; rerun the generator after changing the rule registry.",
         " *",
         " * <p>Plain Java 8 with zero {@code invokedynamic} call sites and no locale-sensitive initializers so",
-        " * every agent line can preload this class safely at startup.",
+        " * the agent can preload this class safely at startup.",
         " */",
         "public final class RuleIds {",
         "  /** Total number of registered canonical rules (ordinals {@code 0 .. COUNT - 1}). */",
@@ -392,8 +373,8 @@ def render_go(rules: list[dict] | None = None) -> str:
         "",
         "package control",
         "",
-        "// Algorithms are the detections a policy rule can name, by hook and then ID: the",
-        "// wired primary rules and the backport families. Callers must not change it.",
+        "// Algorithms are the detections a policy rule can name, by hook and then ID.",
+        "// Callers must not change it.",
         "var Algorithms = []Algorithm{",
     ]
     for entry in sorted(rules, key=lambda r: (r["hook"], r["canonical_id"])):
@@ -406,6 +387,16 @@ def render_go(rules: list[dict] | None = None) -> str:
     lines.append("")
     _append_go_string_map(lines, "algorithmHookByLower", hook_by_lower)
     lines.extend([
+        "",
+        "// formerHooks are the hooks that stored policies name beside the old IDs of a rule.",
+        "var formerHooks = map[string][]string{",
+    ])
+    former = {_go_string(r["canonical_id"]) + ":": r["former_hooks"] for r in rules if r.get("former_hooks")}
+    width = max(map(len, former), default=0)
+    for name in sorted(former):
+        lines.append(f"\t{name:<{width}} {{{', '.join(map(_go_string, former[name]))}}},")
+    lines.extend([
+        "}",
         "",
         "// CanonicalAlgorithm resolves id (ASCII case-insensitive, ASCII <= 0x20 trimmed)",
         "// to its canonical rule ID, matching Java RuleIds.canonical().",

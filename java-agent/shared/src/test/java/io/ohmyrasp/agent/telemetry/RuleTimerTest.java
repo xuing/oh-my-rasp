@@ -51,16 +51,16 @@ final class RuleTimerTest {
   @Test
   void formatsLockedJsonContractForIsoAndEpochTimestampsAndResetsOnDrain() {
     RuleTimer timer = new RuleTimer();
-    timer.recordSample("sql_userinput", false, 1200L);
-    timer.recordSample("sql_userinput", true, 4800L);
-    timer.recordSample("sql_userinput", false, -50L); // negative elapsed clamps to 0
+    timer.recordSample("query_grammar", false, 1200L);
+    timer.recordSample("query_grammar", true, 4800L);
+    timer.recordSample("query_grammar", false, -50L); // negative elapsed clamps to 0
 
     assertTrue(timer.hasPending());
     List<String> lines = timer.drainLines(30000L, "2026-01-01T00:00:00Z", 32);
     assertEquals(1, lines.size());
     assertEquals(
         "{\"timestamp\":\"2026-01-01T00:00:00Z\",\"kind\":\"telemetry\",\"telemetry\":\"rule_timing\","
-            + "\"window_ms\":30000,\"rules\":[{\"hook\":\"sql\",\"algorithm\":\"sql_userinput\","
+            + "\"window_ms\":30000,\"rules\":[{\"hook\":\"sql\",\"algorithm\":\"query_grammar\","
             + "\"executions\":3,\"blocked\":1,\"total_ns\":6000,\"max_ns\":4800}]}",
         lines.get(0));
 
@@ -69,77 +69,45 @@ final class RuleTimerTest {
     assertTrue(timer.drainLines(30000L, "2026-01-01T00:00:00Z").isEmpty());
 
     // Epoch millisecond timestamp is emitted as an unquoted JSON number.
-    timer.recordSample("archive_traversal", true, 900L);
+    timer.recordSample("write_elsewhere", true, 900L);
     List<String> epochLines = timer.drainLines(15000L, "1767225600000");
     assertEquals(1, epochLines.size());
     assertEquals(
         "{\"timestamp\":1767225600000,\"kind\":\"telemetry\",\"telemetry\":\"rule_timing\","
-            + "\"window_ms\":15000,\"rules\":[{\"hook\":\"archive\",\"algorithm\":\"archive_traversal\","
+            + "\"window_ms\":15000,\"rules\":[{\"hook\":\"writefile\",\"algorithm\":\"write_elsewhere\","
             + "\"executions\":1,\"blocked\":1,\"total_ns\":900,\"max_ns\":900}]}",
         epochLines.get(0));
   }
 
   @Test
-  void aliasesMergeIntoCanonicalRuleWhileDerbyJdbcAndDerbySqlStayDistinct() {
+  void anOldNameCountsForTheRuleThatCoversItNow() {
     RuleTimer timer = new RuleTimer();
-    timer.recordSample("jdbc_h2_init", false, 1000L);
+    timer.recordSample("load_code", false, 1000L);
     timer.recordSample("java8_jdbc_h2_code_execution", true, 5000L);
-    timer.recordSample("JAVA11_JDBC_H2_CODE_EXECUTION", false, 2000L);
-    timer.recordSample("java8_jdbc_derby_code_loading", true, 700L);
-    timer.recordSample("sql_derby_code_execution", false, 300L);
-
-    List<String> lines = timer.drainLines(30000L, "\"2026-01-01T00:00:00Z\"");
-    assertEquals(1, lines.size());
-    String line = lines.get(0);
-    assertTrue(
-        line.contains(
-            "{\"hook\":\"jdbc\",\"algorithm\":\"jdbc_h2_init\",\"executions\":3,\"blocked\":1,\"total_ns\":8000,\"max_ns\":5000}"),
-        line);
-    assertTrue(
-        line.contains(
-            "{\"hook\":\"jdbc\",\"algorithm\":\"jdbc_derby_code_loading\",\"executions\":1,\"blocked\":1,\"total_ns\":700,\"max_ns\":700}"),
-        line);
-    assertTrue(
-        line.contains(
-            "{\"hook\":\"sql\",\"algorithm\":\"sql_derby_code_execution\",\"executions\":1,\"blocked\":0,\"total_ns\":300,\"max_ns\":300}"),
-        line);
+    timer.recordSample("JAVA11_JNDI_REMOTE_LOOKUP", false, 2000L);
+    timer.recordSample("start_program", true, 700L);
+    String line = timer.drainLines(30000L, "\"2026-01-01T00:00:00Z\"").get(0);
+    assertTrue(line.contains("\"algorithm\":\"load_code\",\"executions\":3,\"blocked\":1,\"total_ns\":8000,\"max_ns\":5000}"), line);
+    assertTrue(line.contains("\"algorithm\":\"start_program\",\"executions\":1,\"blocked\":1,\"total_ns\":700,\"max_ns\":700}"), line);
   }
 
+  /** The reader takes no more than 32 rules in one line. */
   @Test
-  void chunksOutputAtMost32RulesPerLineAndClampsLargerLimits() {
-    RuleTimer timer = new RuleTimer();
-    int totalRules = Math.min(70, RuleIds.COUNT);
-    for (int i = 0; i < totalRules; i++) {
-      timer.recordOrdinal(i, (i & 1) == 0, 100L + i);
-    }
-
-    // Even when a caller requests >32 rules/line, the hard 32-rule contract cap applies.
-    List<String> lines = timer.drainLines(30000L, "1767225600000", 100);
-    assertEquals(3, lines.size(), "70 rules must split into 32 + 32 + 6 lines");
-
-    int[] counts = new int[lines.size()];
-    int seen = 0;
-    for (int i = 0; i < lines.size(); i++) {
-      Matcher matcher = RULE_ENTRY.matcher(lines.get(i));
-      int count = 0;
-      while (matcher.find()) {
-        count++;
+  void manyRulesAreSplitOverSeveralLines() {
+    for (int limit : new int[] {100, 10}) {
+      RuleTimer timer = new RuleTimer();
+      for (int i = 0; i < RuleIds.COUNT; i++) timer.recordOrdinal(i, false, 100L);
+      int most = Math.min(limit, 32);
+      int all = 0;
+      List<String> lines = timer.drainLines(30000L, "1767225600000", limit);
+      for (String line : lines) {
+        int rules = line.split("\\{\"hook\"", -1).length - 1;
+        assertTrue(rules >= 1 && rules <= most, line);
+        all += rules;
       }
-      counts[i] = count;
-      assertTrue(count >= 1 && count <= 32, "line " + i + " exceeded 32 rules: " + count);
-      seen += count;
+      assertEquals(RuleIds.COUNT, all);
+      assertEquals((RuleIds.COUNT + most - 1) / most, lines.size());
     }
-    assertEquals(32, counts[0]);
-    assertEquals(32, counts[1]);
-    assertEquals(totalRules - 64, counts[2]);
-    assertEquals(totalRules, seen);
-
-    // Smaller explicit chunk sizes are respected too.
-    for (int i = 0; i < 25; i++) {
-      timer.recordOrdinal(i, false, 50L);
-    }
-    List<String> smallChunks = timer.drainLines(30000L, "1767225600000", 10);
-    assertEquals(3, smallChunks.size());
   }
 
   @Test
@@ -147,7 +115,7 @@ final class RuleTimerTest {
     final RuleTimer timer = new RuleTimer();
     final int threads = 8;
     final int perThread = 500;
-    final int ordinal = RuleIds.ordinalOf("command_common");
+    final int ordinal = RuleIds.ordinalOf("start_program");
     final CountDownLatch ready = new CountDownLatch(threads);
     final CountDownLatch start = new CountDownLatch(1);
     ExecutorService pool = Executors.newFixedThreadPool(threads);
@@ -196,7 +164,7 @@ final class RuleTimerTest {
       Matcher matcher = RULE_ENTRY.matcher(lines.get(0));
       assertTrue(matcher.find(), lines.get(0));
       assertEquals("command", matcher.group(1));
-      assertEquals("command_common", matcher.group(2));
+      assertEquals("start_program", matcher.group(2));
       assertEquals((long) threads * perThread, Long.parseLong(matcher.group(3)));
       assertEquals(expectedBlocked, Long.parseLong(matcher.group(4)));
       assertEquals(expectedTotalNs, Long.parseLong(matcher.group(5)));
@@ -212,7 +180,7 @@ final class RuleTimerTest {
     final RuleTimer timer = new RuleTimer();
     final int producerCount = 6;
     final int perThread = 2000;
-    final int ordinal = RuleIds.ordinalOf("sql_userinput");
+    final int ordinal = RuleIds.ordinalOf("query_grammar");
     final CountDownLatch ready = new CountDownLatch(producerCount);
     final CountDownLatch start = new CountDownLatch(1);
     final java.util.concurrent.atomic.AtomicBoolean producersDone =
@@ -303,7 +271,7 @@ final class RuleTimerTest {
   @Test
   void saturatesTotalNsAtLongMaxValueWithoutWrappingNegative() {
     RuleTimer timer = new RuleTimer();
-    int ordinal = RuleIds.ordinalOf("sql_userinput");
+    int ordinal = RuleIds.ordinalOf("query_grammar");
     timer.recordOrdinal(ordinal, true, Long.MAX_VALUE);
     timer.recordOrdinal(ordinal, false, 1L);
 

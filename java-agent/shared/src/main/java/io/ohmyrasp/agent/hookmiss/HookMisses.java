@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.hookmiss;
 
+import io.ohmyrasp.agent.util.ThreadMark;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -27,25 +28,27 @@ import org.objectweb.asm.Opcodes;
  * instrument a loaded library class did not, so a library release that renamed or changed a hooked method is
  * reported where it runs instead of passing silently.
  *
- * <p>What counts as a miss is decided by the transformers, after their own work is done: a class of the
+ * <p>What counts as a miss is decided by the transformer, after its own work is done: a class of the
  * {@link HookExpectations} table that the unit selects went through the unit and none of the methods the unit is
- * recorded instrumenting there calls the agent methods the unit is recorded adding ({@link AgentCalls}). They call
+ * recorded instrumenting there calls the agent methods the unit is recorded adding ({@link AgentCalls}). It calls
  * {@link #miss} on the class-loading thread, where it copies a few bounded strings out of the class and its code
  * source (the methods with the names the unit looks for, the location), marks the pair, queues it and wakes the
  * worker: no I/O, no thread created, no lock the writer holds across I/O, no class of the agent loaded for the
- * first time (on a backport line every class here is preloaded), and nothing kept that refers to the class's
+ * first time (the start preloads every class here), and nothing kept that refers to the class's
  * loader. The worker thread is created once per start, on the start's own thread, when the start commits
  * ({@link #release}; {@link #start} for a report that is not held), and waits for work from then on: it reads the
  * {@code Implementation-Version} of a plain JAR (marked as the agent's own I/O, bounded by the JAR's and the
- * manifest's size) and writes the line through the line's {@link HookMissSink}, which has its own bounded path and
- * never uses the detections' queue. Anything the worker's sink throws drops its line and is counted
+ * manifest's size) and writes the diagnostic line through the {@link HookMissSink}, which has its own bounded path
+ * and never uses the detections' queue. Anything the worker's sink throws drops its line and is counted
  * ({@link #sinkFailures}).
  *
  * <p>Each start and each {@link #stop} begins a new generation. A worker serves one generation: when the report is
  * stopped or started again it ends without taking more work, and a line it is still building is dropped before it
- * reaches the sink, so a stopped report writes nothing more. At JVM exit the event writers call {@link #awaitIdle}
- * and then {@link #close} before they drain their own queues, so a line in progress gets a bounded time to reach them
- * and nothing reaches them afterwards.
+ * reaches the sink, so a stopped report writes nothing more. At JVM exit the event writer calls {@link #awaitIdle}
+ * and then {@link #close} before it drains its own queue, so a line in progress gets a bounded time to reach it
+ * and nothing reaches it afterwards.
+ *
+ * <p>A failure of the agent itself ({@link #failed}) goes the same way, because it leaves a call unchecked as well.
  *
  * <p>At most {@link #LIMIT} lines per JVM, then one {@code hook_miss_suppressed} line and nothing more, charged when
  * a miss is queued: the table holds a few hundred pairs, a library release that breaks a hook usually breaks one to
@@ -62,9 +65,7 @@ public final class HookMisses {
 
   /** The unit ran and none of the class's methods gained a call into the agent. */
   public static final String NO_AGENT_CALL = "no_agent_call";
-  /** A backport transformer returned no bytes: it matched no method, or it failed and said so only with ohmyrasp.debug. */
-  public static final String NOT_TRANSFORMED = "not_transformed";
-  /** The primary transformer threw while it rewrote the class. */
+  /** The transformer threw while it rewrote the class. */
   public static final String TRANSFORM_FAILED = "transform_failed";
 
   private static final Object LOCK = new Object();
@@ -73,6 +74,8 @@ public final class HookMisses {
   private static Generation current;
   // Guarded by LOCK: what this JVM reported, whichever generation reported it.
   private static final Set<HookExpectation> SEEN = new HashSet<HookExpectation>();
+  // Guarded by LOCK: the failures of the agent that this JVM reported.
+  private static final Set<String> FAILED = new HashSet<String>();
   private static int written;
   private static boolean suppressed;
   private static final AtomicLong SINK_FAILURES = new AtomicLong();
@@ -106,8 +109,8 @@ public final class HookMisses {
   private HookMisses() {}
 
   /**
-   * Turns the report on, with the line's table and writer, and starts its worker on the calling thread. For a report
-   * that is not held: tests and tools. A line's entry class uses {@link #startHeld} and {@link #release}.
+   * Turns the report on with this table and writer and starts its worker on the calling thread, for tests and tools.
+   * The agent's start uses {@link #startHeld} and {@link #release}.
    */
   public static void start(HookExpectations expectations, HookMissSink target) {
     start(expectations, target, false);
@@ -143,6 +146,7 @@ public final class HookMisses {
         previous = ended.worker;
       }
       SEEN.clear();
+      FAILED.clear();
       written = 0;
       suppressed = false;
       SINK_FAILURES.set(0);
@@ -198,7 +202,7 @@ public final class HookMisses {
 
   /**
    * Closes the report's admission without waiting for anything, for a JVM that is exiting: as {@link #stop}, but the
-   * worker is only told to end. The event writers' shutdown hooks call it after {@link #awaitIdle}: from then on no
+   * worker is only told to end. The event writer's shutdown hook calls it after {@link #awaitIdle}: from then on no
    * miss is taken and no line reaches a writer, except one whose write call had already begun.
    */
   public static void close() {
@@ -265,19 +269,20 @@ public final class HookMisses {
   public static void forget() {
     synchronized (LOCK) {
       SEEN.clear();
+      FAILED.clear();
       written = 0;
       suppressed = false;
     }
   }
 
-  /** The table while the report is on, else null. A transformer reads it once per class it transforms. */
+  /** The table while the report is on, else null. The transformer reads it once per class it transforms. */
   public static HookExpectations table() {
     return table;
   }
 
   /**
    * Whether a miss of {@code expectation} would be kept now: the report is on, the pair has not been reported in
-   * this JVM and the limit has not made suppression final. A transformer asks before it reads a class for a
+   * this JVM and the limit has not made suppression final. The transformer asks before it reads a class for a
    * verdict, so a pair already reported costs a lookup and no scan.
    */
   public static boolean wants(HookExpectation expectation) {
@@ -287,24 +292,23 @@ public final class HookMisses {
   }
 
   /**
-   * On the class-loading thread: {@code unit}, the unit of {@code expectation} under its own name (a backport
-   * transformer's carries its line's number), did not instrument the class in {@code classFile}, the bytes it was
-   * given. Reads what the line will say from {@code classFile} and {@code domain} now, as a few bounded strings, and
-   * keeps neither of them or anything that refers to the class's loader; then marks the pair and queues it. A pair
-   * already reported in this JVM is ignored, and so is one the table exempts for this class (see
-   * {@link HookExpectation#absentIsVersionGap}), which does not use the pair up, so a broken release loaded after an
-   * older exempt one is still reported. {@code failure} is what the transform threw, or null.
+   * On the class-loading thread: the unit of {@code expectation} did not instrument the class in {@code classFile},
+   * the bytes it was given. Reads what the diagnostic will say from {@code classFile} and {@code domain} now, as a
+   * few bounded strings, and keeps neither of them or anything that refers to the class's loader; then marks the
+   * pair and queues it. A pair already reported in this JVM is ignored, and so is one the table exempts for this
+   * class (see {@link HookExpectation#absentIsVersionGap}), which does not use the pair up, so a broken release
+   * loaded after an older exempt one is still reported. {@code failure} is what the transform threw, or null.
    *
    * <p>The first qualifying miss of a (unit, class) pair is the one reported, whichever class loader, library
    * version or retransformation it comes from: the report says that a hook did not apply somewhere in this JVM,
    * and {@code code_source} and {@code implementation_version} say where.
    */
-  public static void miss(HookExpectation expectation, String unit, byte[] classFile, ProtectionDomain domain,
-      String reason, Throwable failure) {
+  public static void miss(HookExpectation expectation, byte[] classFile, ProtectionDomain domain, String reason,
+      Throwable failure) {
     if (!wants(expectation)) {
       return;
     }
-    Candidate candidate = Candidate.of(expectation, unit, classFile, domain, reason, failure);
+    Candidate candidate = Candidate.of(expectation, classFile, domain, reason, failure);
     if (candidate == null) {
       return;
     }
@@ -335,6 +339,44 @@ public final class HookMisses {
     }
     if (now != null) {
       process(now, new Served(inlineGeneration));
+    }
+  }
+
+  /**
+   * The agent itself failed inside {@code hook}. The program goes on as if there were no agent, so this one call was not
+   * checked. Each place where that happens gets one line, and there are at most {@link #LIMIT} of them. Only the type of
+   * {@code failure} is told, because its message may quote what a client sent.
+   */
+  public static void failed(String hook, Throwable failure) {
+    synchronized (LOCK) {
+      if (current == null || FAILED.size() >= LIMIT) {
+        return;
+      }
+    }
+    String at = "";
+    for (StackTraceElement frame : failure.getStackTrace()) {
+      if (frame.getClassName().startsWith("io.ohmyrasp.agent.")) {
+        at = frame.getClassName() + '.' + frame.getMethodName() + ':' + frame.getLineNumber();
+        break;
+      }
+    }
+    String fields = "\"hook\":" + quote(hook) + ",\"exception\":" + quote(failure.getClass().getName()) + ",\"at\":" + quote(at)
+        + ",\"message\":" + quote("The agent failed inside this hook. The program went on, and the call was not checked. Report this line.");
+    Generation now = null;
+    synchronized (LOCK) {
+      Generation generation = current;
+      if (generation == null || FAILED.size() >= LIMIT || !FAILED.add(fields)) {
+        return;
+      }
+      if (generation.inline) {
+        now = generation;
+      } else {
+        generation.pending.add(Candidate.failure(fields));
+        LOCK.notifyAll();
+      }
+    }
+    if (now != null) {
+      process(Candidate.failure(fields), new Served(now));
     }
   }
 
@@ -435,7 +477,7 @@ public final class HookMisses {
 
   /**
    * The writer of one generation: a line reaches it only while that generation is open, checked as the last step
-   * before the call (the line's own writer then checks its own admission before its output call). A generation that
+   * before the call (the event writer then checks its own admission before its output call). A generation that
    * ends after that check lets the one call already begun finish on its own.
    */
   private static final class Served implements HookMissSink {
@@ -454,12 +496,12 @@ public final class HookMisses {
     }
 
     @Override
-    public boolean enterOwnIo() {
+    public ThreadMark enterOwnIo() {
       return served.sink.enterOwnIo();
     }
 
     @Override
-    public void exitOwnIo(boolean entered) {
+    public void exitOwnIo(ThreadMark entered) {
       served.sink.exitOwnIo(entered);
     }
   }
@@ -480,7 +522,6 @@ public final class HookMisses {
   private static final class Candidate {
     /** The pair, from the shipped table; null for the one suppressed line. */
     final HookExpectation expectation;
-    final String unit;
     final String reason;
     final String exception;
     /** The methods of the class with a name the unit looks for, at most {@link #MAX_LISTED}. */
@@ -489,34 +530,40 @@ public final class HookMisses {
     final int foundOmitted;
     /** Where the class came from; null when it has no code source. */
     final Origin origin;
+    /** The members of the line for a failure of the agent, or null when a hook did not apply. */
+    final String failure;
 
-    private Candidate(HookExpectation expectation, String unit, String reason, String exception, List<String> found,
-        int foundOmitted, Origin origin) {
+    private Candidate(HookExpectation expectation, String reason, String exception, List<String> found,
+        int foundOmitted, Origin origin, String failure) {
       this.expectation = expectation;
-      this.unit = unit;
       this.reason = reason;
       this.exception = exception;
       this.found = found;
       this.foundOmitted = foundOmitted;
       this.origin = origin;
+      this.failure = failure;
     }
 
     static Candidate suppressedLine() {
-      return new Candidate(null, null, null, null, null, 0, null);
+      return new Candidate(null, null, null, null, 0, null, null);
+    }
+
+    static Candidate failure(String fields) {
+      return new Candidate(null, null, null, null, 0, null, fields);
     }
 
     /** The candidate for a miss, or null when the pair is exempt for this class. */
-    static Candidate of(HookExpectation expectation, String unit, byte[] classFile, ProtectionDomain domain,
-        String reason, Throwable failure) {
+    static Candidate of(HookExpectation expectation, byte[] classFile, ProtectionDomain domain, String reason,
+        Throwable failure) {
       Found methods = methodsNamed(classFile, expectation);
       if (expectation.absentIsVersionGap && methods != null && methods.shown.isEmpty()
           && !TRANSFORM_FAILED.equals(reason)) {
         return null; // a release before the hooked code existed: see HookExpectation.absentIsVersionGap
       }
       String exception = failure == null ? null : cut(failure.getClass().getName());
-      return new Candidate(expectation, cut(unit), reason, exception,
+      return new Candidate(expectation, reason, exception,
           methods == null ? new ArrayList<String>(0) : methods.shown, methods == null ? 0 : methods.omitted,
-          Origin.of(domain));
+          Origin.of(domain), null);
     }
   }
 
@@ -527,10 +574,14 @@ public final class HookMisses {
   }
 
   /**
-   * One queued line, on the worker. The line's methods and origin were copied when it was queued; only the
+   * One queued miss, on the worker. Its methods and origin were copied when it was queued; only the
    * manifest of a plain JAR file is read here.
    */
   static void process(Candidate candidate, HookMissSink target) {
+    if (candidate.failure != null) {
+      target.write("hook_failure", candidate.failure);
+      return;
+    }
     if (candidate.expectation == null) {
       target.write("hook_miss_suppressed", "\"limit\":" + LIMIT + ",\"message\":"
           + quote("More hooks did not apply to the classes they were meant for; further hook-miss lines in this JVM are suppressed."));
@@ -625,7 +676,7 @@ public final class HookMisses {
       if (file == null || !file.getName().endsWith(".jar")) {
         return null;
       }
-      boolean ownIo = target.enterOwnIo();
+      ThreadMark ownIo = target.enterOwnIo();
       try {
         if (!file.isFile() || file.length() > MAX_JAR_BYTES) {
           return null;
@@ -730,7 +781,7 @@ public final class HookMisses {
     HookExpectation expectation = candidate.expectation;
     String className = expectation.className.replace('/', '.');
     StringBuilder out = new StringBuilder(512);
-    out.append("\"unit\":").append(quote(candidate.unit));
+    out.append("\"unit\":").append(quote(expectation.unit));
     out.append(",\"class\":").append(quote(className));
     out.append(",\"reason\":").append(quote(candidate.reason));
     if (candidate.exception != null) {
@@ -754,7 +805,7 @@ public final class HookMisses {
         out.append(",\"implementation_version\":").append(quote(version));
       }
     }
-    out.append(",\"message\":").append(quote("Hook " + candidate.unit + " did not apply to " + className
+    out.append(",\"message\":").append(quote("Hook " + expectation.unit + " did not apply to " + className
         + ": none of the methods it looks for was instrumented, so its protection is off for this class."
         + " Report the library and its version (code_source, implementation_version)."));
     return out.toString();

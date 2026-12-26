@@ -1,16 +1,39 @@
 package io.ohmyrasp.agent.hook;
 
+import io.ohmyrasp.agent.core.Assign;
+import io.ohmyrasp.agent.core.Connect;
+import io.ohmyrasp.agent.core.Create;
+import io.ohmyrasp.agent.core.Database;
+import io.ohmyrasp.agent.core.Evaluate;
+import io.ohmyrasp.agent.core.Include;
+import io.ohmyrasp.agent.core.Judge;
+import io.ohmyrasp.agent.core.Language;
+import io.ohmyrasp.agent.core.Load;
+import io.ohmyrasp.agent.core.Markup;
+import io.ohmyrasp.agent.core.Observation;
+import io.ohmyrasp.agent.core.Operation;
+import io.ohmyrasp.agent.core.Query;
+import io.ohmyrasp.agent.core.Request.Caller;
+import io.ohmyrasp.agent.core.Request.Cause;
+import io.ohmyrasp.agent.core.Request.From;
+import io.ohmyrasp.agent.core.Resolve;
+import io.ohmyrasp.agent.core.Serve;
+import io.ohmyrasp.agent.core.Start;
+import io.ohmyrasp.agent.core.UseFile;
+import io.ohmyrasp.agent.core.Written;
 import io.ohmyrasp.agent.log.JsonEventLogger;
+import io.ohmyrasp.agent.platform.Platform;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
 import io.ohmyrasp.agent.runtime.DetectionMode;
-import java.io.ObjectInputFilter;
+import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * One pass, at start, of the entries the hook modules inject on the paths every request takes, on harmless input.
@@ -18,16 +41,12 @@ import java.util.Map;
  * does: linking its lambdas and method references and loading the JDK classes (streams, for one) it first uses.
  * Doing that here keeps it off the first request's thread.
  *
- * <p>The entries are the ones the transformers really call: servlet admission and exit
- * ({@link OhMyRaspHooks#admitServletRequest}, {@link OhMyRaspHooks#exitHttpRequest}), the request-body reads
- * inside a POST as a rewritten read makes them, on a stream object of the warm-up's own that the request's recorder
- * binds to ({@link OhMyRaspHooks#enterBodyRead(Object)} with {@link OhMyRaspHooks#exitBodyRead(int, Object, byte[],
- * int)}, a read that throws and is released by {@link OhMyRaspHooks#abortBodyRead()}, and the end of the body through a
- * buffer read, {@link OhMyRaspHooks#enterBodyRead(Object, java.nio.Buffer)} with
- * {@link OhMyRaspHooks#exitBodyRead(int, Object, java.nio.ByteBuffer)}),
- * the receiver-aware JDBC entry ({@link OhMyRaspHooks#beforeSql(Object, String)}) inside and outside a request,
- * and the deserialization filter wrapper ({@link DeserializationGuard#filterOrGuard},
- * {@link DeserializationGuard#checkInput(ObjectInputFilter, ObjectInputFilter.FilterInfo, java.io.ObjectInputStream)}).
+ * <p>It calls what the changed classes call: two requests come in, one is asked for its parameters and the other for
+ * its body, both run queries, the second is answered with a page, one query runs without any request, and a stream
+ * of objects asks about its classes. Then one operation of each kind is judged. The judgement uses classes of the
+ * platform that few programs use, such as the one that knows the wide forms of digits. One that is set up for the
+ * first time where hardly any of the stack is left fails, and stays broken for as long as the program runs. A client
+ * decides how much is left, by what the program has to read.
  *
  * <p>No side effect on the application or anything outside the agent: it runs on a thread of its own, which ends
  * with it, so no thread-local the hooks set survives it; the hooks act for that thread alone before the start
@@ -45,7 +64,11 @@ public final class Warmup {
   /** How long the start waits for the warm-up thread. */
   private static final long JOIN_MILLIS = 10_000;
 
-  static final int STEPS = 4;
+  static final int STEPS = 5;
+
+  /** Has one of everything that a browser runs, each with a word that the second request sent. */
+  private static final String PAGE = "<!-- items --><svg><a href=\"javascript&colon;show('widget')\" onclick=\"show(&#39;widget&#39;)\">1</a></svg>"
+      + "<script src=\"//localhost/widget.js\"></script><script>show('widget');</script>";
 
   /** One step of the pass; a test substitutes its own to stall or fail one. */
   interface Steps {
@@ -68,8 +91,8 @@ public final class Warmup {
     Worker worker = null;
     try {
       worker = new Worker(steps);
-      worker.start();
-      worker.join(joinMillis);
+      worker.thread.start();
+      worker.thread.join(joinMillis);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     } catch (Throwable ignored) {
@@ -80,24 +103,36 @@ public final class Warmup {
       }
       HookActivation.endWarmUp();
     }
-    return worker != null && !worker.isAlive() ? worker.completed : 0;
+    return worker != null && !worker.thread.isAlive() ? worker.completed : 0;
   }
 
   /**
-   * The warm-up's thread: a daemon that inherits no thread-local of the thread that starts it (the application's
-   * own, when an agent attaches late), and whose logger is the one that writes nothing.
+   * What the warm-up's thread runs. The thread is a daemon that inherits no thread-local of the thread that starts
+   * it (the application's own, when an agent attaches late), and its logger is the one that writes nothing. The
+   * worker is also the thread's uncaught-exception handler: that is how a hook tells that it runs on the warm-up's
+   * thread ({@link #current}), a mark the JVM keeps per thread and no thread the warm-up might start inherits.
    */
-  static final class Worker extends Thread {
+  static final class Worker implements Runnable, Thread.UncaughtExceptionHandler {
     private final Steps steps;
     private final JsonEventLogger sink = JsonEventLogger.discarding();
+    final Thread thread;
     private volatile boolean cancelled;
     private volatile int completed;
 
     Worker(Steps steps) {
-      super(null, null, "ohmyrasp-warmup", 0, false);
       this.steps = steps;
-      setDaemon(true);
+      thread = Platform.get().isolatedThread(this, "ohmyrasp-warmup");
+      thread.setDaemon(true);
+      thread.setUncaughtExceptionHandler(this);
     }
+
+    /** The worker whose thread is running this code, or null on every other thread. */
+    static Worker current() {
+      return Thread.currentThread().getUncaughtExceptionHandler() instanceof Worker worker ? worker : null;
+    }
+
+    /** Nothing reaches it ({@link #run} lets nothing out), and the warm-up reports nowhere. */
+    @Override public void uncaughtException(Thread thread, Throwable failure) {}
 
     /** The logger that writes nothing, for the hooks this thread runs. */
     JsonEventLogger sink() {
@@ -137,55 +172,78 @@ public final class Warmup {
   private static void call(int step) {
     switch (step) {
       case 0 -> {
-        Request get = new Request("GET", "/index.html", "page=2&sort=name", "",
-            Map.of("page", new String[] {"2"}, "sort", new String[] {"name"}),
+        Request get = new Request("GET", "/index.html", "page=2&sort=name", Map.of("page", new String[] {"2"}, "sort", new String[] {"name"}),
             Map.of("User-Agent", "Mozilla/5.0 (X11; Linux x86_64)", "Accept", "text/html", "Host", "localhost"));
-        if (OhMyRaspHooks.admitServletRequest(get, null, false)) {
-          try {
-            OhMyRaspHooks.beforeSql(Statement.INSTANCE, "SELECT id, name FROM items WHERE id = ?");
-          } finally {
-            OhMyRaspHooks.exitHttpRequest();
-          }
+        Object entered = OhMyRaspHooks.enterRequest(get, null);
+        try {
+          OhMyRaspHooks.afterParameterAccess("2", get, "page");
+          OhMyRaspHooks.afterParameterAccess(get.getParameterMap(), get, null);
+          OhMyRaspHooks.beforeSql(Statement.INSTANCE, "SELECT id, name FROM items WHERE id = ?");
+        } finally {
+          OhMyRaspHooks.exitRequest(entered);
         }
       }
       case 1 -> {
-        String form = "name=widget&count=3&tag=a&tag=b";
-        Request post = new Request("POST", "/api/items", "", "application/x-www-form-urlencoded",
-            Map.of("name", new String[] {"widget"}, "count", new String[] {"3"}, "tag", new String[] {"a", "b"}),
+        byte[] body = "name=widget&count=3&tag=a&tag=b".getBytes(StandardCharsets.US_ASCII);
+        Request post = new Request("POST", "/api/items", null, Map.of(),
             Map.of("User-Agent", "curl/8.5.0", "Content-Type", "application/x-www-form-urlencoded",
-                "Content-Length", Integer.toString(form.length()), "Cookie", "theme=dark", "Host", "localhost"));
-        if (OhMyRaspHooks.admitServletRequest(post, null, false)) {
-          try {
-            byte[] body = form.getBytes(StandardCharsets.US_ASCII);
-            // The recorder binds to the first object that reads inside the request, as it binds to a container's
-            // input stream: here an object of the warm-up's own, which nothing else can read from.
-            BodyStream stream = new BodyStream();
-            Object token = OhMyRaspHooks.enterBodyRead(stream);
-            if (token == null && AgentRuntime.get().mode() != DetectionMode.OFF) {
-              // With detection on the request records its body; a null token means this pass warmed nothing.
-              throw new IllegalStateException("the warm-up's body read was not recorded");
-            }
-            OhMyRaspHooks.exitBodyRead(body.length, token, body, 0);
-            // A read that throws: the handler of a rewritten read releases the recorder, and the exception goes on.
-            OhMyRaspHooks.enterBodyRead(stream);
-            OhMyRaspHooks.abortBodyRead();
-            // The end of the body, through a read into an NIO buffer, as Tomcat's read(ByteBuffer) returns it.
-            ByteBuffer buffer = ByteBuffer.allocate(16);
-            OhMyRaspHooks.exitBodyRead(-1, OhMyRaspHooks.enterBodyRead(stream, buffer), buffer);
-            OhMyRaspHooks.beforeSql(Statement.INSTANCE, "INSERT INTO items (name, count) VALUES (?, ?)");
-          } finally {
-            OhMyRaspHooks.exitHttpRequest();
-          }
+                "Content-Length", Integer.toString(body.length), "Cookie", "theme=dark", "Host", "localhost"));
+        Object entered = OhMyRaspHooks.enterRequest(post, new Response());
+        try {
+          // The recorder follows the first object that reads inside a request. This one is ours, and nothing else reads from it.
+          BodyStream stream = new BodyStream();
+          Object[] token = OhMyRaspHooks.enterBodyRead(stream);
+          if (token == null && AgentRuntime.get().mode() != DetectionMode.OFF) throw new IllegalStateException("the warm-up's body read was not recorded");
+          OhMyRaspHooks.exitBodyRead(body.length, token, body, 0);
+          ByteBuffer buffer = ByteBuffer.allocate(16);
+          OhMyRaspHooks.exitBodyRead(-1, OhMyRaspHooks.enterBodyRead(stream, buffer), buffer);
+          OhMyRaspHooks.beforeSql(Statement.INSTANCE, "INSERT INTO items (name, count) VALUES (?, ?)");
+          OhMyRaspHooks.observeResponseString(PAGE, 0, PAGE.length());
+        } finally {
+          OhMyRaspHooks.exitRequest(entered);
         }
       }
       case 2 -> OhMyRaspHooks.beforeSql(Statement.INSTANCE, "SELECT id, name FROM items WHERE id = 1");
       case 3 -> {
-        ObjectInputFilter filter = DeserializationGuard.filterOrGuard(null);
-        DeserializationGuard.checkInput(filter, new FilterInfo(String.class), null);
-        DeserializationGuard.checkInput(filter, new FilterInfo(Integer.class), null);
+        DeserializationGuard.INSTANCE.rejects(String.class, null);
+        DeserializationGuard.INSTANCE.rejects(Integer.class, null);
       }
+      case 4 -> judgeOneOfEach();
       default -> { }
     }
+  }
+
+  static void judgeOneOfEach() {
+    var written = new Written();
+    written.addPath("/a;b/%2e%2e/%u002e%u002e/etc/passwd");
+    written.addHeader("authorization", "Basic bmFtZTpwYXNzd29yZA==");
+    written.addParameter("value", List.of("http://\uff11\uff12\uff17.0.0.1:80/", "{\"a\": [\"\\u0069d; ls\"]}", "<a b=\"&#105;d\">${1 + 1}</a>", "' or '1'='1", "*",
+        "SELECT a FROM b WHERE c = ${c} or 2 = 2",
+        "H4sIAAAAAAAACA8tMUbBWyCkGAPRlE4YGAAAA", PAGE));
+    var request = new io.ohmyrasp.agent.core.Request.Known(written.all(), Caller.STRANGER, From.FAR, false, false, 80, Cause.NOT_KNOWN);
+    List<Operation> operations = new ArrayList<>(List.of(
+        new Start(List.of("sh", "-c", "id; ls"), List.of("PATH=/bin", "PAGER=id; ls"), null),
+        new Start(List.of("bash", "/srv/a.sh"), List.of(), "\\id \"$(ls)\"; ls\n"),
+        new Query("SELECT a FROM b WHERE c = '' or '1'='1'", Language.SQL),
+        new Query("SELECT a FROM b WHERE c = 7 or 2 = 2", Language.SQL),
+        new Query("(a=*)", Language.LDAP),
+        new Evaluate("${1 + 1}", Language.EXPRESSION),
+        new Evaluate("a ${1 + 1} $b.c('d')", Language.TEMPLATE),
+        new Evaluate("a = \"b ${1 + 1}\"; c()", Language.SCRIPT),
+        new UseFile("/srv/../etc/passwd", UseFile.Use.READ, UseFile.Kept.NOT_KNOWN, null),
+        new UseFile("/srv/a.jsp", UseFile.Use.WRITE, UseFile.Kept.TO_RUN, "<% id %>"),
+        new UseFile("/srv/a.sh", UseFile.Use.WRITE, UseFile.Kept.NOT_KNOWN, "ls\nid; ls"),
+        new Connect("http://\uff11\uff12\uff17.0.0.1:80/", "127.0.0.1", false),
+        new Load("http://127.0.0.1/a.jar", false),
+        new Include("file:///etc/passwd", null, false),
+        new Database("jdbc:mysql://127.0.0.1/a?autoDeserialize=true"),
+        new Create("java.util.HashMap"),
+        new Assign("class.classLoader"),
+        new Serve("/a;b/../WEB-INF/web.xml", Serve.By.CLIENT),
+        new Resolve("a.example")));
+    new Markup(operations::add).read(PAGE);
+    for (Operation operation : operations) Judge.judge(new Observation.Known(operation, List.of(), Set.of(), request, null, List.of(), List.of(), false));
+    URLEncoder.encode("/a b", StandardCharsets.UTF_8);
   }
 
   /** The stream the warm-up's request reads its body from: only its identity matters to the recorder. */
@@ -196,55 +254,31 @@ public final class Warmup {
     static final Statement INSTANCE = new Statement();
   }
 
-  /** What the JDK's serial filter passes to a filter, for one class. */
-  private static final class FilterInfo implements ObjectInputFilter.FilterInfo {
-    private final Class<?> serialClass;
-
-    FilterInfo(Class<?> serialClass) {
-      this.serialClass = serialClass;
+  /** An answer, with the methods that the hooks ask a servlet response for. */
+  public static final class Response {
+    public String getContentType() {
+      return "text/html;charset=UTF-8";
     }
 
-    @Override public Class<?> serialClass() {
-      return serialClass;
-    }
-
-    @Override public long arrayLength() {
-      return -1;
-    }
-
-    @Override public long depth() {
-      return 1;
-    }
-
-    @Override public long references() {
-      return 1;
-    }
-
-    @Override public long streamBytes() {
-      return 64;
+    public String getHeader(String name) {
+      return null;
     }
   }
 
-  /**
-   * The servlet request surface the request entries read by reflection (method, URI, query, parameters, headers,
-   * attributes, content type and length), as constants. Public methods on a class of the hooks' own package.
-   */
+  /** A request, with the methods that the hooks ask a servlet request for. */
   public static final class Request {
     private final String method;
     private final String uri;
     private final String query;
-    private final String contentType;
     private final Map<String, String[]> parameters;
     private final Map<String, String> headers;
 
-    Request(String method, String uri, String query, String contentType, Map<String, String[]> parameters,
-        Map<String, String> headers) {
+    Request(String method, String uri, String query, Map<String, String[]> parameters, Map<String, String> headers) {
       this.method = method;
       this.uri = uri;
       this.query = query;
-      this.contentType = contentType;
-      this.parameters = new LinkedHashMap<>(parameters);
-      this.headers = new LinkedHashMap<>(headers);
+      this.parameters = parameters;
+      this.headers = headers;
     }
 
     public String getMethod() {
@@ -256,7 +290,11 @@ public final class Warmup {
     }
 
     public String getQueryString() {
-      return query.isEmpty() ? null : query;
+      return query;
+    }
+
+    public String getRemoteAddr() {
+      return "127.0.0.1";
     }
 
     public Map<String, String[]> getParameterMap() {
@@ -264,15 +302,15 @@ public final class Warmup {
     }
 
     public Enumeration<String> getHeaderNames() {
-      return Collections.enumeration(List.copyOf(headers.keySet()));
+      return Collections.enumeration(headers.keySet());
+    }
+
+    public Enumeration<String> getHeaders(String name) {
+      return Collections.enumeration(headers.containsKey(name) ? List.of(headers.get(name)) : List.of());
     }
 
     public String getHeader(String name) {
       return headers.get(name);
-    }
-
-    public Enumeration<String> getAttributeNames() {
-      return Collections.emptyEnumeration();
     }
 
     public Object getAttribute(String name) {
@@ -280,7 +318,7 @@ public final class Warmup {
     }
 
     public String getContentType() {
-      return contentType.isEmpty() ? null : contentType;
+      return headers.get("Content-Type");
     }
 
     public String getCharacterEncoding() {
@@ -288,12 +326,7 @@ public final class Warmup {
     }
 
     public long getContentLengthLong() {
-      String length = headers.get("Content-Length");
-      return length == null ? -1 : Long.parseLong(length);
-    }
-
-    public int getContentLength() {
-      return (int) getContentLengthLong();
+      return headers.containsKey("Content-Length") ? Long.parseLong(headers.get("Content-Length")) : -1;
     }
   }
 }

@@ -88,7 +88,7 @@ public final class YarnReleaseSubmitCheck {
       } catch (BadRequestException invalid) {
         outcome = "invalid";
       } catch (RuntimeException e) {
-        if (!e.getClass().getSimpleName().endsWith("RaspBlockException")) throw e;
+        if (!e.getClass().getSimpleName().equals("OhMyRaspBlockException")) throw e;
         outcome = "blocked";
       }
       boolean nativeRejection = "missing-caller".equals(scenario) || "invalid".equals(scenario);

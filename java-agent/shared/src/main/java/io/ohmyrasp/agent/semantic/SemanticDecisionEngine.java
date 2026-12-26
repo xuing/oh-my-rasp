@@ -1,17 +1,17 @@
 package io.ohmyrasp.agent.semantic;
 
 import io.ohmyrasp.agent.telemetry.RuleTimer;
+import io.ohmyrasp.agent.util.ThreadMark;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * Shared semantic decision-model evaluation engine used by both the primary (JDK 21/25) and
- * backport (JDK 8/11/17) Java agents.
+ * Asks the semantic decision model about a hooked call: one that no rule matched and that looks suspicious, or one a
+ * rule did match, for a second opinion.
  *
  * <p>When {@link SemanticConfig#enabled} is {@code false} (the default), every hook returns {@link
- * Outcome#SKIPPED} after a single boolean check with zero allocations. Plain Java 8 with zero
- * {@code invokedynamic}.
+ * Outcome#SKIPPED} after a single boolean check with zero allocations.
  */
 public final class SemanticDecisionEngine {
   public static final int VERDICT_SKIPPED = 0;
@@ -167,38 +167,12 @@ public final class SemanticDecisionEngine {
         stateGeneration);
   }
 
-  /** Full evaluation pipeline with injectable {@link SemanticBrokerClient} for unit tests. */
-  public static Outcome evaluate(
-      SemanticBrokerClient client,
-      SemanticConfig config,
-      int hookIndex,
-      String operation,
-      String phase,
-      String sinkPayload,
-      SemanticContext.RequestInfo request,
-      SemanticContext.FindingInfo deterministicFinding,
-      SemanticBrokerClient.OwnIoGuard ownIoGuard) {
-    return evaluate(
-        client,
-        config,
-        hookIndex,
-        operation,
-        phase,
-        sinkPayload,
-        request,
-        null,
-        deterministicFinding,
-        ownIoGuard,
-        true,
-        null,
-        0L);
-  }
-
   /**
    * Full evaluation pipeline supporting per-request breadcrumbs, per-request sink-reserved call
    * budget + observation dedup, and non-blocking {@code POST /api/decision/observe} routing when
    * the caller has established that the hook cannot block ({@code !canBlock}). Only an observation carries
-   * {@code remoteAddr}, the peer of the request, for the event the daemon writes.
+   * {@code remoteAddr}, the peer of the request, for the event the daemon writes. A unit test passes its own
+   * {@code client}.
    */
   public static Outcome evaluate(
       SemanticBrokerClient client,
@@ -302,12 +276,15 @@ public final class SemanticDecisionEngine {
             : Math.min((long) config.timeoutMs, (long) SemanticBrokerClient.OBSERVE_ADMISSION_MAX_MS);
     long deadlineNanos = started + effectiveCapMs * 1_000_000L;
 
-    boolean enteredEval = SemanticBrokerClient.enterEvaluation();
-    if (!enteredEval) {
+    ThreadMark enteredEval = SemanticBrokerClient.enterEvaluation();
+    if (enteredEval == null) {
       return Outcome.SKIPPED;
     }
-    boolean enteredOwnIo = ownIoGuard != null && ownIoGuard.enter();
+    ThreadMark enteredOwnIo = null;
     try {
+      if (ownIoGuard != null) {
+        enteredOwnIo = ownIoGuard.enter();
+      }
       if (!canBlock) {
         String obsId = SemanticBrokerClient.nextObservationId();
         String observedAt = formatUtcIso(System.currentTimeMillis());
@@ -385,10 +362,10 @@ public final class SemanticDecisionEngine {
           SemanticConfig.ruleIdForHook(hookIndex), outcome.verdict == VERDICT_BLOCK, elapsed);
       return outcome;
     } finally {
+      SemanticBrokerClient.exitEvaluation(enteredEval);
       if (ownIoGuard != null) {
         ownIoGuard.exit(enteredOwnIo);
       }
-      SemanticBrokerClient.exitEvaluation(enteredEval);
     }
   }
 

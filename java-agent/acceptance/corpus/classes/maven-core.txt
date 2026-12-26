@@ -1,0 +1,30 @@
+# The test classes of maven-core that together show every kind of operation its complete suite shows.
+# Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
+# 27 of 69 classes, 39 of 58 seconds, 74 kinds.
+org.apache.maven.DefaultMavenTest
+org.apache.maven.MavenLifecycleParticipantTest
+org.apache.maven.ProjectDependenciesResolverTest
+org.apache.maven.artifact.deployer.ArtifactDeployerTest
+org.apache.maven.artifact.installer.ArtifactInstallerTest
+org.apache.maven.artifact.repository.metadata.DefaultRepositoryMetadataManagerTest
+org.apache.maven.artifact.resolver.ArtifactResolverTest
+org.apache.maven.bridge.MavenRepositorySystemTest
+org.apache.maven.cli.MavenCliTest
+org.apache.maven.cli.event.ExecutionEventLoggerTest
+org.apache.maven.configuration.DefaultBeanConfiguratorTest
+org.apache.maven.execution.DefaultMavenExecutionRequestPopulatorTest
+org.apache.maven.lifecycle.LifecycleExecutorTest
+org.apache.maven.lifecycle.internal.LifecycleModuleBuilderTest
+org.apache.maven.plugin.PluginManagerTest
+org.apache.maven.plugin.PluginParameterExpressionEvaluatorTest
+org.apache.maven.profiles.manager.DefaultProfileManagerTest
+org.apache.maven.project.PomConstructionTest
+org.apache.maven.project.ProjectBuilderTest
+org.apache.maven.project.ProjectClasspathTest
+org.apache.maven.project.ProjectModelResolverTest
+org.apache.maven.repository.DefaultMirrorSelectorTest
+org.apache.maven.repository.LegacyRepositorySystemTest
+org.apache.maven.repository.legacy.DefaultWagonManagerTest
+org.apache.maven.repository.metadata.DefaultClasspathTransformationTest
+org.apache.maven.toolchain.DefaultToolchainManagerTest
+org.apache.maven.toolchain.merge.MavenToolchainMergerTest

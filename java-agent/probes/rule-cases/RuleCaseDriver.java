@@ -11,32 +11,39 @@ import java.io.InputStreamReader;
 import java.io.ObjectInputStream;
 import java.io.ObjectStreamClass;
 import java.io.OutputStream;
+import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.io.StringReader;
 import java.io.StringWriter;
+import java.lang.reflect.Array;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.Principal;
 import java.sql.Connection;
 import java.sql.Driver;
 import java.sql.DriverManager;
 import java.sql.DriverPropertyInfo;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.TreeMap;
@@ -47,33 +54,29 @@ import java.util.zip.ZipOutputStream;
 import javax.naming.InitialContext;
 import javax.servlet.DispatcherType;
 import javax.servlet.ReadListener;
+import javax.servlet.RequestDispatcher;
 import javax.servlet.ServletInputStream;
 import javax.servlet.ServletOutputStream;
 import javax.servlet.ServletRequest;
 import javax.servlet.ServletResponse;
-import javax.servlet.WriteListener;
-import javax.servlet.http.Cookie;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletRequestWrapper;
 import javax.servlet.http.HttpServletResponse;
+import javax.servlet.http.HttpServletResponseWrapper;
 
 /**
- * Performs one rule case in a JVM started with the packaged agent, and reports how it ended.
+ * Runs one rule case in a JVM that was started with the packaged agent, and reports how it ended.
  *
- * The case arrives on stdin as key=hex(UTF-8 value) lines written by check.py. The last stdout line
- * starting with "RULECASE" says whether the handler ran, whether the operation ran, and how each ended:
- * Beside them it reports the line the launcher says it started (system property ohmyrasp.agent.line, which
- * it publishes once a line is installed and nothing reads), and the length of the event file just before
- * the operation and just after it, so that check.py attributes only the events the operation wrote.
- * "blocked" when the agent's block exception is in the cause chain (or, at request entry, the primary
- * redirected to its block page and skipped the handler), "ran" when the operation completed or ended
- * with the exception the case declares in completes_with, "error" for any other failure.
+ * <p>check.py writes the case to standard input as lines of a key and its value in hexadecimal. The report says whether the
+ * request got to the program, whether the operation ran, and how both ended: "blocked" when the agent's exception is among
+ * the causes, "ran" when the operation came to its end or to an exception that the case expects, "error" for anything else.
+ * It also holds the length of the agent's log before and after, so that only the events of the operation count.
  */
 public class RuleCaseDriver extends HttpServlet {
   private static final Map<String, String> SPEC = new LinkedHashMap<String, String>();
   private static final Map<String, String> RESULT = new LinkedHashMap<String, String>();
   private static int port;
-  private static boolean redirected;
 
   public static void main(String[] args) throws Exception {
     readSpec();
@@ -88,48 +91,36 @@ public class RuleCaseDriver extends HttpServlet {
     System.setProperty("http.proxyPort", String.valueOf(port));
     DriverManager.registerDriver(new StubDriver());
 
-    String via = spec("via");
-    RESULT.put("handler", "n/a");
     RESULT.put("entry", "n/a");
     RESULT.put("op", "not-run");
     RESULT.put("ending", "");
     RESULT.put("log_start", String.valueOf(logLength()));
     mark("OperationStart");
-    if ("sink".equals(via)) {
+    if (!SPEC.containsKey("request.method")) {
       perform();
     } else {
+      // The filters of a login load it before any servlet is asked. That is how the agent learns of it.
+      if (SPEC.containsKey("login")) Class.forName(spec("login"));
       RuleCaseDriver servlet = new RuleCaseDriver();
       RESULT.put("handler", "no");
       try {
-        servlet.service((ServletRequest) request(), (ServletResponse) response());
+        servlet.service((ServletRequest) (current = new CaseRequest()), (ServletResponse) (answer = response()));
         RESULT.put("entry", "passed");
       } catch (Throwable thrown) {
         RESULT.put("entry", blockedBy(thrown) ? "blocked" : "error");
         RESULT.put("entry_ending", describe(thrown));
       }
-      if ("no".equals(RESULT.get("handler")) && redirected) RESULT.put("entry", "blocked-redirect");
+      if ("no".equals(RESULT.get("handler")) && RESULT.containsKey("redirect")) RESULT.put("entry", "blocked-redirect");
     }
     mark("OperationEnd");
     RESULT.put("log_end", String.valueOf(logLength()));
-    RESULT.put("agent_line", System.getProperty("ohmyrasp.agent.line", ""));
+    RESULT.put("agent_state", System.getProperty("ohmyrasp.agent.state", ""));
     StringBuilder line = new StringBuilder("RULECASE");
     for (Map.Entry<String, String> entry : RESULT.entrySet()) {
       line.append('\t').append(entry.getKey()).append('=').append(clean(entry.getValue()));
     }
-    // The report goes to a file when the probe names one. On Java 8, -verbose:class writes to standard
-    // output too, and a class-load line can land in the middle of a line printed here.
-    String report = System.getProperty("rulecase.report");
-    if (report == null) {
-      System.out.println(line);
-      System.out.flush();
-    } else {
-      java.io.OutputStream out = new java.io.FileOutputStream(report);
-      try {
-        out.write(line.append('\n').toString().getBytes("UTF-8"));
-      } finally {
-        out.close();
-      }
-    }
+    // In a file, because Java 8 writes its list of loaded classes to standard output, into the middle of our line.
+    Files.write(Paths.get(System.getProperty("rulecase.report")), line.append('\n').toString().getBytes(StandardCharsets.UTF_8));
     System.exit(0);
   }
 
@@ -155,69 +146,35 @@ public class RuleCaseDriver extends HttpServlet {
 
   // ---- the servlet ------------------------------------------------------------------------
 
-  @Override protected void service(HttpServletRequest request, HttpServletResponse response)
-      throws javax.servlet.ServletException, IOException {
-    String m = request.getMethod();
-    if ("PATCH".equals(m) || "MOVE".equals(m) || "COPY".equals(m)) handle(); // HttpServlet has no doPatch/doMove/doCopy
-    else super.service(request, response);
-  }
-
-  @Override protected void doGet(HttpServletRequest request, HttpServletResponse response) { handle(); }
-  @Override protected void doPost(HttpServletRequest request, HttpServletResponse response) { handle(); }
-  @Override protected void doPut(HttpServletRequest request, HttpServletResponse response) { handle(); }
-  @Override protected void doDelete(HttpServletRequest request, HttpServletResponse response) { handle(); }
-
-  private static void handle() {
+  @Override protected void service(HttpServletRequest request, HttpServletResponse response) {
     RESULT.put("handler", "yes");
+    // A program knows the names of its parameters. A framework that fills an object asks for all of them.
+    for (String name : current.getParameterMap().keySet()) current.getParameterValues(name);
     readBody();
-    if ("request-sink".equals(spec("via"))) {
-      perform();
-      String ending = RESULT.get("op");
-      if ("blocked".equals(ending)) {
-        // An application does not catch the agent's exception: let it reach the container.
-        throw BLOCK_SEEN[0] instanceof RuntimeException ? (RuntimeException) BLOCK_SEEN[0] : new IllegalStateException(BLOCK_SEEN[0]);
-      }
-    }
+    if (!SPEC.containsKey("op")) return;
+    perform();
+    if (blocked == null) return;
+    // A program does not catch the agent's exception. The server gets it.
+    throw blocked instanceof RuntimeException ? (RuntimeException) blocked : new IllegalStateException(blocked);
   }
 
-  private static final Throwable[] BLOCK_SEEN = new Throwable[1];
+  private static Throwable blocked;
+  private static CaseRequest current;
+  private static HttpServletResponse answer;
 
-  /** The request the handler was given: the stub servlet request, which carries the case's body when it has one. */
-  private static HttpServletRequest current;
-
-  /**
-   * The handler reads the case's request body the way an application does: from the input stream or the reader,
-   * one unit at a time, or with array reads when the case sets a chunk; to end of stream, exactly Content-Length
-   * bytes (never asking past them, as a JSON parser that knows the length does), or not at all.
-   */
+  /** Reads the body as programs do: byte by byte to its end, or into an array and not past the length that was announced. */
   private static void readBody() {
-    if (!SPEC.containsKey("request.body") || current == null) return;
-    String mode = SPEC.containsKey("request.bodyRead") ? SPEC.get("request.bodyRead") : "all";
-    if ("none".equals(mode)) {
-      RESULT.put("body", "not read");
-      return;
-    }
-    boolean arrays = SPEC.containsKey("request.bodyChunk") || "content-length".equals(mode);
+    if (!SPEC.containsKey("request.body")) return;
     long read = 0;
     try {
-      if ("reader".equals(SPEC.get("request.bodyApi"))) {
+      if (SPEC.containsKey("request.reader")) {
         BufferedReader reader = current.getReader();
-        if (arrays) {
-          char[] buffer = new char[64];
-          for (int n; (n = reader.read(buffer, 0, buffer.length)) >= 0; ) read += n;
-        } else {
-          while (reader.read() >= 0) read++;
-        }
+        while (reader.read() >= 0) read++;
       } else {
         InputStream in = current.getInputStream();
-        long limit = "content-length".equals(mode) ? current.getContentLengthLong() : Long.MAX_VALUE;
-        if (arrays) {
-          byte[] buffer = new byte[4096];
-          while (read < limit) {
-            int n = in.read(buffer, 0, (int) Math.min(buffer.length, limit - read));
-            if (n < 0) break;
-            read += n;
-          }
+        byte[] buffer = new byte[4096];
+        if (SPEC.containsKey("request.chunk")) {
+          for (int left = current.getContentLength(), n; left > 0 && (n = in.read(buffer, 0, Math.min(buffer.length, left))) >= 0; left -= n) read += n;
         } else {
           while (in.read() >= 0) read++;
         }
@@ -226,7 +183,6 @@ public class RuleCaseDriver extends HttpServlet {
     } catch (IOException unreadable) {
       RESULT.put("body", "unreadable");
     } catch (RuntimeException thrown) {
-      // The agent's exception from inside the application's read: the application does not catch it.
       if (blockedBy(thrown)) RESULT.put("body", "blocked after " + read + " read");
       throw thrown;
     }
@@ -283,7 +239,7 @@ public class RuleCaseDriver extends HttpServlet {
       RESULT.put("ending", detail);
     } catch (Throwable thrown) {
       if (blockedBy(thrown)) {
-        BLOCK_SEEN[0] = thrown;
+        blocked = thrown;
         RESULT.put("op", "blocked");
       } else {
         boolean expected = false;
@@ -305,20 +261,43 @@ public class RuleCaseDriver extends HttpServlet {
   }
 
   private static String run(String op) throws Exception {
+    if (SPEC.containsKey("library")) return ((Library) Class.forName(spec("library")).newInstance()).run(spec("text"));
     if ("process.exec".equals(op)) return processExec();
+    if ("script.run".equals(op)) {
+      String written = fileWrite(spec("path"), spec("content"));
+      new File(spec("path")).setExecutable(true);
+      return written + ", " + processExec();
+    }
+    if ("script.fetch".equals(op)) {
+      URLConnection connection = new URL(spec("url")).openConnection();
+      BufferedReader answer = new BufferedReader(new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8));
+      Process process = new ProcessBuilder("sh", "-c", answer.readLine()).start();
+      return "exit " + process.waitFor();
+    }
     if ("registry.register".equals(op)) return RegistryReports.register();
-    if ("registry.report".equals(op)) return RegistryReports.lookup();
     if ("jmx.invoke".equals(op)) return ManagementCases.jmx(spec("operation"), spec("argument"));
-    if ("jaas.directory".equals(op)) return ManagementCases.directory(spec("operation"));
+    if ("jaas.directory".equals(op)) return ManagementCases.directory(spec("operation"), SPEC.containsKey("url") ? spec("url") : "ldap://127.0.0.1/empty");
     if ("file.read".equals(op)) return fileRead(spec("path"));
-    if ("file.write".equals(op)) return fileWrite(spec("path"), SPEC.containsKey("content") ? SPEC.get("content") : "x");
+    if ("file.write".equals(op)) return fileWrite(spec("path"), SPEC.containsKey("content") ? spec("content") : "x");
+    if ("page.save".equals(op)) return PageEditor.save(spec("path"), spec("content"));
     if ("file.list".equals(op)) return fileList(spec("path"));
     if ("file.delete".equals(op)) return fileDelete(spec("path"));
     if ("file.rename".equals(op)) return fileRename(spec("source"), spec("destination"));
     if ("file.link".equals(op)) return fileLink(spec("source"), spec("destination"));
+    if ("page.show".equals(op)) return pageShow(spec("page"));
+    if ("request.forward".equals(op)) return "found " + current.getRequestDispatcher(spec("path"));
     if ("jndi.lookup".equals(op)) return "returned " + typeOf(new InitialContext().lookup(spec("name")));
     if ("net.open".equals(op)) return netOpen(spec("url"));
+    if ("net.socket".equals(op)) return netSocket(spec("address"));
+    if ("memory.dump".equals(op)) {
+      java.lang.management.ManagementFactory.getPlatformMXBean(com.sun.management.HotSpotDiagnosticMXBean.class).dumpHeap(spec("path"), true);
+      return "dumped";
+    }
     if ("classloader.remote".equals(op)) return classLoad(spec("url"), spec("class"));
+    if ("library.load".equals(op)) {
+      System.load(spec("path"));
+      return "loaded";
+    }
     if ("deserialize".equals(op)) return deserialize(spec("class"));
     if ("xml.parse".equals(op)) return xmlParse(spec("document"));
     if ("archive.extract".equals(op)) return archiveExtract(spec("entry"), spec("path"));
@@ -331,7 +310,17 @@ public class RuleCaseDriver extends HttpServlet {
       return "evaluated to \"" + javax.xml.xpath.XPathFactory.newInstance().newXPath().evaluate(spec("expression"),
           new org.xml.sax.InputSource(new StringReader("<r><item>weekly</item></r>"))) + "\"";
     }
+    if ("token.check".equals(op)) return tokenCheck(spec("secret"));
     throw new IllegalArgumentException("unknown op " + op);
+  }
+
+  private static String tokenCheck(String secret) throws Exception {
+    String token = current.getHeader("Authorization").substring("Bearer ".length());
+    int end = token.lastIndexOf('.');
+    javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+    mac.init(new javax.crypto.spec.SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+    byte[] signature = mac.doFinal(token.substring(0, end).getBytes(StandardCharsets.UTF_8));
+    return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(signature).equals(token.substring(end + 1)) ? "accepted" : "refused";
   }
 
   private static String processExec() throws Exception {
@@ -382,6 +371,25 @@ public class RuleCaseDriver extends HttpServlet {
     } else throw new IllegalArgumentException("file api " + api);
     if (!target.isFile()) throw new IOException("file not written: " + path);
     return "wrote " + bytes.length + " bytes";
+  }
+
+  /** Answers with a page, as one text or as a template engine writes it: in pieces of three letters, or letter by letter. */
+  private static String pageShow(String page) throws IOException {
+    answer.setContentType(SPEC.containsKey("type") ? spec("type") : "text/html;charset=UTF-8");
+    if (SPEC.containsKey("disposition")) answer.setHeader("Content-Disposition", spec("disposition"));
+    if (!SPEC.containsKey("pieces")) {
+      PrintWriter writer = answer.getWriter();
+      writer.print(page);
+      writer.flush();
+      return "shown";
+    }
+    byte[] bytes = page.getBytes(StandardCharsets.UTF_8);
+    int size = Integer.parseInt(spec("pieces"));
+    for (int from = 0; from < bytes.length; from += size) {
+      if (size == 1) answer.getOutputStream().write(bytes[from]);
+      else answer.getOutputStream().write(bytes, from, Math.min(size, bytes.length - from));
+    }
+    return "shown";
   }
 
   private static String fileList(String path) throws IOException {
@@ -435,7 +443,7 @@ public class RuleCaseDriver extends HttpServlet {
   }
 
   private static String netOpen(String url) throws IOException {
-    java.net.URLConnection connection = new URL(url).openConnection();
+    URLConnection connection = new URL(url).openConnection();
     connection.setConnectTimeout(5000);
     connection.setReadTimeout(5000);
     InputStream in = connection.getInputStream();
@@ -445,6 +453,18 @@ public class RuleCaseDriver extends HttpServlet {
           ? "status " + ((HttpURLConnection) connection).getResponseCode() : "read " + read + " bytes";
     } finally {
       in.close();
+    }
+  }
+
+  /** A socket at the loopback address reaches no other machine, so the attempt ends here in every network. */
+  private static String netSocket(String address) throws IOException {
+    int colon = address.lastIndexOf(':');
+    try (Socket socket = new Socket()) {
+      socket.bind(new InetSocketAddress("127.0.0.1", 0));
+      socket.connect(new InetSocketAddress(address.substring(0, colon), Integer.parseInt(address.substring(colon + 1))), 2000);
+      return "connected";
+    } catch (SocketException noWay) {
+      return "tried to connect";
     }
   }
 
@@ -575,122 +595,94 @@ public class RuleCaseDriver extends HttpServlet {
 
   // ---- request and response stubs ---------------------------------------------------------
 
-  private static HttpServletRequest request() {
-    final String method = spec("request.method");
-    final String uri = spec("request.uri");
-    final String query = SPEC.get("request.query");
-    final Map<String, String[]> parameters = multimap("param");
-    final Map<String, String[]> headers = new TreeMap<String, String[]>(String.CASE_INSENSITIVE_ORDER);
-    headers.putAll(multimap("header"));
-    final Map<String, Object> attributes = new LinkedHashMap<String, Object>();
-    attributes.putAll(multimap("attr"));
-    for (Map.Entry<String, Object> entry : attributes.entrySet()) entry.setValue(((String[]) entry.getValue())[0]);
-    final Map<String, String[]> headerNames = multimap("header");
-    final String body = SPEC.containsKey("request.body") ? spec("request.body") : "";
-    final byte[] bodyBytes = body.getBytes(StandardCharsets.UTF_8);
-    final int chunk = SPEC.containsKey("request.bodyChunk") ? Integer.parseInt(SPEC.get("request.bodyChunk")) : 0;
-    InvocationHandler handler = new InvocationHandler() {
-      @Override public Object invoke(Object proxy, Method m, Object[] a) {
-        String name = m.getName();
-        if ("getMethod".equals(name)) return method;
-        if ("getRequestURI".equals(name)) return uri;
-        if ("getServletPath".equals(name)) return uri;
-        if ("getContextPath".equals(name)) return "";
-        if ("getPathInfo".equals(name) || "getPathTranslated".equals(name)) return null;
-        if ("getQueryString".equals(name)) return query;
-        if ("getRequestURL".equals(name)) return new StringBuffer("http://localhost:8080" + uri);
-        if ("getProtocol".equals(name)) return "HTTP/1.1";
-        if ("getScheme".equals(name)) return "http";
-        if ("getServerName".equals(name) || "getLocalName".equals(name) || "getRemoteHost".equals(name)) return "localhost";
-        if ("getServerPort".equals(name) || "getLocalPort".equals(name)) return 8080;
-        if ("getRemotePort".equals(name)) return 50000;
-        if ("getRemoteAddr".equals(name) || "getLocalAddr".equals(name)) return "127.0.0.1";
-        if ("getParameterMap".equals(name)) return Collections.unmodifiableMap(parameters);
-        if ("getParameterNames".equals(name)) return Collections.enumeration(parameters.keySet());
-        if ("getParameterValues".equals(name)) return parameters.get((String) a[0]);
-        if ("getParameter".equals(name)) {
-          String[] values = parameters.get((String) a[0]);
-          return values == null ? null : values[0];
-        }
-        if ("getHeaderNames".equals(name)) return Collections.enumeration(headerNames.keySet());
-        if ("getHeader".equals(name)) {
-          String[] values = headers.get((String) a[0]);
-          return values == null ? null : values[0];
-        }
-        if ("getHeaders".equals(name)) {
-          String[] values = headers.get((String) a[0]);
-          return Collections.enumeration(values == null ? Collections.<String>emptyList() : java.util.Arrays.asList(values));
-        }
-        if ("getIntHeader".equals(name)) {
-          String[] values = headers.get((String) a[0]);
-          return values == null ? -1 : Integer.parseInt(values[0].trim());
-        }
-        if ("getDateHeader".equals(name)) return -1L;
-        if ("getContentType".equals(name)) {
-          String[] values = headers.get("Content-Type");
-          return values == null ? null : values[0];
-        }
-        if ("getContentLength".equals(name)) return bodyBytes.length;
-        if ("getContentLengthLong".equals(name)) return (long) bodyBytes.length;
-        if ("getCharacterEncoding".equals(name)) return "UTF-8";
-        if ("getAttribute".equals(name)) return attributes.get((String) a[0]);
-        if ("getAttributeNames".equals(name)) return Collections.enumeration(new ArrayList<String>(attributes.keySet()));
-        if ("setAttribute".equals(name)) { attributes.put((String) a[0], a[1]); return null; }
-        if ("removeAttribute".equals(name)) { attributes.remove((String) a[0]); return null; }
-        if ("getCookies".equals(name)) return cookies(headers.get("Cookie"));
-        if ("getInputStream".equals(name)) return bodyStream(bodyBytes, chunk);
-        // A reader over the input stream, as Jetty and Undertow serve getReader(); Tomcat's own reader is covered
-        // by the real-container acceptance script, not here.
-        if ("getReader".equals(name)) {
-          return new BufferedReader(new InputStreamReader(bodyStream(bodyBytes, chunk), StandardCharsets.UTF_8));
-        }
-        if ("getDispatcherType".equals(name)) return DispatcherType.REQUEST;
-        if ("getLocale".equals(name)) return Locale.US;
-        if ("getLocales".equals(name)) return Collections.enumeration(Collections.singletonList(Locale.US));
-        if ("toString".equals(name)) return "RuleCaseRequest[" + method + " " + uri + "]";
-        if ("hashCode".equals(name)) return System.identityHashCode(proxy);
-        if ("equals".equals(name)) return proxy == a[0];
-        return defaultValue(m.getReturnType());
-      }
-    };
-    current = (HttpServletRequest) Proxy.newProxyInstance(RuleCaseDriver.class.getClassLoader(),
-        new Class<?>[]{HttpServletRequest.class}, handler);
-    return current;
+  /** The request of the case. The agent learns the parameters when the program asks a class like this one for them. */
+  public static final class CaseRequest extends HttpServletRequestWrapper {
+    private final Map<String, String[]> parameters = multimap("param");
+    private final Map<String, String[]> headers = new TreeMap<String, String[]>(String.CASE_INSENSITIVE_ORDER);
+    private final Map<String, Object> attributes = new LinkedHashMap<String, Object>();
+    private final byte[] body = (SPEC.containsKey("request.body") ? spec("request.body") : "").getBytes(StandardCharsets.UTF_8);
+    private final String uri = spec("request.uri");
+
+    CaseRequest() {
+      super((HttpServletRequest) stub(HttpServletRequest.class));
+      headers.putAll(multimap("header"));
+      for (Map.Entry<String, String[]> entry : multimap("attribute").entrySet()) attributes.put(entry.getKey(), entry.getValue()[0]);
+    }
+
+    @Override public String getMethod() { return spec("request.method"); }
+    @Override public String getRequestURI() { return uri; }
+    @Override public String getServletPath() { return uri; }
+    @Override public String getContextPath() { return ""; }
+    @Override public String getQueryString() { return SPEC.containsKey("request.query") ? spec("request.query") : null; }
+    @Override public StringBuffer getRequestURL() { return new StringBuffer("http://shop.example" + uri); }
+    @Override public String getProtocol() { return "HTTP/1.1"; }
+    @Override public String getScheme() { return "http"; }
+    @Override public String getServerName() { return "shop.example"; }
+    @Override public int getServerPort() { return 80; }
+    @Override public String getRemoteAddr() { return spec("request.address"); }
+    @Override public String getRemoteHost() { return getRemoteAddr(); }
+    @Override public DispatcherType getDispatcherType() { return DispatcherType.REQUEST; }
+    @Override public Principal getUserPrincipal() {
+      return SPEC.containsKey("request.let-in") ? new Principal() {
+        @Override public String getName() { return "anna"; }
+      } : null;
+    }
+
+    @Override public Map<String, String[]> getParameterMap() { return Collections.unmodifiableMap(parameters); }
+    @Override public Enumeration<String> getParameterNames() { return Collections.enumeration(parameters.keySet()); }
+    @Override public String[] getParameterValues(String name) { return parameters.get(name); }
+    @Override public String getParameter(String name) { return first(parameters.get(name)); }
+
+    @Override public String getHeader(String name) { return first(headers.get(name)); }
+    @Override public Enumeration<String> getHeaderNames() { return Collections.enumeration(headers.keySet()); }
+    @Override public Enumeration<String> getHeaders(String name) {
+      return Collections.enumeration(headers.containsKey(name) ? Arrays.asList(headers.get(name)) : Collections.<String>emptyList());
+    }
+    @Override public String getContentType() { return getHeader("Content-Type"); }
+    @Override public int getContentLength() { return body.length; }
+    @Override public long getContentLengthLong() { return body.length; }
+    @Override public String getCharacterEncoding() { return "UTF-8"; }
+    @Override public ServletInputStream getInputStream() {
+      return bodyStream(body, SPEC.containsKey("request.chunk") ? Integer.parseInt(spec("request.chunk")) : 0);
+    }
+    /** A reader over the stream, as Jetty and Undertow have it. */
+    @Override public BufferedReader getReader() { return new BufferedReader(new InputStreamReader(getInputStream(), StandardCharsets.UTF_8)); }
+
+    @Override public Object getAttribute(String name) { return attributes.get(name); }
+    @Override public Enumeration<String> getAttributeNames() { return Collections.enumeration(new ArrayList<String>(attributes.keySet())); }
+    @Override public void setAttribute(String name, Object value) { attributes.put(name, value); }
+    @Override public void removeAttribute(String name) { attributes.remove(name); }
+    @Override public RequestDispatcher getRequestDispatcher(String path) { return null; }
+
+    private static String first(String[] values) { return values == null ? null : values[0]; }
   }
 
   private static HttpServletResponse response() {
-    final StringWriter body = new StringWriter();
-    final PrintWriter writer = new PrintWriter(body);
-    InvocationHandler handler = new InvocationHandler() {
-      @Override public Object invoke(Object proxy, Method m, Object[] a) {
-        String name = m.getName();
-        if ("sendRedirect".equals(name)) { redirected = true; RESULT.put("redirect", String.valueOf(a[0])); return null; }
-        if ("sendError".equals(name)) { RESULT.put("status", String.valueOf(a[0])); return null; }
-        if ("setStatus".equals(name)) { RESULT.put("status", String.valueOf(a[0])); return null; }
-        if ("getWriter".equals(name)) return writer;
-        if ("getOutputStream".equals(name)) return discard();
-        if ("getStatus".equals(name)) return 200;
-        if ("getHeaderNames".equals(name) || "getHeaders".equals(name)) return Collections.<String>emptyList();
-        if ("toString".equals(name)) return "RuleCaseResponse";
-        if ("hashCode".equals(name)) return System.identityHashCode(proxy);
-        if ("equals".equals(name)) return proxy == a[0];
-        return defaultValue(m.getReturnType());
-      }
+    final ServletOutputStream stream = new server.HttpOutput();
+    final PrintWriter writer = new PrintWriter(new OutputStreamWriter(stream, StandardCharsets.UTF_8));
+    final Map<String, String> headers = new TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
+    return new HttpServletResponseWrapper((HttpServletResponse) stub(HttpServletResponse.class)) {
+      @Override public void sendRedirect(String location) { RESULT.put("redirect", location); }
+      @Override public PrintWriter getWriter() { return writer; }
+      @Override public ServletOutputStream getOutputStream() { return stream; }
+      @Override public int getStatus() { return 200; }
+      @Override public void setHeader(String name, String value) { headers.put(name, value); }
+      @Override public String getHeader(String name) { return headers.get(name); }
+      @Override public void setContentType(String type) { headers.put("Content-Type", type); }
+      @Override public String getContentType() { return headers.get("Content-Type"); }
+      @Override public String getCharacterEncoding() { return "UTF-8"; }
     };
-    return (HttpServletResponse) Proxy.newProxyInstance(RuleCaseDriver.class.getClassLoader(),
-        new Class<?>[]{HttpServletResponse.class}, handler);
   }
 
-  private static Cookie[] cookies(String[] header) {
-    if (header == null) return null;
-    List<Cookie> cookies = new ArrayList<Cookie>();
-    for (String line : header) {
-      for (String pair : line.split(";")) {
-        int eq = pair.indexOf('=');
-        if (eq > 0) cookies.add(new Cookie(pair.substring(0, eq).trim(), pair.substring(eq + 1).trim()));
+  /** An object that answers every call with nothing. */
+  private static Object stub(Class<?> type) {
+    return Proxy.newProxyInstance(RuleCaseDriver.class.getClassLoader(), new Class<?>[]{type}, new InvocationHandler() {
+      @Override public Object invoke(Object proxy, Method method, Object[] arguments) {
+        if ("toString".equals(method.getName())) return "stub";
+        return method.getReturnType().isPrimitive() && method.getReturnType() != void.class
+            ? Array.get(Array.newInstance(method.getReturnType(), 1), 0) : null;
       }
-    }
-    return cookies.toArray(new Cookie[0]);
+    });
   }
 
   /** The body as a servlet input stream that returns at most {@code chunk} bytes per array read (0: no limit). */
@@ -710,28 +702,6 @@ public class RuleCaseDriver extends HttpServlet {
       @Override public boolean isReady() { return true; }
       @Override public void setReadListener(ReadListener listener) { }
     };
-  }
-
-  private static ServletOutputStream discard() {
-    return new ServletOutputStream() {
-      @Override public void write(int b) { }
-      @Override public boolean isReady() { return true; }
-      @Override public void setWriteListener(WriteListener listener) { }
-    };
-  }
-
-  private static Object defaultValue(Class<?> type) {
-    if (type == boolean.class) return false;
-    if (type == int.class) return 0;
-    if (type == long.class) return 0L;
-    if (type == short.class) return (short) 0;
-    if (type == byte.class) return (byte) 0;
-    if (type == char.class) return (char) 0;
-    if (type == float.class) return 0f;
-    if (type == double.class) return 0d;
-    if (type == java.util.Enumeration.class) return Collections.emptyEnumeration();
-    if (type == java.util.Collection.class) return Collections.emptyList();
-    return null;
   }
 
   // ---- the loopback listener ---------------------------------------------------------------
@@ -774,6 +744,8 @@ public class RuleCaseDriver extends HttpServlet {
             payload = Files.readAllBytes(file.toPath());
             type = "application/java-vm";
           }
+        } else if (target.endsWith(".sh")) {
+          payload = "id > /dev/null".getBytes(StandardCharsets.UTF_8);
         } else if (target.endsWith(".dtd")) {
           payload = "<!ENTITY remote \"ok\">".getBytes(StandardCharsets.UTF_8);
           type = "application/xml-dtd";
@@ -792,15 +764,7 @@ public class RuleCaseDriver extends HttpServlet {
 
   /** Accepts every JDBC URL and returns a connection that does nothing, so no database is needed. */
   public static final class StubDriver implements Driver {
-    @Override public Connection connect(String url, Properties info) {
-      return (Connection) Proxy.newProxyInstance(RuleCaseDriver.class.getClassLoader(), new Class<?>[]{Connection.class},
-          new InvocationHandler() {
-            @Override public Object invoke(Object proxy, Method m, Object[] a) {
-              if ("toString".equals(m.getName())) return "StubConnection";
-              return defaultValue(m.getReturnType());
-            }
-          });
-    }
+    @Override public Connection connect(String url, Properties info) { return (Connection) stub(Connection.class); }
     @Override public boolean acceptsURL(String url) { return url != null && url.startsWith("jdbc:"); }
     @Override public DriverPropertyInfo[] getPropertyInfo(String url, Properties info) { return new DriverPropertyInfo[0]; }
     @Override public int getMajorVersion() { return 1; }
@@ -863,13 +827,13 @@ public class RuleCaseDriver extends HttpServlet {
   }
 
   /**
-   * The agent's block: its block exception type (Java8RaspBlockException, OhMyRaspBlockException) in the cause
-   * chain. The primary blocks a stream class through the JDK serialization filter, which surfaces as
-   * InvalidClassException "filter status: REJECTED"; the driver installs no filter, so that rejection is the agent's.
+   * Whether the agent refused the operation: its exception is among the causes, or in the report of a compiler that caught
+   * it. For a class in an object stream it is the InvalidClassException of the platform's own filter. The driver has no
+   * filter, so that one is the agent's too.
    */
   private static boolean blockedBy(Throwable thrown) {
     for (Throwable t = thrown; t != null; t = t.getCause() == t ? null : t.getCause()) {
-      if (t.getClass().getSimpleName().endsWith("RaspBlockException")) return true;
+      if (t.getClass().getSimpleName().equals("OhMyRaspBlockException") || String.valueOf(t.getMessage()).contains("OhMyRaspBlockException")) return true;
       if (t instanceof java.io.InvalidClassException && String.valueOf(t.getMessage()).startsWith("filter status: REJECTED")
           && System.getProperty("jdk.serialFilter") == null) return true;
     }

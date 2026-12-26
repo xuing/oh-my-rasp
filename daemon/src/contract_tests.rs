@@ -830,15 +830,12 @@ fn expectations() -> Vec<Expect> {
     };
     let at = "2026-01-01T00:00:00Z";
     vec![
-        e("primary/observation-module-cache.json", "observation", "writeFile", "writeFile_script", "observe", 90, Some(1234), at, "low", Observation),
         e("backport/observation-module-cache.json", "observation", "FileOutputStream.open", "java8_file_script_write", "observe", 90, None, at, "low", Observation),
-        e("primary/observation-html.json", "observation", "fileUpload", "fileUpload_multipart_html", "observe", 90, Some(1234), at, "low", Observation),
         e("backport/observation-html.json", "observation", "MultipartUpload.filename", "fileUpload_multipart_html", "observe", 82, None, at, "low", Observation),
-        e("primary/detection-background.json", "detection", "writeFile", "writeFile_script", "log", 90, Some(1234), at, "high", Detection),
-        e("primary/detection-block-request.json", "detection", "writeFile", "writeFile_script", "block", 90, Some(1234), at, "critical", Detection),
-        e("primary/detection-monitor-no-request.json", "detection", "ssrf", "ssrf_aws", "log", 100, Some(1234), at, "critical", Detection),
+        e("primary/detection-block-request.json", "detection", "readfile", "read_private", "block", 95, Some(1234), at, "critical", Detection),
+        e("primary/detection-monitor-no-request.json", "detection", "readfile", "read_private", "monitor", 95, Some(1234), at, "critical", Detection),
         // The strings that mark a diagnostic, inside the escaped data of a detection: still a detection.
-        e("primary/detection-reserved-strings.json", "detection", "ssrf", "ssrf_obfuscate", "log", 70, Some(1234), at, "medium", Detection),
+        e("primary/detection-reserved-strings.json", "detection", "attack", "known_attack", "monitor", 95, Some(1234), at, "critical", Detection),
         e("primary/telemetry.json", "telemetry", "http_request", "hook_latency", "observe", 0, Some(1234), at, "low", Telemetry),
         e("primary/telemetry-rule-timing.json", "telemetry", "", "", "", 0, None, at, "low", Telemetry),
         e("primary/lifecycle-start.json", "lifecycle", "", "", "", 0, None, at, "low", Lifecycle),
@@ -860,6 +857,7 @@ fn expectations() -> Vec<Expect> {
         // `action`, so neither is a detection. The backports name them in `event`, not `kind`.
         e("primary/diagnostic-hook-miss.json", "diagnostic", "", "", "", 0, None, at, "low", Diagnostic),
         e("primary/diagnostic-hook-miss-suppressed.json", "diagnostic", "", "", "", 0, None, at, "low", Diagnostic),
+        e("primary/diagnostic-hook-failure.json", "diagnostic", "UseFile", "", "", 0, None, at, "low", Diagnostic),
         e("backport/hook-miss.json", "diagnostic", "", "", "", 0, None, at, "low", Diagnostic),
         e("backport/hook-miss-suppressed.json", "diagnostic", "", "", "", 0, None, at, "low", Diagnostic),
     ]
@@ -1178,9 +1176,11 @@ fn only_golden_detections_are_recorded_as_attacks() {
             "{name} telemetry"
         );
         assert!(stats.ignored_kinds.is_empty(), "{name} is a known kind");
-        // A diagnostic is counted in the status view; the suppressed line only sets the flag.
+        // A diagnostic is counted in the status view; the suppressed line only sets the flag, and
+        // a failure of the agent itself is no miss.
         let is_diagnostic = want.class == EventClass::Diagnostic;
         let suppressed = name.contains("suppressed");
+        let is_miss = is_diagnostic && !suppressed && !name.contains("failure");
         assert_eq!(
             stats.diagnostics,
             u64::from(is_diagnostic),
@@ -1188,7 +1188,7 @@ fn only_golden_detections_are_recorded_as_attacks() {
         );
         assert_eq!(
             stats.hook_misses.len(),
-            usize::from(is_diagnostic && !suppressed),
+            usize::from(is_miss),
             "{name} hook_misses"
         );
         assert_eq!(
@@ -1222,9 +1222,7 @@ fn only_golden_detections_are_recorded_as_attacks() {
     }
 }
 
-/// The two writers' hook-miss lines say the same thing to the daemon, apart from the unit's line
-/// token (`SqlHookModule` on the primary agent, `JavaNJdbcTransformer` on a backport agent), and
-/// the suppressed lines are told apart from them.
+/// A hook-miss line says the same things whichever writer it comes from, and the suppressed lines are told apart from it.
 #[test]
 fn the_two_writers_hook_miss_lines_read_the_same() {
     let events: std::collections::BTreeMap<String, String> = golden_events().into_iter().collect();
@@ -1237,28 +1235,33 @@ fn the_two_writers_hook_miss_lines_read_the_same() {
     let (p, b) = (primary.hook_miss().unwrap(), backport.hook_miss().unwrap());
     assert_eq!(p.format, DiagnosticFormat::Primary);
     assert_eq!(b.format, DiagnosticFormat::Backport);
-    assert_eq!(p.unit, "SqlHookModule");
-    assert_eq!(b.unit, "JavaNJdbcTransformer");
-    for miss in [&p, &b] {
-        assert_eq!(
-            miss.class,
-            "org.apache.ibatis.executor.statement.BaseStatementHandler"
-        );
+    for (miss, unit, class, looked_for, found, jar) in [
+        (
+            &p,
+            "EvaluateHookModule",
+            "org.apache.struts2.ognl.OgnlUtil",
+            "getValue(Ljava/lang/String;Ljava/util/Map;Ljava/lang/Object;)Ljava/lang/Object;",
+            "getValue(Ljava/util/function/Supplier;Ljava/util/Map;Ljava/lang/Object;)Ljava/lang/Object;",
+            "struts2-core-9.9.9.jar",
+        ),
+        (
+            &b,
+            "JavaNJdbcTransformer",
+            "org.apache.ibatis.executor.statement.BaseStatementHandler",
+            "prepare(Ljava/sql/Connection;Ljava/lang/Integer;)Ljava/sql/Statement;",
+            "prepare(Ljava/sql/Connection;Ljava/time/Duration;)Ljava/sql/Statement;",
+            "mybatis-9.9.9.jar",
+        ),
+    ] {
+        assert_eq!(miss.unit, unit);
+        assert_eq!(miss.class, class);
         assert_eq!(miss.reason, "no_agent_call");
         assert_eq!(miss.exception, None);
-        assert_eq!(
-            miss.looked_for,
-            ["prepare(Ljava/sql/Connection;Ljava/lang/Integer;)Ljava/sql/Statement;"]
-        );
-        assert_eq!(
-            miss.found,
-            ["prepare(Ljava/sql/Connection;Ljava/time/Duration;)Ljava/sql/Statement;"]
-        );
-        assert_eq!(miss.code_source.as_deref(), Some("mybatis-9.9.9.jar"));
-        assert_eq!(
-            miss.code_source_path.as_deref(),
-            Some("/opt/app/lib/mybatis-9.9.9.jar")
-        );
+        assert_eq!(miss.looked_for, [looked_for]);
+        assert_eq!(miss.found, [found]);
+        assert_eq!(miss.code_source.as_deref(), Some(jar));
+        let path = format!("/opt/app/lib/{jar}");
+        assert_eq!(miss.code_source_path.as_deref(), Some(path.as_str()));
         assert_eq!(miss.implementation_version.as_deref(), Some("9.9.9"));
     }
     assert!(!primary.is_hook_miss_suppressed() && !backport.is_hook_miss_suppressed());
@@ -1334,7 +1337,12 @@ fn golden_rule_timing_and_lifecycle_metadata_parse_for_primary_and_backport() {
         );
         assert_eq!(batch.rules.len(), 1, "{name}");
         assert_eq!(batch.rules[0].hook, "sql", "{name}");
-        assert_eq!(batch.rules[0].algorithm, "sql_userinput", "{name}");
+        let rule = if name.starts_with("primary") {
+            "query_grammar"
+        } else {
+            "sql_userinput"
+        };
+        assert_eq!(batch.rules[0].algorithm, rule, "{name}");
         assert_eq!(batch.rules[0].executions, 2, "{name}");
         assert_eq!(batch.rules[0].blocked, 1, "{name}");
         assert_eq!(batch.rules[0].total_ns, 15_000, "{name}");

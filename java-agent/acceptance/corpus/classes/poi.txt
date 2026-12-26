@@ -1,0 +1,34 @@
+# The test classes of poi that together show every kind of operation its complete suite shows.
+# Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
+# 31 of 402 classes, 162 of 292 seconds, 134 kinds.
+org.apache.poi.TestPOIDocumentMain
+org.apache.poi.extractor.ooxml.TestExtractorFactory
+org.apache.poi.hpsf.basic.TestBasic
+org.apache.poi.hssf.dev.TestBiffDrawingToXml
+org.apache.poi.hssf.dev.TestBiffViewer
+org.apache.poi.hssf.dev.TestEFBiffViewer
+org.apache.poi.hssf.extractor.TestOldExcelExtractor
+org.apache.poi.hssf.usermodel.TestBugs
+org.apache.poi.hssf.usermodel.TestHSSFWorkbook
+org.apache.poi.ooxml.TestTriggerCoverage
+org.apache.poi.openxml4j.opc.TestPackage
+org.apache.poi.openxml4j.opc.TestPackageThumbnail
+org.apache.poi.poifs.crypt.dsig.TestSignatureInfo
+org.apache.poi.poifs.crypt.tests.TestEncryptor
+org.apache.poi.poifs.dev.TestPOIFSDump
+org.apache.poi.poifs.macros.TestVBAMacroReader
+org.apache.poi.sl.tests.TestOleShape
+org.apache.poi.sl.tests.draw.TestDrawPictureShape
+org.apache.poi.ss.tests.formula.functions.TestVlookup
+org.apache.poi.util.DefaultTempFileCreationStrategyTest
+org.apache.poi.util.TestTempFile
+org.apache.poi.util.TestThreadLocalTempFile
+org.apache.poi.xslf.usermodel.TestPPTX2PNG
+org.apache.poi.xslf.usermodel.TestXSLFPictureShape
+org.apache.poi.xslf.usermodel.TestXSLFSlideShowFactory
+org.apache.poi.xssf.extractor.TestXSSFExportToXML
+org.apache.poi.xssf.extractor.TestXSSFImportFromXML
+org.apache.poi.xssf.streaming.TestSXSSFWorkbookWithCustomZipEntrySource
+org.apache.poi.xssf.usermodel.TestXSSFBugs
+org.apache.poi.xssf.usermodel.TestXSSFPicture
+org.apache.poi.xssf.usermodel.TestXSSFWorkbook

@@ -390,9 +390,9 @@ func TestExportEventCaseKeepsTheDaemonsInputsAndLeavesOutTheRest(t *testing.T) {
 		`password = "pw-detail-3"`,
 		`payload = "1' OR '1'='1"`,
 		`target = "169.254.169.254"`,
-		`rule_family = "sql_userinput"`,
+		`rule_family = "query_grammar"`,
 		`expect = "match"`,
-		`note = "attack case for rule sql_userinput on hook sql"`,
+		`note = "attack case for rule query_grammar on hook sql"`,
 	} {
 		if !slices.Contains(preview, line) {
 			t.Fatalf("expected TOML line %s in:\n%s", line, strings.Join(preview, "\n"))

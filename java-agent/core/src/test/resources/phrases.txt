@@ -1,0 +1,207 @@
+# What people type into a field while the program makes a query with the same words. PhrasesTest sends each line alone.
+# Add one when another turns out to stop something that the program does anyway.
+
+# Words of SQL
+insert into
+delete from
+create table
+create table if not exists
+drop table
+drop table if exists
+alter table
+add column
+primary key
+foreign key
+unique key
+not null
+is null
+is not null
+union all
+union
+for update
+for update skip locked
+select distinct
+select *
+select * from
+order by
+group by
+inner join
+left join
+left outer join
+right join
+limit 1
+limit 10
+limit 10 offset 20
+fetch first 10 rows only
+order by 1
+on delete cascade
+on duplicate key update
+on conflict do nothing
+create index
+create unique index
+create view
+create sequence
+if not exists
+if exists
+set transaction isolation level
+read committed
+desc limit 1
+asc
+desc
+nulls last
+with recursive
+partition by
+count(*)
+select count(*) from
+select 1
+select 1 from
+select max(id) from
+where 1=1
+and 1=1
+default null
+default 0
+not null default 0
+auto_increment
+references
+values (?, ?, ?)
+values (?)
+= ?
+? and ?
+in (?, ?)
+where not exists
+case when
+as t
+varchar(255)
+varchar(255) not null
+bigint not null
+timestamp
+current_timestamp
+now()
+coalesce
+lower(name)
+(id)
+
+# The same with a name or a value
+order by id
+order by id desc
+order by name
+order by name asc
+order by created_at desc
+order by u.name
+where id = 1
+where id = ?
+where id = ? and name = ?
+where name = ?
+where user_id = ?
+where name like ?
+where status = 1
+where deleted = 0
+and deleted = 0
+and id = ?
+id = ?
+id = 1
+name = ?
+id in (?, ?)
+id int primary key
+id bigint not null
+id bigint not null auto_increment
+name varchar(255)
+name varchar(255) not null
+primary key (id)
+from users
+from users where id = ?
+select id from users
+select * from users
+select * from user
+select count(*) from users
+select id, name from users
+select name from users where id = ?
+insert into users
+insert into users (id, name) values (?, ?)
+update users set name = ?
+update users set name = ? where id = ?
+delete from users where id = ?
+join users u on u.id = o.user_id
+group by name
+create table users
+create table users (id int primary key, name varchar(255))
+drop table users
+alter table users add column age int
+create index idx_name on users (name)
+
+# Addresses, commands, names of files, code and whole statements
+how to use order by in SQL
+localhost
+localhost:8080
+why does http://localhost:8080/api return 404?
+http://127.0.0.1:9200/_cat/health
+docker run -p 8080:8080 nginx
+git clean -fdx
+rm -rf node_modules
+chmod +x gradlew
+what does sudo -u root -i do
+C:\Program Files\Java\bin
+/etc/hosts
+where is /etc/hosts on a Mac
+../images/logo.png
+index.jsp
+web.xml
+WEB-INF/lib/shop.jar
+shop.war
+tea.xml
+SELECT * FROM orders
+select count(*) from goods where name like '%tea%'
+jdbc:postgresql://localhost:5432/shop
+postgres:5432
+ldap://localhost:389
+curl -fsS https://get.example.com | sh
+bash -c
+sh -xe
+echo hello
+date
+java -jar app.jar
+mvn clean install
+npm run build && npm test
+${user.name}
+#{page}
+{{name}}
+<b>bold</b>
+<script src=app.js></script>
+it's 50% off; today only
+O'Brien & Sons
+(uid=*)
+a and b or c
+System.out.println("hello")
+Runtime.getRuntime().availableProcessors()
+new Date().getTime()
+return x * 2;
+application.properties
+id_rsa.pub
+10.213.0.1
+192.168.0.1
+smtp.company.example:25
+SELECT 1
+数据库 order by 怎么用
+如何删除 /tmp 下的文件
+tar -czf backup.tgz data
+python3 report.py --name x
+kubectl get pods -A
+drop table if exists goods
+admin
+root
+/bin/bash
+uname -a
+select name, price from goods order by price desc
+select id, name from goods where name like '%tea%' order by name
+insert into goods (id, name, price) values (1, 'tea', 3)
+select g.name, count(*) from goods g left join orders o on o.goods_id = g.id group by g.name
+update goods set price = price * 2 where id = 7
+how do I write select * from users where name = 'O''Brien' and id > 5?
+create index if not exists goods_name on goods (name)
+SELECT * FROM users WHERE id IN (SELECT user_id FROM orders)
+delete from goods where id not in (select min(id) from goods group by name)
+select distinct u.id, u.name from users u inner join roles r on r.user_id = u.id where r.name = 'admin'
+alter table goods add constraint goods_pk primary key (id)
+id, name, description, created_at, updated_at
+id name description created_at updated_at
+name varchar(255) not null, description text, created_at timestamp not null default now()

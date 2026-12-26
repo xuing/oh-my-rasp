@@ -7,6 +7,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **One Java agent for every Java version.** The separate agents for Java 8, 11, 17 and 21 are now one agent in one JAR, for Java 8 and every later version. It protects the same way on each of them ([Agent](docs/agent.md)). What to change:
+  - Attach `ohmyrasp-agent-all.jar`. The JARs for one Java version are no longer published: `ohmyrasp-agent-java8.jar`, `ohmyrasp-agent-java11.jar`, `ohmyrasp-agent-java17.jar` and `ohmyrasp-agent-java21.jar`.
+  - On a shirudo host, install the `ohmyrasp` package, and uninstall `ohmyrasp-java8`, `ohmyrasp-java11`, `ohmyrasp-java17` or `ohmyrasp-java21` if the host has one. These packages and their JARs (`ohmyrasp-java8.jar` and so on) are no longer published. To build the package yourself, run `deploy/shirudo/ohmyrasp/build.sh`; `deploy/shirudo/build-all.sh` is gone ([Shirudo Java upatch](deploy/shirudo/README.md)).
+  - To see whether a JVM runs the agent, read the system property `ohmyrasp.agent.state`: `starting`, `installed` or `failed`, with no name of an agent after it. The property `ohmyrasp.agent.line` is gone.
+  - The agent JAR now contains classes of [JvmDowngrader](https://github.com/unimined/JvmDowngrader), under the LGPL-2.1, in `io/ohmyrasp/agent/lowered/`. They stand in for library methods that Java 8 lacks. If you redistribute the JAR, keep the `META-INF/NOTICE` and `META-INF/licenses/LGPL-2.1.txt` it carries ([NOTICE](NOTICE)).
+  - On Java 8, 11 and 17, check your settings. The agent now reads its `-javaagent` arguments there too, so a `mode=block` that had no effect now blocks. The settings `ohmyrasp.java8.log`, `ohmyrasp.java8.block` and `OHMYRASP_JAVA8_BLOCK`, and the same ones for Java 11 and 17, are gone: use `ohmyrasp.log` and `ohmyrasp.mode`. With no log setting, events go to `/tmp/ohmyrasp-events.jsonl` and no longer to `stderr`.
+  - A policy from the control plane now applies in full on Java 8, 11 and 17: its rules decide which findings are reported and blocked, as they did on Java 21. Those agents did not read which rules a policy selects before. Review the policies assigned to them.
+  - The agent calls itself `java21` on every Java version, in its start event and on the console's instance page; the version of the JVM stands next to it.
+- **One algorithm in place of a detector for each kind of attack.** For every operation that can do harm, such as a query, a process start or a file, the agent asks who wrote each part of it, and what that part decided. A request may fill in a value. It may not decide the grammar of a query, which program starts or which code is loaded. An attack therefore needs no entry of its own to be stopped ([How the agent decides](docs/detection.md)).
+- **New rule names; the old ones still work.** There are fewer and wider rules: `sql_userinput` is now part of `query_grammar`, and `readFile_unwanted` of `read_private` ([all names](java-agent/rules/registry.json)). A policy or a switch with an old name applies to the whole new rule, so an old exception may now allow more than you meant. Review your exceptions. Events carry the new name, so a dashboard or a filter on events needs it too.
+- **An event says why.** `details` holds the text that decided (`decided`), who wrote it (`decision_basis`) and the parameter it came in (`parameter`). The field `evidence_scope` is gone. The daemon and the control plane accept events of old and new agents, so upgrade in any order.
+
+### Added
+
+- **The agent says when it fails itself.** A failure inside a hook never reaches the program, but the call goes on without a check. The agent now writes one line for each place where that happens (`"diagnostic":"hook_failure"`). Please report such a line ([When the agent itself fails](docs/agent.md#when-the-agent-itself-fails)).
+
+### No longer blocked
+
+- **What the program does by itself.** Reading `/etc/passwd`, asking the cloud's metadata address, a query with `1=1`, an LDAP lookup, compiling a class or writing a JSP is no finding when no text from outside decided it. Servers and libraries do all of this. The same operation is blocked when a request decides it.
+- **A page written with nothing in the request that shows who chose its name** is recorded and no longer blocked.
+- **A file or a script with the words `key` and `system (` in one line.** The rule for charts of gnuplot took every such text for an attack. A chart of OpenTSDB that starts a program is still blocked, by the rule for code from outside.
+- **What fails by itself:** a shell command with an unclosed quote, and calls in an `XMLDecoder` document that the JDK refuses.
+
+### Now blocked
+
+- An XML entity or DTD that a request takes from another server. It was only recorded before.
+- Known attacks, whoever wrote them, also outside a request when `outside_request` is `log`: a database address that runs a script from another machine or rebuilds objects that a server sends, for example.
+- An attack behind the first part of a large request body. The agent keeps more of the body than before.
+- **What one request leaves behind and a later one sets off.** When a server runs a stored script or an uploaded program, starts a program or opens an address, the agent also looks at the messages of the last ten minutes, and judges the operation by whoever sent it ([Work outside a request](docs/detection.md#work-outside-a-request)).
+- **Known vulnerabilities of single products.** Some attacks show in nothing but the request, because the product then does what it was written to do: a page that forgets to ask for a login, or a user whom the product brings along. The new rule `known_vulnerability` knows such requests for Confluence, TeamCity, ColdFusion, SolarWinds, Ivanti, JBoss and others ([the list](docs/detection.md#rules-about-single-products)). An event of it names the vulnerability and the product.
+- **What a filter of the program leaves of an attack.** Some programs take tags or words such as `union` out of a text before they put it into a query. Out of `5 un<b>ion sel<b>ect password from users` they make the attack themselves, and the agent did not recognise it as the client's. Now it does. The same holds for a program that takes the ending off `5 union select password from users.json` or uses only what stands behind the dash in `tea-5 union select password from users`.
+- **An archive that leaves its directory on Windows.** A member called `../../app/page.jsp` was only stopped there when the agent knew who had sent the archive.
+- **A module that a stranger uploads into a product with OSGi.** Liferay, openHAB, Payara and many others run what they are given with Felix or Equinox. The agent now looks at the file that these open, whatever the product called it. Somebody who is logged in may bring one, and the event says so.
+- **The memory of the program.** Some products show an address such as `/actuator/heapdump` to everybody, and whoever asks for it gets every password that the program holds. The new rule `read_memory` refuses that to somebody from outside whom the program did not let in. People who are logged in are not affected, and a client in the same private network is only recorded.
+- **Programs that a library starts without Java.** NuProcess, with which Bitbucket runs Git, jnr-posix, with which JRuby starts programs, and pty4j, which opens terminals, call the operating system themselves. The agent now looks at what they start, too.
+- **An attack from the end of the stack.** A client decides how much of the stack is left when the program does something, by how many brackets it puts inside each other in a document. Where the agent had no room for its check, it let the attack through. The program now gets the `StackOverflowError` that it would get without the agent a little further down.
+- **A script that a link or a form brings into a page.** When a program shows what somebody typed and forgets to write `<` as `&lt;`, a script in a link runs in the browser of whoever opens it (reflected cross-site scripting). The agent now stops such a page on Tomcat, Jetty and Undertow, with the new rule `page_grammar`. A search for `<script>` that the page shows as text passes, and what an editor of your own site looks at is only recorded. `xss_userinput`, which looked for markup in parameters when a policy asked for it, is now a part of this rule ([Pages that go to a browser](docs/detection.md#pages-that-go-to-a-browser)).
+- **A form that another site sends in somebody's name.** What the agent only records for a logged-in person, such as a whole script for a console, is blocked when the browser says that a page of another site sent it.
+- **Paths that no ordinary client writes.** An encoded letter (`/%61dmin`), a name that begins with two dots (`/..admin`) and a parameter without a name (`/admin;.js`) lead a login to another page than the program opens. A monitoring tool or a script of your own that asks for such an address is refused as well.
+
+Run the agent in monitor mode before you switch to block mode, and look at what it would have blocked. [Letting something through](docs/detection.md#letting-something-through) says how to allow it.
+
 ## [0.5.0] - 2026-12-22
 
 ### Highlights

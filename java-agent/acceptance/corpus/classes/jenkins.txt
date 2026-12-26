@@ -1,0 +1,38 @@
+# The test classes of jenkins that together show every kind of operation its complete suite shows.
+# Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
+# 35 of 80 classes, 3357 of 6422 seconds, 404 kinds.
+hudson.cli.BuildCommandTest
+hudson.cli.CLIActionTest
+hudson.cli.CLIEnvVarTest
+hudson.cli.CLITest
+hudson.cli.CancelQuietDownCommandTest
+hudson.cli.ComputerStateTest
+hudson.cli.ConnectNodeCommandTest
+hudson.tasks.ArtifactArchiverTest
+hudson.tasks.FingerprinterTest
+hudson.tasks.MavenTest
+jenkins.security.ApiTokenPropertyTest
+jenkins.security.BasicHeaderApiTokenAuthenticatorTest
+jenkins.security.ClassFilterImplTest
+jenkins.security.CustomClassFilterTest
+jenkins.security.FilePathSecureTest
+jenkins.security.ResourceDomainTest
+jenkins.security.Security1166Test
+jenkins.security.Security177Test
+jenkins.security.Security1809Test
+jenkins.security.Security218Test
+jenkins.security.Security2278Test
+jenkins.security.Security2776Test
+jenkins.security.Security3030Test
+jenkins.security.Security3135Test
+jenkins.security.Security3188Test
+jenkins.security.Security3314Test
+jenkins.security.Security3430Test
+jenkins.security.Security3448Test
+jenkins.security.Security3512Test
+jenkins.security.Security3669Test
+jenkins.security.Security4025Test
+jenkins.security.Security4122Test
+jenkins.security.Security4189Test
+jenkins.security.Security637Test
+jenkins.security.Security857Test

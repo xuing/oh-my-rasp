@@ -1,0 +1,24 @@
+# The test classes of kafka that together show every kind of operation its complete suite shows.
+# Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
+# 21 of 61 classes, 1858 of 2849 seconds, 129 kinds.
+org.apache.kafka.clients.CreateTopicsRequestTest
+org.apache.kafka.clients.consumer.PlaintextConsumerTest
+org.apache.kafka.connect.cli.AbstractConnectCliTest
+org.apache.kafka.connect.integration.BlockingConnectorTest
+org.apache.kafka.connect.integration.ConnectWorkerIntegrationTest
+org.apache.kafka.connect.integration.ConnectorClientPolicyIntegrationTest
+org.apache.kafka.connect.integration.ErrorHandlingIntegrationTest
+org.apache.kafka.connect.integration.ExactlyOnceSourceIntegrationTest
+org.apache.kafka.connect.integration.MonitorableSinkIntegrationTest
+org.apache.kafka.connect.integration.MonitorableSourceIntegrationTest
+org.apache.kafka.connect.integration.OffsetsApiIntegrationTest
+org.apache.kafka.connect.integration.RestForwardingIntegrationTest
+org.apache.kafka.connect.integration.StandaloneWorkerIntegrationTest
+org.apache.kafka.connect.runtime.LoggersTest
+org.apache.kafka.connect.runtime.WorkerSourceTaskTest
+org.apache.kafka.connect.runtime.isolation.MultiVersionTest
+org.apache.kafka.connect.runtime.isolation.PluginRecommenderTest
+org.apache.kafka.connect.runtime.isolation.PluginScannerTest
+org.apache.kafka.connect.runtime.isolation.PluginsTest
+org.apache.kafka.connect.runtime.rest.ConnectRestServerTest
+org.apache.kafka.streams.integration.MetricsIntegrationTest

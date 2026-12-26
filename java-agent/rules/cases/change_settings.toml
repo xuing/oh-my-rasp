@@ -1,0 +1,45 @@
+# The request changes a setting of the framework itself, or an option that makes a driver do more than read data.
+
+[[case]]
+name = "form-field-that-leads-to-the-class-loader"
+kind = "attack"
+# Spring, CVE-2022-22965
+request = { params = { "class.module.classLoader.resources.context.parent.pipeline.first.pattern" = "%{c2}i" } }
+
+[[case]]
+name = "the-same-in-brackets-and-in-a-form"
+kind = "attack"
+request = { method = "POST", uri = "/profile", params = { "user['class']['classLoader']['defaultAssertionStatus']" = "true" } }
+
+[[case]]
+name = "database-address-that-rebuilds-objects"
+kind = "attack"
+op = "jdbc.connect"
+args = { url = "jdbc:mysql://203.0.113.80:3306/test?autoDeserialize=yes" }
+request = { method = "POST", uri = "/datasource/test", params = { url = "jdbc:mysql://203.0.113.80:3306/test?autoDeserialize=yes" } }
+
+[[case]]
+name = "database-name-that-goes-on-with-an-option"
+kind = "attack"
+op = "jdbc.connect"
+args = { url = "jdbc:mysql://db.internal:3306/test?allowLoadLocalInfile=true&x=" }
+request = { client = "let-in", uri = "/datasource/test", json = { database = "test?allowLoadLocalInfile=true&x=" } }
+
+[[case]]
+name = "benign-field-names-about-classes"
+kind = "benign"
+request = { params = { className = "com.example.Widget", module = "catalog", classLoaderName = "app", "order.class" = "economy" } }
+
+[[case]]
+name = "benign-database-address"
+kind = "benign"
+op = "jdbc.connect"
+args = { url = "jdbc:mysql://203.0.113.80:3306/reports?useSSL=false&connectTimeout=3000" }
+request = { method = "POST", uri = "/datasource/test", params = { url = "jdbc:mysql://203.0.113.80:3306/reports?useSSL=false&connectTimeout=3000" } }
+
+[[case]]
+name = "benign-option-that-the-program-sets"
+kind = "benign"
+op = "jdbc.connect"
+args = { url = "jdbc:mysql://db.internal:3306/reports?allowLoadLocalInfile=true" }
+request = { params = { database = "reports" } }

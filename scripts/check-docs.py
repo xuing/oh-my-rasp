@@ -36,13 +36,13 @@ and over the evidence ledgers (LEDGERS), which need no Vulhub snapshot here:
   ledger     a row is a list item with its continuation lines. A row names an
              acceptance script by its path in a code span or as a link
              destination; each named script is a tracked file, and each
-             backticked catalogue id (java-agent/rules/*.json, see
-             java-agent/scripts/rule_catalogue.py) after the row's first script
-             is a whole token in at least one of the row's scripts. A backticked
-             java8_/java11_/java17_ word the catalogue lacks fails. Every script
-             under java-agent/acceptance/vulhub/ is named on a "- [x]" row of
-             the Vulhub ledger's Covered Targets. Text in HTML comments is
-             ignored.
+             backticked rule id after the row's first script names a rule that at
+             least one of the row's scripts names too, by the same id or by
+             another id of that rule (java-agent/rules/registry.json). A backticked
+             java8_/java11_/java17_ word fails: no rule id has a Java version in
+             front. Every script under java-agent/acceptance/vulhub/ is named on
+             a "- [x]" row of the Vulhub ledger's Covered Targets. Text in HTML
+             comments is ignored.
 
 Usage: python3 scripts/check-docs.py
 """
@@ -72,19 +72,20 @@ GENERATORS = {
     "deploy/shirudo/gen-readmes.py": ["python3", "deploy/shirudo/gen-readmes.py", "--check"],
     "java-agent/scripts/gen-rule-cases.py": ["python3", "java-agent/scripts/gen-rule-cases.py", "--check"],
     "java-agent/scripts/gen-rule-registry.py": ["python3", "java-agent/scripts/gen-rule-registry.py", "--check"],
+    "java-agent/vulnerabilities/cards.py": ["python3", "java-agent/vulnerabilities/cards.py", "--check"],
 }
 GENERATED_FILES = {
     "java-agent/docs/DETECTION-COVERAGE.md",  # gen-detection-coverage.py
     "java-agent/docs/HOOK-TARGETS.md",  # gen-hook-targets.py
-    "java-agent/docs/FALSE-POSITIVE-REPORT.md",  # run-fp-report.sh (needs Docker; not re-run here)
     "java-agent/docs/RULE-CASES.md",  # gen-rule-cases.py (from the case files; the rule-cases probe runs them)
+    "java-agent/docs/VULNERABILITIES.md",  # vulnerabilities/cards.py
     "deploy/shirudo/README.md",  # gen-readmes.py
 }
 GENERATED_FILE_PATTERNS = [re.compile(r"deploy/shirudo/ohmyrasp(-[a-z0-9]+)?/README\.md")]  # gen-readmes.py
 GENERATED_REGIONS = {"metrics": ("README.md", "README.zh-CN.md")}  # gen-detection-coverage.py
 
 VULHUB_LEDGER = "docs/development/vulhub-coverage.md"
-LEDGERS = (VULHUB_LEDGER, "docs/development/algorithm-coverage.md")
+LEDGERS = (VULHUB_LEDGER,)
 SKIP_PREFIXES = ("docs/internal/",)
 SKIP_FILES = {
     "CHANGELOG.md",  # history by design
@@ -141,8 +142,8 @@ EMPHASIS = re.compile(r"(?<![A-Za-z0-9])[*_]+|[*_]+(?![A-Za-z0-9])")
 SCRIPT_PATH = re.compile(r"(?<![\w/.<-])(?:java-agent/)?(acceptance/[\w./-]*?\.sh[\w./-]*)")
 REF_LINK_M = re.compile(REF_LINK.pattern, re.M)
 LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
-# A backticked word with a backport line prefix is a rule id or a mistake: the prefix means nothing else.
-PREFIXED_WORD = re.compile(rf"(?:{'|'.join(rule_catalogue.BACKPORT_LINES)})_\w+")
+# A backticked word with a Java version in front is an id of the older agents, which no script asserts.
+PREFIXED_WORD = re.compile(rf"(?:{'|'.join(rule_catalogue.OLDER_PREFIXES)})_\w+")
 
 
 def git(*args: str) -> str:
@@ -322,7 +323,7 @@ def check_lines(files: list[str], problems: list[str]) -> None:
                     f"counts: {where}: hand-written count `{count}`; link the generated report or use a generated region")
             for name in set(ASSET_NAME.findall(VERSION_VAR.sub("<version>", line))):
                 if "<" in name.replace("<version>", "") or "*" in name:
-                    continue  # a pattern such as ohmyrasp-<track>.jar
+                    continue  # a pattern such as ohmyrasp-<variant>.jar
                 if name not in produced and name not in built:
                     problems.append(
                         f"assets: {where}: `{name}` is produced by neither"
@@ -482,18 +483,17 @@ def script_text(path: str) -> str | None:
     return read(f"java-agent/{path}") if path in acceptance_scripts() else None
 
 
-script_tokens = functools.cache(rule_catalogue.tokens)
+rules_named = functools.cache(rule_catalogue.asserted)
 
 
 def ledger_row_problems(rel: str, first: int, row: str, script_text) -> list[str]:
     """Problems on one ledger row of `rel` that starts on line `first`. script_text(path) is the script's
     text, or None if it is not tracked.
 
-    On a row that names acceptance scripts, every backticked catalogue id (rule_catalogue.catalogue_ids)
-    after the row's first script reference is a claim that at least one of the row's scripts writes the
-    id as a whole token. Ids before it name the rule or scenario the row is about, such as the labels that
-    open a Covered Targets row. A backticked java8_/java11_/java17_ word that the catalogue lacks fails
-    anywhere on the row as an unknown rule id. Other backticked words are not claims.
+    On a row that names acceptance scripts, every backticked rule id, old or new, after the row's first
+    script reference is a claim that at least one of the row's scripts names that rule. Ids before it name the rule or scenario the row is about, such as the labels that
+    open a Covered Targets row. A backticked java8_/java11_/java17_ word fails anywhere on the row. Other
+    backticked words are not claims.
     """
     mentions = script_mentions(rel, row)
     if not mentions:
@@ -510,19 +510,19 @@ def ledger_row_problems(rel: str, first: int, row: str, script_text) -> list[str
             problems.append(f"ledger: {where(offset)}: `{path}` is not a tracked script under java-agent/")
         else:
             texts[path] = text
-    ids = rule_catalogue.catalogue_ids()
+    rule_of = rule_catalogue.names()
     for span in INLINE_CODE.finditer(row):
         word = span.group(0)[1:-1]
-        if word in ids:
+        if word in rule_of:
             if span.start() > mentions[0][0] and texts \
-                    and not any(word in script_tokens(text) for text in texts.values()):
+                    and not any(rule_of[word] in rules_named(text) for text in texts.values()):
                 names = f"`{next(iter(texts))}` never names" if len(texts) == 1 else \
                     f"none of {', '.join(f'`{p}`' for p in texts)} names"
                 problems.append(f"ledger: {where(span.start())}: {names} `{word}`; say what the script asserts")
         elif PREFIXED_WORD.fullmatch(word):
             problems.append(
-                f"ledger: {where(span.start())}: unknown rule id `{word}`: java-agent/rules/*.json has no such"
-                " backport family; correct it or describe the family there")
+                f"ledger: {where(span.start())}: unknown rule id `{word}`: no rule id has a Java version in front;"
+                " name the rule the script asserts")
     return problems
 
 

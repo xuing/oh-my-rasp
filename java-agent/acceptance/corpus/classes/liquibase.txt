@@ -1,0 +1,41 @@
+# The test classes of liquibase that together show every kind of operation its complete suite shows.
+# Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
+# 38 of 111 classes, 14 of 46 seconds, 105 kinds.
+liquibase.change.AbstractChangeTest
+liquibase.change.AbstractSQLChangeTest
+liquibase.change.core.DropForeignKeyConstraintChangeTest
+liquibase.changelog.OfflineChangeLogHistoryServiceTest
+liquibase.changelog.visitor.DBDocVisitorTest
+liquibase.command.core.LpmCommandStepTest
+liquibase.database.DatabaseFactoryTest
+liquibase.database.core.MSSQLDatabaseTest
+liquibase.database.core.MariaDBDatabaseTest
+liquibase.integration.ant.ChangeLogSyncTaskTest
+liquibase.integration.ant.DBDocTaskTest
+liquibase.integration.ant.DatabaseRollbackFutureTaskTest
+liquibase.integration.ant.DatabaseUpdateTaskTest
+liquibase.integration.ant.DatabaseUpdateTestingRollbackTaskTest
+liquibase.integration.ant.DiffDatabaseTaskTest
+liquibase.integration.ant.DropAllTaskTest
+liquibase.integration.ant.GenerateChangeLogTaskTest
+liquibase.integration.ant.MarkNextChangeSetRanTaskTest
+liquibase.integration.commandline.MainTest
+liquibase.integration.servlet.LiquibaseServletListenerTest
+liquibase.integration.spring.SpringResourceAccessorTest
+liquibase.io.EmptyLineAndCommentSkippingInputStreamTest
+liquibase.license.OSSLicenseServiceTest
+liquibase.parser.core.yaml.YamlChangeLogParser_RealFile_Test
+liquibase.resource.ClassLoaderResourceAccessorTest
+liquibase.resource.DirectoryResourceAccessorTest
+liquibase.resource.PathHandlerFactoryTest
+liquibase.resource.UrlDrivenResourceAccessorTest
+liquibase.serializer.ChangeLogSerializerFactoryTest
+liquibase.serializer.core.xml.XMLChangeLogSerializerTest
+liquibase.servicelocator.StandardServiceLocatorTest
+liquibase.sqlgenerator.core.AddColumnGeneratorSQLiteTest
+liquibase.sqlgenerator.core.InsertOrUpdateGeneratorOracleTest
+liquibase.sqlgenerator.core.MarkChangeSetRanGeneratorTest
+liquibase.statement.ExecutablePreparedStatementTest
+liquibase.util.FileUtilTest
+liquibase.util.csv.CSVReaderTest
+liquibase.verify.change.VerifyChangeClassesTest

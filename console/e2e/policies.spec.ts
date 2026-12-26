@@ -38,7 +38,7 @@ test("a policy is created, gets a rule in the draft editor, and is saved as a ne
   await sheet.getByRole("combobox", { name: t.policies.hook }).click();
   await page.getByRole("option", { name: "sql", exact: true }).click();
   await sheet.getByRole("combobox", { name: t.policies.detects }).click();
-  await page.getByRole("option").filter({ hasText: "sql_userinput" }).click();
+  await page.getByRole("option").filter({ hasText: "query_grammar" }).click();
   await sheet.getByLabel(t.policies.expression).fill("' OR '1'='1");
   await sheet.getByRole("button", { name: t.policies.addRule }).click();
   await expect(sheet).toBeHidden();
@@ -95,7 +95,7 @@ test("JSON edits are the draft, and text that is not rules holds Save and asks b
     throwOnError: true,
     body: {
       name: `${seed.tag} json draft`,
-      rules: [{ name: "Block SQL tautology", hook: "sql", algorithm: "sql_userinput", action: "block", severity: "high", expression: "' OR '1'='1" }],
+      rules: [{ name: "Block SQL tautology", hook: "sql", algorithm: "query_grammar", action: "block", severity: "high", expression: "' OR '1'='1" }],
     },
   });
   await page.goto(`/policies/${policy.id}`);
@@ -295,7 +295,7 @@ test("a check that fails after the save dialog opened holds its Save, and nothin
     throwOnError: true,
     body: {
       name: `${seed.tag} held save`,
-      rules: [{ name: "Block SQL tautology", hook: "sql", algorithm: "sql_userinput", action: "block", severity: "high", expression: "' OR '1'='1" }],
+      rules: [{ name: "Block SQL tautology", hook: "sql", algorithm: "query_grammar", action: "block", severity: "high", expression: "' OR '1'='1" }],
     },
   });
   const versions: string[] = [];
@@ -389,7 +389,7 @@ test("conditions left behind by switching a rule to built-in neither hold Apply 
     throwOnError: true,
     body: {
       name: `${seed.tag} switched type`,
-      rules: [{ name: "Block SQL tautology", hook: "sql", algorithm: "sql_userinput", action: "block", severity: "high", expression: "' OR '1'='1" }],
+      rules: [{ name: "Block SQL tautology", hook: "sql", algorithm: "query_grammar", action: "block", severity: "high", expression: "' OR '1'='1" }],
     },
   });
   const rule = `${seed.tag} built-in after all`;
@@ -460,7 +460,7 @@ test("a policy set to only log in one go says what that changed, and assigning i
   const app = created.application;
   const agent = agentClient(app.id, created.secret);
   await agent.register({ environment_id: app.environments[0]!.id, hostname: `${seed.tag}-logs-first`, runtime: "java", version: "1.0.0" });
-  const rules = ["sql_userinput", "sql_policy"].map((algorithm) => ({
+  const rules = ["query_grammar", "sql_regex"].map((algorithm) => ({
     name: algorithm,
     hook: "sql",
     algorithm,
@@ -505,7 +505,7 @@ test("testing a rule against an attack says which of its conditions the attack d
     throwOnError: true,
     body: {
       name: `${seed.tag} other algorithm`,
-      rules: [{ name: "Stacked statements only", hook: "sql", algorithm: "sql_policy", action: "block", severity: "high" }],
+      rules: [{ name: "Stacked statements only", hook: "sql", algorithm: "sql_regex", action: "block", severity: "high" }],
     },
   });
   await page.goto(`/policies/${policy.id}`);
@@ -514,5 +514,5 @@ test("testing a rule against an attack says which of its conditions the attack d
   await sheet.getByRole("radiogroup", { name: t.policies.testRecorded }).getByRole("radio").first().click();
   await sheet.getByRole("button", { name: t.policies.runTest }).click();
   await expect(sheet.getByText(t.policies.notMatched, { exact: true })).toBeVisible();
-  await expect(sheet.getByRole("listitem").filter({ hasText: "sql_policy" })).toContainText(`${t.policies.eventHas} sql_userinput`);
+  await expect(sheet.getByRole("listitem").filter({ hasText: "sql_regex" })).toContainText(`${t.policies.eventHas} query_grammar`);
 });

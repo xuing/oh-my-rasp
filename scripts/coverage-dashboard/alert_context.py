@@ -38,7 +38,9 @@ SOURCE_CHECKS = {
 
 
 class Basis(NamedTuple):
-    rule: str
+    # What the agent of 25 December 2026 called the rule, then every other name that a report may give it: that of an
+    # older agent, and those of the rules that cover it now.
+    rules: tuple
     operations: tuple
     title: str
     reason: str
@@ -48,28 +50,35 @@ class Basis(NamedTuple):
 # from an application name, a process argument, or the absence of a request.
 BASES = {
     "script_evaluation": Basis(
-        "command_execution_exploit_primitive", (*GIT.values(), "git-directory"), "进程调用经过 Groovy",
+        ("script_runtime", "command_execution_exploit_primitive", "write_code", "command_grammar"), (*GIT.values(), "git-directory"), "进程调用经过 Groovy",
         "请求启动 Git 时，规则在调用栈中发现了 Groovy 类。仅凭这条记录无法判断脚本来源。"),
     "jmx_connector_lookup": Basis(
-        "jndi_disable_all", ("local-jmx",), "JMX 连接器查询服务",
+        ("jndi_disable_all", "load_code"), ("local-jmx",), "JMX 连接器查询服务",
         "规则在 RMI 查询时识别到了 JMX 连接器。这里查询的是本机管理服务。"),
     "local_entity": Basis(
-        "xxe_protocol", ("local-entity",), "XML 引用本地文件",
+        ("xxe_protocol", "read_elsewhere"), ("local-entity",), "XML 引用本地文件",
         "解析器收到指向本地文件的实体引用。此时还不能确定文件是否存在或读取成功。"),
     "deployment_artifact": Basis(
-        "writeFile_script", ("class-file", "war-file", "jar-file"), "准备写入部署文件",
+        ("writeFile_script", "write_runnable"), ("class-file", "war-file", "jar-file"), "准备写入部署文件",
         "文件位置和扩展名符合部署文件的条件。仅凭打开文件的记录无法确认写入是否完成或文件是否加载。"),
     "source_webroot": Basis(
-        "writeFile_script", ("webapp-write",), "文件路径包含 webapp 目录",
+        ("writeFile_script", "write_runnable"), ("webapp-write",), "文件路径包含 webapp 目录",
         "脚本文件路径中只有 webapp 目录符合规则。仅凭目录名无法确认文件能通过网站访问。"),
     "parser_url_open": Basis(
-        "xxe_protocol", ("entity-url",), "XML 解析器准备打开实体地址",
+        ("xxe_protocol", "read_elsewhere"), ("entity-url",), "XML 解析器准备打开实体地址",
         "告警发生在解析器尝试打开实体地址时。记录无法说明是否已读取内容。"),
 }
 
 
-def primary_artifact(event, data):
-    """Recognize a background write attempt only. A JAR entry does not establish trusted content."""
+OLDER = re.compile(r"^java(?:8|11|17)_")
+
+
+def artifact(event, data):
+    """Recognize a background write attempt only. A JAR entry does not establish trusted content.
+
+    Only agents up to 0.5 wrote `evidence_scope`. A present event has neither that field nor these conditions, and says
+    in `decision_basis` who decided the operation, so it is never taken for one of these.
+    """
     path = data.get("path")
     if (event.get("kind") != "detection" or "event" in event
             or event.get("evidence_scope") != "background" or event.get("confidence") != 90
@@ -87,13 +96,19 @@ def primary_artifact(event, data):
 
 
 def operation(event):
-    """Recognize only the recorded operation. Nothing here changes policy or marks an alert benign."""
+    """Recognize only the recorded operation. Nothing here changes policy or marks an alert benign.
+
+    Older agents named the hooked method in `hook` and put the Java version in front of their rule ids. The present
+    agent names the group of the rule there.
+    """
     data = event.get("details")
     if not isinstance(data, dict) or event.get("action") != "log":
         return None
-    rule = re.sub(r"^java(?:8|11|17)_", "", event["algorithm"])
+    rule = OLDER.sub("", event["algorithm"])
     hook, basis = event.get("hook"), data.get("decision_basis")
-    if rule == "command_execution_exploit_primitive" and hook in ("ProcessBuilder.start", "Runtime.exec(String)"):
+    present = event.get("kind") == "detection"
+    if (present and rule == "script_runtime" and basis == "script_evaluation"
+            or rule == "command_execution_exploit_primitive" and hook in ("ProcessBuilder.start", "Runtime.exec(String)")):
         command = data.get("command")
         if (not isinstance(command, str) or data.get("process_operation") != "ProcessImpl.start"
                 or str(data.get("argument_count")) != str(len(command.split()))):
@@ -108,13 +123,20 @@ def operation(event):
         source = data.get("source")
         if isinstance(source, str) and source.startswith("javac "):
             return "compiler"
-    if rule == "jndi_remote_lookup" and hook == "InitialContext.lookup" and basis == "jmx_connector_lookup":
-        name = data.get("lookup")
+    if (present and rule == "java_compile_runtime" and hook == "java_compile" and data.get("compiler") == "javac"
+            and isinstance(data.get("source"), str)):
+        return "compiler"
+    if basis == "jmx_connector_lookup":
+        name = None
+        if present and rule == "jndi_disable_all" and hook == "jndi":
+            name = data.get("name")
+        elif rule == "jndi_remote_lookup" and hook == "InitialContext.lookup":
+            name = data.get("lookup")
         if isinstance(name, str) and re.fullmatch(r"rmi://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?/jmxrmi", name):
             return "local-jmx"
     if basis == "deployment_artifact" and (
             (rule == "file_script_write" and hook == "FileOutputStream.open")
-            or (event["algorithm"] == "writeFile_script" and hook == "writeFile" and primary_artifact(event, data))):
+            or (event["algorithm"] == "writeFile_script" and hook == "writeFile" and artifact(event, data))):
         path = data.get("path")
         if isinstance(path, str):
             for extension in ("class", "war", "jar"):
@@ -127,20 +149,26 @@ def operation(event):
         "input_field", "input_value", "operand"
     }:
         return "servlet-auth"
-    if (rule == "fileUpload_multipart_html" and hook == "MultipartUpload.filename"
+    if (rule == "fileUpload_multipart_html" and (hook == "MultipartUpload.filename" or present and hook == "fileUpload")
             and set(data) in ({"filename"}, {"operand"})):
         return "upload-name"
     if rule == "ssrf_protocol" and hook == "FTP.connect" and set(data) == {"url"}:
         return "ftp-connect"
-    if rule == "file_script_write" and hook == "FileOutputStream.open" and basis == "source_webroot":
+    if basis == "source_webroot" and (
+            (present and rule == "writeFile_script" and hook == "writeFile")
+            or (rule == "file_script_write" and hook == "FileOutputStream.open")):
         path = data.get("path")
         if (isinstance(path, str) and "webapp" in path.lower().replace("\\", "/").split("/")[:-1]
                 and not path.lower().endswith((".class", ".war", ".jar"))):
             return "webapp-write"
-    if (rule == "xxe_external_entity_protocol" and hook == "XMLEntityManager.setupCurrentEntity"
-            and basis == "parser_url_open" and set(data) == {"entity", "decision_basis"}):
+    entity = None
+    if present and rule == "xxe_protocol" and hook == "xxe":
+        entity = {"name", "systemId", "decision_basis"}
+    elif rule == "xxe_external_entity_protocol" and hook == "XMLEntityManager.setupCurrentEntity":
+        entity = {"entity", "decision_basis"}
+    if entity and basis == "parser_url_open" and set(data) == entity:
         return "entity-url"
-    if rule == "xxe_external_entity_protocol" and hook == "XMLEntityManager.setupCurrentEntity" and basis == "local_entity":
+    if entity and basis == "local_entity":
         return "local-entity"
     return None
 
@@ -170,8 +198,8 @@ def summarize(path, digest, rows, aliases):
             counts[key] += 1
             basis = event["details"].get("decision_basis")
             spec = BASES.get(basis) if isinstance(basis, str) else None
-            if (spec and key[0] == spec.rule and kind in spec.operations
-                    and (re.match(r"^java(?:8|11|17)_", row["rule"]) or row["rule"] == "writeFile_script")):
+            if (spec and key[0] in spec.rules and kind in spec.operations
+                    and (OLDER.match(row["rule"]) or row["rule"] == spec.rules[0])):
                 bases[key][basis] += 1
             if row["status"] == "one-output-location":
                 location, = row["locations"]
@@ -206,7 +234,7 @@ def store(db, scenario, scope, selected, compiler=None):
                    (scenario, selected["run"], scope, row["rule"], row["operation"], row["count"],
                     row["located"], row["suites"], row["tests"]))
         checks = {}
-        if (row["operation"] == "compiler" and row["rule"] == "java_compile_runtime" and scope == "full"
+        if (row["operation"] == "compiler" and row["rule"] in ("java_compile_runtime", "write_code") and scope == "full"
                 and compiler and compiler["run"] == selected["run"]):
             checks = {"compiler-" + name: compiler.get(name, 0) for name in ("expected", "unexpected")}
         if row["operation"] == "basic-auth" and row["rule"] == "request_default_credential":
@@ -221,7 +249,7 @@ def store(db, scenario, scope, selected, compiler=None):
             raise ValueError("More conditions than recorded alerts")
         for basis, count in bases.items():
             spec = BASES.get(basis)
-            if not spec or spec.rule != row["rule"] or row["operation"] not in spec.operations:
+            if not spec or row["rule"] not in spec.rules or row["operation"] not in spec.operations:
                 raise ValueError("Condition does not match the recorded operation")
             db.execute("INSERT INTO alert_bases VALUES(?,?,?,?,?,?,?)",
                        (scenario, selected["run"], scope, row["rule"], row["operation"], basis, count))

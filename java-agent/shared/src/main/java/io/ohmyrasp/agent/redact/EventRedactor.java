@@ -4,8 +4,7 @@ import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.util.Redaction;
 
 /**
- * Unified sensitive-data redactor shared by the primary (JDK 21/25) and backport (JDK 8/11/17)
- * Java agents.
+ * Removes credentials from what the agent writes to an event and from what it sends to the decision model.
  *
  * <p>Builds on {@link Redaction} to scrub credentials consistently across request URIs, query
  * strings, headers (including {@code Referer} URL credentials and sensitive auth/cookie headers),
@@ -151,6 +150,14 @@ public final class EventRedactor {
   };
 
   private EventRedactor() {}
+
+  /** The path alone, which is all that an event about a rule tells of a request's address. */
+  public static String requestPath(String uri) {
+    int end = 0;
+    while (end < uri.length() && uri.charAt(end) != '?' && uri.charAt(end) != '#') end++;
+    String path = redactRequestUri(uri.substring(0, end));
+    return path.substring(0, Math.min(path.length(), 1200));
+  }
 
   /** Scrubs URL credentials and sensitive query parameters from a request URI. */
   public static String redactRequestUri(String uri) {
@@ -438,6 +445,9 @@ public final class EventRedactor {
       }
       int wordLen = i - wordStart;
       int literalStart = -1;
+      // The quote after "/etc/passwd" ends a path. It does not begin a literal.
+      if (i < len && (text.charAt(i) == '"' || text.charAt(i) == '\'') && wordStart > 0
+          && (text.charAt(wordStart - 1) == '/' || text.charAt(wordStart - 1) == '\\') && !text.startsWith("*/", wordStart - 2)) continue;
       if (wordLen == 10 && text.regionMatches(true, wordStart, "identified", 0, 10)) {
         // IDENTIFIED BY '...' or IDENTIFIED WITH <plugin> BY '...'
         int pos = skipSpaces(text, i);

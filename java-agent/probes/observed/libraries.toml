@@ -1,0 +1,943 @@
+# The libraries that this probe uses. One [[library]] is one version of one library, with what it needs and nothing else.
+#
+#   name   the directory of its JARs below build/observed-probe, and its name in the output
+#   jars   what Gradle resolves for it, on one line: java-agent/build.gradle.kts reads this file with a line parser
+#   uses   the classes that use it
+#   since  the first Java that this version runs on, when that is later than 8
+#   until  the last one, when it does not run on the newest
+#
+# The first version of a library is the one that its uses are compiled with. The others show that a hook holds for older
+# and newer ones as well, so take the oldest that is still common, and the newest.
+
+# --- Archives ------------------------------------------------------------------------------------
+
+[[library]]
+name = "jdk"
+jars = []
+uses = ["Archives$ZipStream", "Archives$JarOfTheJdk", "Archives$ZipFileSystem", "Documents$XInclude", "Documents$SchemaImport", "Documents$SchemaLocation", "Documents$Stylesheet", "Fetches$OfTheJdk"]
+
+[[library]]
+name = "commons-compress-1.28.0"
+jars = ["org.apache.commons:commons-compress:1.28.0", "org.tukaani:xz:1.10"]
+uses = ["Archives$CommonsCompressZipFile", "Archives$CommonsCompressZip", "Archives$CommonsCompressTar", "Archives$CommonsCompressCpio", "Archives$CommonsCompressAr", "Archives$CommonsCompress7z", "Archives$CommonsCompressExpandsZip", "Archives$CommonsCompressExpandsTar"]
+
+[[library]]
+name = "commons-compress-1.21"
+jars = ["org.apache.commons:commons-compress:1.21"]
+uses = ["Archives$CommonsCompressExpandsZip", "Archives$CommonsCompressExpandsTar"]
+
+[[library]]
+name = "commons-compress-1.4.1"
+jars = ["org.apache.commons:commons-compress:1.4.1"]
+uses = ["Archives$CommonsCompressZipFile", "Archives$CommonsCompressZip", "Archives$CommonsCompressTar", "Archives$CommonsCompressCpio", "Archives$CommonsCompressAr"]
+
+[[library]]
+name = "ant-1.10.15"
+jars = ["org.apache.ant:ant:1.10.15"]
+uses = ["Archives$AntUnzip", "Archives$AntUntar"]
+
+[[library]]
+name = "ant-1.7.1"
+jars = ["org.apache.ant:ant:1.7.1"]
+uses = ["Archives$AntUnzip", "Archives$AntUntar"]
+
+[[library]]
+name = "plexus-archiver-4.10.4"
+jars = ["org.codehaus.plexus:plexus-archiver:4.10.4", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Archives$Plexus"]
+
+[[library]]
+name = "plexus-archiver-2.2"
+jars = ["org.codehaus.plexus:plexus-archiver:2.2", "org.codehaus.plexus:plexus-container-default:1.0-alpha-30"]
+uses = ["Archives$Plexus"]
+
+[[library]]
+name = "zip4j-2.12.0"
+jars = ["net.lingala.zip4j:zip4j:2.12.0"]
+uses = ["Archives$Zip4j", "Archives$Zip4jStream"]
+
+[[library]]
+name = "zip4j-2.1.4"
+jars = ["net.lingala.zip4j:zip4j:2.1.4"]
+uses = ["Archives$Zip4j", "Archives$Zip4jStream"]
+
+[[library]]
+name = "zip4j-1.3.3"
+jars = ["net.lingala.zip4j:zip4j:1.3.3"]
+uses = ["Archives$Zip4jBefore2"]
+
+[[library]]
+name = "zt-zip-1.17"
+jars = ["org.zeroturnaround:zt-zip:1.17"]
+uses = ["Archives$ZtZip"]
+
+[[library]]
+name = "junrar-7.5.10"
+jars = ["com.github.junrar:junrar:7.5.10", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Archives$Junrar"]
+
+[[library]]
+name = "junrar-4.0.0"
+jars = ["com.github.junrar:junrar:4.0.0", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Archives$Junrar"]
+
+# --- Queries in other languages than SQL ---------------------------------------------------------
+
+[[library]]
+name = "jndi"
+jars = ["com.unboundid:unboundid-ldapsdk:6.0.11"]
+uses = ["Queries$DirectoryOfTheJdk"]
+
+[[library]]
+name = "unboundid-7.0.7"
+jars = ["com.unboundid:unboundid-ldapsdk:7.0.7"]
+uses = ["Queries$UnboundId"]
+
+[[library]]
+name = "unboundid-3.2.1"
+jars = ["com.unboundid:unboundid-ldapsdk:3.2.1"]
+uses = ["Queries$UnboundId"]
+
+[[library]]
+name = "spring-ldap-2.4.4"
+jars = ["org.springframework.ldap:spring-ldap-core:2.4.4", "com.unboundid:unboundid-ldapsdk:6.0.11", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Queries$SpringLdap"]
+
+[[library]]
+name = "apache-directory-2.1.9"
+jars = ["org.apache.directory.api:api-all:2.1.9", "com.unboundid:unboundid-ldapsdk:6.0.11", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Queries$ApacheDirectory"]
+
+[[library]]
+name = "apache-directory-1.0.3"
+jars = ["org.apache.directory.api:api-all:1.0.3", "com.unboundid:unboundid-ldapsdk:6.0.11", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Queries$ApacheDirectory"]
+
+[[library]]
+name = "ldaptive-2.3.2"
+jars = ["org.ldaptive:ldaptive:2.3.2", "com.unboundid:unboundid-ldapsdk:6.0.11", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["QueriesSince11$Ldaptive"]
+since = 11
+
+[[library]]
+name = "xpath"
+jars = []
+uses = ["Queries$XPathOfTheJdk"]
+
+[[library]]
+name = "xalan-2.7.3"
+jars = ["xalan:xalan:2.7.3"]
+uses = ["Queries$XPathOfTheJdk", "Queries$XalanXPath"]
+
+[[library]]
+name = "jaxen-1.2.0"
+jars = ["jaxen:jaxen:1.2.0"]
+uses = ["Queries$Jaxen"]
+
+[[library]]
+name = "saxon-12.9"
+jars = ["net.sf.saxon:Saxon-HE:12.9"]
+uses = ["Queries$Saxon", "Documents$Stylesheet", "Documents$SaxonQuery"]
+
+[[library]]
+name = "saxon-9.9.1"
+jars = ["net.sf.saxon:Saxon-HE:9.9.1-8"]
+uses = ["Queries$Saxon", "Documents$Stylesheet", "Documents$SaxonQuery"]
+
+[[library]]
+name = "hibernate-5.6.15"
+jars = ["org.hibernate:hibernate-core:5.6.15.Final", "com.h2database:h2:1.4.200"]
+uses = ["Queries$Hibernate"]
+
+[[library]]
+name = "hibernate-5.2.18"
+jars = ["org.hibernate:hibernate-core:5.2.18.Final", "com.h2database:h2:1.4.200"]
+uses = ["Queries$Hibernate"]
+until = 8
+
+[[library]]
+name = "hibernate-6.6.59"
+jars = ["org.hibernate.orm:hibernate-core:6.6.59.Final", "com.h2database:h2:2.3.232"]
+uses = ["Queries$Hibernate"]
+since = 11
+
+[[library]]
+name = "hibernate-7.4.18"
+jars = ["org.hibernate.orm:hibernate-core:7.4.18.Final", "com.h2database:h2:2.3.232"]
+uses = ["Queries$Hibernate"]
+since = 17
+
+[[library]]
+name = "hibernate-5.0.12"
+jars = ["org.hibernate:hibernate-core:5.0.12.Final", "com.h2database:h2:1.4.200"]
+uses = ["Queries$HibernateBefore52"]
+until = 8
+
+[[library]]
+name = "hibernate-4.3.11"
+jars = ["org.hibernate:hibernate-core:4.3.11.Final", "com.h2database:h2:1.4.200"]
+uses = ["Queries$HibernateBefore52"]
+
+[[library]]
+name = "eclipselink-2.7.16"
+jars = ["org.eclipse.persistence:org.eclipse.persistence.jpa:2.7.16", "com.h2database:h2:1.4.200"]
+uses = ["Queries$EclipseLink"]
+
+[[library]]
+name = "openjpa-3.2.2"
+jars = ["org.apache.openjpa:openjpa:3.2.2", "com.h2database:h2:1.4.200", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Queries$OpenJpa"]
+
+[[library]]
+name = "cassandra-4.17.0"
+jars = ["com.datastax.oss:java-driver-core:4.17.0"]
+uses = ["Queries$Cassandra4"]
+
+[[library]]
+name = "cassandra-3.11.5"
+jars = ["com.datastax.cassandra:cassandra-driver-core:3.11.5"]
+uses = ["Queries$Cassandra3"]
+
+[[library]]
+name = "neo4j-4.4.20"
+jars = ["org.neo4j.driver:neo4j-java-driver:4.4.20"]
+uses = ["Queries$Neo4j"]
+
+[[library]]
+name = "neo4j-5.28.16"
+jars = ["org.neo4j.driver:neo4j-java-driver:5.28.16"]
+uses = ["Queries$Neo4j"]
+since = 17
+
+[[library]]
+name = "neo4j-1.7.5"
+jars = ["org.neo4j.driver:neo4j-java-driver:1.7.5"]
+uses = ["Queries$Neo4jBefore4"]
+
+[[library]]
+name = "mongodb-5.17.0"
+jars = ["org.mongodb:mongodb-driver-sync:5.17.0"]
+uses = ["Queries$MongoWhere"]
+
+[[library]]
+name = "mongodb-3.12.14"
+jars = ["org.mongodb:mongo-java-driver:3.12.14"]
+uses = ["Queries$MongoWhere"]
+
+[[library]]
+name = "elasticsearch-java-7.17.29"
+jars = ["co.elastic.clients:elasticsearch-java:7.17.29"]
+uses = ["Queries$ElasticsearchScript"]
+
+[[library]]
+name = "elasticsearch-java-8.19.27"
+jars = ["co.elastic.clients:elasticsearch-java:8.19.27"]
+uses = ["QueriesSince11$ElasticsearchScript"]
+since = 11
+
+[[library]]
+name = "elasticsearch-java-9.6.0"
+jars = ["co.elastic.clients:elasticsearch-java:9.6.0"]
+uses = ["QueriesSince17$ElasticsearchScript"]
+since = 17
+
+# --- Expressions and templates -------------------------------------------------------------------
+
+[[library]]
+name = "ognl-3.0.21"
+jars = ["ognl:ognl:3.0.21"]
+uses = ["Engines$Ognl"]
+
+[[library]]
+name = "ognl-3.1.29"
+jars = ["ognl:ognl:3.1.29"]
+uses = ["Engines$Ognl"]
+
+[[library]]
+name = "ognl-3.2.21"
+jars = ["ognl:ognl:3.2.21"]
+uses = ["Engines$OgnlSince32"]
+
+[[library]]
+name = "ognl-3.3.6"
+jars = ["ognl:ognl:3.3.6"]
+uses = ["Engines$OgnlSince32"]
+
+[[library]]
+name = "ognl-3.4.18"
+jars = ["ognl:ognl:3.4.18"]
+uses = ["Engines$OgnlSince32"]
+
+[[library]]
+name = "aviator-5.4.4"
+jars = ["com.googlecode.aviator:aviator:5.4.4"]
+uses = ["Engines$Aviator", "Engines$AviatorWithKey"]
+
+[[library]]
+name = "aviator-3.3.0"
+jars = ["com.googlecode.aviator:aviator:3.3.0"]
+uses = ["Engines$Aviator"]
+
+[[library]]
+name = "enjoy-5.3.0"
+jars = ["com.jfinal:enjoy:5.3.0"]
+uses = ["Engines$Enjoy"]
+
+[[library]]
+name = "enjoy-4.9.21"
+jars = ["com.jfinal:enjoy:4.9.21"]
+uses = ["Engines$Enjoy"]
+until = 17
+
+[[library]]
+name = "pebble-4.2.2"
+jars = ["io.pebbletemplates:pebble:4.2.2"]
+uses = ["Engines$Pebble"]
+
+[[library]]
+name = "pebble-3.1.6"
+jars = ["io.pebbletemplates:pebble:3.1.6"]
+uses = ["Engines$Pebble"]
+
+[[library]]
+name = "pebble-2.4.0"
+jars = ["com.mitchellbosecke:pebble:2.4.0"]
+uses = ["Engines$PebbleBefore3"]
+
+[[library]]
+name = "jinjava-2.7.7"
+jars = ["com.hubspot.jinjava:jinjava:2.7.7"]
+uses = ["Engines$Jinjava"]
+
+[[library]]
+name = "jinjava-2.8.5"
+jars = ["com.hubspot.jinjava:jinjava:2.8.5"]
+uses = ["Engines$Jinjava"]
+since = 17
+
+[[library]]
+name = "thymeleaf-3.1.8"
+jars = ["org.thymeleaf:thymeleaf:3.1.8.RELEASE", "ognl:ognl:3.3.6"]
+uses = ["Engines$Thymeleaf"]
+
+[[library]]
+name = "thymeleaf-3.0.15"
+jars = ["org.thymeleaf:thymeleaf:3.0.15.RELEASE", "ognl:ognl:3.1.29"]
+uses = ["Engines$Thymeleaf"]
+
+[[library]]
+name = "thymeleaf-spring5-3.0.15"
+jars = ["org.thymeleaf:thymeleaf-spring5:3.0.15.RELEASE", "org.springframework:spring-context:5.3.39"]
+uses = ["Engines$ThymeleafOfSpring"]
+
+[[library]]
+name = "beetl-3.21.3"
+jars = ["com.ibeetl:beetl:3.21.3.RELEASE"]
+uses = ["Engines$Beetl"]
+
+[[library]]
+name = "beetl-2.9.10"
+jars = ["com.ibeetl:beetl:2.9.10"]
+uses = ["Engines$Beetl"]
+
+[[library]]
+name = "rythm-1.4.2"
+jars = ["org.rythmengine:rythm-engine:1.4.2"]
+uses = ["Engines$Rythm"]
+
+[[library]]
+name = "handlebars-4.3.1"
+jars = ["com.github.jknack:handlebars:4.3.1"]
+uses = ["Engines$Handlebars"]
+
+[[library]]
+name = "handlebars-4.6.1"
+jars = ["com.github.jknack:handlebars:4.6.1"]
+uses = ["Engines$Handlebars"]
+since = 17
+
+[[library]]
+name = "jte-1.12.1"
+jars = ["gg.jte:jte:1.12.1"]
+uses = ["Engines$Jte"]
+
+[[library]]
+name = "stringtemplate-4.3.4"
+jars = ["org.antlr:ST4:4.3.4"]
+uses = ["Engines$StringTemplate"]
+
+[[library]]
+name = "spring-value-5.3.39"
+jars = ["org.springframework:spring-context:5.3.39"]
+uses = ["Engines$SpringValue"]
+
+[[library]]
+name = "spring-function-3.2.12"
+jars = ["org.springframework.cloud:spring-cloud-function-context:3.2.12", "org.springframework.boot:spring-boot-starter:2.7.18"]
+uses = ["Engines$SpringFunction"]
+
+[[library]]
+name = "drools-7.74.1"
+jars = ["org.drools:drools-mvel:7.74.1.Final", "org.drools:drools-compiler:7.74.1.Final"]
+uses = ["Engines$Drools"]
+until = 17
+
+[[library]]
+name = "drools-8.44.2"
+jars = ["org.drools:drools-engine:8.44.2.Final", "org.drools:drools-mvel:8.44.2.Final"]
+uses = ["Engines$Drools"]
+since = 11
+
+[[library]]
+name = "nashorn-15.7"
+jars = ["org.openjdk.nashorn:nashorn-core:15.7"]
+uses = ["Engines$Nashorn", "Readers$OfTheStandard"]
+since = 11
+
+[[library]]
+name = "nashorn-jdk"
+jars = []
+uses = ["Engines$Nashorn", "Readers$OfTheStandard"]
+until = 11
+
+[[library]]
+name = "graaljs-22.3.5"
+jars = ["org.graalvm.js:js:22.3.5", "org.graalvm.js:js-scriptengine:22.3.5"]
+uses = ["Engines$GraalScriptEngine", "EnginesSince11$Graal"]
+since = 11
+until = 21
+
+[[library]]
+name = "jython-2.7.4"
+jars = ["org.python:jython-standalone:2.7.4"]
+uses = ["Engines$Jython", "Readers$Jython"]
+
+[[library]]
+name = "jruby-9.4.16"
+jars = ["org.jruby:jruby-complete:9.4.16.1"]
+uses = ["Engines$JRuby", "Readers$JRuby", "Programs$JRuby"]
+
+[[library]]
+name = "groovy-2.4.21"
+jars = ["org.codehaus.groovy:groovy-all:2.4.21"]
+uses = ["Engines$Groovy", "Readers$Groovy"]
+
+[[library]]
+name = "groovy-3.0.25"
+jars = ["org.codehaus.groovy:groovy:3.0.25"]
+uses = ["Engines$Groovy"]
+
+[[library]]
+name = "groovy-4.0.34"
+jars = ["org.apache.groovy:groovy:4.0.34"]
+uses = ["Engines$Groovy", "Readers$Groovy"]
+
+[[library]]
+name = "beanshell-2.0b6"
+jars = ["org.apache-extras.beanshell:bsh:2.0b6"]
+uses = ["Engines$BeanShell", "Readers$BeanShell"]
+
+[[library]]
+name = "janino-3.1.12"
+jars = ["org.codehaus.janino:janino:3.1.12"]
+uses = ["Engines$Janino"]
+
+[[library]]
+name = "janino-2.7.8"
+jars = ["org.codehaus.janino:janino:2.7.8"]
+uses = ["Engines$Janino"]
+
+[[library]]
+name = "camel-2.25.4"
+jars = ["org.apache.camel:camel-core:2.25.4"]
+uses = ["Engines$CamelBefore3"]
+
+[[library]]
+name = "camel-3.14.10"
+jars = ["org.apache.camel:camel-core:3.14.10"]
+uses = ["Engines$Camel"]
+
+[[library]]
+name = "camel-3.22.4"
+jars = ["org.apache.camel:camel-core:3.22.4"]
+uses = ["Engines$Camel"]
+since = 11
+
+[[library]]
+name = "camel-4.24.0"
+jars = ["org.apache.camel:camel-core:4.24.0"]
+uses = ["Engines$Camel"]
+since = 21
+
+[[library]]
+name = "jelly-1.0.1"
+jars = ["commons-jelly:commons-jelly:1.0.1@jar", "commons-jexl:commons-jexl:1.1", "dom4j:dom4j:1.6.1", "jaxen:jaxen:1.2.0", "commons-beanutils:commons-beanutils:1.9.4", "commons-lang:commons-lang:2.6"]
+uses = ["Engines$Jelly"]
+
+[[library]]
+name = "jshell"
+jars = []
+uses = ["EnginesSince11$JShell"]
+since = 11
+
+[[library]]
+name = "graaljs-25.0.5"
+jars = ["org.graalvm.polyglot:polyglot:25.0.5", "org.graalvm.polyglot:js-community:25.0.5", "org.graalvm.js:js-scriptengine:25.0.5"]
+uses = ["Engines$GraalScriptEngine", "EnginesSince11$Graal"]
+since = 21
+
+[[library]]
+name = "velocity-2.4.1"
+jars = ["org.apache.velocity:velocity-engine-core:2.4.1", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Readers$Velocity"]
+
+[[library]]
+name = "velocity-1.7"
+jars = ["org.apache.velocity:velocity:1.7"]
+uses = ["Readers$Velocity"]
+
+[[library]]
+name = "mvel-2.5.0"
+jars = ["org.mvel:mvel2:2.5.0.Final"]
+uses = ["Readers$Mvel"]
+
+[[library]]
+name = "rhino-1.7.15"
+jars = ["org.mozilla:rhino:1.7.15"]
+uses = ["Readers$Rhino"]
+
+[[library]]
+name = "jboss-el-1.1.1"
+jars = ["com.github.albfernandez:jboss-el:1.1.1"]
+uses = ["Engines$JBossEl"]
+
+[[library]]
+name = "jiffle-1.1.31"
+jars = ["it.geosolutions.jaiext.jiffle:jt-jiffle-language:1.1.31"]
+uses = ["Engines$Jiffle"]
+
+[[library]]
+name = "jiffle-1.1.20"
+jars = ["it.geosolutions.jaiext.jiffle:jt-jiffle-language:1.1.20"]
+uses = ["Engines$Jiffle"]
+
+[[library]]
+name = "jexl-3.6.0"
+jars = ["org.apache.commons:commons-jexl3:3.6.0"]
+uses = ["Engines$Jexl3"]
+
+[[library]]
+name = "jexl-3.2.1"
+jars = ["org.apache.commons:commons-jexl3:3.2.1"]
+uses = ["Engines$Jexl3"]
+
+[[library]]
+name = "jexl-2.1.1"
+jars = ["org.apache.commons:commons-jexl:2.1.1"]
+uses = ["Engines$Jexl2"]
+
+# --- Documents that name others ------------------------------------------------------------------
+
+[[library]]
+name = "xercesImpl-2.12.2"
+jars = ["xerces:xercesImpl:2.12.2"]
+uses = ["Documents$XInclude", "Documents$SchemaImport", "Documents$SchemaLocation"]
+
+[[library]]
+name = "xercesImpl-2.9.1"
+jars = ["xerces:xercesImpl:2.9.1"]
+uses = ["Documents$XInclude", "Documents$SchemaImport", "Documents$SchemaLocation"]
+
+[[library]]
+name = "xalan-interpreted-2.7.3"
+jars = ["xalan:xalan:2.7.3", "xalan:serializer:2.7.3"]
+uses = ["Documents$Stylesheet"]
+
+[[library]]
+name = "xalan-interpreted-2.6.0"
+jars = ["xalan:xalan:2.6.0"]
+uses = ["Documents$Stylesheet"]
+
+[[library]]
+name = "saxon-13.1"
+jars = ["net.sf.saxon:Saxon-HE:13.1"]
+uses = ["Documents$Stylesheet", "Documents$SaxonQuery"]
+since = 17
+
+[[library]]
+name = "wsdl4j-1.6.3"
+jars = ["wsdl4j:wsdl4j:1.6.3"]
+uses = ["Documents$Wsdl4j"]
+
+[[library]]
+name = "wsdl4j-1.5.3"
+jars = ["wsdl4j:wsdl4j:1.5.3"]
+uses = ["Documents$Wsdl4j"]
+
+[[library]]
+name = "xmlschema-core-2.3.3"
+jars = ["org.apache.ws.xmlschema:xmlschema-core:2.3.3"]
+uses = ["Documents$XmlSchemaOfApache"]
+
+[[library]]
+name = "XmlSchema-1.4.7"
+jars = ["org.apache.ws.commons.schema:XmlSchema:1.4.7"]
+uses = ["Documents$XmlSchemaOfApache"]
+
+# Older JARs of Batik bring an older FOP with them.
+[[library]]
+name = "fop-2.12"
+jars = ["org.apache.xmlgraphics:fop:2.12", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Documents$Fop"]
+
+[[library]]
+name = "batik-1.20"
+jars = ["org.apache.xmlgraphics:batik-transcoder:1.20", "org.apache.xmlgraphics:batik-codec:1.20"]
+uses = ["Documents$Batik"]
+
+[[library]]
+name = "batik-1.7"
+jars = ["org.apache.xmlgraphics:batik-transcoder:1.7", "org.apache.xmlgraphics:batik-codec:1.7"]
+uses = ["Documents$Batik"]
+
+[[library]]
+name = "flying-saucer-9.1.22"
+jars = ["org.xhtmlrenderer:flying-saucer-pdf:9.1.22"]
+uses = ["Documents$FlyingSaucer"]
+
+[[library]]
+name = "flying-saucer-10.9.0"
+jars = ["org.xhtmlrenderer:flying-saucer-pdf:10.9.0", "org.slf4j:slf4j-nop:2.0.17"]
+uses = ["Documents$FlyingSaucer"]
+since = 21
+
+[[library]]
+name = "flying-saucer-8.0"
+jars = ["org.xhtmlrenderer:core-renderer:R8"]
+uses = ["Documents$FlyingSaucer"]
+
+[[library]]
+name = "openhtmltopdf-1.0.10"
+jars = ["com.openhtmltopdf:openhtmltopdf-pdfbox:1.0.10"]
+uses = ["Documents$OpenHtmlToPdf"]
+
+[[library]]
+name = "openhtmltopdf-1.4.1"
+jars = ["io.github.openhtmltopdf:openhtmltopdf-pdfbox:1.4.1"]
+uses = ["Documents$OpenHtmlToPdf"]
+since = 11
+
+[[library]]
+name = "openpdf-1.3.45"
+jars = ["com.github.librepdf:openpdf:1.3.45"]
+uses = ["Documents$HtmlWorker"]
+
+[[library]]
+name = "itext-2.1.7"
+jars = ["com.lowagie:itext:2.1.7"]
+uses = ["Documents$HtmlWorker"]
+
+[[library]]
+name = "xmlworker-5.5.13"
+jars = ["com.itextpdf.tool:xmlworker:5.5.13", "com.itextpdf:itextpdf:5.5.13"]
+uses = ["Documents$XmlWorker"]
+
+[[library]]
+name = "html2pdf-6.3.4"
+jars = ["com.itextpdf:html2pdf:6.3.4", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Documents$Html2Pdf"]
+
+[[library]]
+name = "html2pdf-2.1.7"
+jars = ["com.itextpdf:html2pdf:2.1.7", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Documents$Html2Pdf"]
+
+[[library]]
+name = "cxf-3.5.11"
+jars = ["org.apache.cxf:cxf-rt-wsdl:3.5.11", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Documents$Cxf"]
+
+[[library]]
+name = "cxf-4.2.5"
+jars = ["org.apache.cxf:cxf-rt-wsdl:4.2.5", "org.slf4j:slf4j-nop:2.0.17"]
+uses = ["Documents$Cxf"]
+since = 17
+
+[[library]]
+name = "jaxws-rt-2.3.7"
+jars = ["com.sun.xml.ws:jaxws-rt:2.3.7"]
+uses = ["Documents$JaxWs"]
+
+[[library]]
+name = "jdk-ws"
+jars = []
+uses = ["Documents$JaxWs"]
+until = 8
+
+[[library]]
+name = "fop-1.1"
+jars = ["org.apache.xmlgraphics:fop:1.1@jar", "org.apache.xmlgraphics:xmlgraphics-commons:1.5", "org.apache.xmlgraphics:batik-bridge:1.7", "org.apache.xmlgraphics:batik-svggen:1.7", "org.apache.xmlgraphics:batik-extension:1.7", "avalon-framework:avalon-framework-api:4.2.0", "avalon-framework:avalon-framework-impl:4.2.0"]
+uses = ["Documents$Fop"]
+
+# --- Clients that fetch a page -------------------------------------------------------------------
+
+[[library]]
+name = "commons-httpclient-3.1"
+jars = ["commons-httpclient:commons-httpclient:3.1"]
+uses = ["Fetches$Apache3"]
+
+[[library]]
+name = "httpclient-4.5.14"
+jars = ["org.apache.httpcomponents:httpclient:4.5.14"]
+uses = ["Fetches$Apache4", "Fetches$Apache4First"]
+
+[[library]]
+name = "httpclient-4.0.3"
+jars = ["org.apache.httpcomponents:httpclient:4.0.3"]
+uses = ["Fetches$Apache40"]
+
+[[library]]
+name = "httpasyncclient-4.1.5"
+jars = ["org.apache.httpcomponents:httpasyncclient:4.1.5"]
+uses = ["Fetches$Apache4Async"]
+
+[[library]]
+name = "httpasyncclient-4.0.2"
+jars = ["org.apache.httpcomponents:httpasyncclient:4.0.2"]
+uses = ["Fetches$Apache40Async"]
+
+[[library]]
+name = "httpclient5-5.7"
+jars = ["org.apache.httpcomponents.client5:httpclient5:5.7", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Fetches$Apache5", "Fetches$Apache5Async"]
+
+[[library]]
+name = "httpclient5-5.0.4"
+jars = ["org.apache.httpcomponents.client5:httpclient5:5.0.4", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Fetches$Apache5"]
+
+[[library]]
+name = "okhttp-2.7.5"
+jars = ["com.squareup.okhttp:okhttp:2.7.5"]
+uses = ["Fetches$OkHttp2"]
+
+[[library]]
+name = "okhttp3-3.14.9"
+jars = ["com.squareup.okhttp3:okhttp:3.14.9"]
+uses = ["Fetches$OkHttp"]
+
+[[library]]
+name = "okhttp3-3.0.1"
+jars = ["com.squareup.okhttp3:okhttp:3.0.1"]
+uses = ["Fetches$OkHttp"]
+
+[[library]]
+name = "okhttp3-4.12.1"
+jars = ["com.squareup.okhttp3:okhttp:4.12.1"]
+uses = ["Fetches$OkHttp"]
+
+[[library]]
+name = "okhttp3-5.5.1"
+jars = ["com.squareup.okhttp3:okhttp-jvm:5.5.1"]
+uses = ["Fetches$OkHttp"]
+
+[[library]]
+name = "okhttp3-with-server-4.12.0"
+jars = ["com.squareup.okhttp3:okhttp:4.12.0", "com.squareup.okhttp3:mockwebserver:4.12.0"]
+uses = ["Fetches$OkHttpOverHttp2"]
+
+[[library]]
+name = "httpclient5-with-server-5.7"
+jars = ["org.apache.httpcomponents.client5:httpclient5:5.7", "com.squareup.okhttp3:mockwebserver:4.12.0", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Fetches$Apache5OverHttp2"]
+
+[[library]]
+name = "jetty-client-9.4.58"
+jars = ["org.eclipse.jetty:jetty-client:9.4.58.v20250814"]
+uses = ["Fetches$Jetty"]
+
+[[library]]
+name = "jetty-client-12.1.16"
+jars = ["org.eclipse.jetty:jetty-client:12.1.16", "org.slf4j:slf4j-nop:2.0.17"]
+uses = ["FetchesSince17$Jetty"]
+since = 17
+
+[[library]]
+name = "reactor-netty-1.0.48"
+jars = ["io.projectreactor.netty:reactor-netty-http:1.0.48"]
+uses = ["Fetches$ReactorNetty"]
+
+[[library]]
+name = "reactor-netty-1.4.1"
+jars = ["io.projectreactor.netty:reactor-netty-http:1.4.1"]
+uses = ["Fetches$ReactorNetty"]
+
+[[library]]
+name = "async-http-client-2.16.1"
+jars = ["org.asynchttpclient:async-http-client:2.16.1", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Fetches$AsyncHttpClient"]
+
+[[library]]
+name = "async-http-client-3.0.15"
+jars = ["org.asynchttpclient:async-http-client:3.0.15", "org.slf4j:slf4j-nop:2.0.17"]
+uses = ["Fetches$AsyncHttpClient"]
+since = 11
+
+[[library]]
+name = "ning-1.9.40"
+jars = ["com.ning:async-http-client:1.9.40", "org.slf4j:slf4j-nop:1.7.36"]
+uses = ["Fetches$AsyncHttpClientOfNing"]
+
+[[library]]
+name = "vertx-4.5.38"
+jars = ["io.vertx:vertx-web-client:4.5.38"]
+uses = ["Fetches$VertxWeb"]
+
+[[library]]
+name = "vertx-3.9.16"
+jars = ["io.vertx:vertx-web-client:3.9.16"]
+uses = ["Fetches$VertxWeb"]
+
+[[library]]
+name = "vertx-5.2.5"
+jars = ["io.vertx:vertx-core:5.2.5"]
+uses = ["FetchesSince11$Vertx"]
+since = 11
+
+[[library]]
+name = "jersey-2.48"
+jars = ["org.glassfish.jersey.core:jersey-client:2.48", "org.glassfish.jersey.inject:jersey-hk2:2.48"]
+uses = ["Fetches$Jersey"]
+
+[[library]]
+name = "resteasy-3.15.6"
+jars = ["org.jboss.resteasy:resteasy-client:3.15.6.Final"]
+uses = ["Fetches$RestEasy"]
+
+[[library]]
+name = "google-http-client-2.1.1"
+jars = ["com.google.http-client:google-http-client:2.1.1"]
+uses = ["Fetches$Google"]
+
+[[library]]
+name = "google-http-client-1.19.0"
+jars = ["com.google.http-client:google-http-client:1.19.0"]
+uses = ["Fetches$Google"]
+
+[[library]]
+name = "unirest-1.4.9"
+jars = ["com.mashape.unirest:unirest-java:1.4.9"]
+uses = ["Fetches$UnirestOfMashape"]
+
+[[library]]
+name = "unirest-3.14.5"
+jars = ["com.konghq:unirest-java:3.14.5"]
+uses = ["Fetches$Unirest3"]
+
+[[library]]
+name = "unirest-4.14.0"
+jars = ["com.konghq:unirest-java-core:4.14.0"]
+uses = ["FetchesSince11$Unirest4"]
+since = 11
+
+[[library]]
+name = "hutool-5.8.48"
+jars = ["cn.hutool:hutool-http:5.8.48"]
+uses = ["Fetches$Hutool"]
+
+[[library]]
+name = "hutool-4.0.12"
+jars = ["cn.hutool:hutool-http:4.0.12", "javax.activation:activation:1.1.1"]
+uses = ["Fetches$Hutool"]
+until = 8
+
+[[library]]
+name = "forest-1.8.1"
+jars = ["com.dtflys.forest:forest-core:1.8.1", "com.alibaba:fastjson:1.2.83"]
+uses = ["Fetches$Forest"]
+
+# --- The rest ------------------------------------------------------------------------------------
+
+[[library]]
+name = "felix-7.0.5"
+jars = ["org.apache.felix:org.apache.felix.framework:7.0.5"]
+uses = ["Rest$Osgi"]
+
+[[library]]
+name = "felix-4.6.1"
+jars = ["org.apache.felix:org.apache.felix.framework:4.6.1"]
+uses = ["Rest$Osgi"]
+until = 8
+
+[[library]]
+name = "equinox-3.18.600"
+jars = ["org.eclipse.platform:org.eclipse.osgi:3.18.600"]
+uses = ["Rest$Osgi"]
+since = 17
+
+[[library]]
+name = "equinox-3.12.100"
+jars = ["org.eclipse.platform:org.eclipse.osgi:3.12.100"]
+uses = ["Rest$Osgi"]
+
+[[library]]
+name = "script-engines"
+jars = []
+uses = ["Rest$ScriptEngines"]
+
+# Java 21 has no MLet any more.
+[[library]]
+name = "mlet"
+jars = []
+uses = ["RestUntil17$MLet"]
+until = 17
+
+[[library]]
+name = "h2-1.4.200"
+jars = ["com.h2database:h2:1.4.200"]
+uses = ["Rest$H2"]
+
+[[library]]
+name = "h2-2.3.232"
+jars = ["com.h2database:h2:2.3.232"]
+uses = ["Rest$H2"]
+since = 11
+
+[[library]]
+name = "derby-10.14.2"
+jars = ["org.apache.derby:derby:10.14.2.0"]
+uses = ["Rest$Derby"]
+
+[[library]]
+name = "derby-10.16.1"
+jars = ["org.apache.derby:derby:10.16.1.1", "org.apache.derby:derbytools:10.16.1.1"]
+uses = ["Rest$Derby"]
+since = 17
+
+[[library]]
+name = "javax-mail-1.6.2"
+jars = ["com.sun.mail:javax.mail:1.6.2"]
+uses = ["Rest$JavaMail"]
+
+# --- Programs that are started without the platform ------------------------------------------------
+
+[[library]]
+name = "nuprocess-2.0.6"
+jars = ["com.zaxxer:nuprocess:2.0.6", "net.java.dev.jna:jna:5.18.1"]
+uses = ["Programs$NuProcess", "Programs$NuProcessThatWaits"]
+
+[[library]]
+name = "nuprocess-1.0.4"
+jars = ["com.zaxxer:nuprocess:1.0.4", "net.java.dev.jna:jna:4.5.2"]
+uses = ["Programs$NuProcess"]
+
+[[library]]
+name = "pty4j-0.13.13"
+jars = ["org.jetbrains.pty4j:pty4j:0.13.13"]
+uses = ["ProgramsSince11$Pty"]
+since = 11
+
+[[library]]
+name = "jnr-posix-3.2.9"
+jars = ["com.github.jnr:jnr-posix:3.2.9"]
+uses = ["Programs$Posix"]

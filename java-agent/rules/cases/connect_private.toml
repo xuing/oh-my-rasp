@@ -1,0 +1,91 @@
+# The request sends the program to a machine in the private network that the client cannot reach itself.
+
+[[case]]
+name = "address-in-the-private-network"
+kind = "attack"
+op = "net.open"
+args = { url = "http://10.1.2.3:8080/internal" }
+request = { uri = "/fetch", params = { url = "http://10.1.2.3:8080/internal" } }
+
+[[case]]
+name = "only-the-host-is-from-the-request"
+kind = "attack"
+op = "net.open"
+args = { url = "http://192.168.7.20/status.json" }
+request = { client = "stranger", uri = "/monitor", params = { host = "192.168.7.20" } }
+
+[[case]]
+name = "only-the-host-is-from-somebody-whose-login-is-not-known"
+kind = "attack"
+expect = "log"
+why = "Products that watch machines or read databases are told where those are, and many have a login that the agent cannot read. The program says there what it says to every machine."
+op = "net.open"
+args = { url = "http://192.168.7.20/status.json" }
+request = { uri = "/monitor", params = { host = "192.168.7.20" } }
+
+[[case]]
+name = "somebody-who-logged-in-from-far-away"
+kind = "attack"
+expect = "log"
+why = "Products that watch or combine other services are told by their administrators where those are."
+op = "net.open"
+args = { url = "http://10.1.2.3:8080/internal" }
+request = { client = "let-in", uri = "/fetch", params = { url = "http://10.1.2.3:8080/internal" } }
+
+[[case]]
+name = "form-that-a-page-of-another-site-sends-in-his-name"
+kind = "attack"
+op = "net.open"
+args = { url = "http://10.1.2.3:8080/internal" }
+request = { client = "let-in", method = "POST", uri = "/fetch", headers = { Sec-Fetch-Site = "cross-site" }, params = { url = "http://10.1.2.3:8080/internal" } }
+
+[[case]]
+name = "front-end-at-another-address"
+kind = "attack"
+expect = "log"
+why = "The pages of a product may be at another address than the product. A browser sends JSON there only when the product has allowed that, so the administrator who looks at the page wants it."
+op = "net.open"
+args = { url = "http://10.1.2.3:8080/internal" }
+request = { client = "let-in", uri = "/fetch", headers = { Sec-Fetch-Site = "cross-site" }, json = { url = "http://10.1.2.3:8080/internal" } }
+
+[[case]]
+name = "benign-client-in-the-same-network"
+kind = "benign"
+# It could go there itself.
+op = "net.open"
+args = { url = "http://10.1.2.3:8080/internal" }
+request = { address = "10.1.2.77", uri = "/fetch", params = { url = "http://10.1.2.3:8080/internal" } }
+
+[[case]]
+name = "benign-machine-that-the-program-chose"
+kind = "benign"
+op = "net.open"
+args = { url = "http://10.1.2.3:8080/orders/A-1007" }
+request = { uri = "/orders", params = { id = "A-1007" } }
+
+[[case]]
+name = "broker-that-an-administrator-joins"
+kind = "attack"
+expect = "log"
+why = "A broker is told by its administrator which others belong to it."
+# ActiveMQ, the operation addNetworkConnector
+op = "net.socket"
+args = { address = "10.1.2.3:61616" }
+request = { client = "let-in", uri = "/api/jolokia/", json = { arguments = ["static:(tcp://10.1.2.3:61616)?networkTTL=2"] } }
+
+[[case]]
+name = "database-that-somebody-names-while-he-installs-a-product"
+kind = "attack"
+expect = "log"
+why = "Nobody has an account yet when a product is set up in the browser, and the program says what it asks the database."
+# Openfire, the page Database Settings
+op = "net.socket"
+args = { address = "10.1.2.3:5432" }
+request = { method = "POST", uri = "/setup/setup-datasource-standard.jsp", params = { csrf = "x7", serverURL = "jdbc:postgresql://10.1.2.3:5432/openfire", username = "chat" } }
+
+[[case]]
+name = "page-in-the-private-network-over-a-connection-of-ones-own"
+kind = "attack"
+op = "net.socket"
+args = { address = "10.1.2.3:8080" }
+request = { uri = "/fetch", params = { url = "http://10.1.2.3:8080/internal" } }

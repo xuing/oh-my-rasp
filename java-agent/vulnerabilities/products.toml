@@ -1,0 +1,349 @@
+# Which products are Java. Read by products.py.
+#
+# A product is written "vendor|product": lower case, spaces for underscores, without a legal form ("corp.") and without
+# the vendor's name in front of the product's. Every entry is a regular expression that is searched in that text;
+# the entries under `vendors` are whole vendor names.
+
+# Not Java, whatever stands below. Mostly the other products of a vendor whose products are Java.
+not_java = [
+  # Apache
+  '^apache\|(http|mod[ _-]|perl|webserver|ats\b|apr\b|apr-util|portable runtime|pagespeed|subversion|serf|flex|cordova|openoffice|traffic|couchdb|libapreq)',
+  '^apache\|(airflow|apache-airflow|superset|pony|libcloud|allura|buildstream|airavata django|pyarrow|tvm|singa|mxnet|devlake|datafusion|horaedb)',
+  '^apache\|(apisix|casbin|answer|solr operator|camel k\b|skywalking (banyandb|mcp|nodejs)|iggy|opendal|kvrocks|yunikorn|teaclave|rust|milagro)',
+  '^apache\|(mesos|impala|kudu|arrow|thrift$|brpc|nimble|nuttx|mynewt|celix|lucy|vcl|virtual computing|spamassassin|nifi minifi|log4(cxx|net|php))',
+  '^apache\|(qpid[ -](cpp|dispatch|proton)|tomcat (native|jk|connectors)|activemq (nms|cpp)|xerces.*c\+\+|xerces-?c|xml.security.*c(\+\+)?$|axis2/c|rampart/c|echarts)',
+  '\bc\+\+|\bgo (sdk|components|client|library)|mcp[- ]server|-mcp\b|\bmcp\b|\bkubernetes operator$|\bpython\b|\bruby\b|\brails\b|\bnpm\b|\bpypi\b|node\.?js|\bjavascript\b|\btypescript\b|\.net\b|c#|csharp|\bphp|\bdrupal|\bjoomla|\bwordpress|^typo3\|',
+  # Eclipse
+  '^eclipse[^|]*\|(omr|openj9|mosquitto|paho|threadx|cyclone|iceoryx|wakaama|tinydtls|theia|zenoh|ankaios|openmcl|cdt|sumo|ecal|s-core|score|4diac|kuksa)',
+  '^eclipse[^|]*\|(ide$|memory analyzer|wild web|accessibility|platform$|egit|web tools|buildship|xtend|target management)',
+  # Atlassian, JetBrains, Zoho
+  '^atlassian\|(sourcetree|companion|hipchat|atlaspack|jira align|atlasboard|connect express|cloudtoken|agiloft)|^mattermost\|',
+  '^jetbrains\|(idea|intellij|pycharm|webstorm|phpstorm|goland|rider|clion|datagrip|rubymine|toolbox|resharper|kotlin|fleet|ide services|youtrack mobile)',
+  '^zoho(corp)?\|(zoho|crm|forms|campaigns|salesiq|marketing|flow|inventory|meeting|webinar|books|mail|assist)|^zoho\|(?!manageengine)',
+  # Oracle, Sun, BEA
+  '^oracle\|.*(siebel|hospitality|proxy plug-in|http server|database server|essbase$|opensso web policy|session border|signaling router|eagle)|^bea[^|]*\|tuxedo',
+  '^(sun|iplanet|netscape|oracle)\|(iplanet )?(web server|messaging server|directory server|certificate|enterprise server|calendar|iplanet)',
+  # IBM
+  '^ibm\|.*(tivoli (storage|monitoring|netcool|endpoint|provisioning|management framework)|netcool/omnibus|websphere mq|\bmq\b|message broker|integration bus|app connect|caching proxy|cognos command)',
+  '^ibm\|.*(directory server|directory suite|verify directory|secret server|verify privilege|verify access|access manager|clearquest|clearcase|clearcase|appscan|qradar (edr|wincollect|network)|qradar edr)',
+  '^ibm\|.*(spectrum protect (client|server|for)|sterling connect|sterling secure|aspera|api connect|cloud pak|watson|license key|requirements management doors$|rhapsody|guardium (data encryption|for cloud))',
+  # Cisco, network and security appliances
+  '^cisco\|.*(network registrar|access registrar|network analysis|security manager idm|prime security manager|wrf player|editor software|ucs central|unified computing system central)',
+  '^(fortinet|sophos|mcafee|symantec)[^|]*\|.*(windows agent|intercept x|agent|scan engine|web gateway|altiris|antivirus)|commoncryptolib|internet graphics|openview network node|protecttools',
+  # Others
+  '^(redhat|red hat)\|.*(jboss core services|jboss web server|wildfly openssl|keycloak (operator|nodejs|node))|^keycloak\|.*(nodejs|operator)|^thoughtworks\|(?!gocd)',
+  '^esri\|.*(engine|runtime|allsource|desktop|earth|insights|pro\b)|^siemens\|(sinec (?!nms|network management)|teamcenter visualization)|^dell\|.*ansible|sinec os',
+  '^(ptc|thingworx)\|.*(industrial connectivity|kepware|c-sdk)|^novell\|.*(handheld|groupwise|patch management|endpoint security|file reporter)|^opentext\|(edirectory|vertica|brava)',
+  '^(rsa|emc)\|.*archer|^fit2cloud\|(?!metersphere|halo|cloudexplorer)|^dataease\|sqlbot|^huawei\||^linkedin\|(?!cruise|datahub|rest\.li)|^lostvip\||^weavertheme|^infosphere optim',
+  '^shibboleth\|(service provider|xmltooling|opensaml c)|opensaml c|^neo4j\|@|^(yonyou|用友)[^|]*\|.*(t\+|畅捷|chanjet|u8\+? ?crm|turbocrm)|^changj|^kingdee[^|]*\|.*(cloud galaxy|k3 ?cloud|云星空|k/3|kis)',
+  '^weaver[^|]*\|.*e-?office|^jinher\|(c6|金和oa)|^mitel\|micollab client|^vmware\|.*(workspace one (uem|console|boxer|content|tunnel)|horizon.*(client|agent)|zimbra desktop)',
+  '^sap( se)?\|.*(abap(?!.*java)|rfc sdk|business client|internet transaction|internet communication manager)|^(3ds|dassault)[^|]*\|.*solidworks|pacs ?one|^alibaba\|(tengine|lowcode|alipay|t-head|cloud rds)',
+  '^jamf\|(?!jamf|pro\b|casper)|^mobileiron\|(mobile@work|cloud)|^gerrit van aaken|\bjenkins software|raknet|unifi.*(video|protect|os\b|access points|reader)|^cdata\|fd|^informatica del este|^(8cms|dswjcms|cgi script center)',
+  '^(gitlab|mozilla|rarlab|frappe|awstats|directadmin|talentsoft|digitaldruid|aleadsoft\.com|sweethawk|decapcms|vexorian)\||^adobe\|(air|flash)|^apple\|safari|^gnu\|cpio',
+  '^(steeltoeoss|riscv|teluu|grooni|nltk)\||^jenkins\|mattermost$|^matrix\|synapse|^rapid7\|metasploit|^opentelemetry\|ebpf|^ruckus[^|]*\|.*unleashed',
+  '^oneidentity\||^(microsoft|google\|android|trend|h2o|jenzabar|sitecore|langchain|android)|\bfor (android|ios)\b|android app|quicktime|ghidra|radare|bytecode.viewer|jadx|rabbitmq|^ibm\|cloudant',
+]
+
+# Vendors whose products are Java.
+vendors = [
+  # servers, frameworks, libraries
+  'apache', 'eclipse', 'eclipse foundation', 'jboss', 'wildfly', 'wildfly-security', 'spring', 'springsource', 'springframework', 'springcloud', 'bea', 'caucho', 'caucho technology',
+  'mortbay', 'mortbay jetty', 'jetty', 'payara', 'azul payara', 'allaire', 'opensymphony', 'fasterxml', 'snakeyaml', 'xstream', 'ognl', 'mvel', 'dom4j', 'h2database',
+  'hibernate', 'resteasy', 'undertow', 'netty', 'vertx', 'quarkus', 'quarkusio', 'micronaut', 'playframework', 'lightbend', 'akka', 'infinispan', 'hazelcast', 'shiro', 'primefaces', 'primetek',
+  'zkoss', 'vaadin', 'mybatis', 'baomidou', 'hutool', 'bouncycastle', 'ff4j', 'jolokia', 'hawt', 'jackson',
+  # building, running and watching programs
+  'jenkins', 'jenkins-ci', 'confluence', 'cloudbees', 'sonatype', 'jfrog', 'sonarsource', 'gradle', 'gocd', 'rundeck', 'atlassian', 'theonedev', 'onedev', 'gitblit', 'gitbucket', 'graylog', 'opennms',
+  'neo4j', 'orientdb', 'openrefine', 'metabase', 'kestra', 'kestra-io', 'conductor-oss', 'datahub-project', 'linkedin-datahub', 'zohocorp', 'manageengine', 'adventnet',
+  # documents, content, portals, shops
+  'liferay', 'alfresco', 'nuxeo', 'xwiki', 'xwiki-contrib', 'jspwiki', 'dotcms', 'alkacon', 'opencms', 'magnolia', 'magnolia-cms', 'hippo', 'bloomreach', 'jahia', 'openkm', 'logicaldoc',
+  'crafter software', 'craftersoftware', 'crafter cms', 'ametys', 'lutece', 'entando', 'shopizer', 'broadleaf', 'bonitasoft', 'moqui', 'ofbiz', 'openmeetings', 'searchblox', 'sirsidynix',
+  # identity
+  'keycloak', 'apereo', 'forgerock', 'openidentityplatform', 'openam', 'wso2', 'soffid', 'sailpoint', 'pingidentity', 'ping identity', 'shibboleth',
+  # moving files and messages
+  'crushftp', 'cleo', 'mulesoft', 'axway', 'mirthcorp', 'igniterealtime', 'ignite realtime', 'jivesoftware', 'openfire', 'wowza', 'red5', 'papercut', 'synacor', 'zimbra',
+  # medicine, schools, maps, things
+  'openmrs', 'dhis2', 'labkey', 'openolat', 'frentix', 'sakai', 'geoserver', 'geonetwork', 'osgeo', 'openhab', 'thingsboard', 'traccar', 'yamcs', 'spaceapplications', 'inductiveautomation',
+  'inductive automation', 'tridium', 'infinite automation', 'scadabr', 'subsonic',
+  # reports and business
+  'pentaho', 'jaspersoft', 'spagobi', 'eng', 'knowage-suite', 'pega', 'pegasystems', 'appian', 'adempiere', 'idempiere', 'openbravo', 'servicenow', 'sysaid', 'simple-help', 'simplehelp',
+  'newgensoft', 'cloverdx', 'cdata', 'quiter',
+  # Chinese products
+  'jeecg', 'jeecgboot', 'jeesite', 'jeecms', 'jspxcms', 'ruoyi', 'yangzongzhuan', 'yunaiv', 'iocoder', 'o2oa', 'zoneland', 'mingsoft', 'xuxueli', 'jfinal', 'jflyfox', 'jpress', 'dromara', 'halo',
+  'halo-dev', 'publiccms', 'sanluan', 'ujcms', 'inxedu', 'fit2cloud', 'metersphere', 'dataease', 'datagear', 'running-elephant', 'datax-web', 'anji-plus', 'powerjob', 'keking', 'getrebuild', 'wangmarket',
+  'erupts', 'elunez', 'eladmin', 'macrozheng', 'linlinjava', 'newbee-ltd', 'newbee-mall', 'exrick', 'gz-yami', 'jishenghua', 'zhangdaiscott', 'qiwen', 'chinabugotech', 'talelin', 'ewcms',
+  'fanruan', 'finereport', 'yonyou', 'ufida', 'weaver', 'weaver network', 'seeyon', 'landray', 'kingdee', 'hongjing', 'esafenet', 'smartbi',
+]
+
+# Names that are Java whoever the vendor field names.
+anywhere = [
+  '\b(tomcat|tomee|weblogic|websphere|jboss|wildfly|glassfish|payara|jetty|jrun|resin|struts2?|coldfusion|blazeds|livecycle)\b',
+  '\bspring[ -](framework|boot|security|cloud|data|web ?flow|integration|batch|amqp|ai|kafka|ldap|graphql|webflux|mvc|vault|session|hateoas|web services)\b',
+  '\b(log4j2?|fastjson2?|xstream|snakeyaml|jackson[ -]?databind|jenkins|hudson|activemq|artemis|rocketmq|solr|dubbo|nacos|xxl[ -]?job|ofbiz|jspwiki|openmeetings|dolphinscheduler)\b',
+  '\b(zookeeper|hugegraph|iotdb|streampark|axis2|jolokia|hawtio|nifi|hadoop|torchserve|h2 (console|database))\b|\bapache (shiro|druid|kafka|kylin|flink|spark|cxf|camel|cassandra|unomi|tika|derby|james|ranger|zeppelin|hive|hbase)\b',
+  '\b(confluence|jira|bitbucket|bamboo|teamcity|youtrack|artifactory|nexus repository|sonarqube|rundeck|gocd|gerrit|gitblit|onedev)\b',
+  '\b(liferay|alfresco|nuxeo|xwiki|dotcms|opencms|openkm|logicaldoc|jspxcms|publiccms|ujcms|jeecms|jeesite|jeecg|ruoyi|jfinal|o2oa|jpress|jsherp|eladmin|mall4j|litemall|datagear|dataease|jimureport|kkfileview|metersphere)\b',
+  '\b(openam|openidm|opendj|pingam|pingidm|pingfederate|keycloak|apereo cas|identityiq|geoserver|geotools|geonetwork|jasperreports|jasperserver|pentaho|spagobi|knowage|finereport|finebi)\b',
+  '\b(mirth ?connect|bridgelink|openmrs|dcm4che|wowza|openfire|zimbra|papercut|adselfservice|servicedesk plus|desktop central|opmanager|endpoint central|adaudit|admanager|password manager pro|pam360)\b',
+  '\b(goanywhere|filecatalyst|crushftp|web help desk|n-central|sysaid|totemomail|securetransport|omnidocs|fortify software security center|intelligent management center|epolicy orchestrator)\b',
+  '\b(weaver\|e-|e-?cology|fanruan|apusic|tongweb|inforsuite|esafenet|coremail|turbomail|vos ?3000|idocview)|用友|泛微|致远|蓝凌|万户|帆软|东方通|宝兰德|亿赛通|宏景|华天动力|红海云|思迈特|契约锁|飞企|浙大恩特|普元|圣乔|华夏erp|昆石',
+]
+
+# The JDK itself.
+jdk = [
+  '^(oracle|sun|ibm|openjdk|azul|bellsoft|adoptium|amazon|redhat|red hat)\|(jdk|jre|java$|openjdk|java se|java for business|jdk and jre|sdk, java|java sdk|zulu|corretto|temurin|graalvm|jrockit|java runtime|java development kit)',
+  '\|(oracle )?java se\b', '\|java (runtime environment|platform, standard)', '^sun\|(sdk|java web start|java plug)',
+]
+
+# Vendors that also sell Java products: these ones.
+[some]
+adobe = ['^coldfusion', '^experience manager', '^livecycle', '^blazeds', '^jrun', '^connect$']
+advantech = ['^iview']
+ahsay = ['cloud backup']
+arcserve = ['^udp', '^unified data']
+automatedlogic = ['^webctrl']
+'automated logic' = ['^webctrl']
+blackberry = ['uem|unified endpoint|enterprise (server|service)|workspaces (server|app)|athoc']
+bmc = ['remedy', 'control-?m(?!/agent)', 'footprints']
+broadcom = ['vcenter', 'spring', 'release automation', 'nolio', 'messaging gateway', 'identity governance', 'service desk']
+ca = ['release automation', 'service desk', 'identity', 'api developer', 'introscope']
+cisco = [
+  'prime', 'data center network', 'identity services', 'cisco security manager|^security manager', 'unified (contact|cvp|customer|communications|intelligence|cm|callmanager)', 'finesse', 'network admission', 'secure access control',
+  'evolved programmable', 'ucs director|unified computing system director', 'sd-wan manager|vmanage', 'catalyst center|dna center|\bdna\b', 'hyperflex', 'broadworks', 'webex meetings? server',
+  'emergency responder', 'unity connection', 'ciscoworks', 'firewall management center|firepower management center',
+]
+citrix = ['xenmobile (server|device)']
+claris = ['^filemaker server']
+commvault = ['.']
+dahuasecurity = ['dss express|smart park']
+hikvision = ['isecure|综合安防']
+dell = ['wyse management', 'openmanage', 'data protection advisor', 'rsa identity']
+elastic = ['^elasticsearch', '^logstash', '^x-?pack']
+elasticsearch = ['^elasticsearch', '^logstash', '^x-?pack']
+draytek = ['vigorconnect']
+emc = ['documentum', 'm&r', 'vipr', 'unisphere', 'data protection', 'identity (governance|management)']
+esri = ['^portal', '^arcgis (server|enterprise)']
+f5 = ['^big-?ip', '^big-?iq']
+fatpipe = ['.']
+fatpipeinc = ['.']
+fortinet = ['fortinac', 'fortisiem']
+fortra = ['goanywhere', 'filecatalyst']
+google = ['^(gson|guava|gwt|gerrit)']
+hitachi = ['pentaho']
+'hitachi vantara' = ['pentaho']
+hitachivantara = ['pentaho']
+hp = ['intelligent management|\bimc\b', 'operations? (bridge|manager i|orchestration)', 'service manager', 'arcsight', 'application (performance|lifecycle)', 'ucmdb|universal cmdb', 'sitescope', 'network (node manager i|automation)', 'systems insight', 'quality center', 'release control', 'fortify', 'oneview', 'business service']
+hpe = ['intelligent management|\bimc\b', 'oneview', 'systems insight', 'operations']
+'hewlett packard enterprise' = ['intelligent management|\bimc\b', 'oneview', 'systems insight', 'operations']
+hyland = ['alfresco', 'nuxeo']
+ibm = [
+  'websphere', 'maximo', 'rational', 'cognos', 'sterling', 'infosphere', 'connections', 'business (process|automation)', 'filenet', 'curam', 'tivoli', 'jazz', 'security', 'qradar', 'content navigator', 'case manager',
+  'control center', 'financial transaction', 'engineering', 'doors', 'openpages', 'planning analytics', 'spectrum (control|protect plus)', 'tririga', 'emptoris', 'marketing', 'campaign', 'datacap', 'partner', 'urbancode',
+  'license metric', 'data risk', 'operational decision',
+]
+ivanti = ['endpoint manager mobile|epmm', 'avalanche', 'sentry']
+jamf = ['^jamf', '^pro\b', 'casper']
+jetbrains = ['teamcity', 'youtrack', '^hub', 'upsource', 'ktor']
+macromedia = ['jrun', 'coldfusion']
+mcafee = ['epolicy', 'network data loss', 'network security manager']
+microfocus = ['imanager', 'operations? (bridge|manager i|orchestration)', 'service manager', 'filr', 'access manager', 'solutions business', 'arcsight', 'fortify', 'ucmdb|cmdb', 'network (node manager i|automation)', 'zenworks']
+'micro focus' = ['imanager', 'operations? (bridge|manager i|orchestration)', 'service manager', 'filr', 'access manager', 'solutions business', 'arcsight', 'fortify', 'ucmdb|cmdb', 'network (node manager i|automation)', 'zenworks']
+mitel = ['^micollab']
+mobileiron = ['.']
+nakivo = ['.']
+netflix = ['conductor', 'hollow', 'eureka', 'zuul', 'titus', 'genie']
+netiq = ['imanager', 'access manager', 'identity manager']
+northgrid = ['proself']
+novell = ['zenworks', 'filr', 'access manager', 'identity manager', 'imanager', 'sentinel', 'service desk']
+opentext = ['documentum', 'extended ecm', 'document sciences', 'operations bridge', 'ucmdb', 'zenworks', 'network node manager i']
+oracle = [
+  'weblogic', 'fusion middleware', 'e-business|ebusiness', 'peoplesoft|peopletools', '^agile', 'business (intelligence|process)', 'identity (manager|governance)', 'access manager', 'webcenter', 'jd ?edwards', '^retail',
+  '^banking', '^financial services', 'primavera', 'enterprise manager', 'glassfish', 'coherence', 'data integrator', 'application testing', 'jdeveloper', '^insurance', '^commerce', '^communications', 'bi publisher', '^reports',
+  'hyperion', '^knowledge', 'flexcube', 'transportation management', '^health sciences', '^utilities', 'supply chain', 'application object library', 'application development framework', 'applications framework',
+  'concurrent processing', '^configurator', '^scripting', '^opensso',
+]
+perforce = ['^puppet']
+pivotal = ['spring|reactor|uaa|gemfire']
+'pivotal software' = ['spring|reactor|uaa|gemfire']
+ptc = ['windchill', 'thingworx', 'flexplm']
+puppet = ['.']
+redhat = ['jboss', 'wildfly', 'keycloak', 'undertow', 'single sign', 'resteasy', 'build of (quarkus|keycloak|apache camel|apicurio|optaplanner)', 'decision manager', 'process automation', 'data grid', '\bfuse\b', '\bamq\b', 'application runtimes', 'richfaces', 'integration camel', 'streams for apache kafka', 'openshift application']
+'red hat' = ['jboss', 'wildfly', 'keycloak', 'undertow', 'single sign', 'resteasy', 'build of (quarkus|keycloak|apache camel|apicurio|optaplanner)', 'decision manager', 'process automation', 'data grid', '\bfuse\b', '\bamq\b', 'application runtimes', 'richfaces', 'integration camel', 'streams for apache kafka']
+quantum = ['catdv']
+rsa = ['identity (management|governance)', 'netwitness', 'authentication manager']
+salesforce = ['^tableau server']
+samsung = ['magicinfo']
+sap = ['customer relationship management', 'netweaver', 'businessobjects', 'hybris', 'commerce', 'solution manager', 'enterprise portal', 'j2ee', 'java']
+'sap se' = ['customer relationship management', 'netweaver', 'businessobjects', 'hybris', 'commerce', 'solution manager', 'enterprise portal', 'j2ee', 'java']
+siemens = ['teamcenter', 'polarion', 'opcenter', 'mendix', 'sinec nms|sinec network management']
+solarwinds = ['web help desk', 'storage (manager|resource)', 'virtualization manager', 'log( and | & )event', 'database performance', 'security event manager']
+smarsh = ['telemessage']
+sonicwall = ['gms|global management', 'analytics', 'sma ?1000', 'e-?mail security', '^analyzer']
+sophos = ['firewall', 'sfos', '\bxg\b', '^mobile$']
+squarebox = ['catdv']
+sun = ['java (system )?(access|application|portal|identity|delegated|communications)', 'opensso', 'one (application|portal|identity)', 'glassfish']
+symantec = ['data loss prevention$', 'endpoint protection manager', 'messaging gateway', 'brightmail', 'workspace streaming', 'identity governance']
+talend = ['.']
+telemessage = ['.']
+tibco = ['jasper', 'spotfire (server|analytics)', 'businessworks', 'managed file', 'activematrix', '^ebx', 'administrator']
+ubiquiti = ['unifi (network|controller|access)']
+ui = ['unifi (network|controller|access)']
+veritas = ['aptare', 'netbackup it analytics']
+'versa-networks' = ['director|concerto']
+versa = ['director|concerto']
+vmware = ['vcenter', 'vrealize', '^aria', 'workspace one access', 'identity manager', 'spring', 'hyperic', '^horizon', 'cloud director|vcloud director']
+'3ds' = ['3dexperience', 'enovia']
+
+# Products that are only partly Java: a vulnerability counts when its description also shows one of these words.
+[only_if]
+'^commvault\|' = 'Command ?Center|deployWebpackage|\.do\b|\bJava\b|\bJSP\b|Tomcat'
+'(firewall|firepower) management center' = '\bJava\b|deserializ'
+'^f5[^|]*\|big-?ip' = 'Configuration utility|\bTMUI\b|Traffic Management User Interface|iControl|iApps|Tomcat|\bJava\b|\bJSP\b'
+# SAP's older pages and function modules are written in ABAP.
+'^sap( se)?\|' = '^(?![\s\S]*\b(ABAP|BSP|SAP_BASIS)\b)|\bJava\b'
+# The players for recordings are native programs for a desktop.
+'^cisco\|webex' = '^(?![\s\S]*(Recording Player|Webex Player|Recording Format))'
+'^claris\|' = 'Web Publishing|WebDirect|\bApache\b'
+# Puppet itself is written in Ruby. Its server runs in a JVM, the Ruby code included.
+'^(puppet|perforce)\|' = 'Puppet ?Server|PuppetDB|trapperkeeper'
+'^fatpipe' = '^(?![\s\S]*(daemon|/usr/sbin))'
+'^sonicwall\|.*mail' = '^(?![\s\S]*(\bCLI\b|root filesystem|initial setup|appliance database))'
+# The conferencing part of MiCollab is a set of CGI programs.
+'^mitel\|' = '^(?![\s\S]*(\bAWV\b|Audio, Web,? and Video|web conferenc))'
+
+# Products that write-ups name in Chinese, or that have no CVE number of their own: English name and pattern.
+# The first line that fits decides. An empty name marks a product that is not Java and would fit a later line.
+[[known_as]]
+name = ''
+pattern = 'u8\+? ?crm|u8crm|畅捷通|chanjet|changjet|用友 ?t\+|yonyou.?t\+|用友.?u9(?!\s*cloud)|yonyou.?u9|(?<![a-z])e[-_ ]?office|泛微eoffice|蓝凌.{0,4}eis|landray.?eis|云星空|星空云|cloud星空|金蝶云星|k3 ?cloud|金蝶星空|k/3|金和.{0,4}(c6|oa)|jinher.?(oa.?)?c6|\bphp|\.php|\.asp|\.ashx|\.cgi'
+[[known_as]]
+name = 'Yonyou GRP-U8'
+pattern = 'grp[-_ ]?u8|用友.{0,8}政务|政务财务'
+[[known_as]]
+name = 'Yonyou U8 Cloud'
+pattern = 'u8[-_ ]?cloud|u8c\b|u8云'
+[[known_as]]
+name = 'Yonyou KSOA'
+pattern = 'ksoa|用友时空'
+[[known_as]]
+name = 'Yonyou NC'
+pattern = '用友.{0,6}(erp[-_ ]?)?nc|yonyou.?nc|yongyou.?nc|ufida.?nc|\bnc ?cloud|yonbip'
+[[known_as]]
+name = 'Yonyou OA and mobile'
+pattern = '用友移动|用友.?m1|yonyou.?m1|用友.?fe\b|用友fe|u8[-_ ]?oa'
+[[known_as]]
+name = 'Weaver E-Mobile'
+pattern = '(?<![a-z])e[-_ ]?mobile(?![a-z])|泛微移动'
+[[known_as]]
+name = 'Weaver e-Bridge'
+pattern = '云桥|(?<![a-z])e[-_ ]?bridge(?![a-z])'
+[[known_as]]
+name = 'Weaver e-cology'
+pattern = '泛微|某微|e[-_ ]?cology|\bweaver\b|fanwei|e-?weaver|eteams'
+[[known_as]]
+name = 'Landray EKP'
+pattern = '蓝凌|某凌|landray|\bekp\b'
+[[known_as]]
+name = 'Seeyon OA'
+pattern = '(?<!导)致远(?!程)|seeyon|zhiyuan'
+[[known_as]]
+name = 'Wanhu ezOFFICE'
+pattern = '万户|ezoffice|wanhu'
+[[known_as]]
+name = 'Esafenet CDG'
+pattern = '亿赛通|esafenet|cdgserver'
+[[known_as]]
+name = 'CMSV6 vehicle monitoring'
+pattern = '通天星|cmsv6|车载视频监控'
+[[known_as]]
+name = 'Dahua smart park, DSS and ICC'
+pattern = '(大华|dahua).{0,12}(智慧园区|园区|dss|icc|综合安防|智能物联|城市安防|smart ?park)'
+[[known_as]]
+name = 'Hikvision iSecure Center'
+pattern = '(海康|hikvision).{0,14}(综合安防|isecure|ivms|安防管理|applyct|运行管理)|isecure ?center|ivms-?8700'
+[[known_as]]
+name = 'Hongjing HCM'
+pattern = '宏景|hjsoft|hongjing'
+[[known_as]]
+name = 'Flyrise FE'
+pattern = '飞企互联|flyrise|fe企业运营|feiqi'
+[[known_as]]
+name = 'Entsoft CRM'
+pattern = '浙大恩特|恩特crm|entsoft|zhedaente'
+[[known_as]]
+name = 'Kingdee EAS and Apusic'
+pattern = '金蝶.{0,4}eas|kingdee.?eas|apusic|金蝶天燕'
+[[known_as]]
+name = 'Jinher JC6'
+pattern = 'jc6'
+[[known_as]]
+name = 'Huatian OA'
+pattern = '华天动力|oaklong|huatian'
+[[known_as]]
+name = 'HAND SRM'
+pattern = '(?<!武)汉得|甄云|\bhand.?srm|智联云采'
+[[known_as]]
+name = 'Qiyuesuo'
+pattern = '契约锁|qiyuesuo'
+[[known_as]]
+name = 'FanRuan FineReport'
+pattern = '帆软|finereport|finebi|fanruan'
+[[known_as]]
+name = 'Raqsoft report'
+pattern = '润乾|raqsoft'
+[[known_as]]
+name = 'Smartbi'
+pattern = 'smartbi|思迈特'
+[[known_as]]
+name = 'Redsea eHR'
+pattern = '红海云|redsea'
+[[known_as]]
+name = 'TongWeb and BES'
+pattern = '东方通|tongweb|tongtech|宝兰德|bessystem'
+[[known_as]]
+name = 'TRS'
+pattern = '拓尔思|\btrs\b'
+[[known_as]]
+name = 'Primeton EOS'
+pattern = '普元|primeton'
+[[known_as]]
+name = 'Hanweb JCMS'
+pattern = '大汉版通|大汉jcms|\bjcms\b|hanweb'
+[[known_as]]
+name = 'Other Chinese business products in Java'
+pattern = '金盘|天锐|九思|jiusi|jsoa|科荣|企望|圣乔|shengqiao|方正全媒|方正畅享|新开普|网动统一|网动云|activeuc|(?<!武)汉王|鸿运主动|livebos|jepaas|魔方网表|magicflu|昆石|vos ?3000|idocview|金笛'
+[[known_as]]
+name = 'JeecgBoot and JEEWMS'
+pattern = 'jeecg|jimureport|积木报表|jeewms|jeevms|灵鹿|jeespring'
+[[known_as]]
+name = 'RuoYi'
+pattern = '若依|ruoyi'
+[[known_as]]
+name = 'O2OA'
+pattern = 'o2oa'
+[[known_as]]
+name = 'SpringBlade'
+pattern = 'springblade'
+[[known_as]]
+name = 'XXL-JOB'
+pattern = 'xxl[-_ ]?job'
+[[known_as]]
+name = 'Nacos'
+pattern = 'nacos'
+[[known_as]]
+name = 'Alibaba Druid'
+pattern = 'druid'
+[[known_as]]
+name = 'Mingsoft MCMS'
+pattern = '铭飞|mingsoft|\bmcms\b'
+[[known_as]]
+name = 'jshERP'
+pattern = '华夏erp|jsherp'
+[[known_as]]
+name = 'H3C iMC and CAS'
+pattern = 'h3c.?(imc|cvm|cas)|智能管理中心'
+[[known_as]]
+name = 'WebLogic'
+pattern = 'weblogic'
+[[known_as]]
+name = 'A Java product by the look of its address'
+pattern = '\.(jsp|jspx|do|action|jsf|dwr)\b|servlet|\bstruts|\bspring\b|springboot|tomcat|\bjboss|jenkins|\bsolr\b|shiro|fastjson|log4j'

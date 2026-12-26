@@ -1,0 +1,15 @@
+# The test classes of calcite that together show every kind of operation its complete suite shows.
+# Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
+# 12 of 12 classes, 39 of 53 seconds, 29 kinds.
+org.apache.calcite.sql.parser.CoreSqlParserTest
+org.apache.calcite.sql.parser.SqlUnParserTest
+org.apache.calcite.sql.parser.parserextensiontesting.ExtensionSqlParserTest
+org.apache.calcite.sql.test.DocumentationTest
+org.apache.calcite.sql.test.SqlAdvisorTest
+org.apache.calcite.sql.test.SqlPrettyWriterTest
+org.apache.calcite.sql.type.SqlTypeFactoryCanonicalTest
+org.apache.calcite.util.UtilTest
+org.apache.calcite.util.format.FormatElementEnumTest
+org.apache.calcite.util.format.postgresql.PostgresqlDateTimeFormatterTest
+org.apache.calcite.util.graph.DirectedGraphTest
+org.apache.calcite.util.mapping.MappingTest

@@ -262,9 +262,10 @@ def load(folder, archive, track, repo, aliases):
     require(set(ci["runtime_receipts"]) == {r["id"] for r in lines})
     for line in lines:
         job = ci["runtime_receipts"][line["id"]]
-        expected = [Path(line["jar"]).name] + (
-            [] if line.get("no_universal") else ["ohmyrasp-agent-all.jar"]
-        )
+        expected = [Path(line["jar"]).name]
+        # Until December 2026 there was also a JAR for each of the older agents.
+        if expected != ["ohmyrasp-agent-all.jar"] and not line.get("no_universal"):
+            expected.append("ohmyrasp-agent-all.jar")
         require(
             HEX.fullmatch(job["hosted_log_sha256"])
             and [r["package"] for r in job["packages"]] == expected

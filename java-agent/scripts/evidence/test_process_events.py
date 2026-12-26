@@ -52,6 +52,10 @@ class ProcessCorrelationTest(unittest.TestCase):
         self.assertEqual(starts[0]["command_sha256"], command_digest("private command"))
         self.assertEqual((recording["jvm_pid"], starts[0]["child_pid"], starts[0]["stack"]), (4, 8, ["pkg.Reports.format"]))
 
+    def test_what_monitor_mode_lets_through_is_compared_too(self):
+        rows = correlate([self.event(100, "monitor"), self.event(300, "block")], [self.start(101), self.start(301)], 20)
+        self.assertEqual([r["status"] for r in rows], ["unique-temporal-match", "not-compared"])
+
     def test_start_requires_one_match_in_both_directions(self):
         events = [self.event(100), self.event(300), self.event(301)]
         rows = correlate(events, [self.start(101), self.start(305)], 20)

@@ -11,48 +11,65 @@ import subprocess
 import alert_context
 
 PATH = re.compile(r"java-agent/(?:shared|agents/java21)/src/main/java/io/ohmyrasp/agent/[A-Za-z0-9_/]+\.java")
-SKIP = {"RuleIds", "OutsideRequest", "DecisionCore", "HookRegistry", "RaspRuntime", "BackportHooks",
-        "OhMyRaspHooks", "BackportLine"}
+SKIP = {"RuleIds", "OutsideRequest", "DecisionCore", "HookRegistry", "RaspRuntime", "OhMyRaspHooks",
+        "BackportHooks", "BackportLine"}  # the last two exist only in builds from before 25 December 2026
 LITERAL = re.compile(r'"([0-9a-zA-Z_]+)"')
 DECLARATION = re.compile(r"^  (?!\s|return |throw |new )(?:(?:public|private|protected|final|static|synchronized) )*[\w.<>?, \[\]]+ \w+\(")
 REVISION = re.compile(r"[0-9a-f]{40}")
 
 # Match the assigning code in the measured revision. A rule name alone may refer
 # to many independent branches, so it cannot locate the reason for an event.
+# Each site: file, method and the condition in front of the assignment. These are the reasons that builds from before
+# 26 December 2026 recorded; later ones say what decided the operation, and no branch stands for that.
+SCRIPT_WRITE = "file/ScriptFileWrite.java", "protectedWriteBasis"
+XML_ENTITY = "detect/NetworkDestinationDetector.java", "detectXxeEntity", "boolean localUrl ="
 BRANCHES = {
+    "script_evaluation": ("detect/ProcessDetector.java", "expressionFinding", "isScriptEngine(engine)"),
+    "jmx_connector_lookup": ("detect/RemoteResourceDetector.java", "detectJndi", "JmxConnectorLookup.onStack()"),
+    "local_entity": XML_ENTITY,
+    "deployment_artifact": (*SCRIPT_WRITE, "isDeploymentArtifactExtension(normalized)"),
+    "source_webroot": (*SCRIPT_WRITE, "hasOnlySingularWebappSegment(normalized)"),
+    "parser_url_open": XML_ENTITY,
+}
+# The same in builds from before 25 December 2026, whose agents for Java 8, 11 and 17 had their own detectors.
+OLDER_BRANCHES = {
     "script_evaluation": ("backport/BackportProcessNetworkHooks.java", "classifyCommand", "isGroovyScriptStack(stack)"),
     "jmx_connector_lookup": ("backport/BackportProcessNetworkHooks.java", "classifyJndiLookup", "JmxConnectorLookup.onStack()"),
     "local_entity": ("backport/BackportDeserExpressionHooks.java", "classifyXxeEntity", "boolean localUrl ="),
-    "deployment_artifact": ("file/ScriptFileWrite.java", "protectedWriteBasis", "isDeploymentArtifactExtension(normalized)"),
-    "source_webroot": ("file/ScriptFileWrite.java", "protectedWriteBasis", "hasOnlySingularWebappSegment(normalized)"),
     "parser_url_open": ("backport/BackportDeserExpressionHooks.java", "beforeXmlEntityOpen", "if (target != null"),
 }
 
 
+def _assignments(lines, start, basis, condition):
+    """Lines of the condition and of the reason it assigns, in the method declared on line `start`."""
+    guards, assignments = [], []
+    for i in range(start + 1, len(lines)):
+        line = lines[i]
+        if line == "  }" or DECLARATION.match(line):
+            break
+        if line.lstrip().startswith(("//", "*", "/*")):
+            continue
+        if condition in line:
+            guards.append(i)
+        # A later filter can compare the recorded reason with the same string.
+        # Only the site that supplies it to the finding should appear as its source.
+        if any(token[1] == basis and not re.match(r"\s*\.\s*equals\s*\(", line[token.end():])
+               for token in LITERAL.finditer(line)):
+            assignments.append(i)
+    if len(guards) == len(assignments) == 1 and 0 < assignments[0] - guards[0] <= 16:
+        return [(guards[0] + 1, assignments[0] + 1)]
+    return []
+
+
 def _branches(path, lines):
-    for basis, (suffix, method, condition) in BRANCHES.items():
+    for basis, (suffix, method, condition) in [*BRANCHES.items(), *OLDER_BRANCHES.items()]:
         if not path.endswith("/agent/" + suffix):
             continue
-        declarations = [i for i, line in enumerate(lines) if DECLARATION.match(line) and " " + method + "(" in line]
-        if len(declarations) != 1:
-            continue
-        start, = declarations
-        guards, assignments = [], []
-        for i in range(start + 1, len(lines)):
-            line = lines[i]
-            if line == "  }" or DECLARATION.match(line):
-                break
-            if line.lstrip().startswith(("//", "*", "/*")):
-                continue
-            if condition in line:
-                guards.append(i)
-            # A later filter can compare the recorded reason with the same string.
-            # Only the site that supplies it to the finding should appear as its source.
-            if any(token[1] == basis and not re.match(r"\s*\.\s*equals\s*\(", line[token.end():])
-                   for token in LITERAL.finditer(line)):
-                assignments.append(i)
-        if len(guards) == len(assignments) == 1 and 0 < assignments[0] - guards[0] <= 16:
-            yield basis, guards[0] + 1, assignments[0] + 1
+        # A method can have overloads that only pass their arguments on.
+        found = [span for i, line in enumerate(lines) if DECLARATION.match(line) and " " + method + "(" in line
+                 for span in _assignments(lines, i, basis, condition)]
+        if len(found) == 1:
+            yield basis, *found[0]
 
 
 def _git(repo, *args, input_data=None):
@@ -123,28 +140,29 @@ def _lookup(repo, revision, aliases):
         raise ValueError("Invalid source revision")
     names = dict(aliases)
     best = {}
-    branches = []
+    branches = {}
     for path, body in _bodies(repo, revision):
         lines = body.decode().splitlines()
         for rule, score, start, end in _locations(path, lines, names):
-            family = "backport" if "/backport/" in path else "primary"
-            current = best.get((rule, family))
+            older = "/backport/" in path
+            current = best.get((rule, older))
             if current and current[0] >= score:
                 continue
-            best[rule, family] = (score, path, start, end, hashlib.sha256(body).hexdigest(),
-                                  "\n".join(lines[start-1:end]))
+            best[rule, older] = (score, path, start, end, hashlib.sha256(body).hexdigest(),
+                                 "\n".join(lines[start-1:end]))
         for basis, start, end in _branches(path, lines):
-            rule = alert_context.BASES[basis].rule
-            if rule in names:
-                branches.append((rule, dict(revision=revision, path=path, line=start, end_line=end, basis=basis,
-                                            content_sha256=hashlib.sha256(body).hexdigest(),
-                                            snippet="\n".join(lines[start-1:end]))))
+            # The older agents recorded these reasons in the builds that still have them.
+            if basis not in branches or "/backport/" in path:
+                branches[basis] = dict(revision=revision, path=path, line=start, end_line=end, basis=basis,
+                                       content_sha256=hashlib.sha256(body).hexdigest(),
+                                       snippet="\n".join(lines[start-1:end]))
     result = defaultdict(list)
-    for (rule, family), (_, path, start, end, checksum, text) in sorted(best.items()):
+    for (rule, _), (_, path, start, end, checksum, text) in sorted(best.items(), key=lambda row: (row[0][0], not row[0][1])):
         result[rule].append(dict(revision=revision, path=path, line=start, end_line=end,
                                  content_sha256=checksum, snippet=text))
-    for rule, branch in branches:
-        result[rule].append(branch)
+    for basis, branch in branches.items():
+        for rule in dict.fromkeys(names[rule] for rule in alert_context.BASES[basis].rules if rule in names):
+            result[rule].append(branch)
     return dict(result)
 
 

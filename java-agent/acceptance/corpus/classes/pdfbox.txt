@@ -1,0 +1,10 @@
+# The test classes of pdfbox that together show every kind of operation its complete suite shows.
+# Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
+# 7 of 25 classes, 1 of 3 seconds, 13 kinds.
+org.apache.fontbox.cmap.TestCMapParser
+org.apache.fontbox.ttf.GlyfCompositeDescriptTest
+org.apache.fontbox.ttf.RandomAccessReadBufferDataStreamTest
+org.apache.fontbox.ttf.TTFSubsetterTest
+org.apache.fontbox.ttf.TestCMapSubtable
+org.apache.fontbox.ttf.TestTTFParser
+org.apache.xmpbox.XMPMetaDataTest

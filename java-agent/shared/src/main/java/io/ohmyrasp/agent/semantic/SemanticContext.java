@@ -28,8 +28,8 @@ public final class SemanticContext {
   private SemanticContext() {}
 
   /**
-   * What the decision model is told of the request, decoupled from primary/backport model classes. Not who sent it:
-   * the model judges what a call does, and its provider is a third party.
+   * What the decision model is told of the request. Not who sent it: the model judges what a call does, and its
+   * provider is a third party.
    */
   public static final class RequestInfo {
     public final String method;

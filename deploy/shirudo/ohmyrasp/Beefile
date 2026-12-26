@@ -1,6 +1,6 @@
 [package]
 name = "ohmyrasp"
-description = "OhMyRASP standalone runtime application self-protection agent for every Java version, 8 to 25"
+description = "OhMyRASP standalone runtime application self-protection agent for Java 8 and every later version"
 license = "Apache-2.0"
 authors = ["OhMyRASP Contributors"]
 

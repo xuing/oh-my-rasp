@@ -76,6 +76,16 @@ def publish(path, raw, area):
         pending.unlink(missing_ok=True)
 
 
+def save(path, data):
+    """Write a content-addressed file once. The caller has checked that the place is allowed."""
+    if path.is_file() and path.read_bytes() == data:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        stream.write(data)
+    Path(stream.name).replace(path)
+
+
 @contextmanager
 def exclusive(path):
     project_storage.guard_output(path, "operations")

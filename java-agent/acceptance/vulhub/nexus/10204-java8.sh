@@ -14,7 +14,8 @@ repo_root="$(cd -- "${script_dir}/../../../.." && pwd)"
 agent_root="${repo_root}/java-agent"
 # shellcheck source=acceptance/lib/agent-build.sh
 source "${agent_root}/acceptance/lib/agent-build.sh"
-agent_jar="$(ohmyrasp_agent_jar "${agent_root}/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+source "${agent_root}/acceptance/lib/events.sh"
+agent_jar="$(ohmyrasp_agent_jar "${agent_root}/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 work_dir="${OHMYRASP_VULHUB_NEXUS_10204_WORK_DIR:-/tmp/ohmyrasp-nexus10204}"
 baseline_response="${work_dir}/baseline-response.txt"
 protected_response="${work_dir}/protected-response.txt"
@@ -115,15 +116,12 @@ send_exploit() {
       --data-binary "${payload}" \
       "http://127.0.0.1:${port}/service/extdirect"
   )"
-  if [[ "${status}" != "200" ]]; then
+  # 302 leads to the page for blocked requests.
+  if [[ "${status}" != "200" && "${status}" != "302" ]]; then
     echo "Nexus CVE-2020-10204 exploit request failed on port ${port}; status=${status}" >&2
     cat "${response_file}" >&2 || true
     return 1
   fi
-}
-
-el_block_count() {
-  grep -Ec '"algorithm":"java8_el_runtime_execution".*"action":"block"' "${protected_log}" 2>/dev/null || true
 }
 
 if [[ ! -f "${admin_password_file}" ]]; then
@@ -131,7 +129,7 @@ if [[ ! -f "${admin_password_file}" ]]; then
   exit 1
 fi
 
-ohmyrasp_build :agents:java8:agentJava8Jar >/dev/null
+ohmyrasp_build :agents:all:agentAllJar >/dev/null
 
 rm -rf "${work_dir}"
 mkdir -p "${protected_logs}"
@@ -146,17 +144,17 @@ docker run -d \
 docker run -d \
   --name "${protected_name}" \
   -p "${protected_port}:8081" \
-  -v "${agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+  -v "${agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "${protected_logs}:/opt/ohmyrasp/logs" \
   -v "${admin_password_file}:/nexus-data/admin.password:ro" \
-  -e "INSTALL4J_ADD_VM_PARAMS=-Xms1200m -Xmx1200m -XX:MaxDirectMemorySize=2g -Djava.util.prefs.userRoot=/nexus-data/javaprefs -javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+  -e "INSTALL4J_ADD_VM_PARAMS=-Xms1200m -Xmx1200m -XX:MaxDirectMemorySize=2g -Djava.util.prefs.userRoot=/nexus-data/javaprefs -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true -XX:ErrorFile=/opt/ohmyrasp/logs/hs_err.log" \
   "${image}" >/dev/null
 
 wait_for_http "${baseline_port}" "${baseline_name}"
 wait_for_http "${protected_port}" "${protected_name}"
 
-if ! grep -q '"el_hook":"installed"' "${protected_log}"; then
-  echo "protected Nexus Java8 agent did not report installed EL hook" >&2
+if ! ohmyrasp_agent_started "${protected_log}"; then
+  echo "missing agent start event in the protected Nexus container" >&2
   cat "${protected_log}" >&2 || true
   exit 1
 fi
@@ -164,7 +162,7 @@ fi
 read_users "${baseline_port}" "${baseline_user_response}"
 read_users "${protected_port}" "${protected_user_response}"
 
-if grep -q '"event":"ohmyrasp-detection"' "${protected_log}"; then
+if grep -q '"kind":"detection"' "${protected_log}"; then
   echo "protected Nexus logged a detection before the exploit" >&2
   cat "${protected_log}" >&2
   exit 1
@@ -187,39 +185,12 @@ if ! docker exec "${baseline_name}" test -f "${marker}"; then
 fi
 
 docker exec "${protected_name}" rm -f "${marker}"
-before_count="$(el_block_count)"
 send_exploit "${protected_port}" "${protected_response}"
-for _ in $(seq 1 20); do
-  after_count="$(el_block_count)"
-  if [[ "${after_count}" -gt "${before_count}" ]]; then
-    break
-  fi
-  sleep 1
-done
-
-after_count="$(el_block_count)"
-if [[ "${after_count}" -le "${before_count}" ]]; then
-  echo "missing java8_el_runtime_execution block event for Nexus CVE-2020-10204" >&2
-  cat "${protected_log}" >&2 || true
-  cat "${protected_response}" >&2 || true
-  exit 1
-fi
+ohmyrasp_expect_block "${protected_log}" "Nexus CVE-2020-10204" write_code
 
 if docker exec "${protected_name}" test -f "${marker}"; then
   echo "protected Nexus CVE-2020-10204 exploit created marker despite RASP" >&2
   cat "${protected_log}" >&2 || true
-  exit 1
-fi
-
-if grep -q '"algorithm":"java8_command_execution_exploit_primitive"' "${protected_log}"; then
-  echo "Nexus CVE-2020-10204 reached Runtime.exec instead of stopping at EL evaluation" >&2
-  cat "${protected_log}" >&2
-  exit 1
-fi
-
-if grep -q 'ohmyrasp-nexus10204-success' "${protected_log}"; then
-  echo "protected EL event leaked the raw Nexus payload marker" >&2
-  cat "${protected_log}" >&2
   exit 1
 fi
 

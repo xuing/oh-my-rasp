@@ -84,7 +84,7 @@ func TestOverviewAnalyticsDefaultsToTheLastDayByHour(t *testing.T) {
 		t.Fatalf("the last bucket: %v", got)
 	}
 	attacks := asMap(t, overview["attacks"])
-	if !reflect.DeepEqual(attacks, map[string]any{"total": 1.0, "blocked": 1.0, "logged": 0.0, "unknown": 0.0}) {
+	if !reflect.DeepEqual(attacks, map[string]any{"total": 1.0, "blocked": 1.0, "monitored": 0.0, "logged": 0.0, "unknown": 0.0}) {
 		t.Fatalf("attacks: %v", attacks)
 	}
 	for _, key := range []string{"previous_attacks", "attacks_by_severity", "fleet"} {
@@ -119,6 +119,7 @@ func TestOverviewAnalyticsComparesThePeriodWithThePreviousOne(t *testing.T) {
 	attack("2026-03-09T00:00:00Z", "critical", "block") // first instant of the window
 	attack("2026-03-09T12:00:00Z", "weird", "log")
 	attack("2026-03-09T13:00:00Z", "low", "")
+	attack("2026-03-09T13:30:00Z", "low", "monitor")
 	attack("2026-03-10T00:00:00Z", "critical", "block") // exclusive end
 	attack("2026-03-08T23:59:59Z", "high", "log")       // last second before
 	attack("2026-03-08T00:00:00Z", "high", "block")     // first instant before
@@ -133,21 +134,21 @@ func TestOverviewAnalyticsComparesThePeriodWithThePreviousOne(t *testing.T) {
 		t.Fatalf("window: %v", got)
 	}
 	// attacks_by_action reports unknown and the recycle bin still counts.
-	if got, want := asMap(t, overview["attacks"]), (map[string]any{"total": 4.0, "blocked": 2.0, "logged": 1.0, "unknown": 1.0}); !reflect.DeepEqual(got, want) {
+	if got, want := asMap(t, overview["attacks"]), (map[string]any{"total": 5.0, "blocked": 2.0, "monitored": 1.0, "logged": 1.0, "unknown": 1.0}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("attacks: %v", got)
 	}
-	if got, want := asMap(t, overview["previous_attacks"]), (map[string]any{"total": 2.0, "blocked": 1.0, "logged": 1.0, "unknown": 0.0}); !reflect.DeepEqual(got, want) {
+	if got, want := asMap(t, overview["previous_attacks"]), (map[string]any{"total": 2.0, "blocked": 1.0, "monitored": 0.0, "logged": 1.0, "unknown": 0.0}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("previous attacks: %v", got)
 	}
-	if got, want := asMap(t, overview["attacks_by_severity"]), (map[string]any{"critical": 1.0, "high": 0.0, "medium": 1.0, "low": 1.0, "info": 0.0, "unknown": 1.0}); !reflect.DeepEqual(got, want) {
+	if got, want := asMap(t, overview["attacks_by_severity"]), (map[string]any{"critical": 1.0, "high": 0.0, "medium": 1.0, "low": 2.0, "info": 0.0, "unknown": 1.0}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("attacks by severity: %v", got)
 	}
 	trend := asList(t, overview["attack_trend"])
-	if len(trend) != 1 || !reflect.DeepEqual(asMap(t, trend[0]), map[string]any{"bucket_start": "2026-03-09T00:00:00Z", "total": 4.0, "blocked": 2.0, "logged": 1.0}) {
+	if len(trend) != 1 || !reflect.DeepEqual(asMap(t, trend[0]), map[string]any{"bucket_start": "2026-03-09T00:00:00Z", "total": 5.0, "blocked": 2.0, "logged": 1.0}) {
 		t.Fatalf("trend: %v", trend)
 	}
 	hooks := asList(t, overview["attacks_by_hook"])
-	if len(hooks) != 2 || !reflect.DeepEqual(asMap(t, hooks[0]), map[string]any{"key": "sql", "count": 3.0}) {
+	if len(hooks) != 2 || !reflect.DeepEqual(asMap(t, hooks[0]), map[string]any{"key": "sql", "count": 4.0}) {
 		t.Fatalf("hooks: %v", hooks)
 	}
 }

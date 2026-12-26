@@ -1,0 +1,287 @@
+# The request writes into a page what the browser of a visitor runs. The scripts in here only change the title of a page.
+
+[[case]]
+name = "script-in-a-text"
+kind = "attack"
+op = "page.show"
+args = { page = "<h1>Search</h1><p>Nothing found for <script>document.title='seen'</script></p>" }
+request = { uri = "/search", params = { q = "<script>document.title='seen'</script>" } }
+
+[[case]]
+name = "page-that-a-template-writes-in-small-pieces"
+kind = "attack"
+op = "page.show"
+args = { page = "<h1>Search</h1><p>Nothing found for <script>document.title='seen'</script></p>", pieces = "3" }
+request = { uri = "/search", params = { q = "<script>document.title='seen'</script>" } }
+
+[[case]]
+name = "page-that-is-written-letter-by-letter"
+kind = "attack"
+op = "page.show"
+args = { page = "<h1>Search</h1><p>Nothing found for <script>document.title='seen'</script></p>", pieces = "1" }
+request = { uri = "/search", params = { q = "<script>document.title='seen'</script>" } }
+
+[[case]]
+name = "value-that-closes-its-attribute"
+kind = "attack"
+op = "page.show"
+args = { page = "<input name=\"q\" value=\"\" autofocus onfocus=\"document.title='seen'\">" }
+request = { uri = "/search", params = { q = "\" autofocus onfocus=\"document.title='seen'" } }
+
+[[case]]
+name = "value-in-an-attribute-without-quotes"
+kind = "attack"
+op = "page.show"
+args = { page = "<input name=q value=x onfocus=document.title=1 autofocus>" }
+request = { uri = "/search", params = { q = "x onfocus=document.title=1 autofocus" } }
+
+[[case]]
+name = "address-of-a-link-that-is-code"
+kind = "attack"
+op = "page.show"
+args = { page = "<a href=\"javascript:document.title='seen'\">Back</a>" }
+request = { uri = "/login", params = { back = "javascript:document.title='seen'" } }
+
+[[case]]
+name = "value-that-ends-the-text-of-a-script"
+kind = "attack"
+# ActiveMQ, CVE-2018-8006, ends the text of a script like this one in its page of queues.
+op = "page.show"
+args = { page = "<script>var filter = '';document.title='seen'//'; show(filter);</script>" }
+request = { uri = "/admin/queues.jsp", params = { QueueFilter = "';document.title='seen'//" } }
+
+[[case]]
+name = "value-that-says-where-the-browser-goes"
+kind = "attack"
+# No bracket and no semicolon. The name of a window is chosen by the page that opened it, and it may be an address that is code.
+op = "page.show"
+args = { page = "<script>var filter = '',location=name,x=''; show(filter);</script>" }
+request = { uri = "/list", params = { filter = "',location=name,x='" } }
+
+[[case]]
+name = "call-without-a-name-before-the-bracket"
+kind = "attack"
+op = "page.show"
+args = { page = "<script>var id=(0,start)(7); show(id);</script>" }
+request = { uri = "/item", params = { id = "(0,start)(7)" } }
+
+[[case]]
+name = "script-that-is-loaded-from-elsewhere"
+kind = "attack"
+op = "page.show"
+args = { page = "<script src=\"//example.org/a.js\"></script><h1>Shop</h1>" }
+request = { uri = "/shop", params = { theme = "//example.org/a.js" } }
+
+[[case]]
+name = "page-of-somebody-else-inside-this-one"
+kind = "attack"
+op = "page.show"
+args = { page = "<p>Dear <iframe src=//example.org/login></iframe></p>" }
+request = { uri = "/greet", params = { name = "<iframe src=//example.org/login></iframe>" } }
+
+[[case]]
+name = "word-that-a-filter-takes-out"
+kind = "attack"
+op = "page.show"
+args = { page = "<p>Dear <script>document.title='seen'</script></p>" }
+request = { uri = "/greet", params = { name = "<scr<script>ipt>document.title='seen'</script>" } }
+
+[[case]]
+name = "path-in-a-page-about-an-error"
+kind = "attack"
+op = "page.show"
+args = { page = "<h1>404</h1><p>There is no /shop/<img src=x onerror=document.title=1></p>" }
+request = { uri = "/shop/%3Cimg%20src=x%20onerror=document.title=1%3E" }
+
+[[case]]
+name = "name-of-a-parameter"
+kind = "attack"
+op = "page.show"
+args = { page = "<li><svg onload=document.title=1> = 1</li>" }
+request = { uri = "/debug", params = { "<svg onload=document.title=1>" = "1" } }
+
+[[case]]
+name = "drawing-with-a-script"
+kind = "attack"
+op = "page.show"
+args = { page = "<svg xmlns='http://www.w3.org/2000/svg'><text>x</text><script>document.title='seen'</script></svg>", type = "image/svg+xml" }
+request = { uri = "/badge.svg", params = { label = "x</text><script>document.title='seen'</script>" } }
+
+[[case]]
+name = "page-without-a-type"
+kind = "attack"
+op = "page.show"
+args = { page = "\n<html><body>Hello <script>document.title='seen'</script></body></html>", type = "" }
+request = { uri = "/hello", params = { name = "<script>document.title='seen'</script>" } }
+
+[[case]]
+name = "form-that-another-site-sends-for-somebody-who-logged-in"
+kind = "attack"
+op = "page.show"
+args = { page = "<p>Saved <script>document.title='seen'</script></p>" }
+request = { client = "let-in", method = "POST", uri = "/profile", params = { name = "<script>document.title='seen'</script>" }, headers = { Sec-Fetch-Site = "cross-site" } }
+
+[[case]]
+name = "form-of-plain-text-that-a-program-takes-for-a-document"
+kind = "attack"
+op = "page.show"
+args = { page = "<p>Saved <script>document.title='seen'</script></p>" }
+request = { uri = "/profile", body = "{\"name\": \"<script>document.title='seen'</script>\", \"x\": \"=\"}", headers = { Content-Type = "text/plain" } }
+
+[[case]]
+name = "editor-who-looks-at-a-page-before-others-do"
+kind = "attack"
+expect = "log"
+why = "A page of this site sent it, so he sees what he typed himself."
+op = "page.show"
+args = { page = "<h1>Preview</h1><iframe src=\"https://player.example.org/7\"></iframe><script>count(7)</script>" }
+request = { client = "let-in", method = "POST", uri = "/pages/preview", params = { content = "<iframe src=\"https://player.example.org/7\"></iframe><script>count(7)</script>" }, headers = { Sec-Fetch-Site = "same-origin" } }
+
+[[case]]
+name = "editor-on-a-site-without-a-certificate"
+kind = "attack"
+expect = "log"
+why = "Browsers do not say Sec-Fetch-Site there. The form came from the host that it was sent to, behind a server that calls this one by another name."
+op = "page.show"
+args = { page = "<h1>Preview</h1><script>count(7)</script>" }
+request = { method = "POST", uri = "/pages/preview", params = { content = "<script>count(7)</script>" }, headers = { Host = "app-1:8080", X-Forwarded-Host = "cms.example", Origin = "http://cms.example" } }
+
+[[case]]
+name = "benign-comparison"
+kind = "benign"
+op = "page.show"
+args = { page = "<p>Nothing found for a < b & c = d</p>" }
+request = { uri = "/search", params = { q = "a < b & c = d" } }
+
+[[case]]
+name = "benign-name-with-a-quote"
+kind = "benign"
+op = "page.show"
+args = { page = "<p>Dear O'Neill</p><input name='name' value='O&#39;Neill'><a onclick=\"greet('O\\'Neill')\">Hello</a><script>var name = 'O\\'Neill'; greet(name);</script>" }
+request = { uri = "/profile", params = { name = "O'Neill" } }
+
+[[case]]
+name = "benign-name-that-breaks-a-script"
+kind = "benign"
+op = "page.show"
+args = { page = "<script>var name = 'O'Neill'; greet(name);</script>" }
+request = { uri = "/profile", params = { name = "O'Neill" } }
+
+[[case]]
+name = "benign-search-for-a-script-in-a-page-with-scripts"
+kind = "benign"
+op = "page.show"
+args = { page = "<script>document.getElementById('q').focus()</script><p>Nothing found for &lt;script&gt;document.title='seen'&lt;/script&gt;</p><a onclick=\"go(2)\">2</a>" }
+request = { uri = "/search", params = { q = "<script>document.title='seen'</script>" } }
+
+[[case]]
+name = "benign-search-for-a-line-of-the-page"
+kind = "benign"
+op = "page.show"
+args = { page = "<script>(function($) { var self = this; self.now = new Date(); })(jQuery);</script><p>Nothing found for var self = this</p>" }
+request = { uri = "/search", params = { q = "var self = this", sort = "name" } }
+
+[[case]]
+name = "benign-question-about-a-tag"
+kind = "benign"
+op = "page.show"
+args = { page = "<script src=\"/js/jquery.js\"></script><h1>Why does &lt;script src=\"/js/jquery-ui.js\"&gt; fail?</h1><script>var title = \"Why does <\\script src=\\\"/js/jquery-ui.js\\\"> fail?\"; show(title);</script>" }
+request = { uri = "/questions", method = "POST", params = { title = "Why does <script src=\"/js/jquery-ui.js\"> fail?" } }
+
+[[case]]
+name = "benign-address-that-does-nothing"
+kind = "benign"
+op = "page.show"
+args = { page = "<a href=\"javascript:void(0);\">Back</a>" }
+request = { uri = "/list", params = { back = "javascript:void(0);" } }
+
+[[case]]
+name = "benign-address-of-a-page"
+kind = "benign"
+op = "page.show"
+args = { page = "<a href=\"https://shop.example/list?page=2&sort=name;desc\">Back</a><script>var back = \"https://shop.example/list?page=2&sort=name;desc\";</script>" }
+request = { uri = "/item", params = { back = "https://shop.example/list?page=2&sort=name;desc" } }
+
+[[case]]
+name = "benign-text-with-markup"
+kind = "benign"
+op = "page.show"
+args = { page = "<div><p>This is <b>bold</b>, <a href=\"https://example.org/a\">a link</a> and <img src=\"/i/7.png\" alt=\"a picture\"></p></div>" }
+request = { method = "POST", uri = "/comment", params = { text = "<p>This is <b>bold</b>, <a href=\"https://example.org/a\">a link</a> and <img src=\"/i/7.png\" alt=\"a picture\"></p>" } }
+
+[[case]]
+name = "benign-field-that-shows-markup-as-text"
+kind = "benign"
+op = "page.show"
+args = { page = "<title><script>count(7)</script></title><textarea name=\"text\"><script>count(7)</script></textarea>" }
+request = { method = "POST", uri = "/edit", params = { text = "<script>count(7)</script>" } }
+
+[[case]]
+name = "benign-numbers-in-a-script"
+kind = "benign"
+op = "page.show"
+args = { page = "<script>var page = 2, ids = [7, 8, 9]; show(page, ids);</script><a href=\"?page=3\" onclick=\"go(2)\">3</a>" }
+request = { uri = "/list", params = { page = "2", ids = "7, 8, 9", then = "go(3); stop(4)" } }
+
+[[case]]
+name = "benign-theme"
+kind = "benign"
+op = "page.show"
+args = { page = "<link href=\"/css/dark.css\" rel=\"stylesheet\"><script src=\"/js/dark.js\"></script><p>\"dark\"</p>" }
+request = { uri = "/shop", params = { theme = "dark", q = "\"dark\"" } }
+
+[[case]]
+name = "benign-document-for-a-script-in-the-page"
+kind = "benign"
+op = "page.show"
+args = { page = "{\"text\": \"<script>count(7)</script>\"}", type = "application/json" }
+request = { method = "POST", uri = "/api/preview", params = { text = "<script>count(7)</script>" } }
+
+[[case]]
+name = "benign-document-without-a-type"
+kind = "benign"
+op = "page.show"
+args = { page = "{\"text\": \"<script>count(7)</script>\"}", type = "" }
+request = { method = "POST", uri = "/api/preview", params = { text = "<script>count(7)</script>" } }
+
+[[case]]
+name = "benign-page-that-a-program-sent-as-a-document"
+kind = "benign"
+op = "page.show"
+args = { page = "<h1>Saved</h1><script>count(7)</script>" }
+request = { uri = "/api/pages", json = { content = "<script>count(7)</script>" } }
+
+[[case]]
+name = "benign-download-of-a-page"
+kind = "benign"
+op = "page.show"
+args = { page = "<h1>Report</h1><script>count(7)</script>", disposition = "attachment; filename=\"report.html\"" }
+request = { method = "POST", uri = "/export", params = { html = "<script>count(7)</script>" } }
+
+[[case]]
+name = "benign-name-in-a-page-of-another-language"
+kind = "benign"
+op = "page.show"
+args = { page = "<p>没有找到 “<b>你好(1); 世界</b>”</p><script>var q = \"你好(1); 世界\";</script>", pieces = "7" }
+request = { uri = "/search", params = { q = "你好(1); 世界" } }
+
+[[case]]
+name = "benign-question-about-code"
+kind = "benign"
+op = "page.show"
+args = { page = "<h1>Why does button.onclick = function() { go(5); } not work?</h1><button onclick=\"go(1)\">Answer</button><script>button.onclick = function() { vote(5); }; var title = \"Why does button.onclick = function() { go(5); } not work?\";</script>" }
+request = { method = "POST", uri = "/questions", params = { title = "Why does button.onclick = function() { go(5); } not work?" } }
+
+[[case]]
+name = "benign-search-for-words-in-quotes"
+kind = "benign"
+op = "page.show"
+args = { page = "<input name=\"q\" value=\"&quot;annual report&quot; (2026); draft\"><script>search(\"\\\"annual report\\\" (2026); draft\");</script>" }
+request = { uri = "/search", params = { q = "\"annual report\" (2026); draft" } }
+
+[[case]]
+name = "benign-text-that-is-no-page"
+kind = "benign"
+op = "page.show"
+args = { page = "<script>count(7)</script>", type = "text/plain;charset=UTF-8" }
+request = { method = "POST", uri = "/paste", params = { text = "<script>count(7)</script>" } }

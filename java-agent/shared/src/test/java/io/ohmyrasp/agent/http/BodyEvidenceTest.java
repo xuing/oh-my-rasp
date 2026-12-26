@@ -155,14 +155,6 @@ class BodyEvidenceTest {
   }
 
   @Test
-  void backportParameterMapsAreRead() {
-    Map<Object, Object> parameters = new LinkedHashMap<Object, Object>();
-    parameters.put("path", new String[] {"../../etc/passwd"});
-    assertArrayEquals(new String[] {"path", "../../etc/passwd"},
-        BodyEvidence.matched(parameters, null, Collections.singletonList("/srv/app/../../etc/passwd")));
-  }
-
-  @Test
   void namesAndValuesAreCut() {
     StringBuilder name = new StringBuilder();
     StringBuilder value = new StringBuilder();

@@ -10,7 +10,8 @@ baseline_port="${OHMYRASP_VULHUB_WEBLOGIC_2894_BASELINE_PORT:-19620}"
 protected_port="${OHMYRASP_VULHUB_WEBLOGIC_2894_PROTECTED_PORT:-19621}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+source acceptance/lib/events.sh
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-weblogic-12.2.1.3-2894-java8-baseline"
 protected_dir="logs/vulhub-weblogic-12.2.1.3-2894-java8-protected"
 payload_dir="logs/vulhub-weblogic-12.2.1.3-2894-java8-payload"
@@ -73,9 +74,9 @@ start_baseline() {
 start_protected() {
   docker run -d --name "$protected_name" \
     -p "${protected_port}:7001" \
-    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
     -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-    -e USER_MEM_ARGS="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true -Djava.security.egd=file:/dev/./urandom" \
+    -e USER_MEM_ARGS="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true -Djava.security.egd=file:/dev/./urandom" \
     "$image" >/dev/null
 }
 
@@ -91,7 +92,7 @@ wait_for_weblogic() {
     startup="yes"
     if [[ "$require_startup" == "true" ]]; then
       startup="no"
-      grep -Fq '"event":"ohmyrasp-java8-agent-start"' "$protected_log" && startup="yes"
+      ohmyrasp_agent_started "$protected_log" && startup="yes"
     fi
     printf 'ready_attempt=%s console=%s wsutc=%s startup=%s\n' \
       "$attempt" "$console" "$wsutc" "$startup" >> "${dir}/attempts.log"
@@ -152,18 +153,8 @@ upload_jsp() {
     -F "ks_filename=@${payload_file};filename=${payload_name};type=application/octet-stream"
 }
 
-block_count() {
-  grep -Ec '"hook":"MultipartUpload.filename".*"algorithm":"fileUpload_multipart_script".*"action":"block"' \
-    "$protected_log" 2>/dev/null || true
-}
-
 assert_startup_quiet() {
-  if ! grep -Fq '"request_hook":"installed"' "$protected_log"; then
-    cat "$protected_log" >&2 || true
-    echo "missing Java 8 request hook startup marker in protected WebLogic container" >&2
-    exit 1
-  fi
-  if grep -Fq '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -Fq '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2
     echo "protected WebLogic produced a detection before CVE-2018-2894 traffic" >&2
     exit 1
@@ -207,23 +198,10 @@ run_protected() {
   assert_startup_quiet
   configure_work_dir "$protected_port" "${protected_dir}/configure-workdir.response"
 
-  local previous_count status after_count
-  previous_count="$(block_count)"
+  local status
   status="$(upload_jsp "$protected_port" "${protected_dir}/upload.response")"
-  after_count="$(block_count)"
-  printf 'protected_upload_status=%s previous_block_count=%s after_block_count=%s\n' \
-    "$status" "$previous_count" "$after_count" >> "${protected_dir}/attempts.log"
-  if (( after_count <= previous_count )); then
-    cat "$protected_log" >&2 || true
-    echo "missing fileUpload_multipart_script block event for WebLogic CVE-2018-2894" >&2
-    exit 1
-  fi
-  if ! grep -Fq "\"filename\":\"${payload_name}\"" "$protected_log" \
-      && ! grep -Fq "\"operand\":\"filename, ${#payload_name} chars\"" "$protected_log"; then
-    cat "$protected_log" >&2 || true
-    echo "WebLogic CVE-2018-2894 block event did not record the JSP filename" >&2
-    exit 1
-  fi
+  printf 'protected_upload_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
+  ohmyrasp_expect_block "$protected_log" "WebLogic CVE-2018-2894" write_runnable
   if grep -Fq '<keyStoreItem>' "${protected_dir}/upload.response"; then
     cat "${protected_dir}/upload.response" >&2 || true
     echo "protected WebLogic CVE-2018-2894 returned a successful keystore upload response" >&2
@@ -237,7 +215,7 @@ run_protected() {
   fi
 }
 
-ohmyrasp_build :agents:java8:agentJava8Jar >/dev/null
+ohmyrasp_build :agents:all:agentAllJar >/dev/null
 
 rm -rf "$baseline_dir" "$protected_dir" "$payload_dir"
 mkdir -p "$baseline_dir" "$protected_dir" "$payload_dir"

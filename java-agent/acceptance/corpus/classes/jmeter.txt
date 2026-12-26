@@ -1,0 +1,32 @@
+# The test classes of jmeter that together show every kind of operation its complete suite shows.
+# Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
+# 29 of 55 classes, 91 of 104 seconds, 132 kinds.
+org.apache.jmeter.JMeterTest
+org.apache.jmeter.curl.BasicCurlParserTest
+org.apache.jmeter.dsl.action.DslPrinterTraverserTest
+org.apache.jmeter.gui.action.ParseCurlCommandActionTest
+org.apache.jmeter.gui.util.JSyntaxTextAreaTest
+org.apache.jmeter.protocol.http.control.DNSCacheManagerTest
+org.apache.jmeter.protocol.http.control.DnsManagerTest
+org.apache.jmeter.protocol.http.control.TestAuthManager
+org.apache.jmeter.protocol.http.control.TestCacheManagerHC4
+org.apache.jmeter.protocol.http.control.TestCacheManagerUrlConnection
+org.apache.jmeter.protocol.http.control.TestHTTPMirrorThread
+org.apache.jmeter.protocol.http.modifier.TestAnchorModifier
+org.apache.jmeter.protocol.http.parser.TestCssParser
+org.apache.jmeter.protocol.http.parser.TestHTMLParser
+org.apache.jmeter.protocol.http.proxy.TestHttpRequestHdr
+org.apache.jmeter.protocol.http.proxy.TestProxyControl
+org.apache.jmeter.protocol.http.sampler.HttpSamplerTest
+org.apache.jmeter.protocol.http.sampler.ParallelResourcesAndIpSource
+org.apache.jmeter.protocol.http.sampler.TestHTTPHC4Impl
+org.apache.jmeter.protocol.http.sampler.TestSerializedHTTPSampler
+org.apache.jmeter.protocol.java.sampler.BeanShellSamplerTest
+org.apache.jmeter.protocol.java.sampler.JSR223SamplerTest
+org.apache.jmeter.protocol.jdbc.sampler.JDBCSamplerTest
+org.apache.jmeter.protocol.ldap.config.gui.PackageTest
+org.apache.jmeter.report.core.CsvSampleReaderTest
+org.apache.jmeter.resources.ResourceKeyUsageTestHttp
+org.apache.jmeter.services.FileServerTest
+org.apache.jmeter.util.JSR223TestElementTest
+org.apache.jmeter.util.XPathUtilTest

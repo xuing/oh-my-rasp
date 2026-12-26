@@ -5,14 +5,15 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-ohmyrasp_build :agents:java17:agentJava17Jar
+source acceptance/lib/events.sh
+ohmyrasp_build :agents:all:agentAllJar
 
 image="${OHMYRASP_VULHUB_TEAMCITY_42793_IMAGE:-vulhub/teamcity:2023.05.3}"
 baseline_name="${OHMYRASP_VULHUB_TEAMCITY_42793_BASELINE_NAME:-ohmyrasp-vulhub-teamcity-42793-baseline}"
 protected_name="${OHMYRASP_VULHUB_TEAMCITY_42793_PROTECTED_NAME:-ohmyrasp-vulhub-teamcity-42793-protected}"
 baseline_port="${OHMYRASP_VULHUB_TEAMCITY_42793_BASELINE_PORT:-19272}"
 protected_port="${OHMYRASP_VULHUB_TEAMCITY_42793_PROTECTED_PORT:-19273}"
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java17/build/libs/ohmyrasp-agent-java17.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-teamcity-2023-42793-java17-baseline"
 protected_dir="logs/vulhub-teamcity-2023-42793-java17-protected"
 payload_dir="logs/vulhub-teamcity-2023-42793-java17-payload"
@@ -54,7 +55,8 @@ wait_for_teamcity() {
   for attempt in $(seq 1 180); do
     status="$(curl_status "${dir}/ready-${attempt}.response" "http://127.0.0.1:${port}/login.html")"
     printf 'ready_attempt=%s status=%s\n' "$attempt" "$status" >> "${dir}/attempts.log"
-    if [[ "$status" == "200" ]]; then
+    # The image makes its administrator, whom the attack needs, only some time after the first page is there.
+    if [[ "$status" == "200" ]] && docker logs "$name" 2>&1 | grep -F 'Admin user created' >/dev/null; then
       return
     fi
     if ! docker ps --filter "name=${name}" --filter status=running --format '{{.Names}}' \
@@ -98,18 +100,28 @@ create_rpc2_token() {
     echo "TeamCity CVE-2023-42793 did not create the unauthenticated RPC2 token; status=${status}" >&2
     exit 1
   fi
-  printf "%s" "$token" > "${dir}/token.txt"
+  printf 'Authorization: Bearer %s' "$token" > "${dir}/login.txt"
+}
+
+# TeamCity writes a password for its operator into its log. Whoever can read that is an administrator.
+log_in_as_operator() {
+  local dir="$1"
+  local password
+  password="$(docker logs "$protected_name" 2>&1 | sed -n 's/.*Super user authentication token: *"\{0,1\}\([0-9]*\).*/\1/p' | tail -n 1)"
+  if [[ -z "$password" ]]; then
+    echo "TeamCity wrote no password for its operator" >&2
+    exit 1
+  fi
+  printf 'Authorization: Basic %s' "$(printf ':%s' "$password" | base64 -w 0)" > "${dir}/login.txt"
 }
 
 enable_debug_processes() {
   local port="$1"
   local dir="$2"
-  local token
   local status
-  token="$(cat "${dir}/token.txt")"
   status="$(curl_status "${dir}/enable-debug.response" \
     -X POST \
-    -H "Authorization: Bearer ${token}" \
+    -H "$(cat "${dir}/login.txt")" \
     "http://127.0.0.1:${port}/admin/dataDir.html?action=edit&fileName=config%2Finternal.properties&content=rest.debug.processes.enable=true")"
   if [[ "$status" != "200" ]]; then
     cat "${dir}/enable-debug.response" >&2 || true
@@ -121,11 +133,9 @@ enable_debug_processes() {
 run_debug_id() {
   local port="$1"
   local dir="$2"
-  local token
-  token="$(cat "${dir}/token.txt")"
   curl_status "${dir}/debug-id.response" \
     -X POST \
-    -H "Authorization: Bearer ${token}" \
+    -H "$(cat "${dir}/login.txt")" \
     "http://127.0.0.1:${port}/app/rest/debug/processes?exePath=id"
 }
 
@@ -152,42 +162,19 @@ wait_for_baseline_debug_id() {
 }
 
 detection_count() {
-  grep -Fc '"event":"ohmyrasp-detection"' "$protected_log" 2>/dev/null || true
-}
-
-debug_process_block_count() {
-  grep -Ec '"algorithm":"java17_request_debug_process_launch".*"action":"block"' \
-    "$protected_log" 2>/dev/null || true
+  grep -Fc '"kind":"detection"' "$protected_log" 2>/dev/null || true
 }
 
 wait_for_protected_startup() {
   for attempt in $(seq 1 120); do
-    if grep -Fq '"event":"ohmyrasp-java17-agent-start"' "$protected_log" \
-      && grep -Fq '"request_hook":"installed"' "$protected_log"; then
+    if ohmyrasp_agent_started "$protected_log"; then
       printf 'agent_start_attempt=%s\n' "$attempt" >> "${protected_dir}/attempts.log"
       return
     fi
     sleep 1
   done
   cat "$protected_log" >&2 || true
-  echo "missing Java 17 startup/request-hook marker for protected TeamCity" >&2
-  exit 1
-}
-
-wait_for_debug_process_block() {
-  local previous="$1"
-  local count
-  for attempt in $(seq 1 30); do
-    count="$(debug_process_block_count)"
-    if (( count > previous )); then
-      printf 'debug_process_block_attempt=%s count=%s\n' "$attempt" "$count" \
-        >> "${protected_dir}/attempts.log"
-      return
-    fi
-    sleep 1
-  done
-  cat "$protected_log" >&2 || true
-  echo "missing java17_request_debug_process_launch block event for TeamCity CVE-2023-42793" >&2
+  echo "missing agent start event for protected TeamCity" >&2
   exit 1
 }
 
@@ -205,12 +192,11 @@ run_baseline() {
 
 run_protected() {
   local status
-  local before
   docker run -d --name "$protected_name" \
     -p "${protected_port}:8111" \
     -e "TEAMCITY_SERVER_OPTS=${teamcity_opts}" \
-    -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java17.jar -Dohmyrasp.java17.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java17.block=true" \
-    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java17.jar:ro" \
+    -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
+    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
     -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
     "$image" >/dev/null
 
@@ -230,16 +216,32 @@ run_protected() {
     exit 1
   fi
 
-  create_rpc2_token "$protected_port" "$protected_dir"
+  # The way past the login is refused.
+  status="$(curl_status "${protected_dir}/token.response" \
+    -X POST "http://127.0.0.1:${protected_port}/app/rest/users/id:1/tokens/RPC2")"
+  if [[ -n "$(extract_token "${protected_dir}/token.response")" ]]; then
+    cat "${protected_dir}/token.response" >&2 || true
+    echo "protected TeamCity CVE-2023-42793 still gave a token to somebody who did not log in; status=${status}" >&2
+    exit 1
+  fi
+  ohmyrasp_expect_block "$protected_log" "TeamCity CVE-2023-42793" known_vulnerability
+
+  # Nor does the server start a program for somebody who has the login of an administrator.
+  log_in_as_operator "$protected_dir"
   enable_debug_processes "$protected_port" "$protected_dir"
-  if (( $(detection_count) != 0 )); then
+  if (( $(detection_count) != 1 )); then
     cat "$protected_log" >&2 || true
-    echo "protected TeamCity token/debug setup emitted detections before process launch" >&2
+    echo "protected TeamCity emitted detections for what an administrator may do" >&2
     exit 1
   fi
 
-  before="$(debug_process_block_count)"
-  status="$(run_debug_id "$protected_port" "$protected_dir")"
+  # TeamCity reads the setting that the exploit wrote only after a while, and nothing starts before.
+  for attempt in $(seq 1 30); do
+    status="$(run_debug_id "$protected_port" "$protected_dir")"
+    printf 'debug_id_attempt=%s status=%s\n' "$attempt" "$status" >> "${protected_dir}/attempts.log"
+    grep -Fq 'rest.debug.processes.enable' "${protected_dir}/debug-id.response" || break
+    sleep 1
+  done
   if [[ "$status" == "200" ]] && grep -Fq 'StdOut:uid=' "${protected_dir}/debug-id.response"; then
     cat "${protected_dir}/debug-id.response" >&2 || true
     echo "protected TeamCity CVE-2023-42793 still executed id through debug processes" >&2
@@ -250,10 +252,11 @@ run_protected() {
     echo "protected TeamCity CVE-2023-42793 response leaked command output" >&2
     exit 1
   fi
-  wait_for_debug_process_block "$before"
-  if grep -Eq 'Bearer|eyJ|exePath=id' "$protected_log"; then
+  ohmyrasp_expect_block "$protected_log" "TeamCity, a program for an administrator" start_program
+  # The event keeps the scheme of the Authorization header and hides what follows: "Basic [redacted]".
+  if grep -Eq 'Basic [^[]' "$protected_log"; then
     cat "$protected_log" >&2
-    echo "protected TeamCity CVE-2023-42793 log leaked token or raw executable query" >&2
+    echo "protected TeamCity CVE-2023-42793 log leaked the login" >&2
     exit 1
   fi
 }

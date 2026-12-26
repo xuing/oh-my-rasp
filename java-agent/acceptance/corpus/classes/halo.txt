@@ -1,0 +1,41 @@
+# The test classes of halo that together show every kind of operation its complete suite shows.
+# Written by `gradle :core:choose` from a complete run with the recorder (docs/development/regression.md).
+# 38 of 99 classes, 179 of 324 seconds, 127 kinds.
+run.halo.app.ApplicationTests
+run.halo.app.XForwardHeaderTest
+run.halo.app.config.CorsTest
+run.halo.app.config.ExtensionConfigurationTest
+run.halo.app.config.HaloConfigurationTest
+run.halo.app.config.SecurityConfigTest
+run.halo.app.config.WebFluxConfigTest
+run.halo.app.content.comment.CommentPermalinkIntegrationTest
+run.halo.app.core.attachment.endpoint.LocalAttachmentUploadHandlerTest
+run.halo.app.core.attachment.thumbnail.DefaultLocalThumbnailServiceTest
+run.halo.app.core.endpoint.console.PluginEndpointTest
+run.halo.app.core.extension.attachment.endpoint.AttachmentEndpointTest
+run.halo.app.core.reconciler.PluginReconcilerTest
+run.halo.app.core.reconciler.ThemeReconcilerTest
+run.halo.app.core.user.service.impl.AttachmentUploadI18nIntegrationTest
+run.halo.app.infra.SystemConfigFirstExternalUrlSupplierTest
+run.halo.app.infra.exception.handlers.I18nExceptionTest
+run.halo.app.infra.utils.FileTypeDetectUtilsTest
+run.halo.app.migration.impl.MigrationServiceImplTest
+run.halo.app.plugin.DefaultPluginApplicationContextFactoryTest
+run.halo.app.plugin.HaloPluginManagerTest
+run.halo.app.plugin.PluginServiceImplTest
+run.halo.app.plugin.SpringComponentsFinderTest
+run.halo.app.plugin.YamlPluginFinderTest
+run.halo.app.plugin.resources.ReverseProxyRouterFunctionFactoryTest
+run.halo.app.search.lucene.LuceneSearchEngineIntegrationTest
+run.halo.app.security.OAuth2EmailCompletionFlowIntegrationTest
+run.halo.app.security.authentication.impl.RsaKeyServiceTest
+run.halo.app.security.authentication.oauth2.OAuth2RegistrationServiceIntegrationTest
+run.halo.app.security.authentication.oauth2.OAuth2RegistrationServiceTest
+run.halo.app.security.device.DeviceServiceImplTest
+run.halo.app.security.preauth.SystemSetupIntegrationTest
+run.halo.app.theme.SiteSettingVariablesAcquirerTest
+run.halo.app.theme.dialect.GeneratorMetaProcessorTest
+run.halo.app.theme.dialect.HaloProcessorDialectTest
+run.halo.app.theme.finders.impl.CategoryFinderImplTest
+run.halo.app.theme.message.ThemeMessageFallbackTest
+run.halo.app.webfilter.LocaleChangeWebFilterTest

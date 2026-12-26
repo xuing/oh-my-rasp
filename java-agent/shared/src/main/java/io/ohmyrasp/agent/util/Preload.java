@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.util;
 
+import io.ohmyrasp.agent.platform.Platform;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
@@ -11,11 +12,11 @@ import java.util.jar.JarFile;
 import java.util.zip.ZipEntry;
 
 /**
- * Loads and initialises, before an agent line registers its first transformer, every class of ours that a hook
- * or a transformer can use: hooks run inside JDK calls, where loading a class for the first time can re-enter
- * the hook. The list is written at build time into the agent JAR (META-INF/ohmyrasp/preload/&lt;module&gt;.txt,
- * by gradle/preload-index.gradle.kts): the module's own classes and the shared ones. It is read from the agent
- * JAR file itself, not through a class loader, so a same-named resource elsewhere cannot replace it.
+ * Loads and initialises, before the agent registers its transformer, every class of ours that a hook or the
+ * transformer can use: hooks run inside JDK calls, where loading a class for the first time can re-enter the hook.
+ * The list is written at build time into the agent JAR (META-INF/ohmyrasp/preload/&lt;module&gt;.txt, by
+ * gradle/preload-index.gradle.kts). It is read from the agent JAR file itself, not through a class loader, so a
+ * same-named resource elsewhere cannot replace it.
  */
 public final class Preload {
   /** Where the lists are in the agent JAR. */
@@ -24,20 +25,9 @@ public final class Preload {
   private Preload() {}
 
   /**
-   * Loads and initialises every class the list of {@code module} names, through {@code loader} (null for the
-   * bootstrap loader). Returns how many. Throws when the JAR has no list for the module or a class cannot be
-   * loaded or initialised: a line whose classes are not all there must not start.
-   */
-  public static int classes(File agentJar, String module, ClassLoader loader) throws IOException {
-    List<String> names = verified(agentJar, module);
-    load(names, agentJar, loader);
-    return names.size();
-  }
-
-  /**
    * Reads the list of {@code module} and checks that the JAR holds a class file for every name on it, loading
    * nothing, with one open of the JAR, so the list and the entries it is checked against come from the same
-   * archive. A line calls it before it starts anything, so a JAR without its list, with an empty list, or with a
+   * archive. The agent calls it before it starts anything, so a JAR without its list, with an empty list, or with a
    * list its classes do not match (no entry, or a directory entry by that name), fails the start while there is
    * nothing yet to undo; {@link #load} then loads the names.
    */
@@ -65,6 +55,8 @@ public final class Preload {
   /** Loads and initialises each name through {@code loader} (null for the bootstrap loader); throws on the first failure. */
   public static void load(List<String> names, File agentJar, ClassLoader loader) {
     for (int i = 0; i < names.size(); i++) {
+      // The list names both platform implementations; the one for another JDK range cannot load here.
+      if (!Platform.runs(names.get(i))) continue;
       try {
         Class.forName(names.get(i), true, loader);
       } catch (ClassNotFoundException | LinkageError failure) {

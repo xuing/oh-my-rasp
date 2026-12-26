@@ -1,0 +1,292 @@
+# What the JDK asks the operating system for on behalf of a program, and what of the agent sees it. Ways.java compares this
+# with the class files of the JDK it runs on.
+#
+# A name is `class.method`. Types follow where only one of several methods with the name is meant, and a star at the end
+# stands for any letters. `@17-` after a name says that it is there from Java 17 on, `@-17` until 17, `@8` only on 8. The
+# versions are those we support: a name `@11-` may be as old as Java 9.
+
+# What a program may use on Java 8, where no module says it.
+exported_on_8 = [
+  "java/", "javax/", "org/ietf/jgss/", "org/omg/", "org/w3c/dom/", "org/xml/sax/", "com/sun/management/", "com/sun/net/httpserver/",
+  "com/sun/nio/file/", "com/sun/nio/sctp/", "com/sun/security/auth/", "com/sun/security/jgss/", "jdk/net/", "jdk/nashorn/api/",
+]
+
+# Native methods that are not the end of anything below, by the reason.
+[native]
+"It works in memory, on objects, classes, threads, numbers and times." = [
+  "java/io/Object*", "java/lang/Class.*", "java/lang/ClassLoader.*", "java/lang/ClassLoader$NativeLibrary.find*",
+  "java/lang/ClassLoader$NativeLibrary.unload", "java/lang/Compiler.*", "java/lang/Double.*", "java/lang/Float.*", "java/lang/Module.*",
+  "java/lang/NullPointerException.*", "java/lang/Object.*", "java/lang/Package.*", "java/lang/Runtime.*", "java/lang/SecurityManager.*",
+  "java/lang/Shutdown.*", "java/lang/Stack*", "java/lang/StrictMath.*", "java/lang/String*", "java/lang/System.*", "java/lang/Thread.*",
+  "java/lang/Throwable.*", "java/lang/VirtualThread.*", "java/lang/invoke/*", "java/lang/ref/*", "java/lang/reflect/*", "java/nio/Bits.*",
+  "java/security/AccessController.*", "java/util/TimeZone.*", "java/util/concurrent/*", "java/util/zip/Adler32.*", "java/util/zip/CRC32.*",
+  "java/util/zip/Deflater.*", "java/util/zip/Inflater.*", "jdk/internal/loader/BootLoader.*", "jdk/internal/loader/NativeLibraries.find*",
+  "jdk/internal/loader/NativeLibraries.unload", "jdk/internal/loader/NativeLibrary.find*", "jdk/internal/loader/RawNativeLibraries.unload0",
+  "jdk/internal/misc/*", "jdk/internal/perf/*", "jdk/internal/platform/*", "jdk/internal/reflect/*", "jdk/internal/util/*", "jdk/internal/vm/*",
+  "sun/misc/*", "sun/reflect/*", "com/sun/java/util/jar/pack/*", "sun/rmi/transport/GC.*", "sun/security/ec/*",
+]
+"The JVM tells about itself, or changes its own settings." = [
+  "com/sun/management/internal/Flag.*", "com/sun/management/internal/G*", "com/sun/management/internal/OperatingSystemImpl.*",
+  "com/sun/management/internal/DiagnosticCommandImpl.getDiagnostic*", "com/sun/management/internal/DiagnosticCommandImpl.setNotificationEnabled",
+  "java/lang/ProcessEnvironment.environ", "java/util/logging/FileHandler.isSetUID", "jdk/vm/ci/*", "org/graalvm/compiler/*",
+  "sun/management/ClassLoadingImpl.*",
+  "sun/management/DiagnosticCommandImpl.getDiagnostic*", "sun/management/DiagnosticCommandImpl.setNotificationEnabled", "sun/management/Flag.*",
+  "sun/management/G*", "sun/management/HotspotThread.*", "sun/management/Memory*", "sun/management/OperatingSystemImpl.*",
+  "sun/management/ThreadImpl.*", "sun/management/VMManagementImpl.*", "sun/tracing/*",
+]
+"Only an agent of the JVM is given it." = ["sun/instrument/InstrumentationImpl.*"]
+"It records what the JVM does, below a directory that whoever starts the JVM chooses." = ["jdk/jfr/internal/JVM.*"]
+"Only a tool uses it that looks into another JVM. Java does not let a program do that to itself." = [
+  "com/sun/demo/*", "sun/jvm/hotspot/*", "sun/tools/attach/*",
+]
+"A program calls the functions of a library with it that it loaded before." = ["jdk/internal/foreign/*", "jdk/internal/invoke/*"]
+"It goes on with a file, a socket or a pipe that is open, or waits for one." = [
+  "java/io/Console.*", "java/io/FileCleanable.*", "java/io/FileDescriptor.*", "java/io/FileInputStream.available0", "java/io/FileInputStream.close0",
+  "java/io/FileInputStream.initIDs", "java/io/FileInputStream.isRegularFile0", "java/io/FileInputStream.length0", "java/io/FileInputStream.position0",
+  "java/io/FileInputStream.read*", "java/io/FileInputStream.skip0", "java/io/FileOutputStream.close0", "java/io/FileOutputStream.initIDs",
+  "java/io/RandomAccessFile.close0", "java/io/RandomAccessFile.getFilePointer", "java/io/RandomAccessFile.initIDs", "java/io/RandomAccessFile.length*",
+  "java/io/RandomAccessFile.read*", "java/io/RandomAccessFile.seek0", "java/io/RandomAccessFile.setLength*",
+  "java/net/PlainSocketImpl.socketAvailable", "java/net/PlainSocketImpl.socketClose0", "java/net/PlainSocketImpl.socketSendUrgentData",
+  "java/net/PlainSocketImpl.socketShutdown",
+  "java/net/SocketCleanable.*", "java/net/SocketInputStream.*", "java/net/SocketOutputStream.*", "java/nio/MappedByteBuffer.*",
+  "java/nio/MappedMemoryUtils.*", "java/util/jar/JarFile.getMetaInfEntryNames", "java/util/zip/ZipFile.close", "java/util/zip/ZipFile.freeEntry",
+  "java/util/zip/ZipFile.get*", "java/util/zip/ZipFile.initIDs", "java/util/zip/ZipFile.read", "java/util/zip/ZipFile.startsWithLOC",
+  "jdk/internal/io/JdkConsoleImpl.*", "jdk/internal/org/jline/*", "sun/nio/ch/EPoll*", "sun/nio/ch/EventFD.*",
+  "sun/nio/ch/FileChannelImpl.initIDs", "sun/nio/ch/FileChannelImpl.maxDirectTransferSize0", "sun/nio/ch/FileChannelImpl.unmap0",
+  "sun/nio/ch/FileDispatcherImpl.canTransferToFromOverlappedMap0", "sun/nio/ch/FileDispatcherImpl.close*", "sun/nio/ch/FileDispatcherImpl.dup0",
+  "sun/nio/ch/FileDispatcherImpl.force0", "sun/nio/ch/FileDispatcherImpl.init*", "sun/nio/ch/FileDispatcherImpl.lock0",
+  "sun/nio/ch/FileDispatcherImpl.pre*", "sun/nio/ch/FileDispatcherImpl.read*", "sun/nio/ch/FileDispatcherImpl.release0",
+  "sun/nio/ch/FileDispatcherImpl.seek0", "sun/nio/ch/FileDispatcherImpl.setDirect0", "sun/nio/ch/FileDispatcherImpl.size0",
+  "sun/nio/ch/FileDispatcherImpl.truncate0", "sun/nio/ch/FileKey.*", "sun/nio/ch/IOUtil.*", "sun/nio/ch/InheritedChannel.*",
+  "sun/nio/ch/NativeSocketAddress.*", "sun/nio/ch/NativeThread.*", "sun/nio/ch/Net.available", "sun/nio/ch/Net.discardOOB", "sun/nio/ch/Net.initIDs",
+  "sun/nio/ch/Net.poll*", "sun/nio/ch/Net.sendOOB", "sun/nio/ch/Net.shutdown", "sun/nio/ch/Poll*", "sun/nio/ch/SocketChannelImpl.*",
+  "sun/nio/ch/SocketDispatcher.*", "sun/nio/ch/UnixAsynchronousSocketChannelImpl.checkConnect", "sun/nio/ch/UnixDispatcher.*",
+  "sun/nio/ch/UnixFileDispatcherImpl.allocationGranularity0", "sun/nio/ch/UnixFileDispatcherImpl.available0",
+  "sun/nio/ch/UnixFileDispatcherImpl.closeIntFD", "sun/nio/ch/UnixFileDispatcherImpl.force0", "sun/nio/ch/UnixFileDispatcherImpl.isOther0",
+  "sun/nio/ch/UnixFileDispatcherImpl.lock0", "sun/nio/ch/UnixFileDispatcherImpl.pread0", "sun/nio/ch/UnixFileDispatcherImpl.read*",
+  "sun/nio/ch/UnixFileDispatcherImpl.release0", "sun/nio/ch/UnixFileDispatcherImpl.seek0", "sun/nio/ch/UnixFileDispatcherImpl.setDirect0",
+  "sun/nio/ch/UnixFileDispatcherImpl.size0", "sun/nio/ch/UnixFileDispatcherImpl.truncate0", "sun/nio/ch/UnixFileDispatcherImpl.unmap0",
+  "sun/nio/fs/LinuxNativeDispatcher.endmntent", "sun/nio/fs/LinuxNativeDispatcher.getlinelen", "sun/nio/fs/LinuxNativeDispatcher.getmntent0", "sun/nio/fs/LinuxNativeDispatcher.init",
+  "sun/nio/fs/LinuxNativeDispatcher.posix_fadvise", "sun/nio/fs/UnixNativeDispatcher.close*", "sun/nio/fs/UnixNativeDispatcher.dup",
+  "sun/nio/fs/UnixNativeDispatcher.fclose", "sun/nio/fs/UnixNativeDispatcher.getlinelen", "sun/nio/fs/UnixNativeDispatcher.init",
+  "sun/nio/fs/UnixNativeDispatcher.read", "sun/nio/fs/UnixNativeDispatcher.read0", "sun/nio/fs/UnixNativeDispatcher.readdir*",
+  "sun/nio/fs/UnixNativeDispatcher.rewind", "sun/nio/fs/UnixNativeDispatcher.strerror",
+]
+"It writes a single byte, which says nothing about what the file will be." = [
+  "java/io/FileOutputStream.write(IZ)V", "java/io/RandomAccessFile.write0",
+]
+"It copies from one open file to another, and the hooks saw both names." = [
+  "sun/nio/ch/FileChannelImpl.transferTo0", "sun/nio/ch/FileDispatcherImpl.transfer*", "sun/nio/fs/LinuxNativeDispatcher.directCopy0",
+  "sun/nio/fs/UnixCopyFile.transfer", "sun/nio/fs/UnixFileSystem.bufferedCopy0",
+]
+"It shows an open file as memory. Nobody sees what is written there, so the name of the file has to be enough." = [
+  "sun/nio/ch/FileChannelImpl.map0", "sun/nio/ch/UnixFileDispatcherImpl.map0",
+]
+"It sends or receives datagrams. The judgement knows only connections." = [
+  "java/net/DatagramPacket.init", "java/net/PlainDatagramSocketImpl.*", "sun/nio/ch/DatagramChannelImpl.*", "sun/nio/ch/DatagramDispatcher.*",
+]
+"It speaks SCTP, for which the system needs a library that servers do not have by themselves." = ["sun/nio/ch/sctp/*"]
+"It asks for the name of this machine or of an address, or whether a machine answers." = [
+  "java/net/Inet4AddressImpl.get*", "java/net/Inet4AddressImpl.isReachable0", "java/net/Inet6AddressImpl.get*", "java/net/Inet6AddressImpl.isReachable0",
+]
+"It makes a socket or sets its options, listens, or tells about the network of this machine." = [
+  "java/net/AbstractPlain*", "java/net/Inet4Address.init", "java/net/Inet6Address.init", "java/net/InetAddress.*", "java/net/InetAddressImplFactory.*",
+  "java/net/NetworkInterface.*",
+  "java/net/PlainSocketImpl.initProto", "java/net/PlainSocketImpl.socketAccept", "java/net/PlainSocketImpl.socketBind",
+  "java/net/PlainSocketImpl.socketCreate", "java/net/PlainSocketImpl.socketGetOption", "java/net/PlainSocketImpl.socketListen",
+  "java/net/PlainSocketImpl.socketSetOption0", "jdk/net/*", "sun/net/*", "sun/nio/ch/Net.accept", "sun/nio/ch/Net.bind0", "sun/nio/ch/Net.block*",
+  "sun/nio/ch/Net.can*", "sun/nio/ch/Net.get*", "sun/nio/ch/Net.is*", "sun/nio/ch/Net.join*", "sun/nio/ch/Net.listen", "sun/nio/ch/Net.local*",
+  "sun/nio/ch/Net.remote*", "sun/nio/ch/Net.set*", "sun/nio/ch/Net.should*", "sun/nio/ch/Net.socket0", "sun/nio/ch/ServerSocketChannelImpl.*",
+  "sun/nio/ch/UnixAsynchronousServerSocketChannelImpl.*", "sun/nio/ch/UnixDomainSockets.accept0", "sun/nio/ch/UnixDomainSockets.bind0",
+  "sun/nio/ch/UnixDomainSockets.init", "sun/nio/ch/UnixDomainSockets.localAddress0", "sun/nio/ch/UnixDomainSockets.socket0",
+]
+"It tells or changes what the disk says about a file, such as its size, its owner or its type." = [
+  "java/io/UnixFileSystem.canonicalize0", "java/io/UnixFileSystem.checkAccess*", "java/io/UnixFileSystem.get*", "java/io/UnixFileSystem.initIDs",
+  "java/io/UnixFileSystem.set*", "jdk/internal/agent/*", "sun/management/FileSystemImpl.*", "sun/nio/fs/GnomeFileTypeDetector.*",
+  "sun/nio/fs/LinuxNativeDispatcher.f*", "sun/nio/fs/LinuxWatchService.*", "sun/nio/fs/MagicFileTypeDetector.*",
+  "sun/nio/fs/UnixNativeDispatcher.access0", "sun/nio/fs/UnixNativeDispatcher.chmod0", "sun/nio/fs/UnixNativeDispatcher.chown0",
+  "sun/nio/fs/UnixNativeDispatcher.exists0", "sun/nio/fs/UnixNativeDispatcher.fch*", "sun/nio/fs/UnixNativeDispatcher.fgetxattr0",
+  "sun/nio/fs/UnixNativeDispatcher.flistxattr", "sun/nio/fs/UnixNativeDispatcher.fpathconf", "sun/nio/fs/UnixNativeDispatcher.fremovexattr0",
+  "sun/nio/fs/UnixNativeDispatcher.fs*", "sun/nio/fs/UnixNativeDispatcher.fut*", "sun/nio/fs/UnixNativeDispatcher.getcwd",
+  "sun/nio/fs/UnixNativeDispatcher.getgr*", "sun/nio/fs/UnixNativeDispatcher.getpw*", "sun/nio/fs/UnixNativeDispatcher.lchown0",
+  "sun/nio/fs/UnixNativeDispatcher.lstat0", "sun/nio/fs/UnixNativeDispatcher.lutimes0", "sun/nio/fs/UnixNativeDispatcher.pathconf0",
+  "sun/nio/fs/UnixNativeDispatcher.readlink0", "sun/nio/fs/UnixNativeDispatcher.realpath0", "sun/nio/fs/UnixNativeDispatcher.stat*",
+  "sun/nio/fs/UnixNativeDispatcher.ut*",
+]
+"It makes an empty directory." = [
+  "java/io/UnixFileSystem.createDirectory*", "sun/nio/fs/UnixNativeDispatcher.mkdir0",
+]
+"It opens a file of the machine or of the JDK that nobody else can name." = [
+  "java/util/prefs/FileSystemPreferences.*", "jdk/internal/jimage/*", "sun/nio/fs/LinuxNativeDispatcher.setmntent0",
+]
+"It loads a library that a setting of the JVM names." = ["sun/security/jgss/wrapper/*", "sun/security/smartcardio/*"]
+"It ends a process, or asks about one." = [
+  "java/lang/ProcessHandleImpl*", "java/lang/ProcessImpl.init", "java/lang/UNIXProcess.destroyProcess", "java/lang/UNIXProcess.init",
+  "java/lang/UNIXProcess.waitForProcessExit",
+]
+"It asks who the user is." = ["com/sun/security/auth/*", "sun/security/krb5/*"]
+"It draws, prints, plays sounds, or has the desktop open something. A server has no desktop." = [
+  "com/sun/imageio/*", "com/sun/java/swing/*", "com/sun/media/sound/*", "java/awt/*", "sun/awt/*", "sun/font/*", "sun/java2d/*", "sun/print/*",
+]
+"It works with keys in a store that is open." = [
+  "sun/security/pkcs11/wrapper/PKCS11.C_*", "sun/security/pkcs11/wrapper/PKCS11.createNativeKey", "sun/security/pkcs11/wrapper/PKCS11.f*",
+  "sun/security/pkcs11/wrapper/PKCS11.d*", "sun/security/pkcs11/wrapper/PKCS11.getNativeKeyInfo", "sun/security/pkcs11/wrapper/PKCS11.i*",
+  "sun/security/pkcs11/Secmod.nssGet*", "sun/security/pkcs11/Secmod.nssVersionCheck",
+]
+
+# Public methods of objects that the JDK never gives to a program. The search goes on with what calls them.
+[hidden]
+"Only a program that replaces the resolver of the JDK is given this one." = ["java/net/InetAddress$PlatformResolver.* @21-"]
+"Only NamingManager makes this one." = ["com/sun/jndi/ldap/LdapCtxFactory.getInitialContext", "com/sun/jndi/cosnaming/CNCtxFactory.getInitialContext @8"]
+"Only the server for beans knows this one." = [
+  "sun/management/DiagnosticCommandImpl.* @8", "com/sun/management/internal/DiagnosticCommandImpl.* @11-",
+]
+
+# What the agent sees when something comes in is not here: a request, objects in a stream, a document that refers to another
+# one, source code for the compiler. What these open, start, load or connect to is.
+
+[[kind]]
+name = "start a program"
+hooks = ["beforeStart"]
+ends = ["java/lang/UNIXProcess.forkAndExec @8", "java/lang/ProcessImpl.forkAndExec @11-"]
+
+[[kind]]
+name = "open a file"
+hooks = ["beforeRead", "beforeWrite", "beforeRandomAccess", "beforeChannel", "beforeDump", "afterList"]
+ends = [
+  "java/io/FileInputStream.open0", "java/io/FileOutputStream.open0", "java/io/RandomAccessFile.open0", "java/util/zip/ZipFile.open(Ljava/lang/String;IJZ)J @8",
+  "java/io/UnixFileSystem.createFileExclusively @-17", "java/io/UnixFileSystem.createFileExclusively0 @21-",
+  "sun/nio/fs/UnixNativeDispatcher.open0", "sun/nio/fs/UnixNativeDispatcher.openat0", "sun/nio/fs/UnixNativeDispatcher.fopen0 @-11",
+  "sun/nio/fs/UnixNativeDispatcher.mknod0",
+  "sun/management/HotSpotDiagnostic.dumpHeap0 @8", "com/sun/management/internal/HotSpotDiagnostic.dumpHeap0 @11-",
+]
+[kind.harmless]
+"It opens the file to ask for its owner, its dates and so on, or to change them." = [
+  "sun/nio/fs/UnixPath.openForAttributeAccess", "sun/nio/fs/UnixSecureDirectoryStream$BasicFileAttributeViewImpl.open",
+  "sun/nio/fs/UnixFileAttributeViews$Posix.setMode @25-",
+]
+"The JDK makes up the name and refuses one that leaves the directory. A hook sees when something is written into the file." = ["java/io/File.createTempFile"]
+
+[[kind]]
+name = "delete or move a file"
+hooks = ["beforeDelete"]
+ends = [
+  "java/io/UnixFileSystem.delete0", "java/io/UnixFileSystem.rename0", "sun/nio/fs/UnixNativeDispatcher.unlink0", "sun/nio/fs/UnixNativeDispatcher.unlinkat0",
+  "sun/nio/fs/UnixNativeDispatcher.rmdir0", "sun/nio/fs/UnixNativeDispatcher.rename0", "sun/nio/fs/UnixNativeDispatcher.renameat0",
+]
+[kind.harmless]
+"It makes room for the copy, and the hook for writing saw that name." = ["sun/nio/fs/UnixFileSystemProvider.copy"]
+"The program wants the file to be gone when it is closed. The hook for opening saw it." = ["sun/nio/fs/UnixChannelFactory.open"]
+
+[[kind]]
+name = "link to a file"
+hooks = ["beforeWrite"]
+ends = ["sun/nio/fs/UnixNativeDispatcher.link0", "sun/nio/fs/UnixNativeDispatcher.symlink0"]
+
+[[kind]]
+name = "list a directory"
+hooks = ["afterList"]
+ends = [
+  "java/io/UnixFileSystem.list(Ljava/io/File;)[Ljava/lang/String; @-17", "java/io/UnixFileSystem.list0 @21-",
+  "sun/nio/fs/UnixNativeDispatcher.opendir0", "sun/nio/fs/UnixNativeDispatcher.fdopendir",
+]
+[kind.harmless]
+"It only asks whether the directory is empty, or how it spells a name." = [
+  "sun/nio/fs/UnixCopyFile.ensureEmptyDir @11-17", "sun/nio/fs/UnixFileSystem.ensureEmptyDir @21-", "sun/nio/fs/UnixPath.toRealPath @21-",
+]
+
+[[kind]]
+name = "write into a file"
+hooks = ["beforeContent"]
+ends = [
+  "java/io/FileOutputStream.writeBytes", "java/io/RandomAccessFile.writeBytes([BII)V @-17", "java/io/RandomAccessFile.writeBytes0 @21-",
+  "sun/nio/ch/FileDispatcherImpl.pwrite0 @-17", "sun/nio/ch/FileDispatcherImpl.write0 @-17", "sun/nio/ch/FileDispatcherImpl.writev0 @-17",
+  "sun/nio/ch/UnixFileDispatcherImpl.pwrite0 @21-", "sun/nio/ch/UnixFileDispatcherImpl.write0 @21-", "sun/nio/ch/UnixFileDispatcherImpl.writev0 @21-",
+  "sun/nio/fs/UnixNativeDispatcher.write @-17", "sun/nio/fs/UnixNativeDispatcher.write0 @21-",
+]
+[kind.harmless]
+"It writes to a socket or a pipe." = [
+  "sun/nio/ch/DatagramChannelImpl.*", "sun/nio/ch/NioSocketImpl.* @17-", "sun/nio/ch/SinkChannelImpl.*", "sun/nio/ch/SocketChannelImpl.*",
+  "sun/nio/ch/UnixAsynchronousSocketChannelImpl.*", "sun/nio/fs/LinuxWatchService$Poller.wakeup",
+]
+"This channel does not know the name of its file before Java 25, so nobody can tell whether the server will run it. The hook for opening saw the name." = [
+  "sun/nio/ch/SimpleAsynchronousFileChannelImpl.implWrite @-21",
+]
+"It writes two bytes for each letter, and the judgement reads what is written as UTF-8." = ["java/io/RandomAccessFile.writeChars"]
+
+[[kind]]
+name = "connect"
+hooks = ["beforeConnect"]
+ends = ["java/net/PlainSocketImpl.socketConnect @-17", "sun/nio/ch/Net.connect0", "sun/nio/ch/UnixDomainSockets.connect0 @17-"]
+[kind.harmless]
+"It only says where datagrams go." = ["sun/nio/ch/DatagramChannelImpl.connect"]
+
+[[kind]]
+name = "look up a host"
+hooks = ["beforeDnsLookup"]
+ends = ["java/net/Inet4AddressImpl.lookupAllHostAddr", "java/net/Inet6AddressImpl.lookupAllHostAddr"]
+[kind.harmless]
+"It asks for the address of this machine." = ["java/net/InetAddress.getLocalHost"]
+"It found the name of an address, and asks whether the name has that address." = ["java/net/InetAddress.getHostFromNameService"]
+"Only a security manager asks it." = ["java/net/SocketPermission.*"]
+
+[[kind]]
+name = "load a library"
+hooks = ["beforeLibrary"]
+ends = [
+  "java/lang/ClassLoader$NativeLibrary.load @8", "java/lang/ClassLoader$NativeLibrary.load0 @11",
+  "jdk/internal/loader/NativeLibraries.load @17-", "jdk/internal/loader/RawNativeLibraries.load0 @21-",
+  "sun/security/pkcs11/wrapper/PKCS11.connect", "sun/security/pkcs11/Secmod.nssLoadLibrary", "sun/security/pkcs11/Secmod.nssInitialize",
+]
+[kind.harmless]
+"It is given a name without a directory, and looks only where whoever started the JVM said." = ["java/lang/Runtime.loadLibrary0"]
+"It opens a library of the JDK." = ["jdk/internal/foreign/SystemLookup.* @17"]
+
+[[kind]]
+name = "load classes from a place"
+hooks = ["beforeClassLoader"]
+ends = [
+  "sun/misc/URLClassPath.<init> @8", "sun/misc/URLClassPath.addURL @8",
+  "jdk/internal/loader/URLClassPath.<init> @11-", "jdk/internal/loader/URLClassPath.addURL @11-", "jdk/internal/loader/URLClassPath.addFile @11-",
+]
+
+[[kind]]
+name = "open a directory of objects"
+hooks = ["beforeLookup", "beforeDirectory"]
+ends = [
+  "com/sun/jndi/ldap/LdapCtx.<init>(Ljava/lang/String;Ljava/lang/String;ILjava/util/Hashtable;Z)V",
+  "com/sun/jndi/rmi/registry/RegistryContext.<init>(Ljava/lang/String;ILjava/util/Hashtable;)V", "com/sun/jndi/cosnaming/CNCtx.initUsingUrl @8",
+]
+[kind.harmless]
+"An object in one directory leads to another. A hook saw how the program got to the first." = [
+  "com/sun/jndi/url/ldap/ldapURLContextFactory.getObjectInstance", "com/sun/jndi/url/iiop/iiopURLContextFactory.getObjectInstance @8",
+]
+"It goes to the server of a directory that is open." = ["com/sun/jndi/ldap/LdapSchemaCtx$SchemaInfo.reopenEntry"]
+
+[[kind]]
+name = "have the JVM do something"
+hooks = ["beforeManage"]
+ends = [
+  "sun/management/DiagnosticCommandImpl.executeDiagnosticCommand @8", "com/sun/management/internal/DiagnosticCommandImpl.executeDiagnosticCommand @11-",
+]
+[kind.harmless]
+"It asks for the help text of a command." = [
+  "sun/management/DiagnosticCommandImpl.commandDescriptor @8", "com/sun/management/internal/DiagnosticCommandImpl.commandDescriptor @11-",
+]
+
+[[kind]]
+name = "run a script"
+hooks = ["beforeEvaluate @-11"]
+ends = ["jdk/nashorn/internal/runtime/Context.compile @-11"]
+
+[[kind]]
+name = "ask a directory"
+hooks = ["beforeQuery"]
+ends = ["com/sun/jndi/ldap/Filter.encodeFilterString"]
+
+[[kind]]
+name = "ask a document"
+hooks = ["beforeQuery"]
+ends = ["com/sun/org/apache/xpath/internal/XPath.<init>"]
+[kind.harmless]
+"A signature brings its whole expression with it, as its standard says." = ["com/sun/org/apache/xml/internal/security/utils/XalanXPathAPI.createXPath"]

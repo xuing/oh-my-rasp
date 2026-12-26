@@ -1,28 +1,18 @@
-# Third-party libraries the agents hook, and the versions the hook map is recorded against.
+# The versions of each library that the hook map is recorded against, for every class of a library that a table of the
+# agent (agents/java21/.../asm) names.
 #
-# One [[library]] per Maven coordinate. `versions` should span what is deployed: the oldest still
-# common, one where the API changed, the newest. `why` says why those versions.
-# `none` lists versions that carry no hook, each with its reason: the library removed or renamed what
-# the hook matches. Every other version must have at least one hooked method on some agent line. A
-# reason that starts with FINDING is a hook that should be fixed, recorded here so the probe passes
-# until it is.
+# One [[library]] per Maven coordinate. `versions` should span what is deployed: the oldest still common, those where the
+# method changed, the newest. `why` says why those. `none` lists versions that no hook matches, each with its reason; one
+# that starts with FINDING is a hook that should be added. A library with `links` is only here so that the classes of
+# another one can be linked.
 #
-# Keep `group`, `artifact` and `versions` on one line each: java-agent/build.gradle.kts reads them
-# with a line parser to stage the JARs (task stageHookTargets). check.py and test_hook_targets.py
-# read the whole file with tomllib.
+# Keep `group`, `artifact` and `versions` on one line each: java-agent/build.gradle.kts reads them with a line parser to
+# stage the JARs (task stageHookTargets). check.py and test_hook_targets.py read the whole file with tomllib.
 #
-# Left out on purpose, because the agents match them by interface or by name prefix and no hook names
-# one of their classes: JDBC drivers and pools (mysql-connector, postgresql, mariadb, sqlite-jdbc,
-# hsqldb, derby, ojdbc, mssql-jdbc, HikariCP, dbcp, tomcat-jdbc), JSR-223 engines (*ScriptEngineImpl),
-# and servlet containers beyond the classes named below. H2 is here because the backport JDBC
-# transformer names org.h2.jdbc.JdbcConnection.
-#
-# Coordinates that could not be staged from Maven Central:
-#   org.apache.commons:commons-ognl     no release on Maven Central.
-#   it.geosolutions.jaiext.jiffle:jt-jiffle-language   not on Maven Central (GeoSolutions repository only).
-#   org.jboss.el:jboss-el               not on Maven Central; the albfernandez fork below stands in for it.
-#   io.dataease CommunityTokenFilter    an application class of DataEase, not a library.
-#   jdk.nashorn.api.scripting.NashornScriptEngine   part of JDK 8-14.
+# Named by a table, but in no repository: org.apache.commons:commons-ognl, which was never released, org.jboss.el:jboss-el (the
+# fork of albfernandez stands in for it), the CommunityTokenFilter of DataEase, the BasicAuthService of Kestra, the
+# MirthServlet of Mirth Connect, the WebServiceBindingBase of CloudBeaver and the AuthenticationContextSerializer of
+# Elasticsearch, which its own repository has.
 
 # --- JSON, YAML, XML object mappers -------------------------------------------------------------
 
@@ -56,6 +46,214 @@ artifact = "snakeyaml"
 versions = ["1.17", "1.33", "2.0", "2.7"]
 why = "1.17 is old Spring Boot 1.x, 1.33 is the last 1.x, 2.0 changed Constructor to require LoaderOptions, 2.7 is the newest."
 
+# --- More formats that name types ---------------------------------------------------------------
+
+[[library]]
+group = "com.esotericsoftware"
+artifact = "kryo"
+versions = ["3.0.3", "4.0.3", "5.6.2"]
+why = "Every major version still in use looks a name up in the same method."
+
+[[library]]
+group = "com.alipay.sofa"
+artifact = "hessian"
+versions = ["3.5.6", "4.0.4"]
+why = "SOFA's copy has the package of the original."
+
+[[library]]
+group = "com.alibaba"
+artifact = "dubbo"
+versions = ["2.6.12"]
+why = "The last before Apache."
+
+[[library]]
+group = "org.apache.dubbo"
+artifact = "dubbo-common"
+versions = ["2.7.23", "3.3.8"]
+why = "3.x asks a class of its own whether a type may be used."
+
+[[library]]
+group = "de.ruedigermoeller"
+artifact = "fst"
+versions = ["2.57"]
+why = "The last for Java 8."
+
+[[library]]
+group = "org.codehaus.castor"
+artifact = "castor-xml"
+versions = ["1.3.3", "1.4.1"]
+why = "The last two lines."
+
+[[library]]
+group = "com.cedarsoftware"
+artifact = "json-io"
+versions = ["4.14.0", "4.24.0", "4.119.0"]
+why = "Up to 4.19 MetaUtils looks a name up, then JsonParser asks java-util."
+
+[[library]]
+group = "com.esotericsoftware.yamlbeans"
+artifact = "yamlbeans"
+versions = ["1.17"]
+why = "The newest."
+
+[[library]]
+group = "org.jboss.marshalling"
+artifact = "jboss-marshalling"
+versions = ["1.3.19.GA", "2.0.16.Final"]
+why = "The oldest line in use and that of WildFly."
+
+[[library]]
+group = "org.apache.fury"
+artifact = "fury-core"
+versions = ["0.5.1", "0.10.3"]
+why = "Fory under its first name."
+
+[[library]]
+group = "org.apache.fory"
+artifact = "fory-core"
+versions = ["0.12.3", "1.7.8"]
+why = "1.x moved the lookup to the parent class."
+
+[[library]]
+group = "com.dyuproject.protostuff"
+artifact = "protostuff-runtime"
+versions = ["1.0.8"]
+why = "Protostuff under its first name."
+
+[[library]]
+group = "io.protostuff"
+artifact = "protostuff-runtime"
+versions = ["1.8.0"]
+why = "The newest."
+
+[[library]]
+group = "com.owlike"
+artifact = "genson"
+versions = ["1.6"]
+why = "The newest."
+
+# --- Documents that name others ---------------------------------------------------------------
+
+[[library]]
+group = "wsdl4j"
+artifact = "wsdl4j"
+versions = ["1.5.3", "1.6.3"]
+why = "The last two lines."
+
+[[library]]
+group = "org.apache.cxf"
+artifact = "cxf-rt-wsdl"
+versions = ["3.5.11", "4.2.5"]
+why = "The last for Java 8 and the newest."
+
+[[library]]
+group = "org.apache.ws.commons.schema"
+artifact = "XmlSchema"
+versions = ["1.4.7"]
+why = "XmlSchema under its first name."
+
+[[library]]
+group = "org.apache.ws.xmlschema"
+artifact = "xmlschema-core"
+versions = ["2.3.3"]
+why = "The newest."
+
+[[library]]
+group = "com.sun.xml.ws"
+artifact = "rt"
+versions = ["2.3.7", "4.0.5"]
+why = "The last with javax and the newest."
+
+[[library]]
+group = "org.apache.xmlgraphics"
+artifact = "batik-bridge"
+versions = ["1.7", "1.20"]
+why = "The oldest that others still bring along and the newest."
+
+[[library]]
+group = "org.apache.xmlgraphics"
+artifact = "fop"
+versions = ["1.1"]
+why = "The last that asks a URIResolver."
+
+[[library]]
+group = "org.apache.xmlgraphics"
+artifact = "fop-core"
+versions = ["2.12"]
+why = "The newest."
+
+[[library]]
+group = "org.xhtmlrenderer"
+artifact = "core-renderer"
+versions = ["R8"]
+why = "Flying Saucer in one JAR."
+
+[[library]]
+group = "org.xhtmlrenderer"
+artifact = "flying-saucer-core"
+versions = ["9.1.22", "10.9.0"]
+why = "The last for Java 8 and the newest."
+
+[[library]]
+group = "org.xhtmlrenderer"
+artifact = "flying-saucer-pdf"
+versions = ["9.1.22", "10.9.0"]
+why = "It loads pictures itself."
+
+[[library]]
+group = "com.openhtmltopdf"
+artifact = "openhtmltopdf-core"
+versions = ["1.0.10"]
+why = "The last of the first project."
+
+[[library]]
+group = "com.openhtmltopdf"
+artifact = "openhtmltopdf-pdfbox"
+versions = ["1.0.10"]
+why = "It loads pictures itself."
+
+[[library]]
+group = "io.github.openhtmltopdf"
+artifact = "openhtmltopdf-core"
+versions = ["1.4.1"]
+why = "The project that goes on with it."
+
+[[library]]
+group = "io.github.openhtmltopdf"
+artifact = "openhtmltopdf-pdfbox"
+versions = ["1.4.1"]
+why = "It loads pictures itself."
+
+[[library]]
+group = "com.github.librepdf"
+artifact = "openpdf"
+versions = ["1.3.45"]
+why = "The last line for Java 8."
+
+[[library]]
+group = "com.lowagie"
+artifact = "itext"
+versions = ["2.1.7"]
+why = "The last free iText."
+
+[[library]]
+group = "com.itextpdf"
+artifact = "itextpdf"
+versions = ["5.5.13"]
+why = "The last iText 5."
+
+[[library]]
+group = "com.itextpdf.tool"
+artifact = "xmlworker"
+versions = ["5.5.13"]
+why = "The last iText 5."
+
+[[library]]
+group = "com.itextpdf"
+artifact = "styled-xml-parser"
+versions = ["7.1.10", "9.8.0"]
+why = "It finds the files of a page for html2pdf: 2.1.7 and the newest."
+
 # --- Expression, script and template engines ----------------------------------------------------
 
 [[library]]
@@ -67,8 +265,8 @@ why = "2.7.3 is the Struts 2.0-2.1 era, 3.0.x and 3.1.x are Struts 2.3 and 2.5, 
 [[library]]
 group = "org.apache.struts"
 artifact = "struts2-core"
-versions = ["2.5.30", "6.3.0.2", "6.9.0", "7.0.3"]
-why = "OgnlUtil moved packages in 7.0, so 2.5 and 6.x are the com.opensymphony.xwork2 names and 7.x the new ones."
+versions = ["2.5.30", "6.3.0.2", "6.13.0", "7.0.3", "7.5.1"]
+why = "OgnlUtil moved packages in 7.0, so 2.5 and 6.x are the com.opensymphony.xwork2 names and 7.x the new ones; the last of 6 and the newest."
 
 [[library]]
 group = "org.apache.struts.xwork"
@@ -87,6 +285,30 @@ group = "org.apache.velocity"
 artifact = "velocity-engine-core"
 versions = ["2.0", "2.3", "2.4.1"]
 why = "2.0 introduced the new coordinate, 2.3 is the widely deployed one, 2.4.1 is the newest."
+
+[[library]]
+group = "org.freemarker"
+artifact = "freemarker"
+versions = ["2.3.18", "2.3.22", "2.3.34"]
+why = "2.3.18 ships with old Struts and GeoServer and has no getMainTemplate; 2.3.22 brought it; and the newest."
+
+[[library]]
+group = "org.apache.commons"
+artifact = "commons-text"
+versions = ["1.2", "1.9", "1.15.0"]
+why = "1.2 is the first with lookups by prefix, 1.9 the last that runs scripts by default (CVE-2022-42889), and the newest."
+
+[[library]]
+group = "org.apache.logging.log4j"
+artifact = "log4j-core"
+versions = ["2.0", "2.14.1", "2.26.1"]
+why = "2.0 is the first with lookups in messages, 2.14.1 the last before CVE-2021-44228 was fixed, and the newest."
+
+[[library]]
+group = "org.apache.commons"
+artifact = "commons-lang3"
+versions = ["3.0", "3.22.0"]
+why = "Its substitutor is the one that products copied; the oldest and the newest."
 
 [[library]]
 group = "org.mvel"
@@ -145,9 +367,8 @@ why = "3.0 first, 3.2.1 widely deployed, 3.5 added restricted permissions by def
 [[library]]
 group = "javax.el"
 artifact = "javax.el-api"
-versions = ["2.2.1", "3.0.0"]
-why = "EL 2.2 has no ELProcessor, EL 3.0 does."
-none = { "2.2.1" = "javax.el.ELProcessor, the class the hook wants, first appears in EL 3.0; ExpressionFactory has no concrete method the hook rewrites" }
+versions = ["3.0.0"]
+why = "ELProcessor came with EL 3.0; before it there is only the factory, which each implementation below has."
 
 [[library]]
 group = "jakarta.el"
@@ -180,6 +401,12 @@ versions = ["2.2.7"]
 why = "JUEL has one maintained line; 2.2.7 is the last release."
 
 [[library]]
+group = "it.geosolutions.jaiext.jiffle"
+artifact = "jt-jiffle-language"
+versions = ["1.1.20", "1.1.31"]
+why = "GeoServer computes maps with scripts of it. It is only in the repository of OSGeo, see settings.gradle.kts."
+
+[[library]]
 group = "com.github.albfernandez"
 artifact = "jboss-el"
 versions = ["1.1.0", "1.1.1"]
@@ -205,61 +432,165 @@ why = "1.3 is the only widely deployed release; 1.4.0 is the newest."
 
 [[library]]
 group = "org.codehaus.janino"
-artifact = "janino"
-versions = ["2.7.8", "3.0.16", "3.1.12"]
-why = "The 2.7 and 3.0 compilers, and 3.1, where the evaluators override cook(String fileName, Reader) themselves. That method holds no text and is not hooked; the text is hooked in Cookable, in commons-compiler, listed next. The rows here are the upload hook's getFile matches."
-
-[[library]]
-group = "org.codehaus.janino"
 artifact = "commons-compiler"
 versions = ["2.7.8", "3.0.16", "3.1.12"]
-why = "Cookable, the base class whose cook(String fileName, String source) the janino hook names, lives here from 2.7 on (final from 3.0); same versions as janino."
+why = "Cookable, which every compiler of Janino is, lives here from 2.7 on: the 2.7 and 3.0 lines and the newest."
+
+[[library]]
+group = "commons-lang"
+artifact = "commons-lang"
+versions = ["2.4", "2.6"]
+why = "StrSubstitutor of the 2.x line: an old release and the last."
+
+[[library]]
+group = "org.glassfish.expressly"
+artifact = "expressly"
+versions = ["5.0.0", "6.0.0"]
+why = "The EL implementation of Jakarta EE 10 and 11, which GlassFish EL became."
+
+[[library]]
+group = "com.googlecode.aviator"
+artifact = "aviator"
+versions = ["2.3.3", "4.2.10", "5.4.4"]
+why = "An old 2.x, the last 4.x, whose evaluator became an instance, and the newest."
+
+[[library]]
+group = "com.alibaba"
+artifact = "QLExpress"
+versions = ["3.1.7", "3.3.4"]
+why = "The first 3.x on Maven Central and the last."
+
+[[library]]
+group = "com.alibaba"
+artifact = "qlexpress4"
+versions = ["4.0.0", "4.1.4"]
+why = "The rewrite under a new coordinate and package: its first release and the newest."
+
+[[library]]
+group = "bsh"
+artifact = "bsh"
+versions = ["1.3.0", "2.0b1"]
+why = "BeanShell under its first coordinate."
+
+[[library]]
+group = "org.apache-extras.beanshell"
+artifact = "bsh"
+versions = ["2.0b6"]
+why = "The BeanShell that is deployed now."
+
+[[library]]
+group = "org.python"
+artifact = "jython-slim"
+versions = ["2.7.2", "2.7.5"]
+why = "Jython 2.7, the only line in use: the first slim JAR and the newest."
+
+[[library]]
+group = "org.jruby"
+artifact = "jruby-core"
+versions = ["1.7.27", "9.4.16.1", "10.1.3.1"]
+why = "The last of 1.7 and 9.4, and the newest."
+
+[[library]]
+group = "com.github.jnr"
+artifact = "jnr-posix"
+versions = ["2.5.2", "3.0.61", "3.2.9"]
+why = "How JRuby starts programs: with JRuby 1.7, with 9.x, and the newest. The attributes of a new process came as another argument in between."
+
+[[library]]
+group = "com.zaxxer"
+artifact = "nuprocess"
+versions = ["0.9.7", "1.2.6", "2.0.6", "4.0.0"]
+why = "How Bitbucket starts Git. The method that waits for the end came with 2.0, the newest needs Java 25."
+
+[[library]]
+group = "org.jetbrains.pty4j"
+artifact = "pty4j"
+versions = ["0.12.10", "0.14.0"]
+why = "How Zeppelin and others start a shell in a terminal: the first in Maven Central, and the newest."
+
+[[library]]
+group = "org.openjdk.nashorn"
+artifact = "nashorn-core"
+versions = ["15.0", "15.7"]
+why = "Nashorn since the JDK dropped it: the first and the last."
+
+[[library]]
+group = "org.mozilla"
+artifact = "rhino-engine"
+versions = ["1.7.14", "1.9.3"]
+why = "Rhino as a script engine: the last 1.7 and the newest."
+
+[[library]]
+group = "org.graalvm.js"
+artifact = "js-scriptengine"
+versions = ["20.3.9", "25.5.5.0.3"]
+why = "GraalJS as a script engine: a release for JDK 8 and a late one."
+
+# --- Archives ----------------------------------------------------------------------------------
+
+[[library]]
+group = "org.apache.commons"
+artifact = "commons-compress"
+versions = ["1.4.1", "1.21", "1.28.0"]
+why = "1.4.1 is in many old applications, 1.21 brought TarFile and an expander that opens the file before the member, 1.28 returns typed members."
+
+[[library]]
+group = "org.apache.ant"
+artifact = "ant"
+versions = ["1.7.1", "1.10.15"]
+why = "The oldest under this name that is still deployed, and a late one; their readers of ZIP and TAR never changed their shape."
+
+[[library]]
+group = "org.codehaus.plexus"
+artifact = "plexus-archiver"
+versions = ["2.2"]
+why = "The last line with a reader of its own; from 2.5 on it uses Commons Compress."
+
+[[library]]
+group = "net.lingala.zip4j"
+artifact = "zip4j"
+versions = ["1.3.3", "2.1.4", "2.12.0"]
+why = "1.x has UnzipEngine, 2.x a task for each kind of extraction, whose arguments changed after 2.1."
+
+[[library]]
+group = "com.github.junrar"
+artifact = "junrar"
+versions = ["4.0.0", "7.5.10"]
+why = "4.0 calls the name of a member getFileNameString, 7.x getFileName."
 
 # --- Spring -------------------------------------------------------------------------------------
 
 [[library]]
 group = "org.springframework"
-artifact = "spring-core"
-versions = ["3.2.18.RELEASE", "4.3.30.RELEASE", "5.3.39", "6.2.19", "7.1.0"]
-why = "The last of each Spring generation still deployed: 3.2, 4.3, 5.3, 6.2 and 7.1."
-
-[[library]]
-group = "org.springframework"
 artifact = "spring-beans"
 versions = ["3.2.18.RELEASE", "4.3.30.RELEASE", "5.3.39", "6.2.19", "7.1.0"]
-why = "Same generations as spring-core."
-
-[[library]]
-group = "org.springframework"
-artifact = "spring-context"
-versions = ["3.2.18.RELEASE", "4.3.30.RELEASE", "5.3.39", "6.2.19", "7.1.0"]
-why = "Same generations as spring-core; RemoteInvocationSerializingExporter, one of the hooked classes, was removed in 6.0."
+why = "XmlBeanDefinitionReader in the last of each Spring generation still deployed: 3.2, 4.3, 5.3, 6.2 and 7.1."
 
 [[library]]
 group = "org.springframework"
 artifact = "spring-expression"
 versions = ["3.2.18.RELEASE", "4.3.30.RELEASE", "5.3.39", "6.2.19", "7.1.0"]
-why = "Same generations as spring-core."
+why = "Same generations as spring-beans."
 
 [[library]]
 group = "org.springframework"
 artifact = "spring-web"
 versions = ["3.2.18.RELEASE", "4.3.30.RELEASE", "5.3.39", "6.2.19", "7.1.0"]
-why = "Same generations as spring-core; WebFlux added HttpWebHandlerAdapter in Spring 5 and Spring 6 removed CommonsMultipartFile."
+why = "Same generations as spring-beans; WebFlux added HttpWebHandlerAdapter in Spring 5."
 
 [[library]]
 group = "org.springframework"
 artifact = "spring-test"
 versions = ["4.3.30.RELEASE", "5.3.39", "6.2.19"]
-why = "MockMultipartFile, hooked by the backports; same generations as spring-core."
+why = "MockHttpServletRequest and DelegatingServletInputStream, hooked as a container's request and body stream are; same generations as spring-beans."
 
 [[library]]
-group = "org.apache.xbean"
-artifact = "xbean-spring"
-versions = ["3.18", "4.19"]
-why = "ResourceXmlApplicationContext in the last 3.x and a late 4.x."
+group = "org.springframework.security"
+artifact = "spring-security-web"
+versions = ["5.0.19.RELEASE", "5.8.16", "6.5.11", "7.1.2"]
+why = "The login of Spring without servlets came with 5.0; the last 5.x, 6.x and the newest."
 
-# --- Hessian, args4j ----------------------------------------------------------------------------
+# --- Hessian -------------------------------------------------------------------------------------
 
 [[library]]
 group = "com.caucho"
@@ -273,51 +604,25 @@ artifact = "hessian-lite"
 versions = ["3.2.2", "3.2.5", "3.2.8", "3.2.13"]
 why = "Dubbo's fork: its first 3.2, the version Dubbo 2.7.3 pins, a middle release and the newest."
 
-[[library]]
-group = "args4j"
-artifact = "args4j"
-versions = ["2.0.31", "2.33", "2.37"]
-why = "2.0.31 is the last 2.0, 2.33 the long-lived release, 2.37 the newest."
-
-# --- MyBatis, PageHelper ------------------------------------------------------------------------
-
-[[library]]
-group = "org.mybatis"
-artifact = "mybatis"
-versions = ["3.2.8", "3.4.6", "3.5.6", "3.5.19", "3.6.0"]
-why = "3.2.8 is the old default, 3.4.6 the long-lived 3.4, 3.5 is the current line (3.5.6 before and 3.5.19 after the DynamicContext changes), 3.6.0 the newest."
-
-[[library]]
-group = "com.github.pagehelper"
-artifact = "pagehelper"
-versions = ["4.2.1", "5.1.11", "5.3.3", "6.1.1"]
-why = "4.2.1 is the last 4.x, whose dialect classes take different getPageSql arguments; 5.1 and 5.3 are the widely deployed lines, 6.x is the newest."
-
 # --- RPC, remoting, messaging -------------------------------------------------------------------
-
-[[library]]
-group = "org.apache.xmlrpc"
-artifact = "xmlrpc-common"
-versions = ["3.0", "3.1.3"]
-why = "The first 3.0 release and the last."
 
 [[library]]
 group = "org.apache.activemq"
 artifact = "activemq-client"
-versions = ["5.15.16", "5.17.3", "5.19.12", "6.1.8"]
-why = "5.15.16 is the vendor-fixed 5.15 the runtime probe uses, 5.17.3 the layout the OpenWire probe audits, 5.19 the last 5.x, 6.1 the new major."
+versions = ["5.8.0", "5.15.16", "5.17.3", "5.19.12", "6.4.0"]
+why = "5.8 is the first with a client JAR of its own, 5.15 the long-lived one, 5.17 where the marshallers moved, 5.19 the last 5.x, and the newest."
 
 [[library]]
 group = "org.apache.activemq"
 artifact = "activemq-openwire-legacy"
-versions = ["5.15.16", "5.17.3", "5.19.12", "6.1.8"]
+versions = ["5.8.0", "5.15.16", "5.17.3", "5.19.12", "6.4.0"]
 why = "Holds the versioned marshallers from 5.17 on; same versions as activemq-client."
 
 [[library]]
 group = "org.elasticsearch"
 artifact = "elasticsearch"
-versions = ["7.17.29", "8.19.23"]
-why = "Lz4TransportDecompressor: the last 7.x and the 8.x the runtime probe uses."
+versions = ["7.17.29", "8.19.23", "9.6.0"]
+why = "Lz4TransportDecompressor: the last 7.x, the 8.x the elastic-lz4 probe uses, and the newest, which decodes from a buffer that ends where the block ends and so needs no hook."
 
 [[library]]
 group = "org.apache.spark"
@@ -326,10 +631,114 @@ versions = ["2.4.8", "3.5.10"]
 why = "SubmitRequestServlet: the last 2.4 and the last 3.5 built for Scala 2.12."
 
 [[library]]
+group = "org.apache.spark"
+artifact = "spark-core_2.13"
+versions = ["4.3.0"]
+why = "The newest, on jakarta.servlet."
+
+[[library]]
 group = "org.apache.hadoop"
 artifact = "hadoop-yarn-server-resourcemanager"
 versions = ["2.7.7", "2.8.1", "3.3.6", "3.4.3"]
 why = "2.8.1 is the vulnerable ResourceManager the probe uses, 2.7.7 the older 2.7, 3.3 and 3.4 are the Hadoop 3 lines."
+
+# --- What comes in: Netty, and engines for TLS ---------------------------------------------------
+
+[[library]]
+group = "io.netty"
+artifact = "netty-transport"
+versions = ["4.0.56.Final", "4.1.16.Final", "4.1.139.Final", "4.2.22.Final"]
+why = "The last 4.0, an early 4.1, whose pipeline has a bridge method beside each of its own, the last 4.1 and the newest."
+
+[[library]]
+group = "io.netty"
+artifact = "netty-handler"
+versions = ["4.0.56.Final", "4.1.16.Final", "4.1.139.Final", "4.2.22.Final"]
+why = "As with the transport. Its engine for OpenSSL is one class in all of them."
+
+[[library]]
+group = "org.apache.tomcat"
+artifact = "tomcat-coyote"
+versions = ["8.5.100", "9.0.125", "11.0.30"]
+why = "The last 8.5 and 9 on javax.servlet, and the newest. The engine for OpenSSL through JNI."
+
+[[library]]
+group = "org.apache.tomcat"
+artifact = "tomcat-coyote-ffm"
+versions = ["9.0.125", "11.0.30"]
+why = "The engine for OpenSSL without JNI, from Java 22 on."
+
+[[library]]
+group = "org.wildfly.openssl"
+artifact = "wildfly-openssl-java"
+versions = ["1.0.12.Final", "2.3.0.Final"]
+why = "The last 1.0, which runs on Java 8, and the newest."
+
+[[library]]
+group = "org.conscrypt"
+artifact = "conscrypt-openjdk-uber"
+versions = ["1.0.0", "2.5.2", "2.10.0"]
+why = "The first one, the one that most still use, and the newest, whose sockets are all made of an engine."
+
+[[library]]
+group = "org.bouncycastle"
+artifact = "bcprov-jdk15on"
+versions = ["1.57", "1.70"]
+why = "SM2Engine, which many programs in China call by itself: an early one, and the last under this name."
+
+[[library]]
+group = "org.bouncycastle"
+artifact = "bcprov-jdk18on"
+versions = ["1.87"]
+why = "The newest."
+
+[[library]]
+group = "org.bouncycastle"
+artifact = "bctls-jdk15on"
+versions = ["1.60"]
+why = "An early one with an engine, under the name for old versions of Java."
+
+[[library]]
+group = "org.bouncycastle"
+artifact = "bctls-jdk18on"
+versions = ["1.87"]
+why = "The newest."
+
+[[library]]
+group = "io.netty"
+artifact = "netty-transport-native-epoll"
+versions = ["4.0.56.Final", "4.1.16.Final"]
+why = "The last 4.0 and an early 4.1, when the Java classes were in the native JAR."
+
+[[library]]
+group = "io.netty"
+artifact = "netty-transport-classes-epoll"
+versions = ["4.1.139.Final", "4.2.22.Final"]
+why = "The last 4.1 and the newest."
+
+[[library]]
+group = "io.netty"
+artifact = "netty-transport-native-kqueue"
+versions = ["4.1.16.Final"]
+why = "As with epoll."
+
+[[library]]
+group = "io.netty"
+artifact = "netty-transport-classes-kqueue"
+versions = ["4.1.139.Final", "4.2.22.Final"]
+why = "As with epoll."
+
+[[library]]
+group = "io.netty"
+artifact = "netty-transport-classes-io_uring"
+versions = ["4.2.22.Final"]
+why = "The third way past the platform, since 4.2."
+
+[[library]]
+group = "io.netty.incubator"
+artifact = "netty-incubator-transport-classes-io_uring"
+versions = ["0.0.26.Final"]
+why = "The same for 4.1, under another package."
 
 # --- Web containers, servlet API, multipart ----------------------------------------------------
 
@@ -355,43 +764,13 @@ why = "One per Tomcat line; 7.0.109 is the last 7.0, 10.0.27 the last 10.0 (the 
 group = "org.apache.tomcat.embed"
 artifact = "tomcat-embed-core"
 versions = ["9.0.124", "10.1.62", "11.0.29"]
-why = "The Tomcat that Spring Boot embeds (2.x on 9.0, 3.x on 10.1, 4.x on 11.0): the request-body hook names its CoyoteInputStream and CoyoteReader."
-
-[[library]]
-group = "org.apache.tomcat"
-artifact = "tomcat-jasper"
-versions = ["9.0.124", "10.1.62", "11.0.29"]
-why = "Tomcat's JSP compiler, one per supported Tomcat line: the script-write rule observes its Compiler.compile(boolean, boolean) to leave the classes it writes into a JSP's output directory alone."
-
-[[library]]
-group = "org.apache.shiro"
-artifact = "shiro-web"
-versions = ["1.2.4", "1.13.0", "2.0.6", "3.0.2"]
-why = "1.2.4 is the rememberMe deserialization era, 1.13 the last 1.x, 2.0 and 3.0 the new majors."
-
-[[library]]
-group = "org.glassfish.jersey.core"
-artifact = "jersey-server"
-versions = ["2.25.1", "2.46", "3.0.18", "3.1.12", "4.0.3"]
-why = "ServerRuntime in the javax lines 2.25 and 2.46, the jakarta lines 3.0 and 3.1, and 4.0."
-
-[[library]]
-group = "org.glassfish.jersey.media"
-artifact = "jersey-media-multipart"
-versions = ["2.25.1", "2.46", "3.0.18", "3.1.12", "4.0.3"]
-why = "Same lines as jersey-server."
-
-[[library]]
-group = "commons-fileupload"
-artifact = "commons-fileupload"
-versions = ["1.2.2", "1.3.3", "1.4", "1.6.0"]
-why = "1.2.2 is old, 1.3.3 and 1.4 are the long-lived releases, 1.6.0 is the last."
+why = "The Tomcat that Spring Boot embeds (2.x on 9.0, 3.x on 10.1, 4.x on 11.0): the hooks name its CoyoteReader and OutputBuffer."
 
 [[library]]
 group = "io.undertow"
 artifact = "undertow-servlet"
 versions = ["1.4.28.Final", "2.0.42.Final", "2.2.39.Final", "2.3.27.Final"]
-why = "PartImpl across the javax lines 1.4, 2.0, 2.2 and the 2.3 line."
+why = "HttpServletRequestImpl and its streams across the lines 1.4, 2.0, 2.2 and 2.3."
 
 [[library]]
 group = "io.undertow"
@@ -400,40 +779,156 @@ versions = ["2.2.20.Final"]
 why = "The jakarta flavour of Undertow's servlet module; 2.2.20 is the last release."
 
 [[library]]
-group = "org.eclipse.jetty"
-artifact = "jetty-util"
-versions = ["9.4.57.v20241219"]
-why = "MultiPartInputStreamParser lives here in Jetty 9.4, the last 9.4 shown."
+group = "io.undertow"
+artifact = "undertow-core"
+versions = ["1.3.33.Final", "1.4.28.Final", "2.0.42.Final", "2.2.39.Final", "2.3.27.Final", "2.4.4.Final"]
+why = "Its own login, which the management of WildFly uses too: 1.3 is in EAP 7.0, the newest is 2.4, the others belong to undertow-servlet."
+
+[[library]]
+group = "org.jboss.remoting"
+artifact = "jboss-remoting"
+versions = ["5.0.0.Final", "5.0.32.Final"]
+why = "The command line of WildFly and remote EJBs. 5.0 came with WildFly 11 and Elytron; an older connection does not say whose it is."
+
+[[library]]
+group = "org.elasticsearch"
+artifact = "elasticsearch-entitlement"
+versions = ["8.18.0", "8.19.27", "9.0.0", "9.6.0"]
+why = "What guards the files of Elasticsearch in place of a security manager: the first that asks one method, the last of each line, and 9.0."
+
+[[library]]
+group = "org.glassfish.main.admin"
+artifact = "admin-util"
+versions = ["4.1.2", "5.1.0", "7.0.26", "8.0.5"]
+why = "The administration of GlassFish, one per line that is in use. Payara has the same class and is in no repository."
+
+[[library]]
+group = "org.camunda.bpm"
+artifact = "camunda-engine-rest-core"
+versions = ["7.5.0", "7.15.0", "7.24.0"]
+why = "The API of Camunda 7 for javax servlets: the first there is, one from the middle and the last."
+
+[[library]]
+group = "org.camunda.bpm"
+artifact = "camunda-engine-rest-core-jakarta"
+versions = ["7.20.0", "7.24.0"]
+why = "The same for jakarta servlets, the first and the last."
+
+[[library]]
+group = "us.springett"
+artifact = "alpine-server"
+versions = ["2.0.0", "3.0.1", "3.11.0"]
+why = "What Dependency-Track 4 is built on: the first, the first for jakarta and the last. Version 5 has the same class and is in no repository."
+
+[[library]]
+group = "org.glassfish.jersey.core"
+artifact = "jersey-server"
+versions = ["2.0", "2.48", "3.1.12", "4.0.3"]
+why = "JAX-RS as Dropwizard, GlassFish and most products have it, where a login says for whom a request is: the first, the last for javax servlets, the line for Java 11 and the newest."
+
+[[library]]
+group = "org.apache.cxf"
+artifact = "cxf-rt-frontend-jaxrs"
+versions = ["2.7.18", "3.5.11", "4.2.5"]
+why = "The same in CXF: the first line that has it, the last for Java 8 and the newest."
+
+[[library]]
+group = "org.jboss.resteasy"
+artifact = "resteasy-jaxrs"
+versions = ["3.0.8.Final", "3.11.2.Final"]
+why = "The same in RESTEasy, as WildFly had it up to version 18."
+
+[[library]]
+group = "org.jboss.resteasy"
+artifact = "resteasy-core"
+versions = ["4.0.0.Final", "4.7.10.Final", "6.2.20.Final"]
+why = "The same later: the first, the last for javax servlets, and the newest."
+
+[[library]]
+group = "io.quarkus.resteasy.reactive"
+artifact = "resteasy-reactive"
+versions = ["1.11.0.Final", "2.12.0.Final", "3.40.2"]
+why = "The same in Quarkus: the first, one from the middle, and one with the names of Jakarta."
+
+[[library]]
+group = "cn.dev33"
+artifact = "sa-token-core"
+versions = ["1.18.0", "1.34.0", "1.46.0"]
+why = "The first that hands out the request of a thread as all later ones do, one that many programs have, and the newest."
+
+[[library]]
+group = "org.pac4j"
+artifact = "pac4j-core"
+versions = ["1.9.9", "4.5.10", "5.7.11", "6.7.1"]
+why = "The first line that has several profiles for a request, the last for Java 8, the last for Java 11, and the newest."
+
+[[library]]
+group = "io.vertx"
+artifact = "vertx-web"
+versions = ["3.9.16", "4.5.11", "4.5.38", "5.2.5"]
+why = "The last 3, the last where the request itself has its user, the last 4, where another class has him, and the newest."
+
+[[library]]
+group = "io.micronaut"
+artifact = "micronaut-security"
+versions = ["1.4.0"]
+why = "The last under this group. Before it the filter did not say who the client is, only that there is somebody."
+
+[[library]]
+group = "io.micronaut.security"
+artifact = "micronaut-security"
+versions = ["3.11.4", "4.18.3", "5.5.4"]
+why = "The last where the filter looks up the page itself, the last for Java 17, and the newest."
+
+[[library]]
+group = "org.neo4j"
+artifact = "neo4j-bolt"
+versions = ["5.26.35", "2026.11.0"]
+why = "The protocol that every client of Neo4j speaks: the line with long support, and the newest."
+
+[[library]]
+group = "org.neo4j"
+artifact = "neo4j-logging"
+versions = ["5.26.35", "2026.11.0"]
+why = "For neo4j-bolt."
+links = true
+
+[[library]]
+group = "org.neo4j"
+artifact = "neo4j-bolt-messages"
+versions = ["2026.11.0"]
+why = "For neo4j-bolt."
+links = true
 
 [[library]]
 group = "org.eclipse.jetty"
 artifact = "jetty-server"
-versions = ["9.4.57.v20241219", "10.0.26", "11.0.26", "12.0.41"]
-why = "MultiPartFormInputStream is in jetty-server in 10 and 11; 12 moved the servlet layer out, to the jetty-ee8, ee9, ee10 and ee11 artifacts below."
+versions = ["9.4.57.v20241219", "10.0.26", "11.0.26"]
+why = "Request, HttpInput and HttpOutput of the last 9.4, 10 and 11; 12 has them in the artifacts below."
 
 [[library]]
 group = "org.eclipse.jetty.ee10"
 artifact = "jetty-ee10-servlet"
 versions = ["12.0.41", "12.1.15"]
-why = "Jetty 12's Jakarta EE 10 servlet layer: ServletApiRequest and ServletMultiPartFormData, which replace the jetty-server classes above; the first 12.0 line shown and the newest 12.1; the MappedServlet.handle scope bounds native HTTP/1 URI observation."
+why = "Jetty 12's Jakarta EE 10 servlet layer: ServletApiRequest and HttpOutput, which replace the jetty-server classes above; the last 12.0 shown and a 12.1."
 
 [[library]]
 group = "org.eclipse.jetty.ee11"
 artifact = "jetty-ee11-servlet"
 versions = ["12.1.15"]
-why = "Jetty 12.1's Jakarta EE 11 servlet layer, a copy of ee10's classes under org.eclipse.jetty.ee11.servlet; the MappedServlet.handle scope bounds native HTTP/1 URI observation."
+why = "Jetty 12.1's Jakarta EE 11 servlet layer, a copy of ee10's classes under org.eclipse.jetty.ee11.servlet."
 
 [[library]]
 group = "org.eclipse.jetty.ee9"
 artifact = "jetty-ee9-nested"
 versions = ["12.0.41"]
-why = "Jetty 12's EE 9 layer, which keeps the 10/11 MultiPartFormInputStream under org.eclipse.jetty.ee9.nested."
+why = "Jetty 12's EE 9 layer, which keeps the request of 10 and 11 under org.eclipse.jetty.ee9.nested."
 
 [[library]]
 group = "org.eclipse.jetty.ee8"
 artifact = "jetty-ee8-nested"
 versions = ["12.0.41"]
-why = "Jetty 12's EE 8 (javax) layer, same MultiPartFormInputStream under org.eclipse.jetty.ee8.nested."
+why = "Jetty 12's EE 8 (javax) layer, the same under org.eclipse.jetty.ee8.nested."
 
 # --- XML, activation, other ---------------------------------------------------------------------
 
@@ -462,31 +957,434 @@ versions = ["1.2.2", "2.0.1", "2.1.3"]
 why = "1.2 still uses javax.activation, 2.0 renamed the package, 2.1 is the newest line."
 
 [[library]]
-group = "org.apache.cxf"
-artifact = "cxf-rt-databinding-aegis"
-versions = ["2.7.18", "3.6.9", "4.0.11"]
-why = "AttachmentUtil across CXF 2.7, 3.x and 4.x."
-
-[[library]]
-group = "org.apache.cxf"
-artifact = "cxf-core"
-versions = ["3.6.9", "4.0.11"]
-why = "Core AttachmentUtil.getAttachmentDataSource used by JAXB MTOM/XOP across CXF 3.x (javax.activation) and 4.x (jakarta.activation)."
-
-[[library]]
-group = "net.sf.sevenzipjbinding"
-artifact = "sevenzipjbinding"
-versions = ["16.02-2.01", "26.06-2.3"]
-why = "SimpleInArchiveItemImpl in the long-lived 16.02 and the newest."
-
-[[library]]
-group = "org.apache.skywalking"
-artifact = "storage-jdbc-hikaricp-plugin"
-versions = ["8.9.1", "9.7.0"]
-why = "H2LogQueryDAO in the last 8.x; 9.x replaced it with JDBCLogQueryDAO in a common package, shown at the last 9.x."
-
-[[library]]
 group = "com.h2database"
 artifact = "h2"
 versions = ["1.4.197", "1.4.200", "2.1.214", "2.3.232"]
 why = "1.4.x is the long-lived line (Hibernate and Spring Boot 1/2 defaults), 2.1 changed the JDBC classes, 2.3 is a late line."
+
+# --- Queries in other languages than SQL --------------------------------------------------------
+
+[[library]]
+group = "com.unboundid"
+artifact = "unboundid-ldapsdk"
+versions = ["3.2.1", "7.0.7"]
+why = "Every search parses its filter with Filter.create; the oldest still common and the newest."
+
+[[library]]
+group = "org.apache.directory.api"
+artifact = "api-ldap-model"
+versions = ["1.0.3", "2.1.9"]
+why = "1.0 parses the bytes of a filter and 2.x its text, so the request that takes the filter is hooked as well."
+
+[[library]]
+group = "org.ldaptive"
+artifact = "ldaptive"
+versions = ["2.3.2"]
+why = "2.x speaks LDAP by itself; 1.x asks the JDK."
+
+[[library]]
+group = "net.sf.saxon"
+artifact = "Saxon-HE"
+versions = ["9.9.1-8", "12.9", "13.1"]
+why = "9.9 is the last line of the 9s, 12 the newest that runs on Java 8."
+
+[[library]]
+group = "org.hibernate"
+artifact = "hibernate-core"
+versions = ["4.3.11.Final", "5.0.12.Final", "5.2.18.Final", "5.6.15.Final"]
+why = "Before 5.2 a session was no entity manager and AbstractSessionImpl takes the query; from 5.2 on it is AbstractSharedSessionContract."
+
+[[library]]
+group = "org.hibernate.orm"
+artifact = "hibernate-core"
+versions = ["6.6.59.Final", "7.4.18.Final"]
+why = "6 brought createSelectionQuery and createMutationQuery and the Jakarta names; 7 is the newest line."
+
+[[library]]
+group = "org.eclipse.persistence"
+artifact = "org.eclipse.persistence.jpa"
+versions = ["2.7.16"]
+why = "Known by the methods of an entity manager. It passes the values of a query apart, so JDBC does not show what was put into it."
+
+[[library]]
+group = "org.apache.openjpa"
+artifact = "openjpa-persistence"
+versions = ["3.2.2"]
+why = "Known by the methods of an entity manager."
+
+[[library]]
+group = "com.datastax.cassandra"
+artifact = "cassandra-driver-core"
+versions = ["3.11.5"]
+why = "The last 3.x."
+
+[[library]]
+group = "com.datastax.oss"
+artifact = "java-driver-core"
+versions = ["4.17.0"]
+why = "4.x makes a statement of every text."
+
+[[library]]
+group = "org.neo4j.driver"
+artifact = "neo4j-java-driver"
+versions = ["1.7.5", "4.4.20", "5.28.16"]
+why = "1.x calls a query Statement and has it in the package v1."
+
+[[library]]
+group = "org.mongodb"
+artifact = "mongodb-driver-core"
+versions = ["5.17.0"]
+why = "Filters.where is given JavaScript."
+
+[[library]]
+group = "co.elastic.clients"
+artifact = "elasticsearch-java"
+versions = ["7.17.29", "8.19.27", "9.6.0"]
+why = "The class that takes the source of a script has another name in each major version."
+
+# --- More engines for templates and scripts ----------------------------------------------------
+
+[[library]]
+group = "com.jfinal"
+artifact = "enjoy"
+versions = ["4.9.21", "5.3.0"]
+why = "JFinal's templates. The parser is given the text and the environment that the template keeps."
+
+[[library]]
+group = "com.mitchellbosecke"
+artifact = "pebble"
+versions = ["2.4.0"]
+why = "Before getLiteralTemplate a program used the StringLoader itself."
+
+[[library]]
+group = "io.pebbletemplates"
+artifact = "pebble"
+versions = ["3.1.6", "4.2.2"]
+why = "3.x still has the package of 2.x, 4.x has its own."
+
+[[library]]
+group = "com.hubspot.jinjava"
+artifact = "jinjava"
+versions = ["2.7.7", "2.8.5"]
+why = "The last for Java 8 and the newest."
+
+[[library]]
+group = "com.ibeetl"
+artifact = "beetl"
+versions = ["2.9.10"]
+why = "2.x has everything in one JAR and texts as the keys of templates."
+
+[[library]]
+group = "com.ibeetl"
+artifact = "beetl-core"
+versions = ["3.21.3.RELEASE"]
+why = "3.x takes any object as a key."
+
+[[library]]
+group = "org.rythmengine"
+artifact = "rythm-engine"
+versions = ["1.4.2"]
+why = "The last release."
+
+[[library]]
+group = "com.github.jknack"
+artifact = "handlebars"
+versions = ["4.3.1", "4.6.1"]
+why = "The last for Java 8 and the newest."
+
+[[library]]
+group = "org.antlr"
+artifact = "ST4"
+versions = ["4.3.4"]
+why = "StringTemplate 4."
+
+[[library]]
+group = "org.apache.camel"
+artifact = "camel-core"
+versions = ["2.25.4"]
+why = "2.x has the language Simple in the core."
+
+[[library]]
+group = "org.apache.camel"
+artifact = "camel-core-languages"
+versions = ["3.14.10", "3.22.4", "4.24.0"]
+why = "From 3.x on the languages are apart."
+
+[[library]]
+group = "org.drools"
+artifact = "drools-compiler"
+versions = ["7.74.1.Final", "8.44.2.Final"]
+why = "Every rule that is not a file of the program goes through KieFileSystemImpl."
+
+[[library]]
+group = "org.graalvm.sdk"
+artifact = "graal-sdk"
+versions = ["20.3.9", "22.3.5"]
+why = "Context.eval for all languages of GraalVM."
+
+[[library]]
+group = "org.graalvm.polyglot"
+artifact = "polyglot"
+versions = ["25.0.1"]
+why = "The same class, which has moved to another JAR."
+
+# --- JDBC drivers, which the query hooks know by the methods they have -----------------------------
+
+[[library]]
+group = "mysql"
+artifact = "mysql-connector-java"
+versions = ["5.1.49"]
+why = "The last 5.1, whose classes have the old names."
+
+[[library]]
+group = "com.mysql"
+artifact = "mysql-connector-j"
+versions = ["8.0.33", "9.7.0"]
+why = "The last 8.0 and a late 9."
+
+[[library]]
+group = "org.mariadb.jdbc"
+artifact = "mariadb-java-client"
+versions = ["2.7.11", "3.5.11"]
+why = "The last 2.x and a late 3.x, which was written anew."
+
+[[library]]
+group = "org.postgresql"
+artifact = "postgresql"
+versions = ["9.4.1212", "42.7.15"]
+why = "An old driver and the newest."
+
+[[library]]
+group = "org.xerial"
+artifact = "sqlite-jdbc"
+versions = ["3.8.10.2", "3.55.0.0"]
+why = "An old driver and the newest."
+
+[[library]]
+group = "com.microsoft.sqlserver"
+artifact = "mssql-jdbc"
+versions = ["6.1.0.jre8", "12.4.1.jre11"]
+why = "The first open driver and a late one."
+
+[[library]]
+group = "com.oracle.database.jdbc"
+artifact = "ojdbc8"
+versions = ["12.2.0.1", "23.26.4.0.0"]
+why = "The first on Maven Central and the newest."
+
+[[library]]
+group = "org.hsqldb"
+artifact = "hsqldb"
+versions = ["2.3.4", "2.7.4"]
+why = "An old release and the newest."
+
+[[library]]
+group = "org.apache.derby"
+artifact = "derby"
+versions = ["10.10.2.0", "10.17.1.0"]
+why = "An old release and the last, which moved its driver classes."
+
+# --- Where code comes from -----------------------------------------------------------------------
+
+[[library]]
+group = "org.apache.felix"
+artifact = "org.apache.felix.framework"
+versions = ["4.6.1", "7.0.5"]
+why = "An old release and a late one."
+
+[[library]]
+group = "org.eclipse.platform"
+artifact = "org.eclipse.osgi"
+versions = ["3.12.100", "3.18.600"]
+why = "An old release for Java 8 and one for Java 17."
+
+# --- Only here so that the classes above can be linked --------------------------------------------
+
+[[library]]
+group = "com.fasterxml.jackson.core"
+artifact = "jackson-core"
+versions = ["2.6.7", "2.9.10", "2.13.5", "2.17.2", "2.23.0"]
+why = "For jackson-databind."
+links = true
+
+[[library]]
+group = "commons-logging"
+artifact = "commons-logging"
+versions = ["1.2"]
+why = "For JEXL 2."
+links = true
+
+[[library]]
+group = "io.netty"
+artifact = "netty-buffer"
+versions = ["4.0.56.Final", "4.1.16.Final", "4.1.139.Final", "4.2.22.Final"]
+why = "For the channels of Netty."
+links = true
+
+[[library]]
+group = "io.netty"
+artifact = "netty-common"
+versions = ["4.0.56.Final", "4.1.16.Final", "4.1.139.Final", "4.2.22.Final"]
+why = "For the channels of Netty."
+links = true
+
+[[library]]
+group = "io.netty"
+artifact = "netty-transport-native-unix-common"
+versions = ["4.1.16.Final", "4.1.139.Final", "4.2.22.Final"]
+why = "For the channels of Netty."
+links = true
+
+[[library]]
+group = "org.jboss.xnio"
+artifact = "xnio-api"
+versions = ["3.8.16.Final"]
+why = "For Undertow and JBoss Remoting."
+links = true
+
+[[library]]
+group = "org.glassfish.main.common"
+artifact = "internal-api"
+versions = ["4.1.2", "5.1.0", "7.0.26", "8.0.5"]
+why = "For admin-util of GlassFish."
+links = true
+
+[[library]]
+group = "org.glassfish.hk2"
+artifact = "hk2-api"
+versions = ["2.6.1", "4.0.3"]
+why = "For admin-util of GlassFish."
+links = true
+
+[[library]]
+group = "org.glassfish.main.common"
+artifact = "common-util"
+versions = ["8.0.5"]
+why = "For admin-util of GlassFish."
+links = true
+
+[[library]]
+group = "org.glassfish.main.security"
+artifact = "security"
+versions = ["8.0.5"]
+why = "For admin-util of GlassFish."
+links = true
+
+[[library]]
+group = "org.eclipse.jetty"
+artifact = "jetty-http"
+versions = ["9.4.57.v20241219", "10.0.26", "11.0.26", "12.0.41", "12.1.15"]
+why = "For the servers and servlet layers of Jetty."
+links = true
+
+[[library]]
+group = "org.eclipse.jetty"
+artifact = "jetty-io"
+versions = ["9.4.57.v20241219", "10.0.26", "11.0.26", "12.0.41", "12.1.15"]
+why = "For the servers and servlet layers of Jetty."
+links = true
+
+[[library]]
+group = "org.eclipse.jetty"
+artifact = "jetty-util"
+versions = ["9.4.57.v20241219", "10.0.26", "11.0.26", "12.0.41", "12.1.15"]
+why = "For the servers and servlet layers of Jetty."
+links = true
+
+[[library]]
+group = "org.scala-lang"
+artifact = "scala-library"
+versions = ["2.12.18", "2.13.16"]
+why = "For Spark."
+links = true
+
+[[library]]
+group = "org.apache.hadoop"
+artifact = "hadoop-yarn-common"
+versions = ["2.7.7", "2.8.1", "3.3.6", "3.4.3"]
+why = "For the ResourceManager."
+links = true
+
+[[library]]
+group = "org.apache.hadoop"
+artifact = "hadoop-yarn-server-common"
+versions = ["2.7.7", "2.8.1", "3.3.6", "3.4.3"]
+why = "For the ResourceManager."
+links = true
+
+[[library]]
+group = "org.elasticsearch"
+artifact = "elasticsearch-core"
+versions = ["7.17.29", "8.19.23", "9.6.0"]
+why = "For Elasticsearch."
+links = true
+
+[[library]]
+group = "io.projectreactor"
+artifact = "reactor-core"
+versions = ["3.4.41", "3.7.8"]
+why = "For Spring without servlets."
+links = true
+
+[[library]]
+group = "org.reactivestreams"
+artifact = "reactive-streams"
+versions = ["1.0.4"]
+why = "For Spring without servlets."
+links = true
+
+[[library]]
+group = "io.micrometer"
+artifact = "micrometer-observation"
+versions = ["1.15.2"]
+why = "For Spring without servlets."
+links = true
+
+[[library]]
+group = "org.springframework.security"
+artifact = "spring-security-core"
+versions = ["5.0.19.RELEASE", "5.8.16", "6.5.11", "7.1.2"]
+why = "For the login of Spring without servlets."
+links = true
+
+[[library]]
+group = "org.springframework"
+artifact = "spring-core"
+versions = ["3.2.18.RELEASE", "4.3.30.RELEASE", "5.3.39", "6.2.19", "7.1.0"]
+why = "For the rest of Spring."
+links = true
+
+[[library]]
+group = "org.springframework"
+artifact = "spring-context"
+versions = ["3.2.18.RELEASE", "4.3.30.RELEASE", "5.3.39", "6.2.19", "7.1.0"]
+why = "For the rest of Spring."
+links = true
+
+[[library]]
+group = "org.apache.derby"
+artifact = "derbyshared"
+versions = ["10.17.1.0"]
+why = "For Derby."
+links = true
+
+[[library]]
+group = "org.lz4"
+artifact = "lz4-java"
+versions = ["1.8.0"]
+why = "For Elasticsearch."
+links = true
+
+[[library]]
+group = "org.elasticsearch"
+artifact = "elasticsearch-x-content"
+versions = ["7.17.29", "8.19.23", "9.6.0"]
+why = "For Elasticsearch."
+links = true
+
+[[library]]
+group = "javax.ws.rs"
+artifact = "javax.ws.rs-api"
+versions = ["2.1.1"]
+why = "For the ResourceManager."
+links = true

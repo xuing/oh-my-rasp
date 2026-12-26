@@ -7,9 +7,9 @@ cd "$(dirname "$0")/../../.."
 source acceptance/lib/agent-build.sh
 # shellcheck source=acceptance/lib/events.sh
 source acceptance/lib/events.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 
-ohmyrasp_build :agents:java8:agentJava8Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 image="${OHMYRASP_VULHUB_AJ_REPORT_IMAGE:-vulhub/aj-report:1.4.0}"
 mysql_image="${OHMYRASP_VULHUB_AJ_REPORT_MYSQL_IMAGE:-mysql:5.7}"
@@ -79,22 +79,12 @@ send_validation_payload() {
 }
 
 expect_protected_startup_without_detection() {
-  if ! grep -q '"event":"ohmyrasp-java8-agent-start"' "$protected_log"; then
+  if ! ohmyrasp_agent_started "$protected_log"; then
     cat "$protected_log" >&2 || true
-    echo "missing Java 8 startup event in protected AJ-Report container" >&2
+    echo "missing agent start event in protected AJ-Report container" >&2
     exit 1
   fi
-  if ! grep -q '"script_hook":"installed"' "$protected_log"; then
-    cat "$protected_log" >&2
-    echo "missing Java 8 script hook startup marker in protected AJ-Report container" >&2
-    exit 1
-  fi
-  if ! grep -q '"xxe_hook":"installed"' "$protected_log"; then
-    cat "$protected_log" >&2
-    echo "missing Java 8 XXE hook startup marker in protected AJ-Report container" >&2
-    exit 1
-  fi
-  if grep -q '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -q '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2
     echo "protected AJ-Report startup produced a detection before exploit traffic" >&2
     exit 1
@@ -129,9 +119,9 @@ docker run -d --name "$baseline_name" --network "$baseline_network" \
 
 docker run -d --name "$protected_name" --network "$protected_network" \
   -p "${protected_port}:9095" \
-  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-  -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+  -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
   -e MYSQL_HOST=db -e MYSQL_PORT=3306 -e MYSQL_DB=aj_report \
   -e MYSQL_USERNAME=root -e MYSQL_PASSWORD=root \
   "$image" >/dev/null
@@ -152,18 +142,12 @@ if ! grep -q 'uid=0(root)' "${baseline_dir}/verification.response"; then
   exit 1
 fi
 
-protected_status="$(send_validation_payload "$protected_port" "${protected_dir}/verification.response")"
-if [[ "$protected_status" != "200" ]]; then
-  cat "${protected_dir}/verification.response" >&2 || true
-  echo "protected AJ-Report validation request returned unexpected status ${protected_status}" >&2
-  exit 1
-fi
+send_validation_payload "$protected_port" "${protected_dir}/verification.response" >/dev/null
 if grep -q 'uid=0(root)' "${protected_dir}/verification.response"; then
   cat "${protected_dir}/verification.response" >&2 || true
-  echo "protected AJ-Report returned command output despite Java8 RASP" >&2
+  echo "protected AJ-Report returned command output despite the agent" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "AJ-Report CNVD-2024-15077" \
-  java8_request_dynamic_script_config java8_script_engine_runtime_execution
+ohmyrasp_expect_block "$protected_log" "AJ-Report CNVD-2024-15077" start_program
 
 echo "vulhub AJ-Report CNVD-2024-15077 Java8 acceptance passed"

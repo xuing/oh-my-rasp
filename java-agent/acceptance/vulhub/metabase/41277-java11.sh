@@ -5,9 +5,10 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java11/build/libs/ohmyrasp-agent-java11.jar")"
+source acceptance/lib/events.sh
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 
-ohmyrasp_build :agents:java11:agentJava11Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 baseline_name="${OHMYRASP_VULHUB_METABASE_41277_BASELINE_NAME:-ohmyrasp-vulhub-metabase-41277-baseline}"
 protected_name="${OHMYRASP_VULHUB_METABASE_41277_PROTECTED_NAME:-ohmyrasp-vulhub-metabase-41277-protected}"
@@ -51,17 +52,12 @@ send_geojson_file_read() {
 }
 
 expect_protected_startup_without_detection() {
-  if ! grep -q '"event":"ohmyrasp-java11-agent-start"' "$protected_log"; then
+  if ! ohmyrasp_agent_started "$protected_log"; then
     cat "$protected_log" >&2 || true
-    echo "missing Java 11 startup event in protected Metabase container" >&2
+    echo "missing agent start event in protected Metabase container" >&2
     exit 1
   fi
-  if ! grep -q '"file_hook":"installed"' "$protected_log"; then
-    cat "$protected_log" >&2
-    echo "missing Java 11 file hook startup marker in protected Metabase container" >&2
-    exit 1
-  fi
-  if grep -q '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -q '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2
     echo "protected Metabase container produced a detection before exploit traffic" >&2
     exit 1
@@ -81,9 +77,9 @@ docker run -d --name "$baseline_name" \
 
 docker run -d --name "$protected_name" \
   -p "${protected_port}:3000" \
-  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java11.jar:ro" \
+  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-  -e "JAVA_OPTS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java11.jar -Dohmyrasp.java11.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java11.block=true" \
+  -e "JAVA_OPTS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
   "$image" >/dev/null
 
 wait_for "$baseline_name" "$baseline_port"
@@ -112,18 +108,10 @@ fi
 if grep -q 'root:x:0:0:' "${protected_dir}/geojson.response" ||
   grep -q 'daemon:x:' "${protected_dir}/geojson.response"; then
   cat "${protected_dir}/geojson.response" >&2 || true
-  echo "protected Metabase disclosed /etc/passwd despite Java11 RASP" >&2
+  echo "protected Metabase disclosed /etc/passwd despite the agent" >&2
   exit 1
 fi
-if ! grep -q '"hook":"FileInputStream.open".*"algorithm":"java11_file_sensitive_read".*"action":"block"' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing java11_file_sensitive_read block event for Metabase CVE-2021-41277" >&2
-  exit 1
-fi
-if ! grep -q '"path":"/etc/passwd"' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing /etc/passwd path evidence for protected Metabase CVE-2021-41277" >&2
-  exit 1
-fi
+OHMYRASP_EVENT_TEXT='"path":"/etc/passwd"' \
+  ohmyrasp_expect_block "$protected_log" "Metabase CVE-2021-41277" read_private
 
 echo "vulhub Metabase CVE-2021-41277 Java11 acceptance passed"

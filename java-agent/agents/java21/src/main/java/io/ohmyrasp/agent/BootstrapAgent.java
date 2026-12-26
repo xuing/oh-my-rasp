@@ -1,15 +1,16 @@
 package io.ohmyrasp.agent;
 
-import io.ohmyrasp.agent.sql.JdbcSqlMethod;
 import io.ohmyrasp.agent.asm.HookRegistry;
 import io.ohmyrasp.agent.asm.OhMyRaspTransformer;
 import io.ohmyrasp.agent.config.StartupSettings;
 import io.ohmyrasp.agent.hook.HookActivation;
+import io.ohmyrasp.agent.hook.KnownVulnerabilities;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import io.ohmyrasp.agent.hook.Warmup;
 import io.ohmyrasp.agent.hookmiss.HookMisses;
 import io.ohmyrasp.agent.log.JsonEventLogger;
 import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.observe.Login;
 import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
 import io.ohmyrasp.agent.runtime.DetectionMode;
@@ -21,7 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 public final class BootstrapAgent {
-  /** The module whose preload list this line reads (META-INF/ohmyrasp/preload/&lt;module&gt;.txt, written by the build). */
+  /** Names the agent's preload list (META-INF/ohmyrasp/preload/java21.txt, written by the build) and its start event. */
   static final String MODULE = "java21";
 
   // The one committed start this JVM makes, whichever entry calls start: NONE until one claims it,
@@ -38,7 +39,7 @@ public final class BootstrapAgent {
   private BootstrapAgent() {}
 
   /**
-   * Starts the primary line. {@code agentJar} is the JAR the entry class appended to the bootstrap search.
+   * Starts the agent. {@code agentJar} is the JAR the entry class appended to the bootstrap search.
    *
    * <p>One start per JVM: a second call, concurrent or later, from any entry, throws and touches nothing.
    *
@@ -54,6 +55,16 @@ public final class BootstrapAgent {
    * Code the transformer already injected stays in the classes it rewrote; it does nothing.
    */
   public static void start(String agentArgs, Instrumentation instrumentation, java.io.File agentJar) {
+    io.ohmyrasp.agent.runtime.OwnRights.run(new java.security.PrivilegedAction<Void>() {
+      @Override
+      public Void run() {
+        startWithOwnRights(agentArgs, instrumentation, agentJar);
+        return null;
+      }
+    });
+  }
+
+  private static void startWithOwnRights(String agentArgs, Instrumentation instrumentation, java.io.File agentJar) {
     claim();
     boolean committed = false;
     try {
@@ -88,7 +99,7 @@ public final class BootstrapAgent {
   private static void claim() {
     synchronized (LIFECYCLE) {
       if (state != NONE) {
-        throw new IllegalStateException("the primary line was already "
+        throw new IllegalStateException("the agent was already "
             + (state == STARTING ? "being started" : "started")
             + " in this JVM: this start does nothing");
       }
@@ -147,11 +158,6 @@ public final class BootstrapAgent {
      */
     void undo(Instrumentation instrumentation, Throwable failure) {
       HookActivation.deactivate();
-      try {
-        io.ohmyrasp.agent.hook.WebFluxRequestScope.stop();
-      } catch (RuntimeException | Error other) {
-        failure.addSuppressed(other);
-      }
       if (hookMisses) {
         try {
           HookMisses.stop();
@@ -202,7 +208,6 @@ public final class BootstrapAgent {
 
   private static void begin(
       String agentArgs, Instrumentation instrumentation, java.io.File agentJar, List<String> preload, Started started) {
-    io.ohmyrasp.agent.xml.SystemArchiveOrigins.initialize(instrumentation);
     HookRegistry hookRegistry = HookRegistry.defaults();
 
     // Local runtime control: detection mode, algorithm switches and the cloud policy the daemon
@@ -230,6 +235,7 @@ public final class BootstrapAgent {
     initialize(OhMyRaspHooks.class);
     initialize(RequestContext.class);
     initialize(DetectionMode.class);
+    io.ohmyrasp.agent.hook.DeserializationGuard.install();
     // Then every other class of ours that a hook or the transformer can use, from the JAR's list. The classes
     // above came first because they read the settings AgentRuntime resolved from the agent arguments.
     Preload.load(preload, agentJar, BootstrapAgent.class.getClassLoader());
@@ -239,6 +245,7 @@ public final class BootstrapAgent {
     ClassFileTransformer transformer = new OhMyRaspTransformer(hookRegistry);
     started.transformer = transformer;
     instrumentation.addTransformer(transformer, true);
+    loadPlatformClasses(hookRegistry);
     retransformAlreadyLoadedTargets(instrumentation, hookRegistry, started.retransformed);
     if (!"none".equals(logger.logTarget())
         && bannerEnabled(agentArgs, System.getProperty("ohmyrasp.banner"), System.getenv("OHMYRASP_BANNER"))) {
@@ -272,30 +279,50 @@ public final class BootstrapAgent {
     return mode == null ? "legacy" : mode.token();
   }
 
+  /**
+   * Loads the classes of the platform with hooks in them. The JVM ignores a transformer that fails and takes the class as it
+   * is, and the transformer needs more of the stack than what loads a class. So a client could bring it about that one of
+   * them is never watched, when the program used it for the first time with hardly any of the stack left.
+   */
+  private static void loadPlatformClasses(HookRegistry hookRegistry) {
+    ClassLoader platform = ClassLoader.getSystemClassLoader().getParent();
+    for (String name : hookRegistry.ofThePlatform()) {
+      try {
+        Class.forName(name, false, platform);
+      } catch (ClassNotFoundException | LinkageError otherVersion) {
+        // This Java has no class of that name, or leaves out the module it is in.
+      }
+    }
+  }
+
   private static void retransformAlreadyLoadedTargets(
       Instrumentation instrumentation, HookRegistry hookRegistry, List<Class<?>> retransformed) {
     if (!instrumentation.isRetransformClassesSupported()) {
       return;
     }
     Class<?>[] classes = instrumentation.getAllLoadedClasses();
-    var multipartOwners = io.ohmyrasp.agent.http.MultipartFilename.loadedOwners(classes);
+    // The loaders come first. The classes of some can only be rewritten when their loader finds the agent.
     for (Class<?> loaded : classes) {
-      if (!instrumentation.isModifiableClass(loaded)) {
-        continue;
+      if (ClassLoader.class.isAssignableFrom(loaded) && loaded.getClassLoader() != null && instrumentation.isModifiableClass(loaded)) {
+        retransform(instrumentation, loaded, retransformed);
       }
-      String name = loaded.getName();
-      if (hookRegistry.isRetransformTarget(name) || multipartOwners.contains(loaded) || JdbcSqlMethod.isJdbcImplementation(loaded)
-          || io.ohmyrasp.agent.http.RequestBodyVisitor.loadedTarget(loaded)
-          || io.ohmyrasp.agent.http.ServletParameterVisitor.loadedTarget(loaded)) {
-        // Recorded first: a retransformation that fails half-way may still have rewritten the class.
-        retransformed.add(loaded);
-        try {
-          instrumentation.retransformClasses(loaded);
-        } catch (Throwable throwable) {
-          if (Boolean.getBoolean("ohmyrasp.debug")) {
-            System.err.println("[OHMYRASP] unable to retransform " + name + ": " + throwable);
-          }
-        }
+    }
+    for (Class<?> loaded : classes) {
+      String name = loaded.getName().replace('.', '/');
+      Login.defined(loaded.getClassLoader(), name);
+      KnownVulnerabilities.defined(name);
+      if (hookRegistry.mayConcern(loaded) && instrumentation.isModifiableClass(loaded)) retransform(instrumentation, loaded, retransformed);
+    }
+  }
+
+  private static void retransform(Instrumentation instrumentation, Class<?> loaded, List<Class<?>> retransformed) {
+    // Recorded first: a retransformation that fails half-way may still have rewritten the class.
+    retransformed.add(loaded);
+    try {
+      instrumentation.retransformClasses(loaded);
+    } catch (Throwable throwable) {
+      if (Boolean.getBoolean("ohmyrasp.debug")) {
+        System.err.println("[OHMYRASP] unable to retransform " + loaded.getName() + ": " + throwable);
       }
     }
   }

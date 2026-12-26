@@ -23,7 +23,7 @@ const (
 	// measures the fullest host with the daemon's own writer and fails when the
 	// file is not that measure rounded up to a KiB; a test here compares this
 	// constant with the file.
-	ControlFileEnvelopeBytes = 32 << 10
+	ControlFileEnvelopeBytes = 28 << 10
 
 	// PolicyDocumentEnvelopeBytes is what the pulled document holds besides its
 	// rules, escaped as the control file escapes it: the policy id, a version

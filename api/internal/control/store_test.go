@@ -40,8 +40,8 @@ func TestDefaultPolicyRulesAreTheDefaultAlgorithms(t *testing.T) {
 			}
 		}
 		// New detections must not silently widen default blocking.
-		if len(rules) != 37 {
-			t.Fatalf("expected the 37 curated default rules, got %d", len(rules))
+		if len(rules) != 22 {
+			t.Fatalf("expected the 22 curated default rules, got %d", len(rules))
 		}
 	}
 }
@@ -89,7 +89,7 @@ func TestValidateRulesLocatesEachProblem(t *testing.T) {
 // A rule whose expression excludes the hook or algorithm the rule names can
 // never match, whatever the request.
 func TestValidateRulesRefusesARuleThatCanNeverMatch(t *testing.T) {
-	const own, other = "sql_userinput", "sql_policy"
+	const own, other = "query_grammar", "sql_regex"
 	for _, tc := range []struct {
 		name       string
 		algorithm  string
@@ -97,15 +97,15 @@ func TestValidateRulesRefusesARuleThatCanNeverMatch(t *testing.T) {
 		refused    bool
 	}{
 		{"no expression", own, "", false},
-		{"its own algorithm", own, `algorithm == "sql_userinput"`, false},
+		{"its own algorithm", own, `algorithm == "query_grammar"`, false},
 		{"its own algorithm by an alias of the event field", own, `event.algorithm == "sql_userinput" && message contains x`, false},
-		{"another algorithm", own, `algorithm == "sql_policy"`, true},
-		{"not its own algorithm", own, `algorithm != "sql_userinput"`, true},
-		{"not another algorithm", own, `algorithm != "sql_policy"`, false},
-		{"another algorithm after a condition", own, `message contains x && algorithm == "sql_policy"`, true},
+		{"another algorithm", own, `algorithm == "sql_regex"`, true},
+		{"not its own algorithm", own, `algorithm != "query_grammar"`, true},
+		{"not another algorithm", own, `algorithm != "sql_regex"`, false},
+		{"another algorithm after a condition", own, `message contains x && algorithm == "sql_regex"`, true},
 		{"another hook", own, `event.hook == "command"`, true},
-		{"any algorithm of its hook", "", `algorithm == "sql_policy"`, false},
-		{"an algorithm of another hook", "", `algorithm == "command_reflect"`, true},
+		{"any algorithm of its hook", "", `algorithm == "sql_regex"`, false},
+		{"an algorithm of another hook", "", `algorithm == "start_program"`, true},
 		{"nothing to match by", "", "", true},
 	} {
 		validation := ValidateRules([]Rule{{Name: "Rule", Hook: "sql", Algorithm: tc.algorithm, Action: "block", Expression: tc.expression}})
@@ -124,12 +124,12 @@ func TestValidateRulesRefusesARuleThatCanNeverMatch(t *testing.T) {
 // A test of a rule answers with everything the rule asks, those after the
 // first failure included.
 func TestTestRuleReportsEveryCheck(t *testing.T) {
-	rule := Rule{Name: "Rule", Hook: "sql", Algorithm: "sql_userinput", Action: "block", Expression: `message contains "union" && severity == "high"`}
-	event := SecurityEvent{Hook: "sql", Algorithm: "sql_policy", Message: "UNION select", Severity: "low"}
+	rule := Rule{Name: "Rule", Hook: "sql", Algorithm: "query_grammar", Action: "block", Expression: `message contains "union" && severity == "high"`}
+	event := SecurityEvent{Hook: "sql", Algorithm: "sql_regex", Message: "UNION select", Severity: "low"}
 	result := TestRule(rule, event)
 	want := []RuleCheck{
 		{Path: "/hook", Expected: "sql", Actual: "sql", Matched: true},
-		{Path: "/algorithm", Expected: "sql_userinput", Actual: "sql_policy", Matched: false},
+		{Path: "/algorithm", Expected: "query_grammar", Actual: "sql_regex", Matched: false},
 		{Path: "/expression", Expected: `message contains "union"`, Actual: "UNION select", Matched: true},
 		{Path: "/expression", Expected: `severity == "high"`, Actual: "low", Matched: false},
 	}
