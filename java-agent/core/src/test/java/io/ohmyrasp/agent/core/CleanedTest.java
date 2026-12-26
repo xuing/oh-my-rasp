@@ -82,6 +82,13 @@ class CleanedTest {
     sql("select name from goods where id = 5 or 1=1").sends("query id", "5<br>or 1=1").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
   }
 
+  /** Nobody hides a tag by a long comment behind it. */
+  @Test
+  void aLongTextIsNoDifferent() {
+    String comment = " /* " + "tea ".repeat(50_000) + "*/";
+    sql("select name from goods where id = 5 or 1=1" + comment).sends("form id", "5 o<b>r 1=1" + comment).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
   /** Whoever writes a title into an address writes dashes for the blanks, and a program turns them back. */
   @Test
   void aDashMayBecomeABlank() {

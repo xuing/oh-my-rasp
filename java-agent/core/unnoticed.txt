@@ -226,10 +226,10 @@ Index.isPiece: edge of 4 * length(value) <= 3 * sourceOf(value).text().length()
 Index.setOwn: edge of statements.size() < STATEMENTS
 Lexer.isLost: edge of misses > MOST
 Lexer.next: edge of within > MOST
-Cleaned.add: edge of last - first > LONGEST
 Operand.findShared: edge of left < 0
 Cleaned.taken: edge of same < GOES_ON
 Cleaned.taken: edge of same <= most
+Cleaned.splitsWord: edge of here - begin < MOST_TAKEN
 Cleaned.taken: edge of size <= MOST_TAKEN
 Part.isNoise: edge of known.length() < SURE
 Query.isStatement: edge of to - from <= LONGEST

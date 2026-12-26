@@ -17,8 +17,6 @@ import java.util.regex.Pattern;
  * the rest says what he wants.
  */
 final class Cleaned {
-  /** A program that takes something out of a longer text did not write it into a statement as a whole. */
-  private static final int LONGEST = 1 << 12;
   /** What a program takes out at one place, such as a tag or a word, is no longer. */
   private static final int MOST_TAKEN = 1 << 5;
   /** So far it matters how well a text goes on behind that. */
@@ -45,7 +43,6 @@ final class Cleaned {
 
   /** Adds what stands in the text of {@code source} from {@code first} to {@code last}, as it is and without tags. */
   void add(Input source, int first, int last) {
-    if (last - first > LONGEST) return;
     addWords(source, first, last);
     String text = source.text().substring(first, last);
     // What begins behind the last end of one is no tag.
@@ -139,7 +136,7 @@ final class Cleaned {
   /** Whether this stood in a word. Two texts may well differ in a whole word, and that may begin like the next one. */
   private static boolean splitsWord(String text, int here, String taken) {
     int begin = here;
-    while (!edge(text, begin - 1)) begin--;
+    while (here - begin < MOST_TAKEN && !edge(text, begin - 1)) begin--;
     return !edge(text, here) && !taken.endsWith(text.substring(begin, here));
   }
 }
