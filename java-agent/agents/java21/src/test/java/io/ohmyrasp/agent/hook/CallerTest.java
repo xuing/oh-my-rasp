@@ -154,7 +154,7 @@ class CallerTest extends ProgramTest {
     assertEquals(Caller.NOT_KNOWN, OhMyRaspHooks.currentRequest().caller());
   }
 
-  /** A request as Dependency-Track's filter gets it, with what versions 4 and 5 keep there of whoever sent it. */
+  /** A request as a filter on JAX-RS gets it, with the property that Dependency-Track 4 has for whoever sent it, and the user whom other programs keep there. */
   public record Filtered(Object property, Object user) {
     public Object getProperty(String name) {
       return name.equals("Principal") ? property : null;
@@ -169,14 +169,14 @@ class CallerTest extends ProgramTest {
     }
   }
 
-  /** The filter lets a question about the methods of an address pass without a login. */
+  /** The filter may let somebody pass who shows nothing, and openHAB has a context for him, too, but with no user in it. */
   @Test
-  void theFilterOfDependencyTrackKnowsHim() {
+  void theFilterOfAnApiKnowsHim() {
     for (var known : List.of(new Filtered("a key", null), new Filtered(null, "cleo"))) {
       serve(page(), () -> {
-        OhMyRaspHooks.afterDependencyTrackLogin(new Filtered(null, null));
+        OhMyRaspHooks.afterApiLogin(new Filtered(null, null));
         assertEquals(Caller.NOT_KNOWN, client().caller());
-        OhMyRaspHooks.afterDependencyTrackLogin(known);
+        OhMyRaspHooks.afterApiLogin(known);
         assertEquals(Caller.LET_IN, client().caller());
       });
     }

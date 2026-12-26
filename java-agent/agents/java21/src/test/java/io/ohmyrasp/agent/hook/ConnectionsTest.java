@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import clojure.lang.Symbol;
 import clojure.lang.Var;
 import example.Tools;
+import fake.sun.net.www.http.HttpClient;
 import io.ohmyrasp.agent.fake.Directory;
 import io.ohmyrasp.agent.fake.FakeApplication;
 import io.ohmyrasp.agent.fake.FakeRequest;
@@ -499,6 +500,22 @@ class ConnectionsTest extends ProgramTest {
       else refused(asks);
     }).join();
     assertEquals(List.of(isLetIn ? "connect_private log" : "connect_private block"), events());
+  }
+
+  /** A stranger asks on the server about a page of his own machine, and the program goes to another page of itself for the first time. */
+  @Test
+  void whatThePlatformConnectsForIsThePageThatItWasAskedFor() throws Exception {
+    var machine = InetAddress.getByAddress("localhost", new byte[] {127, 0, 0, 1});
+    int port = 8461;
+    String asks = "{\"query\": \"why do http://localhost:8461/api and http://localhost:8462/api return 404?\"}";
+    arrivesFrom(FAR, "POST /search HTTP/1.1\r\nHost: shop\r\nContent-Type: application/json\r\nContent-Length: " + asks.length() + "\r\n\r\n" + asks);
+    CompletableFuture.runAsync(() -> {
+      allowed(() -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://localhost:8461/images/logo.png").toURL()));
+      allowed(() -> HttpClient.opens(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(machine, port))));
+      // Of any other connection nobody knows for which page it is.
+      refused(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(machine, port + 1)));
+    }).join();
+    assertEquals(List.of("connect_inside block"), events());
   }
 
   /** What GlassFish hands out counts as much as a password. */

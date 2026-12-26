@@ -248,4 +248,29 @@ class AddressTest {
     }
     connect("tcp://10.213.0.3:5432", "10.213.0.3").sends("body", "JDBC:MySQL://10.213.0.3:5432/shop").isRecorded(Choice.CONNECT_PRIVATE);
   }
+
+  /** People ask on a server how something works on their own machine. The program may go to a page of itself that begins alike. */
+  @Test
+  void whoeverWritesAboutAnAddressDidNotSendTheProgramToAnotherOne() {
+    for (String url : List.of("http://localhost:8080/images/logo.png", "http://10.0.0.7:8080/images/logo.png")) {
+      String server = url.substring(0, url.indexOf("/images"));
+      for (String text : List.of("why does §/api return 404?", "see §/api, it is broken", "is §/images/big.png too large?")) connect(url).isNotBlamedOn(text.replace("§", server));
+      // This is the address, or a server without a page, or an address and nothing else.
+      for (String text : List.of("please show me §/images/logo.png again", "ask § for its pages", "I asked §. It said nothing", "§/api", "§")) {
+        connect(url).sends("form text", text.replace("§", server)).byStranger().isBlocked(url.contains("local") ? Choice.CONNECT_INSIDE : Choice.CONNECT_PRIVATE);
+      }
+      // Of the connection nobody knows what is asked there.
+      connect("tcp" + server.substring(4)).sends("form text", "please show me " + server + "/api now").byStranger().isBlocked(url.contains("local") ? Choice.CONNECT_INSIDE : Choice.CONNECT_PRIVATE);
+    }
+  }
+
+  /** In the query of a request the colon in front of a port is encoded. */
+  @Test
+  void anEncodedPortIsAPort() {
+    for (String url : List.of("https://localhost:4848/management/domain", "tcp://localhost:4848")) {
+      connect(url).sends("query", "q=ldap%3a//localhost%3a389").isAllowed();
+      connect(url).sends("query", "q=ldap%3A//localhost%3A389").isAllowed();
+      connect(url).sends("query", "q=http%3A//localhost%3A4848").byStranger().isBlocked(Choice.CONNECT_INSIDE);
+    }
+  }
 }
