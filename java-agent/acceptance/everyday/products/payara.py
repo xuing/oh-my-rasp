@@ -3,6 +3,7 @@ import re
 from html import unescape
 from urllib.parse import urlencode
 
+IMAGE = "payara/server-full:7.2026.12"
 TOP = '<%@ page contentType="text/html; charset=UTF-8" %><%! static String text(String s) { return s == null ? "" : s.replace("&", "&amp;").replace("<", "&lt;"); } %>'
 PAGES = {
     "META-INF/MANIFEST.MF": "Manifest-Version: 1.0\n",
@@ -33,7 +34,7 @@ def use(product):
     def war(version):
         return product.packed({name: text.replace("VERSION", version) for name, text in PAGES.items()})
 
-    product.start("payara/server-full:7.2026.12", 8080)
+    product.start(IMAGE, 8080)
     visitor = product.user()
     # Payara opens the port of its console a moment after the one for visitors.
     administration = product.base.replace("http:", "https:").replace(":8080", ":4848")
@@ -63,6 +64,7 @@ def use(product):
     for robot in robots:
         robot.base = administration
     robots[0].get(applications, expect=401)
+    # Payara deletes the files of the first version while it holds the second one, which has files of the same names.
     for version in ("one", "two"):
         robots[1].post(applications, files={"id": ("shop.war", "application/octet-stream", war(version)), "name": "shop", "contextroot": "/shop", "force": "true"}, says="SUCCESS")
         visitor.get("/shop/", says=f"<h1>{version}</h1>")
@@ -75,3 +77,18 @@ def use(product):
     product.within("", "cp", "/tmp/notes.war", f"{ADMINISTRATION}/autodeploy/byhand.war")
     product.within("", "test", "-e", f"{ADMINISTRATION}/autodeploy/byhand.war_deployed", seconds=60)
     visitor.get("/byhand/", says="<h1>three</h1>")
+
+    product.does("gets a program from the command line on his machine at home, and loses it again")
+    product.machine("home", IMAGE, "infinity", options=("--network", "ohmyrasp-everyday-outside", "--entrypoint", "sleep"))
+    product.within("home", "sh", "-c", "cat > /tmp/plans.war", stdin=war("four"))
+    server = administration.split("//")[1].split(":")[0]
+    def types(*command, says):
+        # The certificate of the server is one that it made itself, so the command line asks first.
+        said = product.within("home", "asadmin", "--host", server, "--port", "4848", "--secure", "--user=admin", "--passwordfile=/opt/payara/passwordFile", *command, stdin=b"y\n", seconds=1)
+        assert says in said, (command, said[-600:])
+    types("deploy", "--contextroot=/plans", "/tmp/plans.war", says="Application deployed")
+    visitor.get("/plans/", says="<h1>four</h1>")
+    types("list-applications", says="plans")
+    types("set", "server.network-config.network-listeners.network-listener.http-listener-1.enabled=true", says="executed successfully")
+    types("undeploy", "plans", says="executed successfully")
+    visitor.get("/plans/", expect=404)

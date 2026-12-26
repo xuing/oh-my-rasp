@@ -1,10 +1,10 @@
 package io.ohmyrasp.agent.core;
 
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * What the words of a command mean: which one names the program, and which ones are themselves code.
@@ -20,6 +20,8 @@ import java.util.Map;
 record CommandLine(List<String> words, int program, int option, int script, int from, int lastScript, Language language, Map<String, Integer> known) {
   /** Nobody has more words than this in front of the shell that he starts. */
   private static final int SEARCHED = 32;
+  /** Sets a variable, as {@code LANG=C} does. */
+  private static final Pattern ASSIGNMENT = Pattern.compile("\\w+=");
 
   /**
    * Programs that run what stands behind them, which is another program or code in one of our languages, and how to find it.
@@ -28,52 +30,53 @@ record CommandLine(List<String> words, int program, int option, int script, int 
    * plus sign says that the code needs no option, two dots that it goes on to the end, a tilde that the options may stand
    * anywhere, and an ampersand that each letter of one is an option. The words of a shell start a program too.
    */
-  private static final Map<String, Runner> RUNNERS = read("""
-      PROGRAM nohup,setsid,busybox,command,builtin,if,then,elif,else,fi,while,until,do,done,esac,!,{,}
-      PROGRAM env -u -C
-      PROGRAM sudo -u -g -h -p -C -r -t
-      PROGRAM doas -u -C
-      PROGRAM nice -n
-      PROGRAM ionice -c -n
-      PROGRAM stdbuf -i -o -e
-      PROGRAM time -f -o
-      PROGRAM timeout * -s -k
-      PROGRAM flock * -w -E
-      PROGRAM chroot *
-      PROGRAM xargs -n -I -L -P -s -d -a
-      PROGRAM exec -a
-      SHELL sh,bash,dash,ash,ksh,mksh,zsh,rbash,fish,csh,tcsh & =-c -o +o -O +O --rcfile --init-file
-      SHELL source,.
-      SHELL eval + ..
-      SHELL watch + .. -n
-      SHELL ssh + .. * -b -c -D -E -e -F -I -i -J -L -l -m -O -o -p -Q -R -S -W -w
-      SHELL su,runuser,script ~ =-c =--command
-      SHELL rsync ~ =-e =--rsh
-      SHELL zip ~ =-TT =--unzip-command
-      SHELL tar ~ =-I =--use-compress-program =--to-command
-      SHELL split ~ =--filter
-      WINDOWS_SHELL cmd .. =/c =/k =/r
-      POWERSHELL powershell + .. =-c =-command =-e =-ec =-encodedcommand <-f <-file -ex -ep -executionpolicy -w -windowstyle -v -version -inputformat -outputformat
-      POWERSHELL pwsh .. =-c =-command =-e =-ec =-encodedcommand <-f <-file -ex -ep -executionpolicy -w -windowstyle -v -version -inputformat -outputformat
-      SCRIPT_HASH awk,gawk,mawk,nawk + <-f -F -v
-      SCRIPT_HASH python =-c -W -X
-      SCRIPT_HASH perl =-e =-E -I -M
-      SCRIPT_HASH ruby =-e -I -r -C
-      SCRIPT_HASH gnuplot,rscript,r =-e
-      SCRIPT node =-e =--eval =-p =--print -r --require --import
-      SCRIPT php =-r -d -c
-      SCRIPT lua,osascript =-e -l
-      SCRIPT groovy =-e -cp -classpath
+  private static final Map<String, List<String>> RUNNERS = table("""
+      nohup,setsid,busybox,command,builtin,if,then,elif,else,fi,while,until,do,done,esac,!,{ PROGRAM
+      env PROGRAM -u -C
+      sudo PROGRAM -u -g -h -p -C -r -t
+      doas PROGRAM -u -C
+      nice PROGRAM -n
+      ionice PROGRAM -c -n
+      stdbuf PROGRAM -i -o -e
+      time PROGRAM -f -o
+      timeout PROGRAM * -s -k
+      flock PROGRAM * -w -E
+      chroot PROGRAM *
+      xargs PROGRAM -n -I -L -P -s -d -a
+      exec PROGRAM -a
+      sh,bash,dash,ash,ksh,mksh,zsh,rbash,fish,csh,tcsh SHELL & =-c -o +o -O +O --rcfile --init-file
+      source,. SHELL
+      eval SHELL + ..
+      watch SHELL + .. -n
+      ssh SHELL + .. * -b -c -D -E -e -F -I -i -J -L -l -m -O -o -p -Q -R -S -W -w
+      su,runuser,script SHELL ~ =-c =--command
+      rsync SHELL ~ =-e =--rsh
+      zip SHELL ~ =-TT =--unzip-command
+      tar SHELL ~ =-I =--use-compress-program =--to-command
+      split SHELL ~ =--filter
+      cmd WINDOWS_SHELL .. =/c =/k =/r
+      powershell POWERSHELL + .. =-command =-ec =-encodedcommand <-file -ep -executionpolicy -windowstyle -version -inputformat -outputformat
+      pwsh POWERSHELL .. =-command =-ec =-encodedcommand -ep -executionpolicy -windowstyle -version -inputformat -outputformat
+      awk,gawk,mawk,nawk SCRIPT_HASH + <-f -F -v
+      python SCRIPT_HASH =-c -W -X
+      perl SCRIPT_HASH =-e =-E -I -M
+      ruby SCRIPT_HASH =-e -I -r -C
+      gnuplot,rscript,r SCRIPT_HASH =-e
+      node SCRIPT =-e =--eval =-p =--print -r --require --import
+      php SCRIPT =-r -d -c
+      lua,osascript SCRIPT =-e -l
+      groovy SCRIPT =-e -cp -classpath
       """);
 
   /** Options of common programs that start another program, or write a file the caller names. */
-  private static final Map<String, List<String>> OPTIONS = Map.copyOf(table("""
-      git --upload-pack --receive-pack --exec -c --config --config-env --ext-diff --output --open-files-in-pager -O
+  private static final Map<String, List<String>> OPTIONS = table("""
+      git --upload-pack --receive-pack --exec -c --config-env --ext-diff --output --open-files-in-pager -O
       hg --config --debugger
       svn --config-option --diff-cmd --diff3-cmd --editor-cmd
       ssh -o -F -S
       scp -o -F -S
       sftp -o -F -S
+      su,runuser,script -c --command
       rsync -e --rsh --rsync-path
       tar --checkpoint-action --to-command -I --use-compress-program --rsh-command -F --info-script --new-volume-script
       zip -T --unzip-command
@@ -94,14 +97,14 @@ record CommandLine(List<String> words, int program, int option, int script, int 
       sendmail -C -X -O
       chrome --gpu-launcher --renderer-cmd-prefix --utility-cmd-prefix --browser-subprocess-path
       chromium --gpu-launcher --renderer-cmd-prefix --utility-cmd-prefix --browser-subprocess-path
-      """));
+      """);
 
   static CommandLine of(List<String> words) {
     int program = 0;
     for (int next = 0; next < words.size(); ) {
       program = next;
       // The variables that are set for a program stand in front of it.
-      while (program + 1 < words.size() && isAssignment(words.get(program))) program++;
+      while (program + 1 < words.size() && ASSIGNMENT.matcher(words.get(program)).lookingAt()) program++;
       Runner known = runner(words.get(program));
       next = known != null && known.language == null ? known.behind(words, program).word : words.size();
     }
@@ -112,8 +115,8 @@ record CommandLine(List<String> words, int program, int option, int script, int 
       Behind behind = known.behind(words, at);
       // A word such as script may also be what another program looks for.
       boolean isRun = at == program || !known.has("~");
-      boolean isCode = (behind.says == Runner.CODE || behind.says > 0) && isRun || at == program && known.has("+") && behind.says == Runner.NOTHING;
-      if (isCode && behind.word <= last) return new CommandLine(words, program, behind.option, behind.word, Math.max(0, behind.says), known.has("..") ? last : behind.word, known.language, known(words, program));
+      boolean isCode = behind.says == '=' && isRun || at == program && known.has("+") && behind.says == ' ';
+      if (isCode && behind.word <= last) return new CommandLine(words, program, behind.option, behind.word, behind.from, known.has("..") ? last : behind.word, known.language, known(words, program));
     }
     return new CommandLine(words, program, -1, -1, 0, -1, null, known(words, program));
   }
@@ -122,7 +125,7 @@ record CommandLine(List<String> words, int program, int option, int script, int 
     var known = new HashMap<String, Integer>();
     for (int i = program; i < words.size(); i++) {
       String name = name(words.get(i));
-      if (OPTIONS.containsKey(name) || RUNNERS.containsKey(name) && RUNNERS.get(name).has("~")) known.putIfAbsent(name, i);
+      if (OPTIONS.containsKey(name)) known.putIfAbsent(name, i);
     }
     return known;
   }
@@ -135,7 +138,7 @@ record CommandLine(List<String> words, int program, int option, int script, int 
 
   /** The script from word number {@code begin} to {@code end}, without the option that may stand in the first one. */
   String script(int begin, int end) {
-    return String.join(" ", words.subList(begin, end)).substring(begin == script && begin < end ? from : 0);
+    return String.join(" ", words.subList(begin, end)).substring(begin == script ? from : 0);
   }
 
   /** The file that holds the code, or null when the command holds it, or none is known. */
@@ -174,119 +177,101 @@ record CommandLine(List<String> words, int program, int option, int script, int 
   }
 
   private boolean isOption(int index) {
-    String option = words.get(index);
+    String word = words.get(index);
     for (Map.Entry<String, Integer> each : known.entrySet()) {
-      if (each.getValue() >= index) continue;
-      Runner runner = RUNNERS.get(each.getKey());
-      // The last one counts that says what to run.
-      if (runner != null && runner.has("~") && runner.isOption(option) && runner.meaning(option) > 0) return true;
-      for (String dangerous : OPTIONS.getOrDefault(each.getKey(), List.of())) if (isOption(option, dangerous)) return true;
+      Option option = each.getValue() < index ? new Runner(null, OPTIONS.get(each.getKey())).option(word) : null;
+      // What somebody sends may begin with a dash and say something else.
+      if (option != null && (option.name.length() > 2 || word.substring(1, option.value).chars().allMatch(Character::isLetter))) return true;
     }
     return false;
   }
 
-  private static boolean isOption(String word, String option) {
-    if (word.length() < 2 || word.charAt(0) != '-') return false;
-    int end = option.length();
-    if (word.startsWith(option) && (word.length() == end || "=:".indexOf(word.charAt(end)) >= 0)) return true;
-    // A long option may be cut short.
-    int equals = word.indexOf('=') < 0 ? word.length() : word.indexOf('=');
-    if (equals > 3 && option.startsWith("--") && option.startsWith(word.substring(0, equals))) return true;
-    // One of a single letter may stand behind others, and its value follows it directly.
-    for (int i = 1; end == 2 && i < word.length() && Character.isLetter(word.charAt(i)); i++) if (word.charAt(i) == option.charAt(1)) return true;
-    return false;
-  }
+  /** @param value where its value begins in the word that it stands in, which is the end when that is the next word */
+  private record Option(String name, int value) {}
 
   /**
-   * @param says what the options announce that stand in front of word number {@code word}, or where the code begins in it
-   * @param option the number of the one that does, or -1
+   * @param word the first word that belongs to no option, or that holds code
+   * @param says the sign of the option in front of it, or a blank
+   * @param from where the code begins in it
+   * @param option the number of that option, or -1
    */
-  private record Behind(int word, int says, int option) {}
+  private record Behind(int word, char says, int from, int option) {}
 
-  /** @param options what each option announces, and the signs that say something about the program */
-  private record Runner(Language language, Map<String, Integer> options) {
-    static final int NOTHING = 0;
-    static final int VALUE = -1;
-    static final int CODE = -2;
-    static final int FILE = -3;
+  /** @param options the options of a program and the signs that say something about it, as the table has them */
+  private record Runner(Language language, List<String> options) {
 
     boolean has(String sign) {
-      return options.containsKey(sign);
+      return options.contains(sign);
     }
 
-    boolean isOption(String word) {
+    private boolean isOption(String word) {
       return word.length() > 1 && ("-+".indexOf(word.charAt(0)) >= 0 || word.charAt(0) == '/' && language == Language.WINDOWS_SHELL);
     }
 
-    /** The first word behind number {@code at} that belongs to no option, or that holds code. */
+    /** What follows word number {@code at}. */
     Behind behind(List<String> words, int at) {
       int others = has("*") ? 1 : 0;
-      int says = NOTHING;
-      int option = -1;
+      char says = ' ';
+      int last = -1;
       for (at++; at < words.size(); at++) {
         String word = words.get(at);
         if (!isOption(word)) {
-          if (says != NOTHING || !has("~") && others-- == 0) break;
+          if (says != ' ' || !has("~") && others-- == 0) break;
           continue;
         }
         int here = at;
-        for (String each : has("&") && !word.startsWith("--") ? letters(word) : List.of(word)) {
-          int meaning = meaning(each);
-          if (meaning > 0) return new Behind(at, meaning, at);
-          if (meaning == VALUE) {
+        boolean isEachLetter = has("&") && !word.startsWith("--");
+        for (String each : isEachLetter ? word.substring(1).chars().mapToObj(c -> "" + word.charAt(0) + (char) c).collect(Collectors.toList()) : List.of(word)) {
+          Option option = option(each);
+          if (option == null) continue;
+          char sign = option.name.charAt(0);
+          if (option.value < each.length()) {
+            if (sign == '=') return new Behind(at, sign, option.value, at);
+          } else if ("=<".indexOf(sign) < 0) {
             at++;
-          } else if (meaning != NOTHING) {
-            says = meaning;
-            option = here;
+          } else {
+            says = sign;
+            last = here;
           }
         }
       }
-      return new Behind(Math.min(at, words.size()), says, option);
+      return new Behind(Math.min(at, words.size()), says, 0, last);
     }
 
-    private static List<String> letters(String word) {
-      var letters = new ArrayList<String>();
-      for (int i = 1; i < word.length(); i++) letters.add("" + word.charAt(0) + word.charAt(i));
-      return letters;
-    }
-
-    /** What the option announces, or where the code begins when that follows in the same word. */
-    int meaning(String word) {
-      boolean isForWindows = language == Language.WINDOWS_SHELL || language == Language.POWERSHELL;
-      String option = isForWindows ? Index.fold(word) : word;
-      if (options.containsKey(option)) return options.get(option);
-      if (option.length() > 2 && (option.startsWith("--") || language == Language.POWERSHELL)) {
-        // A long option may be cut short.
-        int equals = option.indexOf('=');
-        String name = equals < 0 ? option : option.substring(0, equals);
-        for (Map.Entry<String, Integer> each : options.entrySet()) if (each.getKey().startsWith(name)) return equals < 0 ? each.getValue() : each.getValue() == CODE ? equals + 1 : NOTHING;
-        return NOTHING;
+    /** The option that the word is, as the table has it, or null. */
+    Option option(String word) {
+      boolean isPowershell = language == Language.POWERSHELL;
+      String written = isPowershell || language == Language.WINDOWS_SHELL ? Index.fold(word) : word;
+      boolean isLong = written.startsWith("--");
+      String given = written.split("=", 2)[0];
+      for (String option : options) {
+        String name = name(option);
+        // A long option may be cut short, and in PowerShell any other.
+        boolean isShort = (isLong && given.length() > 2 || isPowershell) && name.startsWith(given);
+        if (isShort || name.length() > 2 && name.equals(given)) return new Option(option, Math.min(written.length(), given.length() + 1));
+        if (language == null && written.startsWith(name + ':')) return new Option(option, name.length());
       }
       // Several of a single letter may stand together. What the last one takes follows there, or is the next word.
-      for (int i = 1; i < option.length(); i++) {
-        Integer meaning = options.get("" + option.charAt(0) + option.charAt(i));
-        if (meaning != null) return i == option.length() - 1 ? meaning : meaning == CODE ? i + 1 : NOTHING;
+      for (int i = 1; !isPowershell && !isLong && i < written.length(); i++) {
+        for (String option : options) if (name(option).equals("" + written.charAt(0) + written.charAt(i))) return new Option(option, i + 1);
       }
-      return NOTHING;
+      return null;
+    }
+
+    private static String name(String option) {
+      return "=<".indexOf(option.charAt(0)) < 0 ? option : option.substring(1);
     }
   }
 
-  /** What is known of the program at {@code path}, or null. */
+  /** What is known of the program at {@code path} that runs others, or null. */
   private static Runner runner(String path) {
-    return RUNNERS.get(name(path));
+    List<String> known = RUNNERS.get(name(path));
+    return known == null ? null : new Runner(known.get(0).equals("PROGRAM") ? null : Language.valueOf(known.get(0)), known.subList(1, known.size()));
   }
 
   /** Whether a word behind another program may name one to start, and not a directory that is called like it. Programs lie where they are looked for. */
   private static boolean isInstalled(String path) {
-    int slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
-    return slash < 0 || path.startsWith("bin", slash - 3) || path.regionMatches(true, path.length() - 4, ".exe", 0, 4);
-  }
-
-  /** Whether the word sets a variable, as in {@code LANG=C}. */
-  private static boolean isAssignment(String word) {
-    int end = 0;
-    while (end < word.length() && Part.isWordCharacter(word.charAt(end))) end++;
-    return end > 0 && word.startsWith("=", end);
+    return Index.fold(path).matches("(?s)(?:.*bin/)?[^/]*|.*\\.exe");
   }
 
   /** The program's name without its directory, the suffix that Windows adds and the version that may follow it, as in {@code python3.12}. */
@@ -297,26 +282,12 @@ record CommandLine(List<String> words, int program, int option, int script, int 
     return name.substring(0, end);
   }
 
-  private static Map<String, Runner> read(String lines) {
-    var runners = new HashMap<String, Runner>();
-    for (String line : lines.split("\n")) {
-      String[] words = line.split(" ");
-      var options = new LinkedHashMap<String, Integer>();
-      for (int i = 2; i < words.length; i++) {
-        int meaning = words[i].startsWith("=") ? Runner.CODE : words[i].startsWith("<") ? Runner.FILE : Runner.VALUE;
-        options.put(meaning == Runner.VALUE ? words[i] : words[i].substring(1), meaning);
-      }
-      var runner = new Runner(words[0].equals("PROGRAM") ? null : Language.valueOf(words[0]), options);
-      for (String name : words[1].split(",")) runners.put(name, runner);
-    }
-    return Map.copyOf(runners);
-  }
-
+  /** Each line has the names of programs, and what is known of them. */
   private static Map<String, List<String>> table(String lines) {
     var table = new HashMap<String, List<String>>();
     for (String line : lines.split("\n")) {
       List<String> words = List.of(line.split(" "));
-      table.put(words.get(0), words.subList(1, words.size()));
+      for (String name : words.get(0).split(",")) table.put(name, words.subList(1, words.size()));
     }
     return table;
   }

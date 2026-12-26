@@ -149,6 +149,9 @@ class CallerTest extends ProgramTest {
       assertEquals(Caller.LET_IN, client().caller());
     });
     assertEquals(Caller.NOT_KNOWN, caller(page()));
+    // A thread that serves nobody asks as well, and there are many of those.
+    OhMyRaspHooks.afterMirthLogin();
+    assertEquals(Caller.NOT_KNOWN, OhMyRaspHooks.currentRequest().caller());
   }
 
   /** A request as Dependency-Track's filter gets it, with what versions 4 and 5 keep there of whoever sent it. */

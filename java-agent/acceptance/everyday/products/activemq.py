@@ -4,6 +4,7 @@ import re
 import socket
 import urllib.parse
 
+IMAGE = "apache/activemq-classic:6.2.0"
 TEXT = "O'Brien & Sons: a < b, 50% off; <order id=\"1\"/> ${name} -- today | only"
 BROKER = "org.apache.activemq:brokerName=localhost,type=Broker"
 
@@ -28,8 +29,8 @@ class Stomp:
 
 
 def use(product):
-    other = product.machine("other", "apache/activemq-classic:6.2.0")
-    product.start("apache/activemq-classic:6.2.0", 8161, ready="/admin/", status=401)
+    other = product.machine("other", IMAGE)
+    product.start(IMAGE, 8161, ready="/admin/", status=401)
 
     product.does("lets its administrator in, who mistypes the password first")
     product.user("admin:admim").get("/admin/", expect=401)
@@ -66,6 +67,17 @@ def use(product):
     shop.says("SUBSCRIBE", {"id": "1", "destination": "/queue/shop.stomp", "selector": "name = 'O''Brien' AND price > 3"})
     shop.says("SEND", {"destination": "/queue/shop.stomp", "name": "O'Brien", "price": "5", "page": f"http://{other}:8161/orders?id=1"}, TEXT)
     assert "50% off" in shop.hears("MESSAGE")
+
+    # The protocol of Java programs, which names the classes of what it carries.
+    product.does("passes messages between Java programs on somebody's own machine")
+    product.machine("home", IMAGE, "infinity", options=("--network", "ohmyrasp-everyday-outside", "--entrypoint", "sleep"))
+    product.within("home", "sh", "-c", "cat > /tmp/order.txt", stdin=TEXT.encode())
+    way = ("--brokerUrl", f"tcp://{urllib.parse.urlsplit(product.base).hostname}:61616", "--user", "admin", "--password", "admin", "--destination", "queue://shop.java", "--messageCount", "3")
+    product.within("home", "/opt/apache-activemq/bin/activemq", "producer", *way, "--payloadUrl", "file:/tmp/order.txt", seconds=1)
+    first = re.search(r'message\.jsp\?id=([^&"]+)', admin.get("/admin/browse.jsp?JMSDestination=shop.java").text).group(1)
+    admin.get(f"/admin/message.jsp?id={first}&JMSDestination=shop.java", says="50% off")
+    heard = product.within("home", "/opt/apache-activemq/bin/activemq", "consumer", *way, seconds=1)
+    assert "Consumed: 3 messages" in heard, heard[-1500:]
 
     product.does("answers its administrator's program about messages")
 

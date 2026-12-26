@@ -72,6 +72,7 @@ class DecodedTest {
   void aLetterThatJavaWritesByItsNumberIsFound() {
     assertTrue(sent("\\u0027 or 1=1").knows("' or 1=1"));
     assertTrue(sent("x\\uuu0027 or 1\\u003d1").knows("x' or 1=1"));
+    assertTrue(sent("1\\u003D1 or a\\u0000b").knows("1=1 or a\0b"));
     // These four digits are a number.
     assertTrue(sent("\\u0027 or 2026=2026").knows("' or 2026=2026"));
     // An engine that undoes this is handed most of its texts without any.
@@ -95,6 +96,8 @@ class DecodedTest {
   @Test
   void theShortestCommandInBase64IsFound() {
     start("id").sends("form c", base64("id")).isBlocked(Choice.START_PROGRAM);
+    // Without a sign at its end a short word is a word.
+    assertNull(Decoded.base64("aWQ7"));
   }
 
   @Test

@@ -256,8 +256,10 @@ final class Breakages {
       if (made.equals("table") && entries.size() == 1 && entries.get(0) instanceof LiteralTree lines && lines.getValue() instanceof String words) {
         int first = found.size();
         for (String line : words.split("\n")) {
-          String program = line.split(" ")[0];
-          for (String word : line.split(" ")) add("without " + (word.equals(program) ? program : program + " " + word), false);
+          List<String> options = List.of(line.split(" "));
+          String[] programs = options.get(0).split(",");
+          for (String program : programs) add("without " + program, false);
+          for (String option : options.subList(1, options.size())) add("without " + programs[0] + " " + option, false);
         }
         wrap(call, "Broken.table(" + first + ", " + source.substring(start(lines), end(lines)) + ", ", ")");
         return true;

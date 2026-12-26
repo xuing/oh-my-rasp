@@ -87,7 +87,8 @@ final class Copy {
   void find(Input input, Picks mayPick, Found found) {
     Words sent = Words.of(input.text());
     var common = new ArrayList<Stretch>();
-    operand.findShared(sent.words, (here, there, size) -> common.add(new Stretch(here, there, size)));
+    // Short ones count, too, when they stand between the others in both.
+    operand.findShared(sent.words, Operand.STRETCH, (here, there, size) -> common.add(new Stretch(here, there, size)));
     operand.forget();
     int size = 0;
     TreeMap<Integer, Stretch> row = inOrder(sent, common);
@@ -134,7 +135,10 @@ final class Copy {
 
   /** Whether a line of the program ends between the two, and none of what was sent. Then he did not write the one behind the other. */
   private boolean isApart(Stretch before, Stretch behind, Words sent) {
-    return program.end(before.end() - 1) <= behind.here && sent.end(before.endThere() - 1) > behind.there;
+    // Many lines end alike, with a bracket. Then what follows begins with the end of one line in the program, and of another one in what was sent.
+    int rest = sent.end(behind.there) - behind.there;
+    if (rest >= behind.size || program.end(behind.here) - behind.here != rest) rest = 0;
+    return program.end(before.end() - 1) <= behind.here && sent.end(before.endThere() - 1) > behind.there + rest;
   }
 
   private void find(Input input, List<Stretch> together, boolean isMost, Words sent, Picks mayPick, Found found) {

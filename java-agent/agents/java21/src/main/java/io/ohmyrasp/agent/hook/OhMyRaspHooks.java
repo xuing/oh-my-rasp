@@ -46,6 +46,7 @@ public final class OhMyRaspHooks {
 
   public static Object enterRequest(Object request, Object response) { return inactive() ? null : RequestHooks.enter(request, response); }
   public static boolean isRefused(Object entered) { return entered == RequestHooks.REFUSED; }
+  public static void beforeServlet() { if (!inactive()) RequestHooks.reachesServlet(); }
   public static void exitRequest(Object entered) { if (entered != null) RequestHooks.exit(entered); }
   public static void beforeForward(String page) { if (!inactive()) RequestHooks.forwarded(page); }
   public static void afterParameterAccess(Object result, Object request, String name) { if (!inactive()) RequestHooks.parametersRead(result, request, name); }

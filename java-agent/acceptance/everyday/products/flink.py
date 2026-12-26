@@ -3,6 +3,11 @@ import time
 
 IMAGE = "flink:2.3.1-java21"
 WORDS = "Tea and cups at O'Brien & Sons\n50% off; today only, a < b\nC:\\Program Files\\x and ../tea ${name}\n"
+TYPED = b"""SET 'execution.runtime-mode' = 'batch';
+SET 'sql-client.execution.result-mode' = 'tableau';
+SELECT kind, COUNT(*) AS how_many FROM (VALUES ('tea; it''s'), ('tea; it''s'), ('cup')) AS g(kind) GROUP BY kind;
+QUIT;
+"""
 # As in the publisher's own guide: one machine with all three parts of the cluster. Each gets the agent.
 START = """export FLINK_ENV_JAVA_OPTS_JM="$AGENT" FLINK_ENV_JAVA_OPTS_TM="$AGENT" FLINK_ENV_JAVA_OPTS_SQL_GATEWAY="$AGENT"
 bin/taskmanager.sh start && bin/sql-gateway.sh start -Dsql-gateway.endpoint.rest.address=0.0.0.0 && exec bin/jobmanager.sh start-foreground"""
@@ -113,6 +118,22 @@ FROM goods WHERE name LIKE '%O''Brien%' OR size BETWEEN 5 AND 9 ORDER BY price D
     user_error = ann.post(f"{sql.at}/statements", data={"statement": "SELEC name FROM goods"}).json()["operationHandle"]
     ann.get(f"{sql.at}/operations/{user_error}/result/0?rowFormat=JSON", expect=(200, 500))
     ann.ask("DELETE", sql.at)
+
+    # Most people start their programs like this. The client works out the plan and sends it as a serialized object, together with the program.
+    product.does("runs programs from the command line on somebody's own machine")
+    server = product.base.split("//")[1]
+    product.machine("home", IMAGE, "sleep", "infinity", options=("--network", "ohmyrasp-everyday-outside"))
+    def types(*command, says="", stdin=b""):
+        said = product.within("home", *command, stdin=stdin, seconds=1)
+        assert says in said, (command, said[-1500:])
+        return said
+    types("flink", "run", "-m", server, "examples/streaming/WordCount.jar", "--input", "/tmp/words.txt", "--output", "file:///tmp/counted-at-home", says="has finished")
+    assert "(tea,2)" in product.within("", "sh", "-c", "cat $(find /tmp/counted-at-home -type f)")
+    job = types("flink", "run", "-d", "-m", server, "examples/streaming/TopSpeedWindowing.jar", says="JobID").split("JobID ")[1].split()[0]
+    types("flink", "list", "-m", server, says=job)
+    types("flink", "savepoint", "-m", server, job, "file:///tmp/savepoints-at-home", says="Savepoint completed")
+    types("flink", "cancel", "-m", server, job, says="Cancelled job")
+    types("sql-client.sh", "gateway", "--endpoint", server.replace(":8081", ":8083"), stdin=TYPED, says="tea; it's")
 
     product.does("removes a program")
     ann.ask("DELETE", f"/jars/{brought['WordCount']}")

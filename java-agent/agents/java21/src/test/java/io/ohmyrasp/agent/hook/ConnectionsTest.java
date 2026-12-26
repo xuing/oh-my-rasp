@@ -431,6 +431,32 @@ class ConnectionsTest extends ProgramTest {
     assertEquals(List.of(isLetIn ? "connect_private log" : "connect_private block"), events());
   }
 
+  /**
+   * The command line of Jenkins opens a WebSocket with a name and a password, and nothing that it sends through that has them
+   * again. The jobs that it makes run in threads of their own. A page of another site can open one in the name of whoever looks at it.
+   */
+  @ParameterizedTest
+  @CsvSource({"ann, same-origin, true", "ann, , true", "ann, cross-site, false", ", , false"})
+  void whoeverOpensASocketSendsWhatComesThroughIt(String name, String site, boolean isLetIn) {
+    var client = new InetSocketAddress("192.0.2.1", 5200 + (name + site).hashCode() % 90);
+    String script = "tar -cf /srv/out/" + name + "-" + site + ".tar /srv/tea; date";
+    byte[] says = ("job: " + script + "\n").getBytes(StandardCharsets.UTF_8);
+    var message = new ByteArrayOutputStream();
+    message.writeBytes("GET /cli/ws HTTP/1.1\r\nHost: shop\r\nUpgrade: websocket\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+    message.writeBytes(new byte[] {(byte) 0x82, (byte) (0x80 | says.length), 0, 0, 0, 0});
+    message.writeBytes(says);
+    arrivesFrom(client, message.toByteArray());
+    var opens = FakeRequest.get("/cli/ws").from(client.getHostString(), client.getPort()).header("Upgrade", "websocket").user(name);
+    if (site != null) opens.header("Sec-Fetch-Site", site);
+    serve(opens, () -> {});
+    Executable builds = () -> OhMyRaspHooks.beforeStart(new String[] {"/bin/sh", "-c", script});
+    CompletableFuture.runAsync(() -> {
+      if (isLetIn) allowed(builds);
+      else refused(builds);
+    }).join();
+    assertEquals(List.of(isLetIn ? "run_script log" : "run_script block"), events());
+  }
+
   /** A request to Kestra, which is built on Micronaut and has no servlets. */
   public record ToKestra(InetSocketAddress getRemoteAddress, URI getUri) {}
 
@@ -473,32 +499,6 @@ class ConnectionsTest extends ProgramTest {
       else refused(asks);
     }).join();
     assertEquals(List.of(isLetIn ? "connect_private log" : "connect_private block"), events());
-  }
-
-  /**
-   * The command line of Jenkins opens a WebSocket with a name and a password, and nothing that it sends through that has them
-   * again. The jobs that it makes run in threads of their own. A page of another site can open one in the name of whoever looks at it.
-   */
-  @ParameterizedTest
-  @CsvSource({"ann, same-origin, true", "ann, , true", "ann, cross-site, false", ", , false"})
-  void whoeverOpensASocketSendsWhatComesThroughIt(String name, String site, boolean isLetIn) {
-    var client = new InetSocketAddress("192.0.2.1", 5200 + (name + site).hashCode() % 90);
-    String script = "tar -cf /srv/out/" + name + "-" + site + ".tar /srv/tea; date";
-    byte[] says = ("job: " + script + "\n").getBytes(StandardCharsets.UTF_8);
-    var message = new ByteArrayOutputStream();
-    message.writeBytes("GET /cli/ws HTTP/1.1\r\nHost: shop\r\nUpgrade: websocket\r\n\r\n".getBytes(StandardCharsets.UTF_8));
-    message.writeBytes(new byte[] {(byte) 0x82, (byte) (0x80 | says.length), 0, 0, 0, 0});
-    message.writeBytes(says);
-    arrivesFrom(client, message.toByteArray());
-    var opens = FakeRequest.get("/cli/ws").from(client.getHostString(), client.getPort()).header("Upgrade", "websocket").user(name);
-    if (site != null) opens.header("Sec-Fetch-Site", site);
-    serve(opens, () -> {});
-    Executable builds = () -> OhMyRaspHooks.beforeStart(new String[] {"/bin/sh", "-c", script});
-    CompletableFuture.runAsync(() -> {
-      if (isLetIn) allowed(builds);
-      else refused(builds);
-    }).join();
-    assertEquals(List.of(isLetIn ? "run_script log" : "run_script block"), events());
   }
 
   /** What GlassFish hands out counts as much as a password. */

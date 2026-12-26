@@ -311,16 +311,19 @@ class Product:
         docker("create", "--name", self.container, "--network", OUTSIDE[0], *mounts, *(f"--env={key}={value}" for key, value in settings.items()), *options, image, *args)
         docker("network", "connect", INSIDE[0], self.container)
         docker("start", self.container)
-        address = docker("inspect", "-f", "{{(index .NetworkSettings.Networks \"" + OUTSIDE[0] + "\").IPAddress}}", self.container)
-        self.base = f"{scheme}://{address}:{port}"
+        self.scheme, self.port = scheme, port
         self.wait(ready, status, seconds)
 
     def wait(self, path: str, status: int | tuple[int, ...] = 200, seconds: int = 420) -> None:
+        """Waits until the product answers at `path`. When it starts again, Docker may give it another address."""
         end = time.time() + seconds
         last = ""
         while time.time() < end:
-            if docker("inspect", "-f", "{{.State.Running}}", self.container) != "true":
+            running, address = docker("inspect", "-f", "{{.State.Running}}/{{(index .NetworkSettings.Networks \"" + OUTSIDE[0] + "\").IPAddress}}", self.container).split("/")
+            if running != "true":
                 raise Refused("it ended while it started")
+            if address[:1].isdigit():
+                self.base = f"{self.scheme}://{address}:{self.port}"
             try:
                 self.user().get(path, expect=status)
                 return

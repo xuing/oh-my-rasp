@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.core;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /** What the place of a file says about it. */
 final class Places {
@@ -34,6 +35,12 @@ final class Places {
 
   /** Where a web application keeps what its clients may not see. The application itself reads there all the time. */
   private static final List<String> HIDDEN = List.of("**/web-inf/", "**/meta-inf/", "**/boot-inf/");
+
+  /**
+   * The beginning of a path that goes from the root of a disk through a directory, in one case. Behind a name or a dot a relative
+   * one goes on, and behind a protocol of the web stands no path of a disk. A name may have a blank in it, and none in front.
+   */
+  private static final Pattern FROM_ROOT = Pattern.compile("/(?:(?<![\\p{L}\\p{Nd}_.~)}/:-]/)|(?<=\\p{L}:/)(?<!(?:https?|wss?):/))/*+(?! )[^<>|:/]++/");
 
   private Places() {}
 
@@ -117,31 +124,7 @@ final class Places {
 
   /** Whether a text in one case may hold a path that goes from the root of a disk through a directory. */
   static boolean holdsPath(String text) {
-    for (int at = 0; at + 2 < text.length(); at++) {
-      if (!isSeparator(text.charAt(at))) continue;
-      int name = at;
-      while (name < text.length() && isSeparator(text.charAt(name))) name++;
-      int end = name;
-      // A name may have a blank in it, and none in front.
-      while (end < text.length() && text.charAt(end) >= (end > name ? ' ' : '!') && "<>|:".indexOf(text.charAt(end)) < 0 && !isSeparator(text.charAt(end))) end++;
-      if (end < text.length() && isSeparator(text.charAt(end)) && beginsPath(text, at)) return true;
-      at = end - 1;
-    }
-    return false;
-  }
-
-  /** Whether a path begins with the slash at {@code at}, and it is no relative one that goes on there. */
-  private static boolean beginsPath(String text, int at) {
-    if (at == 0) return true;
-    char before = text.charAt(at - 1);
-    if (before == ':') return at > 1 && Character.isLetter(text.charAt(at - 2)) && !isWeb(text, at);
-    return !Part.isWordCharacter(before) && ".-~)}".indexOf(before) < 0;
-  }
-
-  /** Whether the address of a page or of a service begins in front of {@code at}, however many slashes follow. */
-  private static boolean isWeb(String text, int at) {
-    for (String scheme : new String[] {"http:", "https:", "ws:", "wss:"}) if (text.startsWith(scheme, at - scheme.length())) return true;
-    return false;
+    return FROM_ROOT.matcher(text).find();
   }
 
   static boolean isSeparator(char c) {
@@ -168,18 +151,7 @@ final class Places {
 
   /** Whether a path goes above the place it starts from. */
   static boolean climbs(String path) {
-    if (path.indexOf("..") < 0) return false;
-    int depth = 0;
-    int from = 0;
-    for (int at = 0; at <= path.length(); at++) {
-      if (at < path.length() && path.charAt(at) != '/' && path.charAt(at) != '\\') continue;
-      int size = at - from;
-      if (size == 2 && path.startsWith("..", from)) depth--;
-      else if (size > 0 && !(size == 1 && path.charAt(from) == '.')) depth++;
-      if (depth < 0) return true;
-      from = at + 1;
-    }
-    return false;
+    return path.contains("..") && (straight("./" + path) + '/').startsWith("../");
   }
 
   /**
@@ -187,7 +159,7 @@ final class Places {
    * one directory, leads out of the one it stands in, or gives the file its name.
    */
   static boolean choosesFile(String path, Part part) {
-    return choosesDirectory(path, part) || part.covers(path.length() - name(path).length(), path.length()) && !part.isWordOf(path);
+    return choosesDirectory(path, part) || part.to() == path.length() && part.size() >= name(path).length() && !part.isWordOf(path);
   }
 
   /** Whether the part decides where the file lies. In a directory that the program wrote, a name only says which of the files there it is. */
@@ -199,7 +171,8 @@ final class Places {
 
   /** The last name of the path. */
   static String name(String path) {
-    return path.substring(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+    String name = path.substring(path.lastIndexOf('/') + 1);
+    return name.substring(name.lastIndexOf('\\') + 1);
   }
 
   /** Whether the path goes through more than one directory. */

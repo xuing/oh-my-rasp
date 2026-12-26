@@ -154,6 +154,10 @@ scp -S
 sftp -o
 sftp -F
 sftp -S
+su -c
+su --command
+runuser -c
+script -c
 rsync -e
 rsync --rsh
 rsync --rsync-path

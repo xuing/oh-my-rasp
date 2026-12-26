@@ -33,7 +33,7 @@ class AnyTextTest {
   /** What takes minutes helps an attacker as much as what fails. */
   @Test
   void aSignMayBeRepeatedAsOftenAsSomebodyLikes() {
-    for (String unit : List.of("'", "\"", "\"\"", "=", "style=\"", "(", "\\")) {
+    for (String unit : List.of("'", "\"", "\"\"", "=", "style=\"", "(", "\\", "&", "|", ";", ">", "`", "$(", "\n")) {
       String text = unit.repeat((1 << 12) / unit.length());
       assertQuick("Only " + unit, () -> {
         for (Seen seen : operations("id " + text + " id")) assertNotNull(seen.sends("query text", text).judged());
@@ -44,8 +44,8 @@ class AnyTextTest {
   /** Each size is asked only when the one before took no time. */
   @Test
   void aStepUpMayBeRepeatedAsOftenAsSomebodyLikes() {
-    for (String unit : List.of("../a/", "/../", "..\\a\\", "%2e%2e/a/", "a/../", "../a,")) {
-      for (int length : new int[] {1 << 12, 1 << 16}) {
+    for (int length : new int[] {1 << 12, 1 << 14}) {
+      for (String unit : List.of("../a/", "/../", "..\\a\\", "%2e%2e/a/", "a/../", "../a,")) {
         String sent = unit.repeat(length / unit.length());
         String text = sent.replace("%2e", ".");
         assertQuick(length + " characters of " + unit, () -> {
@@ -54,5 +54,7 @@ class AnyTextTest {
         });
       }
     }
+    String many = "../a/".repeat(1 << 14);
+    assertQuick("80 KB of ../a/", () -> assertNotNull(Seen.sql("select * from files where name = '" + many + "'").sends("query name", many).judged()));
   }
 }

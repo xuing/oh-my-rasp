@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 
 DRIVER = "https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.8/postgresql-42.7.8.jar"
 IMAGE = "quay.io/wildfly/wildfly:42.0.1.Final-jdk21"
-START = "/opt/jboss/wildfly/bin/add-user.sh -u ann -p Green-cups-1 --silent && exec /opt/jboss/wildfly/bin/standalone.sh -b 0.0.0.0 -bmanagement 0.0.0.0"
+START = "cd /opt/jboss/wildfly/bin && ./add-user.sh -u ann -p Green-cups-1 --silent && ./add-user.sh -a -u shop -p Green-cups-2 --silent && exec /opt/jboss/wildfly/bin/standalone.sh -b 0.0.0.0 -bmanagement 0.0.0.0"
 TOP = '<%@ page contentType="text/html; charset=UTF-8" import="java.sql.*, javax.naming.*, javax.sql.*" %><%! static String text(String s) { return s == null ? "" : s.replace("&", "&amp;").replace("<", "&lt;"); } %>'
 PAGES = {
     "META-INF/MANIFEST.MF": "Manifest-Version: 1.0\n",
@@ -19,6 +19,56 @@ PAGES = {
     "WEB-INF/end.jspf": "<p>It's open on <%= java.time.LocalDate.now() %></p>",
     "goods.jsp": TOP + """<% try (Connection c = ((DataSource) new InitialContext().lookup("java:/shop")).getConnection(); PreparedStatement s = c.prepareStatement("select name from goods where name like ? order by name")) {
       s.setString(1, "%" + request.getParameter("name") + "%"); ResultSet found = s.executeQuery(); while (found.next()) { %><li><%= text(found.getString(1)) %></li><% } } %>"""}
+
+# A program that others call as if it were on their machine. What they send are objects of the company's own classes.
+CALLED = {
+    "Teas.java": """package company;
+@jakarta.ejb.Remote
+public interface Teas {
+  Order order(Order wanted, java.util.Map<String, java.util.List<String>> more);
+  java.util.List<String> kinds(String like);
+}
+""",
+    "Order.java": """package company;
+public class Order implements java.io.Serializable {
+  private static final long serialVersionUID = 1;
+  public final String name;
+  public final java.math.BigDecimal price;
+  public final java.time.LocalDate day;
+  public final java.util.List<String> notes = new java.util.ArrayList<>();
+  public Order(String name, String price, java.time.LocalDate day) { this.name = name; this.price = new java.math.BigDecimal(price); this.day = day; }
+}
+""",
+    "TeasBean.java": """package company;
+@jakarta.ejb.Stateless
+public class TeasBean implements Teas {
+  @jakarta.annotation.Resource private jakarta.ejb.SessionContext who;
+  public Order order(Order wanted, java.util.Map<String, java.util.List<String>> more) {
+    wanted.notes.add(who.getCallerPrincipal().getName() + " ordered " + wanted.name + " with " + new java.util.TreeMap<>(more));
+    return wanted;
+  }
+  public java.util.List<String> kinds(String like) { if (like.isEmpty()) throw new IllegalArgumentException("no '" + like + "'"); return java.util.List.of("green " + like, "black; " + like); }
+}
+""",
+    "Call.java": """package company;
+import java.util.*;
+import javax.naming.*;
+public class Call {
+  public static void main(String[] a) throws Exception {
+    var asks = new Properties();
+    asks.put(Context.INITIAL_CONTEXT_FACTORY, "org.wildfly.naming.client.WildFlyInitialContextFactory");
+    asks.put(Context.PROVIDER_URL, "remote+http://" + a[0] + ":8080");
+    asks.put(Context.SECURITY_PRINCIPAL, "shop");
+    asks.put(Context.SECURITY_CREDENTIALS, "Green-cups-2");
+    var teas = (Teas) new InitialContext(asks).lookup("ejb:/tea/TeasBean!company.Teas");
+    for (int i = 0; i < 20; i++) {
+      Order got = teas.order(new Order("O'Brien & Sons: a < b, 50% off; ${name} " + i, "12.50", java.time.LocalDate.of(2026, 12, 26)), Map.of("where", List.of("name = 'x'", "/srv/tea/../cups"), "how", new ArrayList<>(List.of("cold"))));
+      if (i == 19) System.out.println(got.notes + " " + got.price + " " + got.day + " " + teas.kinds("tea"));
+    }
+    try { teas.kinds(""); } catch (Exception no) { System.out.println(no.getClass().getName() + " " + no.getMessage()); }
+  }
+}
+"""}
 
 
 def dmr(value):
@@ -126,3 +176,14 @@ def use(product):
     # WildFly deletes its files now, and plans.war has some of the same names.
     admin.does("undeploy", ("deployment", "tea shop.war"))
     visitor.get("/shop/", expect=404)
+
+    product.does("answers programs on other machines, which call it as if it were theirs")
+    made = product.compiled(CALLED, "$(find /opt/jboss/wildfly/modules/system/layers/base/jakarta -name 'jakarta.ejb-api*.jar' -o -name 'jakarta.annotation-api*.jar' | tr '\\n' ' ')")
+    product.within("", "sh", "-c", "cat > /tmp/tea.war", stdin=product.packed({"WEB-INF/classes/" + name: code for name, code in made.items() if "Call" not in name}))
+    product.within("", "/opt/jboss/wildfly/bin/jboss-cli.sh", "--connect", "--command=deploy /tmp/tea.war", seconds=1)
+    product.machine("shop", IMAGE, "sleep", "infinity")
+    for place, address in (("shop", product.container), ("home", server)):
+        for name in ("Teas", "Order", "Call"):
+            product.within(place, "sh", "-c", f"mkdir -p /tmp/call/company && cat > /tmp/call/company/{name}.class", stdin=made[f"company/{name}.class"])
+        said = product.within(place, "java", "-cp", "/tmp/call:/opt/jboss/wildfly/bin/client/jboss-client.jar", "company.Call", address, seconds=1)
+        assert "ordered O'Brien & Sons" in said and "no ''" in said, said[-900:]

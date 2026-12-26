@@ -50,6 +50,15 @@ class IndexTest {
     assertTrue(index.explains(script, date, date + 4));
     assertFalse(index.explains(script, second, second + 4));
     assertFalse(index.explains(script, 0, script.length()));
+    // However his text begins and ends.
+    for (String said : List.of("a -x", "a -x now", "date; a -x")) {
+      var other = new Index();
+      other.add("body", said);
+      other.ready();
+      for (String text : List.of("a -x", "a -x\n", "a -x now", "date; a -x")) assertTrue(other.explains(text, text.indexOf("-x"), text.indexOf("-x") + 2), said + " and " + text);
+      assertFalse(other.explains("b -x 7", 2, 4), said);
+      assertTrue(other.explains("\na -x\n", 0, 6), said);
+    }
     // Nobody compares so many lines with everything that he sent.
     String many = "date\n".repeat(2_000);
     assertTrue(index.explains(many, 0, 5_000));
@@ -191,11 +200,11 @@ class IndexTest {
   /** Programs open files all the time. Only somebody who sent a path can have chosen one, and most requests hold none. */
   @Test
   void aTextWithSlashesOrDotsIsNotAlwaysAPath() {
-    for (String text : new String[] {"/srv/report.txt", "C:\\shop\\report.txt", "file=C:/shop/report.txt", "copy /srv/report.txt", "yes/no /srv/report.txt"}) {
+    for (String text : new String[] {"//srv/report.txt", "/srv/report.txt", "C:\\shop\\report.txt", "file=C:/shop/report.txt", "copy /srv/report.txt", "yes/no /srv/report.txt"}) {
       assertTrue(new Written(text).all().namesFiles(), text);
     }
     for (String text : new String[] {
-        "/report.txt", "// see below", "yes/no/maybe", "yes / no / maybe", "24/12/2024", "http://example.com/a/b", "https://example.com/a/b", "ws://example.com/a/b", "wss://example.com/a/b",
+        "my_/srv/report.txt", "/report.txt", "// see below", "yes/no/maybe", "yes / no / maybe", "24/12/2024", "http://example.com/a/b", "https://example.com/a/b", "ws://example.com/a/b", "wss://example.com/a/b",
         "./srv/report.txt", "../srv/report.txt", "~/srv/report.txt", "12:/30/x", "${shop}/srv/report.txt", "$(shop)/srv/report.txt", "my-/srv/report.txt", "{\"page\":\"/help\",\"or\":\"tea/milk\"}",
         "{'page':'/help','or':'tea/milk'}", "/help<br/>", "</b>tea/milk", "/help|tea/milk", "a///"}) {
       assertFalse(new Written(text).all().namesFiles(), text);

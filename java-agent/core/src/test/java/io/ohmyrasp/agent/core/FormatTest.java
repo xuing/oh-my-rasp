@@ -192,6 +192,17 @@ class FormatTest {
     }
   }
 
+  /** Some scripts look like a document. They are still scripts, wherever the program puts them. */
+  @Test
+  void aScriptMayLookLikeADocument() {
+    for (String script : List.of("try:\n  shop.close(user.name())\nfinally:\n  shop.log(\"it's done\")", "# made by Kim\n  shop.close(user.name())\n  shop.log(\"it's done\")", "{\n  \"a\": shop.close(user.name()),\n  \"b\": shop.log(\"it's done\")\n}",
+        "[shop.close(user.name()),\n shop.log(\"it's done\")]", "\"a\" + shop.close(user.name())\nshop.log(\"it's done\") + \"b\"")) {
+      String there = "def run(msg):\n    " + script.replace("\n", "\n    ") + "\nrun(load())\n";
+      Seen.evaluate(Language.SCRIPT_HASH, there).sends("body", script).byStranger().isBlocked(Choice.WRITE_CODE);
+      Seen.evaluate(Language.SCRIPT_HASH, there).sends("body", script).byUser().isRecorded(Choice.WRITE_CODE);
+    }
+  }
+
   /** Whoever sends an ordinary value, and a program that quotes it, are never stopped. */
   @Test
   void ordinaryValuesPass() {

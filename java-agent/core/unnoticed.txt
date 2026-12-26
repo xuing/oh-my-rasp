@@ -15,6 +15,8 @@
 == Argument 0 is the program, so the script of a command is never argument 0.
 CommandLine.file: edge of script >= 0
 CommandLine.isScript: edge of script >= 0
+Commands.files: edge of line.script() < 0
+Commands.inScript: edge of option >= 0
 Start.isKnownAttack: edge of inline >= 0
 
 == The agent asks only about addresses of databases that begin with "jdbc:", so nothing else stands at their beginning.
@@ -25,11 +27,13 @@ Database.isKnownAttack: edge of script >= 0
 == It stands behind something else, so it is never the first character of the text: behind the bracket or the signs that open it, behind "://", behind "eyJ", or behind where the search begins.
 Address.hostAt: edge of end < 0
 Address.hostStart: edge of user < 0
+Commands.word: edge of word.indexOf(',') > 0
 Lexer.hole: edge of end >= 0
 Lexer.literal: edge of end < 0
 Lexer.next: edge of end < 0
 Lexer.next: edge of end >= 0
 Lexer.template: edge of end < 0
+Part.isLinesOf: edge of end < 0
 Places.hasDirectories: edge of resolve(path).indexOf('/', 1) > 0
 Places.suffix: edge of stream > 0
 Written.isToken: edge of text.indexOf('.', from) > 0
@@ -53,21 +57,24 @@ Decoded.unpacked: edge of (count = in.read(some)) > 0
 == At one of them stands a slash, the beginning of a comment or a value, and at the other a sign that sets or calls something.
 PageScript.runs: edge of from < last
 
+== What names the program is asked before, by other rules.
+CommandLine.runsCode: edge of index < program
+
 
 # 2. Where the two sides are equal, both ways lead to the same.
 
 == Nothing is left there to look at.
 Draft.Comparison.translation: edge of there < draft.size
+Index.explains: edge of line < to
 Lexer.template: edge of at < text.length()
 Part.each: edge of from < part.to
 Places.holdsPath: edge of at + 2 < text.length()
-Written.addClimbs: edge of at < piece.to
-Written.addClimbs: edge of from >= piece.to
 Written.addMarkup: edge of at < piece.to
 Written.addSettings: edge of equals < end
 Written.takeApart: edge of from < to (2)
 
 == The token that begins where the part ends is not in the part, and what follows asks whether it is.
+Commands.decidedBy: edge of tokens.list().get(i).from() < part.to()
 Evaluate.makesCode: edge of tokens.list().get(i).from() < part.to()
 PageScript.runs: edge of token(i).from() < part.to()
 Query.runsCode: edge of list.get(i).from() < part.to()
@@ -77,9 +84,6 @@ Index.add: edge of text.length() > LONGEST
 WebPath.hasSegmentOfDots: edge of end > at
 Written.addPieces: edge of end - from < piece.to - piece.from
 Written.addSettings: edge of equals < line
-
-== The search stops at the capital letter that stands there.
-Database.namesAnUnexpectedType: edge of word > dot + 1
 
 == The part begins with the name of the file, so it names no directory, and "/" alone is no private one.
 Places.namesPrivate: edge of part.from() >= name
@@ -131,6 +135,24 @@ Written.unquoted: edge of at + 4 < to
 == What decides in a text of two letters is the whole of it, and the first look has found who sent that.
 Index.findEach: edge of text.length() < 2
 
+== His text begins with the script, so he also wrote the name of its program, and another rule says that the script is his.
+Commands.inScript: edge of part.inKnown(script, 0) >= 0
+
+== A quote that is alone stands at the end of the script, so the part does not go on behind it.
+Commands.decidedBy: edge of to - from > 1
+
+== No sign that escapes stands in front of the token, or it would belong to it.
+Commands.escapesNext: edge of from > token.from()
+
+== Nothing stands behind it in his text, and nothing is found everywhere.
+Part.isMentioned: edge of end + 1 >= known.length()
+
+== No word goes on in front of the part, so the loop stops there either way.
+Part.sent: edge of to > from
+
+== What is left of the part there is empty, and nothing decides nothing.
+Part.touches: edge of this.from < to
+
 
 # 3. Only the time changes.
 
@@ -161,6 +183,11 @@ KnownAttack.namesCallback: edge of at - from > 6
 == The shape of a query says whether one like it was judged before. When the shapes of two differ, both are judged.
 Tokens.dropRepeated: edge of before >= 0
 
+== A value that is looked at in one more place of a row says nothing new there.
+Index.Rows.isInside: edge of from + step <= row[1] + length
+Index.Rows.repeats: edge of from + step + length <= text.length()
+Index.Rows.repeats: edge of from >= 0
+
 
 # 4. The program is the same, or nobody asks.
 
@@ -179,6 +206,7 @@ Tokens.shape: without "'"
 
 == The question that is asked there does not depend on who wrote the part.
 Database.whole: another Author.CONTENT
+Part.picks: another Author.OUTSIDE
 Tokens.all: another Author.UNKNOWN
 
 == The judge stops a known attack by itself and asks nobody whether he may decide it.
@@ -186,7 +214,6 @@ Choice.KNOWN_ATTACK: another Data.MAY_NOT
 
 == There are no quotes in a filter of LDAP, so nobody asks how one is written between them.
 Language.LDAP: not false
-Language.LDAP: not false (2)
 
 == The judge passes over what the program wrote and never asks what it may decide.
 Choice.when: another Action.ALLOW (3)
@@ -215,8 +242,18 @@ Choice.PAGE_GRAMMAR: another Data.MAY
 == The script that is at work stands in no header, so none of it is a return address.
 Content.holds: not false
 
+== Of a word that is made of several tokens only its place is asked, and whether it is a text in quotes.
+Commands.Command.extend: another Kind.WORD
+Commands.Command.extend: not true
+
+== Only a request asks for what the program remembers, so nobody asks whether data may.
+Choice.READ_MEMORY: another Data.MAY_NOT
+
+== When each value is asked by itself, whole values and pieces are looked for in the same way.
+Part.each: another Look.VALUES
+
 == The agent hands over no strings of the program when it asks whose work something is, so nothing depends on looking at them.
-Judge.asked: not false (3)
+Judge.asked: not false (4)
 
 
 # 5. The verdict changes only for something that does nothing.
@@ -257,20 +294,26 @@ Written.addMarkup: edge of close < piece.to
 Operand.findShared: edge of from < 0
 
 == Two sent texts explain the operand equally well. When the chosen one does not block, each is asked by itself, so it is blocked either way, and only the reason that the report names can be another one.
+Index.addClimb: edge of now.end.weight() > old.end.weight()
 Index.whole: edge of input.weight() <= best.weight()
 
 == The limit moves by one step, and it only has to be somewhere near: a name in DNS has at most 253 characters, unpacking stops 4 KB later, and a text is decoded once more or takes the last room.
 Address.isMoreThanHost: edge of from > least
+CommandLine.of: edge of at < Math.min(last, program + SEARCHED)
+Commands.isWhole: edge of i < MOST
 Decoded.unpacked: edge of whole.size() < most
 Draft.Comparison.filled: edge of left-- <= 0
 Draft.Comparison.filled: edge of next - behind < MOST
 Draft.Comparison.isSame: edge of left-- <= 0
 Draft.behindPlace: edge of behind - at < MOST
 Index.around: edge of around.size() < AROUND
+Index.explains: edge of ++lines > LINES
+Index.explains: edge of left > 0
 Index.isPiece: edge of 4 * length(value) <= 3 * sourceOf(value).text().length()
 Index.setOwn: edge of statements.size() < STATEMENTS
 Lexer.isLost: edge of misses > MOST
 Lexer.next: edge of within > MOST
+Part.isNoise: edge of known.length() < SURE
 Query.isStatement: edge of to - from <= LONGEST
 Show.isPutIn: edge of 4 * (part.to() - part.from()) > 3 * part.known().length()
 Written.addForm: edge of text.length() > room
@@ -286,6 +329,9 @@ Lexer.next: another Kind.TEXT
 
 == Behind an equals sign no other one sets anything, and a browser runs nothing of such a script.
 PageScript.isLookedFor: edge of i < first
+
+== He wrote all of the script but its first character, so it is his either way.
+Commands.begin: returns 0 for 0
 
 
 # 6. The place is wrong, so a test that notices the breakage would hold on to the mistake.
