@@ -119,6 +119,16 @@ public record Start(List<String> argv, List<String> settings, String script) imp
     return false;
   }
 
+  /** Many programs write a script into a file with a new name each time they run it. What is in there says what it does. */
+  @Override
+  public Object shape() {
+    List<Commands.Script> files = script == null ? List.of() : Commands.files(line());
+    if (files.size() != 1) return this;
+    var words = new ArrayList<>(argv);
+    words.replaceAll(word -> word.replace(files.get(0).path(), ""));
+    return new Start(words, settings, script);
+  }
+
   /** Whether the argument is a word that is the whole command, for this machine or for a shell. */
   @Override
   public boolean isWord(int index) {

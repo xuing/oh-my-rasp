@@ -71,6 +71,29 @@ class OperationTest {
     assertNotEquals(new Create("java.util.Date").shape(), new Create("java.util.Locale").shape());
   }
 
+  /** A build server writes its script into a new file each time. What is in there is still the same. */
+  @Test
+  void aScriptIsKnownByWhatIsInIt() {
+    String script = "npm ci\nnpm test";
+    Object known = new Start(List.of("sh", "-xe", "/tmp/build17.sh"), List.of(), script).shape();
+    assertEquals(known, new Start(List.of("sh", "-xe", "/tmp/build18.sh"), List.of(), script).shape());
+    assertNotEquals(known, new Start(List.of("sh", "-xe", "/tmp/build17.sh"), List.of(), script + "\nid").shape());
+    assertNotEquals(known, new Start(List.of("sh", "/tmp/build17.sh"), List.of(), script).shape());
+    assertNotEquals(known, new Start(List.of("sh", "-xe", "/tmp/build17.sh"), List.of("PATH=/tmp"), script).shape());
+    // Of two files we read one.
+    assertNotEquals(new Start(List.of("sh", "-c", "./a17.sh; ./b.sh"), List.of(), script).shape(), new Start(List.of("sh", "-c", "./a18.sh; ./b.sh"), List.of(), script).shape());
+    // Nobody read these.
+    assertNotEquals(new Start(List.of("sh", "/tmp/build17.sh"), List.of(), null).shape(), new Start(List.of("sh", "/tmp/build18.sh"), List.of(), null).shape());
+    assertEquals(written("/tmp/build17.sh", script), written("/tmp/more/build18.sh", script));
+    assertNotEquals(written("/tmp/build17.sh", script), written("/tmp/build17.sh", script + "\nid"));
+    for (String place : List.of("/etc/cron.daily/a.sh", "/home/kim/.bashrc", "shop/../../a.sh")) assertNotEquals(written(place, script), written("/tmp/build17.sh", script), place);
+    assertNotEquals(written("/srv/shop/a.jsp", "<%= 1 %>"), written("/srv/shop/b.jsp", "<%= 1 %>"));
+  }
+
+  private static Object written(String path, String text) {
+    return new UseFile(path, Use.WRITE, path.endsWith(".jsp") ? Kept.TO_RUN : Kept.NOT_KNOWN, text).shape();
+  }
+
   /** A word is in the code of most programs, so it is the program's own only where the running method holds it. A whole query is not. */
   @Test
   void aProgramMayKeepItsQueriesAndCommandsInAnotherPlace() {
