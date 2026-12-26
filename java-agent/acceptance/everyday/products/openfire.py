@@ -82,7 +82,7 @@ def use(product):
         return admin.post(page, form={**({"csrf": word.group(1)} if word else {}), **values}, files=files, expect=expect, says=says)
 
     product.does("sets it up in the browser, with the database of the company")
-    # Finding 20: the pool's threads are refused when the database is given by its number.
+    # The pool's threads open connections long after the installation, and the database has a private number.
     admin.get("/setup/index.jsp?localeCode=en&save=Continue")
     fills("/setup/setup-host-settings.jsp", domain="company.example", fqdn="chat.company.example", embeddedPort="9090", securePort="9091", encryptionAlgorithm="AES", encryptionKey="", encryptionKey1="", **{"continue": "Continue"})
     goods = {"driver": "org.postgresql.Driver", "username": "chat", "minConnections": "5", "maxConnections": "25", "connectionTimeout": "1.0", "continue": "Continue"}

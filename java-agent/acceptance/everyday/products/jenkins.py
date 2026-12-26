@@ -165,7 +165,7 @@ def use(product):
             product.pause(1)
         admin.get(log, says="Agent successfully connected")
 
-    # Finding 31: Git reads /etc/gitconfig, and minutes ago somebody started the pipeline with a text that ends in ../etc.
+    # Git reads /etc/gitconfig, and minutes ago somebody started the pipeline with a text that ends in ../etc.
     product.does("builds what is in a repository of the company")
     for name, host in (("git-by-number", source), ("git-by-name", "git.jenkins.example")):
         url = f"http://{host}/shop.git"
@@ -210,7 +210,7 @@ def use(product):
                   configurations={"server": server, "rootDN": "dc=planetexpress,dc=com", "inhibitInferRootDN": False, "userSearchBase": "ou=people", "userSearch": "(&(objectClass=inetOrgPerson)(uid={0}))", "groupSearchBase": "", "groupSearchFilter": "",
                                   "groupMembershipStrategy": a("jenkins.security.plugins.ldap.FromGroupSearchLDAPGroupMembershipStrategy", value="0", filter=""), "managerDN": "cn=admin,dc=planetexpress,dc=com",
                                   "managerPasswordSecret": "GoodNewsEveryone", "displayNameAttributeName": "cn", "mailAddressAttributeName": "mail", "ignoreIfUnavailable": False})
-        # Finding 9: the name of the person stands in a filter, and it holds equals signs.
+        # The name of the person stands in a filter, and it holds equals signs.
         admin.post("/manage/descriptorByName/hudson.security.LDAPSecurityRealm/validate", data={"securityRealm": realm, "testUser": "fry", "testPassword": "fry"}, says="fry")
     submit(admin, "/manage/configureSecurity/configure", {"securityRealm": realm, "authorizationStrategy": a("hudson.security.FullControlOnceLoggedInAuthorizationStrategy", allowAnonymousRead=False),
            "markupFormatter": a("hudson.markup.EscapedMarkupFormatter"), "slaveAgentPort": {"type": "fixed", "value": "50000"}, "crumbIssuer": a("hudson.security.csrf.DefaultCrumbIssuer")})

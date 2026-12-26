@@ -41,7 +41,7 @@ def use(product):
         admin.post(f"{rest}/workspaces/company/datastores", data={"dataStore": {"name": name, "description": "O'Brien & Sons", "enabled": True, "connectionParameters": {"entry": [{"@key": key, "$": value} for key, value in settings.items()]}}})
         admin.get(f"{rest}/workspaces/company/datastores/{name}/featuretypes.json?list=available", says="places")
     admin.post(f"{rest}/workspaces/company/datastores/by-number/featuretypes", data={"featureType": {"name": "places", "nativeName": "places", "title": "O'Brien & Sons: a < b", "srs": "EPSG:4326", "enabled": True}})
-    # Finding 13: the product puts the default values where the person wrote %state% and %size%.
+    # The product puts the default values where the person wrote %state% and %size%.
     admin.post(f"{rest}/workspaces/company/datastores/by-name/featuretypes", data=VIEW.encode(), headers=XML)
 
     product.does("gets a style, and a page written with expressions")

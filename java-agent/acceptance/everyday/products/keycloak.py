@@ -75,7 +75,7 @@ def use(product):
         there = {"connectionUrl": f"ldap://{host}:10389", "bindDn": "cn=admin,dc=planetexpress,dc=com", "bindCredential": "GoodNewsEveryone", "authType": "simple", "useTruststoreSpi": "always", "startTls": "false", "connectionTimeout": ""}
         admin.post("/admin/realms/company/testLDAPConnection", data={**there, "action": "testConnection"})
         admin.post("/admin/realms/company/testLDAPConnection", data={**there, "action": "testAuthentication"})
-        # Finding 10: the filter of the setting is a whole one, and Keycloak puts it into another one.
+        # The filter of the setting is a whole one, and Keycloak puts it into another one.
         settings = {**there, "vendor": "other", "enabled": "true", "editMode": "READ_ONLY", "usersDn": "ou=people,dc=planetexpress,dc=com", "usernameLDAPAttribute": "uid", "rdnLDAPAttribute": "uid", "uuidLDAPAttribute": "entryUUID", "userObjectClasses": "inetOrgPerson",
                     "customUserSearchFilter": "(|(uid=fry)(uid=leela))", "searchScope": "2", "pagination": "false", "importEnabled": "true", "batchSizeForSync": "1000", "priority": "0"}
         where = admin.post("/admin/realms/company/components", data={"name": name, "providerId": "ldap", "providerType": "org.keycloak.storage.UserStorageProvider", "config": {key: [value] for key, value in settings.items()}}).headers["Location"].rsplit("/", 1)[1]
