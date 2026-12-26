@@ -188,9 +188,10 @@ def render(cards, evidence):
         own = counts[card['id']]
         out.append(f"| [{card['title']}](#{card['id']}) | {'yes' if 'principle' in card else 'no'} | {own['known']:,} | {own['public_exploit']:,} | {own['exploited']} |")
 
-    out += ['', '## What should be stopped and is not', '',
-            'The principle of the card holds for these, and the agent misses them all the same. Each was tried on the agent with the request that stands here, unless the text says otherwise.', '']
-    out += [f"- **[{card['title']}](#{card['id']}).** {flat(each)}" for card in cards for each in card.get('open', [])]
+    out += ['', '## What should be stopped and is not', '']
+    missed = [f"- **[{card['title']}](#{card['id']}).** {flat(each)}" for card in cards for each in card.get('open', [])]
+    out += ['The principle of the card holds for these, and the agent misses them all the same. Each was tried on the agent with the request that stands here, unless the text says otherwise.', '', *missed] if missed else [
+        'No attack is known at the moment that a card promises to stop and the agent lets through. [Please report one](https://github.com/xuing/oh-my-rasp/issues) when you find it. What the cards do not promise stands in each of them under "What is not stopped".']
 
     out += ['', '## The cards', '']
     for card in cards:

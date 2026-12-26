@@ -42,8 +42,7 @@ The agent asks one question: who wrote the part of the text that decided what ha
 
 ## What should be stopped and is not
 
-The principle of the card holds for these, and the agent misses them all the same. Each was tried on the agent with the request that stands here, unless the text says otherwise.
-
+No attack is known at the moment that a card promises to stop and the agent lets through. [Please report one](https://github.com/xuing/oh-my-rasp/issues) when you find it. What the cards do not promise stands in each of them under "What is not stopped".
 
 ## The cards
 
