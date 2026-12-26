@@ -151,6 +151,35 @@ class CallerTest extends ProgramTest {
     assertEquals(Caller.NOT_KNOWN, caller(page()));
   }
 
+  /** A request as Dependency-Track's filter gets it, with what versions 4 and 5 keep there of whoever sent it. */
+  public record Filtered(Object property, Object user) {
+    public Object getProperty(String name) {
+      return name.equals("Principal") ? property : null;
+    }
+
+    public Filtered getSecurityContext() {
+      return this;
+    }
+
+    public Object getUserPrincipal() {
+      return user;
+    }
+  }
+
+  /** The filter lets a question about the methods of an address pass without a login. */
+  @Test
+  void theFilterOfDependencyTrackKnowsHim() {
+    for (var known : List.of(new Filtered("a key", null), new Filtered(null, "cleo"))) {
+      serve(page(), () -> {
+        OhMyRaspHooks.afterDependencyTrackLogin(new Filtered(null, null));
+        assertEquals(Caller.NOT_KNOWN, client().caller());
+        OhMyRaspHooks.afterDependencyTrackLogin(known);
+        assertEquals(Caller.LET_IN, client().caller());
+      });
+    }
+    assertEquals(Caller.NOT_KNOWN, caller(page()));
+  }
+
   static Stream<Arguments> ofProducts() {
     return Stream.of(Arguments.of("loginAccount", new Account("alice")), Arguments.of("userInfo", new UserInfo("alice")));
   }

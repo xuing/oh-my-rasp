@@ -20,5 +20,7 @@ final class LoginHookModule extends HookTable {
     after("org/camunda/bpm/engine/rest/security/auth/impl/HttpBasicAuthenticationProvider.extractAuthenticatedUser", "afterCamundaLogin(Ljava/lang/Object;)V", RESULT);
     // The servlets of Mirth Connect ask for whoever is in the session or proves himself with this request. It throws when there is nobody.
     after("com/mirth/connect/server/api/MirthServlet.initLogin()V", "afterMirthLogin()V");
+    // The API of Dependency-Track looks for the key or the token of each request. It returns as well when a browser only asks what the API takes, and then it looked for nobody.
+    after("alpine/server/filters/AuthenticationFilter.filter", "afterDependencyTrackLogin(Ljava/lang/Object;)V", 0);
   }
 }

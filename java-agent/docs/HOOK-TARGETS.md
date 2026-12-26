@@ -354,6 +354,9 @@ before the hooked code existed). `never`: not reported.
 | `org.camunda.bpm:camunda-engine-rest-core` | 7.24.0 | 6 |
 | `org.camunda.bpm:camunda-engine-rest-core-jakarta` | 7.20.0 | 6 |
 | `org.camunda.bpm:camunda-engine-rest-core-jakarta` | 7.24.0 | 6 |
+| `us.springett:alpine-server` | 2.0.0 | 9 |
+| `us.springett:alpine-server` | 3.0.1 | 9 |
+| `us.springett:alpine-server` | 3.11.0 | 10 |
 | `org.neo4j:neo4j-bolt` | 5.26.35 | 2 |
 | `org.neo4j:neo4j-bolt` | 2026.11.0 | 2 |
 | `org.eclipse.jetty:jetty-server` | 9.4.57.v20241219 | 13 |
