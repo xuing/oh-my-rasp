@@ -141,6 +141,14 @@ class FileTest {
     }
   }
 
+  /** Every archive has a directory with that name, and an application that a server runs keeps it from its clients. */
+  @Test
+  void whatAnArchiveSaysOfItselfIsPrivateOnlyWhereAServerRunsIt() {
+    String path = "/srv/git/shop/META-INF/MANIFEST.MF";
+    write(path, Kept.NOT_KNOWN, null).sends("form file", path).byUser().isAllowed();
+    write(path, Kept.TO_RUN, null).sends("form file", path).byUser().isBlocked(Choice.WRITE_ELSEWHERE);
+  }
+
   /** Whoever brings an application brings everything in it. */
   @Test
   void anApplicationHasADirectoryOfItsOwn() {

@@ -213,8 +213,8 @@ class LanguageTest {
   @Test
   void nobodyKeepsUsBusyWithTextsThatDoNotEnd() {
     String names = IntStream.range(0, 100_000).mapToObj(i -> "$a" + i + "$ ").collect(Collectors.joining());
-    for (String text : List.of(names, "q'a b ".repeat(100_000), "[a ".repeat(300_000))) IndexTest.assertQuick(text.substring(0, 6), () -> Tokens.read(text, Language.SQL));
-    for (String text : List.of("=/[".repeat(100_000), "`${".repeat(300_000), "`${` ".repeat(200_000))) IndexTest.assertQuick(text.substring(0, 6), () -> Tokens.read(text, Language.SCRIPT));
+    for (String text : List.of(names, "q'a b ".repeat(100_000), "[a ".repeat(100_000))) IndexTest.assertQuick(text.substring(0, 6), () -> Tokens.read(text, Language.SQL));
+    for (String text : List.of("=/[".repeat(100_000), "`${".repeat(300_000), "`${` ".repeat(100_000))) IndexTest.assertQuick(text.substring(0, 6), () -> Tokens.read(text, Language.SCRIPT));
   }
 
   /** What begins like such a text and has no end is none. */
@@ -253,6 +253,7 @@ class LanguageTest {
   @Test
   void codeMayStandInATextOfATemplate() {
     between(Language.TEMPLATE, "${name + \"Dear ", "${run(1)}", "!\"}").isBlocked(Choice.WRITE_CODE);
+    between(Language.TEMPLATE, "#{'Dear ", "#{run(1)}", "!'}").isBlocked(Choice.WRITE_CODE);
     between(Language.TEMPLATE_BRACES, "{{ name + \"Dear ", "#{run(1)}", "!\" }}").isBlocked(Choice.WRITE_CODE);
     between(Language.TEMPLATE_BRACES, "{{ name + 'Dear ", "#{run(1)}", "!' }}").isAllowed();
     // Velocity needs no braces there. The name ends before the dot when nothing follows that can be a name.

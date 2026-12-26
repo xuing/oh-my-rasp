@@ -65,6 +65,7 @@ class AskedTest {
   @Test
   void aCommandIsTheWorkOfWhoeverSentIt() {
     assertEquals(Choice.START_PROGRAM, new AskedTest().sent("form command", "id").in(start("id")));
+    assertEquals(Choice.START_PROGRAM, new AskedTest().sent("form command", "id").elsewhereIn(start("id"), false));
     assertEquals(Choice.COMMAND_GRAMMAR, new AskedTest().sent("form file", "report.txt; id").in(start("sh", "-c", "wc report.txt; id")));
     assertNull(new AskedTest().sent("form name", "Kim").in(start("id")));
     assertNull(new AskedTest().sent("form file", "report.txt").in(start("sh", "-c", "wc report.txt; id")));

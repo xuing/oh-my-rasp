@@ -196,6 +196,7 @@ class ExpressionTest {
   /** JEXL compares the beginning and the end of a text like that. */
   @Test
   void aComparisonIsNoAssignment() {
-    for (String text : List.of("name =^ 'kim'", "name =$ 'kim'")) evaluate(text).sends("query filter", text).isAllowed();
+    for (String text : List.of("name =^ 'kim'", "name =$ 'kim'", "name =$'kim'", "name =$\"kim\"", "name =$")) evaluate(text).sends("query filter", text).isAllowed();
+    evaluate("name =$kim").sends("query filter", "name =$kim").isBlocked(Choice.WRITE_CODE);
   }
 }

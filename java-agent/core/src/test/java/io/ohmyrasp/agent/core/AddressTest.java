@@ -115,6 +115,12 @@ class AddressTest {
     }
   }
 
+  /** Five letters say all there is to say about a host. */
+  @Test
+  void aShortNameInADocumentIsOneToo() {
+    connect("http://127.1/").sends("body", "{\"host\": \"127.1\", \"note\": \"from here\"}").byStranger().isBlocked(Choice.CONNECT_INSIDE);
+  }
+
   /** The agent remembers where a program goes by itself. Everybody can reach the rest, so that is nothing to remember. */
   @Test
   void aPlaceIsTheSameHoweverSomebodyAsksThere() {

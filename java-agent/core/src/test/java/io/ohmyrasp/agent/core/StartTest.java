@@ -324,6 +324,13 @@ class StartTest {
     startScript("print('kim; id')", "/srv/jobs/a.py").sends("query name", "kim; id").writes("/srv/jobs/a.py", "print('", "')").isAllowed();
   }
 
+  /** A program may cut the command out of what it was sent. The same words may stand elsewhere in its script, too. */
+  @Test
+  void aPieceCountsWhereverAllOfItStands() {
+    start("sh", "-c", "touch a; echo 'touch a; '").sends("query job", "xxtouch a; xx").isBlocked(Choice.RUN_SCRIPT);
+    start("sh", "-c", "echo '; id #1'; tar c; id #1").sends("query job", "c; id #1xx").isBlocked(Choice.COMMAND_GRAMMAR);
+  }
+
   /** A judgement that takes a frame of the stack for each word ends in an error, and then the agent lets the program start. */
   @Test
   void aCommandMayHaveManyThousandWords() {
@@ -331,6 +338,13 @@ class StartTest {
     for (String before : List.of("", "cd /srv\n")) {
       for (String field : List.of(sent, "7," + sent)) start("sh", "-c", before + sent).sends("query job", field).writes("sh", "-c", "cd /srv\n").isBlocked(Choice.RUN_SCRIPT);
     }
+  }
+
+  /** Nobody can say where the name of this program comes from. Whoever was let in may still mention an option that its own code holds. */
+  @Test
+  void anOptionOfTheProgramStaysItsOwnWhoeverMentionsIt() {
+    start("/opt/tea/java", "-jar", "/srv/a.jar").sends("form text", "-jar").writes("-jar").byUser().isAllowed();
+    start("/opt/tea/java", "-jar", "/srv/a.jar").sends("form text", "-jar").byUser().isBlocked(Choice.COMMAND_GRAMMAR);
   }
 
   /** Many programs have a name of one letter. The program's own code names it, or the client does. */

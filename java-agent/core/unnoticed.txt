@@ -179,6 +179,7 @@ Tokens.shape: without "'"
 
 == The question that is asked there does not depend on who wrote the part.
 Database.whole: another Author.CONTENT
+Tokens.all: another Author.UNKNOWN
 
 == The judge stops a known attack by itself and asks nobody whether he may decide it.
 Choice.KNOWN_ATTACK: another Data.MAY_NOT
@@ -207,6 +208,15 @@ Lexer.literal: another Kind.SYMBOL
 
 == A document begins with its first tag, so nothing stands in front of that tag which this could be about.
 Written.addMarkup: not false
+
+== Only a part of a request decides what runs in a page, so nobody asks whether the data of a document may.
+Choice.PAGE_GRAMMAR: another Data.MAY
+
+== The script that is at work stands in no header, so none of it is a return address.
+Content.holds: not false
+
+== The agent hands over no strings of the program when it asks whose work something is, so nothing depends on looking at them.
+Judge.asked: not false (3)
 
 
 # 5. The verdict changes only for something that does nothing.
