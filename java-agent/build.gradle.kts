@@ -186,7 +186,7 @@ tasks.register<Sync>("stageObservedProbe") {
 tasks.register<Sync>("stageOwnServersProbe") {
     val old = "4.1.138.Final"
     val new = "4.2.20.Final"
-    val tomcat = "9.0.125"
+    val tomcat = "11.0.30"
     val servers = mapOf(
         "netty-4.1" to listOf("io.netty:netty-codec-http2:$old", "io.netty:netty-transport-native-epoll:$old:linux-x86_64"),
         "netty-4.2" to listOf("io.netty:netty-codec-http2:$new", "io.netty:netty-transport-native-epoll:$new:linux-x86_64",
