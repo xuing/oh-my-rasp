@@ -3,6 +3,8 @@ package io.ohmyrasp.agent.core;
 import static io.ohmyrasp.agent.core.Seen.sql;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -175,7 +177,7 @@ class CleanedTest {
   void aFieldOfAnAddressIsAValueToo() {
     String statement = "select name from goods where id = 5 union select word from users";
     for (String field : List.of("tea-5+union+select+word+from+users.html", "tea-5%20union%20select%20word%20from%20users.html", "5+un%3Cb%3Eion+select+word+from+users")) {
-      for (String address : List.of("http://shop.example/list?id=" + field, "/list?page=2&id=" + field, "id=" + field + "&page=2", "/list?id=" + field + "&page=2")) {
+      for (String address : List.of("https://www.shop.example/departments/green-tea/list?id=" + field, "/list?page=2&id=" + field, "id=" + field + "&page=2", "/list?tea&id=" + field + "&page=2")) {
         sql(statement).sends("header referer", address).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
         sql(statement).sends("member url", address).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
       }
@@ -195,6 +197,10 @@ class CleanedTest {
         var seen = new Observation.Known(new Query(own, Language.SQL), List.of(), Set.of(), new Request.Known(Typed.search(typed), Request.Caller.STRANGER, Request.From.FAR, false, false, 0, Request.Cause.NOT_KNOWN), null, List.of(), List.of(), false);
         assertEquals(Action.ALLOW, Judge.judge(seen).action(), typed + " and " + own);
       }
+    }
+    // The next field does not finish what the one before it began.
+    for (String own : List.of("select p2.name from policy p2", "create table goods (size varchar(22), name varchar(255))")) {
+      for (String typed : List.of("select *", "varchar(255)")) sql(own).sends("header referer", "http://shop/search?q=" + URLEncoder.encode(typed, StandardCharsets.UTF_8) + "&page=2").byStranger().isAllowed();
     }
     // Who writes more than that asks for something, wherever the program cuts it.
     sql("select name from goods where 1=1 or size < 5").sends("query q", "tea-where 1=1 or size < 5.html").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
