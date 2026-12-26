@@ -62,7 +62,7 @@ agent 运行在 `block` 模式时，会拦下阻断规则命中的调用。只�
 | 插桩位置 | 22 个 ASM hook 模块（`agents/java21`） | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
 | 检测规则 | 40 条，其中 25 条由规则用例验证：每条都有必须拦下的攻击和必须放行的相似操作 | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
 | 漏洞回放矩阵 | 140 个场景，覆盖 53 个 [Vulhub](https://github.com/vulhub/vulhub) 组件根（追踪 130 个 CVE） | [vulhub-coverage.md](docs/development/vulhub-coverage.md) |
-| 必须放行的正常操作 | 每个受测 JDK 上运行 137 个规则用例，单元测试里再判断 35 个操作；拦下任何一个，测试就失败 | [RULE-CASES.md](java-agent/docs/RULE-CASES.md), [ordinary.txt](java-agent/core/src/test/resources/ordinary.txt) |
+| 必须放行的正常操作 | 每个受测 JDK 上运行 139 个规则用例，单元测试里再判断 35 个操作；拦下任何一个，测试就失败 | [RULE-CASES.md](java-agent/docs/RULE-CASES.md), [ordinary.txt](java-agent/core/src/test/resources/ordinary.txt) |
 | 运行时支持 | JDK 8 及之后的所有版本共用一个 JAR，自动化探针在 JDK 8、11、17、21 和 25 上运行它；兼容 `javax.servlet` 与 `jakarta.servlet` | [docs/agent.zh-CN.md](docs/agent.zh-CN.md) |
 <!-- END GENERATED metrics -->
 

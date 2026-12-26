@@ -106,6 +106,9 @@ class IndexTest {
     assertEquals(List.of(), found("select * from shop where id = 1 or 11=11", Look.VALUES));
     // The program cut something off.
     assertEquals(List.of("body:  or 11=11"), found("where id = 2 or 11=11", Look.STRETCHES));
+    // One that does not count does not hide a shorter one that does.
+    index.add("q", "1 or 11");
+    assertEquals(List.of("q: 1 or 11"), found("select * from shop where id = 1 or 11=11", Look.VALUES));
   }
 
   @Test
@@ -115,7 +118,29 @@ class IndexTest {
     assertFalse(index.holds("://shop.example", true));
     index.add("parameter url", "http://shop.example/a");
     assertEquals(List.of("parameter url: http://shop.example/a"), found("GET http://shop.example/a", Look.PIECES));
+    assertEquals(List.of("parameter url: http://shop.example/"), found("GET http://shop.example/b", Look.STRETCHES));
     assertTrue(index.holds("://SHOP.example", true));
+  }
+
+  /** Whoever only mentions {@code ../conf} names no file there. Whoever sends it as a value does. */
+  @Test
+  void aClimbCountsWhenSomebodySentItAsSuch() {
+    for (String sent : List.of("../conf", "../src")) {
+      var index = new Index();
+      index.add("header x-original-url", sent);
+      index.add("body", "see ../conf for more");
+      index.add(1, 7, 11, false);
+      var found = new ArrayList<Input>();
+      index.ready().findEach("conf/shop.xml", Look.PIECES, (text, source, from, to) -> true, (source, from, to) -> found.add(source));
+      assertEquals(sent.equals("../conf") ? List.of(new Input("body", sent)) : List.of(), found);
+    }
+  }
+
+  @Test
+  void aFewLettersAreNothingInCommon() {
+    index.add("q", "red shoes");
+    assertTrue(index.ready().mayShare("<p>Red shoes</p>"));
+    assertFalse(index.mayShare("shoes"));
   }
 
   @Test
@@ -167,8 +192,9 @@ class IndexTest {
       assertTrue(new Written(text).all().namesFiles(), text);
     }
     for (String text : new String[] {
-        "/report.txt", "// see below", "yes/no/maybe", "yes / no / maybe", "24/12/2024", "http://example.com/a/b", "./srv/report.txt", "../srv/report.txt", "~/srv/report.txt", "12:/30/x",
-        "${shop}/srv/report.txt", "$(shop)/srv/report.txt", "my-/srv/report.txt", "{\"page\":\"/help\",\"or\":\"tea/milk\"}", "{'page':'/help','or':'tea/milk'}", "/help<br/>", "</b>tea/milk", "/help|tea/milk"}) {
+        "/report.txt", "// see below", "yes/no/maybe", "yes / no / maybe", "24/12/2024", "http://example.com/a/b", "https://example.com/a/b", "ws://example.com/a/b", "wss://example.com/a/b",
+        "./srv/report.txt", "../srv/report.txt", "~/srv/report.txt", "12:/30/x", "${shop}/srv/report.txt", "$(shop)/srv/report.txt", "my-/srv/report.txt", "{\"page\":\"/help\",\"or\":\"tea/milk\"}",
+        "{'page':'/help','or':'tea/milk'}", "/help<br/>", "</b>tea/milk", "/help|tea/milk", "a///"}) {
       assertFalse(new Written(text).all().namesFiles(), text);
     }
     // Every page has an address, and it does not mean this disk.

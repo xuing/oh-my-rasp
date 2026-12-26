@@ -7,6 +7,7 @@ import java.lang.ref.SoftReference;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -95,16 +96,23 @@ final class Commands {
     if (line.file() != null) return List.of(new Script(line.file(), line.fileLanguage()));
     if (line.script() < 0 || line.language().use != Use.COMMANDS) return List.of();
     var files = new ArrayList<Script>();
+    var copies = new HashMap<String, String>(); // which of them is made first, and what of
     String directory = "";
     for (CommandLine each : of(line.script(line.script(), line.lastScript() + 1), line.language()).lines) {
       List<String> words = each.words();
-      if (words.size() == 2 && words.get(0).equals("cd")) directory = Places.isAbsolute(words.get(1)) ? words.get(1) + '/' : directory + words.get(1) + '/';
+      if (words.size() == 2 && words.get(0).equals("cd")) directory = in(directory, words.get(1)) + '/';
+      if (words.size() == 3 && List.of("cp", "mv").contains(words.get(0))) copies.put(in(directory, words.get(2)), in(directory, words.get(1)));
       for (Script file : files(each)) {
         if (files.size() == MOST) return files;
-        files.add(Places.isAbsolute(file.path) ? file : new Script(directory + file.path, file.language));
+        String path = in(directory, file.path);
+        files.add(new Script(copies.getOrDefault(path, path), file.language));
       }
     }
     return files;
+  }
+
+  private static String in(String directory, String path) {
+    return Places.isAbsolute(path) ? path : directory + path;
   }
 
   /**
@@ -122,10 +130,11 @@ final class Commands {
     if (part.covers(from, to) && (isOneWord || part.known() == null || part.inKnown(script, 0) >= 0)) {
       // Whoever wrote the option as well did not hand in a script. He made one of what the program took for something else.
       // Unless he wrote the whole command.
-      List<String> words = line.words().subList(0, first);
-      boolean isJoined = line.option() == first;
-      boolean writesOption = part.known() != null && (isJoined ? part.from() < from : line.option() >= 0 && part.isBehind(words.subList(line.option(), first), script));
-      return writesOption && !part.isBehind(words, isJoined ? line.words().get(first) : script) ? Choice.COMMAND_GRAMMAR : Choice.RUN_SCRIPT;
+      List<String> words = line.words();
+      int option = line.option();
+      String code = option == first ? words.get(first) : script;
+      boolean writesOption = part.known() != null && option >= 0 && part.isBehind(words.subList(option, first), code);
+      return writesOption && !part.isBehind(words.subList(0, first), code) ? Choice.COMMAND_GRAMMAR : Choice.RUN_SCRIPT;
     }
     Part inside = part.within(from, to);
     inside = new Part(inside.author(), inside.from() + before.length(), inside.to() + before.length(), inside.known(), inside.place());
@@ -147,22 +156,24 @@ final class Commands {
     for (Word word : words.subMap(first == null ? part.from() : first, part.to()).values()) {
       CommandLine line = word.line;
       Token place = word.place;
-      if (!part.touches(place.from(), place.to())) continue;
       int quote = place.kind() == Kind.LITERAL ? 1 : 0;
       int from = place.from() + quote;
       int to = Math.max(from, place.to() - quote);
+      String here = script.substring(from, to);
+      Part inside = part.within(from, to);
+      if (inside.from() >= inside.to()) continue;
       if (word.number == line.program()) {
         if (line.isWordOfShell()) continue;
         int next = tokens.at(place.to());
         boolean isByChance = next < tokens.list().size() && !endsCommand(next) && part.isByChance(script, tokens.text(tokens.list().get(next)));
-        starts |= !isByChance && Places.choosesFile(script.substring(from, to), part.within(from, to));
+        starts |= !isByChance && Places.choosesDirectory(here, inside);
       } else if (line.isScript(word.number)) {
         if (word.number == line.script()) from = Math.min(to, from + line.from());
         // The quotes may also stand behind the option, as in --command="ls a".
         boolean isQuoted = to - from > 1 && tokens.language().quotes.indexOf(script.charAt(from)) >= 0 && script.charAt(to - 1) == script.charAt(from);
-        Choice inside = isQuoted ? inScript(line, word.number, script, from + 1, to - 1, part) : inScript(line, word.number, script, from, to, part);
-        if (inside != null) return inside;
-      } else if (line.runsCode(word.number, script.substring(place.from(), place.to()), part.within(place.from(), place.to()))) {
+        Choice choice = isQuoted ? inScript(line, word.number, script, from + 1, to - 1, part) : inScript(line, word.number, script, from, to, part);
+        if (choice != null) return choice;
+      } else if (line.runsCode(word.number, here, inside)) {
         return Choice.COMMAND_GRAMMAR;
       }
     }
@@ -173,10 +184,12 @@ final class Commands {
    * Whether the part is all of a command in the script, or of several. Then the program left a place for commands there, and put
    * others or nothing around it. Whoever breaks out of a value goes on with a command that the program began. Where nobody can say
    * who wrote it, nobody can say that either.
+   *
+   * @param language what the script is written in, or null when it is a page
    */
   static boolean isWhole(String script, Language language, Part part) {
     if (part.known() == null) return false;
-    return language.use == Use.COMMANDS ? of(script, language).isWhole(part) : part.isLinesOf(script);
+    return language != null && language.use == Use.COMMANDS ? of(script, language).isWhole(part) : part.isLinesOf(script);
   }
 
   private boolean isWhole(Part part) {

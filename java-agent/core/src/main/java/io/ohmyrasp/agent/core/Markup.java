@@ -108,7 +108,7 @@ public final class Markup {
         return;
       }
       int value = next.group(2) != null ? 2 : next.group(3) != null ? 3 : 4;
-      if (next.group(value) != null && !tag.startsWith("/")) lookAt(next.group(1).toLowerCase(Locale.ROOT), next.start(value), next.end(value));
+      if (next.group(value) != null) lookAt(next.group(1).toLowerCase(Locale.ROOT), next.start(value), next.end(value));
     }
     if (c == '>') endTag();
   }

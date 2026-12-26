@@ -338,7 +338,7 @@ public final class Index {
       found.at(input(value, begin(value)), from, from + length);
       return sourceOf(value).weight() == Input.HEAVIEST;
     });
-    if (!shared || common <= 0) return;
+    if (!shared || common == 0) return;
     var operand = new Operand(folded, known);
     Found picked = picked(folded, mayPick, found);
     for (int weight = Input.HEAVIEST; weight >= 0; weight--) {
@@ -374,7 +374,7 @@ public final class Index {
       common.set(from, to);
       if (4 * (to - from) > 3 * source.text().length()) found.at(source, from, to);
     });
-    if (2 * common.cardinality() <= text.length()) return;
+    if (2 * common.cardinality() <= text.length() || !standTogether(input.text(), text, common)) return;
     int from = common.nextSetBit(0);
     int to = common.length();
     for (int end = endOfLine(text, from); end < to && !common.get(end) && !text.substring(text.lastIndexOf('\n', from) + 1, from).isBlank(); end = endOfLine(text, from)) {
@@ -386,6 +386,23 @@ public final class Index {
       to = common.previousSetBit(before) + 1;
     }
     found.at(input, from, to);
+  }
+
+  /**
+   * Whether the first and the last of the common stretches are about as near to each other in what was sent as in {@code text}. A
+   * message names many things, and a short script soon holds two of them.
+   */
+  private static boolean standTogether(String sent, String text, BitSet common) {
+    int from = common.nextSetBit(0);
+    int to = common.length();
+    String first = text.substring(from, common.nextClearBit(from));
+    String last = text.substring(common.previousClearBit(to - 1) + 1, to);
+    for (int at = sent.indexOf(first), end = -1; at >= 0; at = sent.indexOf(first, at + 1)) {
+      if (end < at) end = sent.indexOf(last, at);
+      if (end < 0) return false;
+      if (end + last.length() - at <= 2 * (to - from)) return true;
+    }
+    return false;
   }
 
   private static int endOfLine(String text, int at) {
@@ -411,8 +428,7 @@ public final class Index {
     var known = new boolean[shared ? folded.length() : 0];
     int common = countStretches(folded, known);
     if (common >= folded.length() - STRETCH + 1) {
-      boolean isSent = isSent(folded);
-      for (Input input : texts) if (Operand.standsIn(input.text(), folded) && (isSent || mayPick.test(folded, input, 0, folded.length()))) found.at(input, 0, folded.length());
+      for (Input input : texts) if (Operand.standsIn(input.text(), folded) && mayPick.test(folded, input, 0, folded.length())) found.at(input, 0, folded.length());
     }
     if (shared && common > 0) {
       var operand = new Operand(folded, known);
@@ -433,7 +449,7 @@ public final class Index {
       int steps = begin(value) - begin;
       // While the steps up stand in front of it, nobody has worked out where they lead, and more of the text is there. Whoever
       // mentions ../etc in a sentence has not named /etc/gitconfig.
-      boolean isClimb = steps > 0 && !folded.regionMatches(from - steps, source.text(), 0, steps)
+      boolean isClimb = !folded.regionMatches(from - steps, source.text(), 0, steps)
           && (!Places.isDirectory(folded, end) || source.text().equals(sourceOf(value).text()) || isSent(source.text()));
       if (isClimb || isOwn && length < folded.length() && (inside == null || !inside.knows(folded.substring(from, end)))) found.at(source, from, end);
       return false;
@@ -532,10 +548,8 @@ public final class Index {
   /** A text that holds {@code text} as something of its own, or null. */
   private Input whole(String text, Picks mayPick) {
     Input best = null;
-    boolean isSent = isSent(text);
     for (Input input : texts) {
-      if (input.text().length() < text.length() || best != null && input.weight() <= best.weight() || !Operand.standsIn(input.text(), text)) continue;
-      if (!isSent && !mayPick.test(text, input, 0, text.length())) continue;
+      if (best != null && input.weight() <= best.weight() || !Operand.standsIn(input.text(), text) || !mayPick.test(text, input, 0, text.length())) continue;
       best = input;
       if (best.weight() == Input.HEAVIEST) return best;
     }

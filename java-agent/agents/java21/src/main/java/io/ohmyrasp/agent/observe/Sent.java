@@ -7,7 +7,9 @@ import io.ohmyrasp.agent.core.Written;
 import io.ohmyrasp.agent.http.RequestBodySnapshot;
 import io.ohmyrasp.agent.model.RequestContext;
 import java.lang.ref.SoftReference;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -51,13 +53,35 @@ abstract class Sent implements Request {
   static void addBody(Written written, RequestBodySnapshot body, String type) {
     boolean isForm = isForm(type);
     String all = isForm ? "form" : "body";
+    byte[] bytes = body.bytes();
+    addTexts(written, bytes);
+    if (!body.isSaidToBeText() && isNoText(bytes)) return;
     for (Map.Entry<String, List<String>> each : body.values().parameters().entrySet()) {
       String name = each.getKey();
-      if (isForm && !name.isEmpty()) written.addParameter(name, each.getValue());
+      if (isForm && !name.isEmpty()) written.addParameter(name, body.isText() ? each.getValue() : texts(written, each.getValue()));
       else addMember(written, name, name.isEmpty() ? all : "member " + name, each.getValue());
     }
     if (body.isText()) written.add(all, body.text());
-    byte[] bytes = body.bytes();
+  }
+
+  /** Those of {@code values} that are texts. The others are files, and of these it adds the texts in them. */
+  private static List<String> texts(Written written, List<String> values) {
+    var texts = new ArrayList<String>();
+    for (String value : values) {
+      // This letter stands for bytes that are none.
+      byte[] bytes = value.replace('\uFFFD', '\0').getBytes(StandardCharsets.UTF_8);
+      if (isNoText(bytes)) addTexts(written, bytes);
+      else texts.add(value);
+    }
+    return texts;
+  }
+
+  /** Whether these are the bytes of a picture or a program, in which any two letters stand somewhere as if they were a word. */
+  private static boolean isNoText(byte[] bytes) {
+    return bytes.length > 1 && Written.textIn(bytes) == null;
+  }
+
+  private static void addTexts(Written written, byte[] bytes) {
     for (String text : Strings.in(bytes, Math.min(bytes.length, MOST_UNKNOWN))) written.addMessage(text);
   }
 

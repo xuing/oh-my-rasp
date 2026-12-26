@@ -11,7 +11,7 @@ class AnyTextTest {
 
   /** Every operation in which {@code text} stands alone, begins something or ends it. */
   private static List<Seen> operations(String text) {
-    var operations = new ArrayList<Seen>(List.of(Seen.start(text), Seen.start("env", text, "id"), Seen.start("sh", "-c", text), Seen.startWith("PATH=" + text, "id"), Seen.startScript(text, "sh", "/tmp/a.sh"),
+    var operations = new ArrayList<Seen>(List.of(Seen.start(text), Seen.start("env", text, "id"), Seen.start("sh", "-c", text), Seen.start("sh", "-c", "'" + text + "' \"" + text + '"'), Seen.startWith("PATH=" + text, "id"), Seen.startScript(text, "sh", "/tmp/a.sh"),
         Seen.read(text), Seen.write(text), Seen.write("/srv/webapps/shop/a.jsp", text), Seen.include(text, text), Seen.serve(text), Seen.forward(text),
         Seen.connect(text), Seen.redirect("http://example.com/", text), Seen.resolve(text), Seen.load(text), Seen.loadLibrary(text), Seen.database(text), Seen.assign(text), Seen.create(text)));
     for (Language language : new Language[] {Language.SQL, Language.SQL_BACKSLASH, Language.LDAP, Language.XPATH}) operations.add(Seen.query(language, text));

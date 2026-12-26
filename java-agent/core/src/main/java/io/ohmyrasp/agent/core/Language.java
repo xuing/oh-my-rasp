@@ -8,40 +8,40 @@ import java.util.List;
  */
 public enum Language {
   /** SQL whose dialect is not known, or one where a backslash is an ordinary character. */
-  SQL(Use.VALUES, "'\"`", List.of(""), true, false, new String[] {"--"}, true, "$"),
+  SQL(Use.VALUES, "'\"`", List.of(""), true, false, List.of("--", "/*"), "$"),
   /** SQL where a backslash escapes, as in MySQL. */
-  SQL_BACKSLASH(Use.VALUES, "'\"`", List.of(""), true, true, new String[] {"--", "#"}, true, "$"),
+  SQL_BACKSLASH(Use.VALUES, "'\"`", List.of(""), true, true, List.of("--", "#", "/*"), "$"),
   /** A filter for a directory. Only parentheses, the star and the backslash mean anything inside a value. */
-  LDAP(Use.VALUES, "", List.of(""), false, false, new String[0], false, " !#$%&'+,-./:;<>?@[]^`{|}~\""),
-  XPATH(Use.VALUES, "'\"", List.of(""), false, false, new String[0], false, "-"),
+  LDAP(Use.VALUES, "", List.of(""), false, false, List.of(), " !#$%&'+,-./:;<>?@[]^`{|}~\""),
+  XPATH(Use.VALUES, "'\"", List.of(""), false, false, List.of(), "-"),
   /** Expression languages. They compute values. */
-  EXPRESSION(Use.VALUES, "'\"`", List.of("`", "\""), false, true, new String[] {"//"}, true, "$"),
+  EXPRESSION(Use.VALUES, "'\"`", List.of("`", "\""), false, true, List.of("//", "/*"), "$"),
   /** Expressions that write a quote twice and take a backslash for a letter, as in Spring. */
-  EXPRESSION_DOUBLED(Use.VALUES, "'\"", List.of(""), true, false, new String[0], false, "$"),
+  EXPRESSION_DOUBLED(Use.VALUES, "'\"", List.of(""), true, false, List.of(), "$"),
   /** Programming languages. Running code is what their engines are for. Code may stand between backquotes, or in double quotes as in Groovy. */
-  SCRIPT(Use.LINES, "'\"`", List.of("`", "\"/"), false, true, new String[] {"//"}, true, "$"),
+  SCRIPT(Use.LINES, "'\"`", List.of("`", "\"/"), false, true, List.of("//", "/*"), "$"),
   /** Those in which a hash sign begins a comment, as in Python, which has no code in texts, and Ruby, which has. */
-  SCRIPT_HASH(Use.LINES, "'\"`", List.of("", "\"`/"), false, true, new String[] {"#"}, false, "$"),
+  SCRIPT_HASH(Use.LINES, "'\"`", List.of("", "\"`/"), false, true, List.of("#"), "$"),
   /** What a browser runs. A text in quotes ends with its line. */
-  PAGE(Use.PAGE, "'\"`", List.of(""), false, true, new String[] {"//", "<!--"}, true, "$"),
+  PAGE(Use.VALUES, "'\"`", List.of(""), false, true, List.of("//", "<!--", "/*"), "$"),
   /** What a compiler makes a class of. It may have as many lines as the program itself. */
-  JAVA(Use.LINES, "'\"", List.of(""), false, true, new String[] {"//"}, true, "$"),
+  JAVA(Use.LINES, "'\"", List.of(""), false, true, List.of("//", "/*"), "$"),
   /** Text for a reader with expressions in it, each behind a dollar or a hash sign, or in a tag such as {@code <% %>}. */
-  TEMPLATE(EXPRESSION, List.of("", "'\"`"), "${", "#{", "$!{", "<%", "$", "$!", "#", "#@"),
+  TEMPLATE(EXPRESSION, List.of("", "'\"`"), "$!{", "${", "#{", "<%", "$!", "$", "#@", "#"),
   /** The same with the other kind of expressions, as in Velocity. A text in double quotes is a template of its own there. */
-  TEMPLATE_DOUBLED(EXPRESSION_DOUBLED, List.of("\""), "${", "$!{", "$", "$!", "#", "#@"),
+  TEMPLATE_DOUBLED(EXPRESSION_DOUBLED, List.of("\""), "$!{", "${", "$!", "$", "#@", "#"),
   /** Text with expressions in two braces, as in Pebble and Handlebars. */
   TEMPLATE_BRACES(EXPRESSION, List.of("", "\""), "{{", "{%"),
   /** Text with expressions behind an at sign. */
   TEMPLATE_AT(EXPRESSION, List.of(""), "@{", "@"),
   /** A POSIX shell. */
-  SHELL(Use.COMMANDS, "'\"", List.of("\""), false, true, new String[] {"#"}, false, "/.-+:=,@%^~*?[]{}!"),
-  POWERSHELL(Use.COMMANDS, "'\"", List.of("\""), true, false, new String[] {"#"}, false, "/.-+:=,@%^~*?[]{}!\\"),
+  SHELL(Use.COMMANDS, "'\"", List.of("\""), false, true, List.of("#"), "/.-+:=,@%^~*?[]{}!"),
+  POWERSHELL(Use.COMMANDS, "'\"", List.of("\""), true, false, List.of("#"), "/.-+:=,@%^~*?[]{}!\\"),
   /** The command interpreter of Windows. */
-  WINDOWS_SHELL(Use.COMMANDS, "\"", List.of(""), false, false, new String[0], false, "/.-+:=,@~*?[]{}!'$\\#`");
+  WINDOWS_SHELL(Use.COMMANDS, "\"", List.of(""), false, false, List.of(), "/.-+:=,@~*?[]{}!'$\\#`");
 
-  /** What a text in the language is: something with values in it, the lines of a program, commands, text for a reader, or a script in a page. */
-  enum Use { VALUES, LINES, COMMANDS, TEXT, PAGE }
+  /** What a text in the language is: something with values in it, the lines of a program, commands, or text for a reader. */
+  enum Use { VALUES, LINES, COMMANDS, TEXT }
 
   final Use use;
   /** Characters that open a literal and close it again. */
@@ -54,38 +54,27 @@ public enum Language {
   /** Whether a doubled quote stands for the quote itself. */
   final boolean doubled;
   final boolean backslash;
-  final String[] lineComments;
-  final boolean blockComments;
+  /** What begins a comment. One that begins with {@code /*} goes on until it is closed, and any other to the end of its line. */
+  final List<String> comments;
   /** Characters besides letters, digits and the underscore that do not end a word. */
   final String wordExtras;
-  /** What the expressions in a text are written in, and what may stand in front of one. */
-  final Language code;
+  /** What may stand in front of an expression in a text. One that begins like another stands before it. */
   final String[] signs;
 
-  Language(Use use, String quotes, List<String> expands, boolean doubled, boolean backslash, String[] lineComments, boolean blockComments, String wordExtras) {
+  Language(Use use, String quotes, List<String> expands, boolean doubled, boolean backslash, List<String> comments, String wordExtras, String... signs) {
     this.use = use;
     this.quotes = quotes;
     this.expands = expands;
     this.doubled = doubled;
     this.backslash = backslash;
-    this.lineComments = lineComments;
-    this.blockComments = blockComments;
+    this.comments = comments;
     this.wordExtras = wordExtras;
-    this.code = this;
-    this.signs = new String[0];
+    this.signs = signs;
   }
 
+  /** @param code what the expressions in the text are written in */
   Language(Language code, List<String> expands, String... signs) {
-    this.use = Use.TEXT;
-    this.quotes = code.quotes;
-    this.expands = expands;
-    this.doubled = code.doubled;
-    this.backslash = code.backslash;
-    this.lineComments = code.lineComments;
-    this.blockComments = code.blockComments;
-    this.wordExtras = code.wordExtras;
-    this.code = code;
-    this.signs = signs;
+    this(Use.TEXT, code.quotes, expands, code.doubled, code.backslash, code.comments, code.wordExtras, signs);
   }
 
   /** Whether running code is what an engine for the language is there for. Whoever wrote a text in it may have asked for that. */

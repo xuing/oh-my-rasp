@@ -32,8 +32,9 @@ class QueryTest {
     for (String value : new String[] {"3+4", "3*4", "24/12/2024", "7%2", "price * (1 + tax)", "name desc nulls last", "name nulls first, id"}) {
       sql("SELECT * FROM t ORDER BY " + value).sends("query order", value).isAllowed();
     }
-    // The program makes twenty pages out of two.
+    // The program makes twenty pages out of two, and puts something before the first name.
     sql("SELECT * FROM t LIMIT 5,20").sends("query page", "5,2").isAllowed();
+    sql("SELECT t_name, price FROM t").sends("query columns", "name, price").isAllowed();
   }
 
   /** Many programs say in a comment who asks. */
@@ -43,6 +44,9 @@ class QueryTest {
     sql("/* kim */ */ SELECT 1").sends("query user", "kim */").isBlocked(Choice.QUERY_GRAMMAR);
     sql("-- kim\nDELETE FROM t\nSELECT 1").sends("query user", "kim\nDELETE FROM t").isBlocked(Choice.QUERY_GRAMMAR);
     sql("/* shop */ SELECT * FROM t WHERE id = 1 or 1=1").sends("query id", "1 or 1=1").isBlocked(Choice.QUERY_GRAMMAR);
+    query(Language.SQL_BACKSLASH, "SELECT 1 #kim").sends("query user", "kim").isAllowed();
+    // The program wrote only half of the sign that begins one.
+    sql("SELECT * FROM t WHERE price < 5--1 AND owner = 3").sends("query more", "-1").isBlocked(Choice.QUERY_GRAMMAR);
     // MySQL runs what stands in this one.
     sql("SELECT 1 /*!50000 kim */").sends("query user", "kim").isBlocked(Choice.QUERY_GRAMMAR);
   }
@@ -171,6 +175,8 @@ class QueryTest {
     // Here the program asks for everybody in the first half, and the client in the second.
     query(Language.LDAP, "(&(objectClass=*)(uid=*))").sends("parameter username", "*").writes("(&(objectClass=*)(uid=", "))").isBlocked(Choice.QUERY_GRAMMAR);
     query(Language.LDAP, "(&(uid=*)(userPassword=*))").sends("parameter username", "*").sends("parameter a", "(&(uid=*)(userPassword=*))").isBlocked(Choice.QUERY_GRAMMAR);
+    // People type their login, and a browser fills in the rest.
+    query(Language.LDAP, "(uid=*)").sends("header authorization", "*").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
     // The library that reads the filter knows the signs, too.
     query(Language.LDAP, "(&(objectClass=person)(uid=*))").sends("parameter username", "*").writes("(&(objectClass=person)(uid=", "*", "=*)", "))").isBlocked(Choice.QUERY_GRAMMAR);
     // The program asks for everybody by itself, and a browser says that it takes everything.

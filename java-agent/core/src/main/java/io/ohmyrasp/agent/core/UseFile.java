@@ -151,15 +151,16 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
   }
 
   private Choice decidedInCode(Part part) {
-    if (isPage()) return !isCode(content.substring(part.from(), part.to())) ? null : part.covers(0, content.length()) ? Choice.RUN_SCRIPT : Choice.WRITE_CODE;
+    boolean isWhole = part.covers(0, content.length());
     // Anybody may hand in a script to keep. That matters when it is started. Nobody may add to the program's own.
-    if (part.covers(0, content.length())) return null;
-    return new Evaluate(content, language()).decidedBy(0, part);
+    if (isWhole && !isPage()) return null;
+    if (language() instanceof Language language) return new Evaluate(content, language).decidedBy(0, part);
+    return !isCode(content.substring(part.from(), part.to())) ? null : isWhole ? Choice.RUN_SCRIPT : Choice.WRITE_CODE;
   }
 
+  /** What the script is written in that the file holds, or null when it is a page. */
   private Language language() {
-    Language language = Places.scriptLanguage(path);
-    return language == null ? Language.SCRIPT : language;
+    return isPage() ? null : Places.scriptLanguage(path);
   }
 
   /** People who write scripts type them, and the program puts lines of its own around that. A page is the program's as a whole. */
