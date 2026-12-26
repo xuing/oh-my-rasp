@@ -205,6 +205,12 @@ class AddressTest {
     connect("tcp://127.0.0.1:6379", "127.0.0.1").sends("form broker", "tcp://127.0.0.1:6379").byStranger().isBlocked(Choice.CONNECT_INSIDE);
   }
 
+  /** A browser says which page it came from. That hides nothing that somebody chose. */
+  @Test
+  void aHeaderThatEveryRequestHasExplainsOnlyWhatNothingElseDoes() {
+    connect("http://10.0.0.7/x").sends("header referer", "http://10.0.0.7/x/y").sends("query host", "10.0.0.7").byStranger().isBlocked(Choice.CONNECT_PRIVATE);
+  }
+
   /** What Openfire is told in the browser when it is set up. Its pool connects in another thread, for which the whole form is one text. */
   @Test
   void theAddressOfADatabaseIsOneWhereverItStands() {
