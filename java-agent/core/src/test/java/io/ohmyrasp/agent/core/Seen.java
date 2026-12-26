@@ -23,6 +23,7 @@ final class Seen {
   private Request.Caller caller = Request.Caller.NOT_KNOWN;
   private boolean isAnswered;
   private boolean isUsual;
+  private boolean isBrought;
   private boolean isCut;
   private int port;
   private Request.Cause cause = Request.Cause.NOT_KNOWN;
@@ -256,6 +257,12 @@ final class Seen {
     return this;
   }
 
+  /** The file came with an application that the same person may bring. */
+  Seen withTheRest() {
+    isBrought = true;
+    return this;
+  }
+
   /** The program has a login, and the client did not pass it. */
   Seen byStranger() {
     caller = Request.Caller.STRANGER;
@@ -338,7 +345,7 @@ final class Seen {
     Request request = serving ? new Request.Known(sent(), caller, from, isAnswered, isCut, port, cause) : null;
     Verdict worst = null;
     for (Operation operation : operations) {
-      Verdict verdict = Judge.judge(new Observation.Known(operation, stack, silent, request, interpreted, literals, running, isUsual));
+      Verdict verdict = Judge.judge(new Observation.Known(operation, stack, silent, request, interpreted, literals, running, isUsual, isBrought));
       // The agent looks at a page only when these two say so.
       if (operation instanceof Show && verdict.action() != Action.ALLOW) assertTrue(sent().mayRun() && sent().mayShare(operation.texts().get(0)), "nobody looks at " + operation);
       if (worst == null || verdict.action().compareTo(worst.action()) > 0) worst = verdict;

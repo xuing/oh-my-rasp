@@ -188,9 +188,10 @@ def use(product):
     admin.get("/updateCenter/connectionStatus?siteId=default", says="ok")
     admin.get("/setupWizard/platformPluginList", says="workflow-aggregator")
     admin.post("/pluginManager/installPlugins", data={"dynamicLoad": True, "plugins": PLUGINS}, says="ok")
-    while (jobs := admin.get("/updateCenter/installStatus").json()["data"]["jobs"]) and any(job["installStatus"] in ("Pending", "Installing") for job in jobs):
+    # The page of the wizard waits for the state, too: after the last plugin Jenkins loads them all, and before that it knows none of their kinds of jobs.
+    while (now := admin.get("/updateCenter/installStatus").json()["data"])["state"] == "INITIAL_PLUGINS_INSTALLING" or any(job["installStatus"] in ("Pending", "Installing") for job in now["jobs"]):
         product.pause(2)
-    bad = [job for job in jobs if job["installStatus"] not in ("Success", "SuccessButRequiresRestart")]
+    bad = [job for job in now["jobs"] if job["installStatus"] not in ("Success", "SuccessButRequiresRestart")]
     assert not bad, bad
     submit(admin, "/setupWizard/createAdminUser", {"username": "ann", "password1": "company-1", "password2": "company-1", "fullname": "Ann O'Brien", "email": "ann@company.example"}, expect=200, says="ok")
     admin = login(product, "ann", "company-1")

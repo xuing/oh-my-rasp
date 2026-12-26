@@ -52,6 +52,8 @@ OUTSIDE = ("ohmyrasp-everyday-outside", "203.0.113")
 INSIDE = ("ohmyrasp-everyday-inside", "10.213.0")
 SUCCESS = range(200, 300)
 PATIENCE = 300
+# A command that a script starts in a machine hangs when it takes longer, such as a client whose server goes away.
+LONGEST_COMMAND = 600
 MAIL = """printf '220 mail\\r\\n'
 while read -r word more; do
   case "$word" in
@@ -277,11 +279,14 @@ class Product:
         return heard
 
     def within(self, name: str, *command: str, stdin: bytes = b"", seconds: int = 120) -> str:
-        """Runs a command in the machine `name`, or in the one of the product when that is empty, again and again until it succeeds."""
+        """Runs a command in the machine `name`, or in the one of the product when that is empty, again and again for so many seconds until it succeeds."""
         container = f"ohmyrasp-everyday-{self.name}-{name}" if name else self.container
         end = time.time() + seconds
         while True:
-            done = subprocess.run(["docker", "exec", "-i", container, *command], input=stdin, capture_output=True, check=False)
+            try:
+                done = subprocess.run(["docker", "exec", "-i", container, *command], input=stdin, capture_output=True, check=False, timeout=LONGEST_COMMAND)
+            except subprocess.TimeoutExpired:
+                raise Refused(f"{command[0]} in {name or 'the product'} did not end within {LONGEST_COMMAND} s") from None
             if done.returncode == 0:
                 return done.stdout.decode(errors="replace")
             if time.time() > end:

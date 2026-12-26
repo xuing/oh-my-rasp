@@ -143,7 +143,7 @@ final class Recording {
     silent.addAll(texts(json.get("silent")));
     return new Observation.Known(operation(json), stack, silent, request((Map<?, ?>) json.get("request")),
         content((Map<?, ?>) json.get("content")), texts(json.get("literals")), texts(json.get(json.containsKey("running") ? "running" : "literals")),
-        json.get("usual") != null);
+        json.get("usual") != null, json.get("brought") != null);
   }
 
   private static Operation operation(Map<?, ?> json) {

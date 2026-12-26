@@ -238,6 +238,7 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
       texts(json, held);
     }
     if (seen.isUsual()) json.append(",\"usual\":true");
+    if (seen.isBrought()) json.append(",\"brought\":true");
     json.append(",\"verdict\":");
     text(json, verdict.action() + (verdict.choice() == null ? "" : " " + verdict.choice() + " " + verdict.author() + " " + verdict.part()));
     if (running != null) {
@@ -287,6 +288,11 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
     @Override
     public boolean isUsual() {
       return seen.isUsual();
+    }
+
+    @Override
+    public boolean isBrought() {
+      return seen.isBrought();
     }
 
     @Override

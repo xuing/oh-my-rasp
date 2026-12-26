@@ -10,6 +10,7 @@ import io.ohmyrasp.agent.core.Create;
 import io.ohmyrasp.agent.core.Database;
 import io.ohmyrasp.agent.core.Evaluate;
 import io.ohmyrasp.agent.core.Include;
+import io.ohmyrasp.agent.core.Judge;
 import io.ohmyrasp.agent.core.Language;
 import io.ohmyrasp.agent.core.Load;
 import io.ohmyrasp.agent.core.Operation;
@@ -106,9 +107,9 @@ public final class Operations {
         try {
           if (seen.isLoaders()) return null;
           seen.callByName();
-          Verdict verdict = Checkpoint.judge(seen);
-          if (seen.isUnpacked(verdict)) verdict = Verdict.NOTHING;
-          else if (seen.application(verdict) instanceof Live application) return judge(application, request);
+          Verdict verdict = Judge.judge(seen);
+          if (seen.application(verdict) instanceof Live application) return judge(application, request);
+          Checkpoint.passed(seen, verdict);
           seen.verdict = verdict;
           RequestContext asking = seen.request() instanceof Arrival || seen.request() instanceof SentFile ? written(seen.request()) : request;
           seen.remember(verdict);

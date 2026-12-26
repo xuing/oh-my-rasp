@@ -29,6 +29,12 @@ public interface Observation {
   /** Whether the program does the same without being asked, too: it asked this before, started this, went there or was told to. */
   boolean isUsual();
 
+  /**
+   * Whether the file came with the same message as an application or as code that runs here. Its pages and its libraries can do
+   * no more than the rest of it, and that was judged when it came.
+   */
+  boolean isBrought();
+
   /** The strings written in the code that is on the stack. */
   Iterable<String> literals();
 
@@ -41,7 +47,12 @@ public interface Observation {
    * @param silent the calls whose caller does not hold the name, each as {@link #call} writes it
    */
   record Known(Operation operation, List<Frame> stack, Set<String> silent, Request request, Content content, List<String> literals,
-      List<String> runningLiterals, boolean isUsual) implements Observation {
+      List<String> runningLiterals, boolean isUsual, boolean isBrought) implements Observation {
+    public Known(Operation operation, List<Frame> stack, Set<String> silent, Request request, Content content, List<String> literals,
+        List<String> runningLiterals, boolean isUsual) {
+      this(operation, stack, silent, request, content, literals, runningLiterals, isUsual, false);
+    }
+
     @Override
     public boolean holdsNameOf(Frame called, Frame caller) {
       return !silent.contains(call(called, caller));

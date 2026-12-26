@@ -72,12 +72,15 @@ final class CorpusTest {
             return;
           }
           // Administrators do what the agent notes down. The verdict in the line says so, and it may not change unseen.
-          if (name.startsWith("everyday/") ? verdict.startsWith("BLOCK") : !verdict.startsWith("ALLOW")) miss(name + " | " + Kind.of(line, verdict), String.valueOf(seen.operation()));
-          Verdict afar = judged.action() == Action.BLOCK ? judged : Judge.judge(fromAfar(seen));
+          boolean isEveryday = name.startsWith("everyday/");
+          if (isEveryday ? verdict.startsWith("BLOCK") : !verdict.startsWith("ALLOW")) miss(name + " | " + Kind.of(line, verdict), String.valueOf(seen.operation()));
+          // The people of a product were far away already, and who was near is another part of it.
+          Verdict afar = isEveryday || judged.action() == Action.BLOCK ? judged : Judge.judge(fromAfar(seen));
           if (afar.action() == Action.BLOCK && afar != judged) miss(name + " | from afar: " + Kind.done(line) + " | " + afar.choice(), String.valueOf(seen.operation()));
           // What a request can be blamed for by chance says something about the judgement and little about the
           // application or whom it served then, so such a miss names only what is done.
-          Chance.Blame blamed = Chance.blames(seen);
+          // What somebody asked for is his, whatever others happen to say.
+          Chance.Blame blamed = judged.choice() != null ? null : Chance.blames(seen);
           if (blamed != null) miss("ordinary | by chance: " + Kind.done(line) + " | " + blamed.verdict().choice(), "a request that holds \"" + blamed.sent() + "\" and " + seen.operation());
         });
       } catch (IOException failure) {
@@ -93,7 +96,7 @@ final class CorpusTest {
   private static Observation.Known fromAfar(Observation.Known seen) {
     if (!(seen.request() instanceof Request.Known sent)) return seen;
     var request = new Request.Known(sent.index(), sent.caller(), Request.From.FAR, sent.isAnswered(), sent.isCut(), sent.port(), sent.cause());
-    return new Observation.Known(seen.operation(), seen.stack(), seen.silent(), request, seen.content(), seen.literals(), seen.runningLiterals(), seen.isUsual());
+    return new Observation.Known(seen.operation(), seen.stack(), seen.silent(), request, seen.content(), seen.literals(), seen.runningLiterals(), seen.isUsual(), seen.isBrought());
   }
 
   private static void miss(String miss, String example) {
@@ -117,9 +120,9 @@ final class CorpusTest {
    */
   @Test
   void ordinaryWorkIsAllowed() {
-    for (String group : List.of("ordinary", "everyday")) {
-      assertEquals(List.of(), unlisted(group), "Ordinary work that is not allowed. Change the judgement, or list each in known-misses.toml with its reason.");
-    }
+    var found = new ArrayList<>(unlisted("ordinary"));
+    found.addAll(unlisted("everyday/"));
+    assertEquals(List.of(), found, "Ordinary work that is not allowed. Change the judgement, or list each in known-misses.toml with its reason.");
   }
 
   /** Every attack has an operation that is blocked. Which one, and by which choice, is what the test above holds still. */

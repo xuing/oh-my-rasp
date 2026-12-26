@@ -29,7 +29,8 @@ public final class Judge {
   }
 
   public static Verdict judge(Observation seen) {
-    return seen.operation().isHarmless(seen.request()) ? Verdict.NOTHING : new Judge(seen, true, (text, part) -> false).verdict();
+    Verdict verdict = seen.operation().isHarmless(seen.request()) ? Verdict.NOTHING : new Judge(seen, true, (text, part) -> false).verdict();
+    return verdict.choice() != null && seen.isBrought() ? Verdict.NOTHING : verdict;
   }
 
   private Verdict verdict() {

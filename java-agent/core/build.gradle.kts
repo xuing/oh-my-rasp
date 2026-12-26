@@ -42,6 +42,9 @@ fun tool(name: String, about: String, main: String, arguments: () -> List<String
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("io.ohmyrasp.agent.core.$main")
     maxHeapSize = "6g"
+    // Each thread has a copy of the judgement of its own, and Java compiles each. When there is no room for that any more, it goes on
+    // without compiling, thirty times slower.
+    jvmArgs("-XX:ReservedCodeCacheSize=1g")
     argumentProviders.add(CommandLineArgumentProvider { arguments() })
 }
 

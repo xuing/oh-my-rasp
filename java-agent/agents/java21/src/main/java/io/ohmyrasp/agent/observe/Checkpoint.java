@@ -1,6 +1,5 @@
 package io.ohmyrasp.agent.observe;
 
-import io.ohmyrasp.agent.core.Judge;
 import io.ohmyrasp.agent.core.Observation;
 import io.ohmyrasp.agent.core.Verdict;
 import java.util.function.BiConsumer;
@@ -12,10 +11,8 @@ public final class Checkpoint {
 
   private Checkpoint() {}
 
-  static Verdict judge(Observation seen) {
-    Verdict verdict = Judge.judge(seen);
+  static void passed(Observation seen, Verdict verdict) {
     BiConsumer<Observation, Verdict> watching = witness;
     if (watching != null) watching.accept(seen, verdict);
-    return verdict;
   }
 }

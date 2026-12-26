@@ -162,13 +162,10 @@ final class Live implements Observation {
     return operation instanceof Connect to ? Habits.has(to.place()) || Settings.name(to) : Habits.has(operation);
   }
 
-  /**
-   * Whether the file that {@code found} is about came with the same message as an application or as code that runs here. Its
-   * pages and its libraries can do no more than the rest of it, and somebody who may bring that sent them.
-   */
-  boolean isUnpacked(Verdict found) {
+  @Override
+  public boolean isBrought() {
     String file = operation instanceof UseFile used ? used.path() : operation instanceof Load code && code.isSent() ? code.from() : null;
-    return found.choice() != null && request != null && file != null && request.brought(Keeping.path(file));
+    return request != null && file != null && request.brought(Keeping.path(file));
   }
 
   /**

@@ -913,6 +913,13 @@ class JudgeTest {
       read("/srv/files/1..2/a.txt").sends("query from", "..").sends("query name", "a.txt").writes("/srv/files/").isAllowed();
     }
 
+    /** Somebody who may bring an application brings its pages and its libraries, too. */
+    @Test
+    void whatCameWithAnApplicationWasJudgedWithIt() {
+      write("/srv/webapps/shop/tea.jsp").sends("body", "/srv/webapps/shop/tea.jsp").byUser().isBlocked(Choice.WRITE_RUNNABLE);
+      write("/srv/webapps/shop/tea.jsp").sends("body", "/srv/webapps/shop/tea.jsp").byUser().withTheRest().isAllowed();
+    }
+
     /** An archive that the program fetched by itself. Java writes a path of Windows with other separators than the archive. */
     @Test
     void noMemberOfAnArchiveLeavesTheDirectory() {
