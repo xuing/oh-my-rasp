@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.core;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Opens a database by its URL. A driver reads options from the URL, and some of them name code or open files. */
@@ -12,6 +13,9 @@ public record Database(String url) implements Operation {
 
   /** Options whose value is a script, a command or a file that names code. */
   private static final List<String> SCRIPTS = List.of("init", "model", "browser", "openbrowsercommand", "krbjaasfile", "initfile", "derby.database.classpath");
+
+  /** The full name of a class, and the last word of it. */
+  private static final Pattern TYPE = Pattern.compile("[\\w$.]+\\.(?=[A-Z])[\\w$]*([A-Z][a-z\\d_$]*)");
 
   /** The URL, and what a driver makes of it that takes {@code %61} for a letter and leaves out a backslash. */
   @Override
@@ -39,12 +43,13 @@ public record Database(String url) implements Operation {
     // A driver may take the database itself from another place.
     int remote = lower.indexOf(":resource:");
     if (remote >= 0 && Address.isRemote(url.substring(remote + 10)) && part.touches(remote + 10, url.length()) && !part.isWordOf(url)) return Choice.LOAD_CODE;
-    for (int equals = url.indexOf('='); equals >= 0; equals = url.indexOf('=', equals + 1)) {
+    for (int equals = url.indexOf('='), to = 0; equals >= 0; equals = url.indexOf('=', equals + 1)) {
       int end = equals;
       while (end > 0 && url.charAt(end - 1) <= ' ') end--;
       int from = end;
       while (from > 0 && isName(url.charAt(from - 1))) from--;
-      int to = equals + 1;
+
+      to = Math.max(to, equals + 1);
       while (to < url.length() && "&;,)".indexOf(url.charAt(to)) < 0) to++;
       String name = lower.substring(from, end);
       // Who writes an option gives it its name. The program may only put the names and the values together that it was sent,
@@ -94,12 +99,8 @@ public record Database(String url) implements Operation {
    * factory; an application context in its place is an attack.
    */
   private static boolean namesAnUnexpectedType(String option, String value) {
-    int dot = value.lastIndexOf('.');
-    if (dot <= 0 || dot + 1 == value.length() || !Character.isUpperCase(value.charAt(dot + 1))) return false;
-    for (int i = 0; i < value.length(); i++) if (value.charAt(i) != '.' && !Character.isJavaIdentifierPart(value.charAt(i))) return false;
-    int word = value.length() - 1;
-    while (word > dot + 1 && !Character.isUpperCase(value.charAt(word))) word--;
-    return !option.contains(value.substring(word).toLowerCase(Locale.ROOT));
+    Matcher type = TYPE.matcher(value);
+    return type.matches() && !option.contains(type.group(1).toLowerCase(Locale.ROOT));
   }
 
   private static boolean isName(char c) {
