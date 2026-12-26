@@ -26,7 +26,7 @@ final class LoginHookModule extends HookTable {
     after("io/cloudbeaver/service/WebServiceBindingBase.findWebSession", "afterCloudBeaverLogin(Ljava/lang/Object;)V", RESULT);
     // A filter of a program on JAX-RS that has looked for the key or the token of a request says here for whom that is.
     for (String request : List.of("org/glassfish/jersey/server/ContainerRequest", "org/apache/cxf/jaxrs/impl/ContainerRequestContextImpl", "*/PreMatchContainerRequestContext", "org/jboss/resteasy/reactive/server/jaxrs/ContainerRequestContextImpl")) {
-      before(request + ".setSecurityContext", "beforeSecurityContext(Ljava/lang/Object;)V", 0);
+      before(request + ".setSecurityContext", "beforeSecurityContext(Ljava/lang/Object;Ljava/lang/Object;)V", THIS, 0);
     }
     // Dependency-Track 4 does not do that. The filter returns as well when a browser only asks what the API takes, and then it looked for nobody.
     after("alpine/server/filters/AuthenticationFilter.filter", "afterDependencyTrackLogin(Ljava/lang/Object;)V", 0);

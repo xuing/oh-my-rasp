@@ -205,9 +205,12 @@ public final class Login {
     if (Ask.of(session, "getUser") != null) letIn();
   }
 
-  /** A program says to JAX-RS for whom the request of this thread is. Like a servlet it has no user for a guest. */
-  public static void inContext(Object context) {
-    if (Ask.of(context, "getUserPrincipal") != null) letIn();
+  /** A program says to JAX-RS for whom {@code request} is. Like a servlet it has no user for a guest. Quarkus has Vert.x Web below that and no servlets. */
+  public static void inContext(Object request, Object context) {
+    Object user = Ask.of(context, "getUserPrincipal");
+    if (user == null) return;
+    letIn();
+    inVertx(Ask.of(request, "getServerRequestContext", "getContext"), user);
   }
 
   /** Dependency-Track 4 keeps the owner of the right key or token with the request of this thread. */

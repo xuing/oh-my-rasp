@@ -26,7 +26,7 @@ import org.pac4j.vertx.auth.Pac4jUser;
 class LoginsTest extends ProgramTest {
   private static final InetSocketAddress FAR = new InetSocketAddress("192.0.2.1", 4711);
 
-  private final ClassLoader library = ClassFiles.library("cn.dev33.satoken.", "org.pac4j.core.", "io.vertx.ext.web.", "io.micronaut.security.");
+  private final ClassLoader library = ClassFiles.library("cn.dev33.satoken.", "org.pac4j.core.", "io.vertx.ext.web.", "io.micronaut.security.", "org.jboss.resteasy.reactive.");
 
   private Object make(String type, Object... given) throws Exception {
     return library.loadClass(type).getConstructors()[0].newInstance(given);
@@ -102,6 +102,11 @@ class LoginsTest extends ProgramTest {
 
   public record Identity(boolean isAnonymous) {}
 
+  /** What leads a filter on JAX-RS to the request as Vert.x has it, and what the filter says of whoever sent that. */
+  public record Below(Object getContext) {}
+
+  public record ForSomebody(Object getUserPrincipal) {}
+
   /** The login says who sent the request that came in on {@code channel}. */
   private void says(String login, Channel channel, String who) throws Throwable {
     var page = URI.create("/fetch");
@@ -115,13 +120,14 @@ class LoginsTest extends ProgramTest {
       case "Vert.x 4" -> call(vertx, "setUser", who);
       case "Vert.x 5" -> call(make("io.vertx.ext.web.impl.UserContextImpl", vertx), "setUser", who);
       case "Quarkus" -> call(vertx, "setUser", new QuarkusHttpUser(new Identity(who == null)));
+      case "a filter on Quarkus" -> call(make("org.jboss.resteasy.reactive.server.jaxrs.ContainerRequestContextImpl", new Below(vertx)), "setSecurityContext", new ForSomebody(who));
       default -> call(make("io.micronaut.security.filters.SecurityFilter"), "doFilter", new AskedMicronaut(channel.remoteAddress(), page), who);
     }
   }
 
   /** The thread that finds out who sent a request may have read another one since, and yet another thread fetches what was asked for. */
   @ParameterizedTest
-  @CsvSource({"Sa-Token, 1", "Vert.x 4, 2", "Vert.x 5, 3", "Quarkus, 4", "Micronaut, 5"})
+  @CsvSource({"Sa-Token, 1", "Vert.x 4, 2", "Vert.x 5, 3", "Quarkus, 4", "a filter on Quarkus, 5", "Micronaut, 6"})
   void aLoginWithoutServletsSaysWhoSentWhichRequest(String login, int number) throws Throwable {
     for (String who : new String[] {"ann", null}) {
       String inside = "http://10.0.1." + (number * 2 + (who == null ? 1 : 0)) + "/orders";

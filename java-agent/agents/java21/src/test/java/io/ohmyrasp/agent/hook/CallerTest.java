@@ -187,10 +187,10 @@ class CallerTest extends ProgramTest {
   @Test
   void aFilterOfAProgramSaysForWhomARequestIs() {
     serve(page(), () -> {
-      OhMyRaspHooks.beforeSecurityContext(new ForSomebody(null));
+      OhMyRaspHooks.beforeSecurityContext("the request", new ForSomebody(null));
       OhMyRaspHooks.afterDependencyTrackLogin(new Filtered(null));
       assertEquals(Caller.NOT_KNOWN, client().caller());
-      OhMyRaspHooks.beforeSecurityContext(new ForSomebody("cleo"));
+      OhMyRaspHooks.beforeSecurityContext("the request", new ForSomebody("cleo"));
       assertEquals(Caller.LET_IN, client().caller());
     });
     serve(page(), () -> {
