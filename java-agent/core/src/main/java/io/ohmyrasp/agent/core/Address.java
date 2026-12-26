@@ -1,9 +1,10 @@
 package io.ohmyrasp.agent.core;
 
 import java.text.Normalizer;
-import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** What a URL says about where it leads. */
@@ -16,6 +17,11 @@ public final class Address {
   private static final int FARTHEST = 1 << 8;
   /** How the URL for the driver of a database goes on to its host. */
   private static final Pattern DATABASE = Pattern.compile("(?i)jdbc:[^\\s\"'<>&]*+$");
+  /** A name and a password in front of the host. */
+  private static final Pattern USER = Pattern.compile("[^/?#\\\\]*@");
+  private static final Pattern HOST = Pattern.compile("\\[[^\\]]*]?|[^/?#\\\\:]*");
+  private static final Pattern GROUPS = Pattern.compile("[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){7}");
+
 
   private Address() {}
 
@@ -127,27 +133,16 @@ public final class Address {
   }
 
   private static String hostAt(String url, int from) {
-    if (from < url.length() && url.charAt(from) == '[') {
-      int end = url.indexOf(']', from);
-      return end < 0 ? url.substring(from) : url.substring(from, end + 1);
-    }
-    int to = from;
-    while (to < url.length() && "/?#\\:".indexOf(url.charAt(to)) < 0) to++;
-    return url.substring(from, to);
+    Matcher host = HOST.matcher(url).region(from, url.length());
+    return host.lookingAt() ? host.group() : "";
   }
 
   private static int hostStart(String url) {
     if (url.startsWith("\\\\")) return 2;
-    int from = url.indexOf("://");
-    if (from < 0) return url.length();
-    from += 3;
-    int end = from;
-    int user = -1;
-    while (end < url.length() && "/?#\\".indexOf(url.charAt(end)) < 0) {
-      if (url.charAt(end) == '@') user = end;
-      end++;
-    }
-    return user < 0 ? from : user + 1;
+    int protocol = url.indexOf("://");
+    if (protocol < 0) return url.length();
+    Matcher user = USER.matcher(url).region(protocol + 3, url.length());
+    return user.lookingAt() ? user.end() : protocol + 3;
   }
 
   /** Whether the host is this machine, or an address that only this machine or its hoster answers. */
@@ -227,42 +222,23 @@ public final class Address {
     return mapped || translated ? (long) groups[6] << 16 | groups[7] : -1;
   }
 
-  /** The eight groups of an IPv6 address, or null. */
+  /**
+   * The eight groups of an IPv6 address, or null. The last two may be written as an IPv4 address, and two colons stand for all
+   * that are missing. A few spellings pass that nobody understands, and with those nobody gets anywhere.
+   */
   private static int[] groups(String address) {
-    if (address.indexOf(':') < 0) return null;
-    int gap = address.indexOf("::");
-    List<Integer> front = readGroups(gap < 0 ? address : address.substring(0, gap));
-    List<Integer> back = readGroups(gap < 0 ? "" : address.substring(gap + 2));
-    if (front == null || back == null) return null;
-    int size = front.size() + back.size();
-    if (gap < 0 ? size != 8 : size > 7) return null;
-    int[] groups = new int[8];
-    for (int i = 0; i < front.size(); i++) groups[i] = front.get(i);
-    for (int i = 0; i < back.size(); i++) groups[8 - back.size() + i] = back.get(i);
-    return groups;
-  }
-
-  private static List<Integer> readGroups(String text) {
-    var groups = new ArrayList<Integer>();
-    if (text.isEmpty()) return groups;
-    for (String field : text.split(":", -1)) {
-      if (field.indexOf('.') >= 0) {
-        long last = number(field);
-        if (last < 0) return null;
-        groups.add((int) (last >>> 16));
-        groups.add((int) (last & 0xFFFF));
-        continue;
-      }
-      if (field.isEmpty() || field.length() > 4) return null;
-      for (int i = 0; i < field.length(); i++) if (Character.digit(field.charAt(i), 16) < 0) return null;
-      groups.add(Integer.parseInt(field, 16));
-    }
-    return groups;
+    int last = address.lastIndexOf(':') + 1;
+    if (last == 0) return null;
+    long number = address.indexOf('.', last) < 0 ? -1 : number(address.substring(last));
+    String all = number < 0 ? address : address.substring(0, last) + Long.toHexString(number >>> 16) + ':' + Long.toHexString(number & 0xFFFF);
+    long missing = 8 - Arrays.stream(all.split(":")).filter(group -> !group.isEmpty()).count();
+    all = all.replaceFirst("::", ":0".repeat((int) Math.max(0, missing)) + ':').replaceAll("^:|:$", "");
+    return GROUPS.matcher(all).matches() ? Arrays.stream(all.split(":")).mapToInt(group -> Integer.parseInt(group, 16)).toArray() : null;
   }
 
   /** An IPv4 address in any of the ways a resolver accepts, as a number, or -1. */
   private static long number(String host) {
-    if (host.isEmpty() || Character.digit(host.charAt(0), 10) < 0) return -1;
+    if (host.isEmpty() || !Character.isDigit(host.charAt(0))) return -1;
     String[] fields = host.split("\\.", -1);
     if (fields.length > 4) return -1;
     long number = 0;
@@ -277,13 +253,11 @@ public final class Address {
 
   /** A number in decimal, octal or hexadecimal digits, or -1. */
   private static long field(String digits) {
-    int radix = digits.startsWith("0x") ? 16 : digits.startsWith("0") ? 8 : 10;
-    int from = radix == 16 ? 2 : 0;
-    long value = from < digits.length() ? 0 : -1;
-    for (int i = from; i < digits.length() && value >= 0; i++) {
-      int digit = Character.digit(digits.charAt(i), radix);
-      value = digit < 0 || value >> 32 != 0 ? -1 : value * radix + digit;
+    boolean isHex = digits.startsWith("0x");
+    try {
+      return Long.parseLong(isHex ? digits.substring(2) : digits, isHex ? 16 : digits.startsWith("0") ? 8 : 10);
+    } catch (NumberFormatException noNumber) {
+      return -1;
     }
-    return value;
   }
 }

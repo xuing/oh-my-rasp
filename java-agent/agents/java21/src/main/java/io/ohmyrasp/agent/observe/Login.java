@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.observe;
 
 import io.ohmyrasp.agent.core.Request.Caller;
 import io.ohmyrasp.agent.hook.HookActivation;
+import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import java.lang.ref.WeakReference;
 import java.net.InetSocketAddress;
 import java.util.List;
@@ -30,6 +31,9 @@ public final class Login {
       "org.securityfilter.filter.SecurityRequestWrapper.PRINCIPAL" /* SecurityFilter, as in XWiki */);
   /** It keeps something for guests, too, and that says who was let in. */
   private static final String IN_OPENMRS = "__openmrs_user_context";
+  /** The web pages of Camunda keep a list there of those whose password they have checked. A guest has an empty one. */
+  private static final String IN_CAMUNDA = "authenticatedUser";
+  private static final String KEPT_BY_CAMUNDA = "org.camunda.bpm.webapp.impl.security.auth.Authentications";
   /** Any program may use these names, also for a form that a stranger filled in. So the type of what it keeps there counts, too. */
   private static final Map<String, String> OF_TYPE = Map.of(
       "loginAccount" /* GitBucket, in the session, and in the request of a program with a token */, "gitbucket.core.model.Account",
@@ -44,6 +48,8 @@ public final class Login {
   /** What somebody may show to the administration of GlassFish, beside a certificate and the cookie with the same token. */
   private static final List<String> SHOWN_TO_GLASSFISH = List.of("Authorization", "X-GlassFish-authToken", "X-Auth-Token");
   private static final String COOKIE_OF_GLASSFISH = "gfresttoken=";
+  /** How Elasticsearch calls it when somebody showed a password, a key or a token. It has other words for a guest and for its own work. */
+  private static final List<String> PROVED_TO_ELASTICSEARCH = List.of("REALM", "API_KEY", "TOKEN");
 
   private Login() {}
 
@@ -97,7 +103,8 @@ public final class Login {
 
   /** @param request the servlet request as the program sees it, or null */
   static Caller caller(Object request) {
-    if (request != null && Ask.of(request, "getUserPrincipal") != null) return Caller.LET_IN;
+    // A login that keeps him to itself said so while this thread was in it.
+    if (request != null && (Ask.of(request, "getUserPrincipal") != null || OhMyRaspHooks.currentRequest().caller() == Caller.LET_IN)) return Caller.LET_IN;
     Caller known = springSecurity();
     if (known == Caller.NOT_KNOWN) known = shiro();
     if (known == Caller.NOT_KNOWN) known = metabase();
@@ -158,6 +165,31 @@ public final class Login {
     boolean shows = Ask.with(request, "getHeader", "Cookie") instanceof String cookies && cookies.contains(COOKIE_OF_GLASSFISH);
     for (String name : SHOWN_TO_GLASSFISH) shows = shows || Ask.with(request, "getHeader", name) != null;
     if (shows || Ask.of(request, "getUserPrincipal") != null) note(clientOf(Ask.of(request, "getRequest")), Ask.text(request, "getRequestURI"), subject);
+  }
+
+  /** Kestra has compared the name and the password that {@code request} brings with those of its only user. */
+  public static void inKestra(boolean isRight, Object request) {
+    if (isRight) note(Ask.of(request, "getRemoteAddress"), Ask.text(Ask.of(request, "getUri"), "getRawPath"), request);
+  }
+
+  /** Elasticsearch has found out for whom it does the work of {@code context}. Only the work on a request from outside has an address there. */
+  public static void inElasticsearch(Object authentication, Object context) {
+    if (PROVED_TO_ELASTICSEARCH.contains(Ask.text(authentication, "getAuthenticationType"))) note(Ask.with(context, "getTransient", "_rest_remote_address"), "", authentication);
+  }
+
+  /** The API of Camunda has compared the name and the password that the request of this thread brings. */
+  public static void inCamunda(Object result) {
+    if (Boolean.TRUE.equals(Ask.of(result, "isAuthenticated"))) OhMyRaspHooks.currentRequest().setCaller(Caller.LET_IN);
+  }
+
+  /** Mirth Connect knows a user for the request of this thread. */
+  public static void inMirth() {
+    OhMyRaspHooks.currentRequest().setCaller(Caller.LET_IN);
+  }
+
+  /** Dependency-Track keeps the owner of the right key or token with the request of this thread. Version 4 has a property for him, version 5 the context that JAX-RS has for it. */
+  public static void inDependencyTrack(Object request) {
+    if (Ask.with(request, "getProperty", "Principal") != null || Ask.of(request, "getSecurityContext", "getUserPrincipal") != null) OhMyRaspHooks.currentRequest().setCaller(Caller.LET_IN);
   }
 
   private static Object clientOf(Object served) {
@@ -248,6 +280,8 @@ public final class Login {
     if (session == null) return false;
     for (String name : IN_SESSION) if (Ask.with(session, "getAttribute", name) != null) return true;
     for (Map.Entry<String, String> each : OF_TYPE.entrySet()) if (isOf(each.getValue(), Ask.with(session, "getAttribute", each.getKey()))) return true;
+    Object people = Ask.with(session, "getAttribute", IN_CAMUNDA);
+    if (isOf(KEPT_BY_CAMUNDA, people) && Ask.of(people, "getAuthentications") instanceof List<?> known && !known.isEmpty()) return true;
     return Ask.of(Ask.with(session, "getAttribute", IN_OPENMRS), "getAuthenticatedUser") != null;
   }
 

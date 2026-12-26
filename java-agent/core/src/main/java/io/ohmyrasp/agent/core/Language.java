@@ -8,16 +8,16 @@ import java.util.List;
  */
 public enum Language {
   /** SQL whose dialect is not known, or one where a backslash is an ordinary character. */
-  SQL(Use.VALUES, "'\"`", List.of(""), true, '\0', List.of("--", "/*"), "$"),
+  SQL(Use.VALUES, "'\"`", List.of(""), true, -1, List.of("--", "/*"), "$"),
   /** SQL where a backslash escapes, as in MySQL. */
   SQL_BACKSLASH(Use.VALUES, "'\"`", List.of(""), true, '\\', List.of("--", "#", "/*"), "$"),
   /** A filter for a directory. Only parentheses, the star and the backslash mean anything inside a value. */
-  LDAP(Use.VALUES, "", List.of(""), false, '\0', List.of(), " !#$%&'+,-./:;<>?@[]^`{|}~\""),
-  XPATH(Use.VALUES, "'\"", List.of(""), false, '\0', List.of(), "-"),
+  LDAP(Use.VALUES, "", List.of(""), false, -1, List.of(), " !#$%&'+,-./:;<>?@[]^`{|}~\""),
+  XPATH(Use.VALUES, "'\"", List.of(""), false, -1, List.of(), "-"),
   /** Expression languages. They compute values. */
   EXPRESSION(Use.VALUES, "'\"`", List.of("`", "\""), false, '\\', List.of("//", "/*"), "$"),
   /** Expressions that write a quote twice and take a backslash for a letter, as in Spring. */
-  EXPRESSION_DOUBLED(Use.VALUES, "'\"", List.of(""), true, '\0', List.of(), "$"),
+  EXPRESSION_DOUBLED(Use.VALUES, "'\"", List.of(""), true, -1, List.of(), "$"),
   /** Programming languages. Running code is what their engines are for. Code may stand between backquotes, or in double quotes as in Groovy. */
   SCRIPT(Use.LINES, "'\"`", List.of("`", "\"/"), false, '\\', List.of("//", "/*"), "$"),
   /** Those in which a hash sign begins a comment, as in Python, which has no code in texts, and Ruby, which has. */
@@ -38,7 +38,7 @@ public enum Language {
   SHELL(Use.COMMANDS, "'\"", List.of("\""), false, '\\', List.of("#"), "/.-+:=,@%^~*?[]{}!"),
   POWERSHELL(Use.COMMANDS, "'\"", List.of("\""), true, '`', List.of("#"), "/.-+:=,@%^~*?[]{}!\\"),
   /** The command interpreter of Windows. */
-  WINDOWS_SHELL(Use.COMMANDS, "\"", List.of(""), false, '\0', List.of(), "/.-+:=,@~*?[]{}!'$\\#`");
+  WINDOWS_SHELL(Use.COMMANDS, "\"", List.of(""), false, '^', List.of(), "/.-+:=,@~*?[]{}!'$\\#`");
 
   /** What a text in the language is: something with values in it, the lines of a program, commands, or text for a reader. */
   enum Use { VALUES, LINES, COMMANDS, TEXT }
@@ -53,8 +53,8 @@ public enum Language {
   final List<String> expands;
   /** Whether a doubled quote stands for the quote itself. */
   final boolean doubled;
-  /** What takes away the meaning of the sign behind it, or 0. */
-  final char escape;
+  /** What takes away what the next character means, or -1. */
+  final int escape;
   /** What begins a comment. One that begins with {@code /*} goes on until it is closed, and any other to the end of its line. */
   final List<String> comments;
   /** Characters besides letters, digits and the underscore that do not end a word. */
@@ -62,7 +62,7 @@ public enum Language {
   /** What may stand in front of an expression in a text. One that begins like another stands before it. */
   final String[] signs;
 
-  Language(Use use, String quotes, List<String> expands, boolean doubled, char escape, List<String> comments, String wordExtras, String... signs) {
+  Language(Use use, String quotes, List<String> expands, boolean doubled, int escape, List<String> comments, String wordExtras, String... signs) {
     this.use = use;
     this.quotes = quotes;
     this.expands = expands;
@@ -81,6 +81,11 @@ public enum Language {
   /** Whether running code is what an engine for the language is there for. Whoever wrote a text in it may have asked for that. */
   public boolean isScript() {
     return this == SCRIPT || this == SCRIPT_HASH;
+  }
+
+  /** The same between two quotes. A shell takes all as it is between single ones, and that of Windows between any. */
+  int escapeIn(char quote) {
+    return use == Use.COMMANDS && (quote == '\'' || this == WINDOWS_SHELL) ? -1 : escape;
   }
 
   /** A browser knows more signs that end a line. */

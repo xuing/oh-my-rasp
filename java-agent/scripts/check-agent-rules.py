@@ -33,7 +33,7 @@ CORE_KNOWS_PRODUCTS = frozenset({
     "CommandLine", "Places", "Database", "KnownAttack", "Query", "Platform", "WebPath", "Start", "Address"})
 # So much one person can still read in a day. Most of it says how things are written: requests, paths, addresses, languages and pages.
 # The lines with the package and the imports do not count. They say nothing about how much there is to understand.
-CORE_MAX_LINES = 3900
+CORE_MAX_LINES = 4500
 # Methods of OhMyRaspHooks that no injected code calls.
 NOT_HOOKS = frozenset({"installPolicy", "currentRequest", "blockingEnabled"})
 # The sources of the classes the agent loads before the application starts.

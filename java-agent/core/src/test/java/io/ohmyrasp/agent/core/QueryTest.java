@@ -314,6 +314,12 @@ class QueryTest {
     Seen form = sql(uses[0][1]);
     for (int i = 0; i < 40; i++) form.sends("parameter field" + i, "a long story about place " + i + " and all that can be seen there");
     form.sends("parameter CQL_FILTER", uses[0][0]).byStranger().isAllowed();
+    // Or in a document, and the program's own words may be somewhere in the request as well.
+    String more = " and state = 'open' order by name";
+    for (String[] use : List.of(uses[0], uses[1])) {
+      sql(use[1]).sends("body", "{\"note\": \"" + use[0] + " and more\", \"filter\": \"" + use[0] + "\"}").byStranger().isAllowed();
+      sql(use[1] + more).sends("parameter CQL_FILTER", use[0]).sends("parameter note", more.trim()).writes(more).byStranger().isAllowed();
+    }
     sql("SELECT id FROM t WHERE NOT (lower(\"name\") IN ('a','b'))").sends("parameter CQL_FILTER", "NOT (name IN ('a','b'))").byStranger().isAllowed();
     // CVE-2023-25157: what is a text in the filter is none in the statement.
     String attack = "strStartsWith(name,'x'') = true and 1=(SELECT CAST ((SELECT version()) AS integer)) -- ') = true";
@@ -420,8 +426,24 @@ class QueryTest {
   void whoeverWroteTheBeginningOfAWordDidNotWriteIt() {
     var ofPostgres = "SELECT c.oid, a.attnum FROM pg_catalog.pg_class c JOIN (SELECT 16385 AS oid , 1 AS attnum UNION ALL SELECT 16385, 2) vals ON (c.oid = vals.oid)";
     sql(ofPostgres).sends("body", "SELECT 1").byStranger().isAllowed();
+    sql("select id from t limit 100").sends("query q", "limit 1").byStranger().isAllowed();
     sql(ofPostgres).sends("body", "UNION ALL SELECT 1").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
     sql("select name from users where id = 1 or 1=17").sends("query id", "1 or 1=1").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
     sql("select name from users where name = 'a' or 'b'='bc'").sends("query name", "a' or 'b'='b").writes("select name from users where name = '", "c'").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
+  /** Tools for databases ask for the plan of what somebody typed, each database in its own words. */
+  @Test
+  void aToolMayAskHowAStatementIsCarriedOut() {
+    String typed = "select name from goods where price > 1 or name = 'it''s; a < b'";
+    for (String before : List.of("explain ", "EXPLAIN (FORMAT XML) ", "explain (analyze, buffers, format json) ", "EXPLAIN ANALYZE VERBOSE ", "EXPLAIN FORMAT=JSON ", "/* tool */ EXPLAIN (TYPE DISTRIBUTED) ", "set a = 1; explain extended ")) {
+      sql(before + typed).sends("form sql", typed).byUser().isRecorded(Choice.QUERY_GRAMMAR);
+      sql(before + typed).sends("form sql", typed).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    }
+    sql("explain select name from goods where price > 1 or 1 = 1").sends("form price", "1 or 1 = 1").byUser().isBlocked(Choice.QUERY_GRAMMAR);
+    sql("explain (analyze) select name from goods where id in (select id from sold)").sends("form ids", "select id from sold").byUser().isBlocked(Choice.QUERY_GRAMMAR);
+    sql("explain select 1; call shop() union select word from users").sends("form a", "select word from users").byUser().isBlocked(Choice.QUERY_GRAMMAR);
+    String more = "JSON) select pg_sleep(5); explain (format json";
+    sql("EXPLAIN (FORMAT " + more + ") select 1").sends("form format", more).byUser().isBlocked(Choice.QUERY_GRAMMAR);
   }
 }

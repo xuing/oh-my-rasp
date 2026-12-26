@@ -216,27 +216,36 @@ public final class Broken {
 
   /**
    * A table of programs and their options that has lost a program or an option. The places are numbered as the words
-   * stand in {@code lines}.
+   * stand in {@code lines}, where the names of programs with the same options are one word with commas in it.
    */
   static Map<String, List<String>> table(int first, String lines, Map<String, List<String>> table) {
-    Map<String, Integer> places = new HashMap<>();
+    Map<String, Integer> programs = new HashMap<>();
+    Map<String, Integer> options = new HashMap<>();
     int place = first;
     for (String line : lines.split("\n")) {
-      places.put(line.split(" ")[0], place);
-      place += line.split(" ").length;
+      String[] words = line.split(" ");
+      String[] names = words[0].split(",");
+      for (int i = 0; i < names.length; i++) {
+        programs.put(names[i], place + i);
+        options.put(names[i], place + names.length);
+      }
+      place += names.length + words.length - 1;
     }
     return new AbstractMap<String, List<String>>() {
       @Override
       public List<String> get(Object program) {
-        List<String> options = table.get(program);
-        if (options == null) return null;
-        int line = places.get(program);
-        if (at(line)) return null;
-        int lost = among(line + 1, options.size());
-        if (lost < 0) return options;
-        List<String> rest = new ArrayList<>(options);
+        List<String> known = table.get(program);
+        if (known == null || at(programs.get(program))) return null;
+        int lost = among(options.get(program), known.size());
+        if (lost < 0) return known;
+        List<String> rest = new ArrayList<>(known);
         rest.set(lost, GONE);
         return rest;
+      }
+
+      @Override
+      public boolean containsKey(Object program) {
+        return get(program) != null;
       }
 
       @Override

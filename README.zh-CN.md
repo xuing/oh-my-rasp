@@ -59,7 +59,7 @@ agent 运行在 `block` 模式时，会拦下阻断规则命中的调用。只�
 <!-- BEGIN GENERATED metrics (java-agent/scripts/gen-detection-coverage.py) — do not edit between markers -->
 | 维度 | 当前状态 | 依据 |
 |---|---|---|
-| 插桩位置 | 22 个 ASM hook 模块（`agents/java21`） | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
+| 插桩位置 | 23 个 ASM hook 模块（`agents/java21`） | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
 | 检测规则 | 40 条，其中 25 条由规则用例验证：每条都有必须拦下的攻击和必须放行的相似操作 | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
 | 漏洞回放矩阵 | 140 个场景，覆盖 53 个 [Vulhub](https://github.com/vulhub/vulhub) 组件根（追踪 130 个 CVE） | [vulhub-coverage.md](docs/development/vulhub-coverage.md) |
 | 必须放行的正常操作 | 每个受测 JDK 上运行 139 个规则用例，单元测试里再判断 35 个操作；拦下任何一个，测试就失败 | [RULE-CASES.md](java-agent/docs/RULE-CASES.md), [ordinary.txt](java-agent/core/src/test/resources/ordinary.txt) |

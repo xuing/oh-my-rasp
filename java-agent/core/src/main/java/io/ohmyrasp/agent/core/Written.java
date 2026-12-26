@@ -66,17 +66,13 @@ public final class Written {
     return kind >= 0 && text.charAt(to - 1) == "}]\"".charAt(kind) && JSON.matcher(text).region(from, to).lookingAt();
   }
 
-  /** Whether every line that begins at the left sets something, in more than one line. */
+  /** Whether every line that begins at the left sets something, or is an item or a comment beside those that do. */
   private static boolean isYaml(String text, int from, int to) {
     Matcher line = LINE.matcher(text);
-    int lines = 0;
     boolean isSet = false;
     int end = from;
-    for (; end < to && line.region(end, to).lookingAt(); end = line.end()) {
-      isSet |= line.start(1) >= 0;
-      lines++;
-    }
-    return end == to && isSet && lines > 1;
+    for (; end < to && line.region(end, to).lookingAt(); end = line.end()) isSet |= line.start(1) >= 0;
+    return end == to && isSet;
   }
 
   /**
@@ -385,7 +381,7 @@ public final class Written {
       if (first == '|' || first == '>') at = addBlock(piece, at, head.end(1) - head.start());
       else if (close == piece.to) addTrimmed(piece, from, end, piece.isOwn);
       else {
-        addInQuotes(piece, from + 1, close, first, piece.isOwn);
+        addInQuotes(piece, from + 1, close, first, true);
         at = piece.next('\n', close) + 1;
       }
     }
@@ -484,7 +480,7 @@ public final class Written {
           addRest(piece, at + 1);
           return;
         }
-        addInQuotes(piece, at + 1, end, c, piece.isOwn);
+        addInQuotes(piece, at + 1, end, c, true);
         at = end;
         word = end + 1;
       } else if ("{}[],:".indexOf(c) >= 0) {
@@ -533,12 +529,19 @@ public final class Written {
   /**
    * Adds what stands between two quotes as the languages read it that double a quote or put a backslash before it. That is
    * how {@code name = 'x'' or 1=1 --'} is one harmless value here, and an attack in the query that the program makes of it.
+   *
+   * @param isDocument whether every reader of the text does that. Of any other text nobody knows how it is read
    */
-  private void addInQuotes(Piece piece, int from, int to, char quote, boolean isOwn) {
+  private void addInQuotes(Piece piece, int from, int to, char quote, boolean isDocument) {
+    boolean isOwn = isDocument && piece.isOwn;
     String value = unquoted(piece.text, from, to, quote);
-    boolean isPlain = value.length() == to - from;
-    addValue(piece, from, to, isOwn && isPlain);
-    if (!isPlain) addForm(piece, value, piece.depth + 1, piece.decoded, isOwn);
+    if (value.length() == to - from) {
+      addValue(piece, from, to, isOwn);
+      return;
+    }
+    if (isDocument) index.add(piece.number, from, to, false);
+    else addValue(piece, from, to, false);
+    addForm(piece, value, piece.depth + 1, piece.decoded, isOwn);
   }
 
   /** What stands between two quotes, as most languages read it. */

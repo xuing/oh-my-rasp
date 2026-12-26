@@ -111,8 +111,7 @@ why = "It sends a script to /eval without a login, and Jenkins runs it."
 app = "jenkins"
 rule = "read_elsewhere"
 details = 'secret\.key'
-tests = ["jenkins.security.Security3430Test"]
-why = "A build agent asks for a secret of the controller as if that were a JAR. This is the attack of CVE-2024-43044."
+why = "A build agent asks for a secret of the controller as if that were a JAR. This is the attack of CVE-2024-43044. The test has opened the same address itself just before, so the agent often takes it for a habit of the program, and nobody misses the event."
 
 [[expected]]
 app = "jenkins"

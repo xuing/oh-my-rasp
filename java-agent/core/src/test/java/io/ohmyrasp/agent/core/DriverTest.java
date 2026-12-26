@@ -31,6 +31,15 @@ class DriverTest {
     database(type).sends("form url", type).isBlocked(Choice.LOAD_CODE);
   }
 
+  /** A statement may begin with a parenthesis, and one address may hold another. */
+  @Test
+  void anOptionIsFoundWhereverItStands() {
+    for (String url : new String[] {
+        "jdbc:h2:mem:shop;INIT=(SELECT CSVWRITE('report.txt', 'SELECT 1'))", "jdbc:mysql://address=(autoDeserialize=true)(host=db)/shop", "jdbc:log:url=jdbc:mysql://db/shop?autoDeserialize=true"}) {
+      database(url).sends("form url", url).isBlocked(url.contains("INIT") ? Choice.LOAD_CODE : Choice.CHANGE_SETTINGS);
+    }
+  }
+
   /** Each of these signs may end a name, and what stands behind it is a value up to the very end. */
   @Test
   void aThousandSettingsInOneAnotherTakeNoTime() {
@@ -45,6 +54,14 @@ class DriverTest {
       String url = "jdbc:h2:mem:" + name + ";INIT=RUNSCRIPT FROM 'a.sql'";
       database(url).sends("form url", url).isBlocked(Choice.LOAD_CODE);
     }
+  }
+
+  /** SQLite takes a database from another machine. Who chose that machine decides what is in it. */
+  @Test
+  void theProgramMayFetchADatabaseOfItsOwn() {
+    String url = "jdbc:sqlite::resource:http://shop.example/a.db";
+    database(url).sends("query kind", "jdbc:sqlite::resource:").writes("http://shop.example/a.db").isAllowed();
+    database(url).sends("query kind", "http://shop.example/a.db").writes("jdbc:sqlite::resource:").isBlocked(Choice.LOAD_CODE);
   }
 
   /** The driver asks the server for the names of its alphabets and makes objects of the answer. */

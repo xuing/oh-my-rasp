@@ -31,7 +31,12 @@ class TablesTest {
 
   @Test
   void whatFollowsALauncherIsTheProgram() {
-    for (String line : examples("launcher")) runs(line + " id");
+    for (String line : examples("launcher")) {
+      runs(line + " id");
+      // Each option in front of it may have a value, which is no program.
+      String before = line.replaceAll("(?: sh -c| eval)$", "");
+      start((before + " /srv/tools/run.sh").split(" ")).sends("query tool", "/srv/tools/run.sh").writes(before.split(" ")).isBlocked(Choice.START_PROGRAM);
+    }
   }
 
   @Test

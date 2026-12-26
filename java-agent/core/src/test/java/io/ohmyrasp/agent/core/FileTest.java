@@ -289,12 +289,21 @@ class FileTest {
     for (String path : new String[] {"C:\\Program Files\\Shop\\users.txt", "/my shop/report.txt"}) read(path).sends("query file", path).byStranger().isBlocked(Choice.READ_ELSEWHERE);
   }
 
+  /** The machine runs what lies there. A script that is only written names no program that the client could start by a word. */
+  @Test
+  void whoeverNamesAFileOfTheMachineHasItRun() {
+    write("/etc/cron.d/run.sh").sends("filename", "run.sh").writes("/etc/cron.d/").isBlocked(Choice.WRITE_RUNNABLE);
+    write("/srv/jobs/a.sh", "git fetch\ndate").sends("query tool", "git").writes(" fetch\ndate").isAllowed();
+    write("/srv/jobs/a.sh", "cd /srv\nreboot").sends("query name", "reboot").writes("cd /srv\n").isBlocked(Choice.WRITE_CODE);
+  }
+
   /** A page for the people who run the program hands out its memory, and nobody asked for a login. The program chose the file. */
   @Test
   void theMemoryOfAProgramIsForThePeopleWhoRunIt() {
     String file = "/tmp/heapdump7431.hprof";
     dump(file).serving().byStranger().isBlocked(Choice.READ_MEMORY);
     dump(file).serving().isBlocked(Choice.READ_MEMORY);
+    assertEquals(Author.OUTSIDE, dump(file).serving().judged().author());
     dump(file).serving().byUser().isAllowed();
     // They may do that from their own network, with a login that we cannot read or none.
     dump(file).serving().byStranger().fromNearby().isRecorded(Choice.READ_MEMORY);

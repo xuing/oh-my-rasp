@@ -78,10 +78,11 @@ final class Operand {
    * once, however long the text is.
    */
   void findShared(Input source, Found found) {
-    findShared(source.text(), (here, there, size) -> found.at(source, here, here + size));
+    findShared(source.text(), least, (here, there, size) -> found.at(source, here, here + size));
   }
 
-  void findShared(String other, Shared found) {
+  /** @param least how long a stretch has to be */
+  void findShared(String other, int least, Shared found) {
     if (!mayShare(other)) return;
     if (places == null) rememberPlaces();
     long window = 0;
