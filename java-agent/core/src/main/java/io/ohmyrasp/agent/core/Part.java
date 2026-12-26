@@ -40,9 +40,7 @@ public record Part(Author author, int from, int to, String known, String place) 
     boolean shared = look == Look.STRETCHES || look == Look.WHOLE;
     var known = new Part[text.length()];
     if (seen.request() instanceof Request request) {
-      Operand.Found sent = (input, from, to) -> mark(known, sent(operation, text, input, from, to));
-      request.index().find(text, look, picks(operation, index), sent);
-      if (mayBeCleaned(operation, index)) request.index().findCleaned(text, sent);
+      request.index().find(text, look, picks(operation, index), (input, from, to) -> mark(known, sent(operation, text, input, from, to)));
       if (operation instanceof Query query) for (Part statement : query.statements(request.index().statements())) mark(known, statement);
     }
     var operand = new Operand(text);
@@ -61,11 +59,6 @@ public record Part(Author author, int from, int to, String known, String place) 
     boolean isNobodys = rest == Author.UNKNOWN && operation.isCode(index) && parts.stream().anyMatch(part -> part.author == Author.UNKNOWN)
         && parts.stream().allMatch(part -> part.author == Author.UNKNOWN || part.author == Author.PROGRAM && part.isWordOf(text));
     return isNobodys ? List.of(new Part(rest, 0, text.length(), null, null)) : parts;
-  }
-
-  /** Whether it matters what a filter of the program left of a text. Of a program and of a page more is compared, and a name stays a name. */
-  private static boolean mayBeCleaned(Operation operation, int index) {
-    return operation instanceof Query || operation.look(index) == Look.STRETCHES;
   }
 
   private static Index.Picks picks(Operation operation, int index) {
@@ -131,8 +124,10 @@ public record Part(Author author, int from, int to, String known, String place) 
     var parts = new ArrayList<Part>();
     Look look = seen.operation().isCode(index) ? Look.VALUES : seen.operation().look(index);
     Operand.Found sent = (input, from, to) -> parts.add(sent(seen.operation(), text, input, from, to));
-    seen.request().index().findEach(text, look, picks(seen.operation(), index), sent);
-    if (mayBeCleaned(seen.operation(), index)) seen.request().index().findCleaned(text, sent);
+    String folded = Index.fold(text);
+    seen.request().index().findEach(folded, look, picks(seen.operation(), index), sent);
+    // Of a program and of a page more is compared, and a name stays a name.
+    if (seen.operation() instanceof Query || seen.operation().look(index) == Look.STRETCHES) seen.request().index().findCleaned(folded, sent);
     if (parts.isEmpty()) return parts;
     // Here too the program wrote what its own strings explain as well.
     var explained = new int[text.length()];
@@ -303,6 +298,7 @@ public record Part(Author author, int from, int to, String known, String place) 
   }
 
   static boolean isWordCharacter(char c) {
-    return c == '_' || Character.isLetterOrDigit(c);
+    // Java looks each letter up in a table of its own, and nearly every question here is about one of these.
+    return c >= 'a' && c <= 'z' || c == '_' || (c < 128 ? c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' : Character.isLetterOrDigit(c));
   }
 }

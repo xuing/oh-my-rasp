@@ -1,22 +1,12 @@
 package io.ohmyrasp.agent.core;
 
 import io.ohmyrasp.agent.core.Request.Input;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
 
 /** A text of an operation, ready to be compared with many others. */
 final class Operand {
   /** Shorter stretches are in two texts by chance, however short these are. */
   static final int STRETCH = 6;
   static final long AGAIN = 1 << 28;
-  /** A program that takes something out of a longer text did not write it into a statement as a whole. */
-  private static final int MOST_CLEANED = 1 << 12;
-  /** What a program takes out at one place, such as a tag or a word, is no longer. */
-  private static final int MOST_TAKEN = 1 << 5;
-  /** So far it matters how well a text goes on behind that. */
-  private static final int GOES_ON = 1 << 3;
 
   /** What occurs where in the text of an operation. */
   interface Found {
@@ -42,8 +32,6 @@ final class Operand {
   private long[] ends;
   /** Counted in the upper half. */
   private long round;
-  /** How many steps {@link #findCleaned} has taken. */
-  int steps;
   /** So many characters may still be looked through for stretches that stand in the text more than once. */
   private long left = AGAIN;
 
@@ -125,112 +113,6 @@ final class Operand {
     }
   }
 
-  /**
-   * The first letter of a text and the one behind it, or a blank when nobody knows what that will be: a sign, or a word that begins
-   * inside of itself, as in {@code sselectelect}.
-   */
-  static int head(String text, int from, int to) {
-    while (from < to && edge(text, from)) from++;
-    if (from == to) return 0;
-    boolean isOpen = edge(text, from + 1) || text.charAt(from + 1) == text.charAt(from);
-    return text.charAt(from) << 16 | (isOpen ? ' ' : text.charAt(from + 1));
-  }
-
-  /** Where its words begin, by their heads. Each is also there for texts of which only the first letter is known. */
-  Map<Integer, List<Integer>> heads() {
-    var heads = new LinkedHashMap<Integer, List<Integer>>();
-    for (int at = 0; at != text.length(); at++) {
-      if (edge(text, at) || !edge(text, at - 1)) continue;
-      int any = text.charAt(at) << 16 | ' ';
-      int head = head(text, at, text.length());
-      heads.computeIfAbsent(any, key -> new ArrayList<>()).add(at);
-      if (head != any) heads.computeIfAbsent(head, key -> new ArrayList<>()).add(at);
-    }
-    return heads;
-  }
-
-  /**
-   * Finds all of a value, out of which the program took something. A filter makes {@code union} of {@code un<b>ion}, and of
-   * {@code ununionion} too, and may leave a blank for a sign. The more different things it would have to take out, the more has to
-   * be left.
-   *
-   * @param first where in the text of {@code source} the value begins, and {@code last} where it ends
-   * @param places where words begin here as the value does
-   */
-  void findCleaned(Input source, int first, int last, List<Integer> places, Found found) {
-    String other = source.text();
-    int begin = first;
-    int end = last;
-    while (edge(other, begin)) begin++;
-    while (edge(other, end - 1)) end--;
-    if (end - begin < STRETCH + 2 || end - begin > MOST_CLEANED) return;
-    int to = 0;
-    for (int from : places) {
-      if (from < to) continue;
-      int here = from;
-      int least = STRETCH + 2;
-      String taken = "";
-      for (int there = begin; there < end; steps++) {
-        boolean isBlanked = here < text.length() && text.charAt(here) == ' ' && edge(other, there);
-        if (isBlanked || here < text.length() && text.charAt(here) == other.charAt(there)) {
-          if (isBlanked && taken.isEmpty() && other.charAt(there) != ' ') taken = other.substring(there, there + 1);
-          here++;
-          there++;
-          continue;
-        }
-        if (taken.isEmpty() || !other.startsWith(taken, there)) {
-          int size = taken(other, there, end, here);
-          steps += MOST_TAKEN;
-          taken = other.substring(there, there + size);
-          boolean isWord = has(taken, 0, size, true) && !isHidden(taken, here);
-          if (size == 0 || isWord && !splitsWord(taken, here)) {
-            least = Integer.MAX_VALUE;
-            break;
-          }
-          if (isWord) least += STRETCH - 2;
-        }
-        there += taken.length();
-      }
-      if (least == Integer.MAX_VALUE) continue;
-      to = here;
-      if (taken.isEmpty() || here - from < least || !edge(text, here)) continue;
-      // The signs before and behind are his as well, as far as they are still there.
-      int start = from;
-      for (int before = begin; start > 0 && --before >= first; ) if (text.charAt(start - 1) == other.charAt(before)) start--;
-      for (int behind = end; to < text.length() && behind < last; behind++) if (text.charAt(to) == other.charAt(behind)) to++;
-      found.at(new Input(source.place(), text.substring(start, to)), start, to);
-    }
-  }
-
-  /** Whether nobody writes this by chance: a tag, or a word inside the same word. */
-  private boolean isHidden(String taken, int here) {
-    return taken.startsWith("<") && taken.endsWith(">")
-        || text.substring(Math.max(0, here - taken.length() + 1), Math.min(text.length(), here + taken.length() - 1)).contains(taken);
-  }
-
-  /** Whether this stood in a word. Two texts may well differ in a whole word, and that may begin like the next one. */
-  private boolean splitsWord(String taken, int here) {
-    int at = here;
-    for (int last = taken.length() - 1; last >= 0 && at > 0 && text.charAt(at - 1) == taken.charAt(last); last--) at--;
-    return !edge(text, at - 1) && !edge(text, at) && !edge(text, here - 1) && !edge(text, here);
-  }
-
-  /** How much the program took out of the other text at {@code there}, so that it goes on like this one at {@code here}, or 0. */
-  private int taken(String other, int there, int end, int here) {
-    int best = 0;
-    // A single sign may stand between any two letters.
-    int most = 2;
-    for (int size = 1; size <= MOST_TAKEN && there + size != end; size++) {
-      int same = 0;
-      while (same < GOES_ON && there + size + same < end && here + same < text.length() && other.charAt(there + size + same) == text.charAt(here + same)) same++;
-      if (there + size + same == end && !edge(other, there)) same = Math.max(same, STRETCH / 2);
-      if (same <= most) continue;
-      most = same;
-      best = size;
-    }
-    return best == 0 && edge(other, there) ? 1 : best;
-  }
-
   /** Lets the next source say again what others have said. */
   void forget() {
     round += 1L << 32;
@@ -266,7 +148,7 @@ final class Operand {
     return pair(text.charAt(at), text.charAt(at + 1));
   }
 
-  private static int pair(char first, char second) {
+  static int pair(char first, char second) {
     return first * 67 + second & 4095;
   }
 
@@ -322,7 +204,7 @@ final class Operand {
         && (length >= STRETCH || has(text, from, length, true));
   }
 
-  private static boolean has(String text, int from, int length, boolean ofWord) {
+  static boolean has(String text, int from, int length, boolean ofWord) {
     for (int i = from; i < from + length; i++) if (Part.isWordCharacter(text.charAt(i)) == ofWord) return true;
     return false;
   }
@@ -348,7 +230,8 @@ final class Operand {
     return edge(source, at) && (at < 0 || at >= source.length() || "/.-".indexOf(source.charAt(at)) < 0);
   }
 
-  private static boolean edge(String text, int at) {
+  /** Whether no letter of a word stands there. */
+  static boolean edge(String text, int at) {
     return at < 0 || at >= text.length() || !Part.isWordCharacter(text.charAt(at));
   }
 }
