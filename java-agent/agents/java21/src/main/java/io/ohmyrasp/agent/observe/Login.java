@@ -24,8 +24,10 @@ public final class Login {
       "org.securityfilter.filter.SecurityRequestWrapper.PRINCIPAL" /* SecurityFilter, as in XWiki */);
   /** It keeps something for guests, too, and that says who was let in. */
   private static final String IN_OPENMRS = "__openmrs_user_context";
-  /** GitBucket keeps him in the session, or in the request of a program with a token. Any product may use this name, so the type counts, too. */
-  private static final String IN_GITBUCKET = "loginAccount";
+  /** Any program may use these names, also for a form that a stranger filled in. So the type of what it keeps there counts, too. */
+  private static final Map<String, String> OF_TYPE = Map.of(
+      "loginAccount" /* GitBucket, in the session, and in the request of a program with a token */, "gitbucket.core.model.Account",
+      "userInfo" /* RocketMQ's dashboard, in the session */, "org.apache.rocketmq.dashboard.model.UserInfo");
   /** These look the client up again for each request. The calls lead from what they keep there to him. */
   private static final Map<String, String[]> IN_REQUEST = Map.of(
       "XXL_JOB_LOGIN_IDENTITY" /* XXL-JOB 2 */, new String[0],
@@ -89,7 +91,8 @@ public final class Login {
     Caller known = springSecurity();
     if (known == Caller.NOT_KNOWN) known = shiro();
     if (known == Caller.NOT_KNOWN && isInKeycloak()) known = Caller.LET_IN;
-    if (known == Caller.NOT_KNOWN && request != null && (isInSureness(request) || isInSonarQube(request) || isInRequest(request) || isInSession(request))) known = Caller.LET_IN;
+    // A product with a login of its own may have one of these for something else, and then that knows nobody.
+    if (known != Caller.LET_IN && request != null && (isInSureness(request) || isInSonarQube(request) || isInRequest(request) || isInSession(request))) known = Caller.LET_IN;
     return known;
   }
 
@@ -155,11 +158,11 @@ public final class Login {
   private static boolean isInRequest(Object request) {
     for (String name : Ask.names(request, "getAttributeNames")) {
       String[] calls = IN_REQUEST.get(name);
-      boolean isGitBuckets = name.equals(IN_GITBUCKET);
-      if (calls == null && !isGitBuckets) continue;
+      String type = OF_TYPE.get(name);
+      if (calls == null && type == null) continue;
       Object kept = Ask.with(request, "getAttribute", name);
       // Whoever speaks AJP with an old Tomcat adds attributes as he likes, but only texts.
-      if (isGitBuckets ? isOfGitBucket(kept) : !(kept instanceof String) && Ask.of(kept, calls) != null) return true;
+      if (type != null ? isOf(type, kept) : !(kept instanceof String) && Ask.of(kept, calls) != null) return true;
     }
     return false;
   }
@@ -168,10 +171,11 @@ public final class Login {
     Object session = Ask.with(request, "getSession", false);
     if (session == null) return false;
     for (String name : IN_SESSION) if (Ask.with(session, "getAttribute", name) != null) return true;
-    return isOfGitBucket(Ask.with(session, "getAttribute", IN_GITBUCKET)) || Ask.of(Ask.with(session, "getAttribute", IN_OPENMRS), "getAuthenticatedUser") != null;
+    for (Map.Entry<String, String> each : OF_TYPE.entrySet()) if (isOf(each.getValue(), Ask.with(session, "getAttribute", each.getKey()))) return true;
+    return Ask.of(Ask.with(session, "getAttribute", IN_OPENMRS), "getAuthenticatedUser") != null;
   }
 
-  private static boolean isOfGitBucket(Object kept) {
-    return kept != null && kept.getClass().getName().equals("gitbucket.core.model.Account");
+  private static boolean isOf(String type, Object kept) {
+    return kept != null && kept.getClass().getName().equals(type);
   }
 }

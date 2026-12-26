@@ -18,12 +18,16 @@ import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Stream;
+import org.apache.rocketmq.dashboard.model.UserInfo;
 import org.apache.shiro.util.ThreadContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.keycloak.utils.KeycloakSessionUtil;
 import org.sonar.server.user.ThreadLocalUserSession;
@@ -105,16 +109,28 @@ class CallerTest extends ProgramTest {
     assertEquals(Caller.NOT_KNOWN, caller(page().session(new Session(name, new Visitor(null))).with("getAuthenticatedUser", "alice")));
   }
 
-  /** What it keeps under a name that any program may use for a form that a stranger filled in. */
-  @Test
-  void gitBucketKnowsHim() {
-    String name = "loginAccount";
-    assertEquals(Caller.LET_IN, caller(page().session(new Session(name, new Account("alice")))));
-    assertEquals(Caller.LET_IN, caller(page().attribute(name, new Account("alice"))));
+  static Stream<Arguments> ofProducts() {
+    return Stream.of(Arguments.of("loginAccount", new Account("alice")), Arguments.of("userInfo", new UserInfo("alice")));
+  }
+
+  /** Any program may use these names for a form that a stranger filled in. */
+  @ParameterizedTest
+  @MethodSource("ofProducts")
+  void theTypeSaysWhoseItIs(String name, Object somebody) {
+    assertEquals(Caller.LET_IN, caller(page().session(new Session(name, somebody))));
+    assertEquals(Caller.LET_IN, caller(page().attribute(name, somebody)));
     for (Object other : List.of("alice", new Visitor("alice"))) {
       assertEquals(Caller.NOT_KNOWN, caller(page().session(new Session(name, other))));
       assertEquals(Caller.NOT_KNOWN, caller(page().attribute(name, other)));
     }
+  }
+
+  /** As in RocketMQ's dashboard, which has Spring Security only for a token against forged forms. */
+  @Test
+  void aProductMayKnowWhomSpringSecurityDoesNot() {
+    SecurityContextHolder.login = new SecurityContextHolder.AnonymousAuthenticationToken(true);
+    assertEquals(Caller.LET_IN, caller(page().session(new Session("userInfo", new UserInfo("alice")))));
+    assertEquals(Caller.STRANGER, caller(page().session(new Session("theme"))));
   }
 
   /** These products put him there after they compared his cookie or his token with their database. A client can only send that, or a parameter. */
