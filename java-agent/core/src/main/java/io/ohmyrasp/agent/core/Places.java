@@ -148,18 +148,6 @@ final class Places {
     return c == '/' || c == '\\';
   }
 
-  /** Whether the text may hold a path that goes above the place it starts from. */
-  static boolean holdsClimb(String text) {
-    for (int at = text.indexOf(".."); at >= 0; at = text.indexOf("..", at + 1)) {
-      if (endsName(text, at - 1) && endsName(text, at + 2)) return true;
-    }
-    return false;
-  }
-
-  private static boolean endsName(String text, int at) {
-    return at < 0 || at >= text.length() || text.charAt(at) != '.' && !Part.isWordCharacter(text.charAt(at));
-  }
-
   /** Whether what ends at {@code to} in a path is a directory, and more follows. */
   static boolean isDirectory(String path, int to) {
     return to < path.length() && (isSeparator(path.charAt(to)) || isSeparator(path.charAt(to - 1)));
@@ -168,7 +156,7 @@ final class Places {
   /** Whether a stretch of a path only leads from the root to a directory above the file or into the middle of a name, or only climbs. */
   static boolean isAbove(String path, int from, int to) {
     boolean goesOn = isDirectory(path, to) || to < path.length() && Part.isWordCharacter(path.charAt(to));
-    return goesOn && Address.host(path).isEmpty() && (isAbsolute(path.substring(from, to)) || Written.countWords(path, from, to) == 0);
+    return goesOn && (isAbsolute(path.substring(from, to)) || Written.countWords(path, from, to) == 0) && Address.host(path).isEmpty();
   }
 
   /** Whether a stretch of a path goes above the place it starts from. Two dots may be the end of a longer name. */

@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.core;
 
+import static io.ohmyrasp.agent.core.IndexTest.assertQuick;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import java.util.ArrayList;
@@ -26,6 +27,21 @@ class AnyTextTest {
     for (String text : texts) {
       for (Seen seen : operations(text)) assertNotNull(seen.sends("query text", text).judged(), text);
       for (Seen seen : operations(text)) assertNotNull(seen.sends("body", "a report" + text + "id").holds("a report ").interprets(Content.Kind.DOCUMENT, "a report").judged(), text);
+    }
+  }
+
+  /** What takes minutes helps an attacker as much as what fails. Each size is asked only when the one before took no time. */
+  @Test
+  void aStepUpMayBeRepeatedAsOftenAsSomebodyLikes() {
+    for (String unit : List.of("../a/", "/../", "..\\a\\", "%2e%2e/a/", "a/../", "../a,", "a/../ ")) {
+      for (int length : new int[] {1 << 12, 1 << 14, 1 << 16}) {
+        String sent = unit.repeat(length / unit.length());
+        String text = sent.replace("%2e", ".");
+        assertQuick(length + " characters of " + unit, () -> {
+          for (Seen seen : List.of(Seen.sql("select * from files where name = '" + text + "'"), Seen.read("/srv/files/" + text), Seen.write("/srv/files/" + text), Seen.start("echo", text),
+              Seen.start("sh", "-c", "echo '" + text + "'"), Seen.connect("http://example.com/" + text), Seen.read("/srv/a/a/a.txt"))) assertNotNull(seen.sends("query name", sent).judged());
+        });
+      }
     }
   }
 }

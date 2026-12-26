@@ -63,8 +63,21 @@ class FileTest {
     }
     read("/srv/shop/files/./../conf/app.xml").sends("query file", "./../conf/app.xml").writes("/srv/shop/files/").isBlocked(Choice.READ_ELSEWHERE);
     read("/srv/../../a").sends("query files", "one.txt,two.txt,../../a,three.txt").isBlocked(Choice.READ_ELSEWHERE);
+    for (String file : List.of("a b/c.txt", "d (1), e.txt")) {
+      read("/srv/" + file).sends("query files", "../a b/c.txt,../d (1), e.txt").writes("/srv/").isBlocked(Choice.READ_ELSEWHERE);
+    }
     // Whoever names a file names its directory.
     list("../keys/").sends("query file", "../keys/a.txt").isBlocked(Choice.READ_ELSEWHERE);
+  }
+
+  /** It does not help to send what is behind the step up in another value as well. */
+  @Test
+  void nothingElseThatWasSentHidesAStepUp() {
+    for (List<String> values : List.of(List.of("conf/app.xml", "../conf/app.xml"), List.of("../conf/app.xml", "conf/app.xml"))) {
+      read("/srv/shop/conf/app.xml").sends("query a", values.get(0)).sends("query b", values.get(1)).writes("/srv/shop/").isBlocked(Choice.READ_ELSEWHERE);
+      write("/srv/shop/conf/app.xml").sends("query a", values.get(0)).sends("query b", values.get(1)).writes("/srv/shop/").isBlocked(Choice.WRITE_ELSEWHERE);
+    }
+    read("/srv/shop/conf/app.xml").sends("path", "/files/../../conf/app.xml").sends("query a", "conf/app.xml").writes("/srv/shop/").isBlocked(Choice.READ_ELSEWHERE);
   }
 
   /** The path may stand in a list, an address, a document or a call, and what is beside these signs does not belong to it. */
@@ -96,12 +109,12 @@ class FileTest {
   @Test
   void whoeverMentionsAWayUpNamesNoFileThere() {
     String path = "/etc/gitconfig";
-    for (String text : List.of("O'Brien & Sons; a < b ${HOME} ../etc", "see ../etc", "cd ../../etc/ && ls", "a ../etc b", "see ../etc/hosts for it")) {
+    for (String text : List.of("O'Brien & Sons; a < b ${HOME} ../etc", "see ../etc", "cd ../../etc/ && ls", "a ../etc b", "see ../etc/hosts for it", "it was in \"../old files/../etc\" then")) {
       read(path).byStranger().isNotBlamedOn(text);
       write(path).byUser().isNotBlamedOn(text);
     }
     // The program puts the name of its file behind the directory of a customer.
-    for (String sent : List.of("../etc", "../../etc/", "..//etc", "./../etc", "..%2fetc", "{\"customer\": \"../etc\"}", "<customer>../etc</customer>")) {
+    for (String sent : List.of("../etc", "../../etc/", "..//etc", "./../etc", "..%2fetc", "{\"customer\": \"../etc\"}", "<customer>../etc</customer>", "../old files/../etc")) {
       assertEquals(Action.BLOCK, read(path).sends("query customer", sent).writes("/srv/customers/", "/gitconfig").judged().action(), sent);
     }
     read(path).sends("form text", "see ../../etc/gitconfig for it").isBlocked(Choice.READ_PRIVATE);

@@ -67,7 +67,7 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
 
   @Override
   public boolean isCode(int index) {
-    return index > (isPage() ? 1 : 0);
+    return index > 1 || index == 1 && !isPage();
   }
 
   /** Whether the server runs the file when somebody asks for it. */
@@ -212,7 +212,7 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
   @Override
   public boolean isHarmless(Request request) {
     if (changes() || Places.isPrivate(path) || Places.climbs(path)) return false;
-    return request == null || !request.index().climbs() && !request.index().namesFiles();
+    return request == null || !request.index().goesUp() && !request.index().namesFiles();
   }
 
   @Override

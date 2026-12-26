@@ -122,17 +122,19 @@ class IndexTest {
     assertTrue(index.holds("://SHOP.example", true));
   }
 
-  /** Whoever only mentions {@code ../conf} names no file there. Whoever sends it as a value does. */
+  /** Whoever only mentions {@code ../conf} names no file there. Whoever sends it as a value does, and the place that tells the most is named. */
   @Test
   void aClimbCountsWhenSomebodySentItAsSuch() {
     for (String sent : List.of("../conf", "../src")) {
-      var index = new Index();
-      index.add("header x-original-url", sent);
-      index.add("body", "see ../conf for more");
-      index.add(1, 7, 11, false);
-      var found = new ArrayList<Input>();
-      index.ready().findEach("conf/shop.xml", Look.PIECES, (text, source, from, to) -> true, (source, from, to) -> found.add(source));
-      assertEquals(sent.equals("../conf") ? List.of(new Input("body", sent)) : List.of(), found);
+      for (boolean isFirst : new boolean[] {true, false}) {
+        var written = new Written();
+        if (isFirst) written.addHeader("X-Original-URL", sent);
+        written.addParameter("", List.of("see ../conf for more"));
+        if (!isFirst) written.addHeader("X-Original-URL", sent);
+        var found = new ArrayList<Input>();
+        written.all().findEach("conf/shop.xml", Look.PIECES, (text, source, from, to) -> true, (source, from, to) -> found.add(source));
+        assertEquals(sent.equals("../conf") ? List.of(new Input("body", sent)) : List.of(), found);
+      }
     }
   }
 
@@ -201,8 +203,8 @@ class IndexTest {
     var page = new Written();
     page.addPath("/srv/report.txt");
     assertFalse(page.all().namesFiles());
-    for (String text : new String[] {"..", "../a", "a/..", "a\\..\\b", "v1..v2 ../a"}) assertTrue(new Written(text).all().climbs(), text);
-    for (String text : new String[] {"v1..v2", "a../b", "Well...", "a.b"}) assertFalse(new Written(text).all().climbs(), text);
+    for (String text : new String[] {"..", "../a", "a/..", "a\\..\\b", "v1..v2 ../a"}) assertTrue(new Written(text).all().goesUp(), text);
+    for (String text : new String[] {"v1..v2", "a../b", "Well...", "a.b"}) assertFalse(new Written(text).all().goesUp(), text);
   }
 
   /** Nobody can fill the memory with values, and what came first is still there. */
