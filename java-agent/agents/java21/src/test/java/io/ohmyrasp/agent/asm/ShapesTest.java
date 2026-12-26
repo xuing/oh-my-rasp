@@ -36,8 +36,8 @@ class ShapesTest {
       shop/Entities | java/lang/Object | -                    | createQuery(Ljava/lang/String;)Ljavax/persistence/Query;                                                | beforeQuery
       shop/Entities | java/lang/Object | -                    | createQuery(Ljava/lang/String;)Ljakarta/persistence/Query;                                              | beforeQuery
       shop/Entities | java/lang/Object | -                    | createQuery(Ljava/lang/String;)Lshop/Query;                                                             | -
-      shop/Page     | java/lang/Object | -                    | service(Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V                                 | enterRequest isRefused exitRequest exitRequest
-      shop/Page     | java/lang/Object | -                    | service(Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V                             | enterRequest isRefused exitRequest exitRequest
+      shop/Page     | java/lang/Object | -                    | service(Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V                                 | enterRequest isRefused beforeServlet exitRequest exitRequest
+      shop/Page     | java/lang/Object | -                    | service(Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V                             | enterRequest isRefused beforeServlet exitRequest exitRequest
       shop/Page     | java/lang/Object | -                    | service(Ljava/lang/Object;Ljava/lang/Object;)V                                                          | -
       shop/Filter   | java/lang/Object | -                    | doFilter(Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Ljavax/servlet/FilterChain;)V     | enterRequest isRefused exitRequest exitRequest
       shop/Filter   | java/lang/Object | -                    | doFilter(Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V                                | -

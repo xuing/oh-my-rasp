@@ -173,6 +173,34 @@ class LaterTest extends ProgramTest {
     assertEquals(List.of("run_script log", "run_script log"), events());
   }
 
+  /**
+   * ThingsBoard has a script compiled by a thread of a pool, and the one that serves ann waits for that. Only this one can ask the
+   * login, and by then it is too late.
+   */
+  @ParameterizedTest
+  @CsvSource({"ann, true", "stranger, false", "somebody, false"})
+  void aHelperKnowsForWhomTheOtherWaits(String user, boolean isAllowed) throws Exception {
+    String expression = "msg.temperature > " + 80 + programs++ + " && kinds.get(meta.name).size() != 5";
+    byte[] body = ("{\"script\": \"" + expression + "\"}").getBytes(StandardCharsets.UTF_8);
+    String page = "/api/testScript/" + user;
+    InetSocketAddress client = DeploymentsTest.arrives("192.0.2.1", "POST " + page + " HTTP/1.1\nHost: shop\nContent-Type: application/json\nContent-Length: " + body.length + "\n\n", body);
+    var request = FakeRequest.post(page, "application/json", new String(body, StandardCharsets.UTF_8)).from(client.getHostString(), client.getPort());
+    if (user.equals("ann")) request.user(user);
+    if (user.equals("stranger")) {
+      Login.defined(SecurityContextHolder.class.getClassLoader(), SecurityContextHolder.class.getName().replace('.', '/'));
+      SecurityContextHolder.login = new SecurityContextHolder.AnonymousAuthenticationToken(true);
+    }
+    try {
+      serve(request, () -> {
+        request.readBody(4096);
+        DeploymentsTest.elsewhere(() -> isAllowedOrRefused(isAllowed, () -> OhMyRaspHooks.beforeEvaluate("mvel", expression)));
+      });
+    } finally {
+      SecurityContextHolder.login = null;
+    }
+    assertEquals(List.of(isAllowed ? "write_code log" : "write_code block"), events());
+  }
+
   /** Among so many bytes any two letters stand somewhere as if they were a word. */
   @ParameterizedTest
   @ValueSource(strings = {"", "application/octet-stream", "multipart/form-data; boundary=b"})
