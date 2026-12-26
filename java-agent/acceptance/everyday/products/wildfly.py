@@ -8,6 +8,7 @@ import urllib.request
 from urllib.parse import urlencode
 
 DRIVER = "https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.8/postgresql-42.7.8.jar"
+IMAGE = "quay.io/wildfly/wildfly:42.0.1.Final-jdk21"
 START = "/opt/jboss/wildfly/bin/add-user.sh -u ann -p Green-cups-1 --silent && exec /opt/jboss/wildfly/bin/standalone.sh -b 0.0.0.0 -bmanagement 0.0.0.0"
 TOP = '<%@ page contentType="text/html; charset=UTF-8" import="java.sql.*, javax.naming.*, javax.sql.*" %><%! static String text(String s) { return s == null ? "" : s.replace("&", "&amp;").replace("<", "&lt;"); } %>'
 PAGES = {
@@ -78,7 +79,7 @@ def use(product):
     def war(version, place="shop"):
         return product.packed({name: text.replace("VERSION", version).replace("/shop</context", f"/{place}</context") for name, text in PAGES.items()})
 
-    product.start("quay.io/wildfly/wildfly:42.0.1.Final-jdk21", 8080, "sh", "-c", START)
+    product.start(IMAGE, 8080, "sh", "-c", START)
 
     product.does("lets its administrator in, who mistypes the password first")
     Console(product, "ann", "Green-cups-2").post("/management", data={"operation": "whoami"}, expect=401)
@@ -109,6 +110,13 @@ def use(product):
     product.within("", "sh", "-c", "cat > /tmp/notes.war", stdin=war("three", "notes"))
     product.within("", "/opt/jboss/wildfly/bin/jboss-cli.sh", "--connect", "--command=deploy /tmp/notes.war", seconds=1)
     visitor.get("/notes/", says="<h1>three</h1>")
+
+    product.does("gets a program from the command line on her machine at home")
+    product.machine("home", IMAGE, "sleep", "infinity", options=("--network", "ohmyrasp-everyday-outside"))
+    product.within("home", "sh", "-c", "cat > /tmp/plans.war", stdin=war("four", "plans"))
+    server = product.base.split("//")[1].split(":")[0]
+    product.within("home", "/opt/jboss/wildfly/bin/jboss-cli.sh", "--connect", f"--controller={server}:9990", "--user=ann", "--password=Green-cups-1", "--command=deploy /tmp/plans.war", seconds=1)
+    visitor.get("/plans/", says="<h1>four</h1>")
 
     product.does("is told its settings, and shows its log")
     admin.does("add", ("system-property", "company.greeting"), value="O'Brien & Sons: a < b in C:\\Program Files\\x; see ../notes, 50% off -- SELECT the best tea")
