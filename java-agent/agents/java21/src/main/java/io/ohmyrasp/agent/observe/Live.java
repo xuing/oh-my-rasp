@@ -157,10 +157,11 @@ final class Live implements Observation {
 
   /**
    * Whether the file that {@code found} is about came with the same message as an application or as code that runs here. Its
-   * pages can do no more than the rest of it, and somebody who may bring that sent them.
+   * pages and its libraries can do no more than the rest of it, and somebody who may bring that sent them.
    */
   boolean isUnpacked(Verdict found) {
-    return found.choice() != null && request != null && operation instanceof UseFile file && request.brought(Keeping.path(file.path()));
+    String file = operation instanceof UseFile used ? used.path() : operation instanceof Load code && code.isSent() ? code.from() : null;
+    return found.choice() != null && request != null && file != null && request.brought(Keeping.path(file));
   }
 
   /**
@@ -226,9 +227,13 @@ final class Live implements Observation {
 
   /**
    * Whether a person should hear of {@code found}, which is only noted. Of what nobody can explain, one finding for each
-   * place in the program is enough, and none when its settings mention the first word.
+   * place in the program is enough, and none when its settings mention the first word. An extension may have a hundred
+   * libraries, and is still one thing that somebody sent.
+   *
+   * @param asking the request that asked for it
    */
-  boolean isNews(Verdict found) {
+  boolean isNews(Verdict found, RequestContext asking) {
+    if (operation instanceof Load code && code.isSent()) return asking.isNew(found.choice());
     if (found.author() != Author.UNKNOWN) return !isLate || Habits.isNews(List.of(found.choice(), operation.shape()));
     var place = new ArrayList<Object>(4);
     place.add(found.choice());

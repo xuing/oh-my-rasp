@@ -107,6 +107,9 @@ abstract class Sent implements Request {
     return false;
   }
 
+  /** The program took {@code file}, which can be code, out of an archive that came with this. */
+  void unpacks(String file) {}
+
   /** Whether the client sent {@code text}, alone or inside something longer. */
   final boolean brought(String text) {
     return index().holds(text, false) || text.length() >= LONG && index().isIn(text, LONG);

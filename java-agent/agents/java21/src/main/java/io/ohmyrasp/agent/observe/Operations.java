@@ -27,6 +27,7 @@ import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.runtime.OwnRights;
 import io.ohmyrasp.agent.util.WeakOwners;
+import java.io.File;
 import java.io.InputStream;
 import java.io.Reader;
 import java.net.InetSocketAddress;
@@ -103,7 +104,7 @@ public final class Operations {
           RequestContext asking = seen.request() instanceof Arrival || seen.request() instanceof SentFile ? written(seen.request()) : request;
           seen.remember(verdict);
           verdict = seen.toTell(verdict);
-          if (verdict.action() == Action.RECORD && !seen.isNews(verdict)) verdict = Verdict.NOTHING;
+          if (verdict.action() == Action.RECORD && !seen.isNews(verdict, asking)) verdict = Verdict.NOTHING;
           Findings.report(seen.operation(), verdict, verdict.author() == Author.CONTENT ? seen.content() : null, asking, started);
           return seen.request();
         } catch (Throwable failure) {
@@ -212,6 +213,12 @@ public final class Operations {
     file(path, UseFile.Use.DELETE);
   }
 
+  /** The program is about to put the file or the directory {@code from} at {@code to}. Whoever sent what is in it sent that. */
+  public static void move(Object from, Object to) {
+    if (off() || from == null || to == null || !HostFileSystem.contains(from) || !HostFileSystem.contains(to)) return;
+    privately(() -> Arrivals.follow(new File(Ask.text(from)), new File(Ask.text(to))));
+  }
+
   public static void dump(String path) {
     file(path, UseFile.Use.DUMP);
   }
@@ -242,6 +249,7 @@ public final class Operations {
     // A path may belong to a file system of its own, inside an archive or in memory. That is not a file of this machine.
     if (off() || path == null || !HostFileSystem.contains(path)) return;
     String name = Ask.text(path);
+    if (use == UseFile.Use.READ) Unpacking.opened(name);
     Unpacking archive = use == UseFile.Use.WRITE ? Unpacking.into(name) : null;
     Sent request = sent();
     if (use == UseFile.Use.READ && request == null) Settings.opened(name);
@@ -433,6 +441,14 @@ public final class Operations {
     quietly(() -> Redirects.read(from, (Filling) token));
   }
 
+  /** The same with our own rights. */
+  private static void privately(Runnable note) {
+    quietly(() -> OwnRights.run((PrivilegedAction<Void>) () -> {
+      note.run();
+      return null;
+    }));
+  }
+
   static void quietly(Runnable note) {
     try {
       note.run();
@@ -487,18 +503,27 @@ public final class Operations {
     if (off() || places == null) return;
     for (Object place : places instanceof Object[] all ? all : new Object[] {places}) {
       String text = place == null ? "" : Ask.text(place);
-      if (text.startsWith("jar:")) text = text.substring(4);
+      boolean isWithin = text.startsWith("jar:");
+      if (isWithin) text = text.substring(4);
       int host = text.indexOf("://") + 3;
       // Nearly all are files of this machine, and their addresses have no host.
-      if (host > 2 && host < text.length() && text.charAt(host) != '/') judge(new Load(text, false));
-      else if (place instanceof URL file && SentFile.at(file) instanceof SentFile sent) {
-        judge(new Live(new Load(sent.path, false, true), sent), written(sent));
+      if (host > 2 && host < text.length() && text.charAt(host) != '/') {
+        judge(new Load(text, false));
+      } else if (text.startsWith("file:")) {
+        int end = isWithin ? text.indexOf("!/") : -1;
+        if (SentFile.at(end < 0 ? text : text.substring(0, end)) instanceof SentFile sent) run(sent, false);
       }
     }
   }
 
   public static void library(String path) {
-    if (!off() && path != null) judge(new Load(path, true));
+    if (off() || path == null) return;
+    if (SentFile.at(new File(path)) instanceof SentFile sent) run(sent, true);
+    else judge(new Load(path, true));
+  }
+
+  private static void run(SentFile sent, boolean isLibrary) {
+    judge(new Live(new Load(sent.path, isLibrary, true), sent), written(sent));
   }
 
   /** Spring builds objects from {@code resource}. Whoever wrote it chose their classes. */
@@ -615,6 +640,11 @@ public final class Operations {
   /** The program writes something into an open file. What it is matters when this server or another program runs the file. */
   public static void fill(String path, byte[] bytes, int from, int count) {
     if (isPlain(path) || off() || bytes == null || from < 0 || count <= 0 || count > bytes.length - from) return;
+    if (Unpacking.into(path) instanceof Unpacking archive) privately(() -> archive.fills(path, bytes, from, count));
+    if (!isText(path)) {
+      plainFile = path;
+      return;
+    }
     String text = new String(bytes, from, count, StandardCharsets.UTF_8).trim();
     if (text.isEmpty()) return;
     judge(new UseFile(path, UseFile.Use.WRITE, isRun(path, UseFile.Use.WRITE) ? UseFile.Kept.TO_RUN : UseFile.Kept.NOT_KNOWN, text));
@@ -645,12 +675,17 @@ public final class Operations {
     fill(path, bytes, 0, bytes.length);
   }
 
-  /** Whether the file called {@code path} holds no code that can be read. Every line of every log comes by here. */
+  /** Whether the file called {@code path} holds no code. Every line of every log comes by here. */
   private static boolean isPlain(String path) {
     if (path == null || path == plainFile) return true;
-    if (UseFile.isScript(path) || UseFile.isRunnable(path) && UseFile.unpacked(path) == null) return false;
+    if (isText(path) || Unpacking.into(path) != null) return false;
     plainFile = path;
     return true;
+  }
+
+  /** Whether it is code that can be read: a script, or a page that a server runs. */
+  private static boolean isText(String path) {
+    return UseFile.isScript(path) || UseFile.isRunnable(path) && UseFile.unpacked(path) == null;
   }
 
   /** A compiler reads a text of Java. */
@@ -729,10 +764,7 @@ public final class Operations {
    * @param isAwaited whether another thread waits to hear who the client is
    */
   public static void answered(boolean isAwaited) {
-    if (!off()) quietly(() -> OwnRights.run((PrivilegedAction<Void>) () -> {
-      Arrivals.answered(ServedRequest.object(), isAwaited);
-      return null;
-    }));
+    if (!off()) privately(() -> Arrivals.answered(ServedRequest.object(), isAwaited));
   }
 
   /** The request is answered. This thread will serve others. */

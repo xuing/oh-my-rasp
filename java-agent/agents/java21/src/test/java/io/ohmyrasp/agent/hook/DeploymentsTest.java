@@ -47,7 +47,7 @@ class DeploymentsTest extends ProgramTest {
   // ---- What the server does ----
 
   /** A message comes in, and whoever served it read all of it. */
-  private static InetSocketAddress arrives(String client, String head, byte[] body) throws IOException {
+  static InetSocketAddress arrives(String client, String head, byte[] body) throws IOException {
     var from = new InetSocketAddress(client, port++);
     var all = new ByteArrayOutputStream();
     all.write(head.replace("\n", "\r\n").getBytes(StandardCharsets.ISO_8859_1));
@@ -95,7 +95,7 @@ class DeploymentsTest extends ProgramTest {
   }
 
   /** Unpacks all of {@code archive} below {@code target}, as most programs do it. */
-  private static void unpack(Path archive, Path target) throws IOException {
+  static void unpack(Path archive, Path target) throws IOException {
     try (var zip = new ZipFile(archive.toFile())) {
       for (ZipEntry member : Collections.list(zip.entries())) {
         Path file = target.resolve(member.getName());
@@ -113,7 +113,7 @@ class DeploymentsTest extends ProgramTest {
     }
   }
 
-  private static void elsewhere(Executable work) {
+  static void elsewhere(Executable work) {
     CompletableFuture.runAsync(() -> allowed(work)).join();
   }
 

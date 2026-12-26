@@ -121,7 +121,7 @@ class ShapesTest {
       collect(now, told, missing);
     }
     assertEquals(new TreeSet<String>(), missing);
-    for (String each : List.of("beforeStart", "beforeRead", "beforeWrite", "beforeDelete", "afterList", "beforeContent", "beforeConnect", "beforeUrlOpen", "afterAccept", "afterReceive",
+    for (String each : List.of("beforeStart", "beforeRead", "beforeWrite", "beforeDelete", "beforeMove", "afterList", "beforeContent", "beforeConnect", "beforeUrlOpen", "afterAccept", "afterReceive",
         "beforeLookup", "beforeClassLoader", "beforeLibrary", "beforeEntity", "beforeManage", "beforeBase64Decode", "beforeEvaluate", "beforeCompile")) {
       assertTrue(told.contains(each), each + " is not called from anywhere in this platform, only " + told);
     }
