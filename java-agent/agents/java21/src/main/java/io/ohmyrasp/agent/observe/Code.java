@@ -46,6 +46,8 @@ final class Code {
   private volatile SoftReference<Constants> constants;
   private volatile SoftReference<Map<String, List<String>>> byMethod;
   private volatile Boolean script;
+  /** A class that the program made while it runs, such as a proxy, has no file. To look for it again asks all its loaders. */
+  private volatile boolean hasNoFile;
 
   private Code(Class<?> type, Frame.Kind kind) {
     this.type = type;
@@ -170,6 +172,7 @@ final class Code {
 
   /** What {@code reader} makes of the class file, or null when nobody can read it. */
   private <T> T tried(Reader<T> reader) {
+    if (hasNoFile) return null;
     ThreadMark entered = AgentOwnIo.enter();
     try {
       return read(reader);
@@ -190,9 +193,11 @@ final class Code {
       }
     }
     File place = placeOf(type);
-    if (place == null) return null;
+    hasNoFile = place == null;
+    if (hasNoFile) return null;
     try (var archive = new ZipFile(place)) {
       ZipEntry entry = archive.getEntry(file);
+      hasNoFile = entry == null;
       return entry == null ? null : reader.read(new DataInputStream(new BufferedInputStream(archive.getInputStream(entry))));
     }
   }

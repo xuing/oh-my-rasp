@@ -84,17 +84,22 @@ def use(product):
     admin.post("/dolphinscheduler/resources", files={"type": "FILE", "name": "count.sql", "currentDir": folder, "file": ("count.sql", "application/sql", b"select count(*) from orders where state = 'open' or 1=1; -- all\n")}, says=FINE)
     files = [each["fullName"] for each in admin.get(f"/dolphinscheduler/resources?fullName={folder}&type=FILE&searchVal=&pageNo=1&pageSize=10").json()["data"]["totalList"]]
     assert len(files) == 2, files
+    tool = product.packed({"META-INF/MANIFEST.MF": "Manifest-Version: 1.0\n", "company/tool.properties": "greeting=${name}, good morning\n", "WEB-INF/web.xml": "<web-app/>"})
+    for name, content in (("tidy.sh", b"#!/bin/bash\nfor each in a b; do echo \"tidy $each\" | tr a-z A-Z; done && test -f tool.jar || exit 1\n"), ("tool.jar", tool)):
+        admin.post("/dolphinscheduler/resources", files={"type": "FILE", "name": name, "currentDir": folder, "file": (name, "application/octet-stream", content)}, says=FINE)
+    assert admin.get(f"/dolphinscheduler/resources/download?fullName={folder}/tool.jar").body == tool
 
     product.does("works in the shell, in the database and on another machine")
     project = Project(product, admin, "company")
-    # Finding 11: the product puts a question mark where the person wrote ${who}.
+    # The product puts a question mark where the person wrote ${who}.
     sql = {"type": "POSTGRESQL", "sqlType": "0", "sendEmail": False, "displayRows": 10, "sql": "select state, count(*) as size from orders where state <> '${who}' group by state order by 2 desc", "udfs": "", "preStatements": [], "postStatements": []}
     plan = project.draws("nightly",
         ("clean up", "SHELL", {"rawScript": CLEAN_UP, "resourceList": [{"resourceName": files[0]}], "localParams": [{"prop": "state", "direct": "OUT", "type": "VARCHAR", "value": ""}]}),
         ("count", "SQL", {**sql, "datasource": sources["by-number"]}), ("count by name", "SQL", {**sql, "datasource": sources["by-name"]}),
+        ("tidy", "SHELL", {"rawScript": "sh tidy.sh; cat tidy.sh | wc -l", "resourceList": [{"resourceName": f"{folder}/{name}"} for name in ("tidy.sh", "tool.jar")]}),
         ("ask", "HTTP", {"url": f"http://{site}/orders", "httpMethod": "GET", "httpBody": "", "httpCheckCondition": "BODY_CONTAINS", "condition": "orders", "connectTimeout": 10000, "socketTimeout": 10000, "httpParams": []}))
     said = project.runs(plan)
-    assert "clean up for O'Brien & Sons" in said and '"orders": 2' in said, said[-2500:]
+    assert "clean up for O'Brien & Sons" in said and '"orders": 2' in said and "TIDY B" in said, said[-2500:]
 
     product.does("decides by an expression how to go on")
     plan = project.draws("small", ("which", "SWITCH", lambda codes: {"switchResult": {"dependTaskList": [{"condition": "${size} > 5 && 'open' != 'done'", "nextNode": codes[1]}], "nextNode": codes[2]}}),

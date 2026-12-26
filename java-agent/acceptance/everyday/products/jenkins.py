@@ -21,6 +21,26 @@ PIPELINE = """pipeline {
 }
 """
 FROM_GIT = "node('linux') { checkout scm; sh 'cat greeting.txt; ls -la; hostname' }\n"
+CODE = """package company;
+@hudson.Extension
+public class Greeting implements hudson.model.RootAction {
+  public String getIconFileName() { return "symbol-cafe"; }
+  public String getDisplayName() { return "It's open today"; }
+  public String getUrlName() { return "greeting"; }
+}
+"""
+VIEW = """<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:l="/lib/layout"><l:layout title="${it.displayName}"><l:main-panel><p>${it.displayName}: ${1 + 1} cups</p></l:main-panel></l:layout></j:jelly>
+"""
+ABOUT = """Manifest-Version: 1.0
+Group-Id: com.company
+Short-Name: greeting
+Extension-Name: greeting
+Long-Name: Greeting of O'Brien & Sons
+Plugin-Version: 1.0
+Jenkins-Version: 2.479.1
+Support-Dynamic-Loading: true
+"""
 
 
 def login(product, name, password):
@@ -57,7 +77,7 @@ def build(product, user, name, says, **parameters):
         user.post(f"/job/{name}/build?delay=0sec", expect=(201, 302))
     for _ in range(120):
         done = user.get(f"/job/{name}/{number}/api/json", expect=(200, 404))
-        if done.status == 200 and done.json()["result"]:
+        if done.status == 200 and not done.json()["building"]:  # A pipeline may have a result before its last step is over.
             break
         product.pause(1)
     text = user.get(f"/job/{name}/{number}/consoleText", says=says).text
@@ -145,6 +165,7 @@ def use(product):
             product.pause(1)
         admin.get(log, says="Agent successfully connected")
 
+    # Git reads /etc/gitconfig, and minutes ago somebody started the pipeline with a text that ends in ../etc.
     product.does("builds what is in a repository of the company")
     for name, host in (("git-by-number", source), ("git-by-name", "git.jenkins.example")):
         url = f"http://{host}/shop.git"
@@ -171,6 +192,16 @@ def use(product):
         product.pause(1)
     admin.get("/pluginManager/api/json?depth=1", says="greenballs")
 
+    product.does("gets a plugin that the company wrote")
+    made = product.compiled({"Greeting.java": CODE}, "/var/jenkins_home/war/WEB-INF/lib/*.jar")
+    code = product.packed({"META-INF/MANIFEST.MF": "Manifest-Version: 1.0\n", "index.jelly": "<div>Says hello, and what's new</div>\n", "company/Greeting/index.jelly": VIEW, **made})
+    brought = product.packed({"META-INF/MANIFEST.MF": ABOUT, "META-INF/maven/com.company/greeting/pom.properties": "version=1.0\n", "WEB-INF/licenses.xml": "<dependencies/>\n", "WEB-INF/lib/greeting.jar": code, "help.html": "<div>It's open</div>\n"})
+    admin.ask("POST", "/manage/pluginManager/uploadPlugin", files={"name": ("greeting.hpi", "application/octet-stream", brought), "pluginUrl": ""}, expect=302)
+    while admin.get("/greeting/", expect=(200, 404)).status != 200:
+        product.pause(1)
+    admin.get("/greeting/", says="2 cups")
+    admin.get("/plugin/greeting/help.html", says="It's open")
+
     product.does("asks the directory of the company who may log in")
     for host in (directory, "ldap.jenkins.example"):
         server = f"ldap://{host}:10389"
@@ -179,7 +210,7 @@ def use(product):
                   configurations={"server": server, "rootDN": "dc=planetexpress,dc=com", "inhibitInferRootDN": False, "userSearchBase": "ou=people", "userSearch": "(&(objectClass=inetOrgPerson)(uid={0}))", "groupSearchBase": "", "groupSearchFilter": "",
                                   "groupMembershipStrategy": a("jenkins.security.plugins.ldap.FromGroupSearchLDAPGroupMembershipStrategy", value="0", filter=""), "managerDN": "cn=admin,dc=planetexpress,dc=com",
                                   "managerPasswordSecret": "GoodNewsEveryone", "displayNameAttributeName": "cn", "mailAddressAttributeName": "mail", "ignoreIfUnavailable": False})
-        # Finding 9: the name of the person stands in a filter, and it holds equals signs.
+        # The name of the person stands in a filter, and it holds equals signs.
         admin.post("/manage/descriptorByName/hudson.security.LDAPSecurityRealm/validate", data={"securityRealm": realm, "testUser": "fry", "testPassword": "fry"}, says="fry")
     submit(admin, "/manage/configureSecurity/configure", {"securityRealm": realm, "authorizationStrategy": a("hudson.security.FullControlOnceLoggedInAuthorizationStrategy", allowAnonymousRead=False),
            "markupFormatter": a("hudson.markup.EscapedMarkupFormatter"), "slaveAgentPort": {"type": "fixed", "value": "50000"}, "crumbIssuer": a("hudson.security.csrf.DefaultCrumbIssuer")})

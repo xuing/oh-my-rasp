@@ -3,7 +3,12 @@ package io.ohmyrasp.agent.hook;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import clojure.lang.Symbol;
+import clojure.lang.Var;
 import com.usthe.sureness.util.SurenessContextHolder;
+import gitbucket.core.model.Account;
+import io.dataease.license.utils.LicenseUtil;
+import io.dataease.utils.AuthUtils;
 import io.ohmyrasp.agent.core.Request;
 import io.ohmyrasp.agent.core.Request.Caller;
 import io.ohmyrasp.agent.core.Request.From;
@@ -17,12 +22,17 @@ import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Stream;
+import metabase.api.common__init;
+import org.apache.rocketmq.dashboard.model.UserInfo;
 import org.apache.shiro.util.ThreadContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.keycloak.utils.KeycloakSessionUtil;
 import org.sonar.server.user.ThreadLocalUserSession;
@@ -31,16 +41,20 @@ import org.springframework.security.core.context.SecurityContextHolder;
 /** Who the client is, by the program's own login, and where he is. What he may do hangs on both. */
 class CallerTest extends ProgramTest {
   /** A session that knows one name. */
-  public record Session(String name) {
+  public record Session(String name, Object kept) {
+    Session(String name) {
+      this(name, "somebody");
+    }
+
     public Object getAttribute(String asked) {
-      return asked.equals(name) ? "somebody" : null;
+      return asked.equals(name) ? kept : null;
     }
   }
 
   @BeforeAll
   static void theProgramLoadedThem() {
     for (Class<?> login : List.of(SecurityContextHolder.class, ThreadContext.class, SurenessContextHolder.class, KeycloakSessionUtil.class,
-        ThreadLocalUserSession.class)) {
+        ThreadLocalUserSession.class, AuthUtils.class, LicenseUtil.class, Symbol.class, Var.class, common__init.class)) {
       Login.defined(login.getClassLoader(), login.getName().replace('.', '/'));
     }
   }
@@ -51,6 +65,8 @@ class CallerTest extends ProgramTest {
     ThreadContext.subject = null;
     SurenessContextHolder.subject = null;
     KeycloakSessionUtil.user = null;
+    AuthUtils.user = null;
+    LicenseUtil.valid = false;
   }
 
   private Caller caller(FakeRequest request) {
@@ -83,11 +99,45 @@ class CallerTest extends ProgramTest {
 
   /** These products put him there after they compared his password, and nobody else. */
   @ParameterizedTest
-  @ValueSource(strings = {"userLogin", "jive.admin.authToken"})
+  @ValueSource(strings = {"userLogin", "jive.admin.authToken", "org.securityfilter.filter.SecurityRequestWrapper.PRINCIPAL"})
   void theSessionMayKnowHim(String name) {
     assertEquals(Caller.LET_IN, caller(page().session(new Session(name))));
     assertEquals(Caller.NOT_KNOWN, caller(page().session(new Session("theme"))));
     assertEquals(Caller.NOT_KNOWN, caller(page().with(name, "alice").attribute(name, "alice")));
+  }
+
+  /** What OpenMRS keeps in the session of every visitor. */
+  public record Visitor(Object getAuthenticatedUser) {}
+
+  @Test
+  void openMrsKnowsHim() {
+    String name = "__openmrs_user_context";
+    assertEquals(Caller.LET_IN, caller(page().session(new Session(name, new Visitor("alice")))));
+    assertEquals(Caller.NOT_KNOWN, caller(page().session(new Session(name, new Visitor(null))).with("getAuthenticatedUser", "alice")));
+  }
+
+  static Stream<Arguments> ofProducts() {
+    return Stream.of(Arguments.of("loginAccount", new Account("alice")), Arguments.of("userInfo", new UserInfo("alice")));
+  }
+
+  /** Any program may use these names for a form that a stranger filled in. */
+  @ParameterizedTest
+  @MethodSource("ofProducts")
+  void theTypeSaysWhoseItIs(String name, Object somebody) {
+    assertEquals(Caller.LET_IN, caller(page().session(new Session(name, somebody))));
+    assertEquals(Caller.LET_IN, caller(page().attribute(name, somebody)));
+    for (Object other : List.of("alice", new Visitor("alice"))) {
+      assertEquals(Caller.NOT_KNOWN, caller(page().session(new Session(name, other))));
+      assertEquals(Caller.NOT_KNOWN, caller(page().attribute(name, other)));
+    }
+  }
+
+  /** As in RocketMQ's dashboard, which has Spring Security only for a token against forged forms. */
+  @Test
+  void aProductMayKnowWhomSpringSecurityDoesNot() {
+    SecurityContextHolder.login = new SecurityContextHolder.AnonymousAuthenticationToken(true);
+    assertEquals(Caller.LET_IN, caller(page().session(new Session("userInfo", new UserInfo("alice")))));
+    assertEquals(Caller.STRANGER, caller(page().session(new Session("theme"))));
   }
 
   /** These products put him there after they compared his cookie or his token with their database. A client can only send that, or a parameter. */
@@ -147,6 +197,38 @@ class CallerTest extends ProgramTest {
     assertEquals(Caller.LET_IN, caller(page()));
     KeycloakSessionUtil.user = null;
     assertEquals(Caller.NOT_KNOWN, caller(page()));
+  }
+
+  @Test
+  void dataEaseKnowsHimWhenItHasCheckedHisToken() {
+    assertEquals(Caller.NOT_KNOWN, caller(page()));
+    AuthUtils.user = "alice";
+    assertEquals(Caller.LET_IN, caller(page()));
+    // Whoever opens a page that is shared with everybody gets a token, too, and the same thread keeps what that says.
+    assertEquals(Caller.NOT_KNOWN, caller(page().header("X-DE-LINK-TOKEN", "eyJ1aWQiOjF9")));
+    LicenseUtil.valid = true;
+    assertEquals(Caller.NOT_KNOWN, caller(page()));
+  }
+
+  @Test
+  void metabaseKnowsWhomThisThreadServes() {
+    Var.with(1, () -> assertEquals(Caller.LET_IN, caller(page())));
+    // A guest, who may look at some pages.
+    Var.with(null, () -> assertEquals(Caller.STRANGER, caller(page())));
+    // This thread serves nobody.
+    assertEquals(Caller.NOT_KNOWN, caller(page()));
+  }
+
+  /** Clojure throws when somebody asks it for a namespace that it does not have. */
+  @Test
+  void anotherVersionOfMetabaseMayKeepHimElsewhere() {
+    String before = Var.namespace;
+    Var.namespace = "metabase.elsewhere";
+    try {
+      Var.with(1, () -> assertEquals(Caller.NOT_KNOWN, caller(page())));
+    } finally {
+      Var.namespace = before;
+    }
   }
 
   @Test

@@ -75,7 +75,7 @@ def use(product):
         there = {"connectionUrl": f"ldap://{host}:10389", "bindDn": "cn=admin,dc=planetexpress,dc=com", "bindCredential": "GoodNewsEveryone", "authType": "simple", "useTruststoreSpi": "always", "startTls": "false", "connectionTimeout": ""}
         admin.post("/admin/realms/company/testLDAPConnection", data={**there, "action": "testConnection"})
         admin.post("/admin/realms/company/testLDAPConnection", data={**there, "action": "testAuthentication"})
-        # Finding 10: the filter of the setting is a whole one, and Keycloak puts it into another one.
+        # The filter of the setting is a whole one, and Keycloak puts it into another one.
         settings = {**there, "vendor": "other", "enabled": "true", "editMode": "READ_ONLY", "usersDn": "ou=people,dc=planetexpress,dc=com", "usernameLDAPAttribute": "uid", "rdnLDAPAttribute": "uid", "uuidLDAPAttribute": "entryUUID", "userObjectClasses": "inetOrgPerson",
                     "customUserSearchFilter": "(|(uid=fry)(uid=leela))", "searchScope": "2", "pagination": "false", "importEnabled": "true", "batchSizeForSync": "1000", "priority": "0"}
         where = admin.post("/admin/realms/company/components", data={"name": name, "providerId": "ldap", "providerType": "org.keycloak.storage.UserStorageProvider", "config": {key: [value] for key, value in settings.items()}}).headers["Location"].rsplit("/", 1)[1]
@@ -113,3 +113,6 @@ def use(product):
     admin.get("/admin/realms/company/admin-events?first=0&max=101", says="planetexpress")
     realm = admin.post("/admin/realms/company/partial-export?exportClients=true&exportGroupsAndRoles=true", says="shop.company.example").json()
     admin.post("/admin/realms/company/partialImport", data={"ifResourceExists": "OVERWRITE", "clients": [each for each in realm["clients"] if each["clientId"] == "shop"], "roles": {"realm": [{"name": "buyer", "description": "It's a < b"}]}}, says='"overwritten"')
+    admin.ask("DELETE", "/admin/realms/company")
+    admin.post("/admin/realms", data=realm)  # What the page sends for a file that somebody chose.
+    admin.get("/admin/realms/company/clients?clientId=shop&search=true", says="shop.company.example")

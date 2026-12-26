@@ -485,6 +485,11 @@ public final class Arrivals {
     known(ServedRequest.object(), Caller.LET_IN);
   }
 
+  /** This thread serves no request that we know. When it is at work on what it read last, nobody can say later for whom that was. */
+  static void learns() {
+    if (here() instanceof Arrival message) message.learn();
+  }
+
   /** The program's login said who sent the request for {@code page}, whatever this thread is busy with. */
   static void known(InetSocketAddress client, String page, Caller caller) {
     if (!any() || client.getAddress() == null) return;

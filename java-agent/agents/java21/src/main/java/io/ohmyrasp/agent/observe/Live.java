@@ -168,7 +168,8 @@ final class Live implements Observation {
    */
   void remember(Verdict found) {
     boolean isWrite = operation instanceof UseFile file && file.use() == UseFile.Use.WRITE;
-    if (ServedRequest.is(context) && (isWrite || operation instanceof Connect to && Address.isInside(Address.host(to.url())))) Arrivals.handsOver(context);
+    if (!context.active()) Arrivals.learns();
+    else if (ServedRequest.is(context) && (isWrite || operation instanceof Connect to && Address.isInside(Address.host(to.url())))) Arrivals.handsOver(context);
     if (found.action() != Action.BLOCK && request != null) rememberParts(found.author() == Author.OUTSIDE ? found.choice() : null);
     if (found.choice() != null && found.author() != Author.UNKNOWN) {
       if (isLate && (found.action() == Action.ALLOW || found.action() == Action.RECORD && request.caller() == Caller.LET_IN)) Habits.add(operation);

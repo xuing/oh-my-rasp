@@ -18,6 +18,7 @@ public final class HookRegistry {
       new CipherHookModule(),
       new RequestBodyHookModule(),
       new WebFluxHookModule(),
+      new LoginHookModule(),
       new ArrivalHookModule(),
       // What the program does.
       new ProcessHookModule(),

@@ -333,6 +333,20 @@ before the hooked code existed). `never`: not reported.
 | `io.undertow:undertow-servlet` | 2.2.39.Final | 18 |
 | `io.undertow:undertow-servlet` | 2.3.27.Final | 18 |
 | `io.undertow:undertow-servlet-jakarta` | 2.2.20.Final | 18 |
+| `io.undertow:undertow-core` | 1.3.33.Final | 1 |
+| `io.undertow:undertow-core` | 1.4.28.Final | 1 |
+| `io.undertow:undertow-core` | 2.0.42.Final | 1 |
+| `io.undertow:undertow-core` | 2.2.39.Final | 1 |
+| `io.undertow:undertow-core` | 2.3.27.Final | 1 |
+| `io.undertow:undertow-core` | 2.4.4.Final | 1 |
+| `org.jboss.remoting:jboss-remoting` | 5.0.0.Final | 1 |
+| `org.jboss.remoting:jboss-remoting` | 5.0.32.Final | 1 |
+| `org.glassfish.main.admin:admin-util` | 4.1.2 | 1 |
+| `org.glassfish.main.admin:admin-util` | 5.1.0 | 1 |
+| `org.glassfish.main.admin:admin-util` | 7.0.26 | 1 |
+| `org.glassfish.main.admin:admin-util` | 8.0.5 | 1 |
+| `org.neo4j:neo4j-bolt` | 5.26.35 | 2 |
+| `org.neo4j:neo4j-bolt` | 2026.11.0 | 2 |
 | `org.eclipse.jetty:jetty-server` | 9.4.57.v20241219 | 13 |
 | `org.eclipse.jetty:jetty-server` | 10.0.26 | 16 |
 | `org.eclipse.jetty:jetty-server` | 11.0.26 | 16 |
@@ -513,6 +527,7 @@ signature); each is a place to check that the hook still covers what it did.
 | `org.elasticsearch:elasticsearch` | 7.17.29 8.19.23 | 9.6.0 | `org/elasticsearch/transport/Lz4TransportDecompressor.decodeBlock` |
 | `org.elasticsearch:elasticsearch` | 8.19.23 9.6.0 | 7.17.29 | `org/elasticsearch/plugins/UberModuleClassLoader.loadClass` |
 | `org.freemarker:freemarker` | 2.3.34 | 2.3.18 2.3.22 | `freemarker/ext/jakarta/servlet/IncludePage$CustomParamsRequest.getParameter`<br>`freemarker/ext/jakarta/servlet/IncludePage$CustomParamsRequest.getParameterMap`<br>`freemarker/ext/jakarta/servlet/IncludePage$CustomParamsRequest.getParameterValues` |
+| `org.glassfish.main.common:internal-api` | 8.0.5 | 4.1.2 5.1.0 7.0.26 | `org/glassfish/internal/api/CompositeClassLoader.loadClass` |
 | `org.glassfish:jakarta.el` | 3.0.4 | 4.0.2 | `javax/el/ELProcessor.eval`<br>`javax/el/ELProcessor.getValue`<br>`javax/el/ELProcessor.setValue` |
 | `org.hibernate:hibernate-core` | 5.2.18.Final 5.6.15.Final | 4.3.11.Final 5.0.12.Final | `org/hibernate/engine/spi/SessionDelegatorBaseImpl.createQuery`<br>`org/hibernate/internal/AbstractSharedSessionContract.createQuery` |
 | `org.hibernate:hibernate-core` | 5.6.15.Final | 4.3.11.Final 5.0.12.Final 5.2.18.Final | `org/hibernate/engine/spi/SessionLazyDelegator.createQuery` |

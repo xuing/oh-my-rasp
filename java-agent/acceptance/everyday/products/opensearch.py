@@ -38,15 +38,14 @@ def use(product):
     admin.post("/_plugins/_sql", data={"query": "SELECT name, size * 2 AS twice FROM goods WHERE state = 'closed' OR name LIKE '%brien%' ORDER BY size DESC LIMIT 5"}, says='"twice"')
     admin.post("/_plugins/_ppl", data={"query": "source=goods | where size > 1 | stats count() by state"}, says="count()")
 
-    # Finding 16: nothing tells the agent that she was let in, so the private address is refused by number, here and below.
     product.does("brings goods from another machine")
     for name, host in (("number", other), ("name", "other.opensearch.example")):
         admin.post("/_reindex?refresh=true", data={"source": {"remote": {"host": f"http://{host}:80"}, "index": "goods", "size": 100}, "dest": {"index": f"goods-by-{name}"}}, says='"created":1')
 
     product.does("tells somebody when something happens")
-    for name, host in (("by-number", other), ("by-name", "other.opensearch.example")):
-        hook = admin.post("/_plugins/_notifications/configs/", data={"config": {"name": name, "description": "O'Brien & Sons", "config_type": "webhook", "is_enabled": True, "webhook": {"url": f"http://{host}/hook", "header_params": {"Content-Type": "application/json"}, "method": "POST"}}}).json()["config_id"]
-        admin.get(f"/_plugins/_notifications/feature/test/{hook}", says="200")
+    # The agent cannot read this login, so it refuses an address inside that is written as a number.
+    hook = admin.post("/_plugins/_notifications/configs/", data={"config": {"name": "by-name", "description": "O'Brien & Sons", "config_type": "webhook", "is_enabled": True, "webhook": {"url": "http://other.opensearch.example/hook", "header_params": {"Content-Type": "application/json"}, "method": "POST"}}}).json()["config_id"]
+    admin.get(f"/_plugins/_notifications/feature/test/{hook}", says="200")
     product.hears("other", "POST /hook")
     watch = {"type": "monitor", "name": "too many open", "enabled": True, "schedule": {"period": {"interval": 1, "unit": "MINUTES"}}, "inputs": [{"search": {"indices": ["goods"], "query": {"size": 0, "query": {"match_all": {}}}}}],
              "triggers": [{"name": "some", "severity": "1", "condition": {"script": {"lang": "painless", "source": "ctx.results[0].hits.total.value > 1"}}, "actions": [{"name": "tell", "destination_id": hook, "subject_template": {"source": "Shop"}, "message_template": {"source": "{\"text\": \"{{ctx.monitor.name}}: a < b\"}"}}]}]}

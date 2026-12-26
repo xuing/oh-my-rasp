@@ -4,11 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import clojure.lang.Symbol;
+import clojure.lang.Var;
 import example.Tools;
 import io.ohmyrasp.agent.fake.Directory;
 import io.ohmyrasp.agent.fake.FakeApplication;
 import io.ohmyrasp.agent.fake.FakeRequest;
 import io.ohmyrasp.agent.observe.Login;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -29,6 +32,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
+import metabase.api.common__init;
 import org.apache.shiro.util.ThreadContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -61,7 +65,11 @@ class ConnectionsTest extends ProgramTest {
   }
 
   private void arrivesFrom(InetSocketAddress client, String message) {
-    OhMyRaspHooks.beforeNettyRead(new Pipeline(new Channel("server", client, HERE)), new Message(ByteBuffer.wrap(message.getBytes(StandardCharsets.UTF_8))));
+    arrivesFrom(client, message.getBytes(StandardCharsets.UTF_8));
+  }
+
+  private void arrivesFrom(InetSocketAddress client, byte[] message) {
+    OhMyRaspHooks.beforeNettyRead(new Pipeline(new Channel("server", client, HERE)), new Message(ByteBuffer.wrap(message)));
   }
 
   /** A message comes in on a new connection, and {@code how} is the way in which the server reads it. */
@@ -345,6 +353,93 @@ class ConnectionsTest extends ProgramTest {
     }
   }
 
+  public record Peer(InetSocketAddress getPeerAddress, Person getLocalIdentity) {}
+
+  public record Person(Object getPrincipal) {}
+
+  /** As Elytron calls somebody who did not say who he is. */
+  public record AnonymousPrincipal() {}
+
+  /** An exchange of Undertow, a channel of Remoting, and what Grizzly read. */
+  public record Asked(Peer getConnection, String getRequestURI) {}
+
+  /** As Grizzly hands it to the administration of GlassFish. */
+  public record ToGlassFish(Asked getRequest, String getRequestURI, Object getUserPrincipal, Map<String, String> headers) {
+    public String getHeader(String name) {
+      return headers.get(name);
+    }
+  }
+
+  private static void says(String server, InetSocketAddress client, Object principal, Map<String, String> shown) {
+    var asked = new Asked(new Peer(client, new Person(principal)), "/management");
+    switch (server) {
+      case "undertow" -> OhMyRaspHooks.afterUndertowLogin(asked, new Person(principal));
+      case "remoting" -> OhMyRaspHooks.beforeRemotingMessage(asked);
+      default -> OhMyRaspHooks.afterGlassFishLogin("subject", new ToGlassFish(asked, "/management", null, shown));
+    }
+  }
+
+  private void brings(InetSocketAddress client, String program) {
+    String packed = "PK\u0003\u0004 index.jsp";
+    arrivesFrom(client, "POST /management?name=" + program + " HTTP/1.1\r\nHost: shop\r\nContent-Length: " + packed.length() + "\r\n\r\n" + packed);
+  }
+
+  /** Servers have a management that takes programs, and no servlet can say there who sent one. */
+  @ParameterizedTest
+  @CsvSource({"undertow, ann", "undertow, anonymous", "undertow, nobody", "remoting, ann", "remoting, anonymous", "remoting, nobody", "glassfish, ann", "glassfish, anonymous", "glassfish, nobody"})
+  void whomTheManagementOfAServerLetsInMayBringAProgram(String server, String who) {
+    boolean isLetIn = who.equals("ann");
+    // Those who may bring one kind of program have not brought the other.
+    String program = server + '-' + who + (isLetIn ? ".war" : ".ear");
+    brings(FAR, program);
+    // Somebody else has the same port, and this thread read last what he sent.
+    arrivesFrom(new InetSocketAddress("192.0.2.2", FAR.getPort()), asksFor("lamp"));
+    // GlassFish takes whoever shows nothing for an administrator without a password.
+    if (!who.equals("nobody")) says(server, FAR, isLetIn ? "ann" : new AnonymousPrincipal(), isLetIn ? Map.of("Authorization", "Basic YW5uOnRlYQ==") : Map.of("Cookie", "tea=1"));
+    Executable deploys = () -> OhMyRaspHooks.beforeWrite("/srv/apps/" + program);
+    CompletableFuture.runAsync(() -> {
+      if (isLetIn) allowed(deploys);
+      else refused(deploys);
+    }).join();
+    assertEquals(List.of(isLetIn ? "deploy log" : "deploy block"), events());
+  }
+
+  /** A connection to Neo4j. Its name is empty where nobody has to log in. */
+  public record ToNeo4j(InetSocketAddress clientAddress, String username) {}
+
+  /** Everybody who uses Neo4j speaks its own protocol, which says once who he is. Its page in the browser does so through a WebSocket. */
+  @ParameterizedTest
+  @CsvSource({"ann, false, true", "ann, true, true", "'', false, false", ", true, false"})
+  void whoeverLoggedInToNeo4jMayLoadATableFromInside(String name, boolean isInBrowser, boolean isLetIn) {
+    String table = "http://10.0.0.7" + (isInBrowser ? 1 : 2) + ":8080/" + name + ".csv";
+    byte[] asks = ("\0\u0054LOAD CSV FROM '" + table + "' AS line RETURN line").getBytes(StandardCharsets.UTF_8);
+    var message = new ByteArrayOutputStream();
+    if (isInBrowser) {
+      message.writeBytes("GET / HTTP/1.1\r\nHost: shop\r\nUpgrade: websocket\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+      byte[] key = {0x37, -6, 0x21, 0x3d};
+      message.writeBytes(new byte[] {(byte) 0x82, (byte) (0x80 | asks.length), key[0], key[1], key[2], key[3]});
+      for (int i = 0; i < asks.length; i++) asks[i] ^= key[i & 3];
+    }
+    message.writeBytes(asks);
+    arrivesFrom(FAR, message.toByteArray());
+    OhMyRaspHooks.beforeNeo4jMessage(new ToNeo4j(FAR, name));
+    Executable loads = () -> OhMyRaspHooks.beforeUrlOpen(URI.create(table).toURL());
+    CompletableFuture.runAsync(() -> {
+      if (isLetIn) allowed(loads);
+      else refused(loads);
+    }).join();
+    assertEquals(List.of(isLetIn ? "connect_private log" : "connect_private block"), events());
+  }
+
+  /** What GlassFish hands out counts as much as a password. */
+  @ParameterizedTest
+  @CsvSource({"X-GlassFish-authToken, 81fe", "X-Auth-Token, 81fe", "Cookie, tea=1; gfresttoken=81fe"})
+  void whoeverShowsATokenOfGlassFishWasLetIn(String header, String shown) {
+    brings(FAR, header + ".war");
+    says("glassfish", FAR, null, Map.of(header, shown));
+    CompletableFuture.runAsync(() -> allowed(() -> OhMyRaspHooks.beforeWrite("/srv/apps/" + header + ".war"))).join();
+  }
+
   /** Many servers look for new applications in a thread of their own. */
   @Test
   void aServerMayUnpackLaterWhatSomebodyBrought() {
@@ -435,6 +530,81 @@ class ConnectionsTest extends ProgramTest {
       CompletableFuture.runAsync(() -> allowed(() -> OhMyRaspHooks.beforeContent("/srv/jobs/plums.sh", script.getBytes(StandardCharsets.UTF_8)))).join();
     }
     assertEquals(List.of("query_grammar log", "query_grammar log", "query_grammar log"), events());
+  }
+
+  /** Metabase keeps pieces of questions under a name. The thread that asks the database knows whom it does that for. */
+  @ParameterizedTest
+  @CsvSource({"1, true", ", false"})
+  void whoeverIsLoggedInMayPutASavedPieceIntoHisQuestion(Integer user, boolean isAllowed) {
+    metabase();
+    String piece = "size = 'small' and ripe = 1";
+    arrives("array", posts("/pieces", "{\"name\": \"small ones\", \"content\": \"" + piece + "\"}"));
+    Var.with(user, () -> asks("insert into saved (what) values (?)"));
+    arrives("array", posts("/ask", "{\"query\": \"select plum from garden where {{piece: small ones}} order by plum\"}"));
+    CompletableFuture.runAsync(() -> Var.with(user, () -> {
+      Executable asks = () -> asks("-- user 1\nselect plum from garden where " + piece + " order by plum");
+      if (isAllowed) allowed(asks);
+      else refused(asks);
+    })).join();
+    assertEquals(List.of("query_grammar " + (isAllowed ? "log" : "block")), events());
+  }
+
+  /** Somebody saves a question and shows the answer to everybody. The thread that works for a guest then asks what she wrote. */
+  @Test
+  void aGuestMayLookAtWhatSomebodyElseSaved() {
+    metabase();
+    arrives("array", posts("/questions", "{\"query\": \"select plum from garden where ripe = {{ripe}}\"}"));
+    arrives("array", "GET /shown/7?ripe=1 HTTP/1.1\r\nHost: shop\r\n\r\n");
+    Executable asks = () -> asks("select plum from garden where ripe = 1");
+    CompletableFuture.runAsync(() -> Var.with(null, () -> allowed(asks))).join();
+    // What this thread read last came from him.
+    arrives("array", posts("/ask", "{\"query\": \"select pear from garden where ripe = 1\"}"));
+    Var.with(null, () -> refused(() -> asks("select pear from garden where ripe = 1")));
+    assertEquals(List.of("query_grammar log", "query_grammar block"), events());
+  }
+
+  /** The question has a piece in it that she had saved before. Who that was is known since she saved it. */
+  @ParameterizedTest
+  @CsvSource({", fig", "1, plum"})
+  void aGuestMayLookAtAQuestionWithASavedPiece(Integer saves, String tree) {
+    metabase();
+    String piece = "size = 'big' and " + tree + " = 1";
+    for (String saved : List.of(posts("/pieces", "{\"content\": \"" + piece + "\"}"), posts("/questions", "{\"query\": \"select name from orchard where {{piece: " + tree + "}} order by " + tree + "\"}"))) {
+      arrives("array", saved);
+      Var.with(saves, () -> allowed(() -> asks("insert into saved (what) values (?)")));
+    }
+    arrives("array", "GET /shown/" + tree + " HTTP/1.1\r\nHost: shop\r\n\r\n");
+    Executable asks = () -> asks("select name from orchard where " + piece + " order by " + tree);
+    CompletableFuture.runAsync(() -> Var.with(null, () -> {
+      if (saves != null) allowed(asks);
+      else refused(asks);
+    })).join();
+    assertEquals(List.of("query_grammar " + (saves != null ? "log" : "block")), events());
+  }
+
+  /** One thread reads the head of every request, and leaves the rest to others. They go on with a request of somebody else. */
+  @Test
+  void aThreadDoesNotTakeAGuestForWhomItWorksForNext() throws Exception {
+    metabase();
+    URL place = URI.create("http://10.0.0.71/plums.csv").toURL();
+    String asks = posts("/fetch", "{\"from\": \"" + place + "\"}");
+    int head = asks.indexOf("\r\n\r\n") + 4;
+    var connection = new Pipeline(new Channel("server", FAR, HERE));
+    OhMyRaspHooks.beforeNettyRead(connection, new Message(ByteBuffer.wrap(asks.substring(0, head).getBytes(StandardCharsets.US_ASCII))));
+    CompletableFuture.runAsync(() -> {
+      OhMyRaspHooks.beforeNettyRead(connection, new Message(ByteBuffer.wrap(asks.substring(head).getBytes(StandardCharsets.US_ASCII))));
+      Var.with(1, () -> allowed(() -> asks("insert into saved (what) values (?)")));
+    }).join();
+    CompletableFuture.runAsync(() -> refused(() -> OhMyRaspHooks.beforeUrlOpen(place))).join();
+    assertEquals(List.of("connect_private block"), events());
+  }
+
+  private static void metabase() {
+    for (Class<?> each : List.of(Symbol.class, Var.class, common__init.class)) Login.defined(each.getClassLoader(), each.getName().replace('.', '/'));
+  }
+
+  private static String posts(String page, String json) {
+    return "POST " + page + " HTTP/1.1\r\nHost: shop\r\nContent-Type: application/json\r\nContent-Length: " + json.length() + "\r\n\r\n" + json;
   }
 
   /** The words of the program around it say that it was put in there, whoever sends the whole statement after that. */

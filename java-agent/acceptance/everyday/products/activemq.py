@@ -81,7 +81,7 @@ def use(product):
     assert runs("copyMatchingMessagesTo(java.lang.String,java.lang.String)", "name = 'O''Brien & Sons'", "shop.copies", mbean=queue) == 1
 
     product.does("passes messages on to the broker of another department")
-    # Finding 19: refused, because tcp:// is also what the agent calls a plain connection, and she seems to choose the protocol.
+    # She writes tcp://, and that is also what the agent calls a plain connection. She does not choose the protocol with it.
     for host in (other, "other.activemq.example"):
         name = runs("addNetworkConnector(java.lang.String)", f"static:(tcp://{host}:61616)?networkTTL=2&userName=admin&password=admin")
         for _ in range(30):
