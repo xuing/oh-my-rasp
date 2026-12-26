@@ -102,6 +102,7 @@ public final class Operations {
           seen.verdict = verdict;
           RequestContext asking = seen.request() instanceof Arrival || seen.request() instanceof SentFile ? written(seen.request()) : request;
           seen.remember(verdict);
+          verdict = seen.toTell(verdict);
           if (verdict.action() == Action.RECORD && !seen.isNews(verdict)) verdict = Verdict.NOTHING;
           Findings.report(seen.operation(), verdict, verdict.author() == Author.CONTENT ? seen.content() : null, asking, started);
           return seen.request();

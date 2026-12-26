@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.hook;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import example.Tools;
 import io.ohmyrasp.agent.fake.FakeApplication;
 import io.ohmyrasp.agent.fake.FakeRequest;
 import io.ohmyrasp.agent.hook.ConnectionsTest.Channel;
@@ -203,6 +204,33 @@ class DeploymentsTest extends ProgramTest {
       else elsewhere(() -> unpack(content, target));
     }
     assertEquals(List.of("deploy log", "deploy block"), events());
+  }
+
+  /** The manager of Tomcat takes applications and nothing else, so its own code says how the name ends. */
+  @Test
+  void whatAManagerOfApplicationsGetsIsRecordedOnce() throws Exception {
+    System.setProperty("catalina.base", directory.toString());
+    try {
+      Path apps = Files.createDirectories(directory.resolve("webapps"));
+      for (String user : new String[] {"ann", null}) {
+        byte[] archive = application();
+        String page = "/manager/text/" + user;
+        InetSocketAddress client = uploads(page, archive);
+        serve(FakeRequest.form(page).from(client.getHostString(), client.getPort()).in(new FakeApplication(apps.resolve("manager"))).user(user), () -> {
+          Path stored = stored("webapps/rowan-" + user + ".war", archive);
+          Tools.deploy(stored.toString(), OhMyRaspHooks::beforeWrite);
+          Path target = apps.resolve("rowan-" + user);
+          if (user == null) refused(() -> unpack(stored, target));
+          else allowed(() -> unpack(stored, target));
+        });
+      }
+      assertEquals(List.of("deploy log", "deploy block"), events());
+      // Whoever takes it away brings nothing.
+      serve(FakeRequest.form("/manager/undeploy").user("ann"), () -> OhMyRaspHooks.beforeDelete(apps.resolve("rowan-ann/WEB-INF").toString()));
+      assertEquals(2, events().size());
+    } finally {
+      System.clearProperty("catalina.base");
+    }
   }
 
   /** The console of Payara sends what it got to another part of the same server, and waits until that has set it up. */
