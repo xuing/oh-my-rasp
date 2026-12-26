@@ -259,7 +259,9 @@ public final class Login {
    */
   private static void says(Caller client, Object request, String address) {
     if (client == Caller.LET_IN) letIn();
-    if (Ask.of(request, "getRemoteAddress") instanceof InetSocketAddress from) Arrivals.known(from, Ask.text(Ask.of(request, address), "getRawPath"), client);
+    // When a server in front names the client in a header, Spring may take him for the one who connected. Netty below it knows better.
+    Object connected = Ask.of(request, "getNativeRequest", "connectionRemoteAddress");
+    if ((connected == null ? Ask.of(request, "getRemoteAddress") : connected) instanceof InetSocketAddress from) Arrivals.known(from, Ask.text(Ask.of(request, address), "getRawPath"), client);
   }
 
   private static Object clientOf(Object served) {

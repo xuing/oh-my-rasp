@@ -87,8 +87,10 @@ class LoginsTest extends ProgramTest {
   /** A request as Micronaut has it. */
   public record AskedMicronaut(InetSocketAddress getRemoteAddress, URI getUri) {}
 
-  /** A request as Spring has it. */
-  public record AskedSpring(InetSocketAddress getRemoteAddress, URI getURI) {}
+  /** A request as Spring has it. When a server in front names the client in a header, only Netty below still knows from where it came. */
+  public record AskedSpring(InetSocketAddress getRemoteAddress, URI getURI, AskedNetty getNativeRequest) {}
+
+  public record AskedNetty(InetSocketAddress connectionRemoteAddress) {}
 
   /** A request as Vert.x has it, with the connection on which it came. */
   public record AskedVertx(Connection connection, String path) {}
@@ -106,7 +108,8 @@ class LoginsTest extends ProgramTest {
     Object vertx = make("io.vertx.ext.web.impl.RoutingContextImpl", new AskedVertx(new Connection(channel), "/fetch"));
     switch (login) {
       case "Sa-Token" -> {
-        library.loadClass("cn.dev33.satoken.context.SaHolder").getField("source").set(null, new AskedSpring(channel.remoteAddress(), page));
+        var named = new InetSocketAddress("203.0.113.7", channel.remoteAddress().getPort());
+        library.loadClass("cn.dev33.satoken.context.SaHolder").getField("source").set(null, new AskedSpring(named, page, new AskedNetty(channel.remoteAddress())));
         call(make("cn.dev33.satoken.stp.StpLogic", who, false), "getLoginIdDefaultNull");
       }
       case "Vert.x 4" -> call(vertx, "setUser", who);
