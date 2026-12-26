@@ -71,7 +71,8 @@ final class CorpusTest {
             if (decoy != null) miss(name + " | " + DECOY, "with " + decoy + ": " + seen.operation());
             return;
           }
-          if (!verdict.startsWith("ALLOW")) miss(name + " | " + Kind.of(line, verdict), String.valueOf(seen.operation()));
+          // Administrators do what the agent notes down. The verdict in the line says so, and it may not change unseen.
+          if (name.startsWith("everyday/") ? verdict.startsWith("BLOCK") : !verdict.startsWith("ALLOW")) miss(name + " | " + Kind.of(line, verdict), String.valueOf(seen.operation()));
           Verdict afar = judged.action() == Action.BLOCK ? judged : Judge.judge(fromAfar(seen));
           if (afar.action() == Action.BLOCK && afar != judged) miss(name + " | from afar: " + Kind.done(line) + " | " + afar.choice(), String.valueOf(seen.operation()));
           // What a request can be blamed for by chance says something about the judgement and little about the
@@ -112,11 +113,13 @@ final class CorpusTest {
 
   /**
    * Nothing of ordinary work is blocked or recorded, by itself or for a word that a request happens to share with it, and
-   * nothing would be blocked if the client were somewhere else.
+   * nothing would be blocked if the client were somewhere else. Nothing that people do with a product is blocked.
    */
   @Test
   void ordinaryWorkIsAllowed() {
-    assertEquals(List.of(), unlisted("ordinary"), "Ordinary work that is not allowed. Change the judgement, or list each in known-misses.toml with its reason.");
+    for (String group : List.of("ordinary", "everyday")) {
+      assertEquals(List.of(), unlisted(group), "Ordinary work that is not allowed. Change the judgement, or list each in known-misses.toml with its reason.");
+    }
   }
 
   /** Every attack has an operation that is blocked. Which one, and by which choice, is what the test above holds still. */

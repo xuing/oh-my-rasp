@@ -24,13 +24,14 @@ import java.util.zip.GZIPOutputStream;
 /**
  * Makes the corpus: {@code Corpus CORPUS [RAW...]}. The corpus is what real programs did, as the recorder wrote it, cut
  * down to what a test can judge again on every build: {@code ordinary/APPLICATION.jsonl.gz} from the test suites of
- * applications, {@code attacks/SCENARIO.jsonl.gz} from attacks on vulnerable ones, and {@code summary.txt}, which says in
- * words what the files hold. A reviewer reads the difference of the summary.
+ * applications, {@code everyday/PRODUCT.jsonl.gz} from what the people of a product do with it, {@code attacks/SCENARIO.jsonl.gz}
+ * from attacks on vulnerable ones, and {@code summary.txt}, which says in words what the files hold. A reviewer reads the
+ * difference of the summary.
  *
- * <p>Every recording below a {@code RAW} directory replaces the file of its application or scenario. A directory
- * {@code NAME/record} is ordinary work of NAME, a directory {@code vulhub-NAME-protected} is the attack NAME. Files of the
- * corpus that get no new recording are judged again and keep their lines, so the command without {@code RAW} is what one
- * runs after a change of the judgement.
+ * <p>Every recording below a {@code RAW} directory replaces the file of its application, product or scenario. A directory
+ * {@code NAME/record} is ordinary work of NAME, a directory {@code everyday/NAME} is what people did with NAME, and a directory
+ * {@code vulhub-NAME-protected} is the attack NAME. Files of the corpus that get no new recording are judged again and keep
+ * their lines, so the command without {@code RAW} is what one runs after a change of the judgement.
  *
  * <p>Of a recording it keeps {@value #EXAMPLES} examples of every {@link Kind}, which has the verdict in it, and the
  * first operation that notices each breakage of the judgement ({@link Breakages}). A breakage that {@value #ENOUGH}
@@ -43,6 +44,7 @@ import java.util.zip.GZIPOutputStream;
  * texts to its first, when the verdict stays the same: an uploaded file of megabytes says no more than its start.
  */
 final class Corpus {
+  private static final List<String> GROUPS = List.of("ordinary", "everyday", "attacks");
   static final int EXAMPLES = 2;
   static final int ENOUGH = 300;
   static final int LONG = 4000;
@@ -102,7 +104,7 @@ final class Corpus {
     var maker = new Corpus(Files.createTempDirectory(Files.createDirectories(Path.of("build")), "broken-judgement"));
     int breakages = maker.breakages.size();
     var files = new TreeMap<String, Made>();
-    for (String group : List.of("ordinary", "attacks")) {
+    for (String group : GROUPS) {
       if (!Files.isDirectory(corpus.resolve(group))) continue;
       for (Path file : Mutation.recordings(corpus.resolve(group))) {
         files.computeIfAbsent(group + "/" + file.getFileName().toString().replace(".jsonl.gz", ""), name -> new Made(breakages)).from.add(file);
@@ -113,9 +115,10 @@ final class Corpus {
     for (String raw : List.of(arguments).subList(1, arguments.length)) {
       for (Path file : Mutation.recordings(Path.of(raw))) {
         String directory = file.getParent().getFileName().toString();
+        String above = file.toAbsolutePath().getParent().getParent().getFileName().toString();
         Matcher attack = ATTACK.matcher(directory);
-        String name = attack.matches() ? "attacks/" + attack.group(1) : directory.equals("record") ? "ordinary/" + file.getParent().getParent().getFileName() : null;
-        if (name == null) throw new IllegalArgumentException(file + " lies neither in NAME/record nor in vulhub-NAME-protected: is it an attack or ordinary work?");
+        String name = attack.matches() ? "attacks/" + attack.group(1) : directory.equals("record") ? "ordinary/" + above : above.equals("everyday") ? "everyday/" + directory : null;
+        if (name == null) throw new IllegalArgumentException(file + " lies neither in NAME/record nor in everyday/NAME nor in vulhub-NAME-protected: is it an attack or ordinary work?");
         Made made = files.computeIfAbsent(name, each -> new Made(breakages));
         if (!made.raw) made.from.clear();
         made.raw = true;
@@ -274,7 +277,7 @@ final class Corpus {
     lines.add("the compressed files beside it are its data. Below a file stands every kind of operation in which somebody other");
     lines.add("than the program decided something, with what the judgement says to it and how many kept operations are of it.");
     lines.add("");
-    for (String group : List.of("ordinary", "attacks")) {
+    for (String group : GROUPS) {
       List<Made> all = files.entrySet().stream().filter(each -> each.getKey().startsWith(group)).map(Map.Entry::getValue).toList();
       var noticed = new BitSet();
       all.forEach(made -> noticed.or(made.noticed));

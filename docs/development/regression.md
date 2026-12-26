@@ -17,15 +17,17 @@ only the observation, so what real programs did is recorded once and judged agai
 | Live check: `live.yml` | pull requests that touch `java-agent/`, and every night | about a quarter of an hour; 16 jobs for the applications and 8 for the attacks | On the one agent JAR in block mode: every attack scenario of `acceptance/vulhub` is stopped, and the chosen test classes of every application of `acceptance/corpus/apps.toml` pass as they do without the agent, with nothing blocked. | What the test classes that were not chosen do. They run in the weekly step. |
 | Everyday products: `acceptance/everyday/everyday.py --crowd`, in `live.yml` | pull requests that touch `java-agent/`, and every night | about a quarter of an hour; 8 jobs | About fifty products run as their publishers ship them, on the agent JAR in block mode. An administrator and users from the Internet do with each what it is there for. Meanwhile strangers type some seventy ordinary texts into the same server, such as `for update` or `localhost:8080`, and they have typed all of them before the work begins. Nothing may be refused, and what was asked for has to happen. | Other versions, other settings, and work that no script does. |
 | Known vulnerabilities: `vulnerabilities.yml` | once a day | a few minutes | For everything about Java that CISA lists as used in attacks, somebody has written down what the agent does, also where that is nothing. Every kind of known vulnerability has a [card](../../java-agent/docs/VULNERABILITIES.md). It downloads the public lists and reads descriptions; no program runs. | That what is written there is right: it names the test that shows it, and the steps above run those. That a product is written in Java when no description says so. |
-| Complete suites: `live-weekly.yml` | once a week | about half an hour; 16 jobs for the applications and 8 for the attacks | Every application's complete suite and every attack with the recording JAR. It chooses the test classes again and says which kinds of operation the choice lacked. Its recordings are what the corpus is made from. | It blocks nothing, so it does not show what block mode breaks. |
+| Complete suites: `live-weekly.yml` | once a week | about half an hour; 16 jobs for the applications, 8 for the products and 8 for the attacks | Every application's complete suite, every product and every attack with the recording JAR. It chooses the test classes again and says which kinds of operation the choice lacked. Its recordings are what the corpus is made from. | It blocks nothing, so it does not show what block mode breaks. |
 
 `scripts/gates.py` knows the first three as the gate `judgement` and the live check as the slow gate `live`. The gate
 `vulnerabilities` checks the cards against the tests they name.
 
 ## The files
 
-- `java-agent/corpus/ordinary/<application>.jsonl.gz` and `attacks/<scenario>.jsonl.gz`: recorded operations, one
-  JSON line each, with the verdict of the day the corpus was made.
+- `java-agent/corpus/ordinary/<application>.jsonl.gz`, `everyday/<product>.jsonl.gz` and
+  `attacks/<scenario>.jsonl.gz`: recorded operations, one JSON line each, with the verdict of the day the corpus was
+  made. The first are from the test suites of applications, the second from what the people of a product do with it
+  (`acceptance/everyday`). There nothing may be blocked; what an administrator does may be recorded.
 - `java-agent/corpus/summary.txt`: the same in words. **Read the difference of this file in a review**; the
   compressed files are its data.
 - `java-agent/corpus/known-misses.toml`: every attack that is not stopped and every ordinary operation that is not
@@ -77,15 +79,21 @@ To record again, build both JARs (`gradle :agents:all:agentAllJar :agents:all:re
     python3 java-agent/acceptance/corpus/run.py --arm record --app <application>
     cd java-agent && gradle :core:corpus -Praw=logs/corpus
 
+and for what the people of a product do
+
+    python3 java-agent/acceptance/everyday/everyday.py --watch --agent <the recording JAR> <product>
+    cd java-agent && gradle :core:corpus -Praw=logs/everyday
+
 The recorder writes every judged operation, with the test class that was running, to
 `logs/corpus/<application>/record/`. `-Praw` takes any number of directories, of any age: a recording in a
-directory `<name>/record` is ordinary work of `<name>`, one in `vulhub-<name>-protected` is the attack `<name>`.
+directory `<name>/record` is ordinary work of `<name>`, one in `everyday/<name>` is what people did with the product
+`<name>`, one in `vulhub-<name>-protected` is the attack `<name>`.
 Files of the corpus that get no new recording stay. The maker replaces the name below `/home` and the name of its
 own machine, masks what looks like a token, and prints for each recording how many operations are judged
 differently than when they were recorded.
 
-The weekly run records every application and every attack and uploads the recordings, so most of the time the raw
-input is an artifact to download. Leave out the recording of an attack whose script failed: it may not hold the
+The weekly run records every application, every product and every attack and uploads the recordings, so most of the
+time the raw input is an artifact to download. Leave out the recording of an attack whose script failed: it may not hold the
 attack at all, and `CorpusTest.everyAttackIsStopped` then says so. `live.yml`, started by hand with `recording`,
 records the attacks alone.
 
