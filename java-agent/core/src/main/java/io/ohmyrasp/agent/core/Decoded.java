@@ -5,7 +5,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
@@ -19,6 +18,9 @@ import java.util.zip.InflaterInputStream;
 final class Decoded {
   /** A sign by its name or number. A browser needs no semicolon behind a number. */
   private static final Pattern ENTITY = Pattern.compile("(?i)&(?:([a-z]+);|#x0*([0-9a-f]{1,6});?|#0*([0-9]{1,7});?)");
+  /** A sign by its number, as many languages write it. Java allows any number of letters u there. */
+  private static final Pattern UNICODE = Pattern.compile("\\\\u+([0-9a-fA-F]{4})");
+  private static final Pattern BLANKS = Pattern.compile("[\\x00- ]+");
   private static final List<String> ENTITIES = List.of("lt", "gt", "amp", "quot", "apos", "sol", "bsol", "semi", "colon", "tab", "newline");
   private static final int MOST_UNPACKED = 1 << 20;
   /** Nobody packs less, but many numbers and names of sessions are as long as that. */
@@ -73,18 +75,15 @@ final class Decoded {
     return digit < 16 ? digit : -1;
   }
 
-  /** {@code \}{@code u0027} and the like. Java allows any number of letters u there. */
+  /** {@code \}{@code u0027} and the like. */
   static String unicode(String text) {
     if (text.indexOf('\\') < 0) return text;
     var decoded = new StringBuilder(text.length());
-    for (int at = 0; at < text.length(); at++) {
-      int digits = at + 1;
-      while (text.charAt(at) == '\\' && digits < text.length() && (text.charAt(digits) | 32) == 'u') digits++;
-      int point = digits > at + 1 ? hex(text, digits, 4) : -1;
-      decoded.append(point > 0 ? (char) point : text.charAt(at));
-      if (point > 0) at = digits + 3;
+    int from = 0;
+    for (Matcher sign = UNICODE.matcher(text); sign.find(); from = sign.end()) {
+      decoded.append(text, from, sign.start()).append((char) Integer.parseInt(sign.group(1), 16));
     }
-    return decoded.toString();
+    return decoded.append(text, from, text.length()).toString();
   }
 
   /** The number that so many {@code digits} at {@code at} are, or -1. */
@@ -115,21 +114,12 @@ final class Decoded {
 
   /** What {@code text} says when it is text in Base64, or null. The padding may be missing, as it is in addresses. */
   static String base64(String text) {
-    int letters = 0;
-    int padding = 0;
-    byte[] plain = new byte[text.length()];
-    for (int i = 0; i < text.length(); i++) {
-      char c = text.charAt(i);
-      if (c == '=') padding++;
-      else if (c > ' ' && padding > 0) return null;
-      else if (c > ' ') plain[letters++] = (byte) (c == '-' ? '+' : c == '_' ? '/' : c);
-    }
+    String letters = BLANKS.matcher(text).replaceAll("").replace('-', '+').replace('_', '/');
     // One character alone says less than a byte, and a short word is a word.
-    boolean isWhole = padding == 0 ? letters >= 8 && letters % 4 != 1 : (letters + padding) % 4 == 0 && padding < 3;
-    if (!isWhole) return null;
+    if (letters.length() % 4 == 1 || letters.length() < 8 && letters.indexOf('=') < 0) return null;
     byte[] bytes;
     try {
-      bytes = Base64.getDecoder().decode(Arrays.copyOf(plain, letters));
+      bytes = Base64.getDecoder().decode(letters);
     } catch (IllegalArgumentException somethingElse) {
       return null;
     }

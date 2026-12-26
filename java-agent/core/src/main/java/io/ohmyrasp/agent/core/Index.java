@@ -414,24 +414,29 @@ public final class Index {
     });
     if (!shared || common == 0) return;
     Found picked = picked(folded, mayPick, found);
-    Copy copy = look == Look.VALUES ? new Copy(folded) : null;
+    // A command of one line has values in it, and one of more lines may be a script of his.
+    Copy copy = look == Look.VALUES || look == Look.STRETCHES && folded.indexOf('\n') >= 0 ? new Copy(folded) : null;
     var operand = new Operand(folded, known);
     for (int weight = Input.HEAVIEST; weight >= 0; weight--) {
       for (Input input : sources(look, weight)) {
         if (copy != null) copy.find(input, mayPick, found);
-        else operand.findShared(input, picked);
+        if (look != Look.VALUES) operand.findShared(input, picked);
       }
     }
   }
 
-  /** What the client wrote: every text, and of a document the values in it. A page may show the document itself. */
+  /**
+   * What the client wrote: every text, and of a document the values in it. A page may show the document itself, and a program may
+   * look like one.
+   */
   private List<Input> sources(Look look, int weight) {
     var sources = new ArrayList<Input>();
     for (int value = 0; value < count; value++) {
       Input text = sourceOf(value);
       boolean isWhole = length(value) == text.text().length();
-      boolean isValue = !documents.get(value) && (isWhole || length(value) >= STRETCH && own.get(value) && holders.get((int) (values[value] >>> 44)));
-      if (text.weight() == weight && (look == Look.WHOLE ? isWhole : isValue)) sources.add(isWhole ? text : input(value));
+      boolean isInDocument = length(value) >= STRETCH && own.get(value) && holders.get((int) (values[value] >>> 44));
+      boolean isSource = look == Look.WHOLE ? isWhole : look == Look.VALUES ? isWhole || isInDocument : !documents.get(value) && (isWhole || isInDocument);
+      if (isSource && text.weight() == weight) sources.add(isWhole ? text : input(value));
     }
     return sources;
   }
@@ -556,8 +561,8 @@ public final class Index {
     String text = rows.text;
     long hash = rows.hash(from, length, power);
     // To compare a long one takes longer than to ask for its row, and to keep a row for what is no value takes room.
-    if (next(slot(Hash.mark(hash)), Hash.mark(hash), length) < 0 || rows.isInside(from, length, power)) return false;
-    int value = valueIn(text, from, length, hash);
+    boolean mayBeOne = next(slot(Hash.mark(hash)), Hash.mark(hash), length) >= 0 && !rows.isInside(from, length, power);
+    int value = mayBeOne ? valueIn(text, from, length, hash) : -1;
     if (value < 0) return false;
     // Where a text in a message ends is a guess. When a word goes on there, it was a wrong one.
     boolean isGuess = !own.get(value) && sourceOf(value).isMessage();

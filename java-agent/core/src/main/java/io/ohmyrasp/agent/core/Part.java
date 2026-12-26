@@ -123,7 +123,9 @@ public record Part(Author author, int from, int to, String known, String place) 
   static List<Part> each(String text, int index, Observation seen) {
     var parts = new ArrayList<Part>();
     Look look = seen.operation().isCode(index) ? Look.VALUES : seen.operation().look(index);
-    seen.request().index().findEach(text, look, picks(seen.operation(), index), (input, from, to) -> parts.add(sent(seen.operation(), text, input, from, to)));
+    seen.request().index().findEach(text, look, picks(seen.operation(), index), (input, from, to) -> {
+      parts.add(sent(seen.operation(), text, input, from, to));
+    });
     if (parts.isEmpty()) return parts;
     // Here too the program wrote what its own strings explain as well.
     var explained = new int[text.length()];
@@ -148,27 +150,22 @@ public record Part(Author author, int from, int to, String known, String place) 
     }
   }
 
-  /** Return addresses explain only what nothing else does. Otherwise a client could hide its choice behind one. */
   private static void mark(Part[] known, Part part) {
-    boolean weak = part.isReturnAddress();
-    Part last = null;
-    boolean better = false;
-    for (int i = part.from; i < part.to; i++) {
+    for (int i = part.from; i < part.to; ) {
       Part before = known[i];
-      if (before == null) {
-        known[i] = part;
-        continue;
-      }
-      if (before != last) {
-        last = before;
-        boolean longer = part.size() > before.size() || part.size() == before.size() && part.author == Author.PROGRAM;
-        better = weak == before.isReturnAddress() ? longer : !weak;
-      }
-      if (better) known[i] = part;
+      // Nothing that explains less stands anywhere between its ends.
+      if (before != null && !part.explainsMoreThan(before)) i = before.to;
+      else while (i < part.to && known[i] == before) known[i++] = part;
     }
   }
 
-  private int size() {
+  /** Return addresses explain only what nothing else does. Otherwise a client could hide its choice behind one. */
+  private boolean explainsMoreThan(Part other) {
+    if (isReturnAddress() != other.isReturnAddress()) return other.isReturnAddress();
+    return size() > other.size() || size() == other.size() && author == Author.PROGRAM;
+  }
+
+  int size() {
     return to - from;
   }
 
@@ -223,7 +220,7 @@ public record Part(Author author, int from, int to, String known, String place) 
       end = at + words.length();
       if (at < 2 || !isWordCharacter(known.charAt(at - 2)) || known.charAt(at - 1) != ' ' || end + 1 >= known.length() || known.charAt(end) != ' ') return false;
       int behind = end + 1;
-      while (behind < known.length() && known.charAt(behind) > ' ' && "\"'<&".indexOf(known.charAt(behind)) < 0) behind++;
+      while (behind < known.length() && known.charAt(behind) > ' ' && "\"<&".indexOf(known.charAt(behind)) < 0) behind++;
       String word = known.substring(end + 1, behind);
       if (Operand.standsIn(text, word, to) || Operand.standsIn(Index.fold(next), word, 0)) return false;
     }
@@ -239,38 +236,28 @@ public record Part(Author author, int from, int to, String known, String place) 
     String piece = text.substring(from, to);
     if (known == null || next.isEmpty() || !isWordOf(text) && (!PROGRAM.matcher(piece).matches() || Places.climbs(piece))) return false;
     String word = Index.fold(next);
-    int argument = wordInKnown(word, 0);
-    if (argument < 0) return true;
-    for (int at = inKnown(piece, 0), before = -1; at >= 0; at = inKnown(piece, at + 1)) {
-      int end = at + piece.length();
-      for (; argument >= 0 && argument < end; argument = wordInKnown(word, argument + 1)) {
-        if (argument + word.length() <= at) before = argument + word.length();
-      }
-      if (!Operand.isWhole(known, at, piece.length())) continue;
-      if (!isInSentence(at, end) || isBeside(at, before) || isBeside(end, argument)) return false;
-    }
-    return true;
+    int argument = known.indexOf(word);
+    while (argument >= 0 && !isInKnown(word, argument)) argument = known.indexOf(word, argument + 1);
+    return argument < 0 || !isAnywhere(text, end -> isInKnown(piece, end - size()) && (!isInSentence(end - size(), end) || isBeside(word, end - size(), end)));
   }
 
   /** Whether another word stands beside what is from {@code from} to {@code to} in the author's text, with a blank in between. */
   private boolean isInSentence(int from, int to) {
     if (from > 1 && known.charAt(from - 1) == ' ' && isWordCharacter(known.charAt(from - 2))) return true;
-    int blank = to < known.length() && ",.:;!?".indexOf(known.charAt(to)) >= 0 ? to + 1 : to;
+    int blank = to < known.length() && ",:;!?".indexOf(known.charAt(to)) >= 0 ? to + 1 : to;
     return blank + 1 < known.length() && known.charAt(blank) == ' ' && isWordCharacter(known.charAt(blank + 1));
   }
 
-  /** Whether only signs stand between the two places in the author's text. The second may be before the first, or -1 for none. */
-  private boolean isBeside(int at, int place) {
-    while (at < place && !isWordCharacter(known.charAt(at))) at++;
-    while (place >= 0 && at > place && !isWordCharacter(known.charAt(at - 1))) at--;
-    return at == place;
+  /** Whether {@code word} stands beside what is from {@code from} to {@code to} in the author's text, with only signs in between. */
+  private boolean isBeside(String word, int from, int to) {
+    while (to < known.length() && !isWordCharacter(known.charAt(to)) && !isInKnown(word, to)) to++;
+    while (from > 0 && !isWordCharacter(known.charAt(from - 1)) && !isInKnown(word, from - word.length())) from--;
+    return isInKnown(word, to) || isInKnown(word, from - word.length());
   }
 
-  /** Where {@code word} stands in the author's text from {@code from} on, and not as a piece of a longer one, or -1. */
-  private int wordInKnown(String word, int from) {
-    int at = known.indexOf(word, from);
-    while (at >= 0 && !Operand.isWhole(known, at, word.length())) at = known.indexOf(word, at + 1);
-    return at;
+  /** Whether {@code word} stands there in the author's text, and not as a piece of a longer one. */
+  private boolean isInKnown(String word, int at) {
+    return known.regionMatches(at, word, 0, word.length()) && Operand.isWhole(known, at, word.length());
   }
 
   /** Whether nothing but space stands beside this on its lines of {@code text}. */

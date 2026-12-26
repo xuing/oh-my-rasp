@@ -1,6 +1,5 @@
 package io.ohmyrasp.agent.core;
 
-import java.lang.ref.SoftReference;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -20,8 +19,8 @@ public record Start(List<String> argv, List<String> settings, String script) imp
       "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_INSERT_LIBRARIES", "BASH_ENV", "ENV", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS",
       "PYTHONPATH", "PYTHONSTARTUP", "PERL5OPT", "PERL5LIB", "RUBYOPT", "NODE_OPTIONS", "PATH");
 
-  /** To a shell, the word behind one of these signs is a command or a file. */
-  private static final Pattern SHELL_SIGN = Pattern.compile("[`;|&$<>\\n]\\W*\\w");
+  /** To a shell, a word somewhere behind one of these signs is a command or a file. */
+  private static final Pattern SHELL_SIGN = Pattern.compile("[^`;|&$<>\\n]*+[`;|&$<>\\n]\\W*+\\w");
 
   /** What programs make up when they need a new name, such as {@code 7046f9e1} or {@code 6930491496543341853}. */
   private static final Pattern MADE_UP = Pattern.compile("[0-9a-fA-F]{8,}+(?:-[0-9a-fA-F]{4,}+)*+");
@@ -31,8 +30,7 @@ public record Start(List<String> argv, List<String> settings, String script) imp
     return VARIABLES.contains(variable) || COMMANDS.contains(variable);
   }
 
-  /** The command that this thread took apart last. Nobody can change the words of one. */
-  private static final ThreadLocal<SoftReference<CommandLine>> LAST = new ThreadLocal<>();
+  static final Recent<List<String>, CommandLine> RECENT = new Recent<>(CommandLine::of);
 
   public Start {
     argv = List.copyOf(argv);
@@ -46,10 +44,7 @@ public record Start(List<String> argv, List<String> settings, String script) imp
   }
 
   private CommandLine line() {
-    SoftReference<CommandLine> last = LAST.get();
-    CommandLine known = last == null ? null : last.get();
-    if (known == null || known.words() != argv) LAST.set(new SoftReference<>(known = CommandLine.of(argv)));
-    return known;
+    return RECENT.of(argv);
   }
 
   @Override
@@ -108,7 +103,7 @@ public record Start(List<String> argv, List<String> settings, String script) imp
   @Override
   public boolean mayBePicked(int index, String text, Part part) {
     if (part.isMentioned(text, index + 1 < argv.size() ? argv.get(index + 1) : "")) return false;
-    return Operation.super.mayBePicked(index, text, part) || isCode(index) && SHELL_SIGN.matcher(text).region(part.from(), part.to()).find();
+    return Operation.super.mayBePicked(index, text, part) || isCode(index) && SHELL_SIGN.matcher(text).region(part.from(), part.to()).lookingAt();
   }
 
   @Override

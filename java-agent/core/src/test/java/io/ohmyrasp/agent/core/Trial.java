@@ -104,11 +104,11 @@ public final class Trial {
   }
 
   /**
-   * The judgement keeps the last text that it cut into tokens. What it made of a text before a place was broken, or while
+   * The judgement keeps the last texts that it took apart. What it made of a text before a place was broken, or while
    * another one was, would count for this one.
    */
   private static void forget() {
-    Tokens.LAST.remove();
+    for (Recent<?, ?> recent : List.of(Tokens.RECENT, Commands.RECENT, Start.RECENT)) recent.kept.remove();
   }
 
   /** All unit tests, and what each takes when nothing is broken, as {@link #start} found it. */

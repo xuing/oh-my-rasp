@@ -102,11 +102,11 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
       return Places.isApplication(path) ? Choice.DEPLOY : Choice.WRITE_RUNNABLE;
     }
     if (index > 0) return decidedInCode(part);
-    if (use == Use.WRITE && Places.isSystemScript(path) && Places.choosesFile(path, part) || namesPage(part)) return Choice.WRITE_RUNNABLE;
+    if (use == Use.WRITE && Places.choosesFile(path, part) && Places.isSystemScript(path) || namesPage(part)) return Choice.WRITE_RUNNABLE;
     if (choosesPrivate(part)) return changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_PRIVATE;
     // The address that somebody asks for may read like a path of this disk, because a disk can be laid out like a site.
     boolean isWhole = part.covers(0, path.length()) && !"path".equals(part.place());
-    if (isCodeInPlace() && isWhole) return Choice.WRITE_ELSEWHERE;
+    if (isWhole && isCodeInPlace()) return Choice.WRITE_ELSEWHERE;
     // Whoever says the whole path chooses among all files of the machine, unless the program keeps files for its clients there.
     if (isWhole && part.author() == Author.OUTSIDE && kept != Kept.FOR_CLIENTS && Places.isAbsolute(path) && Places.hasDirectories(path)) {
       return changes() ? Choice.WRITE_ELSEWHERE : kept == Kept.FOR_ITSELF ? Choice.READ_PRIVATE : Choice.READ_ELSEWHERE;
@@ -171,8 +171,8 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
 
   /** Whether the part is the end of the page's name, with more than its suffix. A page that is asked for may only have to be made again. */
   private boolean namesPage(Part part) {
-    return isPage() && !Places.isApplication(path) && !"path".equals(part.place()) && !part.isReturnAddress()
-        && part.to() == path.length() && part.from() < path.length() - Places.runnableSuffix(path).length();
+    return part.to() == path.length() && isPage() && !Places.isApplication(path) && !"path".equals(part.place()) && !part.isReturnAddress()
+        && part.from() < path.length() - Places.runnableSuffix(path).length();
   }
 
   /**
@@ -197,15 +197,17 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
 
   /** Whether the part decides on something private. What an application hides from its clients is open to its own scripts. */
   private boolean choosesPrivate(Part part) {
-    if (!isPrivate()) return false;
     String piece = path.substring(part.from(), part.to());
+    // Whoever writes no slash says nothing about the directory.
+    if (Places.name(piece).equals(piece)) return false;
+    // Whoever writes a path from its root chooses the directory too. Programs do pass whole paths back and forth, so
+    // this counts only where no file of the program can be.
+    boolean isNamed = Places.namesPrivate(path, part) || part.from() == 0 && Places.isAbsolute(piece) && Places.isPrivate(piece);
+    if (!isNamed || !isPrivate()) return false;
     // A page called /sys is no reason not to look into /sys.
     if ("path".equals(part.place()) && !Places.hasDirectories(piece)) return false;
     if (part.author() == Author.UNKNOWN && Places.isCommon(path)) return false;
-    if (part.author() == Author.CONTENT && !Places.isMachines(path)) return false;
-    // Whoever writes a path from its root chooses the directory too. Programs do pass whole paths back and forth, so
-    // this counts only where no file of the program can be.
-    return Places.namesPrivate(path, part) || part.from() == 0 && Places.isAbsolute(piece) && Places.isPrivate(piece);
+    return part.author() != Author.CONTENT || Places.isMachines(path);
   }
 
   /** A program reads files all the time. Only one that is private, or that the client may have named, can be somebody else's choice. */
@@ -223,7 +225,7 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
   /** Who writes about a script in a sentence did not write it. */
   @Override
   public boolean mayBePicked(int index, String text, Part part) {
-    return !(isCode(index) && !isPage() && part.isMentioned(text, "")) && Operation.super.mayBePicked(index, text, part);
+    return !(isCode(index) && part.isMentioned(text, "")) && Operation.super.mayBePicked(index, text, part);
   }
 
   @Override
@@ -265,6 +267,6 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
   }
 
   static boolean inPath(char c) {
-    return !Character.isWhitespace(c) && "\"'<>|,;&?=()#".indexOf(c) < 0;
+    return !Character.isWhitespace(c) && "<>|,;&?=()#".indexOf(c) < 0;
   }
 }

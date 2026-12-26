@@ -87,7 +87,8 @@ final class Copy {
   void find(Input input, Picks mayPick, Found found) {
     Words sent = Words.of(input.text());
     var common = new ArrayList<Stretch>();
-    operand.findShared(sent.words, (here, there, size) -> common.add(new Stretch(here, there, size)));
+    // Short ones count, too, when they stand between the others in both.
+    operand.findShared(sent.words, Operand.STRETCH, (here, there, size) -> common.add(new Stretch(here, there, size)));
     operand.forget();
     int size = 0;
     TreeMap<Integer, Stretch> row = inOrder(sent, common);
