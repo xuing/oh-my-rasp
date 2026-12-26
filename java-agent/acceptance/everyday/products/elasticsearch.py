@@ -37,7 +37,11 @@ def use(product):
         return said
 
     product.does("lets its administrator in, who mistypes the password first and works under a name of her own")
-    product.user("elastic:wrong").get("/", expect=401)
+    mistyped = product.user("elastic:wrong")
+    end = time.time() + 60
+    while mistyped.get("/", expect=(401, 503)).status == 503:  # It is still making the index that holds its people.
+        assert time.time() < end, "nobody can log in"
+        time.sleep(1)
     first = product.user("elastic:Tea-pots-2026-are-blue")
     first.get("/", says="9.6.0")
     first.put("/_security/user/ann", data={"password": "it's <b>; 50% off", "roles": ["superuser"], "full_name": "Ann O'Brien & Sons; a < b", "email": "ann@company.example"})
