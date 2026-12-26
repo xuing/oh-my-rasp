@@ -17,6 +17,7 @@ import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 
 /**
  * Finds what was sent in the texts of operations. A program may do a thousand things for one request, and a request may
@@ -100,6 +101,8 @@ public final class Index {
   private static final Pattern EVERYBODY = Pattern.compile("=\\*(?:\\)|$)");
   /** Without one of these a text only says something, wherever in a page it ends up. */
   private static final Pattern RUNS = Pattern.compile("[<\"'`(;]|[apst]\\s*:|/\\s*/|(?:\\bon|[.\\]])\\w*+\\s*+=|(?:[\\s,:?{}>/\\[=\\x7f-\\uffff](?:[\\w$]++\\s*+)?|[-+*/%|^?>&])=\\s*+[^\\s=&]");
+  /** What is more than one word, or a name with signs in it. */
+  private static final Pattern MORE = Pattern.compile("[^\\w.@:/-]");
   /** Each character in the one case in which everything is compared. */
   private static final char[] FOLDED = new char[128];
 
@@ -111,10 +114,10 @@ public final class Index {
   private final List<Input> sent = new ArrayList<>();
   /** The texts in one case. */
   private final List<Input> texts = new ArrayList<>();
-  /** What the client wrote, for each way to look at it. It is collected when somebody asks for it. */
-  private Map<Look, List<Input>> sources = Map.of();
-  /** The values that he sent as such, once somebody asked for them. */
-  private volatile List<Input> said;
+  /** The numbers of the values that the client wrote, for each way to look at them. They are collected when somebody asks. */
+  private Map<Look, int[]> sources = Map.of();
+  /** Those that the client sent as such and that may be more than one word, once somebody asked for them. */
+  private volatile int[] said;
   /** The place of each value: the number of its text, where it begins, and its length. */
   private long[] values = new long[32];
   /** The values that the client sent as such. We only cut the others out of longer ones. */
@@ -357,7 +360,8 @@ public final class Index {
     String folded = fold(text);
     int lines = 0;
     for (int line = from, end; line < to; line = end + 1) {
-      end = Math.min(to, Copy.endOfLine(folded, line));
+      end = folded.indexOf('\n', line);
+      end = end == -1 ? to : Math.min(to, end);
       String piece = folded.substring(line, end).trim();
       if (!piece.isEmpty() && (++lines > LINES || !explains(folded, folded.indexOf(piece, line), piece))) return false;
     }
@@ -423,9 +427,10 @@ public final class Index {
     if (!shared || common == 0) return;
     Found picked = picked(folded, mayPick, found);
     // A command of one line has values in it, and one of more lines may be a script of his.
-    Copy copy = look == Look.VALUES || look == Look.STRETCHES && folded.indexOf('\n') >= 0 ? new Copy(folded) : null;
+    Copy copy = look == Look.VALUES || look == Look.STRETCHES && folded.contains("\n") ? new Copy(folded) : null;
     var operand = new Operand(folded, known);
-    for (Input input : sources.computeIfAbsent(look, this::collect)) {
+    for (int value : sources.computeIfAbsent(look, this::collect)) {
+      Input input = input(value);
       if (copy != null) copy.find(input, mayPick, found);
       if (look != Look.VALUES) operand.findShared(input, picked);
     }
@@ -435,31 +440,31 @@ public final class Index {
    * What the client wrote, first what tells most about him: every text, and of a document the values in it. A page may show the
    * document itself, and a program may look like one.
    */
-  private List<Input> collect(Look look) {
-    var sources = new ArrayList<Input>();
+  private int[] collect(Look look) {
+    var sources = IntStream.builder();
     for (int weight = Input.HEAVIEST; weight >= 0; weight--) {
       for (int value = 0; value < count; value++) {
         Input text = sourceOf(value);
         boolean isWhole = length(value) == text.text().length();
         boolean isInDocument = length(value) >= STRETCH && own.get(value) && holders.get((int) (values[value] >>> 44));
         boolean isSource = look == Look.WHOLE ? isWhole : look == Look.VALUES ? isWhole || isInDocument : !documents.get(value) && (isWhole || isInDocument);
-        if (isSource && text.weight() == weight) sources.add(isWhole ? text : input(value));
+        if (isSource && text.weight() == weight) sources.add(value);
       }
     }
-    return sources;
+    return sources.build().toArray();
   }
 
   /** Finds what the client sent as such in {@code text}, after the program took something out of it. */
   void findCleaned(String text, Found found) {
-    List<Input> said = this.said;
+    int[] said = this.said;
     if (said == null) {
-      said = new ArrayList<>();
-      for (int value = own.nextSetBit(0); value >= 0; value = own.nextSetBit(value + 1)) if (length(value) > STRETCH && !documents.get(value)) said.add(input(value));
-      this.said = said;
+      this.said = said = own.stream().filter(value -> length(value) > STRETCH && !documents.get(value) && MORE.matcher(sourceOf(value).text()).region(begin(value), begin(value) + length(value)).find()).toArray();
     }
-    if (said.isEmpty() || text.length() < STRETCH) return;
+    if (said.length == 0) return;
     var operand = new Operand(fold(text));
-    for (Input input : said) operand.findCleaned(input, found);
+    for (int value : said) {
+      if (operand.mayBeLeft(sourceOf(value).text(), begin(value), begin(value) + length(value))) operand.findCleaned(input(value), found);
+    }
   }
 
   /** Leaves out what says nothing by itself. */
@@ -498,8 +503,8 @@ public final class Index {
     if (shared && common != 0) {
       var operand = new Operand(folded, known);
       Found picked = picked(folded, mayPick, found);
-      for (Input input : sources.computeIfAbsent(look, this::collect)) {
-        operand.findShared(input, picked);
+      for (int value : sources.computeIfAbsent(look, this::collect)) {
+        operand.findShared(input(value), picked);
         operand.forget();
       }
     }
@@ -610,7 +615,8 @@ public final class Index {
 
   /** A text that holds {@code text} as something of its own, or null. */
   private Input whole(String text, Picks mayPick) {
-    for (Input input : sources.computeIfAbsent(Look.WHOLE, this::collect)) {
+    for (int value : sources.computeIfAbsent(Look.WHOLE, this::collect)) {
+      Input input = input(value);
       if (Operand.standsIn(input.text(), text) && mayPick.test(text, input, 0, text.length())) return input;
     }
     return null;

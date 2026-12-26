@@ -223,3 +223,21 @@ create table medlar (
   quince integer primary key,
   damson varchar(40)
 )
+
+== SCRIPT
+if (cups[rows[0]]>5) {
+
+  shop.close("it's full")
+}
+shop.log('done')
+
+== SCRIPT
+do { shop.load(5); shop.log("it's open") } while (shop.next(7))
+
+== SQL
+select medlar, sloe
+  from quince
+
+ where damson > 5
+   or sloe = 'it''s
+  ready'

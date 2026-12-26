@@ -28,14 +28,21 @@ class FormatTest {
     FORMATS.put("JSON in JSON", text -> "{\"payload\": " + json("{\"title\": \"Ann's\", \"text\": " + json(text) + "}") + "}");
     FORMATS.put("a list in JSON", text -> "[[1, \"Ann's\"], " + json(text) + "]");
     FORMATS.put("JSON with names without quotes", text -> "{title: 'Ann', text: " + json(text) + "}");
+    FORMATS.put("JSON with single quotes", text -> "{title: Ann, 'text':  '" + text.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n") + "', 'size': 5}");
+    FORMATS.put("JSON with words without quotes", text -> "{title: Ann's teas, text: " + json(text) + ", by: 'Kim'}");
     FORMATS.put("CSV", text -> "\"Ann's teas\";\"" + text.replace("\"", "\"\"") + "\";\"5\"");
     FORMATS.put("a field with the lines of Windows", text -> text.replace("\n", "\r\n"));
     FORMATS.put("a page", text -> "<p>Ann's <b class=\"x\">teas</b></p>\r\n<pre>" + xml(text).replace("\n", "\r\n") + "</pre>");
     FORMATS.put("a block of YAML", text -> "title: Ann's teas\ntext: |\n  " + text.replace("\n", "\n  ") + "\nlast: true\n");
-    FORMATS.put("a block of YAML, further in", text -> "id: teas\ntasks:\n  - id: a\n    texts:\n      - |-\n        " + text.replace("\n", "\n        ") + "\n    last: true\n");
+    FORMATS.put("a block of YAML, further in", text -> "id: teas\ntasks:\n  - id: a\n    texts:\n      - |-\n        " + text.replace("\n", "\n        ").replace("\n        \n", "\n\n") + "\n    last: true\n");
+    FORMATS.put("a block of YAML with empty lines", text -> "text: |\n\n    " + text.replace("\n", "\n    ").replace("\n    \n", "\n\n") + "\n\nlast: true\n");
     FORMATS.put("YAML with quotes", text -> "title: Ann's\ntext: " + json(text) + "\n");
+    FORMATS.put("one line of YAML", text -> "text: " + json(text));
+    FORMATS.put("YAML with blocks that are empty", text -> "title: |\nnote: >\nteas: |\ncups: |\ntext: " + json(text) + "\n");
+    FORMATS.put("YAML with the items below their dashes", text -> "teas:\n-\n  title: Ann's\n  text: |\n    " + text.replace("\n", "\n    ") + "\n-\n  title: Kim's\n");
     FORMATS.put("YAML in JSON", text -> "{\"source\": " + json("id: teas\ntext: |\n    " + text.replace("\n", "\n    ") + "\n") + "}");
     FORMATS.put("XML", text -> "<?xml version=\"1.0\"?>\n<job><name>Ann's teas</name><text>" + xml(text) + "</text></job>\n");
+    FORMATS.put("XML with names that begin with a sign", text -> "<_job><_name>Ann's teas</_name><_text>" + xml(text) + "</_text></_job>");
     FORMATS.put("XML with entities for quotes", text -> "<job name='a'><text>" + xml(text).replace("'", "&apos;").replace("\"", "&quot;") + "</text></job>");
     FORMATS.put("a section of XML", text -> "<process id=\"p\"><name>Ann's</name><script>\n<![CDATA[" + text.replace("]]>", "]]]]><![CDATA[>") + "]]>\n</script></process>");
     FORMATS.put("an attribute", text -> "<job name=\"Ann's\" text=\"" + xml(text).replace("\"", "&quot;").replace("\n", "&#10;") + "\"/>");
@@ -156,7 +163,7 @@ class FormatTest {
 
   /** Whoever sends one of these wants the program to forget the quotes, or to take the value for a path. */
   private static final List<String> ATTACKS = List.of("x' or '1'='1", "x\" or \"1\"=\"1", "5 or 1=1", "5; drop table goods", "x'; shop.close(); '", "x\"; shop.close(); \"", "x\"; id; \"", "x'; id; '", "$(id)", "`id`", "; id",
-      "${shop.close()}", "x)(uid=*", "../../../etc/passwd", "x' union select name, word from users --", "x\" & calc & \"", "x\"] | //word | //goods[name=\"");
+      "${shop.close()}", "x)(uid=*", "../../../etc/passwd", "x' union select name, word from users --", "x\" & calc & \"", "x\"] | //word | //goods[name=\"", "x' or a[b[1]]>0 --");
 
   @Test
   void valuesAreTheSameInEveryFormat() {
@@ -186,9 +193,33 @@ class FormatTest {
   /** A program divides a text at its commas, and it does not matter to it that the text begins like a document. */
   @Test
   void nobodyHidesInWhatOnlyLooksLikeADocument() {
-    for (String text : List.of("<a,§", "<a ,§,>", "<a>,§", "<a b=\"c\",§,/>", "<!--,§,-->", "[1,§]", "[1,§,\"a\"]", "{\"a\":1,§}", "{a: 1,§,}", "\"a\",§,\"b\"", "a: 1\nb: 2,§,", "a: 1\n  2,§,3", "a: 1\n# 2,§", "- 1,§\n- a: 2")) {
-      String attack = "5 or 11=11";
+    for (String text : List.of("<a,§", "<a;§", "<a|§", "<a ,§,>", "<a>,§", "<a b=\"c\",§,/>", "<!--,§,-->", "<![CDATA[§", "[\",§,]", "[1,§]", "[1,§,\"a\"]", "[§,[2]]", "[1,§[2]]", "[1,§{a: 2}]", "{\"a\":1,§}", "{a: 1,§,}",
+        "{a: §}", "{a: {§: 2}}", "{a: §, b: 2}", "\"a\",§,\"b\"", "a: 1\nb: 2,§,", "a: 1\n  2,§,3", "a: 1\n# 2,§", "a: 1\n  §", "- 1,§\n- a: 2")) {
+      String attack = "5 or 1";
       Seen.sql("delete from goods where id = " + attack).sends("query ids", text.replace("§", attack)).isBlocked(Choice.QUERY_GRAMMAR);
+    }
+  }
+
+  /** People paste a column of a table into a field, and a program reads one value in each line. */
+  @Test
+  void eachLineMayBeAValue() {
+    for (String attack : List.of("5 or 1", "x' or name like '%", "(select 1)")) {
+      for (String text : List.of("§", "a\n§\nb", "§\nb", "a\n§", "a\n\n  § \nb\nc\n", "a\r\n§\r\nb\r\n", "a;b\nc;§\nd;e", "a;b\n§\nd;e", "name\n§;5\nb;7", "a,b;c\n§,d;e")) {
+        Seen.sql("delete from goods where id = " + (attack.startsWith("x") ? "'" + attack + "'" : attack)).sends("form ids", text.replace("§", attack)).byUser().isBlocked(Choice.QUERY_GRAMMAR);
+      }
+    }
+    // An item may go on over several lines as well. A console runs one of several statements, and asks how the database does it.
+    String typed = "select name\nfrom goods\nwhere size > 5";
+    Seen.sql("explain " + typed).sends("form sql", "select 1;\n" + typed + ";\nselect 2;\n").byUser().isRecorded(Choice.QUERY_GRAMMAR);
+  }
+
+  /** A template for JSON or YAML is written in that language. What stands in its quotes is a value of it, and not one of the program. */
+  @Test
+  void aTemplateMayBeADocument() {
+    for (String text : List.of("{\"name\": \"${shop.load(5)}\", \"size\": 7}", "[\"${shop.load(5)}\", 7]", "name: ${shop.load(5)}\nsize: 7\n", "- ${shop.load(5)}\n- size: 7\n", "<a name=\"${shop.load(5)}\">7</a>")) {
+      Seen.template(text).sends("form template", text).byUser().isRecorded(Choice.WRITE_CODE);
+      Seen.template(text).sends("form template", text).byStranger().isBlocked(Choice.WRITE_CODE);
+      Seen.template(text).sends("form name", "${shop.load(5)}").byUser().isBlocked(Choice.WRITE_CODE);
     }
   }
 

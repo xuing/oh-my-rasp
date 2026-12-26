@@ -20,6 +20,8 @@ public final class Address {
   /** A name and a password in front of the host. */
   private static final Pattern USER = Pattern.compile("[^/?#\\\\]*@");
   private static final Pattern HOST = Pattern.compile("\\[[^\\]]*]?|[^/?#\\\\:]*");
+  /** A word, a blank, and what may be the beginning of an address up to the end. */
+  private static final Pattern BEHIND_A_WORD = Pattern.compile("[\\p{L}\\p{Nd}_] [^\\x00- <>`]*+$");
   private static final Pattern GAP = Pattern.compile("::");
   private static final Pattern OUTER_COLONS = Pattern.compile("^:|:$");
   private static final Pattern GROUPS = Pattern.compile("[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){7}");
@@ -74,15 +76,22 @@ public final class Address {
     return part.known() == null || part.isAnywhere(url, end -> isHostOf(url, part.known(), end + to - part.to()) && !isAnother(url, behindPort(url, to), part, end));
   }
 
+  /** Whether the author names the server only in sentences about another page. */
+  static boolean isAboutAnother(String url, Part part) {
+    int to = hostStart(url) + host(url).length();
+    return part.covers(hostStart(url), to) && !part.isAnywhere(url, end -> !isAnother(url, behindPort(url, to), part, end));
+  }
+
   /**
    * Whether the address that ends or goes on at {@code end} of the author's text is another one, about which he writes in a sentence:
-   * his goes on in another way than the program's, which asks for something there as well. When his text begins with an address, a
-   * program may take the server out of it and ask for another page there.
+   * he names a page, and the program asks for another one. When his text begins with an address, or names only a server, a program may
+   * ask there for whatever it wants.
    *
    * @param page where in {@code url} it says what to ask for
    */
   private static boolean isAnother(String url, int page, Part part, int end) {
     if (Math.max(page, part.to()) == url.length()) return false;
+    // Nobody writes a longer one into a sentence.
     String before = part.known().substring(Math.max(0, end - (part.to() - part.from()) - FARTHEST), end);
     String behind = part.known().substring(end, Math.min(end + FARTHEST, part.known().length()));
     if ("query".equals(part.place()) || "form".equals(part.place())) {
@@ -91,16 +100,15 @@ public final class Address {
       behind = Decoded.percent(behind.substring(0, (behind + '&').indexOf('&')).replace('+', ' '));
     }
     int to = 0;
-    while (to < behind.length() && isInUrl(behind.charAt(to))) to++;
-    while (to > 0 && ".,:;!?)".indexOf(behind.charAt(to - 1)) >= 0) to--;
-    if (to == 0 || url.regionMatches(true, part.to(), behind, 0, to)) return false;
-    int from = before.length();
-    while (from > 0 && isInUrl(before.charAt(from - 1))) from--;
-    return from > 1 && before.charAt(from - 1) == ' ' && Part.isWordCharacter(before.charAt(from - 2));
+    while (to != behind.length() && isInUrl(behind.charAt(to))) to++;
+    while (to != 0 && ".,:;!?)".indexOf(behind.charAt(to - 1)) >= 0) to--;
+    boolean isServer = to == 0 && part.to() <= page + 1;
+    boolean isSame = url.substring(part.to()).equalsIgnoreCase(behind.substring(0, to));
+    return !isServer && !isSame && BEHIND_A_WORD.matcher(before).find();
   }
 
   private static boolean isInUrl(char c) {
-    return c > ' ' && "\"'<>`".indexOf(c) < 0;
+    return c > ' ' && c != '<' && c != '>' && c != '`';
   }
 
   /** Whether the host that ends in {@code text} at {@code end} is the one of the URL, which goes to the same port then. */
@@ -148,7 +156,7 @@ public final class Address {
 
   private static int behindPort(String text, int end) {
     int to = beginOfPort(text, end);
-    while (to > end && to < text.length() && Character.isDigit(text.charAt(to))) to++;
+    while (to != end && to < text.length() && Character.isDigit(text.charAt(to))) to++;
     return to;
   }
 

@@ -209,6 +209,20 @@ class TablesTest {
     return new Frame(words[0], words[1], Frame.Kind.PLATFORM);
   }
 
+  /** Programs put their statements together, and somebody who writes about databases uses the same words. They ask for nothing. */
+  @Test
+  void whoeverUsesTheWordsOfAStatementAsksForNothing() {
+    for (String words : examples("builds")) isNobodys("select name from tea where id = 5 § 7", words + " as");
+    for (String type : examples("type")) isNobodys("create table tea (id int, §)", "name " + type);
+    for (String column : examples("column")) isNobodys("create table tea (name text, §)", "id int " + column);
+    for (String words : examples("prepared")) isNobodys("select name from tea where id = 5 § limit 7", words);
+    for (String words : examples("sort")) isNobodys("select name from tea where id = 5 § for update", words);
+  }
+
+  private static void isNobodys(String statement, String words) {
+    sql(statement.replace("§", words)).sends("form text", words).byStranger().isAllowed();
+  }
+
   /** The lines below the headings that begin with one of {@code groups}. */
   private static List<String> examples(String... groups) {
     var examples = new ArrayList<String>();

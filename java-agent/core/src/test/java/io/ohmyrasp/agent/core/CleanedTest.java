@@ -53,6 +53,10 @@ class CleanedTest {
         Seen.start("notify", "--text", left).isNotBlamedOn(text);
       }
     }
+    // Two statements may differ in a word or two, and programs have short names.
+    sql("alter table fonts add column kind varchar(255) null after size").sends("query q", "varchar(255) not null").byStranger().isAllowed();
+    sql("select c from CashPoint c where c.uuid = :uuid").sends("query q", "select count(*) from").byStranger().isAllowed();
+    sql("select m from Monitor m where m.app = :app").sends("query q", "select max(id) from").byStranger().isAllowed();
     // Somebody writes about a statement of the program, and most of his words are not in there.
     sql("select name from users where id = 5").sends("form text", "select a tea, and tell us the name of it. It comes from China, and all users where it rains know id 5").byStranger().isAllowed();
   }

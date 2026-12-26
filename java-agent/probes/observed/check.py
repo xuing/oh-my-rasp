@@ -101,8 +101,17 @@ def recorded(file: Path) -> dict[str, list[dict]]:
     return found
 
 
+def place_of(url: str) -> str:
+    """Where a page is, as a connection to that place."""
+    parts = urllib.parse.urlsplit(url)
+    return f"tcp://{parts.hostname}:{parts.port}"
+
+
 def is_it(seen: dict, operation: str, detail: str | None, text: str, by: str | None, content: str | None) -> bool:
     asked = seen["content"] or {"kind": None, "text": None}
+    # A connection for a page that the same thread is asking for is told with that page, and with the address that it goes to.
+    if operation == "Connect" and text.startswith("tcp:") and seen["operation"] == operation and seen["texts"][0].startswith("http") and seen["detail"]:
+        return not seen["detail"].startswith("REDIRECTED") and place_of(seen["texts"][0]) == text
     # The address of a file has one slash or three.
     return (seen["operation"] == operation and (seen["detail"] or "").startswith(detail or "") and seen["texts"][0].replace("file:///", "file:/") == text
             and asked["kind"] == by and (content is None or asked["text"] == content))

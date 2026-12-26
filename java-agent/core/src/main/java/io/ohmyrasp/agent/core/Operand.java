@@ -113,13 +113,11 @@ final class Operand {
       begin = at;
       if (size < least || ends[from] >= (round | from + size)) continue;
       ends[from] = round | from + size;
+      found.at(from, at, size);
+      if (left < 0) continue;
+      left -= text.length() - from;
       String stretch = text.substring(from, from + size);
-      for (int here = from; here >= 0; ) {
-        found.at(here, at, size);
-        int again = left < 0 ? -1 : text.indexOf(stretch, here + size);
-        left -= (again < 0 ? text.length() : again) - here;
-        here = again;
-      }
+      for (int here = text.indexOf(stretch, from + size); here != -1; here = text.indexOf(stretch, here + size)) found.at(here, at, size);
     }
   }
 
@@ -132,45 +130,49 @@ final class Operand {
     String other = source.text();
     int begin = 0;
     int end = other.length();
-    while (begin < end && edge(other, begin)) begin++;
-    while (end > begin && edge(other, end - 1)) end--;
-    if (end - begin < STRETCH + 2 || end - begin > MOST_CLEANED || !mayBegin(other, begin) || !mayEnd(other, end)) return;
-    int left = STEPS;
+    while (edge(other, begin)) begin++;
+    while (edge(other, end - 1)) end--;
+    left = STEPS;
     for (int from = 0, to; from >= 0 && left > 0; from = text.indexOf(other.charAt(begin), to)) {
-      to = from + 1;
-      if (!edge(text, from - 1)) continue;
-      int here = from;
-      int least = STRETCH + 2;
-      String taken = "";
-      for (int there = begin; there < end; left--) {
-        boolean isBlanked = here < text.length() && text.charAt(here) == ' ' && edge(other, there);
-        if (isBlanked || here < text.length() && text.charAt(here) == other.charAt(there)) {
-          if (isBlanked && taken.isEmpty() && other.charAt(there) != ' ') taken = other.substring(there, there + 1);
-          here++;
-          there++;
-          continue;
-        }
-        if (taken.isEmpty() || !other.startsWith(taken, there)) {
-          int size = taken(other, there, end, here);
-          // Two texts often begin with the same letter.
-          if (size == 0 || here - from < 2 && !edge(other, there)) {
-            least = Integer.MAX_VALUE;
-            break;
-          }
-          taken = other.substring(there, there + size);
-          if (has(taken, 0, size, true) && !isHidden(taken, here)) least += STRETCH - 2;
-          left -= size;
-        }
-        there += taken.length();
+      to = edge(text, from - 1) ? endOfCleaned(other, begin, end, from) : -1;
+      if (to < 0) {
+        to = Math.max(from + 1, ~to);
+        continue;
       }
-      if (least == Integer.MAX_VALUE) continue;
-      to = here;
-      if (taken.isEmpty() || here - from < least || !edge(text, here)) continue;
       // The signs before and behind are his as well, as far as they are still there.
       for (int first = begin; from > 0 && --first >= 0; ) if (text.charAt(from - 1) == other.charAt(first)) from--;
       for (int last = end; to < text.length() && last < other.length(); last++) if (text.charAt(to) == other.charAt(last)) to++;
       found.at(new Input(source.place(), text.substring(from, to)), from, to);
     }
+  }
+
+  /** Where the other text ends that begins here at {@code from}, or -1. When nothing was taken out of it, that is less than 0, too: {@code ~end}. */
+  private int endOfCleaned(String other, int begin, int end, int from) {
+    int here = from;
+    int least = STRETCH + 2;
+    String taken = "";
+    for (int there = begin; there < end; left--) {
+      boolean isBlanked = here < text.length() && text.charAt(here) == ' ' && edge(other, there);
+      if (isBlanked || here < text.length() && text.charAt(here) == other.charAt(there)) {
+        if (isBlanked && taken.isEmpty() && other.charAt(there) != ' ') taken = other.substring(there, there + 1);
+        here++;
+        there++;
+        continue;
+      }
+      if (taken.isEmpty() || !other.startsWith(taken, there)) {
+        // Many words begin with the same letter, and to compare what is behind it takes much longer.
+        if (here - from < 2 && !edge(other, there)) return -1;
+        taken = taken(other, there, end, here);
+        if (taken.isEmpty()) return -1;
+        if (has(taken, 0, taken.length(), true) && !isHidden(taken, here)) {
+          if (!splitsWord(taken, here)) return -1;
+          least += STRETCH - 2;
+        }
+        left -= taken.length();
+      }
+      there += taken.length();
+    }
+    return taken.isEmpty() ? ~here : here - from >= least && edge(text, here) ? here : -1;
   }
 
   /** Whether nobody writes this by chance: a tag, or a word inside the same word. */
@@ -180,9 +182,16 @@ final class Operand {
     return false;
   }
 
-  /** How much the program took out of the other text at {@code there}, so that it goes on like this one at {@code here}, or 0. */
-  private int taken(String other, int there, int end, int here) {
-    int best = 0;
+  /** Whether this stood in a word. Two texts may well differ in a whole word, and that may begin like the next one. */
+  private boolean splitsWord(String taken, int here) {
+    int at = here;
+    for (int last = taken.length() - 1; last >= 0 && at > 0 && text.charAt(at - 1) == taken.charAt(last); last--) at--;
+    return !edge(text, at - 1) && !edge(text, at) && !edge(text, here - 1) && !edge(text, here);
+  }
+
+  /** What the program took out of the other text at {@code there}, so that it goes on like this one at {@code here}, or nothing. */
+  private String taken(String other, int there, int end, int here) {
+    int best = edge(other, there) ? 1 : 0;
     // A single sign may stand between any two letters.
     int most = 2;
     for (int size = 1; size <= MOST_TAKEN && there + size <= end; size++) {
@@ -193,20 +202,25 @@ final class Operand {
       most = same;
       best = size;
     }
-    return best == 0 && edge(other, there) ? 1 : best;
+    return other.substring(there, there + best);
   }
 
-  /** Whether the first letter of the other text stands here in front of what is behind it there, a blank, or the next letter. */
-  private boolean mayBegin(String other, int begin) {
+  /**
+   * Whether the other text may be here without what the program took out of it. Then its first letter stands in front of what is
+   * behind it there, of a blank or of the next letter, and so on at its end.
+   */
+  boolean mayBeLeft(String other, int from, int to) {
+    int begin = from;
+    int end = to;
+    while (begin < end && edge(other, begin)) begin++;
+    while (end > begin && edge(other, end - 1)) end--;
+    if (end - begin < STRETCH + 2 || end - begin > MOST_CLEANED) return false;
     int next = begin + 1;
     while (edge(other, next)) next++;
-    return holdsPair(other, begin) || holds(other.charAt(begin), ' ') || holds(other.charAt(begin), other.charAt(next));
-  }
-
-  private boolean mayEnd(String other, int end) {
     int before = end - 2;
     while (edge(other, before)) before--;
-    return holdsPair(other, end - 2) || holds(' ', other.charAt(end - 1)) || holds(other.charAt(before), other.charAt(end - 1));
+    return (holdsPair(other, begin) || holdsPair(other.charAt(begin), ' ') || holdsPair(other.charAt(begin), other.charAt(next)))
+        && (holdsPair(other, end - 2) || holdsPair(' ', other.charAt(end - 1)) || holdsPair(other.charAt(before), other.charAt(end - 1)));
   }
 
   /** Lets the next source say again what others have said. */
@@ -249,10 +263,10 @@ final class Operand {
   }
 
   private boolean holdsPair(String other, int at) {
-    return holds(other.charAt(at), other.charAt(at + 1));
+    return holdsPair(other.charAt(at), other.charAt(at + 1));
   }
 
-  private boolean holds(char first, char second) {
+  private boolean holdsPair(char first, char second) {
     int pair = pair(first, second);
     return (pairs[pair >> 6] & 1L << pair) != 0;
   }
@@ -272,6 +286,19 @@ final class Operand {
       last = at + pairs;
     }
     return false;
+  }
+
+  /** The same when nobody counts the blanks of the other text, and this one has none. */
+  boolean mayShareWords(String other) {
+    int pairs = 0;
+    char last = ' ';
+    for (int i = 0; i < other.length() && pairs < STRETCH - 1; i++) {
+      char c = other.charAt(i);
+      if (c <= ' ') continue;
+      pairs = holdsPair(last, c) ? pairs + 1 : 0;
+      last = c;
+    }
+    return pairs == STRETCH - 1;
   }
 
   // Words.

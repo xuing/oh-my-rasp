@@ -42,15 +42,14 @@ Draft.Comparison.translation: edge of there < draft.size
 Index.explains: edge of line < to
 Lexer.template: edge of at < text.length()
 Part.each: edge of from < part.to
+Written.addLines: edge of at < piece.to
 Written.addMarkup: edge of at < piece.to
 Written.addSettings: edge of equals < end
 Written.takeApart: edge of from < to (2)
 
 == The breakage does once more what was done: it cuts a text at its own length, moves an end to where it is, finds the same sign again, or adds the whole text as a piece of itself.
 Index.add: edge of text.length() > LONGEST
-Index.standTogether: edge of end < at
 WebPath.hasSegmentOfDots: edge of end > at
-Written.addPieces: edge of end - from < piece.to - piece.from
 Written.addSettings: edge of equals < line
 
 == The last four letters give the same number one by one as they do together.
@@ -80,9 +79,6 @@ Index.findEach: edge of text.length() < 2
 == His text begins with the script, so he also wrote the name of its program, and another rule says that the script is his.
 Commands.inScript: edge of part.inKnown(script, 0) >= 0
 
-== A quote that is alone stands at the end of the script, so the part does not go on behind it.
-Commands.decidedBy: edge of to - from > 1
-
 == Nothing stands behind it in his text, and nothing is found everywhere.
 Part.isMentioned: edge of end + 1 >= known.length()
 
@@ -92,8 +88,11 @@ Part.sent: edge of to > from
 == What is left of the part there is empty, and nothing decides nothing.
 Part.touches: edge of this.from < to
 
-== The sign there is one that both have in common, and the next question says so.
-Index.findMost: edge of before > from
+== A quote that is alone stands at the end of the script
+Commands.decidedBy: edge of read.length() > 1
+
+== In each of these languages the tilde is a letter by itself.
+Language.inWord: edge of c > '~'
 
 
 # 3. Only the time changes.
@@ -107,9 +106,6 @@ Decoded.text: edge of b >= (byte) 0xF5
 
 == The value that is about to come is entered twice, once in a place where every search passes it by.
 Index.grow: edge of value < count
-
-== A value in which nothing is escaped is read once more, and that gives the same value.
-Written.addQuoted: not true (3)
 
 == The size of the table says how often a text is looked at in vain, not what is found in it.
 Index.ready: edge of characters / 16 > stretches.length
@@ -151,6 +147,7 @@ Choice.when: another Action.ALLOW (3)
 
 == The variable gets another value before anybody reads this one.
 Judge.nobodyNames: not false
+Written.addMembers: not false
 
 == Only blanks and the last closing brace of a template stand behind the last token, and no rule asks about them.
 Tokens.insideOne: not false
@@ -180,6 +177,9 @@ Part.each: another Look.VALUES
 == The agent hands over no strings of the program when it asks whose work something is, so nothing depends on looking at them.
 Judge.asked: not false (4)
 
+== A value of a document also stands in the text of that document, and both came in the same place.
+Index.whole: another Look.WHOLE
+
 
 # 5. The verdict changes only for something that does nothing.
 
@@ -200,6 +200,13 @@ Index.addClimb: edge of now.end.weight() > old.end.weight()
 Address.isMoreThanHost: edge of from > least
 CommandLine.of: edge of at < Math.min(last, program + SEARCHED)
 Commands.isWhole: edge of i < MOST
+Copy.find: edge of 2 * each.size > program.words.length()
+Copy.find: edge of 2 * size <= width
+Copy.find: edge of 4 * each.size > 3 * sent.words.length()
+Copy.find: edge of 4 * size > 3 * sent.words.length()
+Copy.find: edge of last.endThere() - first.there > 2 * width
+Copy.inOrder: edge of left > 0
+Copy.linesOf: edge of to - from < LONG
 Decoded.unpacked: edge of whole.size() < most
 Draft.Comparison.filled: edge of left-- <= 0
 Draft.Comparison.filled: edge of next - behind < MOST
@@ -210,15 +217,17 @@ Index.explains: edge of ++lines > LINES
 Index.explains: edge of left > 0
 Index.isPiece: edge of 4 * length(value) <= 3 * sourceOf(value).text().length()
 Index.setOwn: edge of statements.size() < STATEMENTS
-Index.standTogether: edge of end + last.length() - at <= 2 * (to - from)
 Lexer.isLost: edge of misses > MOST
 Lexer.next: edge of within > MOST
+Operand.findShared: edge of left < 0
 Part.isNoise: edge of known.length() < SURE
 Query.isStatement: edge of to - from <= LONGEST
 Show.isPutIn: edge of 4 * (part.to() - part.from()) > 3 * part.known().length()
 Written.addForm: edge of text.length() > room
 Written.takeApart: edge of piece.decoded < DECODED
-Written.takeApart: edge of to - from <= CHANGED (2)
+Written.takeApart: edge of piece.depth < DEEPEST
+Written.takeApart: edge of to - from <= CHANGED
+Written.takeApart: edge of to - from <= CHANGED (3)
 
 == A browser runs nothing of a script in which a quote follows a text at once.
 Language.PAGE: another Use.VALUES

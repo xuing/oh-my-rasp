@@ -254,11 +254,13 @@ class AddressTest {
   void whoeverWritesAboutAnAddressDidNotSendTheProgramToAnotherOne() {
     for (String url : List.of("http://localhost:8080/images/logo.png", "http://10.0.0.7:8080/images/logo.png")) {
       String server = url.substring(0, url.indexOf("/images"));
-      for (String text : List.of("why does §/api return 404?", "see §/api, it is broken", "is §/images/big.png too large?")) connect(url).isNotBlamedOn(text.replace("§", server));
+      for (String text : List.of("why does §/api return 404?", "see §/api, it is broken", "is §/images/big.png too large?", "what is in §/images please")) connect(url).isNotBlamedOn(text.replace("§", server));
       // This is the address, or a server without a page, or an address and nothing else.
-      for (String text : List.of("please show me §/images/logo.png again", "ask § for its pages", "I asked §. It said nothing", "§/api", "§")) {
+      for (String text : List.of("please show me §/images/logo.png again", "ask § for its pages", "see \"§/api\" now", "see '§/api' now", "see <§/api> now", "see `§/api` now", "see >§/api< now", "§/api", "§")) {
         connect(url).sends("form text", text.replace("§", server)).byStranger().isBlocked(url.contains("local") ? Choice.CONNECT_INSIDE : Choice.CONNECT_PRIVATE);
       }
+      for (String sign : List.of(".", ",", ":", ";", "!", "?", ")")) connect(url).sends("form text", "I asked " + server + sign + " It said nothing").byStranger().isBlocked(url.contains("local") ? Choice.CONNECT_INSIDE : Choice.CONNECT_PRIVATE);
+      for (String text : List.of("why does §/api return 404?", "please look at §/api")) connect(url).isNotBlamedOn(text.replace("§", "https" + server.substring(4)));
       // The same as the request has it.
       for (String form : List.of("q=why+does+§%2Fapi+return+404%3F&page=1", "q=why%20does%20§/api%20return%20404%3F", "q=why+does+§/api+return+404?&page=1")) {
         String sent = form.replace("§", server.replace(":", "%3A").replace("/", "%2F"));
@@ -271,6 +273,7 @@ class AddressTest {
       connect(url).sends("form", "url=" + encoded + "%2Fapi&page=1").byStranger().isBlocked(choice);
       connect(url).sends("form", "q=look+at&url=" + encoded + "%2Fapi&page=1").byStranger().isBlocked(choice);
       connect(url).sends("form", "q=look+at+" + encoded + "%2Fimages%2Flogo.png+please&page=1").byStranger().isBlocked(choice);
+      connect(server + "/Images/Logo.png").sends("form", "q=look+at+" + encoded + "%2FImages%2FLogo.png+please&page=1").byStranger().isBlocked(choice);
       // Nobody gets out of it with a word behind his address.
       connect(url).sends("form url", server + "/api now").byStranger().isBlocked(choice);
       // Of the connection nobody knows what is asked there.

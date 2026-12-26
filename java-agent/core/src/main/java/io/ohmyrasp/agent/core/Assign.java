@@ -10,7 +10,7 @@ public record Assign(String path) implements Operation {
    * and the framework behind it. A form field never means to go there. A last step named {@code class} only names a value and
    * goes nowhere.
    */
-  private static final Pattern OUT = Pattern.compile("(?:^|[.\\[\\]'\"])(?:class|(?i:classLoader)|protectionDomain)[.\\[\\]'\"]");
+  private static final Pattern OUT = Pattern.compile("(?:^|[.\\['\"])(?:class|(?i:classLoader)|protectionDomain)[.\\[\\]'\"]");
 
   @Override
   public List<String> texts() {

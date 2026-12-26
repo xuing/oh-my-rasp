@@ -188,19 +188,12 @@ record Tokens(String text, Language language, List<Token> list) {
   /** Whether the part closes what it opens, or only brackets behind it do. Those at its end may be the program's as well. */
   boolean areClosedAtLast(Part part) {
     int depth = 0;
-    boolean isEnd = false;
     for (int i = at(part.from()); i < list.size() && (list.get(i).from < part.to() || depth > 0); i++) {
       Token token = list.get(i);
-      char c = token.kind == Kind.SYMBOL ? text.charAt(token.from) : ' ';
-      boolean closes = ")]}".indexOf(c) >= 0;
-      if (isEnd || token.from >= part.to()) {
-        if (!closes && c != ';') return depth <= 0 && token.from >= part.to();
-        if (closes) depth--;
-        continue;
-      }
-      if (!token.closed || !part.covers(token.from, token.to)) return false;
-      if ("([{".indexOf(c) >= 0) depth++;
-      else if (closes) isEnd = --depth < 0;
+      // Behind him, and once he has closed more than he opened, there is only the end of what somebody began.
+      boolean isEnd = depth < 0 || token.from >= part.to();
+      if (isEnd ? bracket(token) != -1 && !is(i, ';') : !token.closed || !part.covers(token.from, token.to)) return false;
+      depth += bracket(token);
     }
     return depth <= 0;
   }
@@ -211,9 +204,8 @@ record Tokens(String text, Language language, List<Token> list) {
     for (int i : in(part)) {
       Token token = list.get(i);
       if (!token.closed || !part.covers(token.from, token.to)) return false;
-      if (token.kind != Kind.SYMBOL) continue;
-      if ("([{".indexOf(text.charAt(token.from)) >= 0) depth++;
-      else if (")]}".indexOf(text.charAt(token.from)) >= 0 && --depth < 0) return false;
+      depth += bracket(token);
+      if (depth < 0) return false;
     }
     return depth == 0;
   }
@@ -221,18 +213,26 @@ record Tokens(String text, Language language, List<Token> list) {
   /** Whether a sign or a line in the part ends a statement or an argument, and not only one within brackets. */
   boolean isDivided(Part part) {
     int depth = 0;
-    char last = '=';
-    for (int i = at(part.from()); i < list.size() && list.get(i).from < part.to(); i++) {
+    Token last = null;
+    for (int i : in(part)) {
       Token token = list.get(i);
-      char c = token.kind == Kind.SYMBOL ? text.charAt(token.from) : ' ';
-      if (")]}".indexOf(c) >= 0) depth--;
+      if (token.kind == Kind.COMMENT) continue;
       // An operator at the end of a line or at the beginning of the next one goes on.
-      boolean endsLine = i > 0 && token.from > part.from() && text.substring(list.get(i - 1).to, token.from).indexOf('\n') >= 0;
-      if (depth == 0 && (";,".indexOf(c) >= 0 || endsLine && " )]}".indexOf(last) >= 0 && " ([{".indexOf(c) >= 0)) return true;
-      if ("([{".indexOf(c) >= 0) depth++;
-      last = c;
+      boolean isNext = last != null && text.substring(last.to, token.from).contains("\n") && (last.kind != Kind.SYMBOL || bracket(last) == -1) && (token.kind != Kind.SYMBOL || bracket(token) == 1);
+      if (depth == 0 && (is(i, ';') || is(i, ',') || isNext)) return true;
+      depth += bracket(token);
+      last = token;
     }
     return false;
+  }
+
+  private int bracket(Token token) {
+    return token.kind == Kind.SYMBOL ? bracket(text.charAt(token.from)) : 0;
+  }
+
+  /** 1 for a sign that opens a bracket, -1 for one that closes it, and 0 for every other. */
+  static int bracket(char c) {
+    return "([{".indexOf(c) >= 0 ? 1 : ")]}".indexOf(c) >= 0 ? -1 : 0;
   }
 
   boolean is(Token token, String word) {

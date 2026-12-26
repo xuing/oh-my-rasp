@@ -9,6 +9,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.stream.IntStream;
 
 /**
  * A program, ready to be laid beside what somebody sent. A product indents a script, puts it into a function of its own, fills in
@@ -16,34 +17,43 @@ import java.util.TreeMap;
  * common stands in the same order in both.
  */
 final class Copy {
-  /** A text without its blanks, and where each character of it stands. */
-  private record Words(String text, String words, int[] places) {
+  /**
+   * A text without its blanks.
+   *
+   * @param places where each character of it stands in the text
+   * @param lines where its lines begin and where the last one ends, in halves: between two characters, so that none stands there
+   */
+  private record Words(String text, String words, int[] places, int[] lines) {
     static Words of(String text) {
       var words = new StringBuilder(text.length());
-      for (int i = 0; i < text.length(); i++) if (text.charAt(i) > ' ') words.append(text.charAt(i));
+      var lines = IntStream.builder().add(-1);
+      for (int i = 0; i < text.length(); i++) {
+        if (text.charAt(i) > ' ') words.append(text.charAt(i));
+        else if (text.charAt(i) == '\n') lines.add(2 * words.length() - 1);
+      }
       var places = new int[words.length()];
       for (int i = 0, size = 0; i < text.length(); i++) if (text.charAt(i) > ' ') places[size++] = i;
-      return new Words(text, words.toString(), places);
+      return new Words(text, words.toString(), places, lines.add(2 * words.length() - 1).build().toArray());
     }
 
     /** The first character of the line in which number {@code at} stands. */
     int begin(int at) {
-      return number(text.lastIndexOf('\n', places[at]) + 1);
+      return (lines[line(at) - 1] + 1) / 2;
     }
 
     /** The first character behind that line. */
     int end(int at) {
-      return number(endOfLine(text, places[at]));
+      return (lines[line(at)] + 1) / 2;
+    }
+
+    /** The number of the first line that begins behind number {@code at}. */
+    private int line(int at) {
+      return -1 - Arrays.binarySearch(lines, 2 * at);
     }
 
     /** Whether the character before number {@code at} and that one stand in the same word. */
     boolean isInWord(int at) {
       return at > 0 && at < places.length && places[at] == places[at - 1] + 1 && Part.isWordCharacter(words.charAt(at - 1)) && Part.isWordCharacter(words.charAt(at));
-    }
-
-    private int number(int place) {
-      int at = Arrays.binarySearch(places, place);
-      return at < 0 ? -at - 1 : at;
     }
   }
 
@@ -82,10 +92,6 @@ final class Copy {
     operand = new Operand(program.words);
   }
 
-  static int endOfLine(String text, int at) {
-    int end = text.indexOf('\n', at);
-    return end < 0 ? text.length() : end;
-  }
 
   /**
    * Finds what is almost all of {@code input}, whole lines that were copied out of it, and everything that belongs together when most
@@ -94,6 +100,7 @@ final class Copy {
    * @param mayPick whether somebody may have picked what stands there out of the input
    */
   void find(Input input, Picks mayPick, Found found) {
+    if (!operand.mayShareWords(input.text())) return;
     Words sent = Words.of(input.text());
     var common = new ArrayList<Stretch>();
     // Short ones count, too, when they stand between the others in both.
@@ -103,8 +110,8 @@ final class Copy {
     TreeMap<Integer, Stretch> row = inOrder(sent, common);
     for (Stretch each : row.values()) {
       size += each.size;
-      if (4 * each.size > 3 * sent.words.length()) tell(input, each, each, false, sent, mayPick, found);
-      else if (linesOf(each, sent) instanceof Stretch lines) tell(input, lines, lines, false, sent, mayPick, found);
+      Stretch copied = 4 * each.size > 3 * sent.words.length() ? each : linesOf(each, sent);
+      if (copied != null) tell(input, copied, copied, false, sent, mayPick, found);
       isThere |= each.size == sent.words.length() && 2 * each.size > program.words.length();
     }
     boolean isMost = 2 * size > program.words.length();
@@ -144,13 +151,16 @@ final class Copy {
       Stretch before = floor == null ? null : floor.getValue();
       Stretch behind = higher == null ? null : higher.getValue();
       Stretch free = each.between(before, behind);
-      if (free == null && left > 0) {
-        // He may have written the same in another place, too.
-        String words = program.words.substring(each.here, each.end());
-        int from = behind != null ? behind.there : before.endThere();
-        int there = behind != null ? sent.words.lastIndexOf(words, from - each.size) : sent.words.indexOf(words, from);
-        if (there >= 0) free = new Stretch(each.here, there, each.size).between(before, behind);
-        left -= there >= 0 ? Math.abs(there - from) : behind != null ? from : sent.words.length() - from;
+      if (free == null && before != null && left > 0) {
+        // He may have written the same once more behind that.
+        int from = before.endThere();
+        int there = sent.words.indexOf(program.words.substring(each.here, each.end()), from);
+        if (there == -1) {
+          left -= sent.words.length() - from;
+        } else {
+          left -= there - from;
+          free = new Stretch(each.here, there, each.size).between(before, behind);
+        }
       }
       if (free != null) row.put(free.here, free);
     }
@@ -162,32 +172,27 @@ final class Copy {
    * out of something that is written in a way that we do not know, and put them into a long script of its own.
    */
   private Stretch linesOf(Stretch each, Words sent) {
-    int from = program.begin(each.here) == each.here ? each.here : program.end(each.here);
-    int to = program.end(each.end() - 1) == each.end() ? each.end() : program.begin(each.end() - 1);
+    int from = program.end(each.here - 1);
+    int to = program.begin(each.end());
     int away = each.there - each.here;
     if (to - from < LONG || sent.begin(from + away) != from + away || sent.end(to + away - 1) != to + away) return null;
     int depth = 0;
-    for (int i = from; i < to && depth >= 0; i++) {
-      if ("([{".indexOf(program.words.charAt(i)) >= 0) depth++;
-      else if (")]}".indexOf(program.words.charAt(i)) >= 0) depth--;
-    }
+    for (int i = from; i < to && depth >= 0; i++) depth += Tokens.bracket(program.words.charAt(i));
     return depth == 0 ? new Stretch(from, from + away, to - from) : null;
   }
 
   /** Whether a line of the program ends between the two, and none of what was sent. Then he did not write the one behind the other. */
   private boolean isApart(Stretch before, Stretch behind, Words sent) {
     // Many lines end alike, with a bracket. Then what follows begins with the end of one line in the program, and of another one in what was sent.
-    int rest = sent.end(behind.there) - behind.there;
-    if (rest >= behind.size || program.end(behind.here) - behind.here != rest) rest = 0;
+    int rest = program.end(behind.here) - behind.here;
+    if (rest >= behind.size) rest = 0;
     return program.end(before.end() - 1) <= behind.here && sent.end(before.endThere() - 1) > behind.there + rest;
   }
 
   private void find(Input input, List<Stretch> together, boolean isMost, Words sent, Picks mayPick, Found found) {
-    // At both ends there may be a line of the program into which it wrote a value of his.
-    while (together.size() > 1 && isValue(together.get(0), null, together.get(1))) tellAlone(input, together.remove(0), isMost, sent, mayPick, found);
-    for (int last = together.size() - 1; last > 0 && isValue(together.get(last), together.get(last - 1), null); last--) {
-      tellAlone(input, together.remove(last), isMost, sent, mayPick, found);
-    }
+    // At both ends there may be a line of the program into which it wrote a value of his. That line is none of his script.
+    while (together.size() > 1 && isValue(together.get(0), null, together.get(1))) together.remove(0);
+    for (int last = together.size() - 1; last > 0 && isValue(together.get(last), together.get(last - 1), null); last--) together.remove(last);
     Stretch first = together.get(0);
     Stretch last = together.get(together.size() - 1);
     int size = 0;
@@ -205,9 +210,6 @@ final class Copy {
     return stretch.here > from && stretch.end() < to && (before == null || before.end() <= from) && (behind == null || behind.here >= to);
   }
 
-  private void tellAlone(Input input, Stretch stretch, boolean isMost, Words sent, Picks mayPick, Found found) {
-    if (isMost) tell(input, stretch, stretch, false, sent, mayPick, found);
-  }
 
   /** @param isVersion whether he wrote most of the program. Then a line in which both begin or end is his, although he has changed it */
   private void tell(Input input, Stretch first, Stretch last, boolean isVersion, Words sent, Picks mayPick, Found found) {
@@ -216,7 +218,7 @@ final class Copy {
     if (!mayPick.test(program.text, input, from, to)) return;
     // A line of the program may end with the same sign as what stands in front of his script.
     int rest = program.end(first.here) - first.here;
-    if (first.here > program.begin(first.here) && rest < Math.min(Operand.STRETCH, first.size) && sent.end(first.there + rest - 1) > first.there + rest) from = program.places[first.here + rest];
+    if (first.here > program.begin(first.here) && rest < Operand.STRETCH) from = program.places[first.here + rest];
     int begin = program.begin(first.here);
     int end = program.end(last.end() - 1);
     if (isVersion && last.end() > program.end(first.here) && sent.begin(first.there) < first.there) from = program.places[begin];
