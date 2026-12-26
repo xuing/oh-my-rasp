@@ -185,7 +185,6 @@ def use(product):
         ann.post(f"{api}/project/shop/jobs/import?dupeOption=update", data=job.encode(), headers=YAML, says='"failed":[]')
     ann.get(f"/project/shop/job/show/{ORDER}")
     ann.get(f"/scheduledExecution/loadRemoteOptionValues?project=shop&option=kind&id={ORDER}&selectedvalue=green", says='"black"')
-    # Finding 105: the agent refuses a name with an apostrophe that Rundeck has put into quotes as a shell wants it, here and in the webhook. Finding 106: and then the script that the job fetches.
     run = ann.post(f"{api}/job/{ORDER}/run", data={"options": {"who": "O'Brien; a < b $(x)", "size": "9", "kind": "black"}})
     ended(ann, run.json()["id"], "tea of kind black", "tea for O'Brien; a < b $(x)", "pot 3 of 9 for O'Brien", "-tea", "hello from the shop")
     product.hears("shop", "POST /hook?job=orders&status=succeeded")

@@ -241,7 +241,7 @@ def use(product):
     ann.post(f"{api}/namespaces/company.shop/files?path=" + urllib.parse.quote("/scripts/hello.sh"), files={"fileContent": ("hello.sh", "text/plain", hello)})
     ann.get(f"{api}/namespaces/company.shop/files/directory?path=/scripts", says="hello.sh")
 
-    # Finding 104: from here on each script in a flow is refused.
+    # Finding 113: the agent refuses the shell script, because it has a line that begins like one of the file above.
     product.does("writes a flow with scripts, a request and a query, runs it, and reads what it said")
     writes(ORDERS)
     listed = ("Q3_(final)&notes.csv", "text/csv", b"name;size\nTea;3\n")
