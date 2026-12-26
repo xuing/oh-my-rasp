@@ -94,7 +94,7 @@ def use(product):
     guest = product.user()
     for filled, says in ((given(most="100"), "Tea pot"), (given(most="100", name="%O'Brien%"), "O'Brien's tea"), (given(most="100", state=["open"], name="a < b"), "a < b"), (given(most="100", name="' or 1 = 1 --"), '"rows":[]')):
         guest.get(f"/api/public/card/{shown}/query?parameters=" + quote(json.dumps(filled)), says=says)
-    # Nobody has looked for a name in this one yet.
+    # Finding 45: nobody has looked for a name in this one yet, and the agent did not note who saved the piece that it holds.
     guest.get(f"/api/public/card/{small}/query?parameters=" + quote(json.dumps(given(name="%O'Brien%"))), says="O'Brien's tea")
     guest.get("/api/card", expect=401)
 
