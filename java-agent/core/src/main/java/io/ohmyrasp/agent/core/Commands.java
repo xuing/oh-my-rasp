@@ -18,6 +18,7 @@ final class Commands {
    * {@code @day@}. With {@code {{#if day}}} they have it leave something out, and then nobody can say what was theirs.
    */
   private static final Pattern PLACE = Pattern.compile("(?:(?:\\{\\{(?![#/^!>])[^{}\n]{1,200}}|[$#%@]\\{[^{}\n]{1,200})}|\\$\\[[^\\[\\]\n]{1,200}]|@[\\w.:-]{1,200}@)++");
+  private static final Pattern BEGIN_OF_LINE = Pattern.compile("\n +");
   private static final Pattern LAST_WORD = Pattern.compile("\\S+\\s*\\z");
   /** Nobody writes the same piece of a command more often, or runs more files at once. */
   private static final int MOST = 1 << 6;
@@ -202,7 +203,7 @@ final class Commands {
 
   /** Without the blanks at the beginning of its lines. A program takes them away when it reads a script out of a longer text. */
   private static String plain(String text) {
-    return Index.fold(text).replaceAll("\n +", "\n");
+    return BEGIN_OF_LINE.matcher(Index.fold(text)).replaceAll("\n");
   }
 
   /**
@@ -371,7 +372,16 @@ final class Commands {
     boolean isQuoted = token.kind() == Kind.LITERAL;
     int escape = isQuoted ? tokens.language().escapeIn(word.charAt(0)) : tokens.language().escape;
     if (isQuoted) word = word.substring(1, word.length() - (token.closed() ? 1 : 0));
-    if (word.indexOf(escape) >= 0) word = word.replaceAll("(?s)" + Pattern.quote("" + (char) escape) + "(.)", "$1");
+    if (word.indexOf(escape) >= 0) word = without(escape, word);
     return !isQuoted && tokens.language() == Language.SHELL && word.startsWith("{") && word.indexOf(',') > 0 ? word.substring(1, word.indexOf(',')) : word;
+  }
+
+  private static String without(int escape, String word) {
+    var plain = new StringBuilder(word.length());
+    for (int i = 0; i < word.length(); i++) {
+      if (word.charAt(i) == escape && i + 1 < word.length()) i++;
+      plain.append(word.charAt(i));
+    }
+    return plain.toString();
   }
 }

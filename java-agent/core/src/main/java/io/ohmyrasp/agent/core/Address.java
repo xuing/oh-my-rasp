@@ -20,6 +20,7 @@ public final class Address {
   /** A name and a password in front of the host. */
   private static final Pattern USER = Pattern.compile("[^/?#\\\\]*@");
   private static final Pattern HOST = Pattern.compile("\\[[^\\]]*]?|[^/?#\\\\:]*");
+  private static final Pattern OUTER_COLONS = Pattern.compile("^:|:$");
   private static final Pattern GROUPS = Pattern.compile("[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){7}");
 
 
@@ -232,7 +233,9 @@ public final class Address {
     long number = address.indexOf('.', last) < 0 ? -1 : number(address.substring(last));
     String all = number < 0 ? address : address.substring(0, last) + Long.toHexString(number >>> 16) + ':' + Long.toHexString(number & 0xFFFF);
     long missing = 8 - Arrays.stream(all.split(":")).filter(group -> !group.isEmpty()).count();
-    all = all.replaceFirst("::", ":0".repeat((int) Math.max(0, missing)) + ':').replaceAll("^:|:$", "");
+    int gap = all.indexOf("::");
+    if (gap >= 0) all = all.substring(0, gap) + ":0".repeat((int) Math.max(0, missing)) + all.substring(gap + 1);
+    all = OUTER_COLONS.matcher(all).replaceAll("");
     return GROUPS.matcher(all).matches() ? Arrays.stream(all.split(":")).mapToInt(group -> Integer.parseInt(group, 16)).toArray() : null;
   }
 

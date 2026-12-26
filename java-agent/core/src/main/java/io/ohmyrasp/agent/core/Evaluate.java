@@ -14,8 +14,6 @@ public record Evaluate(String text, Language language) implements Operation {
       "true", "false", "lang", "number", "sum", "floor", "ceiling", "round", "text", "node", "comment", "processing-instruction");
 
   private static final Pattern IMPORT = Pattern.compile("import\\b[\\w.* ]*+");
-  /** What may be left of a program when all of its statements are there. */
-  private static final Pattern CLOSING = Pattern.compile("[\\s)\\]};]*+");
 
   /** What an engine reads that undoes {@code \}{@code u0027} before anything else, so that this ends a text in quotes. */
   public static String unescaped(String text) {
@@ -58,20 +56,18 @@ public record Evaluate(String text, Language language) implements Operation {
     int line = text.lastIndexOf('\n', part.from() - 1) + 1;
     boolean isImport = IMPORT.matcher(text).region(line, part.from()).matches();
     if (language.use != Use.LINES || !(isImport ? new Part(part.author(), line, part.to(), null, null) : part).isLinesOf(text)) return false;
-    boolean isClosed = CLOSING.matcher(text).region(part.to(), text.length()).matches();
-    Part all = isClosed ? new Part(part.author(), part.from(), text.length(), null, null) : part;
-    for (Tokens tokens : Tokens.readings(text, language)) if (tokens.areClosed(part) || tokens.areClosed(all)) return true;
+    for (Tokens tokens : Tokens.readings(text, language)) if (tokens.areClosedAtLast(part)) return true;
     return false;
   }
 
   /**
    * Whether the part is all of a statement or an expression, where the program has a place for one: {@code run() {…}} or
-   * {@code name = …;}. A product lets people type those, and puts them into a script of its own.
+   * {@code name = …;}. A product lets people type those, and puts them into a script of its own. It may go on with what comes out.
    */
   boolean isPlaced(Part part) {
     if (!language.isScript()) return false;
     for (Tokens tokens : Tokens.readings(text, language)) {
-      if (tokens.areClosed(part) && (stands(part, "\n;}{", "\n;}") || stands(part, "=(,:[{?&|+n", "\n;}),:]") && !tokens.isDivided(part))) return true;
+      if (tokens.areClosed(part) && (stands(part, "\n;}{", "\n;}") || stands(part, "=(,:[{?&|+-*/%<>!~^n", "\n;}),:].[?&|+-*/%<>=!^") && !tokens.isDivided(part))) return true;
     }
     return false;
   }

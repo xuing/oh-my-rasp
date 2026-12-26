@@ -19,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 import java.util.NavigableSet;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -28,6 +29,7 @@ import java.util.concurrent.ConcurrentSkipListSet;
 final class Arrival extends Sent {
   /** Bytes kept of a request, and of a message whose end we do not know. */
   static final int MOST = 1 << 20;
+  static final Pattern LINES = Pattern.compile("\r?\n");
   private static final int MOST_OPENED = 64;
   private static final int MOST_UNPACKED = 1 << 10;
   private static final SentFile NO_TEXTS = new SentFile(null, List.of());
@@ -503,7 +505,7 @@ final class Arrival extends Sent {
     static Http read(byte[] bytes, int size) {
       int end = 0;
       while (end < size && !(bytes[end] == '\n' && (end + 1 == size || bytes[end + 1] == '\n' || bytes[end + 1] == '\r'))) end++;
-      String[] lines = new String(bytes, 0, end, StandardCharsets.ISO_8859_1).split("\r?\n");
+      String[] lines = LINES.split(new String(bytes, 0, end, StandardCharsets.ISO_8859_1));
       String[] first = lines[0].split(" ");
       if (first.length < 2 || first.length > 2 && !first[first.length - 1].startsWith("HTTP/1.")) return null;
 

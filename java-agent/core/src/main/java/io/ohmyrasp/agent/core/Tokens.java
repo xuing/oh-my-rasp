@@ -180,6 +180,26 @@ record Tokens(String text, Language language, List<Token> list) {
     return new Part(Author.UNKNOWN, 0, text.length(), null, null);
   }
 
+  /** Whether the part closes what it opens, or only brackets behind it do. Those at its end may be the program's as well. */
+  boolean areClosedAtLast(Part part) {
+    int depth = 0;
+    boolean isEnd = false;
+    for (int i = at(part.from()); i < list.size() && (list.get(i).from < part.to() || depth > 0); i++) {
+      Token token = list.get(i);
+      char c = token.kind == Kind.SYMBOL ? text.charAt(token.from) : ' ';
+      boolean closes = ")]}".indexOf(c) >= 0;
+      if (isEnd || token.from >= part.to()) {
+        if (!closes && c != ';') return depth <= 0 && token.from >= part.to();
+        if (closes) depth--;
+        continue;
+      }
+      if (!token.closed || !part.covers(token.from, token.to)) return false;
+      if ("([{".indexOf(c) >= 0) depth++;
+      else if (closes) isEnd = --depth < 0;
+    }
+    return depth <= 0;
+  }
+
   /** Whether everything that is opened in the part is closed there, and nothing else. */
   boolean areClosed(Part part) {
     int depth = 0;

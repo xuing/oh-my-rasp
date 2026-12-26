@@ -145,8 +145,9 @@ CASES = [
     Case("read a page of the shop that is then gone", "read/once", {"name": "../index.html"}, "read_elsewhere"),
     Case("make a note", "make a file", {"name": "note.txt"}),
     Case("make a page", "make a file", {"name": "page.jsp"}, "write_runnable"),
-    Case("dump the memory", "dump the memory", {"name": "shop.hprof"}),
-    Case("dump the memory where everybody can read it", "dump the memory", {"name": "../app/shop.hprof"}, "write_elsewhere"),
+    # Whoever wants to see what the program has in its memory comes from outside here, and nobody has let him in.
+    Case("dump the memory", "dump the memory", {"name": "shop.hprof"}, "read_memory", "done dumped"),
+    Case("dump the memory where everybody can read it", "dump the memory", {"name": "../app/shop.hprof"}, "read_memory", "done dumped"),
     Case("page in an archive", "write/member of an archive", {"name": "page.jsp", "text": PAGE}),
     Case("stream of a page", "write/RandomAccessFile", {"name": "page.jsp::$DATA", "text": PAGE}, "write_runnable", windows=True),
     Case("delete an upload", "delete if it exists", {"name": "copy in.txt"}),

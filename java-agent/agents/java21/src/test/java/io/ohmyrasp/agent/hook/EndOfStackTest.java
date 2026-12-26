@@ -17,6 +17,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -215,6 +217,25 @@ class EndOfStackTest extends ProgramTest {
       Map<String, Integer> became = everywhere(() -> assertEquals("corner shop", Ask.text(shop, "toString")), "passed");
       became.remove("passed");
       assertEquals(Set.of("StackOverflowError"), became.keySet(), () -> "" + became);
+    });
+  }
+
+  /** Java calls a pattern wrong when it had no room to read it. Our handler must not take that for a mistake of ours, and go on. */
+  @Test
+  void aPatternWithoutRoomIsNoMistake() throws Throwable {
+    inThread(() -> {
+      Map<String, Integer> became = everywhere(() -> {
+        try {
+          Pattern.compile("(?:(?:(?:(?:(?:(?:a|b)|c)|d)|e)|f)|g)");
+        } catch (Throwable failure) {
+          NotOurs.passOn(failure);
+          throw new IllegalStateException("The program goes on without the check", failure);
+        }
+      }, "passed");
+      became.remove("passed");
+      assertEquals(Set.of("StackOverflowError"), became.keySet(), () -> "" + became);
+      // Where there is room, a mistake is one.
+      NotOurs.passOn(new PatternSyntaxException("Unclosed group", "(a", 1));
     });
   }
 

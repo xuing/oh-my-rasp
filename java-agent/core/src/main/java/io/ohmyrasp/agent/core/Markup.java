@@ -29,6 +29,7 @@ public final class Markup {
   /** An address with a host of its own, or with none. Without slashes it may have one, too. */
   private static final Pattern ELSEWHERE = Pattern.compile("(?i)(?:https?|data):|[/\\\\]{2}");
   /** Code that does nothing or only leaves the page. Programs hand such addresses around, as {@code javascript:void(0)}. */
+  private static final Pattern BREAKS = Pattern.compile("[\t\n\r]");
   private static final Pattern IDLE = Pattern.compile("(?:void|return|undefined|null|true|false|(?:window\\.|self\\.)?(?:history\\.(?:back|go)|close|print)|[-\\s\\d;()/#])*+");
   /** We know no more of what was sent either. */
   private static final int MOST = 1 << 22;
@@ -128,7 +129,7 @@ public final class Markup {
       places.accept(new Show(script + held.charAt(to), 0, 0));
     }
     if (LOADED.contains(tag + ' ' + name)) places.accept(new Show(held.toString(), 1, from + 1));
-    if (tag.equals("script") && ELSEWHERE.matcher(says.replaceAll("[\t\n\r]", "")).lookingAt()) places.accept(new Show(says, 0, says.length()));
+    if (tag.equals("script") && ELSEWHERE.matcher(BREAKS.matcher(says).replaceAll("")).lookingAt()) places.accept(new Show(says, 0, says.length()));
     if (name.equals("srcdoc")) new Markup(places).read(says);
   }
 

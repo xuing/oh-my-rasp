@@ -101,6 +101,7 @@ public final class Ask {
       NotOurs.passOnFromAsked(failed.getCause());
       return null;
     } catch (ReflectiveOperationException | RuntimeException | LinkageError unusable) {
+      NotOurs.passOn(unusable);
       return null;
     } finally {
       asking.isSet = false;

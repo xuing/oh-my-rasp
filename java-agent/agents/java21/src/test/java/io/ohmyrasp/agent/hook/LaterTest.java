@@ -201,6 +201,16 @@ class LaterTest extends ProgramTest {
     assertEquals(List.of(isAllowed ? "write_code log" : "write_code block"), events());
   }
 
+  /** Ann uploads a module, and a thread of the product moves it to its place. Meanwhile somebody writes an article with a link in it. */
+  @ParameterizedTest
+  @CsvSource({"ann, true", "somebody, false"})
+  void whoeverNamesAFileExcusesAWordOfItsName(String user, boolean isAllowed) throws Exception {
+    String name = FRUITS.get(programs++ % FRUITS.size()) + "-tours" + programs;
+    sends("somebody", "/articles", "application/json", ("{\"text\": \"<a href=\\\"../" + name + "\\\">there</a>\"}").getBytes(StandardCharsets.UTF_8));
+    sends(user, "/modules", "multipart/form-data; boundary=b", ("--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + name + ".jar\"\r\n\r\nhours\r\n--b--\r\n").getBytes(StandardCharsets.UTF_8));
+    DeploymentsTest.elsewhere(() -> isAllowedOrRefused(isAllowed, () -> OhMyRaspHooks.beforeWrite("/opt/modules/" + name + ".jar")));
+  }
+
   /** Among so many bytes any two letters stand somewhere as if they were a word. */
   @ParameterizedTest
   @ValueSource(strings = {"", "application/octet-stream", "multipart/form-data; boundary=b"})

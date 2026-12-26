@@ -94,6 +94,7 @@ public enum Language {
   }
 
   boolean inWord(char c) {
-    return Part.isWordCharacter(c) || wordExtras.indexOf(c) >= 0;
+    // A directory knows no signs outside of ASCII, so a curved apostrophe or a full-width bracket is a letter like any other.
+    return Part.isWordCharacter(c) || wordExtras.indexOf(c) >= 0 || this == LDAP && c > '~';
   }
 }

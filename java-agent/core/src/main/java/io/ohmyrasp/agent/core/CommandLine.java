@@ -21,6 +21,7 @@ record CommandLine(List<String> words, int program, int option, int script, int 
   /** Nobody has more words than this in front of the shell that he starts. */
   private static final int SEARCHED = 32;
   /** Sets a variable, as {@code LANG=C} does. */
+  private static final Pattern INSTALLED = Pattern.compile("(?s)(?:.*bin/)?[^/]*|.*\\.exe");
   private static final Pattern ASSIGNMENT = Pattern.compile("\\w+=");
 
   /**
@@ -271,7 +272,7 @@ record CommandLine(List<String> words, int program, int option, int script, int 
 
   /** Whether a word behind another program may name one to start, and not a directory that is called like it. Programs lie where they are looked for. */
   private static boolean isInstalled(String path) {
-    return Index.fold(path).matches("(?s)(?:.*bin/)?[^/]*|.*\\.exe");
+    return INSTALLED.matcher(Index.fold(path)).matches();
   }
 
   /** The program's name without its directory, the suffix that Windows adds and the version that may follow it, as in {@code python3.12}. */

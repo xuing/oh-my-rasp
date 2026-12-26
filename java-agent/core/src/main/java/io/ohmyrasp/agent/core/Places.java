@@ -131,6 +131,12 @@ final class Places {
     return c == '/' || c == '\\';
   }
 
+  /** Whether a stretch of a path has whole names in it. One word is in many names, so it has to be all of one but for the suffix. */
+  static boolean isName(String path, int from, int to) {
+    boolean isWord = path.indexOf('/', from) < 0 || path.indexOf('/', from) >= to;
+    return !isWord || (from == 0 || isSeparator(path.charAt(from - 1))) && (to == path.length() || path.charAt(to) == '.' || isSeparator(path.charAt(to)));
+  }
+
   /** Whether what ends at {@code to} in a path is a directory, and more follows. */
   static boolean isDirectory(String path, int to) {
     return to < path.length() && (isSeparator(path.charAt(to)) || isSeparator(path.charAt(to - 1)));

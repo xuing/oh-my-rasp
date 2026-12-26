@@ -21,7 +21,7 @@ final class PersonalData {
   static String kindIn(String text) {
     for (Matcher found = IDENTITY_CARD.matcher(text); found.find(); ) if (isIdentityCard(found.group())) return "Identity Card";
     for (Matcher found = MOBILE.matcher(text); found.find(); ) if (MOBILE_PREFIXES.contains(found.group(1))) return "Mobile Number";
-    for (Matcher found = BANK_CARD.matcher(text); found.find(); ) if (isBankCard(found.group().replaceAll("[ -]", ""))) return "Bank Card";
+    for (Matcher found = BANK_CARD.matcher(text); found.find(); ) if (isBankCard(found.group().replace(" ", "").replace("-", ""))) return "Bank Card";
     return null;
   }
 

@@ -25,6 +25,7 @@ public record Query(String text, Language language) implements Operation {
   private static final int LONGEST = 1 << 16;
   private static final List<String> BEFORE_A_STATEMENT = List.of("explain", "analyze", "plan", "for", "as");
   private static final List<String> EXPLAIN = List.of("explain");
+  private static final Pattern END = Pattern.compile("\\s*+;\\s*+");
   private static final List<String> BEFORE_A_TABLE = List.of("from", "join", "as");
   /**
    * These ask for nothing wherever they stand: the database only has to repeat a value, to count or to say the time. That is how
@@ -54,7 +55,7 @@ public record Query(String text, Language language) implements Operation {
 
   /** Whether the part only ends the text, where nothing stands behind it that it could cut off. People type that sign, and a tool may write the rest anew. */
   private boolean isEnd(Part part) {
-    return text.substring(part.from()).trim().equals(";");
+    return END.matcher(text).region(part.from(), text.length()).matches();
   }
 
   /** Whatever reads the filters of a directory has a star in its own code. Only a text with a word in it says that the program asks for everybody. */
