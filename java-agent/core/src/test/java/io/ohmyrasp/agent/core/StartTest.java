@@ -6,6 +6,7 @@ import static io.ohmyrasp.agent.core.Seen.startScript;
 import static io.ohmyrasp.agent.core.Seen.startWith;
 import static io.ohmyrasp.agent.core.Seen.write;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.List;
@@ -128,6 +129,25 @@ class StartTest {
     start("bash", "-c", "-e", "ping 8.8.8.8; id").sends("query host", "8.8.8.8; id").writes("bash", "-c", "-e", "ping ").isBlocked(Choice.COMMAND_GRAMMAR);
   }
 
+  /** The command with which a build server runs the script in a directory of {@code place} that has a new name each time. */
+  private static List<String> step(String place, String name) {
+    String directory = place + "/durable-" + name;
+    return List.of("nohup", "sh", "-c", "cp '" + directory + "/script.sh' '" + directory + "/script.sh.copy'; { while [ -d '" + directory + "' ]; do sleep 3; done } & "
+        + "jsc=durable-" + name + name + "; COOKIE=$jsc sh -xe  '" + directory + "/script.sh.copy' > '" + directory + "/log.txt' 2>&1; wait");
+  }
+
+  /** The same script is started again and again, under new names. */
+  @Test
+  void namesThatAProgramMakesUpAreNotPartOfWhatItDoes() {
+    Object known = new Start(step("/tmp/shop", "7046f9e1"), List.of(), "make").shape();
+    assertEquals(known, new Start(step("/tmp/shop", "b32d17fa"), List.of(), "make").shape());
+    assertNotEquals(known, new Start(step("/tmp/shop", "b32d17fa"), List.of(), "make all").shape());
+    assertNotEquals(known, new Start(step("/tmp/farm", "b32d17fa"), List.of(), "make").shape());
+    Object other = new Start(List.of("sh", "/tmp/a.sh", "3f1c2b9a-77aa-4e01-9c1d-00112233aabb"), List.of(), "make").shape();
+    assertEquals(other, new Start(List.of("sh", "/tmp/b.sh", "90ab12cd-1234-4abc-8def-aabbccddeeff"), List.of(), "make").shape());
+    assertNotEquals(other, new Start(List.of("sh", "/tmp/b.sh", "facade"), List.of(), "make").shape());
+  }
+
   /** Two commands begin alike when they come from the same place, and each names a file of its own. */
   @Test
   void whoeverNamesAnotherFileDidNotWriteTheOption() {
@@ -248,6 +268,71 @@ class StartTest {
     start("/srv/up/tool", "-x").sends("json script", "run #!/bin/sh and\n/srv/up/tool").byUser().isBlocked(Choice.START_PROGRAM);
   }
 
+  /**
+   * A server that runs programs says in its addresses which of its own is meant, and a repository tells what somebody changed. These
+   * files lie where the program keeps them.
+   */
+  @Test
+  void whoeverNamesAFileOfTheProgramDoesNotChooseWhatRuns() {
+    String push = "{\"message\": \"Fix the port\", \"modified\": [\"restart.sh\", \"scripts/build.sh\", \"gradlew.bat\"]}";
+    for (String[] argv : new String[][] {
+        {"./restart.sh"}, {"./restart.sh", "now"}, {"/srv/shop/tools/restart.sh"}, {"./scripts/build.sh"}, {"scripts/build.sh", "--fast"}, {"gradlew.bat", "clean"},
+        {"sh", "-c", "cd /srv/shop && ./restart.sh"}, {"sh", "-c", "scripts/build.sh --fast; ls"}, {"cmd", "/c", ".\\restart.sh"}}) {
+      for (String text : List.of(push, "restart.sh", "scripts/build.sh", "gradlew.bat")) start(argv).isNotBlamedOn(text);
+    }
+    startScript("cp a b\n./restart.sh\n", "sh", "/tmp/job1.sh").writes("sh", "/tmp/job1.sh").sends("body", push).isAllowed();
+    start("/srv/shop/WEB-INF/cgi/report.pl", "month=7").writes("/srv/shop/WEB-INF/cgi").sends("path", "/cgi-bin/report.pl").sends("query", "month=7").isAllowed();
+    // Here he says where it is, or what it does.
+    start("./restart.sh").sends("query script", "./restart.sh").isBlocked(Choice.START_PROGRAM);
+    start("/srv/shop/tools/restart.sh").sends("query script", "/srv/shop/tools/restart.sh").isBlocked(Choice.START_PROGRAM);
+    start("/srv/shop/tools/../../up/restart.sh").sends("query script", "../../up/restart.sh").isBlocked(Choice.START_PROGRAM);
+    start("scripts/build.sh", "--fast").sends("query script", "scripts/build.sh --fast").isBlocked(Choice.START_PROGRAM);
+    start("scripts/../../up/build.sh", "--fast").writes("--fast").sends("query script", "scripts/../../up/build.sh").isBlocked(Choice.START_PROGRAM);
+    start("sh", "-c", "./restart.sh; id").writes("sh", "-c", "./").sends("query script", "restart.sh; id").isBlocked(Choice.COMMAND_GRAMMAR);
+  }
+
+  /** Somebody writes about a program, and the names of the members around it begin or end like the words of its commands. */
+  @Test
+  void aPieceOfAWordIsNoArgument() {
+    String push = "{\"message\": \"git hooks for everybody\", \"clone_url\": \"http://git.shop.example/shop.git\", \"default_branch\": \"main\", \"sender\": {\"login\": \"kim\"}}";
+    for (String word : List.of("clone", "branch", "log")) {
+      start("git", word, "-v").isNotBlamedOn(push);
+      for (String sent : List.of("git " + word + " -v", "git," + word, "{\"run\": [\"git\", \"" + word + "\"]}")) start("git", word, "-v").sends("body", sent).isBlocked(Choice.START_PROGRAM);
+    }
+    start("ls", ".").sends("query command", "ls .").isBlocked(Choice.START_PROGRAM);
+    start("ls", "").sends("query command", "ls").isBlocked(Choice.START_PROGRAM);
+  }
+
+  /** In a list of changes somebody names a program here and a file there. That is no command. */
+  @Test
+  void theFirstArgumentStandsRightBehindTheProgram() {
+    String push = "{\"message\": \"Say when to use git\", \"modified\": [\"src/config/shop.yml\", \"docs/fetch.md\"], \"next\": \"Update git submodules\"}";
+    for (String word : List.of("config", "fetch", "shop.yml")) start("git", word, "-v").isNotBlamedOn(push);
+    for (String message : List.of("git: say more about config", "Gitlab says when to use git, see config")) start("git", "config", "-v").isNotBlamedOn(message);
+    start("git", "submodules", "-v").sends("body", push).isBlocked(Choice.START_PROGRAM);
+    for (String sent : List.of("please git   fetch now", "please run git, fetch and go", "first git 'fetch' and then git config", "take git -- then git: fetch")) {
+      start("git", "fetch", "-v").sends("query command", sent).isBlocked(Choice.START_PROGRAM);
+    }
+    // These are values, and somebody may write whatever he likes between them.
+    for (String sent : List.of("{\"args\": [\"fetch\"], \"note\": \"some more words here\", \"tool\": \"git\"}", "tool: git\nnote: some more words here\nargs: fetch now\n",
+        "<run><tool>git</tool><note>some more words</note><arg>fetch</arg></run>", "tool=git\nnote = some more words\narg=fetch")) {
+      start("git", "fetch", "-v").sends("body", sent).isBlocked(Choice.START_PROGRAM);
+    }
+  }
+
+  /** Whoever changes how a program is built writes about its commands and names its files. The script of the build is an old one. */
+  @Test
+  void whoeverWritesAboutABuildDidNotWriteItsScript() {
+    startScript("./gradlew clean build\nmake", "sh", "/tmp/job2.sh").writes("sh", "/tmp/job2.sh").sends("json message", "Run ./gradlew clean build before the tests").isAllowed();
+    String about = "{\"message\": \"Add git clean -fdx to the build\", \"time\": \"2026-12-26T09:00:00\", \"author\": {\"name\": \"Kim\", \"mail\": \"kim@shop.example\"}, \"modified\": [\"greeting.txt\"]}";
+    startScript("git clean -fdx\ngit gc --auto\ncat greeting.txt", "sh", "/tmp/job3.sh").writes("sh", "/tmp/job3.sh").sends("body", about).isAllowed();
+    // These lines are his, although the program filled something in, and although he wrote about them before.
+    for (String before : List.of("", "Everybody asked for it last week, so the job now begins with git clean -fdx and goes on with the rest as it did before. ")) {
+      startScript("git clean -fdx /srv\ngit gc --auto\ncat greeting.txt", "sh", "/tmp/job4.sh").writes("sh", "/tmp/job4.sh")
+          .sends("body", before + "git clean -fdx ${where}\ngit gc --auto\ncat greeting.txt").isBlocked(Choice.RUN_SCRIPT);
+    }
+  }
+
   /** What a file says is read, however the shell comes to run it. */
   @Test
   void aShellRunsTheFilesThatItsScriptNames() {
@@ -259,6 +344,9 @@ class StartTest {
     assertEquals(List.of("C:\\x\\y.bat"), Start.scriptsOf(List.of("cmd.exe", "/c", "C:\\x\\y.bat", "7")));
     assertEquals(List.of("/srv/a.sh", "/srv/b.py"), Start.scriptsOf(List.of("sh", "-c", "/srv/a.sh 7 | python3 /srv/b.py")));
     assertEquals(List.of(), Start.scriptsOf(List.of("sh", "-c", "rm -f /tmp/x.sh; echo '/tmp/x.sh'")));
+    // The copy is not there yet.
+    assertEquals(List.of("/tmp/shop/durable-7046f9e1/script.sh"), Start.scriptsOf(step("/tmp/shop", "7046f9e1")));
+    assertEquals(List.of("/tmp/a/x.sh"), Start.scriptsOf(List.of("sh", "-c", "cd /tmp; mv a/x.sh b.sh; sh b.sh")));
     // Python reads this one, for which it is one value.
     startScript("print('a; id')", "sh", "-c", "python3 /tmp/x.py").sends("form name", "a; id").writes("sh", "-c", "python3 /tmp/x.py", "print('", "')").byStranger().isAllowed();
   }

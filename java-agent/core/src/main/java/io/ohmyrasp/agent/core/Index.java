@@ -436,7 +436,7 @@ public final class Index {
       common.set(from, to);
       if (4 * (to - from) > 3 * source.text().length()) found.at(source, from, to);
     });
-    if (2 * common.cardinality() <= text.length()) return;
+    if (2 * common.cardinality() <= text.length() || !standTogether(input.text(), text, common)) return;
     int from = common.nextSetBit(0);
     int to = common.length();
     for (int end = endOfLine(text, from); end < to && !common.get(end) && !text.substring(text.lastIndexOf('\n', from) + 1, from).isBlank(); end = endOfLine(text, from)) {
@@ -448,6 +448,23 @@ public final class Index {
       to = common.previousSetBit(before) + 1;
     }
     found.at(input, from, to);
+  }
+
+  /**
+   * Whether the first and the last of the common stretches are about as near to each other in what was sent as in {@code text}. A
+   * message names many things, and a short script soon holds two of them.
+   */
+  private static boolean standTogether(String sent, String text, BitSet common) {
+    int from = common.nextSetBit(0);
+    int to = common.length();
+    String first = text.substring(from, common.nextClearBit(from));
+    String last = text.substring(common.previousClearBit(to - 1) + 1, to);
+    for (int at = sent.indexOf(first), end = -1; at >= 0; at = sent.indexOf(first, at + 1)) {
+      if (end < at) end = sent.indexOf(last, at);
+      if (end < 0) return false;
+      if (end + last.length() - at <= 2 * (to - from)) return true;
+    }
+    return false;
   }
 
   private static int endOfLine(String text, int at) {
