@@ -147,6 +147,7 @@ def use(product):
     product.does("passes on what people write to each other")
     fry, leela = Chat(product.base, "fry", "fry-2026"), Chat(product.base, "leela", "leela-2026")
     leela.asks("<presence/>", "<presence")
+    product.pause(1)  # Openfire says that she is there a moment too early. What comes before that waits for her next visit.
     said = HELLO.replace("&", "&amp;").replace("<", "&lt;")
     fry.line.sendall(f"<message to='leela@company.example' type='chat' id='it&apos;s 1'><subject>O&apos;Brien</subject><body>{said}</body></message>".encode())
     assert "50% off" in leela.hears("</message>")
