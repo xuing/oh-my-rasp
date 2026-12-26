@@ -48,6 +48,8 @@ public final class Login {
   /** What somebody may show to the administration of GlassFish, beside a certificate and the cookie with the same token. */
   private static final List<String> SHOWN_TO_GLASSFISH = List.of("Authorization", "X-GlassFish-authToken", "X-Auth-Token");
   private static final String COOKIE_OF_GLASSFISH = "gfresttoken=";
+  /** How Elasticsearch calls it when somebody showed a password, a key or a token. It has other words for a guest and for its own work. */
+  private static final List<String> PROVED_TO_ELASTICSEARCH = List.of("REALM", "API_KEY", "TOKEN");
 
   private Login() {}
 
@@ -168,6 +170,11 @@ public final class Login {
   /** Kestra has compared the name and the password that {@code request} brings with those of its only user. */
   public static void inKestra(boolean isRight, Object request) {
     if (isRight) note(Ask.of(request, "getRemoteAddress"), Ask.text(Ask.of(request, "getUri"), "getRawPath"), request);
+  }
+
+  /** Elasticsearch has found out for whom it does the work of {@code context}. Only the work on a request from outside has an address there. */
+  public static void inElasticsearch(Object authentication, Object context) {
+    if (PROVED_TO_ELASTICSEARCH.contains(Ask.text(authentication, "getAuthenticationType"))) note(Ask.with(context, "getTransient", "_rest_remote_address"), "", authentication);
   }
 
   /** The API of Camunda has compared the name and the password that the request of this thread brings. */

@@ -173,6 +173,7 @@ public final class OhMyRaspHooks {
   public static void beforeNeo4jMessage(Object connection) { if (!inactive()) Login.inNeo4j(connection); }
   public static void afterGlassFishLogin(Object subject, Object request) { if (!inactive()) Login.inGlassFish(subject, request); }
   public static void afterKestraLogin(boolean isRight, Object request) { if (!inactive()) Login.inKestra(isRight, request); }
+  public static void afterElasticsearchLogin(Object authentication, Object context) { if (!inactive()) Login.inElasticsearch(authentication, context); }
   public static void afterCamundaLogin(Object result) { if (!inactive()) Login.inCamunda(result); }
   public static void beforeSign(Object signer, Key key) { if (!inactive()) Signatures.begin(signer, key); }
   public static void afterSign(byte[] signature, Object signer) { if (!inactive()) NamedRules.signed(signer, signature); }

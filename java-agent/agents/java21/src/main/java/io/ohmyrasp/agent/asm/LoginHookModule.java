@@ -14,7 +14,9 @@ final class LoginHookModule extends HookTable {
         "afterGlassFishLogin(Ljava/lang/Object;Ljava/lang/Object;)V", RESULT, 0);
     // It compares the name and the password that each request brings.
     after("io/kestra/webserver/services/BasicAuthService.isAuthenticated(Lio/micronaut/http/HttpRequest;)Z", "afterKestraLogin(ZLjava/lang/Object;)V", RESULT, 0);
-    // The same for the API of Camunda, which has servlets but says nothing in the request. It gives an answer for somebody it refuses, too.
+    // Whoever proved who he is ends there, and so does each user for whom Elasticsearch does something of its own.
+    after("org/elasticsearch/xpack/core/security/authc/support/AuthenticationContextSerializer.writeToContext", "afterElasticsearchLogin(Ljava/lang/Object;Ljava/lang/Object;)V", 0, 1);
+    // The API of Camunda compares the name and the password of each request. It has servlets but says nothing in the request, and gives an answer for somebody it refuses, too.
     after("org/camunda/bpm/engine/rest/security/auth/impl/HttpBasicAuthenticationProvider.extractAuthenticatedUser", "afterCamundaLogin(Ljava/lang/Object;)V", RESULT);
   }
 }
