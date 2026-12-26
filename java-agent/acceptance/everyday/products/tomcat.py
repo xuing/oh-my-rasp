@@ -80,3 +80,14 @@ def use(product):
     does("/html/undeploy.*path=/second&", says="OK - Undeployed")
     does("/host-manager/html/add", "host-manager", form={"name": "shop.company.example", "aliases": "tea.company.example", "appBase": "shop", "autoDeploy": "on", "deployOnStartup": "on", "manager": "on"}, says="shop.company.example")
     product.user(Host="shop.company.example").get("/manager/html", expect=(200, 401, 403, 404))
+
+    # Finding 35: visitors have asked for pages of the first version, and then Tomcat may not unpack the second one.
+    product.does("gets a program and its next version as files that somebody copies, while visitors use it")
+    for version in ("one", "two"):
+        product.within("", "sh", "-c", "cat > /tmp/tea.war && mv /tmp/tea.war /usr/local/tomcat/webapps/tea.war", stdin=war(version))
+        for _ in range(40):
+            if f"<title>{version}</title>" in visitor.get("/tea/", expect=(200, 404)).text:
+                break
+            product.pause(1)
+        visitor.get("/tea/index.jsp?name=Ann", says=f"<title>{version}</title>")
+        visitor.get("/tea/more/prices.jsp?price=4", says=": 8")
