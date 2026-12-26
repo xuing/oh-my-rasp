@@ -110,6 +110,8 @@ public final class Index {
   private final List<Input> sent = new ArrayList<>();
   /** The texts in one case. */
   private final List<Input> texts = new ArrayList<>();
+  /** The same texts by what they tell about the client, those first that tell most. */
+  private final List<List<Input>> byWeight = List.of(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
   /** The place of each value: the number of its text, where it begins, and its length. */
   private long[] values = new long[32];
   /** The values that the client sent as such. We only cut the others out of longer ones. */
@@ -159,9 +161,11 @@ public final class Index {
   private int add(String place, String text, boolean isOwn) {
     int number = texts.size();
     if (number == MOST) return -1;
-    texts.add(new Input(place, fold(text.length() > LONGEST ? text.substring(0, LONGEST) : text)));
-    if (add(number, 0, texts.get(number).text().length(), isOwn)) {
-      characters += texts.get(number).text().length();
+    var input = new Input(place, fold(text.length() > LONGEST ? text.substring(0, LONGEST) : text));
+    texts.add(input);
+    if (add(number, 0, input.text().length(), isOwn)) {
+      characters += input.text().length();
+      byWeight.get(Input.HEAVIEST - input.weight()).add(input);
       return number;
     }
     texts.remove(number);
@@ -403,9 +407,8 @@ public final class Index {
     if (!shared || common == 0) return;
     var operand = new Operand(folded, known);
     Found picked = picked(folded, mayPick, found);
-    for (int weight = Input.HEAVIEST; weight >= 0; weight--) {
-      for (Input input : texts) {
-        if (input.weight() != weight) continue;
+    for (List<Input> same : byWeight) {
+      for (Input input : same) {
         if (look != Look.VALUES) operand.findShared(input, picked);
         else findMost(operand, input, folded, picked);
       }
@@ -469,7 +472,7 @@ public final class Index {
 
   private static int endOfLine(String text, int at) {
     int end = text.indexOf('\n', at);
-    return end < 0 ? text.length() : end;
+    return end == -1 ? text.length() : end;
   }
 
   /**
@@ -492,7 +495,7 @@ public final class Index {
     if (common >= folded.length() - STRETCH + 1) {
       for (Input input : texts) if (Operand.standsIn(input.text(), folded) && mayPick.test(folded, input, 0, folded.length())) found.at(input, 0, folded.length());
     }
-    if (shared && common > 0) {
+    if (shared && common != 0) {
       var operand = new Operand(folded, known);
       Found picked = picked(folded, mayPick, found);
       for (Input input : texts) {
@@ -607,13 +610,10 @@ public final class Index {
 
   /** A text that holds {@code text} as something of its own, or null. */
   private Input whole(String text, Picks mayPick) {
-    Input best = null;
-    for (Input input : texts) {
-      if (best != null && input.weight() <= best.weight() || !Operand.standsIn(input.text(), text) || !mayPick.test(text, input, 0, text.length())) continue;
-      best = input;
-      if (best.weight() == Input.HEAVIEST) return best;
+    for (List<Input> same : byWeight) {
+      for (Input input : same) if (Operand.standsIn(input.text(), text) && mayPick.test(text, input, 0, text.length())) return input;
     }
-    return best;
+    return null;
   }
 
   /** {@code text} in one case, and with one kind of slash, because Windows takes both. Every character stays where it is. */

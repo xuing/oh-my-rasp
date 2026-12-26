@@ -66,7 +66,7 @@ final class Places {
    */
   static boolean namesPrivate(String path, Part part) {
     int name = path.length() - name(path).length();
-    if (part.from() >= name || part.to() <= name) return false;
+    if (part.to() <= name) return false;
     String directory = '/' + path.substring(part.from(), name);
     return isIn(HIDDEN, directory) || isIn(KEYS, directory) || isIn(MACHINES, directory) && resolve(path.substring(0, name)).equals(resolve(directory));
   }
@@ -114,7 +114,7 @@ final class Places {
     String clean = clean(path);
     // On Windows a colon after the name opens a stream of the same file, as in a.jsp::$DATA.
     int stream = clean.indexOf(':', Math.max(2, clean.lastIndexOf('/')));
-    if (stream > 0) clean = clean.substring(0, stream);
+    if (stream != -1) clean = clean.substring(0, stream);
     return clean.substring(Math.max(0, clean.lastIndexOf('.')));
   }
 
@@ -177,7 +177,7 @@ final class Places {
 
   /** Whether the path goes through more than one directory. */
   static boolean hasDirectories(String path) {
-    return resolve(path).indexOf('/', 1) > 0;
+    return resolve(path).indexOf('/', 1) != -1;
   }
 
   private static boolean isIn(List<String> places, String path) {

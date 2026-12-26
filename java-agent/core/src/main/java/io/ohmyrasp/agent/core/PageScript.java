@@ -23,7 +23,7 @@ record PageScript(Tokens tokens, Part part) {
     // be code. So whoever writes a slash, or a comment, answers for every sign of code behind it.
     String text = tokens.text();
     int last = Math.max(text.lastIndexOf('`', part.to() - 1), Math.max(text.lastIndexOf('(', part.to() - 1), text.lastIndexOf('=', part.to() - 1)));
-    for (int i = tokens.at(part.from()); i < tokens.list().size() && token(i).from() < part.to(); i++) {
+    for (int i : tokens.in(part)) {
       int from = token(i).from();
       boolean hides = text.charAt(from) == '/' || text.startsWith("<!--", from) || text.startsWith("-->", from);
       if (hides && from >= part.from() && from < last || runs(i)) return true;

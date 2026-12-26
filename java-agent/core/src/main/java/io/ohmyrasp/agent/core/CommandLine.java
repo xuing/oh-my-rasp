@@ -143,7 +143,7 @@ record CommandLine(List<String> words, int program, int option, int script, int 
 
   /** The file that holds the code, or null when the command holds it, or none is known. */
   String file() {
-    if (script >= 0 || words.isEmpty()) return null;
+    if (script != -1 || words.isEmpty()) return null;
     String path = words.get(program);
     Runner known = runner(path);
     if (known == null) return path.indexOf('/') < 0 && path.indexOf('\\') < 0 ? null : path;
@@ -159,7 +159,7 @@ record CommandLine(List<String> words, int program, int option, int script, int 
   }
 
   boolean isScript(int index) {
-    return script >= 0 && script <= index && index <= lastScript;
+    return script <= index && index <= lastScript;
   }
 
   /** Whether somebody may decide something by word number {@code index}. */
@@ -244,22 +244,19 @@ record CommandLine(List<String> words, int program, int option, int script, int 
       String written = isPowershell || language == Language.WINDOWS_SHELL ? Index.fold(word) : word;
       boolean isLong = written.startsWith("--");
       String given = written.split("=", 2)[0];
+      Option first = null;
       for (String option : options) {
-        String name = name(option);
+        String name = "=<".indexOf(option.charAt(0)) < 0 ? option : option.substring(1);
         // A long option may be cut short, and in PowerShell any other.
         boolean isShort = (isLong && given.length() > 2 || isPowershell) && name.startsWith(given);
         if (isShort || name.length() > 2 && name.equals(given)) return new Option(option, Math.min(written.length(), given.length() + 1));
         if (language == null && written.startsWith(name + ':')) return new Option(option, name.length());
+        // Several of a single letter may stand together. What the last one takes follows there, or is the next word.
+        boolean isLetter = !isPowershell && !isLong && name.length() == 2 && name.charAt(0) == written.charAt(0);
+        int at = isLetter ? written.indexOf(name.charAt(1), 1) : -1;
+        if (at != -1 && (first == null || at < first.value)) first = new Option(option, at + 1);
       }
-      // Several of a single letter may stand together. What the last one takes follows there, or is the next word.
-      for (int i = 1; !isPowershell && !isLong && i < written.length(); i++) {
-        for (String option : options) if (name(option).equals("" + written.charAt(0) + written.charAt(i))) return new Option(option, i + 1);
-      }
-      return null;
-    }
-
-    private static String name(String option) {
-      return "=<".indexOf(option.charAt(0)) < 0 ? option : option.substring(1);
+      return first;
     }
   }
 
