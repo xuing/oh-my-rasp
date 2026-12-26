@@ -182,6 +182,11 @@ public final class Login {
     if (Boolean.TRUE.equals(Ask.of(result, "isAuthenticated"))) OhMyRaspHooks.currentRequest().setCaller(Caller.LET_IN);
   }
 
+  /** Mirth Connect knows a user for the request of this thread. */
+  public static void inMirth() {
+    OhMyRaspHooks.currentRequest().setCaller(Caller.LET_IN);
+  }
+
   private static Object clientOf(Object served) {
     return Ask.of(served, "getConnection", "getPeerAddress");
   }

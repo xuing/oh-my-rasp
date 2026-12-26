@@ -140,6 +140,17 @@ class CallerTest extends ProgramTest {
     assertEquals(Caller.NOT_KNOWN, caller(page()), "the next one on the same thread is somebody else");
   }
 
+  /** What Mirth Connect keeps in the session has names that other programs use for something else, so its own method has to say it. */
+  @Test
+  void theServletsOfMirthKnowHim() {
+    for (String name : List.of("user", "authorized")) assertEquals(Caller.NOT_KNOWN, caller(page().session(new Session(name, true))));
+    serve(page(), () -> {
+      OhMyRaspHooks.afterMirthLogin();
+      assertEquals(Caller.LET_IN, client().caller());
+    });
+    assertEquals(Caller.NOT_KNOWN, caller(page()));
+  }
+
   static Stream<Arguments> ofProducts() {
     return Stream.of(Arguments.of("loginAccount", new Account("alice")), Arguments.of("userInfo", new UserInfo("alice")));
   }

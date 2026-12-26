@@ -18,5 +18,7 @@ final class LoginHookModule extends HookTable {
     after("org/elasticsearch/xpack/core/security/authc/support/AuthenticationContextSerializer.writeToContext", "afterElasticsearchLogin(Ljava/lang/Object;Ljava/lang/Object;)V", 0, 1);
     // The API of Camunda compares the name and the password of each request. It has servlets but says nothing in the request, and gives an answer for somebody it refuses, too.
     after("org/camunda/bpm/engine/rest/security/auth/impl/HttpBasicAuthenticationProvider.extractAuthenticatedUser", "afterCamundaLogin(Ljava/lang/Object;)V", RESULT);
+    // The servlets of Mirth Connect ask for whoever is in the session or proves himself with this request. It throws when there is nobody.
+    after("com/mirth/connect/server/api/MirthServlet.initLogin()V", "afterMirthLogin()V");
   }
 }

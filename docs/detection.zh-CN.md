@@ -108,7 +108,7 @@ Agent 不搜索危险词。一段含有 `Runtime.getRuntime().exec` 的文字，
 
 压缩包里的代码，算在发来这个压缩包的人头上。Jenkins 或 Openfire 的插件就是一个装着 JAR 的压缩包。程序解开它时，Agent 会记下哪些文件可能是代码：JAR 和其他压缩包、class 文件、原生库，每个请求最多记 1,024 个。之后程序加载其中一个，就等于客户端直接发来了这个文件。压缩包里再套压缩包，或者程序后来把文件改名、复制到别处，也都一样。如果客户端已经登录，或者 Agent 不知道有没有登录，每次上传只记录一次；如果知道没有人登录，就阻断。同一个目录里原来就有的 JAR，不会算到任何人头上。
 
-Agent 从 Servlet API（`getUserPrincipal`）、Spring Security（包括不用 Servlet 的 WebFlux）、Undertow、Apache Shiro 和 Sureness 得知用户是否登录。下面这些产品的登录是自己写的，Agent 也认得：Camunda 7、DataEase、DolphinScheduler、Elasticsearch、GitBucket、Kestra、Keycloak、Metabase、Neo4j、OFBiz、Openfire、OpenMRS、RocketMQ Dashboard、Solr、SonarQube、XWiki、XXL-JOB，以及 WildFly、GlassFish 和 Payara 的管理端。如果你的产品用的是自己写的登录，又不在这个名单里，Agent 得到的是“不知道”，处理起来比“已登录”严格。如果这样的产品还带着 Spring Security 或 Shiro（可能只是用来防止伪造表单），它们会说没有人登录，Agent 也就按“未登录”处理。那就更严格：整条查询、完整的文件路径都会被阻断，不再只是记录。
+Agent 从 Servlet API（`getUserPrincipal`）、Spring Security（包括不用 Servlet 的 WebFlux）、Undertow、Apache Shiro 和 Sureness 得知用户是否登录。下面这些产品的登录是自己写的，Agent 也认得：Camunda 7、DataEase、DolphinScheduler、Elasticsearch、GitBucket、Kestra、Keycloak、Metabase、Mirth Connect、Neo4j、OFBiz、Openfire、OpenMRS、RocketMQ Dashboard、Solr、SonarQube、XWiki、XXL-JOB，以及 WildFly、GlassFish 和 Payara 的管理端。如果你的产品用的是自己写的登录，又不在这个名单里，Agent 得到的是“不知道”，处理起来比“已登录”严格。如果这样的产品还带着 Spring Security 或 Shiro（可能只是用来防止伪造表单），它们会说没有人登录，Agent 也就按“未登录”处理。那就更严格：整条查询、完整的文件路径都会被阻断，不再只是记录。
 
 客户端如果拿得出程序配置里的密钥，也算已登录。XXL-JOB 这类调度中心就是这样向执行任务的机器证明自己的。这个密钥必须是机器生成的：至少 16 个字符，字母中间夹着数字。单词谁都可以逐个去试，所以 `default_token` 或 `my-shop-2024` 这样的令牌证明不了什么，执行任务的机器会拒绝用它发来的脚本。用 `openssl rand -hex 16` 就能生成一个合格的密钥。
 

@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.ohmyrasp.agent.core.Author;
 import io.ohmyrasp.agent.core.Evaluate;
+import io.ohmyrasp.agent.core.Request.Caller;
 import io.ohmyrasp.agent.core.Start;
 import io.ohmyrasp.agent.fake.FakeRequest;
 import io.ohmyrasp.agent.hook.OhMyRaspBlockException;
@@ -101,6 +102,18 @@ class LibrariesTest extends ProgramTest {
     var into = new ByteBuffer[] {ByteBuffer.allocate(20), ByteBuffer.allocate(message.length - 20)};
     call(engine, "unwrap", types, new ByteBuffer[] {ByteBuffer.wrap(message)}, 0, 1, into, 0, 2);
     assertEquals("read_private", refused(() -> OhMyRaspHooks.beforeRead("/etc/shadow")).detection().algorithm());
+  }
+
+  @Test
+  void aLoginThatThrowsLetsNobodyIn() throws Throwable {
+    var servlet = ClassFiles.library("com.mirth.").loadClass("com.mirth.connect.server.api.MirthServlet").getConstructor(boolean.class);
+    var none = new Class<?>[0];
+    serve(FakeRequest.get("/api/channels"), () -> {
+      assertThrows(SecurityException.class, () -> call(servlet.newInstance(false), "initLogin", none));
+      assertEquals(Caller.NOT_KNOWN, OhMyRaspHooks.currentRequest().caller());
+      call(servlet.newInstance(true), "initLogin", none);
+      assertEquals(Caller.LET_IN, OhMyRaspHooks.currentRequest().caller());
+    });
   }
 
   /** Groovy asks it for a text in the middle of its own library. No code of the program is near by then. */
