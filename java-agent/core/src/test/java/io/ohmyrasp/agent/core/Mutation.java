@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 /**
@@ -24,7 +25,9 @@ import java.util.stream.Stream;
  * when a breakage goes unnoticed that is not listed, and when a listed one is noticed or gone, so the list cannot grow
  * without somebody writing a line, and cannot keep a line that is no longer true.
  *
- * <p>With {@code -Donly=Decoded} it breaks only the places whose names begin like that, which takes much less time.
+ * <p>With {@code -Donly=Decoded} it breaks only the places whose names begin like that, which takes much less time. With
+ * {@code -Dshare=2/4} it breaks the second of four shares, so that four machines can do it together. The name of a place says to
+ * which share it belongs, so every line of the list belongs to one as well.
  */
 final class Mutation {
   /** It judges the corpus again itself, which this check does line by line. */
@@ -44,7 +47,9 @@ final class Mutation {
     Path work = Files.createTempDirectory(Files.createDirectories(Path.of("build")), "broken-judgement");
     List<Breakage> all = Breakages.build(Path.of("src/main/java"), work.resolve("source"), work.resolve("classes"));
     String only = System.getProperty("only", "");
-    List<Breakage> breakages = all.stream().filter(each -> each.name().startsWith(only)).toList();
+    String[] share = System.getProperty("share", "1/1").split("/");
+    Predicate<String> isAsked = name -> name.startsWith(only) && Math.floorMod(name.hashCode(), Integer.parseInt(share[1])) == Integer.parseInt(share[0]) - 1;
+    List<Breakage> breakages = all.stream().filter(each -> isAsked.test(each.name())).toList();
     var names = new ArrayList<String>();
     var lines = new ArrayList<Map<String, Object>>();
     for (Path file : recordings(corpus)) {
@@ -112,7 +117,7 @@ final class Mutation {
     }
 
     Map<String, String> known = known(unnoticed);
-    known.keySet().removeIf(name -> !name.startsWith(only));
+    known.keySet().removeIf(isAsked.negate());
     List<String> added = missed.stream().filter(name -> !known.containsKey(name)).toList();
     List<String> stale = known.keySet().stream().filter(name -> !missed.contains(name)).toList();
     added.forEach(name -> System.out.println("not noticed, and not listed: " + name));

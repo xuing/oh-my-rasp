@@ -78,7 +78,7 @@ GATES = (
     Gate("judgement", "the judgement of core: its unit tests, the recorded corpus, and the breakages that no test notices",
          ("java-agent/core/", "java-agent/corpus/"),
          ("cd java-agent && bash -c 'source acceptance/lib/agent-build.sh && ohmyrasp_build -q :core:test :core:mutation'",),
-         needs="docker", local="agent.yml runs both in its `gradle check :core:mutation`"),
+         needs="docker", local="agent.yml runs the tests with `gradle check`, and the breakages in four shares"),
     Gate("live", "block mode on real JVMs: the chosen test classes of two short applications (CI: every application and every attack scenario)",
          ("java-agent/agents/", "java-agent/shared/", "java-agent/core/src/main/", "java-agent/acceptance/corpus/", "java-agent/acceptance/live.py"),
          ("python3 java-agent/acceptance/live.py --applications 1/1 --app keycloak --app flink",), needs="docker", slow=True,

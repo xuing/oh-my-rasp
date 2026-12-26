@@ -69,7 +69,7 @@ jobs:
             -v "$PWD/java-agent:/workspace" \
             -w /workspace \
             "$gradle_image" \
-            gradle --no-daemon --no-problems-report clean check :core:mutation :stageYarnProbe :stageServletProbe :stageRuleCasesProbe :stageReactiveContext :stageReplayJdbc :stageElasticLz4Probe :stageHookTargets :stageEntrancesProbe :stageConnectionsProbe :stageLibrariesProbe :stageOwnServersProbe :stageObservedProbe \
+            gradle --no-daemon --no-problems-report clean check :stageYarnProbe :stageServletProbe :stageRuleCasesProbe :stageReactiveContext :stageReplayJdbc :stageElasticLz4Probe :stageHookTargets :stageEntrancesProbe :stageConnectionsProbe :stageLibrariesProbe :stageOwnServersProbe :stageObservedProbe \
             :agents:all:agentAllJar :agents:all:recordingAgentJar :agents:all:shirudoUpatchJar \
             :playgrounds:jakarta:war \
             :playgrounds:javax:war "${replay_tasks[@]}")
@@ -147,6 +147,32 @@ jobs:
             java-agent/agents/all/build/libs/ohmyrasp.jar
           if-no-files-found: error
           retention-days: 1
+
+  # Breaks the judgement in one place after the other and asks whether a test notices. That is much work, so four machines share it.
+  mutation-check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        share: ["1/4", "2/4", "3/4", "4/4"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Reuse downloaded Gradle dependencies
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/gradle-home/caches/modules-2
+            !${{ runner.temp }}/gradle-home/caches/modules-2/**/*.lock
+            !${{ runner.temp }}/gradle-home/caches/modules-2/**/gc.properties
+          key: gradle-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('java-agent/Dockerfile', 'java-agent/**/*.gradle.kts', 'java-agent/**/gradle.properties', 'java-agent/gradle/*.toml', 'java-agent/probes/hook-targets/libraries.toml') }}
+          restore-keys: gradle-deps-${{ runner.os }}-${{ runner.arch }}-
+      - name: Break the judgement in every place of share ${{ matrix.share }}
+        env:
+          OHMYRASP_GRADLE_HOME: ${{ runner.temp }}/gradle-home
+        run: |
+          set -euo pipefail
+          source java-agent/acceptance/lib/agent-build.sh
+          ohmyrasp_build -q :core:mutation "-Pshare=${{ matrix.share }}"
 
   windows-file-streams:
     needs: build-agent
