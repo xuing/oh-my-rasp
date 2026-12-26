@@ -1,0 +1,31 @@
+# The program writes down all that it has in memory, for somebody whom it did not let in. Nothing in the request says what is in there.
+
+[[case]]
+name = "stranger-asks-for-the-memory"
+kind = "attack"
+# As in Spring Boot with every address of the actuator open, or in TeleMessage (CVE-2025-48927)
+op = "memory.dump"
+args = { path = "{tmp}/heapdump7431.hprof" }
+request = { uri = "/actuator/heapdump", address = "192.0.2.7" }
+
+[[case]]
+name = "neighbour-asks-for-the-memory"
+kind = "attack"
+expect = "log"
+why = "Whoever runs the program looks into it from the same network, and may have a login that the agent cannot read."
+op = "memory.dump"
+args = { path = "{tmp}/heapdump7432.hprof" }
+request = { uri = "/actuator/heapdump", address = "10.0.0.7" }
+
+[[case]]
+name = "benign-administrator-looks-for-a-leak"
+kind = "benign"
+op = "memory.dump"
+args = { path = "{tmp}/heapdump7433.hprof" }
+request = { client = "let-in", uri = "/actuator/heapdump", address = "192.0.2.7" }
+
+[[case]]
+name = "benign-watchdog-writes-it-down"
+kind = "benign"
+op = "memory.dump"
+args = { path = "{tmp}/heapdump7434.hprof" }

@@ -445,7 +445,7 @@ The principle of the card holds for these, and the agent misses them all the sam
 
 **Why no principle stops it.** A secret looks like any other text, and the program itself writes it down or sends it. To show data to clients is what programs are for, and only the product knows which data is for whom.
 
-**What is done instead.** Nothing by itself. If the secret lies in a file that a request names, the card about reading files holds. The optional rule `response_dataLeak` finds numbers of identity cards, mobile phones and payment cards in answers.
+**What is done instead.** Nothing by itself. If the secret lies in a file that a request names, the card about reading files holds. When the program writes down its whole memory for somebody whom it did not let in, the rule `read_memory` refuses that, whatever the request says. The optional rule `response_dataLeak` finds numbers of identity cards, mobile phones and payment cards in answers.
 
 **What ordinary programs do.** Every answer with data in it.
 
@@ -608,10 +608,10 @@ These are about Java and stand in the [catalogue of CISA](https://www.cisa.gov/k
 | Answer | Vulnerabilities | What it means |
 |---|---:|---|
 | [Shown with the product itself](#answer-scenario) | 44 | A script attacks the vulnerable product without the agent, which succeeds, and with it, which fails. |
-| [The same operation is stopped in a test](#answer-card) | 160 | The product itself was not attacked here. The test makes the operation that the description names, with a request of the same form. |
+| [The same operation is stopped in a test](#answer-card) | 162 | The product itself was not attacked here. The test makes the operation that the description names, with a request of the same form. |
 | [Stopped in one way and not in another](#answer-partly) | 13 | The reason says which way is left. |
-| [Only recorded](#answer-recorded) | 6 | The agent sees the operation and writes an event. It does not stop it, because ordinary use looks the same. |
-| [Not stopped](#answer-none) | 81 | The harm is done without an operation that somebody from outside decided, as far as the agent can tell. |
+| [Only recorded](#answer-recorded) | 7 | The agent sees the operation and writes an event. It does not stop it, because ordinary use looks the same. |
+| [Not stopped](#answer-none) | 78 | The harm is done without an operation that somebody from outside decided, as far as the agent can tell. |
 | [Not known](#answer-unknown) | 20 | What is public does not say enough about the operation. |
 
 <a id="answer-scenario"></a>
@@ -696,6 +696,8 @@ These are about Java and stand in the [catalogue of CISA](https://www.cisa.gov/k
 | CVE-2025-58360 | OSGeo GeoServer | [An XML document loads something](#document) | [`read_private::entity-of-a-document-in-the-body`](../rules/cases/read_private.toml) | The document is the style that a request for a map brings along. |
 | CVE-2025-54253 | Adobe Experience Manager (AEM) Forms | [Text runs as code in the JVM](#code) | [`write_code::calls-that-open-the-sandbox-of-the-framework`](../rules/cases/write_code.toml) | A page for developers runs the expression in a parameter. |
 | CVE-2025-54249 | Adobe Experience Manager | [The server connects where a client sends it](#address) | [`connect_inside::address-of-this-machine`](../rules/cases/connect_inside.toml) | The client names the address that the server fetches. |
+| CVE-2025-48928 | TeleMessage TM SGNL | [Nobody checks who asks, or what he may do](#who) | [`read_memory::stranger-asks-for-the-memory`](../rules/cases/read_memory.toml) | It is the memory of CVE-2025-48927, in which passwords stand. |
+| CVE-2025-48927 | TeleMessage TM SGNL | [Nobody checks who asks, or what he may do](#who) | [`read_memory::stranger-asks-for-the-memory`](../rules/cases/read_memory.toml) | An address that shows the whole memory is open to everybody. The product writes a file with all of it, and that is refused when it does so for somebody whom it did not let in. |
 | CVE-2025-42999 | SAP NetWeaver | [Objects are built from data](#objects) | [`create_type::object-stream-with-compiled-templates`](../rules/cases/create_type.toml) | The stream is an upload. |
 | CVE-2025-42884 | SAP NetWeaver | [A look-up fetches code](#lookup) | [`load_code::parameter-names-a-directory`](../rules/cases/load_code.toml) | A parameter names the directory in which the server looks something up. |
 | CVE-2025-40551 | SolarWinds Web Help Desk | [Objects are built from data](#objects) | [`load_code::parameter-names-a-directory`](../rules/cases/load_code.toml) | It is the way of CVE-2024-28986 past its fix. |
@@ -861,6 +863,7 @@ These are about Java and stand in the [catalogue of CISA](https://www.cisa.gov/k
 | CVE-2026-138442 | ServiceNow AI Platform | [Text runs as code in the JVM](#code) | [`JudgeTest.Code.aServerMayBeAskedInAProgrammingLanguage`](../core/src/test/java/io/ohmyrasp/agent/core/JudgeTest.java) | As far as known it is a whole script again, as in CVE-2024-4879. |
 | CVE-2026-15409 | SonicWall SMA1000 Appliances | [The server connects where a client sends it](#address) | [`connect_inside::only-the-host-is-from-the-request`](../rules/cases/connect_inside.toml) | The client names a machine and a port and no address. Whoever names only the machine is recorded, because programs often call themselves by a name that the client said. |
 | CVE-2025-61884 | Oracle E-Business Suite | [The server connects where a client sends it](#address) | [`JudgeTest.Connections.aStrangerMayNotReachIntoThePrivateNetwork`](../core/src/test/java/io/ohmyrasp/agent/core/JudgeTest.java) | The address names a machine of the private network. The agent does not know the login of this product, and refuses that only to a client that is known to be a stranger. |
+| CVE-2025-34026 | Versa Concerto | [Nobody checks who asks, or what he may do](#who) | [`read_memory::neighbour-asks-for-the-memory`](../rules/cases/read_memory.toml) | The web server in front lets addresses pass that show what is in the memory. For the program that server is the client, so the agent only records it. |
 | CVE-2024-5217 | ServiceNow Utah, Vancouver, and Washington DC Now Platform | [Text runs as code in the JVM](#code) | [`JudgeTest.Code.aServerMayBeAskedInAProgrammingLanguage`](../core/src/test/java/io/ohmyrasp/agent/core/JudgeTest.java) | It is the way of CVE-2024-4879 past its fix. |
 | CVE-2024-4879 | ServiceNow Utah, Vancouver, and Washington DC Now Platform | [Text runs as code in the JVM](#code) | [`JudgeTest.Code.aServerMayBeAskedInAProgrammingLanguage`](../core/src/test/java/io/ohmyrasp/agent/core/JudgeTest.java) | The parameter holds a whole script. The agent does not know the login of this product and only records it. A program that the script starts is refused. |
 | CVE-2019-11580 | Atlassian Crowd and Crowd Data Center | [Text runs as code in the JVM](#code) | [`JudgeTest.Before.isCodeWhenItIsAnArchiveOfClasses`](../core/src/test/java/io/ohmyrasp/agent/core/JudgeTest.java) | The upload is a plug-in. The agent does not know the login of this product, and some servers run what anybody sends them. |
@@ -892,13 +895,10 @@ These are about Java and stand in the [catalogue of CISA](https://www.cisa.gov/k
 | CVE-2026-5430 | WSO2 Multiple Products | [Nobody checks who asks, or what he may do](#who) | The product accepts a token that is signed in a way it does not know. |
 | CVE-2025-66376 | Synacor Zimbra Collaboration Suite (ZCS) | [A stored text, or the page itself, brings a script into somebody's browser](#stored-script) | A mail is shown without being cleaned. |
 | CVE-2025-54309 | CrushFTP | [Nobody checks who asks, or what he may do](#who) | The product believes a message of another protocol without looking at its proof. |
-| CVE-2025-48928 | TeleMessage TM SGNL | [Nobody checks who asks, or what he may do](#who) | It is the memory of CVE-2025-48927, in which passwords stand. |
-| CVE-2025-48927 | TeleMessage TM SGNL | [Nobody checks who asks, or what he may do](#who) | An address that shows the whole memory is open to everybody. The product writes that file itself. |
 | CVE-2025-48700 | Synacor Zimbra Collaboration Suite (ZCS) | [A stored text, or the page itself, brings a script into somebody's browser](#stored-script) | A mail is shown without being cleaned. |
 | CVE-2025-47729 | TeleMessage TM SGNL | [A secret lies open](#secret) | The server keeps readable copies of messages, other than promised. That is no operation. |
 | CVE-2025-40602 | SonicWall SMA1000 appliance | [Nobody checks who asks, or what he may do](#who) | The attacker is on the machine already, and a program of it does not ask what he may do. |
 | CVE-2025-40536 | SolarWinds Web Help Desk | [Nobody checks who asks, or what he may do](#who) | A page that is open to everybody leads to functions that are not. What follows is CVE-2025-40551. |
-| CVE-2025-34026 | Versa Concerto | [Nobody checks who asks, or what he may do](#who) | The web server in front lets addresses pass that show what is in the memory. |
 | CVE-2025-31161 | CrushFTP | [Nobody checks who asks, or what he may do](#who) | A signed request is believed before the signature is looked at. |
 | CVE-2025-27915 | Synacor Zimbra Collaboration Suite (ZCS) | [A stored text, or the page itself, brings a script into somebody's browser](#stored-script) | A calendar in a mail is shown without being encoded. |
 | CVE-2025-4427 | Ivanti Endpoint Manager Mobile (EPMM) | [Nobody checks who asks, or what he may do](#who) | The page is reached without a login. The expression that the request then brings is CVE-2025-4428, and that is refused. |

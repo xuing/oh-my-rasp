@@ -178,13 +178,44 @@ class CopyTest {
   @Test
   void aProgramMayLeaveOutAComment() {
     String code = "function greet(name) {\n  var words = String(name).split(/\\s+/);  // a < b\n  return \"It's \" + words.join(' ') + '; 50% off';\n}";
+    String library = "var x = 1;\n".repeat(200);
     for (String comment : List.of("/** Says hello.\n    It's for every channel. */\n", "// Don't change \"it\n", "/* 5\" pipe */\n")) {
-      for (String script : List.of(code, "function own() { return globalMap; }\n" + code + "\nown();")) {
+      for (String script : List.of(code, "function own() { return globalMap; }\n" + code + "\nown();", library + code, library + code + "\n" + library)) {
         Seen.script(script).sends("form code", comment + code).byUser().isRecorded(Choice.WRITE_CODE);
         Seen.script(script).sends("form code", comment + code).byStranger().isBlocked(Choice.WRITE_CODE);
         Seen.script(script).sends("body", "<template><name>Ann's</name><code>" + (comment + code).replace("<", "&lt;") + "</code></template>").byUser().isRecorded(Choice.WRITE_CODE);
       }
     }
+  }
+
+  /** A program takes some lines out of what somebody sent, in a format that we do not know, and puts them into a long script. */
+  @Test
+  void linesThatWereCopiedAreHis() {
+    String code = "function greet(name) {\n  var words = shop.load(name).split(' ');\n  return words.join('-') + shop.sum(5);\n}";
+    String library = "var total = 1;\n".repeat(100);
+    for (String around : List.of("== greet ==\n§\n== end ==", "%start\n  §\n%end\n" + "Some words about that. ".repeat(20), "Please run this for me, it is what we talked about last week when you asked for it:\n\n§\n")) {
+      String sent = around.replace("§", around.contains("  §") ? code.replace("\n", "\n  ") : code);
+      Seen.script(library + code + "\n" + library).sends("form text", sent).byStranger().isBlocked(Choice.WRITE_CODE);
+      Seen.script(library + code + "\n" + library).sends("form text", sent).byUser().isRecorded(Choice.WRITE_CODE);
+    }
+    String half = "join(words, '-') + shop.sum(5) + shop.load('some tea', 'green', 500, 'Tokyo')";
+    Seen.script(library + "  return " + half + ";\n" + library).isNotBlamedOn("I found this somewhere, and I wonder what it is good for. Can anybody help me with it?\n  x = " + half + "\nThank you very much.");
+    String line = "shop.load('some tea', 'green', 500, 'Tokyo', 'by air', 'next week', 'Ann', 'Kim');";
+    Seen.script(library + line + "\n" + library).isNotBlamedOn("I found this somewhere, and I wonder what it is good for. Can anybody help me with it? It says " + line + " and works.");
+    // Few words, half a line, and lines that open more than they close may be in two programs by chance.
+    for (String shared : List.of("  return shop.sum(5);", "function load(name) {\n  var words = shop.load(name).split(' ');\n  if (words.length > 5) {")) {
+      Seen.script(library + shared + "\n" + library).isNotBlamedOn("I found this somewhere, and I wonder what it is good for. Can anybody help me with it?\n" + shared + "\nThank you very much.");
+    }
+  }
+
+  /** Every page of a server is compiled with the same lines at its beginning. */
+  @Test
+  void importsRunNothing() {
+    String imports = "import javax.servlet.*;\nimport javax.servlet.http.*;\nimport javax.servlet.jsp.*;";
+    String page = "package org.apache.jsp;\n\n" + imports + "\nimport java.util.*;\n\npublic final class a_jsp extends HttpJspBase {\n  void show(JspWriter out) throws Exception {\n    out.write(\"<p>\");\n  }\n}\n";
+    for (String sent : List.of(imports, "What does this mean?\n" + imports + "\nimport java.util.*;\n")) Seen.compile(page).isNotBlamedOn(sent);
+    Seen.script("import shop.*;\nshop.load(5);").sends("form script", "import shop.*;\nshop.load(5);").byStranger().isBlocked(Choice.WRITE_CODE);
+    Seen.compile("class A {\n  int a = 5; import shop.B; int c = run(7);\n}").sends("form number", "5; import shop.B; int c = run(7)").byStranger().isBlocked(Choice.WRITE_CODE);
   }
 
   /** He asks for the same field in two places, and in one of them something is done with it. */
@@ -211,6 +242,16 @@ class CopyTest {
     }
     // And the same at the end.
     Seen.script("function run() {\n  show(a.load())\n}").sends("form expression", "{{ show(a.load()) }}").byUser().isRecorded(Choice.WRITE_CODE);
+  }
+
+  /** Whoever wrote one call did not write another one whose name begins or ends alike. */
+  @Test
+  void aWordIsOnlyTheSameAsAWhole() {
+    String source = "package shop;\nclass Barrier {\n  void set() throws Exception {\n    client.create().creatingParentContainersIfNeeded().forPath(path);\n  }\n}\n";
+    for (String sent : List.of("<call>create().creatingParentContainers()</call>", "<call>recreate().creatingParentContainers</call>", "[\"client.create().creatingParentContainersIf(5)\"]")) Seen.compile(source).isNotBlamedOn(sent);
+    // He wrote all that he could, and the program added to his last word, or to his first.
+    Seen.script("orders.load(5); teaShop.close()").sends("form name", "orders.load(5); tea").isBlocked(Choice.WRITE_CODE);
+    Seen.script("myorders.load(5); tea.close()").sends("form name", "orders.load(5); tea").isBlocked(Choice.WRITE_CODE);
   }
 
   /** Whoever fills in a value may not leave his place, however much of the script he wrote that way, and whoever he is. */

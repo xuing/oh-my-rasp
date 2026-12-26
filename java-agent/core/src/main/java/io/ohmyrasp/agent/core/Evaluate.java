@@ -127,7 +127,9 @@ public record Evaluate(String text, Language language) implements Operation {
     if (token.kind() != Kind.SYMBOL) return false;
     return switch (text.charAt(token.from())) {
       case '(' -> isCall;
-      case '@', '#', ';' -> part.covers(token.from(), after.to());
+      case '@', '#' -> part.covers(token.from(), after.to());
+      // Many programs begin with the same imports, and these run nothing.
+      case ';' -> part.covers(token.from(), after.to()) && !tokens.is(after, "import");
       // A page that is asked for with size=20 did not write the size=20 of a script.
       case '=' -> !tokens.isComparison(token.from()) && part.covers(before.from(), token.to()) && (part.covers(0, text.length()) || !isPlain(tokens, i - 1));
       default -> false;

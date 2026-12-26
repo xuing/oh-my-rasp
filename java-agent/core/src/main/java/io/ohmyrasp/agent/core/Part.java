@@ -240,7 +240,7 @@ public record Part(Author author, int from, int to, String known, String place) 
   }
 
   /** Whether another word stands beside what is from {@code from} to {@code to} in the author's text, with a blank in between. */
-  private boolean isInSentence(int from, int to) {
+  boolean isInSentence(int from, int to) {
     if (from > 1 && known.charAt(from - 1) == ' ' && isWordCharacter(known.charAt(from - 2))) return true;
     int blank = to < known.length() && ",:;!?".indexOf(known.charAt(to)) >= 0 ? to + 1 : to;
     return blank + 1 < known.length() && known.charAt(blank) == ' ' && isWordCharacter(known.charAt(blank + 1));

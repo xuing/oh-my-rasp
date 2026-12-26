@@ -54,6 +54,7 @@ Agent 不搜索危险词。一段含有 `Runtime.getRuntime().exec` 的文字，
 | `change_settings` | 框架自身的设置，例如它的类加载器 | 不可以 | 不可以 |
 | `read_private` | 读操作系统的文件或存放机密的文件，例如 `/etc/passwd`、`WEB-INF/web.xml` | 不可以 | 不可以 |
 | `read_elsewhere` | 在程序指定的目录之外读文件 | 不可以 | 可以 |
+| `read_memory` | 让程序把内存里的全部内容写下来，其中有别人的密码和会话。请求里什么也没写，也算在提出要求的人头上 | 不可以 | 不可以 |
 | `connect_inside` | 连接本机、连接云厂商的元数据地址，或者改用 HTTP 之外的协议 | 不可以 | 可以 |
 | `connect_private` | 连接客户端自己到不了的内网 | 不可以 | 可以 |
 | `write_code` | 一段代码做什么 | 不可以 | 可以 |
@@ -102,6 +103,7 @@ Agent 不搜索危险词。一段含有 `Runtime.getRuntime().exec` 的文字，
 | `write_runnable` | 已登录的用户在编辑页面，而且程序自己的代码里写着页面文件的后缀。 |
 | `read_elsewhere`、`write_elsewhere` | Agent 看不出客户端有没有登录，而对方给出的是普通文件的**完整**路径。已登录的用户这样做直接放行、不记录，除非放进去的是会运行的代码。确知没有登录的会阻断。带 `../` 的路径，或者属于操作系统的位置，不管是谁都阻断。 |
 | `read_private` | 已登录的用户用完整路径读取程序自己写下、留给自己用的文件。 |
+| `read_memory` | 客户端在同一个内网里。已登录的用户这样做直接放行、不记录；程序自己写下内存也一样。 |
 | `connect_private` | 用户已登录。看不出是否已登录时，外部客户端可以只给出机器，例如 `geo-db` 或 `10.1.2.3`，也可以给出带机器名的完整地址，例如 `http://geo-db:18080/x`；带数字地址的完整地址，例如 `http://10.1.2.3/x`，会被阻断。明确没有登录的客户端只能给出机器的*名字*。同一内网里的客户端可以访问。 |
 | `connect_inside` | 请求只说了连哪台服务器，到那里问什么由程序决定。如果请求还写了协议或路径，或者指向云厂商的元数据地址，就阻断；确知没有登录的客户端也阻断。同一台机器上的客户端可以给出本机另一个服务的完整地址，互相登记的服务就是这样做的；如果请求显示它是代理转来的，或者有这种可能，仍然阻断。 |
 | `start_program`、`load_code`、`read_private`、`connect_inside` | 这个值是已登录的用户在更早的、已经答复过的请求里发来的。管理员先填好、程序后来才用的东西，就是配置。脚本或模板里做的事不算配置，按它的作者现在就提出要求来判断。 |
@@ -115,7 +117,7 @@ Agent 不搜索危险词。一段含有 `Runtime.getRuntime().exec` 的文字，
 
 别人发来的程序或脚本文件也是代码。服务器启动它时，不管命令写成什么样，都由规则 `run_script` 来报，记录还是阻断和上面的插件一样。
 
-Agent 从 Servlet API（`getUserPrincipal`）、Spring Security（包括不用 Servlet 的 WebFlux）、Undertow、Apache Shiro 和 Sureness 得知用户是否登录。下面这些产品的登录是自己写的，Agent 也认得：Camunda 7、DataEase、Dependency-Track、DolphinScheduler、Elasticsearch、GitBucket、Kestra、Keycloak、Metabase、Mirth Connect、Neo4j、OFBiz、Openfire、OpenMRS、RocketMQ Dashboard、Solr、SonarQube、XWiki、XXL-JOB，以及 WildFly、GlassFish 和 Payara 的管理端。如果你的产品用的是自己写的登录，又不在这个名单里，Agent 得到的是“不知道”，处理起来比“已登录”严格。如果这样的产品还带着 Spring Security 或 Shiro（可能只是用来防止伪造表单），它们会说没有人登录，Agent 也就按“未登录”处理。那就更严格：整条查询、完整的文件路径都会被阻断，不再只是记录。
+Agent 从 Servlet API（`getUserPrincipal`）、Spring Security（包括不用 Servlet 的 WebFlux）、Undertow、Apache Shiro 和 Sureness 得知用户是否登录。下面这些产品的登录是自己写的，Agent 也认得：Camunda 7、DataEase、Dependency-Track、DolphinScheduler、Elasticsearch、GitBucket、Kestra、Keycloak、Metabase、Mirth Connect、Neo4j、OFBiz、Openfire、openHAB、OpenMRS、RocketMQ Dashboard、Solr、SonarQube、XWiki、XXL-JOB，以及 WildFly、GlassFish 和 Payara 的管理端。如果你的产品用的是自己写的登录，又不在这个名单里，Agent 得到的是“不知道”，处理起来比“已登录”严格。如果这样的产品还带着 Spring Security 或 Shiro（可能只是用来防止伪造表单），它们会说没有人登录，Agent 也就按“未登录”处理。那就更严格：整条查询、完整的文件路径都会被阻断，不再只是记录。
 
 客户端如果拿得出程序配置里的密钥，也算已登录。XXL-JOB 这类调度中心就是这样向执行任务的机器证明自己的。这个密钥必须是机器生成的：至少 16 个字符，字母中间夹着数字。单词谁都可以逐个去试，所以 `default_token` 或 `my-shop-2024` 这样的令牌证明不了什么，执行任务的机器会拒绝用它发来的脚本。用 `openssl rand -hex 16` 就能生成一个合格的密钥。
 

@@ -77,6 +77,7 @@ class FacadeTest extends ProgramTest {
     calls.put("UseFile READ /srv/r1", () -> OhMyRaspHooks.beforeRead(java.nio.file.Path.of("/srv/r1")));
     calls.put("UseFile WRITE /srv/w1", () -> OhMyRaspHooks.beforeWrite("/srv/w1"));
     calls.put("UseFile DELETE /srv/d1", () -> OhMyRaspHooks.beforeDelete(new java.io.File("/srv/d1")));
+    calls.put("UseFile DUMP /srv/m1.hprof", () -> OhMyRaspHooks.beforeDump("/srv/m1.hprof"));
     calls.put("UseFile LIST /srv/l1", () -> OhMyRaspHooks.afterList(new String[0], "/srv/l1"));
     calls.put("UseFile READ /srv/r2", () -> OhMyRaspHooks.beforeRandomAccess("/srv/r2", 1));
     calls.put("UseFile WRITE /srv/w2", () -> OhMyRaspHooks.beforeRandomAccess("/srv/w2", 2));

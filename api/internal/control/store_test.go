@@ -40,8 +40,8 @@ func TestDefaultPolicyRulesAreTheDefaultAlgorithms(t *testing.T) {
 			}
 		}
 		// New detections must not silently widen default blocking.
-		if len(rules) != 20 {
-			t.Fatalf("expected the 20 curated default rules, got %d", len(rules))
+		if len(rules) != 21 {
+			t.Fatalf("expected the 21 curated default rules, got %d", len(rules))
 		}
 	}
 }
