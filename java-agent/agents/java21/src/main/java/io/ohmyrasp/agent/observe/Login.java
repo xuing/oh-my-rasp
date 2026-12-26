@@ -22,6 +22,10 @@ public final class Login {
   // it only after it has checked who the client is, and never for a guest.
   private static final List<String> IN_SESSION = List.of("userLogin" /* OFBiz */, "jive.admin.authToken" /* Openfire */,
       "org.securityfilter.filter.SecurityRequestWrapper.PRINCIPAL" /* SecurityFilter, as in XWiki */);
+  /** It keeps something for guests, too, and that says who was let in. */
+  private static final String IN_OPENMRS = "__openmrs_user_context";
+  /** GitBucket keeps him in the session, or in the request of a program with a token. Any product may use this name, so the type counts, too. */
+  private static final String IN_GITBUCKET = "loginAccount";
   /** These look the client up again for each request. The calls lead from what they keep there to him. */
   private static final Map<String, String[]> IN_REQUEST = Map.of(
       "XXL_JOB_LOGIN_IDENTITY" /* XXL-JOB 2 */, new String[0],
@@ -151,10 +155,11 @@ public final class Login {
   private static boolean isInRequest(Object request) {
     for (String name : Ask.names(request, "getAttributeNames")) {
       String[] calls = IN_REQUEST.get(name);
-      if (calls == null) continue;
+      boolean isGitBuckets = name.equals(IN_GITBUCKET);
+      if (calls == null && !isGitBuckets) continue;
       Object kept = Ask.with(request, "getAttribute", name);
       // Whoever speaks AJP with an old Tomcat adds attributes as he likes, but only texts.
-      if (!(kept instanceof String) && Ask.of(kept, calls) != null) return true;
+      if (isGitBuckets ? isOfGitBucket(kept) : !(kept instanceof String) && Ask.of(kept, calls) != null) return true;
     }
     return false;
   }
@@ -163,6 +168,10 @@ public final class Login {
     Object session = Ask.with(request, "getSession", false);
     if (session == null) return false;
     for (String name : IN_SESSION) if (Ask.with(session, "getAttribute", name) != null) return true;
-    return false;
+    return isOfGitBucket(Ask.with(session, "getAttribute", IN_GITBUCKET)) || Ask.of(Ask.with(session, "getAttribute", IN_OPENMRS), "getAuthenticatedUser") != null;
+  }
+
+  private static boolean isOfGitBucket(Object kept) {
+    return kept != null && kept.getClass().getName().equals("gitbucket.core.model.Account");
   }
 }

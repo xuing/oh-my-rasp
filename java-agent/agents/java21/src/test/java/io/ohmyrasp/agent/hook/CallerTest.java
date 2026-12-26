@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.usthe.sureness.util.SurenessContextHolder;
+import gitbucket.core.model.Account;
 import io.ohmyrasp.agent.core.Request;
 import io.ohmyrasp.agent.core.Request.Caller;
 import io.ohmyrasp.agent.core.Request.From;
@@ -31,9 +32,13 @@ import org.springframework.security.core.context.SecurityContextHolder;
 /** Who the client is, by the program's own login, and where he is. What he may do hangs on both. */
 class CallerTest extends ProgramTest {
   /** A session that knows one name. */
-  public record Session(String name) {
+  public record Session(String name, Object kept) {
+    Session(String name) {
+      this(name, "somebody");
+    }
+
     public Object getAttribute(String asked) {
-      return asked.equals(name) ? "somebody" : null;
+      return asked.equals(name) ? kept : null;
     }
   }
 
@@ -88,6 +93,28 @@ class CallerTest extends ProgramTest {
     assertEquals(Caller.LET_IN, caller(page().session(new Session(name))));
     assertEquals(Caller.NOT_KNOWN, caller(page().session(new Session("theme"))));
     assertEquals(Caller.NOT_KNOWN, caller(page().with(name, "alice").attribute(name, "alice")));
+  }
+
+  /** What OpenMRS keeps in the session of every visitor. */
+  public record Visitor(Object getAuthenticatedUser) {}
+
+  @Test
+  void openMrsKnowsHim() {
+    String name = "__openmrs_user_context";
+    assertEquals(Caller.LET_IN, caller(page().session(new Session(name, new Visitor("alice")))));
+    assertEquals(Caller.NOT_KNOWN, caller(page().session(new Session(name, new Visitor(null))).with("getAuthenticatedUser", "alice")));
+  }
+
+  /** What it keeps under a name that any program may use for a form that a stranger filled in. */
+  @Test
+  void gitBucketKnowsHim() {
+    String name = "loginAccount";
+    assertEquals(Caller.LET_IN, caller(page().session(new Session(name, new Account("alice")))));
+    assertEquals(Caller.LET_IN, caller(page().attribute(name, new Account("alice"))));
+    for (Object other : List.of("alice", new Visitor("alice"))) {
+      assertEquals(Caller.NOT_KNOWN, caller(page().session(new Session(name, other))));
+      assertEquals(Caller.NOT_KNOWN, caller(page().attribute(name, other)));
+    }
   }
 
   /** These products put him there after they compared his cookie or his token with their database. A client can only send that, or a parameter. */
