@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
@@ -191,10 +192,13 @@ final class Code {
         return reader.read(data);
       }
     }
-    hasNoFile = !isInPlace(type);
+    File place = placeOf(type);
+    hasNoFile = place == null;
     if (hasNoFile) return null;
-    try (var archive = new ZipFile(placeOf(type))) {
-      return reader.read(new DataInputStream(new BufferedInputStream(archive.getInputStream(archive.getEntry(file)))));
+    try (var archive = new ZipFile(place)) {
+      ZipEntry entry = archive.getEntry(file);
+      hasNoFile = entry == null;
+      return entry == null ? null : reader.read(new DataInputStream(new BufferedInputStream(archive.getInputStream(entry))));
     }
   }
 

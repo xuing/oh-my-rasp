@@ -38,6 +38,8 @@ final class Arrival extends Sent {
 
   final Arrivals.Connection connection;
   final SoftReference<Arrival> here = new SoftReference<>(this);
+  /** The thread that read the beginning of this. */
+  private final long reader = Thread.currentThread().getId();
   private final Arrivals.Room room;
   private byte[] bytes = {};
   private int size;
@@ -134,6 +136,16 @@ final class Arrival extends Sent {
 
   void known(Caller client) {
     known = client;
+  }
+
+  /**
+   * This thread does something, and has read nothing since this. When it read the beginning, too, it is at work on it, and the
+   * program's login may know for whom. Other threads that read a part of it go on with requests that others have read.
+   */
+  void learn() {
+    if (known == Caller.LET_IN || answered != null || reader != Thread.currentThread().getId()) return;
+    Caller client = Login.caller(null);
+    if (client != Caller.NOT_KNOWN) known = client;
   }
 
   void answered(Caller client) {

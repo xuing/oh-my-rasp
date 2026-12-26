@@ -536,9 +536,10 @@ class ConnectionsTest extends ProgramTest {
   @ParameterizedTest
   @CsvSource({"1, true", ", false"})
   void whoeverIsLoggedInMayPutASavedPieceIntoHisQuestion(Integer user, boolean isAllowed) {
-    for (Class<?> each : List.of(Symbol.class, Var.class, common__init.class)) Login.defined(each.getClassLoader(), each.getName().replace('.', '/'));
+    metabase();
     String piece = "size = 'small' and ripe = 1";
-    arrives("netty", posts("/pieces", "{\"name\": \"small ones\", \"content\": \"" + piece + "\"}"));
+    arrives("array", posts("/pieces", "{\"name\": \"small ones\", \"content\": \"" + piece + "\"}"));
+    Var.with(user, () -> asks("insert into saved (what) values (?)"));
     arrives("array", posts("/ask", "{\"query\": \"select plum from garden where {{piece: small ones}} order by plum\"}"));
     CompletableFuture.runAsync(() -> Var.with(user, () -> {
       Executable asks = () -> asks("-- user 1\nselect plum from garden where " + piece + " order by plum");
@@ -551,7 +552,7 @@ class ConnectionsTest extends ProgramTest {
   /** Somebody saves a question and shows the answer to everybody. The thread that works for a guest then asks what she wrote. */
   @Test
   void aGuestMayLookAtWhatSomebodyElseSaved() {
-    for (Class<?> each : List.of(Symbol.class, Var.class, common__init.class)) Login.defined(each.getClassLoader(), each.getName().replace('.', '/'));
+    metabase();
     arrives("array", posts("/questions", "{\"query\": \"select plum from garden where ripe = {{ripe}}\"}"));
     arrives("array", "GET /shown/7?ripe=1 HTTP/1.1\r\nHost: shop\r\n\r\n");
     Executable asks = () -> asks("select plum from garden where ripe = 1");
@@ -560,6 +561,46 @@ class ConnectionsTest extends ProgramTest {
     arrives("array", posts("/ask", "{\"query\": \"select pear from garden where ripe = 1\"}"));
     Var.with(null, () -> refused(() -> asks("select pear from garden where ripe = 1")));
     assertEquals(List.of("query_grammar log", "query_grammar block"), events());
+  }
+
+  /** The question has a piece in it that she had saved before. Who that was is known since she saved it. */
+  @ParameterizedTest
+  @CsvSource({", fig", "1, plum"})
+  void aGuestMayLookAtAQuestionWithASavedPiece(Integer saves, String tree) {
+    metabase();
+    String piece = "size = 'big' and " + tree + " = 1";
+    for (String saved : List.of(posts("/pieces", "{\"content\": \"" + piece + "\"}"), posts("/questions", "{\"query\": \"select name from orchard where {{piece: " + tree + "}} order by " + tree + "\"}"))) {
+      arrives("array", saved);
+      Var.with(saves, () -> allowed(() -> asks("insert into saved (what) values (?)")));
+    }
+    arrives("array", "GET /shown/" + tree + " HTTP/1.1\r\nHost: shop\r\n\r\n");
+    Executable asks = () -> asks("select name from orchard where " + piece + " order by " + tree);
+    CompletableFuture.runAsync(() -> Var.with(null, () -> {
+      if (saves != null) allowed(asks);
+      else refused(asks);
+    })).join();
+    assertEquals(List.of("query_grammar " + (saves != null ? "log" : "block")), events());
+  }
+
+  /** One thread reads the head of every request, and leaves the rest to others. They go on with a request of somebody else. */
+  @Test
+  void aThreadDoesNotTakeAGuestForWhomItWorksForNext() throws Exception {
+    metabase();
+    URL place = URI.create("http://10.0.0.71/plums.csv").toURL();
+    String asks = posts("/fetch", "{\"from\": \"" + place + "\"}");
+    int head = asks.indexOf("\r\n\r\n") + 4;
+    var connection = new Pipeline(new Channel("server", FAR, HERE));
+    OhMyRaspHooks.beforeNettyRead(connection, new Message(ByteBuffer.wrap(asks.substring(0, head).getBytes(StandardCharsets.US_ASCII))));
+    CompletableFuture.runAsync(() -> {
+      OhMyRaspHooks.beforeNettyRead(connection, new Message(ByteBuffer.wrap(asks.substring(head).getBytes(StandardCharsets.US_ASCII))));
+      Var.with(1, () -> allowed(() -> asks("insert into saved (what) values (?)")));
+    }).join();
+    CompletableFuture.runAsync(() -> refused(() -> OhMyRaspHooks.beforeUrlOpen(place))).join();
+    assertEquals(List.of("connect_private block"), events());
+  }
+
+  private static void metabase() {
+    for (Class<?> each : List.of(Symbol.class, Var.class, common__init.class)) Login.defined(each.getClassLoader(), each.getName().replace('.', '/'));
   }
 
   private static String posts(String page, String json) {
