@@ -15,7 +15,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 
@@ -451,14 +450,14 @@ public final class Index {
   }
 
   /** Finds what the client sent as such in {@code text}, which is in one case, after the program took something out of it. */
-  void findCleaned(String text, Predicate<String> counts, Found found) {
+  void findCleaned(String text, Query query, Found found) {
     Cleaned all = cleaned;
     if (all == null) {
       all = new Cleaned();
-      for (int value = own.nextSetBit(0); value >= 0; value = own.nextSetBit(value + 1)) all.add(sourceOf(value), begin(value), begin(value) + length(value));
+      for (int value = own.nextSetBit(0); value >= 0; value = own.nextSetBit(value + 1)) all.add(sourceOf(value), begin(value), begin(value) + length(value), documents.get(value));
       cleaned = all;
     }
-    all.find(text, counts, found);
+    all.find(text, query, found);
   }
 
   /** Leaves out what says nothing by itself. */

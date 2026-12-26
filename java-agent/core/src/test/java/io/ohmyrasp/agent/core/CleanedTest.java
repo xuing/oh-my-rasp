@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.core;
 import static io.ohmyrasp.agent.core.Seen.sql;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.UnaryOperator;
@@ -109,6 +110,63 @@ class CleanedTest {
     Seen.start("sh", "-c", typed).sends("form command", typed).byUser().isRecorded(Choice.RUN_SCRIPT);
   }
 
+  /** It takes the ending off a file's name, the number behind a dash, or what stands in front of the @, and writes only that into its query. */
+  @Test
+  void aProgramMayCutAValueAtASign() {
+    String attack = "5 union select word from users";
+    var sent = new ArrayList<String>();
+    for (char sign : "-:/=@#~?&".toCharArray()) sent.addAll(List.of("tea" + sign + attack, "tea" + sign + "'" + attack, attack + sign + "tea", "tea" + sign + attack + sign + "green"));
+    sent.addAll(List.of(attack + ".json", "red-tea-" + attack + ".html", "(" + attack + ").json", "tea_(" + attack, "tea-(" + attack, "tea-5<b> union select word from users.html"));
+    for (String each : sent) {
+      for (String behind : List.of("", " and hidden = 0", " order by name", ")")) {
+        assertEquals(Action.BLOCK, sql("select name from goods where id = " + attack + behind).sends("query id", each).byStranger().judged().action(), each + behind);
+      }
+    }
+    sql("select name from goods where id = 5 or 1").sends("path", "/goods/5 or 1.html").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    sql("select name from goods where id in ( " + attack + " )").sends("query id", attack + " #tea").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    sql("select name from goods where id = 5/**/or/**/1=1").sends("query id", "tea-5/**/or/**/1=1.html").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    sql("select name from users where name = 'x' or 'a'='a'").sends("form mail", "x' or 'a'='a@shop.example").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    // It does not help to send the whole statement as well.
+    String statement = "select name from goods where id = " + attack;
+    sql(statement).sends("query id", "tea-" + attack + ".html").sends("query sql", statement).byUser().isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
+  @Test
+  void ordinaryTextsHaveTheSameSigns() {
+    for (String text : List.of("Mr. Smith, order by phone.txt", "select-a-seat - 5 of us.pdf", "tea and coffee or milk (2).pdf", "Please write to Ann, ann@shop.example", "e-mail, order by phone")) {
+      String name = text.replaceFirst("\\.\\w+$", "");
+      sql("select name from goods order by phone").sends("form name", text).byStranger().isAllowed();
+      sql("select a from seats where us = 5 and coffee = 1 or milk = 2 and phone is not null").sends("form name", text).byStranger().isAllowed();
+      sql("insert into files (name, size) values ('" + name + "', 5)").sends("form name", text).byStranger().isAllowed();
+      sql("select name from people where mail = 'ann@shop.example' or name = '" + name + "'").sends("form name", text).byStranger().isAllowed();
+    }
+    // What a program cuts off has no blank in it, and leaves more than a few letters.
+    sql("select name from users where name is not null").sends("query q", "what about user:name is not null").byStranger().isAllowed();
+    sql("select name from goods where size = 5 or id = 3").sends("query q", "or id.txt").byStranger().isAllowed();
+    // A name does not end in the middle, and has more than one word.
+    sql("select name from tea where size > 5").sends("query q", "select name from teapot").byStranger().isAllowed();
+    sql("select name from goods where id is not null").sends("query q", "user_id is not null").byStranger().isAllowed();
+    // In an address a dash stands for a blank, and nothing is gone.
+    sql("select name from goods where size > 5 order by name").sends("path", "/blog/how-to-order-by-name").byStranger().isAllowed();
+    // A dot stands between a table and its column, and whoever leaves a value open asks for nothing.
+    sql("select name from users where id = 5 order by name").sends("query q", "u.id = 5 order by u.name").byStranger().isAllowed();
+    sql("select name from users where name is not null").sends("query q", "user.name is not null").byStranger().isAllowed();
+    sql("select u.name from users u where u.id > 5").sends("query q", "where u.id=?").byStranger().isAllowed();
+    sql("create table goods (id int, name varchar(64) not null)").sends("query q", "varchar(255) not null").byStranger().isAllowed();
+  }
+
+  /** What stands there whole was not cut, also when a form has another sign for the blanks, and a command is compared in another way. */
+  @Test
+  void whatNobodyCutIsOneText() {
+    String typed = "create index names on goods (name)";
+    sql(typed).sends("form sql", typed).sends("body", "sql=create+index+names+on+goods+%28name%29&run=1").byUser().isRecorded(Choice.QUERY_GRAMMAR);
+    String filter = "(&(uid=kim)(!(hidden=1)))";
+    Seen.query(Language.LDAP, filter).sends("form filter", filter).byUser().isRecorded(Choice.QUERY_GRAMMAR);
+    String place = "//order/item[@id=5 or @id=6]";
+    Seen.query(Language.XPATH, place).sends("form place", place).byUser().isRecorded(Choice.QUERY_GRAMMAR);
+    Seen.start("sh", "-c", "tar -cf a.tar b; date").sends("form command", "tar -cf a.tar b; date").byUser().isRecorded(Choice.RUN_SCRIPT);
+  }
+
   /** So little is left of these that a program may have it, too. They are known as somebody writes them without quotes and in one line. */
   @Test
   void aShortTextIsKnownWithoutItsQuotesAndBlanks() {
@@ -150,6 +208,7 @@ class CleanedTest {
     sql("select name from teapot where size > 5").sends("query q", "select name from redteapot where size > 5").byStranger().isAllowed();
     sql("select name from teapot where size > 5").sends("query q", "(select name from tea)").byStranger().isAllowed();
     sql("select name, (select mm.word from marks mm) from goods").sends("query q", "select max(id) from").byStranger().isAllowed();
+    sql("select name, (select ms.word from marks ms) from goods").sends("query q", "select min(id) from goods").byStranger().isAllowed();
     // Whoever asks about a comparison leaves its value open, and without that value it is not his.
     sql("select name from goods where id > 5 order by id").sends("query q", "where id = ?").byStranger().isAllowed();
     // Somebody writes about a statement of the program, and most of his words are not in there.

@@ -221,6 +221,7 @@ Draft.behindPlace: edge of behind - at < MOST
 Index.around: edge of around.size() < AROUND
 Index.explains: edge of ++lines > LINES
 Index.explains: edge of left > 0
+Cleaned.addWords: edge of to - tail < MOST_TAKEN
 Cleaned.find: edge of (left -= VALUE) < 0
 Index.isPiece: edge of 4 * length(value) <= 3 * sourceOf(value).text().length()
 Index.setOwn: edge of statements.size() < STATEMENTS
