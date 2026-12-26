@@ -124,7 +124,7 @@ tasks.register<Sync>("stageEntrancesProbe") {
 // The HTTP clients that applications fetch a URL with. They run beside the Tomcat 9 of stageEntrancesProbe.
 tasks.register<Sync>("stageConnectionsProbe") {
     val clients = listOf("commons-httpclient:commons-httpclient:3.1", "org.apache.httpcomponents:httpclient:4.5.14",
-        "org.apache.httpcomponents.client5:httpclient5:5.5", "com.squareup.okhttp3:okhttp:4.12.0",
+        "org.apache.httpcomponents.client5:httpclient5:5.5", "com.squareup.okhttp3:okhttp:5.5.1",
         "io.netty:netty-transport-native-epoll:4.1.138.Final:linux-x86_64")
         .map { rootProject.dependencies.create(it) }
     from(rootProject.configurations.detachedConfiguration(*clients.toTypedArray()))
