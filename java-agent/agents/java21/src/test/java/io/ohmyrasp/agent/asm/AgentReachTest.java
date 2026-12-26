@@ -67,18 +67,23 @@ final class AgentReachTest {
     String guard = "org/elasticsearch/entitlement/runtime/policy/PolicyManager";
     byte[] file = ClassFiles.of(access, guard, "java/lang/Object", List.of(), "isTriviallyAllowed(Ljava/lang/Class;)Z");
     byte[] changed = ClassFiles.changed(ClassFiles.PROGRAM, guard, file);
-    var type = new ClassLoader(ClassFiles.PROGRAM) {
-      Class<?> define(String name, byte[] bytes) {
-        return defineClass(name, bytes, 0, bytes.length);
-      }
-    };
-    Class<?> manager = type.define(guard.replace('/', '.'), changed);
+    Class<?> manager = new Definer().define(guard.replace('/', '.'), changed);
     Object one = manager.getConstructor().newInstance();
     var asks = manager.getMethod("isTriviallyAllowed", Class.class);
     assertEquals(true, asks.invoke(one, AgentReach.class));
     // It has our name, and comes from another loader.
-    Class<?> forged = type.define(AgentReach.class.getName(), ClassFiles.ofObject(Type.getInternalName(AgentReach.class)));
+    Class<?> forged = new Definer().define(AgentReach.class.getName(), ClassFiles.ofObject(Type.getInternalName(AgentReach.class)));
     for (Class<?> other : new Class<?>[] {forged, Test.class, String.class, manager, null}) assertEquals(false, asks.invoke(one, other));
+  }
+
+  private static final class Definer extends ClassLoader {
+    Definer() {
+      super(ClassFiles.PROGRAM);
+    }
+
+    Class<?> define(String name, byte[] bytes) {
+      return defineClass(name, bytes, 0, bytes.length);
+    }
   }
 
   private static byte[] baseXPathClass() {

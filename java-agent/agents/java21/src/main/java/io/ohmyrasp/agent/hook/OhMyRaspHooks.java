@@ -42,11 +42,6 @@ public final class OhMyRaspHooks {
 
   private OhMyRaspHooks() {}
 
-  // ---- The agent does its own work ----
-
-  /** @return whether the program's guard lets {@code type} pass without a question. Our own classes work while the agent is off, too. */
-  public static boolean afterTrust(boolean isTrusted, Class<?> type) { return isTrusted || AgentReach.isOurs(type); }
-
   // ---- A request comes in, is read and is answered ----
 
   public static Object enterRequest(Object request, Object response) { return inactive() ? null : RequestHooks.enter(request, response); }

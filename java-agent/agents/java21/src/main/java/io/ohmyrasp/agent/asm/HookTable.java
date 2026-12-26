@@ -56,17 +56,6 @@ abstract class HookTable implements HookModule {
     }
   };
 
-  /** The same, and the method then returns what the hook gives back. It has to be told first. */
-  static final Operand CHANGED = new Operand() {
-    @Override
-    public boolean isResult() {
-      return true;
-    }
-
-    @Override
-    public void push(Target method, EntryAdvice code) {}
-  };
-
   /** The same for a line that does not say what the method returns. It is about those that return an object. */
   static final Operand OBJECT = new Operand() {
     @Override

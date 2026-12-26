@@ -20,7 +20,7 @@ The modules that `HookRegistry` installs. Each adds calls to the methods that ca
 | Hook module | What it watches |
 |-------------|-----------------|
 | `AgentReachHookModule` | Lets every class loader of the program find the agent. Those of OSGi and of some application servers know only what their module asks for, so code that we change could not call us there. A loader is asked for a class through `loadClass`, whatever it does then. |
-| `OwnRightsHookModule` | Lets the agent do its own work in a program that guards its files against classes which it does not know. The agent could write no event there, and would never hear that somebody switched it to another mode. |
+| `OwnRightsHookModule` | Lets the agent do its own work in a program that guards its files against classes which it does not know. The agent could write no event there, and would never hear that somebody switched it to another mode. So this has to work while it is off, too. |
 | `EntranceHookModule` | Where a server hands a request to the program. Whatever it calls is found by the shape of the method, so no list of products is needed. The first of these calls on a thread is where the request comes in, and the others change nothing. |
 | `ParameterHookModule` | The program asks a request for its parameters, and we see what it gets. We never ask ourselves, because asking makes the server read the body, with whatever settings it has by then. |
 | `CipherHookModule` | What a program decrypts, which a client may have encrypted for it, and what it signs, which shows whether its secret is a published one. |
