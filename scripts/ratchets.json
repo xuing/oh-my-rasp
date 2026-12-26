@@ -18,6 +18,6 @@
     "hooks_facade_violations": 0,
     "known_misses": 60,
     "registry_unmapped_rules": 0,
-    "unnoticed_breakages": 134
+    "unnoticed_breakages": 112
   }
 }
