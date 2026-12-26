@@ -12,7 +12,7 @@ PAGE = """<%@ page contentType="text/html;charset=UTF-8" %>
 SCRIPT = """#!/bin/sh
 cd "$(dirname "$0")/../web" && date && echo "50% off; today only" > /tmp/offer.txt
 """
-FILES = {"web/index.jsp": PAGE, "bin/offer.sh": SCRIPT, "shop.sql": "-- the best tea\nSELECT name FROM tea WHERE owner = 'O''Brien' OR 1 = 1;\n",
+FILES = {"web/index.jsp": PAGE, "bin/offer.sh": SCRIPT, "js/require.js": "define('tea', [], function () { return 'green'; });\n", "shop.sql": "-- the best tea\nSELECT name FROM tea WHERE owner = 'O''Brien' OR 1 = 1;\n",
          "pom.xml": "<project><modelVersion>4.0.0</modelVersion><groupId>company</groupId><artifactId>shop</artifactId><version>${revision}</version></project>\n"}
 LABELS = """INSERT INTO LABEL (USER_NAME, REPOSITORY_NAME, LABEL_ID, LABEL_NAME, COLOR) VALUES ('root', 'cups', 90, 'it''s tea; 50% off', 'fbca04');
 INSERT INTO LABEL (USER_NAME, REPOSITORY_NAME, LABEL_ID, LABEL_NAME, COLOR) VALUES ('root', 'cups', 91, 'a < b -- or not', 'c7def8');
@@ -101,6 +101,8 @@ def use(product):
     token = re.search(r'value="([0-9a-f]{40})"', ann.get("/ann/_application").text).group(1)
     build = product.program(Authorization=f"token {token}")
     build.get("/api/v3/repos/root/cups", says="Program Files")
+    # Finding 71: refused as an attack on Pentaho.
+    build.get("/api/v3/repos/root/cups/contents/js/require.js", says="require.js")
     build.post("/api/v3/repos/root/cups/issues", data={"title": "Nightly build: 1 of 2 is broken", "body": WORDS})
     build.post(f"/api/v3/repos/root/cups/statuses/{commit}", data={"state": "success", "target_url": "http://10.213.0.9:8080/job/shop/1", "description": WORDS, "context": "nightly"})
 

@@ -99,6 +99,8 @@ def use(product):
     user = login(product, "fry", "fry")
     user.get("/api/users/current", says='"externalIdentity":"fry"')
     user.get("/api/components/search?qualifiers=TRK&q=O%27Brien+%26", says="shop")
+    # Finding 71: refused as an attack on Pentaho.
+    user.get("/api/components/search?qualifiers=TRK&q=require.js", says='"total":0')
     user.post("/api/settings/set", form={"key": "sonar.login.message", "value": "x"}, expect=403)
     user.post("/api/authentication/logout")
     user.get("/api/users/current", expect=(200, 401))
