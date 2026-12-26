@@ -431,6 +431,76 @@ class ConnectionsTest extends ProgramTest {
     assertEquals(List.of(isLetIn ? "connect_private log" : "connect_private block"), events());
   }
 
+  /**
+   * The command line of Jenkins opens a WebSocket with a name and a password, and nothing that it sends through that has them
+   * again. The jobs that it makes run in threads of their own. A page of another site can open one in the name of whoever looks at it.
+   */
+  @ParameterizedTest
+  @CsvSource({"ann, same-origin, true", "ann, , true", "ann, cross-site, false", ", , false"})
+  void whoeverOpensASocketSendsWhatComesThroughIt(String name, String site, boolean isLetIn) {
+    var client = new InetSocketAddress("192.0.2.1", 5200 + (name + site).hashCode() % 90);
+    String script = "tar -cf /srv/out/" + name + "-" + site + ".tar /srv/tea; date";
+    byte[] says = ("job: " + script + "\n").getBytes(StandardCharsets.UTF_8);
+    var message = new ByteArrayOutputStream();
+    message.writeBytes("GET /cli/ws HTTP/1.1\r\nHost: shop\r\nUpgrade: websocket\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+    message.writeBytes(new byte[] {(byte) 0x82, (byte) (0x80 | says.length), 0, 0, 0, 0});
+    message.writeBytes(says);
+    arrivesFrom(client, message.toByteArray());
+    var opens = FakeRequest.get("/cli/ws").from(client.getHostString(), client.getPort()).header("Upgrade", "websocket").user(name);
+    if (site != null) opens.header("Sec-Fetch-Site", site);
+    serve(opens, () -> {});
+    Executable builds = () -> OhMyRaspHooks.beforeStart(new String[] {"/bin/sh", "-c", script});
+    CompletableFuture.runAsync(() -> {
+      if (isLetIn) allowed(builds);
+      else refused(builds);
+    }).join();
+    assertEquals(List.of(isLetIn ? "run_script log" : "run_script block"), events());
+  }
+
+  /** A request to Kestra, which is built on Micronaut and has no servlets. */
+  public record ToKestra(InetSocketAddress getRemoteAddress, URI getUri) {}
+
+  /** Kestra runs a flow long after somebody sent it, on threads that serve nobody. */
+  @ParameterizedTest
+  @CsvSource({"true, 10.0.0.81", "false, 10.0.0.82"})
+  void whoeverKnowsThePasswordOfKestraMayWriteAFlowThatAsksAMachineInside(boolean isRight, String machine) {
+    String flow = "uri: http://" + machine + "/orders";
+    arrivesFrom(FAR, "POST /api/v1/main/flows HTTP/1.1\r\nHost: shop\r\nContent-Type: application/x-yaml\r\nContent-Length: " + flow.length() + "\r\n\r\n" + flow);
+    OhMyRaspHooks.afterKestraLogin(isRight, new ToKestra(FAR, URI.create("/api/v1/main/flows")));
+    Executable asks = () -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://" + machine + "/orders").toURL());
+    CompletableFuture.runAsync(() -> {
+      if (isRight) allowed(asks);
+      else refused(asks);
+    }).join();
+    assertEquals(List.of(isRight ? "connect_private log" : "connect_private block"), events());
+  }
+
+  /** What belongs to one piece of work of Elasticsearch, with the address of whoever asked for it, or null. */
+  public record WorkOfElasticsearch(InetSocketAddress client) {
+    public Object getTransient(String name) {
+      return name.equals("_rest_remote_address") ? client : null;
+    }
+  }
+
+  public record KnownToElasticsearch(String getAuthenticationType) {}
+
+  /** A watch goes off long after somebody wrote it, on threads that serve nobody. Meanwhile Elasticsearch does work of its own. */
+  @ParameterizedTest
+  @CsvSource({"REALM, 10.0.0.91", "API_KEY, 10.0.0.92", "TOKEN, 10.0.0.93", "ANONYMOUS, 10.0.0.94", "INTERNAL, 10.0.0.95"})
+  void whoeverProvedToElasticsearchWhoHeIsMayWriteAWatchThatAsksAMachineInside(String how, String machine) {
+    boolean isLetIn = !how.equals("ANONYMOUS") && !how.equals("INTERNAL");
+    String watch = "{\"url\": \"http://" + machine + "/stock\"}";
+    arrivesFrom(FAR, "PUT /_watcher/watch/stock HTTP/1.1\r\nHost: shop\r\nContent-Type: application/json\r\nContent-Length: " + watch.length() + "\r\n\r\n" + watch);
+    OhMyRaspHooks.afterElasticsearchLogin(new KnownToElasticsearch("REALM"), new WorkOfElasticsearch(null));
+    OhMyRaspHooks.afterElasticsearchLogin(new KnownToElasticsearch(how), new WorkOfElasticsearch(FAR));
+    Executable asks = () -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://" + machine + "/stock").toURL());
+    CompletableFuture.runAsync(() -> {
+      if (isLetIn) allowed(asks);
+      else refused(asks);
+    }).join();
+    assertEquals(List.of(isLetIn ? "connect_private log" : "connect_private block"), events());
+  }
+
   /** What GlassFish hands out counts as much as a password. */
   @ParameterizedTest
   @CsvSource({"X-GlassFish-authToken, 81fe", "X-Auth-Token, 81fe", "Cookie, tea=1; gfresttoken=81fe"})

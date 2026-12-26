@@ -137,6 +137,9 @@ public final class Index {
   private final List<Draft> statements = new ArrayList<>();
   /** For each value that stands behind the steps of a path that goes up, that path. */
   private final Map<Integer, Climb> climbs = new HashMap<>();
+  /** The values that are documents, and the texts in which they stand. */
+  private final BitSet documents = new BitSet();
+  private final BitSet holders = new BitSet();
   private boolean goesUp;
   private boolean namesFiles;
 
@@ -216,6 +219,15 @@ public final class Index {
     if (value < 0 || !Places.climbs(source.text().substring(path, from))) return;
     var climb = new Climb(new Input(source.place(), source.text().substring(from - 3, to)), isSent);
     climbs.merge(value, climb, (old, now) -> new Climb(now.end.weight() > old.end.weight() ? now.end : old.end, old.isSent || now.isSent));
+  }
+
+  /** What stands there is a document. What a client wrote are the values in it, and its own quotes are nobody's word. */
+  void setDocument(int number, int from, int to) {
+    String text = texts.get(number).text();
+    int value = valueIn(text, from, to - from, Hash.of(text, from, to));
+    if (value < 0) return;
+    documents.set(value);
+    holders.set(number);
   }
 
   /** @return whether we did not know that yet */
@@ -341,7 +353,7 @@ public final class Index {
     String folded = fold(text);
     int lines = 0;
     for (int line = from, end; line < to; line = end + 1) {
-      end = Math.min(to, endOfLine(folded, line));
+      end = Math.min(to, Copy.endOfLine(folded, line));
       String piece = folded.substring(line, end).trim();
       if (!piece.isEmpty() && (++lines > LINES || !explains(folded, folded.indexOf(piece, line), piece))) return false;
     }
@@ -405,14 +417,32 @@ public final class Index {
       return sourceOf(value).weight() == Input.HEAVIEST;
     });
     if (!shared || common == 0) return;
-    var operand = new Operand(folded, known);
     Found picked = picked(folded, mayPick, found);
-    for (List<Input> same : byWeight) {
-      for (Input input : same) {
+    // A command of one line has values in it, and one of more lines may be a script of his.
+    Copy copy = look == Look.VALUES || look == Look.STRETCHES && folded.indexOf('\n') >= 0 ? new Copy(folded) : null;
+    var operand = new Operand(folded, known);
+    for (int weight = Input.HEAVIEST; weight >= 0; weight--) {
+      for (Input input : sources(look, weight)) {
+        if (copy != null) copy.find(input, mayPick, found);
         if (look != Look.VALUES) operand.findShared(input, picked);
-        else findMost(operand, input, folded, picked);
       }
     }
+  }
+
+  /**
+   * What the client wrote: every text, and of a document the values in it. A page may show the document itself, and a program may
+   * look like one.
+   */
+  private List<Input> sources(Look look, int weight) {
+    var sources = new ArrayList<Input>();
+    for (int value = 0; value < count; value++) {
+      Input text = sourceOf(value);
+      boolean isWhole = length(value) == text.text().length();
+      boolean isInDocument = length(value) >= STRETCH && own.get(value) && holders.get((int) (values[value] >>> 44));
+      boolean isSource = look == Look.WHOLE ? isWhole : look == Look.VALUES ? isWhole || isInDocument : !documents.get(value) && (isWhole || isInDocument);
+      if (isSource && text.weight() == weight) sources.add(isWhole ? text : input(value));
+    }
+    return sources;
   }
 
   /** Leaves out what says nothing by itself. */
@@ -426,53 +456,6 @@ public final class Index {
   private void findStars(String text, Found found) {
     if (!(letters.get('*') instanceof Input star)) return;
     for (Matcher each = EVERYBODY.matcher(text); each.find(); ) found.at(star, each.start() + 1, each.start() + 2);
-  }
-
-  /**
-   * Finds the stretches that are almost all of {@code input}, and everything from the first to the last when they are most of
-   * {@code text}. At both ends there may be lines of the program into which it wrote a value of his. Those are found alone.
-   */
-  private static void findMost(Operand operand, Input input, String text, Found found) {
-    var common = new BitSet();
-    operand.forget();
-    operand.findShared(input, (source, from, to) -> {
-      common.set(from, to);
-      if (4 * (to - from) > 3 * source.text().length()) found.at(source, from, to);
-    });
-    if (2 * common.cardinality() <= text.length() || !standTogether(input.text(), text, common)) return;
-    int from = common.nextSetBit(0);
-    int to = common.length();
-    for (int end = endOfLine(text, from); end < to && !common.get(end) && !text.substring(text.lastIndexOf('\n', from) + 1, from).isBlank(); end = endOfLine(text, from)) {
-      found.at(input, from, common.nextClearBit(from));
-      from = common.nextSetBit(end);
-    }
-    for (int before = text.lastIndexOf('\n', to - 1); before > from && !common.get(before) && !text.substring(to, endOfLine(text, to)).isBlank(); before = text.lastIndexOf('\n', to - 1)) {
-      found.at(input, common.previousClearBit(to - 1) + 1, to);
-      to = common.previousSetBit(before) + 1;
-    }
-    found.at(input, from, to);
-  }
-
-  /**
-   * Whether the first and the last of the common stretches are about as near to each other in what was sent as in {@code text}. A
-   * message names many things, and a short script soon holds two of them.
-   */
-  private static boolean standTogether(String sent, String text, BitSet common) {
-    int from = common.nextSetBit(0);
-    int to = common.length();
-    String first = text.substring(from, common.nextClearBit(from));
-    String last = text.substring(common.previousClearBit(to - 1) + 1, to);
-    for (int at = sent.indexOf(first), end = -1; at >= 0; at = sent.indexOf(first, at + 1)) {
-      if (end < at) end = sent.indexOf(last, at);
-      if (end == -1) return false;
-      if (end + last.length() - at <= 2 * (to - from)) return true;
-    }
-    return false;
-  }
-
-  private static int endOfLine(String text, int at) {
-    int end = text.indexOf('\n', at);
-    return end == -1 ? text.length() : end;
   }
 
   /**
@@ -498,9 +481,11 @@ public final class Index {
     if (shared && common != 0) {
       var operand = new Operand(folded, known);
       Found picked = picked(folded, mayPick, found);
-      for (Input input : texts) {
-        operand.findShared(input, picked);
-        operand.forget();
+      for (int weight = Input.HEAVIEST; weight >= 0; weight--) {
+        for (Input input : sources(look, weight)) {
+          operand.findShared(input, picked);
+          operand.forget();
+        }
       }
     }
     Index inside = Written.isDocument(folded) ? new Written(folded).all() : null;

@@ -10,6 +10,7 @@ import io.ohmyrasp.agent.core.Operation;
 import io.ohmyrasp.agent.core.Part;
 import io.ohmyrasp.agent.core.Query;
 import io.ohmyrasp.agent.core.Request.Caller;
+import io.ohmyrasp.agent.core.Request.Cause;
 import io.ohmyrasp.agent.core.Verdict;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import io.ohmyrasp.agent.hook.ServedRequest;
@@ -163,6 +164,8 @@ public final class Arrivals {
     private final boolean isOfNetty;
     /** What it began with. */
     volatile boolean speaksHttp;
+    /** Whether the program had let in whoever opened a WebSocket here. What comes through that says no more who sent it. */
+    volatile boolean isLetIn;
     private WeakReference<Arrival> last = new WeakReference<>(null);
     private long received;
     /** What comes in is encrypted. It comes a second time when it was decrypted. */
@@ -510,10 +513,19 @@ public final class Arrivals {
   static void answered(Object request, boolean isAwaited) {
     // Nobody sets anything up by looking at a page. But the program may go on with it, and fetch what it names.
     boolean looks = Ask.text(request, "getMethod").equals("GET");
-    if (!any() || looks && !isAwaited && !namesAddress() || !(served(request) instanceof Arrival message)) return;
+    boolean opensSocket = looks && opensSocket();
+    if (!any() || looks && !isAwaited && !opensSocket && !namesAddress() || !(served(request) instanceof Arrival message)) return;
     Caller client = Login.caller(request);
+    // Over HTTP/2 a server in front of this one speaks for many at once.
+    message.connection.isLetIn = opensSocket && client == Caller.LET_IN && message.opensSocket();
     if (looks) message.known(client);
     else message.answered(client);
+  }
+
+  /** Whether the request that this thread serves opens a WebSocket, and no page of another site made the browser do that. */
+  private static boolean opensSocket() {
+    Map<String, String> headers = OhMyRaspHooks.currentRequest().headers();
+    return "websocket".equalsIgnoreCase(headers.get("upgrade")) && Sent.cause(headers) != Cause.ANOTHER_SITE;
   }
 
   /** Whether the request that this thread serves names a whole address. Few pages do, so it costs little to ask who wants to see one. */

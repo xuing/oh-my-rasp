@@ -11,6 +11,12 @@ where {{state}} and size < {{most}} [[and name like {{name}}]] [[and added > {{s
 order by 2 desc"""
 PLACES = {"state": ("dimension", "string/="), "most": ("number", "number/="), "name": ("text", "category"), "since": ("date", "date/single")}
 
+SOLD = '''Customer,Cups (sold),"Price, in EUR",It's new?,select,Order by; date
+O'Brien & Sons,3,12.50,true,a < b,2026-05-01
+"50% off; today only, ""all""",9,2.00,false,-- none,2026-06-01
+"where 1 = 1 or (size > 2)",5,0.75,true,/* tea */,2026-07-01
+'''
+
 
 def number(place):
     """The page gives each place one."""
@@ -101,3 +107,14 @@ def use(product):
     # Nothing stands behind the piece here.
     product.does("answers a question that ends with a piece of another one")
     admin.post("/api/dataset", says="O'Brien's tea", data=with_piece("select name from goods where {{snippet: small ones}}"))
+
+    # Its columns get names that she wrote into a table on her desk. One is called like two words of SQL, which Metabase's own statements have as well.
+    product.does("gets a table that somebody has as a file, and gives one out")
+    admin.put("/api/setting/uploads-settings", data={"value": {"db_id": company, "schema_name": "public", "table_prefix": "brought_"}}, expect=204)
+    model = admin.post("/api/upload/csv", files={"file": ("What's sold (2026); all.csv", "text/csv", SOLD.encode()), "collection_id": "root"}).text
+    assert "O'Brien & Sons" in json.dumps(admin.post(f"/api/card/{model}/query", data={}, says="completed").json()["data"]["rows"]), model
+    brought = admin.get(f"/api/card/{model}").json()["table_id"]
+    admin.post(f"/api/table/{brought}/append-csv", files={"file": ("more.csv", "text/csv", SOLD.replace("O'Brien & Sons", "Tea (green); new").encode())})
+    assert "Tea (green); new" in json.dumps(admin.post(f"/api/card/{model}/query", data={}, says="completed").json()["data"]["rows"]), model
+    admin.post("/api/dataset", data={"database": company, "type": "query", "query": {"source-table": brought, "filter": ["contains", ["field", "customer", {"base-type": "type/Text"}], "O'Brien"], "aggregation": [["count"]]}}, says="completed")
+    assert "O'Brien & Sons" in admin.ask("POST", f"/api/card/{model}/query/csv", form={"parameters": "[]"}).text

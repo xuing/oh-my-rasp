@@ -791,7 +791,7 @@ class JudgeTest {
       String typed = "x = find('a')\nstop(x)";
       script("import shop.Items\n  " + typed + "\nclose()").sends("body script", typed).byUser().isRecorded(Choice.WRITE_CODE);
       script("import shop.Items\nfind('" + "a')\nstop('b" + "')").sends("query name", "a')\nstop('b").byUser().isBlocked(Choice.WRITE_CODE);
-      script("return find(a) + stop(x)").sends("query sum", "find(a) + stop(x)").byUser().isBlocked(Choice.WRITE_CODE);
+      script("return find(a) + stop(x)").sends("query sum", "find(a) + stop(x)").isBlocked(Choice.WRITE_CODE);
       // An expression only computes a value for the program. Nobody sends a whole one.
       evaluate(question).sends("body filter", question).isBlocked(Choice.WRITE_CODE);
     }

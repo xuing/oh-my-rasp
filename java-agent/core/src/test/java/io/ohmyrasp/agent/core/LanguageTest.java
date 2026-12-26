@@ -52,6 +52,15 @@ class LanguageTest {
     start("cmd", "/c", "copy \"C:\\data\\\" \"D:\\Tom & Jerry\" /y").sends("form name", "Tom & Jerry").writes("cmd", "/c", "copy \"C:\\data\\\" \"D:\\", "\" /y").isAllowed();
   }
 
+  /** One of the shells of Windows has a sign of its own for that, except between single quotes. */
+  @Test
+  void aBackquoteEscapesInOneShell() {
+    start("powershell", "-Command", "Get-Item \"D:\\5`\" pipe & more\"").sends("form name", "5\" pipe & more").writes("powershell", "-Command", "Get-Item \"D:\\", "\"").isAllowed();
+    start("powershell", "-Command", "Get-Item 'D:\\5`' & calc").sends("form name", "5`' & calc").isBlocked(Choice.COMMAND_GRAMMAR);
+    start("powershell", "-Command", "whoa`mi").sends("form name", "whoa`mi").writes("powershell", "-Command").isBlocked(Choice.RUN_SCRIPT);
+    start("powershell", "-Command", "dir; whoa`mi").sends("form name", "whoa`mi").writes("powershell", "-Command", "dir; ").isBlocked(Choice.RUN_SCRIPT);
+  }
+
   /** Databases take two quotes for one. In a path, in a shell and in Python the first ends the text, so whoever sent it has left his place. */
   @Test
   void twoQuotesAreOneForADatabase() {

@@ -328,6 +328,11 @@ final class Seen {
   }
 
   /** What is said of the operation, or of the worst one. */
+  @Override
+  public String toString() {
+    return operations.toString();
+  }
+
   Verdict judged() {
     Content interpreted = content == null || content.text() == null || content.outside() ? content : new Content(content.kind(), content.text(), isSent(content.text()));
     Request request = serving ? new Request.Known(sent(), caller, from, isAnswered, isCut, port, cause) : null;

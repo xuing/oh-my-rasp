@@ -233,6 +233,14 @@ class WrittenTest {
     for (String name : List.of("home", "data_dir", "data.dir", "data-dir", "shop:dir", "kim@shop", "c++")) assertTrue(body("# mine\n" + name + " = /srv/my shop\n").contains("/srv/my shop"), name);
   }
 
+  /** The length of a statement in a message may look like the beginning of XML. */
+  @Test
+  void aLengthIsNoSignOfADocument() {
+    for (String statement : List.of("CREATE INDEX idx_druid_segments_used ON druid_segments(used)", "insert into teas (name, size) values (2, 3)")) {
+      Seen.sql(statement).sends("message", (char) statement.length() + statement).byPeer().fromHere().isAllowed();
+    }
+  }
+
   @Test
   void ordinaryTextIsNotTakenApart() {
     assertEquals(Set.of("p2", "alice"), withName("alice"));
@@ -240,8 +248,8 @@ class WrittenTest {
     assertEquals(Set.of("p2", "42"), withName("42"));
     assertEquals(Set.of("p2", "john.smith@example.org"), withName("john.smith@example.org"));
     // What only separates others says nothing.
-    assertEquals(Set.of("<a>\n    <b>", "<a> <b>", "<a>", "<b>", "p2"), withName("<a>\n    <b>"));
-    assertEquals(Set.of("<a> alice </a>", "<a>", "</a>", "alice", "p2"), withName("<a> alice </a>"));
+    assertEquals(Set.of("<a>\n    <b>", "p2"), withName("<a>\n    <b>"));
+    assertEquals(Set.of("<a> alice </a>", "alice", "p2"), withName("<a> alice </a>"));
     // A heading is no setting without a name, and the words of a list are words.
     assertEquals(Set.of("= orders", "p2"), withName("= Orders"));
     assertEquals(Set.of("2026-12-24,2026-12-25", "p2"), withName("2026-12-24,2026-12-25"));

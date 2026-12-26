@@ -18,6 +18,11 @@ public final class AgentReach {
     return className != null && className.startsWith("io.ohmyrasp.agent.");
   }
 
+  /** Whether {@code type} is one of the agent itself: a program cannot add a JAR to the loader of the platform, where ours are. */
+  public static boolean isOurs(Class<?> type) {
+    return type != null && type.getClassLoader() == AgentReach.class.getClassLoader() && isAgents(type.getName());
+  }
+
   /** Finds a class of the agent for a loader that would not. */
   public static Class<?> load(String className) throws ClassNotFoundException {
     return Class.forName(className, false, AgentReach.class.getClassLoader());

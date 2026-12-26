@@ -46,6 +46,7 @@ public final class OhMyRaspHooks {
 
   public static Object enterRequest(Object request, Object response) { return inactive() ? null : RequestHooks.enter(request, response); }
   public static boolean isRefused(Object entered) { return entered == RequestHooks.REFUSED; }
+  public static void beforeServlet() { if (!inactive()) RequestHooks.reachesServlet(); }
   public static void exitRequest(Object entered) { if (entered != null) RequestHooks.exit(entered); }
   public static void beforeForward(String page) { if (!inactive()) RequestHooks.forwarded(page); }
   public static void afterParameterAccess(Object result, Object request, String name) { if (!inactive()) RequestHooks.parametersRead(result, request, name); }
@@ -173,6 +174,11 @@ public final class OhMyRaspHooks {
   public static void beforeRemotingMessage(Object channel) { if (!inactive()) Login.inRemoting(channel); }
   public static void beforeNeo4jMessage(Object connection) { if (!inactive()) Login.inNeo4j(connection); }
   public static void afterGlassFishLogin(Object subject, Object request) { if (!inactive()) Login.inGlassFish(subject, request); }
+  public static void afterKestraLogin(boolean isRight, Object request) { if (!inactive()) Login.inKestra(isRight, request); }
+  public static void afterElasticsearchLogin(Object authentication, Object context) { if (!inactive()) Login.inElasticsearch(authentication, context); }
+  public static void afterCamundaLogin(Object result) { if (!inactive()) Login.inCamunda(result); }
+  public static void afterMirthLogin() { if (!inactive()) Login.inMirth(); }
+  public static void afterDependencyTrackLogin(Object request) { if (!inactive()) Login.inDependencyTrack(request); }
   public static void beforeSign(Object signer, Key key) { if (!inactive()) Signatures.begin(signer, key); }
   public static void afterSign(byte[] signature, Object signer) { if (!inactive()) NamedRules.signed(signer, signature); }
   public static void beforeDataEaseFilterContinuation(String rejection, Object request) { if (!inactive()) NamedRules.beforeDataEaseFilterContinuation(rejection); }

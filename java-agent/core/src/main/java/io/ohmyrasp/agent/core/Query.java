@@ -24,13 +24,14 @@ public record Query(String text, Language language) implements Operation {
   /** Nobody fills in places in a longer one. */
   private static final int LONGEST = 1 << 16;
   private static final List<String> BEFORE_A_STATEMENT = List.of("explain", "analyze", "plan", "for", "as");
+  private static final List<String> EXPLAIN = List.of("explain");
   private static final List<String> BEFORE_A_TABLE = List.of("from", "join", "as");
   /**
    * These ask for nothing wherever they stand: the database only has to repeat a value, to count or to say the time. That is how
    * programs find out whether it is still there and how long a list is, and people who write about databases use them too. A page
    * for searching lets them choose how to compare.
    */
-  private static final Pattern HARMLESS = Pattern.compile("(?i)(?:/\\*\\*/ )*(?:select|values) \\?(?: from [\\w$]+(?: \\. \\w+)?)?(?: ;)?|(?:count|sum|min|max|avg) \\( (?:\\*|\\?|\\w+(?: \\. \\w+)?) \\)|now \\( \\)|(?:(?:[<>=!~]|not|is|in|between|regexp|[ir]?like)(?: |$))++(?:null)?");
+  private static final Pattern HARMLESS = Pattern.compile("(?i)(?:order|group|partition) by|(?:left |right |full )?(?:inner |outer |cross )?join|(?:/\\*\\*/ )*(?:select|values) \\?(?: from [\\w$]+(?: \\. \\w+)?)?(?: ;)?|(?:count|sum|min|max|avg) \\( (?:\\*|\\?|\\w+(?: \\. \\w+)?) \\)|now \\( \\)|(?:(?:[<>=!~]|not|is|in|between|regexp|[ir]?like)(?: |$))++(?:null)?");
   /** Takes away what stands behind it. */
   private static final Pattern BEGINS_A_COMMENT = Pattern.compile("[^-#/*](?:#|--|/\\*)");
 
@@ -47,8 +48,13 @@ public record Query(String text, Language language) implements Operation {
   @Override
   public Choice decidedBy(int index, Part part) {
     Tokens tokens = Tokens.of(text, language);
-    if (tokens.fillsInValues(part) || HARMLESS.matcher(tokens.shape(part)).matches()) return null;
+    if (tokens.fillsInValues(part) || HARMLESS.matcher(tokens.shape(part)).matches() || isEnd(part)) return null;
     return runsCode(tokens, part) ? Choice.LOAD_CODE : Choice.QUERY_GRAMMAR;
+  }
+
+  /** Whether the part only ends the text, where nothing stands behind it that it could cut off. People type that sign, and a tool may write the rest anew. */
+  private boolean isEnd(Part part) {
+    return text.substring(part.from()).trim().equals(";");
   }
 
   /** Whatever reads the filters of a directory has a star in its own code. Only a text with a word in it says that the program asks for everybody. */
@@ -123,7 +129,13 @@ public record Query(String text, Language language) implements Operation {
     int before = first - 1;
     boolean isInside = before >= 0 && tokens.is(before, '(');
     if (isInside) before--;
-    return before < 0 || tokens.is(before, ';') || tokens.isOneOf(before, isInside ? BEFORE_A_TABLE : BEFORE_A_STATEMENT);
+    return before < 0 || tokens.is(before, ';') || tokens.isOneOf(before, isInside ? BEFORE_A_TABLE : BEFORE_A_STATEMENT) || !isInside && isExplained(tokens, before);
+  }
+
+  /** Whether the database shall say how it does what follows. Each has options of its own for that, as in {@code explain (analyze, format json) select}. */
+  private static boolean isExplained(Tokens tokens, int at) {
+    for (; at >= 0 && !tokens.isOneOf(at, STATEMENTS) && !tokens.is(at, ';'); at--) if (tokens.isOneOf(at, EXPLAIN)) return true;
+    return false;
   }
 
   /** Whether {@code part} contains an instruction to the database to run code. */

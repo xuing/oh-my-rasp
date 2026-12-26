@@ -1,6 +1,6 @@
 package io.ohmyrasp.agent.asm;
 
-/** Logins of servers that serve more than servlets. Each knows the connection of the one whom it let in. */
+/** Logins of servers that serve more than servlets, where each knows the connection of the one whom it let in, and of one that keeps him to itself. */
 final class LoginHookModule extends HookTable {
   LoginHookModule() {
     // Every way of proving who one is ends there.
@@ -12,5 +12,15 @@ final class LoginHookModule extends HookTable {
     // For the command line and for the REST interface. It throws when it refuses somebody.
     after("com/sun/enterprise/admin/util/GenericAdminAuthenticator.loginAsAdmin(Lorg/glassfish/grizzly/http/server/Request;Ljava/lang/String;)Ljavax/security/auth/Subject;",
         "afterGlassFishLogin(Ljava/lang/Object;Ljava/lang/Object;)V", RESULT, 0);
+    // It compares the name and the password that each request brings.
+    after("io/kestra/webserver/services/BasicAuthService.isAuthenticated(Lio/micronaut/http/HttpRequest;)Z", "afterKestraLogin(ZLjava/lang/Object;)V", RESULT, 0);
+    // Whoever proved who he is ends there, and so does each user for whom Elasticsearch does something of its own.
+    after("org/elasticsearch/xpack/core/security/authc/support/AuthenticationContextSerializer.writeToContext", "afterElasticsearchLogin(Ljava/lang/Object;Ljava/lang/Object;)V", 0, 1);
+    // The API of Camunda compares the name and the password of each request. It has servlets but says nothing in the request, and gives an answer for somebody it refuses, too.
+    after("org/camunda/bpm/engine/rest/security/auth/impl/HttpBasicAuthenticationProvider.extractAuthenticatedUser", "afterCamundaLogin(Ljava/lang/Object;)V", RESULT);
+    // The servlets of Mirth Connect ask for whoever is in the session or proves himself with this request. It throws when there is nobody.
+    after("com/mirth/connect/server/api/MirthServlet.initLogin()V", "afterMirthLogin()V");
+    // The API of Dependency-Track looks for the key or the token of each request. It returns as well when a browser only asks what the API takes, and then it looked for nobody.
+    after("alpine/server/filters/AuthenticationFilter.filter", "afterDependencyTrackLogin(Ljava/lang/Object;)V", 0);
   }
 }

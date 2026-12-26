@@ -70,6 +70,7 @@ public abstract class ProgramTest {
   protected final void serve(Object request, Executable work) {
     Object entered = OhMyRaspHooks.enterRequest(request, response);
     if (OhMyRaspHooks.isRefused(entered)) return;
+    OhMyRaspHooks.beforeServlet();
     try {
       Program.does(work::execute);
     } catch (Throwable failure) {

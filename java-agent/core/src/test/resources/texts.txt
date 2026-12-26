@@ -1,0 +1,225 @@
+# Texts that people hand in as a whole, and that a program then asks, evaluates or runs as they are. The heading says in which
+# language a text is written. FormatTest sends each of them in every format that it knows: how somebody sends a text says
+# nothing about the text.
+
+== SQL
+select medlar, quince from damson where sloe = 'cherry' and apricot = 'currant' or quince > 5
+
+== SQL
+select "medlar", 'it''s quince' as damson from "sloe" where cherry like '%50% off%' -- the cheap ones of apricot
+order by medlar desc
+
+== SQL
+with medlar as (select quince, count(*) as damson from sloe group by quince)
+select * from medlar where damson > 1234;
+
+== SQL
+select date_trunc('day', medlar) as quince, sum(damson) from sloe where medlar >= '2026-01-01' and cherry <> 'a < b & c; apricot' group by 1
+
+== SQL
+insert into medlar (quince, damson) values ('It''s "sloe"; done', 'cherry'), ('apricot', null)
+
+== SQL
+update medlar set quince = quince * 1.1 where damson = 'O''Brien''s sloe' and cherry in ('apricot', 'currant')
+
+== SQL
+select medlar, count(*) as quince
+from damson
+where sloe = 'cherry'
+group by medlar
+order by quince desc
+limit 1234
+
+== SQL
+select medlar.quince from damson as medlar where medlar.sloe = 'cherry' and medlar.apricot > 5 order by medlar.quince desc
+
+== LDAP
+(&(objectClass=medlar)(quince=damson)(!(sloe=cherry)))
+
+== SCRIPT
+def medlar = quince * 2
+damson("it's ${medlar.round()} for ${sloe.toUpperCase()}")
+
+== SCRIPT
+if (medlar < 10 && quince != 'x') {
+  println "a < b: ${damson.size()}"
+}
+return 'sloe'
+
+== SCRIPT
+[1, 2, 3].each { println "medlar ${quince.get(it)}" }
+damson.close()
+
+== SCRIPT
+def medlar = [quince: 'x', damson: "y ${sloe.trim()}"]
+medlar.collect { k, v -> "$k=${v.length()}" }.join('; ')
+
+== SCRIPT
+/* It's the "medlar" of quince */
+import java.time.LocalDate
+def damson = LocalDate.now().format('yyyy')
+sloe.info('cherry: ' + damson)
+
+== SCRIPT
+node('medlar') {
+  def quince = sh(returnStdout: true, script: 'git rev-parse HEAD').trim()
+  echo "it's ${quince.take(8)}; ${params.damson}"
+}
+
+== SCRIPT
+var medlar = 'quince' + "damson".toUpperCase();
+if (sloe < 3) { medlar += `x ${sloe.toFixed(1)}`; }
+cherry(medlar);
+
+== SCRIPT_HASH
+print("%s medlar, it's %d" % (quince.upper(), len(damson)))
+for sloe in damson:
+    cherry.send(f"{sloe.name()} & co")
+
+== TEMPLATE_DOUBLED
+#set ($medlar = "$quince.getURL('view')?damson=1&sloe=2")
+<a href="$medlar">It's $cherry.trim()</a>
+
+== TEMPLATE_DOUBLED
+<p>Dear $medlar.name.trim(),</p>
+#foreach ($quince in $damson.of('sloe'))<p class="$quince.kind()">$quince.text</p>#end
+
+== TEMPLATE
+<#if medlar.age() gt 5><p title="${quince?cap_first}">It's ${damson.name()}</p></#if> ${sloe.total()?string("0.00")}
+
+== TEMPLATE
+Hello ${medlar.name()}, it's ${quince.format('yyyy')}; "damson" costs ${sloe.price() * 2}
+
+== TEMPLATE_BRACES
+Hello {{medlar.name}}, {{#each quince}}{{damson this "it's"}}{{/each}} and {{{sloe "x" y='z'}}}
+
+== EXPRESSION_DOUBLED
+medlar.total() > 5 and quince.name.startsWith("O'") ? 'damson' : "sloe's"
+
+== EXPRESSION
+medlar.length() > 3 ? "it's quince" : 'damson'
+
+== EXPRESSION
+equals(medlar, "quince") && equals(damson, "it's") && sloe > 1
+
+== SHELL
+echo "medlar built at $(date)"
+echo quince
+
+== SHELL
+docker build -t "medlar:$(git rev-parse --short HEAD)" .
+./quince.sh && echo 'damson; done'
+
+== SHELL
+for f in *.medlar; do cp "$f" "$(basename "$f" .medlar)-quince.medlar"; done
+
+== SHELL
+if [ "$medlar" -lt 5 ] && [ -n "$(ls quince)" ]; then echo 'a; damson'; fi
+
+== SHELL
+cat > medlar.txt <<EOF
+It's $(date) & quince
+EOF
+mv medlar.txt "damson dir/"
+
+== SHELL
+awk -F'|' '{ print $1 "; " $2 }' medlar.txt | sort -u > "quince $(date +%F).txt"
+
+== SHELL
+#!/bin/bash -e
+curl -s "http://medlar.example/quince?a=1&b=2" | grep 'damson; done' || exit 1
+
+== SHELL
+mysql -e "select * from medlar where quince = 'x' and damson = 'y'" sloe
+
+== SCRIPT
+if (medlar.quince > 5) {
+  damson.info("many: ${medlar.quince}")
+}
+
+== SCRIPT
+medlar.each { quince ->
+  println quince.name.trim()
+}
+
+== SCRIPT
+def medlar = quince.findAll { it.price > 10 }
+for (damson in medlar) {
+  damson.done()
+}
+
+== SCRIPT
+if (row['medlar'] == null) {
+  row['medlar'] = quince.trim();
+}
+
+== SCRIPT
+function medlar(row) {
+  return row.quince.toUpperCase();
+}
+
+== SCRIPT
+for (var i = 0; i < medlar.length; i++) {
+  quince.push(medlar[i].name);
+}
+
+== SCRIPT_HASH
+for medlar in quince:
+    damson.append(medlar.name())
+x()
+
+== SCRIPT_HASH
+def medlar(quince):
+    return quince.upper()
+
+print(
+    medlar(damson)
+)
+
+== TEMPLATE_DOUBLED
+#foreach ($medlar in $quince)
+  * $medlar.name.trim()
+#end
+
+== TEMPLATE
+<#list medlar as quince>
+  * ${quince.name()}
+</#list>
+
+== SCRIPT
+def medlar = 1
+quince.call(medlar)
+damson.call(medlar + 1)
+
+== SQL
+with medlar as (
+  select quince, count(*) as damson
+  from sloe
+  group by quince
+)
+select *
+from medlar
+where damson > 1234
+
+== SQL
+select *
+from (
+  select medlar, quince
+  from damson
+) x
+where quince > 1234
+
+== SQL
+insert into medlar (quince, damson) values
+  ('x', 1234),
+  ('y', 1234)
+
+== SQL
+select medlar -- it's the name
+from quince
+
+== SQL
+create table medlar (
+  quince integer primary key,
+  damson varchar(40)
+)

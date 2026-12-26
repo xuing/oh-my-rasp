@@ -169,7 +169,7 @@ class DeploymentsTest extends ProgramTest {
 
   /** WildFly keeps every archive under a name of its own, and unpacks it into a new directory in another thread. */
   @ParameterizedTest
-  @ValueSource(strings = {"raw", "chunked", "gzip", "base64"})
+  @ValueSource(strings = {"raw", "chunked", "gzip", "base64", "form"})
   void whoeverMayDeployBringsAllOfIt(String how) throws Exception {
     for (String user : new String[] {"admin", null}) {
       String page = "/management/" + how + (user == null ? "/stranger" : "");
@@ -195,6 +195,7 @@ class DeploymentsTest extends ProgramTest {
           yield arrives("192.0.2.1", "PUT " + page + " HTTP/1.1\nHost: shop\nContent-Encoding: gzip\nContent-Length: " + body.size() + "\n\n", body.toByteArray());
         }
         case "base64" -> uploads(page, ("{\"name\": \"plums\", \"content\": \"" + Base64.getEncoder().encodeToString(archive) + "\"}").getBytes(StandardCharsets.UTF_8));
+        case "form" -> fillsIn(page, archive);
         default -> uploads(page, archive);
       };
       login(client, page, user);
@@ -204,6 +205,109 @@ class DeploymentsTest extends ProgramTest {
       else elsewhere(() -> unpack(content, target));
     }
     assertEquals(List.of("deploy log", "deploy block"), events());
+  }
+
+  /** A page has a form with a field for a file. */
+  private static InetSocketAddress fillsIn(String page, byte[] file) throws IOException {
+    byte[] body = form(file);
+    return arrives("192.0.2.1", "POST " + page + " HTTP/1.1\nHost: shop\nContent-Type: multipart/form-data; boundary=b\nContent-Length: " + body.length + "\n\n", body);
+  }
+
+  private static byte[] form(byte[] file) throws IOException {
+    var body = new ByteArrayOutputStream();
+    body.write("--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"plums\"\r\nContent-Type: application/octet-stream\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+    body.write(file);
+    body.write("\r\n--b--\r\n".getBytes(StandardCharsets.UTF_8));
+    return body.toByteArray();
+  }
+
+  /** Payara deletes the files of the last version while the robot that sent the next one waits for the answer. Both have the same names. */
+  @ParameterizedTest
+  @ValueSource(strings = {"raw", "form"})
+  void theNextVersionTakesThePlaceOfTheLastOne(String how) throws Exception {
+    String tips = "WEB-INF/docs/tips-" + how + ".txt";
+    var members = members("META-INF/MANIFEST.MF", "WEB-INF/web.xml", tips, "index.jsp");
+    // The first byte of this text is no letter when it is packed, so the name before it stands alone.
+    members.put(tips, "<b>Tea is good</b>\n");
+    byte[] next = packed(members);
+    Path last = Files.createDirectories(directory.resolve(how + "/apps/shop/WEB-INF/docs")).resolve("tips-" + how + ".txt");
+    Files.writeString(last, "Tea is good");
+    String page = "/management/applications/" + how;
+    InetSocketAddress client = how.equals("form") ? fillsIn(page, next) : uploads(page, next);
+    var request = (how.equals("form") ? FakeRequest.post(page, "multipart/form-data; boundary=b", form(next)) : FakeRequest.post(page, "application/octet-stream", next));
+    serve(request.from(client.getHostString(), client.getPort()).user("robot"), () -> {
+      request.readBody(4096);
+      OhMyRaspHooks.beforeDelete(last.toString());
+    });
+    assertEquals(List.of(), events());
+  }
+
+  /** A member as a library knows it that reads archives by itself, such as Ant's. */
+  public record Member(String name) {
+    public String getName() {
+      return name;
+    }
+  }
+
+  /** Unpacks as Ant does: it reads the archive by itself, does not say where that lies, and makes the directory before the file. */
+  private static void expand(Path archive, Path target) throws IOException {
+    var reader = new Object();
+    OhMyRaspHooks.beforeRead(archive.toString());
+    try (var all = new ZipFile(archive.toFile())) {
+      for (ZipEntry entry : java.util.Collections.list(all.entries())) {
+        Path file = target.resolve(entry.getName());
+        OhMyRaspHooks.beforeMember(new Member(entry.getName()), reader);
+        Files.createDirectories(file.getParent());
+        OhMyRaspHooks.beforeWrite(file.toString());
+        Files.createFile(file);
+      }
+    }
+    OhMyRaspHooks.beforeMember(null, reader);
+  }
+
+  /** A plugin of Jenkins, with a file of a name that only this test has. */
+  private static byte[] plugin(String test) throws IOException {
+    var members = members("META-INF/MANIFEST.MF", "WEB-INF/licenses-" + test + ".xml", "help.html");
+    // The first byte of this text is no letter when it is packed, so the name before it stands alone.
+    members.put("WEB-INF/licenses-" + test + ".xml", "<dependencies/>\n");
+    return packed(members);
+  }
+
+  /** Jenkins takes a plugin from a form, or from its command line, and Ant unpacks it in another thread. It is one thing that ann does. */
+  @ParameterizedTest
+  @ValueSource(strings = {"raw", "form"})
+  void aPluginBringsWhatIsInItWhoeverUnpacksIt(String how) throws Exception {
+    byte[] plugin = plugin(how);
+    String page = "/pluginManager/uploadPlugin/" + how;
+    login(how.equals("form") ? fillsIn(page, plugin) : uploads(page, plugin), page, "ann");
+    Path stored = stored(how + "/plugins/greeting.jpi", plugin);
+    elsewhere(() -> expand(stored, directory.resolve(how + "/plugins/greeting")));
+    assertEquals(List.of("deploy log"), events());
+  }
+
+  /** Nobody logged in. */
+  @ParameterizedTest
+  @ValueSource(strings = {"raw", "form"})
+  void aStrangerBringsNoPluginWhoeverUnpacksIt(String how) throws Exception {
+    byte[] plugin = plugin("strange-" + how);
+    String page = "/pluginManager/uploadPlugin/strange/" + how;
+    login(how.equals("form") ? fillsIn(page, plugin) : uploads(page, plugin), page, null);
+    Path stored = stored(how + "/plugins/strange.jpi", plugin);
+    elsewhere(() -> refused(() -> expand(stored, directory.resolve(how + "/plugins/strange"))));
+    assertEquals(1, events().size());
+  }
+
+  /** Each plugin has a file of this name. Jenkins gets the second one by itself, and ann has sent another one before. */
+  @ParameterizedTest
+  @ValueSource(strings = {"raw", "form"})
+  void aPluginSaysNothingAboutTheNextOne(String how) throws Exception {
+    byte[] plugin = plugin("next-" + how);
+    String page = "/pluginManager/uploadPlugin/next/" + how;
+    login(how.equals("form") ? fillsIn(page, plugin) : uploads(page, plugin), page, "ann");
+    var members = members("META-INF/MANIFEST.MF", "WEB-INF/licenses-next-" + how + ".xml", "WEB-INF/lib/ldap.jar", "about.html");
+    Path fetched = stored(how + "/plugins/ldap.jpi", packed(members));
+    elsewhere(() -> expand(fetched, directory.resolve(how + "/plugins/ldap")));
+    assertEquals(List.of(), events());
   }
 
   /** The manager of Tomcat takes applications and nothing else, so its own code says how the name ends. */

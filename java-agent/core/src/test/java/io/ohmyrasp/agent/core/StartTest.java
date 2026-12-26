@@ -252,11 +252,11 @@ class StartTest {
       handsIn(before + FILLED, IN_YAML);
     }
     handsIn("set -e\ndocker run \\\n  -v /srv/tea:/tea \\\n  tea:4 brew --cup\n", "script: |\n    docker run \\\n      -v /srv/tea:/tea \\\n      tea:{{ v }} brew --cup\n");
-    // A sign that begins a line, two side by side, a long one, a title that says the same, and a long command.
+    // A sign that begins a line, two side by side, a long one, a comment that says the same, and a long command.
     handsIn("set -e\ndocker run --rm \\\ntea:4 brew --cup && date\n", "script: |\n    docker run --rm \\\n    {{ image }} brew --cup && date\n");
     handsIn("set -e\ntar czf tea2026.tgz leaves && date\n", "script: tar czf ${ name }${ year }.tgz leaves && date\n");
     handsIn("set -e\ntea 4 brew && date\n", "script: tea {{ inputs.how_many_cups_of_tea_somebody_wants_today || 'three' }} brew && date\n");
-    handsIn("set -e\ntea 4 brew && date\n", "name: brew && date\nscript: tea {{ v }} brew && date\n");
+    handsIn("set -e\ntea 4 brew && date\n", "# brew && date\nscript: tea {{ v }} brew && date\n");
     String options = "--with /srv/tea/leaves ".repeat(60);
     handsIn("set -e\ntea " + options + "4 brew && date\n", "script: tea " + options + "{{ v }} brew && date\n");
     // The name of the program is what another command says.

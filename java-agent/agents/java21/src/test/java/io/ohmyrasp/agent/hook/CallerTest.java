@@ -26,6 +26,7 @@ import java.util.stream.Stream;
 import metabase.api.common__init;
 import org.apache.rocketmq.dashboard.model.UserInfo;
 import org.apache.shiro.util.ThreadContext;
+import org.camunda.bpm.webapp.impl.security.auth.Authentications;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -114,6 +115,72 @@ class CallerTest extends ProgramTest {
     String name = "__openmrs_user_context";
     assertEquals(Caller.LET_IN, caller(page().session(new Session(name, new Visitor("alice")))));
     assertEquals(Caller.NOT_KNOWN, caller(page().session(new Session(name, new Visitor(null))).with("getAuthenticatedUser", "alice")));
+  }
+
+  @Test
+  void theWebPagesOfCamundaKnowHim() {
+    String name = "authenticatedUser";
+    assertEquals(Caller.LET_IN, caller(page().session(new Session(name, new Authentications(List.of("alice"))))));
+    for (Object other : List.of(new Authentications(List.of()), "alice", new Visitor("alice"))) assertEquals(Caller.NOT_KNOWN, caller(page().session(new Session(name, other))));
+  }
+
+  /** What the login of Camunda's API says of the password that it has just compared. */
+  public record Checked(boolean isAuthenticated) {}
+
+  /** It says so to nobody else, neither in the request nor in the session. */
+  @Test
+  void aLoginMaySayItOnlyWhileItChecks() {
+    serve(page().with("user", "alice"), () -> {
+      OhMyRaspHooks.afterCamundaLogin(new Checked(false));
+      assertEquals(Caller.NOT_KNOWN, client().caller());
+      OhMyRaspHooks.afterCamundaLogin(new Checked(true));
+      assertEquals(Caller.LET_IN, client().caller());
+      assertEquals(Caller.LET_IN, client().caller());
+    });
+    assertEquals(Caller.NOT_KNOWN, caller(page()), "the next one on the same thread is somebody else");
+  }
+
+  /** What Mirth Connect keeps in the session has names that other programs use for something else, so its own method has to say it. */
+  @Test
+  void theServletsOfMirthKnowHim() {
+    for (String name : List.of("user", "authorized")) assertEquals(Caller.NOT_KNOWN, caller(page().session(new Session(name, true))));
+    serve(page(), () -> {
+      OhMyRaspHooks.afterMirthLogin();
+      assertEquals(Caller.LET_IN, client().caller());
+    });
+    assertEquals(Caller.NOT_KNOWN, caller(page()));
+    // A thread that serves nobody asks as well, and there are many of those.
+    OhMyRaspHooks.afterMirthLogin();
+    assertEquals(Caller.NOT_KNOWN, OhMyRaspHooks.currentRequest().caller());
+  }
+
+  /** A request as Dependency-Track's filter gets it, with what versions 4 and 5 keep there of whoever sent it. */
+  public record Filtered(Object property, Object user) {
+    public Object getProperty(String name) {
+      return name.equals("Principal") ? property : null;
+    }
+
+    public Filtered getSecurityContext() {
+      return this;
+    }
+
+    public Object getUserPrincipal() {
+      return user;
+    }
+  }
+
+  /** The filter lets a question about the methods of an address pass without a login. */
+  @Test
+  void theFilterOfDependencyTrackKnowsHim() {
+    for (var known : List.of(new Filtered("a key", null), new Filtered(null, "cleo"))) {
+      serve(page(), () -> {
+        OhMyRaspHooks.afterDependencyTrackLogin(new Filtered(null, null));
+        assertEquals(Caller.NOT_KNOWN, client().caller());
+        OhMyRaspHooks.afterDependencyTrackLogin(known);
+        assertEquals(Caller.LET_IN, client().caller());
+      });
+    }
+    assertEquals(Caller.NOT_KNOWN, caller(page()));
   }
 
   static Stream<Arguments> ofProducts() {

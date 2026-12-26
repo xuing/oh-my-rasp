@@ -18,6 +18,8 @@ final class RequestHooks {
   static final Object REFUSED = new Object();
   /** Stands for a request that the program handed on to another of its methods. */
   private static final Object HANDED_ON = new Object();
+  /** These bring nothing. Pages are asked for with them all the time. */
+  private static final Set<String> LOOKS = Set.of("GET", "HEAD", "OPTIONS", "TRACE");
 
   private RequestHooks() {}
 
@@ -48,6 +50,15 @@ final class RequestHooks {
     }
     HookEmission.events().sampleHookLatency("http_request", HookEmission.elapsedMicros(started));
     return scope;
+  }
+
+  /**
+   * All filters have let the request through, and the login is mostly among them. Whoever brings something may set off work in
+   * threads that cannot ask the login, while this one waits for them and cannot ask it either. So it is asked now.
+   */
+  static void reachesServlet() {
+    RequestScope scope = RequestScope.current();
+    if (scope != null && !LOOKS.contains(scope.context.method())) Operations.handsOver(scope.context);
   }
 
   static void exit(Object entered) {
