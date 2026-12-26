@@ -5,8 +5,6 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import io.ohmyrasp.agent.core.Request.Caller;
 import java.io.IOException;
-import java.lang.reflect.Field;
-import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -68,25 +66,6 @@ class LoginTest {
   @Test
   void noLoaderHasToLookForALogin() {
     assertEquals(Caller.NOT_KNOWN, callerIn(new Application(null).asIs()));
-  }
-
-  /** Many programs have the library only for its passwords, and let people in by themselves. It says of everybody that it does not know him. */
-  @Test
-  void aLoginThatNeverLetAnybodyInKnowsNothingOfTheOthers() throws Exception {
-    Field keepers = Login.class.getDeclaredField("KEEPERS");
-    keepers.setAccessible(true);
-    for (Object keeper : (List<?>) keepers.get(null)) {
-      Field isUsed = keeper.getClass().getDeclaredField("isUsed");
-      isUsed.setAccessible(true);
-      isUsed.set(keeper, false);
-    }
-    Application guest = new Application(null).login(false);
-    assertEquals(Caller.NOT_KNOWN, callerIn(guest));
-    Application member = new Application(null).login(true);
-    assertEquals(Caller.LET_IN, callerIn(member));
-    assertEquals(Caller.STRANGER, callerIn(guest));
-    // Where a thread belongs to no application, the login of any is asked.
-    for (Application each : List.of(guest, member)) Class.forName(HOLDER, false, each).getField("login").set(null, null);
   }
 
   @Test

@@ -43,6 +43,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 /** What comes in on a connection that somebody else opened counts as sent, whatever the server is. */
 class ConnectionsTest extends ProgramTest {
@@ -270,6 +271,29 @@ class ConnectionsTest extends ProgramTest {
       ThreadContext.subject = null;
     }
     assertEquals(List.of("connect_private block"), events());
+  }
+
+  /** As a scanner that sends one request after a start, before anybody has logged in. Another login could only know somebody who shows something. */
+  @ParameterizedTest
+  @CsvSource({"10.0.1.63, false", "10.0.1.64, true"})
+  void aLoginThatHasLetNobodyInIsBelievedOfWhoeverShowsNothing(String machine, boolean shows) throws ReflectiveOperationException {
+    Login.defined(SecurityContextHolder.class.getClassLoader(), SecurityContextHolder.class.getName().replace('.', '/'));
+    CallerTest.nobodyCameYet();
+    String page = "/ping?machine=" + machine;
+    String session = shows ? "JSESSIONID=node01x2k9d8w7q6v5" : "lang=en";
+    arrives("netty", "POST " + page + " HTTP/1.1\r\nHost: shop\r\nCookie: " + session + "\r\n\r\n");
+    try {
+      SecurityContextHolder.login = new SecurityContextHolder.AnonymousAuthenticationToken(true);
+      serve(FakeRequest.form(page).from("192.0.2.1", 4711).header("Cookie", session), () -> {});
+    } finally {
+      SecurityContextHolder.login = null;
+    }
+    Executable asks = () -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://" + machine + ":8080/status").toURL());
+    CompletableFuture.runAsync(() -> {
+      if (shows) allowed(asks);
+      else refused(asks);
+    }).join();
+    assertEquals(List.of("connect_private " + (shows ? "log" : "block")), events());
   }
 
   private void connects(String host, boolean isAllowed) {

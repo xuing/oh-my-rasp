@@ -25,6 +25,9 @@ abstract class Sent implements Request {
   /** What a program was sent is kept up to a limit. A text of this length that turns up again was sent. */
   private static final int LONG = 1024;
   private static final Pattern BETWEEN_CLIENTS = Pattern.compile("[,;]");
+  /** Headers with a login, a token, or the name of a user that a server in front of this one let in. */
+  private static final Pattern SHOWS_WHO = Pattern.compile("auth|token|session|secret|(?<!websocket-)key|(?:remote|forwarded)-user");
+  private static final Pattern COOKIES = Pattern.compile("; ?");
   /** As much is kept of a message in a language that we do not know. */
   static final int MOST_UNKNOWN = 1 << 16;
   private static final Set<String> FORM = Set.of("application/x-www-form-urlencoded", "multipart/form-data", "text/plain");
@@ -157,6 +160,33 @@ abstract class Sent implements Request {
   boolean brought(Path file) {
     for (Path application : applications) if (application == null || file != null && file.startsWith(application)) return true;
     return false;
+  }
+
+  /** By what a program could tell who sent this. */
+  Set<?> credentials() {
+    return Set.of();
+  }
+
+  /** By what a program could tell who sent a request with these headers: sessions, tokens and passwords. */
+  static Set<String> credentials(Map<String, String> headers) {
+    var shown = new HashSet<String>();
+    headers.forEach((name, value) -> {
+      if (name.equals("cookie")) {
+        // The others are settings, such as the language.
+        for (String each : COOKIES.split(value)) if (Settings.isMadeByAMachine(each.substring(each.indexOf('=') + 1))) shown.add(each);
+      } else if (SHOWS_WHO.matcher(name).find()) {
+        shown.add(value);
+      }
+    });
+    return shown;
+  }
+
+  /**
+   * Who sent this when the program's {@code login} says so. Where it may not be the only login, somebody whom it does not know can
+   * be known to another one. But nobody knows whoever shows nothing.
+   */
+  final Caller believed(Caller login) {
+    return login == Caller.STRANGER && Login.isInDoubt() && !credentials().isEmpty() ? Caller.NOT_KNOWN : login;
   }
 
   /** Whom the program let in, by its own {@code login} or because the client shows a secret of its configuration. */

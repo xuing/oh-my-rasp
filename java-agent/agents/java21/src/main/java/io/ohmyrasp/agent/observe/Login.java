@@ -53,7 +53,18 @@ public final class Login {
   /** How Elasticsearch calls it when somebody showed a password, a key or a token. It has other words for a guest and for its own work. */
   private static final List<String> PROVED_TO_ELASTICSEARCH = List.of("REALM", "API_KEY", "TOKEN");
 
+  /** Whether Spring Security has let anybody in since the start. */
+  private static volatile boolean isUsed;
+
   private Login() {}
+
+  /**
+   * Whether it may mean nothing that this login does not know somebody. Many programs have Spring Security only for their
+   * passwords or against forged forms, and let people in by themselves. Then it knows nobody.
+   */
+  static boolean isInDoubt() {
+    return !isUsed && !SPRING_SECURITY.loaders.isEmpty();
+  }
 
   /** A class that many programs bring along. It knows whom the current thread works for. */
   private static final class Keeper {
@@ -62,21 +73,10 @@ public final class Login {
     final String path;
     /** The loaders that hold it, one for each application. */
     final List<WeakReference<ClassLoader>> loaders = new CopyOnWriteArrayList<>();
-    /** Whether this login has let anybody in since the start. */
-    private volatile boolean isUsed;
 
     Keeper(String name) {
       this.name = name;
       path = name.replace('.', '/');
-    }
-
-    /**
-     * What it says of a client. Many programs have such a library only for its passwords or against forged forms, and let people in
-     * by themselves. Then it knows nobody, and that says nothing about them.
-     */
-    Caller says(Caller client) {
-      if (client == Caller.LET_IN && !isUsed) isUsed = true;
-      return client == Caller.STRANGER && !isUsed ? Caller.NOT_KNOWN : client;
     }
 
     /** The class that the application at work uses, or null while there is none. */
@@ -143,7 +143,7 @@ public final class Login {
 
   /** The login of a program on Reactor has checked who sent {@code exchange}, and {@code context} says it. */
   public static void checked(Object exchange, Object context) {
-    Caller client = SPRING_SECURITY.says(whoHas(Ask.of(context, "getAuthentication")));
+    Caller client = whoHas(Ask.of(context, "getAuthentication"));
     Object request = Ask.of(exchange, "getRequest");
     if (client != Caller.NOT_KNOWN && Ask.of(request, "getRemoteAddress") instanceof InetSocketAddress address) Arrivals.known(address, Ask.text(Ask.of(request, "getURI"), "getRawPath"), client);
   }
@@ -236,21 +236,22 @@ public final class Login {
   }
 
   private static Caller springSecurity() {
-    return SPRING_SECURITY.says(whoHas(Ask.of(SPRING_SECURITY.type(), "getContext", "getAuthentication")));
+    return whoHas(Ask.of(SPRING_SECURITY.type(), "getContext", "getAuthentication"));
   }
 
   /** @param token what Spring Security knows of somebody, or null */
   private static Caller whoHas(Object token) {
     if (token == null) return Caller.NOT_KNOWN;
-    if (isAnonymous(token)) return Caller.STRANGER;
-    return Boolean.TRUE.equals(Ask.of(token, "isAuthenticated")) ? Caller.LET_IN : Caller.STRANGER;
+    if (isAnonymous(token) || !Boolean.TRUE.equals(Ask.of(token, "isAuthenticated"))) return Caller.STRANGER;
+    if (!isUsed) isUsed = true;
+    return Caller.LET_IN;
   }
 
   private static Caller shiro() {
     Object subject = Ask.of(SHIRO.type(), "getSubject");
     if (subject == null) return Caller.NOT_KNOWN;
-    if (Boolean.TRUE.equals(Ask.of(subject, "isAuthenticated"))) return SHIRO.says(Caller.LET_IN);
-    return Boolean.TRUE.equals(Ask.of(subject, "isRemembered")) ? Caller.NOT_KNOWN : SHIRO.says(Caller.STRANGER);
+    if (Boolean.TRUE.equals(Ask.of(subject, "isAuthenticated"))) return Caller.LET_IN;
+    return Boolean.TRUE.equals(Ask.of(subject, "isRemembered")) ? Caller.NOT_KNOWN : Caller.STRANGER;
   }
 
   /**

@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The request this thread serves, each fact worked out when somebody asks for it. A program reads it bit by bit, and may work
@@ -129,7 +130,12 @@ final class Inputs extends Sent {
       Arrivals.known(ServedRequest.object(), context.caller());
     }
     // A thread that helps may still know somebody for whom it worked before.
-    return orBySecret(context.caller() != Caller.NOT_KNOWN ? context.caller() : Login.caller(null));
+    return orBySecret(believed(context.caller() != Caller.NOT_KNOWN ? context.caller() : Login.caller(null)));
+  }
+
+  @Override
+  Set<?> credentials() {
+    return credentials(context.headers());
   }
 
   @Override

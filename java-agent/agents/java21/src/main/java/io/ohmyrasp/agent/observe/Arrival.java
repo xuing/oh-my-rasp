@@ -15,7 +15,6 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -429,7 +428,7 @@ final class Arrival extends Sent {
    */
   private Caller ofThisThread() {
     Caller client = Login.caller(null);
-    return Arrivals.here() == this || client == Caller.LET_IN && showsWhoIsLetIn(true) ? client : Caller.NOT_KNOWN;
+    return Arrivals.here() == this || client == Caller.LET_IN && showsWhoIsLetIn(true) ? believed(client) : Caller.NOT_KNOWN;
   }
 
   /**
@@ -451,17 +450,18 @@ final class Arrival extends Sent {
     return isAnybody && !isOneKnown;
   }
 
-  /** By what the program can tell who sent this. In another protocol than HTTP somebody logs in once for the whole connection. */
-  private synchronized Set<?> credentials() {
+  /** In another protocol than HTTP somebody logs in once for the whole connection. */
+  @Override
+  synchronized Set<?> credentials() {
     if (credentials != null) return credentials;
-    Set<?> shown = http() instanceof Http request ? request.credentials() : Set.of(connection);
+    Set<?> shown = http() instanceof Http request ? credentials(request.headers) : Set.of(connection);
     return isWhole() ? credentials = shown : shown;
   }
 
   private Caller known() {
     if (opening != null && connection.isLetIn) return Caller.LET_IN;
     Caller last = answered != null ? answered : known;
-    return last == null ? Caller.NOT_KNOWN : last;
+    return last == null ? Caller.NOT_KNOWN : believed(last);
   }
 
   /** Only the thread that serves this can ask the login, and one that helps it may be faster. */
@@ -532,9 +532,6 @@ final class Arrival extends Sent {
   private record Http(String method, String path, String query, Map<String, String> headers, byte[] body) {
     /** By this a part of a form says that it is a file. */
     private static final byte[] FILE_NAME = "filename".getBytes(StandardCharsets.US_ASCII);
-    /** Headers with a login, a token, or the name of a user that a server in front of this one let in. */
-    private static final Pattern SHOWS_WHO = Pattern.compile("auth|token|session|secret|(?<!websocket-)key|(?:remote|forwarded)-user");
-    private static final Pattern COOKIES = Pattern.compile("; ?");
 
     /** Reads what {@code size} bytes say, or null when they speak something else. */
     static Http read(byte[] bytes, int size) {
@@ -567,19 +564,6 @@ final class Arrival extends Sent {
       if (headers.containsKey("content-encoding")) sent = Packed.open(sent, sent.length, MOST);
       if (headers.getOrDefault("content-type", "").startsWith(Grpc.TYPE)) sent = Grpc.unpacked(sent);
       return new Http(first[0], path, query, headers, sent);
-    }
-
-    Set<String> credentials() {
-      var shown = new HashSet<String>();
-      headers.forEach((name, value) -> {
-        if (name.equals("cookie")) {
-          // The others are settings, such as the language.
-          for (String each : COOKIES.split(value)) if (Settings.isMadeByAMachine(each.substring(each.indexOf('=') + 1))) shown.add(each);
-        } else if (SHOWS_WHO.matcher(name).find()) {
-          shown.add(value);
-        }
-      });
-      return shown;
     }
 
     /** Whether the client sent the body in another form than it has here. */

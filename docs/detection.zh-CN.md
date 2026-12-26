@@ -118,7 +118,7 @@ Agent 不搜索危险词。一段含有 `Runtime.getRuntime().exec` 的文字，
 
 别人发来的程序或脚本文件也是代码。服务器启动它时，不管命令写成什么样，都由规则 `run_script` 来报，记录还是阻断和上面的插件一样。
 
-Agent 从 Servlet API（`getUserPrincipal`）、Spring Security（包括不用 Servlet 的 WebFlux）、JAX-RS（`setSecurityContext`）、Undertow、Apache Shiro 和 Sureness 得知用户是否登录。下面这些产品的登录是自己写的，Agent 也认得：Camunda 7、CloudBeaver、DataEase、Dependency-Track、DolphinScheduler、Elasticsearch、GitBucket、Kestra、Keycloak、Metabase、Mirth Connect、Neo4j、OFBiz、Openfire、openHAB、OpenMRS、RocketMQ Dashboard、Solr、SonarQube、XWiki、XXL-JOB，以及 WildFly、GlassFish 和 Payara 的管理端。如果你的产品用的是自己写的登录，又不在这个名单里，Agent 得到的是“不知道”，处理起来比“已登录”严格。如果这样的产品还带着 Spring Security 或 Shiro（可能只是用来防止伪造表单），它们会说没有人登录。只有它们在启动之后确实让人登录过，Agent 才相信这句话。从那以后，它们不认识的客户端就是陌生人，处理得更严格：整条查询、完整的文件路径都会被阻断，不再只是记录。
+Agent 从 Servlet API（`getUserPrincipal`）、Spring Security（包括不用 Servlet 的 WebFlux）、JAX-RS（`setSecurityContext`）、Undertow、Apache Shiro 和 Sureness 得知用户是否登录。下面这些产品的登录是自己写的，Agent 也认得：Camunda 7、CloudBeaver、DataEase、Dependency-Track、DolphinScheduler、Elasticsearch、GitBucket、Kestra、Keycloak、Metabase、Mirth Connect、Neo4j、OFBiz、Openfire、openHAB、OpenMRS、RocketMQ Dashboard、Solr、SonarQube、XWiki、XXL-JOB，以及 WildFly、GlassFish 和 Payara 的管理端。如果你的产品用的是自己写的登录，又不在这个名单里，Agent 得到的是“不知道”，处理起来比“已登录”严格。如果这样的产品还带着 Spring Security（可能只是用来防止伪造表单），它会说没有人登录。启动之后只要有人通过它登录过，Agent 就相信这句话。在那之前，只有当请求里没有会话、令牌和密码时，Agent 才相信，因为这时任何登录都不可能认得是谁发的。登录不认识的客户端就是陌生人，处理得更严格：整条查询、完整的文件路径都会被阻断，不再只是记录。
 
 一个请求往往由许多线程一起处理，不是每个线程都能去问登录信息。如果两个请求带着相同的会话或相同的登录凭据，而程序刚刚说过其中一个的发送者已登录，那么另一个也是同一个人发的。WebSocket 在打开时问一次，之后从里面来的内容都算这个人的。
 

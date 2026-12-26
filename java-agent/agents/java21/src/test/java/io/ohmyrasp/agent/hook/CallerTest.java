@@ -14,6 +14,7 @@ import io.ohmyrasp.agent.core.Request.Caller;
 import io.ohmyrasp.agent.core.Request.From;
 import io.ohmyrasp.agent.fake.FakeRequest;
 import io.ohmyrasp.agent.observe.Login;
+import java.lang.reflect.Field;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -21,6 +22,7 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Stream;
 import metabase.api.common__init;
@@ -336,6 +338,30 @@ class CallerTest extends ProgramTest {
     assertEquals(Caller.STRANGER, caller(page()));
     SecurityContextHolder.login = new SecurityContextHolder.AnonymousAuthenticationToken(true);
     assertEquals(Caller.STRANGER, caller(page()));
+  }
+
+  /** As after a start. */
+  static void nobodyCameYet() throws ReflectiveOperationException {
+    Field isUsed = Login.class.getDeclaredField("isUsed");
+    isUsed.setAccessible(true);
+    isUsed.set(null, false);
+  }
+
+  /** Many programs have it only for their passwords or against forged forms, and let people in by themselves. It knows none of those. */
+  @Test
+  void springSecurityIsBelievedOnceItHasLetSomebodyIn() throws ReflectiveOperationException {
+    nobodyCameYet();
+    Object guest = new SecurityContextHolder.AnonymousAuthenticationToken(true);
+    SecurityContextHolder.login = guest;
+    var shown = Map.of("Cookie", "lang=en; JSESSIONID=node01x2k9d8w7q6v5", "Authorization", "Bearer eyJhbGciOiJub25lIn0", "X-API-Key", "mb_1");
+    shown.forEach((name, value) -> assertEquals(Caller.NOT_KNOWN, caller(page().header(name, value)), name));
+    // No login at all can know somebody who shows nothing.
+    assertEquals(Caller.STRANGER, caller(page()));
+    assertEquals(Caller.STRANGER, caller(page().header("Cookie", "lang=en").header("Accept-Language", "en")));
+    SecurityContextHolder.login = new SecurityContextHolder.UsernamePasswordAuthenticationToken(true);
+    assertEquals(Caller.LET_IN, caller(page()));
+    SecurityContextHolder.login = guest;
+    shown.forEach((name, value) -> assertEquals(Caller.STRANGER, caller(page().header(name, value)), name));
   }
 
   @Test
