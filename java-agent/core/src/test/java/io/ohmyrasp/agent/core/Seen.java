@@ -64,7 +64,11 @@ final class Seen {
   }
 
   static Seen write(String path, String content) {
-    return new Seen(new UseFile(path, UseFile.Use.WRITE, UseFile.Kept.TO_RUN, content));
+    return write(path, UseFile.Kept.TO_RUN, content);
+  }
+
+  static Seen write(String path, UseFile.Kept kept, String content) {
+    return new Seen(new UseFile(path, UseFile.Use.WRITE, kept, content));
   }
 
   /** The program writes all that it remembers into a file. */

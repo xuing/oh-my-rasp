@@ -139,6 +139,7 @@ class AskedTest {
   void anApplicationIsTheWorkOfWhoeverNamedIt() {
     var application = writes("/srv/apps/plum.war", null);
     assertEquals(Choice.DEPLOY, new AskedTest().sent("query url", "http://203.0.113.9/plum.war").elsewhereIn(application, false));
+    assertEquals(Choice.DEPLOY, new AskedTest().sent("query files", "plum.war,pear.war").elsewhereIn(application, false));
     assertNull(new AskedTest().sent("query url", "/tmp/pear.war").elsewhereIn(application, false));
     assertNull(new AskedTest().sent("path", "/plum.war").elsewhereIn(application, false));
     assertEquals(Choice.DEPLOY, new AskedTest().sent("path", "/files/plum.war").elsewhereIn(application, true));

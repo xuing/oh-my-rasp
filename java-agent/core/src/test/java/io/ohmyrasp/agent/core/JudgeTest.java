@@ -865,6 +865,7 @@ class JudgeTest {
     void theRequestMayNotNameAPrivateFile() {
       read("/etc/passwd").sends("query file", "/etc/passwd").isBlocked(Choice.READ_PRIVATE);
       read("/srv/shop/WEB-INF/web.xml").sends("query file", "WEB-INF/web.xml").isBlocked(Choice.READ_PRIVATE);
+      read("../../etc/passwd").sends("query file", "../../etc/passwd").isBlocked(Choice.READ_PRIVATE);
       read("/srv/shop/WEB-INF/web.xml").sends("query file", "/WEB-INF/web").writes(".xml").isBlocked(Choice.READ_PRIVATE);
       // Jetty and Spring decoded the steps out of the low bytes of other characters. What they lead to stands in the request.
       read("/tmp/docbase/../../../../etc/passwd").sends("path", "/\u962e\u4e25/\u962e\u4e25/etc/passwd").writes("../", "..").isBlocked(Choice.READ_PRIVATE);
@@ -984,6 +985,8 @@ class JudgeTest {
       Seen deploy = write("/srv/webapps/shop.war").sends("filename", "shop.war");
       deploy.isBlocked(Choice.DEPLOY);
       deploy.byUser().isRecorded(Choice.DEPLOY);
+      // One that is unpacked begins with this directory, and every server knows its name.
+      write("/srv/webapps/shop/WEB-INF").sends("message", "WEB-INF/").writes("WEB-INF/").isBlocked(Choice.DEPLOY);
       write("/srv/webapps/shop/upload/3f2a.jsp").sends("filename", "avatar.jsp").byUser().isBlocked(Choice.WRITE_RUNNABLE);
     }
   }

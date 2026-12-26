@@ -3,6 +3,8 @@ package io.ohmyrasp.agent.core;
 import static io.ohmyrasp.agent.core.Seen.connect;
 import static io.ohmyrasp.agent.core.Seen.include;
 import static io.ohmyrasp.agent.core.Seen.load;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -60,6 +62,7 @@ class AddressTest {
   void namingAServerIsLessThanAskingIt() {
     connect("http://localhost:9200/").sends("query host", "localhost:9200/").isRecorded(Choice.CONNECT_INSIDE);
     connect("http://localhost:9200/a").sends("query host", "localhost:9200/a").isBlocked(Choice.CONNECT_INSIDE);
+    connect("http://localhost/a").sends("query host", "localhost/a").isBlocked(Choice.CONNECT_INSIDE);
     connect("http://kim:secret@localhost:9200").sends("query url", "http://kim:secret@localhost:9200").isBlocked(Choice.CONNECT_INSIDE);
     connect("http://localhost:9200/_cat").readsWhatItSent().isBlocked(Choice.CONNECT_INSIDE);
   }
@@ -112,6 +115,17 @@ class AddressTest {
     }
   }
 
+  /** The agent remembers where a program goes by itself. Everybody can reach the rest, so that is nothing to remember. */
+  @Test
+  void aPlaceIsTheSameHoweverSomebodyAsksThere() {
+    var place = new Connect("tcp://127.0.0.1:8080", null, false);
+    for (String url : List.of("http://127.1:8080/a", "tcp://127.0.0.1:8080", "http://kim@[::ffff:127.0.0.1]:8080/b?c")) assertEquals(place, new Connect(url, "127.0.0.1", true).place());
+    assertEquals(new Connect("file:/srv/a", null, false), new Connect("file:/srv/a", null, false).place());
+    for (String url : List.of("file:/srv/a", "http://localhost/", "http://10.0.0.5/")) assertTrue(new Connect(url, null, false).isGuarded(), url);
+    assertTrue(new Connect("http://intranet.example/", "10.0.0.5", false).isGuarded());
+    assertFalse(new Connect("http://example.com/", null, false).isGuarded());
+  }
+
   /** Code comes from another machine by a share of Windows as well as by a URL. */
   @Test
   void aPlaceOnAnotherMachineIsOneHoweverItIsWritten() {
@@ -134,6 +148,7 @@ class AddressTest {
   @Test
   void aFileIsFoundAsJavaWritesIt() {
     assertTrue(new Written("file:///srv/report.txt").all().knows("file:/srv/report.txt"));
+    connect("file:/etc/passwd#a//b").sends("query url", "file:///etc/passwd#a//b").isBlocked(Choice.READ_PRIVATE);
   }
 
   /** Java opens a socket to 127.0.0.1 when a program asks it for the host 2130706433, and that is all that can be seen there. */
@@ -196,5 +211,10 @@ class AddressTest {
     for (String sent : new String[] {"http://10.213.0.3:5432/x", form + "&next=http://10.213.0.3:5432/x", "a=jdbc:x&url=http://10.213.0.3:5432/x", "http://10.213.0.3:5432/jdbc:x"}) {
       connect("tcp://10.213.0.3:5432", "10.213.0.3").sends("body", sent).isBlocked(Choice.CONNECT_PRIVATE);
     }
+    // It ends before the next address begins.
+    for (String end : new String[] {" ", "\n", "\"", "'", "<", ">", "&"}) {
+      connect("tcp://10.213.0.3:5432", "10.213.0.3").sends("body", "JDBC:h2" + end + "http://10.213.0.3:5432").isBlocked(Choice.CONNECT_PRIVATE);
+    }
+    connect("tcp://10.213.0.3:5432", "10.213.0.3").sends("body", "JDBC:MySQL://10.213.0.3:5432/shop").isRecorded(Choice.CONNECT_PRIVATE);
   }
 }
