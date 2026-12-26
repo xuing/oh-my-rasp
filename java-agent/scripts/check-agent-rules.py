@@ -32,6 +32,7 @@ CORE = Path("core/src/main/java/io/ohmyrasp/agent/core")
 CORE_KNOWS_PRODUCTS = frozenset({
     "CommandLine", "Places", "Database", "KnownAttack", "Query", "Platform", "WebPath", "Start", "Address"})
 # So much one person can still read in a day. Most of it says how things are written: requests, paths, addresses, languages and pages.
+# The lines with the package and the imports do not count. They say nothing about how much there is to understand.
 CORE_MAX_LINES = 3900
 # Methods of OhMyRaspHooks that no injected code calls.
 NOT_HOOKS = frozenset({"installPolicy", "currentRequest", "blockingEnabled"})
@@ -406,7 +407,7 @@ def check_core(root: Path) -> list[Violation]:
         rel = path.relative_to(root)
         text = mask_java(path.read_text(encoding="utf-8"), literals=False)
         masked = mask_java(text)
-        lines += sum(1 for line in text.splitlines() if line.strip())
+        lines += sum(1 for line in text.splitlines() if line.strip() and not line.startswith(("package ", "import ")))
         for match in IMPORT.finditer(masked):
             if not match.group(1).startswith(("java.", "io.ohmyrasp.agent.core.")):
                 found.append(Violation(rel, line_of(masked, match.start()), f"core imports {match.group(1)}; it needs nothing but Java"))
