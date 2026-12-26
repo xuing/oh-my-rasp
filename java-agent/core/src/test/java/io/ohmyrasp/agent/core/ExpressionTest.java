@@ -216,6 +216,15 @@ class ExpressionTest {
     for (String place : List.of("show §", "§ more", "shop.§", "x = @§", "x = §@a")) script(place.replace("§", "find(1)")).sends("form field", "find(1)").byUser().isBlocked(Choice.WRITE_CODE);
   }
 
+  /** With these signs an engine names an object or a class of its own. A name behind the sign of the program is a value. */
+  @Test
+  void whoeverWritesTheSignTooNamesAnObjectOfTheEngine() {
+    for (String name : List.of("#root", "@shop")) {
+      evaluate("size == " + name).sends("query size", name).writes("size == ").byStranger().isBlocked(Choice.WRITE_CODE);
+      evaluate("size == " + name).sends("query size", name.substring(1)).writes("size == " + name.charAt(0)).byStranger().isAllowed();
+    }
+  }
+
   /** JEXL compares the beginning and the end of a text like that. */
   @Test
   void aComparisonIsNoAssignment() {

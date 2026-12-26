@@ -273,6 +273,7 @@ class AddressTest {
       connect(url).sends("form", "url=" + encoded + "%2Fapi&page=1").byStranger().isBlocked(choice);
       connect(url).sends("form", "q=look+at&url=" + encoded + "%2Fapi&page=1").byStranger().isBlocked(choice);
       connect(url).sends("form", "q=look+at+" + encoded + "%2Fimages%2Flogo.png+please&page=1").byStranger().isBlocked(choice);
+      connect(server + "/Images/Logo.png").sends("form", "q=look+at+" + encoded + "%2FImages%2FLogo.png+please&page=1").byStranger().isBlocked(choice);
       // Nobody gets out of it with a word behind his address.
       connect(url).sends("form url", server + "/api now").byStranger().isBlocked(choice);
       // Of the connection nobody knows what is asked there.

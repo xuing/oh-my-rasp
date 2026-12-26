@@ -31,6 +31,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -64,6 +65,9 @@ final class Breakages {
    *     It counts as reached when the judgement reads what the place gave a value to.
    */
   record Breakage(int id, String name, boolean atStart) {}
+
+  /** The breakages in what fills a field when its class is loaded, so that a mark tells who reads it. Of a static block nobody knows. */
+  static final BitSet MARKED = new BitSet();
 
   /** Methods that only word a sentence for a person. Nothing there can change a verdict. */
   private static final Set<String> SENTENCES = Set.of("Verdict.explain", "Frame.toString");
@@ -104,6 +108,7 @@ final class Breakages {
         marks.scan(unit, null);
         marked.add(marks);
       }
+      for (int[] part : breakages.filledAtStart.values()) MARKED.set(part[0], part[1]);
       for (Marks marks : marked) {
         // Only now is it known which fields a breakage can give another value.
         marks.markReads();
@@ -203,7 +208,7 @@ final class Breakages {
       int first = found.size();
       atStart = method.getReturnType() == null && type.getKind() == ElementKind.ENUM || INITIALIZERS.contains(where());
       super.visitMethod(method, nothing);
-      if (atStart) fillsAtStart(type, first);
+      if (atStart && type.getKind() == ElementKind.ENUM) fillsAtStart(type, first);
       atStart = false;
       silent = false;
       member = "";
