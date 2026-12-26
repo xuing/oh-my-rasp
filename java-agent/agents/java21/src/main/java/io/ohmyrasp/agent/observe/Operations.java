@@ -139,7 +139,7 @@ public final class Operations {
   public static void start(String[] argv) {
     if (off()) return;
     List<String> command = List.of(argv);
-    judge(new Start(command, List.of(), Settings.newScript(Start.scriptOf(command))));
+    judge(new Start(command, List.of(), Settings.newScript(Start.scriptsOf(command))));
   }
 
   /**

@@ -154,14 +154,18 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
     if (isPage()) return !isCode(content.substring(part.from(), part.to())) ? null : part.covers(0, content.length()) ? Choice.RUN_SCRIPT : Choice.WRITE_CODE;
     // Anybody may hand in a script to keep. That matters when it is started. Nobody may add to the program's own.
     if (part.covers(0, content.length())) return null;
+    return new Evaluate(content, language()).decidedBy(0, part);
+  }
+
+  private Language language() {
     Language language = Places.scriptLanguage(path);
-    return new Evaluate(content, language == null ? Language.SCRIPT : language).decidedBy(0, part);
+    return language == null ? Language.SCRIPT : language;
   }
 
   /** People who write scripts type them, and the program puts lines of its own around that. A page is the program's as a whole. */
   @Override
   public boolean isAll(String text, Part part) {
-    return isPage() ? part.covers(0, text.length()) : part.isLinesOf(text);
+    return isPage() ? part.covers(0, text.length()) : Commands.isWhole(text, language(), part);
   }
 
   /** Whether the part is the end of the page's name, with more than its suffix. A page that is asked for may only have to be made again. */

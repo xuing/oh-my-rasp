@@ -61,7 +61,10 @@ class CommandTest {
   /** In a script the name of the program is not always the first word. */
   @Test
   void aProgramIsStartedBehindTheseWordsToo() {
-    for (String before : List.of("LANG=C ", "sudo ", "sudo -u app ", "nohup ", "exec ", "time ", "env A=1 ", "command ", "ls | xargs ", "if true; then ", "! ", "{ ")) command("sh -c", before + "id", "id").isBlocked(Choice.START_PROGRAM);
+    for (String before : List.of("LANG=C ", "sudo ", "sudo -u app ", "nohup ", "exec ", "time ", "env A=1 ", "command ", "ls | xargs ", "if true; then ", "! ", "{ ")) {
+      start("sh", "-c", before + "/tmp/a -u kim").sends("query name", "/tmp/a").writes("sh", "-c", before, " -u kim").isBlocked(Choice.START_PROGRAM);
+      command("sh -c", before + "id", "id").isBlocked(Choice.RUN_SCRIPT);
+    }
   }
 
   @Test

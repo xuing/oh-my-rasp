@@ -10,7 +10,7 @@ package io.ohmyrasp.agent.core;
 public enum Choice {
   START_PROGRAM(Data.GRAVE, "which program starts"),
   COMMAND_GRAMMAR(Data.GRAVE, "the grammar of a command, or an option that runs code"),
-  RUN_SCRIPT(Data.MAY_NOT, "a whole script that runs"),
+  RUN_SCRIPT(Data.MAY_NOT, "what a script runs"),
   LOAD_CODE(Data.GRAVE, "where code is loaded from"),
   CREATE_TYPE(Data.GRAVE, "a type that is only useful for an attack"),
   WRITE_RUNNABLE(Data.GRAVE, "a file that this server will run"),

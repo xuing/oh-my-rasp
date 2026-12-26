@@ -43,7 +43,7 @@ This is the whole policy. Each line is also the name of a rule, the one you see 
 |---|---|---|---|
 | `start_program` | which program starts | no | no |
 | `command_grammar` | the grammar of a command, or an option that runs code | no | no |
-| `run_script` | a whole script that runs | no | no |
+| `run_script` | a whole script that runs, or whole commands in one | no | no |
 | `load_code` | where code is loaded from | no | no |
 | `create_type` | a type that is only useful for an attack | no | no |
 | `write_runnable` | a file that this server will run, such as a JSP | no | no |
@@ -62,11 +62,11 @@ This is the whole policy. Each line is also the name of a rule, the one you see 
 
 The program may decide everything, and so may an author the agent cannot name: it blames nobody without evidence. When nobody can explain something grave, such as which program starts, the agent records it once for each place in the program. Content may do what documents and scripts are for, which is to read, to ask and to compute. It may not run programs or change the machine.
 
-Filling in a value decides nothing, and neither does choosing how to compare, as in `>=` or `is not null`. The same holds when the program has a language for questions of its own and writes the query itself, as GeoServer does with `CQL_FILTER`: the agent then finds the client's comparisons behind the program's names.
+Filling in a value decides nothing, and neither does choosing how to compare, as in `>=` or `is not null`. A value may hold any sign, such as `O'Brien & Sons`, as long as the program quotes it for the shell or the database. The same holds when the program has a language for questions of its own and writes the query itself, as GeoServer does with `CQL_FILTER`: the agent then finds the client's comparisons behind the program's names.
 
 People also write about databases, commands and servers, and the program may use the same words at that moment. Three things keep the two apart:
 
-- **A single word decides nothing.** That holds for a word of a query with a bracket beside it, such as `id)`, and for the name of a program or an option in the middle of a sentence, as in "start it with -jar and wait". A value of its own does count, such as a form field `-jar`, and so does a list that the program hands over, such as `a.txt -delete`. Words that ask for nothing, such as `select 1` or `count(*)`, never count.
+- **A single word decides nothing.** That holds for a word of a query with a bracket beside it, such as `id)`, and for the name of a program or an option in the middle of a sentence, as in "start it with -jar and wait". A value of its own does count, such as a form field `-jar`, and so does a list that the program hands over, such as `a.txt -delete`. Words that ask for nothing, such as `select 1` or `count(*)`, never count. Neither does the first line of a script, such as `#!/bin/sh`, with which many of them begin.
 - **What the program does anyway nobody has to answer for.** The agent remembers the statements, the commands and the connections in which nobody from outside decided anything. The program may do the same again while somebody's text holds a piece of it. A server whose address and port stand in the program's settings counts as one that it goes to, such as the machines in `reindex.remote.allowlist` of OpenSearch. The variables by which Kubernetes names every service in the neighbourhood, such as `REDIS_PORT=tcp://10.96.0.7:6379`, do not count, because nobody chose those for the program. Whoever also writes what to ask there, as in `http://10.96.0.7:9200/_cat`, still has to answer for it.
 - **One place in a text has to say all of it.** Somebody who mentions `localhost` here and `http://localhost:8081/health` there has not asked for `http://localhost:9200/_search`.
 
@@ -90,7 +90,7 @@ Some products exist to do what would be an attack elsewhere: a database console 
 
 | Rules | Recorded, not blocked, when |
 |---|---|
-| `query_grammar`, `write_code`, `run_script`, `deploy` | a user who is logged in sends the **whole** query, script or application. The program may have filled in places that he left open, such as `${day}` or `{{day}}`. A piece that breaks out of a value is blocked for everybody. |
+| `query_grammar`, `write_code`, `run_script`, `deploy` | a user who is logged in sends the **whole** query, script or application. The program may have filled in places that he left open, such as `${day}` or `{{day}}`. Of a shell script, whole commands are enough, because programs put lines of their own around them, such as `set -e` or `cd /srv/job7`. A piece that breaks out of a value is blocked for everybody. |
 | `query_grammar`, and scripts in a programming language | the agent cannot tell whether the client is logged in, and it sends the whole question. If the agent knows that nobody is logged in, it blocks. |
 | `query_grammar` | the question stands in a template that a logged-in user sent, as in the preview of a wiki page. |
 | `query_grammar` | a logged-in user looks for `jo*` in a directory. Anybody else could log in as `*` that way, so it is blocked. |

@@ -12,7 +12,7 @@ probe runs every case on every Java version that the agent is tested on. How to 
 |---|---:|---:|---:|---:|
 | [base64_avx512_tail_underflow](../rules/cases/base64_avx512_tail_underflow.toml) | 2 | 2 | 0 | 1 |
 | [change_settings](../rules/cases/change_settings.toml) | 4 | 4 | 0 | 3 |
-| [command_grammar](../rules/cases/command_grammar.toml) | 11 | 11 | 0 | 5 |
+| [command_grammar](../rules/cases/command_grammar.toml) | 12 | 12 | 0 | 7 |
 | [connect_inside](../rules/cases/connect_inside.toml) | 6 | 5 | 1 | 5 |
 | [connect_private](../rules/cases/connect_private.toml) | 9 | 4 | 5 | 2 |
 | [create_type](../rules/cases/create_type.toml) | 7 | 7 | 0 | 7 |
@@ -29,10 +29,10 @@ probe runs every case on every Java version that the agent is tested on. How to 
 | [request_default_jwt_secret](../rules/cases/request_default_jwt_secret.toml) | 1 | 1 | 0 | 2 |
 | [request_internal_identity](../rules/cases/request_internal_identity.toml) | 1 | 1 | 0 | 2 |
 | [request_scanner](../rules/cases/request_scanner.toml) | 1 | 1 | 0 | 1 |
-| [run_script](../rules/cases/run_script.toml) | 7 | 5 | 2 | 4 |
+| [run_script](../rules/cases/run_script.toml) | 12 | 8 | 4 | 4 |
 | [sql_regex](../rules/cases/sql_regex.toml) | 1 | 1 | 0 | 1 |
-| [start_program](../rules/cases/start_program.toml) | 11 | 9 | 2 | 6 |
-| [write_code](../rules/cases/write_code.toml) | 22 | 19 | 3 | 12 |
+| [start_program](../rules/cases/start_program.toml) | 11 | 9 | 2 | 7 |
+| [write_code](../rules/cases/write_code.toml) | 22 | 19 | 3 | 13 |
 | [write_elsewhere](../rules/cases/write_elsewhere.toml) | 9 | 8 | 1 | 5 |
 | [write_runnable](../rules/cases/write_runnable.toml) | 17 | 15 | 2 | 6 |
 
@@ -56,6 +56,8 @@ probe runs every case on every Java version that the agent is tested on. How to 
 - `request_default_credential::password-that-tomcat-was-delivered-with`: The password is right, and the owner may be the one who uses it. He should hear of it and change it.
 - `request_default_credential::password-in-a-form`: The password is right, and the owner may be the one who uses it. He should hear of it and change it.
 - `run_script::the-same-from-somebody-who-logged-in`: Products that manage machines run the commands of their administrators.
+- `run_script::commands-of-somebody-who-logged-in-behind-lines-of-the-program`: Schedulers and build servers run the commands of the people who use them, and put lines of their own around these.
+- `run_script::commands-in-which-somebody-who-logged-in-left-places-open`: Whoever writes a job has the program fill in what it knows only when the job runs.
 - `run_script::page-with-code-of-somebody-who-logged-in`: A product for web sites lets the people who look after a site edit its pages.
 - `start_program::document-from-elsewhere-when-that-is-only-recorded`: The customer asked to record what happens outside a request and not to stop it.
 - `start_program::script-console-for-somebody-who-logged-in`: A product with a script console runs the programs that its administrators ask for.

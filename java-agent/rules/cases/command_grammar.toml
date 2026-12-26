@@ -59,6 +59,14 @@ args = { argv = ["sh", "-c", "echo 'Tom'; id; ''"] }
 request = { client = "let-in", params = { name = "Tom'; id; '" } }
 
 [[case]]
+name = "value-in-a-script-goes-on-with-a-command"
+kind = "attack"
+# The program wrote the command that begins there, whoever is logged in
+op = "process.exec"
+args = { argv = ["sh", "-c", "cd {tmp}\necho 127.0.0.1; id\n"] }
+request = { client = "let-in", method = "POST", uri = "/api/checks", json = { name = "tea", host = "127.0.0.1; id" } }
+
+[[case]]
 name = "value-is-an-option-that-starts-a-program"
 kind = "attack"
 # Gogs, CVE-2024-39930, and many other fronts for Git
@@ -97,6 +105,23 @@ op = "process.exec"
 args = { argv = ["sh", "-c", "echo 'Tom & Jerry; season 2'"] }
 properties = { "app.print" = "sh -c echo" }
 request = { params = { title = "Tom & Jerry; season 2" } }
+
+[[case]]
+name = "benign-apostrophe-that-the-program-writes-in-other-quotes"
+kind = "benign"
+# Rundeck, and every program in Python: it ends its quotes, writes the apostrophe in others, and begins them again
+op = "process.exec"
+args = { argv = ["sh", "-c", "echo 'O'\"'\"'Brien; a < b $(id)'"] }
+properties = { "app.print" = "sh -c echo" }
+request = { method = "POST", json = { who = "O'Brien; a < b $(id)" } }
+
+[[case]]
+name = "benign-apostrophe-behind-a-backslash"
+kind = "benign"
+op = "process.exec"
+args = { argv = ["sh", "-c", "echo 'Fry'\\''s tea; a < b'"] }
+properties = { "app.print" = "sh -c echo" }
+request = { method = "POST", json = { who = "Fry's tea; a < b" } }
 
 [[case]]
 name = "benign-option-that-runs-nothing"

@@ -55,7 +55,7 @@ class TablesTest {
   void theFileOfAScriptIsFoundBehindTheOptions() {
     for (String line : examples("file of a script")) {
       List<String> argv = List.of(line.split(" "));
-      assertEquals(argv.get(argv.size() - 1), Start.scriptOf(argv), line);
+      assertEquals(List.of(argv.get(argv.size() - 1)), Start.scriptsOf(argv), line);
     }
   }
 

@@ -26,9 +26,9 @@ import java.util.regex.Pattern;
  * as somebody cares to send. Texts are compared in one case, because programs change it and many languages do not mind.
  */
 public final class Index {
-  /** Whether the program may have picked what stands in the text of an operation from here to there out of {@code source}. */
+  /** Whether the program may have picked what stands in {@code text}, which is in one case, from here to there out of {@code source}. */
   interface Picks {
-    boolean test(Input source, int from, int to);
+    boolean test(String text, Input source, int from, int to);
   }
 
   /** A value that stands in the text of an operation. */
@@ -293,26 +293,26 @@ public final class Index {
     }
     // The longest one explains all that the others do.
     search(folded, (value, from, length) -> {
-      if (!isSent(value) && (look == Look.VALUES || !mayPick.test(sourceOf(value), from, from + length)) || look == Look.WHOLE && isPiece(value)) return false;
+      if (!isSent(value) && (look == Look.VALUES || !mayPick.test(folded, sourceOf(value), from, from + length)) || look == Look.WHOLE && isPiece(value)) return false;
       found.at(input(value, begin(value)), from, from + length);
       return sourceOf(value).weight() == Input.HEAVIEST;
     });
     if (!shared || common <= 0) return;
     var operand = new Operand(folded, known);
-    Found picked = picked(mayPick, found);
+    Found picked = picked(folded, mayPick, found);
     for (int weight = Input.HEAVIEST; weight >= 0; weight--) {
       for (Input input : texts) {
         if (input.weight() != weight) continue;
         if (look != Look.VALUES) operand.findShared(input, picked);
-        else findMost(operand, input, folded.length(), picked);
+        else findMost(operand, input, folded, picked);
       }
     }
   }
 
   /** Leaves out what says nothing by itself. */
-  private static Found picked(Picks mayPick, Found found) {
+  private static Found picked(String text, Picks mayPick, Found found) {
     return (source, from, to) -> {
-      if (mayPick.test(source, from, to)) found.at(source, from, to);
+      if (mayPick.test(text, source, from, to)) found.at(source, from, to);
     };
   }
 
@@ -322,15 +322,34 @@ public final class Index {
     for (Matcher each = EVERYBODY.matcher(text); each.find(); ) found.at(star, each.start() + 1, each.start() + 2);
   }
 
-  /** Finds the stretches that are almost all of {@code input}, and everything from the first to the last when they are most of the text. */
-  private static void findMost(Operand operand, Input input, int length, Found found) {
+  /**
+   * Finds the stretches that are almost all of {@code input}, and everything from the first to the last when they are most of
+   * {@code text}. At both ends there may be lines of the program into which it wrote a value of his. Those are found alone.
+   */
+  private static void findMost(Operand operand, Input input, String text, Found found) {
     var common = new BitSet();
     operand.forget();
     operand.findShared(input, (source, from, to) -> {
       common.set(from, to);
       if (4 * (to - from) > 3 * source.text().length()) found.at(source, from, to);
     });
-    if (2 * common.cardinality() > length) found.at(input, common.nextSetBit(0), common.length());
+    if (2 * common.cardinality() <= text.length()) return;
+    int from = common.nextSetBit(0);
+    int to = common.length();
+    for (int end = endOfLine(text, from); end < to && !common.get(end) && !text.substring(text.lastIndexOf('\n', from) + 1, from).isBlank(); end = endOfLine(text, from)) {
+      found.at(input, from, common.nextClearBit(from));
+      from = common.nextSetBit(end);
+    }
+    for (int before = text.lastIndexOf('\n', to - 1); before > from && !common.get(before) && !text.substring(to, endOfLine(text, to)).isBlank(); before = text.lastIndexOf('\n', to - 1)) {
+      found.at(input, common.previousClearBit(to - 1) + 1, to);
+      to = common.previousSetBit(before) + 1;
+    }
+    found.at(input, from, to);
+  }
+
+  private static int endOfLine(String text, int at) {
+    int end = text.indexOf('\n', at);
+    return end < 0 ? text.length() : end;
   }
 
   /**
@@ -352,11 +371,11 @@ public final class Index {
     int common = countStretches(folded, known);
     if (common >= folded.length() - STRETCH + 1) {
       boolean isSent = isSent(folded);
-      for (Input input : texts) if (Operand.standsIn(input.text(), folded) && (isSent || mayPick.test(input, 0, folded.length()))) found.at(input, 0, folded.length());
+      for (Input input : texts) if (Operand.standsIn(input.text(), folded) && (isSent || mayPick.test(folded, input, 0, folded.length()))) found.at(input, 0, folded.length());
     }
     if (shared && common > 0) {
       var operand = new Operand(folded, known);
-      Found picked = picked(mayPick, found);
+      Found picked = picked(folded, mayPick, found);
       for (Input input : texts) {
         operand.findShared(input, picked);
         operand.forget();
@@ -475,7 +494,7 @@ public final class Index {
     boolean isSent = isSent(text);
     for (Input input : texts) {
       if (input.text().length() < text.length() || best != null && input.weight() <= best.weight() || !Operand.standsIn(input.text(), text)) continue;
-      if (!isSent && !mayPick.test(input, 0, text.length())) continue;
+      if (!isSent && !mayPick.test(text, input, 0, text.length())) continue;
       best = input;
       if (best.weight() == Input.HEAVIEST) return best;
     }
