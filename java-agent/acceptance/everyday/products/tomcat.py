@@ -90,7 +90,8 @@ def use(product):
     # With a tag, Tomcat keeps the archive in its work directory first.
     product.does("gets a program from the robot that builds it")
     robot = product.program("robot:company-2")
-    robot.put("/manager/text/deploy?path=/shop&update=true&tag=build-1", data=war("one"), says="OK - Deployed")
+    built = war("one")
+    robot.put("/manager/text/deploy?path=/shop&update=true&tag=build-1", data=built, says="OK - Deployed")
     robot.put("/manager/text/deploy?path=/shop&update=true&tag=build-2", data=war("two"), says="OK - Deployed")
     robot.get("/manager/text/list", says="/shop:running")
     robot.get("/manager/text/serverinfo", says="Tomcat Version")
@@ -123,11 +124,11 @@ def use(product):
     does("/host-manager/html/add", "host-manager", form={"name": "shop.company.example", "aliases": "tea.company.example", "appBase": "shop", "autoDeploy": "on", "deployOnStartup": "on", "manager": "on"}, says="shop.company.example")
     product.user(Host="shop.company.example").get("/manager/html", expect=(200, 401, 403, 404))
 
-    # Visitors have asked for pages of the first version when Tomcat unpacks the second one.
-    # Tomcat deletes the first one, and the robot has just brought a program with the same file names.
+    # The robot has just sent the first of these archives itself. Visitors have asked for its pages when Tomcat deletes them
+    # and unpacks the second one, which has the same file names.
     product.does("gets a program and its next version as files that somebody copies, while visitors use it")
-    for version in ("one", "two"):
-        product.within("", "sh", "-c", "cat > /tmp/tea.war && mv /tmp/tea.war /usr/local/tomcat/webapps/tea.war", stdin=war(version))
+    for version, archive in (("one", built), ("three", war("three"))):
+        product.within("", "sh", "-c", "cat > /tmp/tea.war && mv /tmp/tea.war /usr/local/tomcat/webapps/tea.war", stdin=archive)
         for _ in range(40):
             if f"<title>{version}</title>" in visitor.get("/tea/", expect=(200, 404)).text:
                 break

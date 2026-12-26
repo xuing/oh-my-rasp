@@ -269,7 +269,7 @@ public final class Unpacking {
    */
   Path application(String file) {
     String path = file.replace('\\', '/');
-    if (!path.endsWith('/' + name)) return null;
+    if (leadsElsewhere() || !path.endsWith('/' + name)) return null;
     for (String within : applications()) {
       Path directory = name.startsWith(within) ? Keeping.path(path.substring(0, path.length() - name.length()) + within) : null;
       if (directory != null && WebRoots.isFree(directory)) return directory;

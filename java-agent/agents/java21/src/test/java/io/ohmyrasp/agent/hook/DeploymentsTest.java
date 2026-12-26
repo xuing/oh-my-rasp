@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.hook;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import example.Container;
 import example.Tools;
 import io.ohmyrasp.agent.fake.FakeApplication;
 import io.ohmyrasp.agent.fake.FakeRequest;
@@ -12,6 +13,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
@@ -164,6 +166,37 @@ class DeploymentsTest extends ProgramTest {
     login(robot, "/deploy", "robot");
     Path archive = stored("heath-two.war", application());
     elsewhere(() -> unpack(archive, directory.resolve("apps/heath-two")));
+    assertEquals(List.of(), events());
+  }
+
+  /** A robot has sent an archive, and somebody copies the same one to where Tomcat finds it. Tomcat knows the name of its first file. */
+  @Test
+  void anApplicationIsOneThingWhoeverKnowsTheNamesInIt() throws Exception {
+    for (String user : new String[] {"robot", null}) {
+      byte[] archive = packed(members("WEB-INF/web.xml", "WEB-INF/docs/heather.txt", "index.jsp"));
+      login(uploads("/deploy?name=ling-" + user, archive), "/deploy", user);
+      Path copy = stored("webapps/heather-" + user + ".war", archive);
+      Executable start = () -> Container.start(() -> {
+        unpack(copy, directory.resolve("webapps/heather-" + user));
+        return null;
+      });
+      if (user == null) elsewhere(() -> refused(start));
+      else elsewhere(start);
+    }
+    assertEquals(List.of("deploy log", "deploy block"), events());
+  }
+
+  /** Jenkins comes with plugins, and unpacks one when its administrator asks for it. Somebody else has just looked for a line that is in there. */
+  @Test
+  void whatIsInAnArchiveOfTheProgramNobodyWroteLately() throws Exception {
+    String line = "new Date().getTime() - started.getTime()";
+    var members = members("scripts/clock.js", "scripts/run.sh");
+    members.put("scripts/clock.js", "function age(started) { return " + line + "; }\n");
+    members.put("scripts/run.sh", "echo ready; tar -czf /srv/backup.tgz data; date\n");
+    Path archive = stored("ref/clock.zip", packed(members));
+    for (String typed : List.of(line, "tar -czf /srv/backup.tgz data; date")) arrives("192.0.2.1", "GET /search?q=" + URLEncoder.encode(typed, StandardCharsets.UTF_8) + " HTTP/1.1\nHost: shop\n\n", new byte[0]);
+    serve(FakeRequest.get("/install?id=7").user("ann"), () -> allowed(() -> unpack(archive, directory.resolve("clock"))));
+    elsewhere(() -> unpack(archive, directory.resolve("clock-again")));
     assertEquals(List.of(), events());
   }
 
@@ -499,6 +532,16 @@ class DeploymentsTest extends ProgramTest {
       }
     });
     assertEquals(List.of("write_runnable block", "write_runnable block", "write_runnable block"), events());
+  }
+
+  /** Whoever may bring an application may not write everywhere. */
+  @Test
+  void aNameThatLeadsOutOfTheApplicationIsNoneOfItsFiles() throws Exception {
+    byte[] archive = packed(members("../../rushes.jsp", "WEB-INF/web.xml", "index.jsp"));
+    login(uploads("/deploy?name=reeds", archive), "/deploy", "robot");
+    Path sent = stored("bog/reeds.war", archive);
+    elsewhere(() -> refused(() -> unpack(sent, directory.resolve("bog/apps/reeds"))));
+    assertEquals(List.of("write_runnable block"), events());
   }
 
   /** One of them was let in and has named an archive of his own. */

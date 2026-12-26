@@ -126,11 +126,9 @@ final class Live implements Observation {
     // A program uses files all the time, and the same templates for everybody.
     if (archive == null && (serves ? !late || Habits.has(operation) : operation instanceof UseFile && operation.isHarmless(null))) return request;
     if (here != null && Judge.asked(here, operation, true).choice() != null) return request = here;
-    // The names in an archive are the word of whoever sent it. When nobody did, somebody put it there who needs no request.
-    if (archive != null && archive.isKnown()) {
-      Sent sender = archive.sender();
-      if (sender != null || !serves) return request = sender;
-    }
+    // What is in an archive is the word of whoever sent that. When nobody did, somebody put it there who needs no request, and
+    // whoever sent something else lately only uses the same words.
+    if (archive != null && archive.isKnown()) return archive.sender() instanceof Sent sender ? request = sender : request;
     // Of a connection alone nobody can tell for which page it is. Where the program goes by itself, no later page did that.
     if (!late || Habits.has(operation) || operation instanceof Connect to && to.page().isEmpty() && isUsual()) return request;
     Sent earlier = Arrivals.behind(this);
@@ -146,11 +144,13 @@ final class Live implements Observation {
 
   /**
    * The application to which the file belongs that {@code found} is about, when both come out of one archive and the program had
-   * none there before. To bring that is one thing that somebody does, whatever files it has. Null for any other file.
+   * none there before. To bring that is one thing that somebody does, whatever files it has. Nothing may be found in the first
+   * one, because every application has it and so the program knows its name. Null for any other file.
    */
   Live application(Verdict found) {
-    if (found.author() != Author.OUTSIDE || request == null || !(archive() instanceof Unpacking archive)) return null;
-    if (!(archive.application(((UseFile) operation).path()) instanceof Path directory)) return null;
+    if (!(archive() instanceof Unpacking archive) || ((UseFile) operation).kept() != UseFile.Kept.TO_RUN) return null;
+    boolean isSent = found.author() == Author.OUTSIDE || archive.sender() != null && !isBrought();
+    if (!isSent || !(archive.application(((UseFile) operation).path()) instanceof Path directory)) return null;
     String begins = directory.resolve("WEB-INF").toString();
     var application = new Live(new UseFile(begins, UseFile.Use.WRITE, UseFile.Kept.TO_RUN), new SentFile(request, "WEB-INF"));
     application.isApplication = true;
