@@ -103,7 +103,8 @@ public final class Address {
     while (to != behind.length() && isInUrl(behind.charAt(to))) to++;
     while (to != 0 && ".,:;!?)".indexOf(behind.charAt(to - 1)) >= 0) to--;
     boolean isServer = to == 0 && part.to() <= page + 1;
-    return !isServer && !url.substring(part.to()).equalsIgnoreCase(behind.substring(0, to)) && BEHIND_A_WORD.matcher(before).find();
+    boolean isSame = url.substring(part.to()).equalsIgnoreCase(behind.substring(0, to));
+    return !isServer && !isSame && BEHIND_A_WORD.matcher(before).find();
   }
 
   private static boolean isInUrl(char c) {

@@ -42,8 +42,7 @@ public record Part(Author author, int from, int to, String known, String place) 
     if (seen.request() instanceof Request request) {
       Operand.Found sent = (input, from, to) -> mark(known, sent(operation, text, input, from, to));
       request.index().find(text, look, picks(operation, index), sent);
-      // Of a program, and of a page, more than a filter leaves is compared already.
-      if (look == Look.PIECES || look == Look.STRETCHES) request.index().findCleaned(text, sent);
+      if (mayBeCleaned(operation, index)) request.index().findCleaned(text, sent);
       if (operation instanceof Query query) for (Part statement : query.statements(request.index().statements())) mark(known, statement);
     }
     var operand = new Operand(text);
@@ -62,6 +61,11 @@ public record Part(Author author, int from, int to, String known, String place) 
     boolean isNobodys = rest == Author.UNKNOWN && operation.isCode(index) && parts.stream().anyMatch(part -> part.author == Author.UNKNOWN)
         && parts.stream().allMatch(part -> part.author == Author.UNKNOWN || part.author == Author.PROGRAM && part.isWordOf(text));
     return isNobodys ? List.of(new Part(rest, 0, text.length(), null, null)) : parts;
+  }
+
+  /** Whether it matters what a filter of the program left of a text. Of a program and of a page more is compared, and a name stays a name. */
+  private static boolean mayBeCleaned(Operation operation, int index) {
+    return operation instanceof Query || operation.look(index) == Look.STRETCHES;
   }
 
   private static Index.Picks picks(Operation operation, int index) {
@@ -128,7 +132,7 @@ public record Part(Author author, int from, int to, String known, String place) 
     Look look = seen.operation().isCode(index) ? Look.VALUES : seen.operation().look(index);
     Operand.Found sent = (input, from, to) -> parts.add(sent(seen.operation(), text, input, from, to));
     seen.request().index().findEach(text, look, picks(seen.operation(), index), sent);
-    if (seen.operation().look(index) == Look.PIECES || seen.operation().look(index) == Look.STRETCHES) seen.request().index().findCleaned(text, sent);
+    if (mayBeCleaned(seen.operation(), index)) seen.request().index().findCleaned(text, sent);
     if (parts.isEmpty()) return parts;
     // Here too the program wrote what its own strings explain as well.
     var explained = new int[text.length()];

@@ -181,12 +181,13 @@ final class Operand {
         if (taken.isEmpty() || !other.startsWith(taken, there)) {
           int size = taken(other, there, end, here);
           steps += MOST_TAKEN;
-          if (size == 0) {
+          taken = other.substring(there, there + size);
+          boolean isWord = has(taken, 0, size, true) && !isHidden(taken, here);
+          if (size == 0 || isWord && !splitsWord(taken, here)) {
             least = Integer.MAX_VALUE;
             break;
           }
-          taken = other.substring(there, there + size);
-          if (has(taken, 0, size, true) && !isHidden(taken, here)) least += STRETCH - 2;
+          if (isWord) least += STRETCH - 2;
         }
         there += taken.length();
       }
@@ -205,6 +206,13 @@ final class Operand {
   private boolean isHidden(String taken, int here) {
     return taken.startsWith("<") && taken.endsWith(">")
         || text.substring(Math.max(0, here - taken.length() + 1), Math.min(text.length(), here + taken.length() - 1)).contains(taken);
+  }
+
+  /** Whether this stood in a word. Two texts may well differ in a whole word, and that may begin like the next one. */
+  private boolean splitsWord(String taken, int here) {
+    int at = here;
+    for (int last = taken.length() - 1; last >= 0 && at > 0 && text.charAt(at - 1) == taken.charAt(last); last--) at--;
+    return !edge(text, at - 1) && !edge(text, at) && !edge(text, here - 1) && !edge(text, here);
   }
 
   /** How much the program took out of the other text at {@code there}, so that it goes on like this one at {@code here}, or 0. */
