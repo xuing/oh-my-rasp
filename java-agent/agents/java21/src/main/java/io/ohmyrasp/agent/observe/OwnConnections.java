@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
  * example to have them compiled, and write the addresses as they like. Others talk to a database that runs inside them.
  */
 final class OwnConnections {
-  private static final int KEPT = 256;
+  static final int KEPT = 1 << 10;
 
   /**
    * A connection is known by both of its ends. The platform gives out the port at our end again when another connection leads
@@ -45,12 +45,14 @@ final class OwnConnections {
 
   /**
    * {@code socket} is about to be connected. It gets its port only then, so we remember the socket, as long as it is open:
-   * a client keeps connections and uses them again much later.
+   * a client keeps connections and uses them again much later. When all places are taken by open ones, the oldest has to go.
    */
   static void opened(Object socket, InetSocketAddress target) {
     if (target.getAddress() == null || !isThisMachine(target.getAddress())) return;
-    int place = Math.floorMod(NEXT.getAndIncrement(), KEPT);
-    for (int tries = 1; tries < KEPT && isOpen(OPENED.get(place)); tries++) place = Math.floorMod(NEXT.getAndIncrement(), KEPT);
+    int oldest = NEXT.getAndIncrement();
+    int tries = 0;
+    while (tries < KEPT && isOpen(OPENED.get(Math.floorMod(oldest + tries, KEPT)))) tries++;
+    int place = Math.floorMod(oldest + tries, KEPT);
     // What connects a channel of Netty may be a part of it, which does not know when that is closed.
     Object channel = Ask.of(socket, "voidPromise", "channel");
     OPENED.set(place, new Opened(new WeakReference<>(channel == null ? socket : channel), target.getPort()));

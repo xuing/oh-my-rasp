@@ -71,7 +71,29 @@ public final class Address {
     int from = hostStart(url);
     int to = from + host.length();
     if (host.isEmpty() || !part.covers(from, to) || part.isWordOf(url) && !isInside(host) && !isNumeric(host)) return false;
-    return part.known() == null || part.isAnywhere(url, end -> isHostOf(url, part.known(), end + to - part.to()));
+    return part.known() == null || part.isAnywhere(url, end -> isHostOf(url, part.known(), end + to - part.to()) && !isAnother(url, behindPort(url, to), part, end));
+  }
+
+  /**
+   * Whether the address that ends or goes on at {@code end} of the author's text is another one, about which he writes in a sentence:
+   * his goes on behind what both have in common, and the program asks for something there as well. When his text is an address and
+   * nothing else, a program may take the server out of it and ask for another page there.
+   *
+   * @param page where in {@code url} it says what to ask for
+   */
+  private static boolean isAnother(String url, int page, Part part, int end) {
+    String text = part.known();
+    int to = end;
+    while (to < text.length() && isInUrl(text.charAt(to))) to++;
+    while (to > end && ".,:;!?)".indexOf(text.charAt(to - 1)) >= 0) to--;
+    if (to == end || Math.max(page, part.to()) == url.length()) return false;
+    int from = end - (part.to() - part.from());
+    while (from > 0 && isInUrl(text.charAt(from - 1))) from--;
+    return part.isInSentence(from, to);
+  }
+
+  private static boolean isInUrl(char c) {
+    return c > ' ' && "\"'<>`".indexOf(c) < 0;
   }
 
   /** Whether the host that ends in {@code text} at {@code end} is the one of the URL, which goes to the same port then. */
@@ -112,16 +134,20 @@ public final class Address {
   /** The port that follows a host which ends at {@code end}, without zeros in front, or nothing. */
   private static String port(String text, int end) {
     int to = behindPort(text, end);
-    int from = Math.min(end + 1, to);
+    int from = beginOfPort(text, end);
     while (from < to && text.charAt(from) == '0') from++;
     return text.substring(from, to);
   }
 
   private static int behindPort(String text, int end) {
-    if (end >= text.length() || text.charAt(end) != ':') return end;
-    int to = end + 1;
-    while (to < text.length() && Character.isDigit(text.charAt(to))) to++;
+    int to = beginOfPort(text, end);
+    while (to > end && to < text.length() && Character.isDigit(text.charAt(to))) to++;
     return to;
+  }
+
+  /** What stands behind the colon at {@code end}, which may be encoded in the query of a request, or {@code end} when there is none. */
+  private static int beginOfPort(String text, int end) {
+    return text.startsWith(":", end) ? end + 1 : text.startsWith("%3a", end) ? end + 3 : end;
   }
 
   /** The port that the URL leads to, or -1 when it does not say. */

@@ -7,6 +7,7 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketAddress;
+import java.util.ArrayList;
 import org.junit.jupiter.api.Test;
 
 class OwnConnectionsTest {
@@ -60,6 +61,26 @@ class OwnConnectionsTest {
     connected.closed = true;
     assertFalse(OwnConnections.has(alone.own, 5432));
     assertFalse(OwnConnections.has(connected.own, 5432));
+  }
+
+  /** The client of a program keeps connections in a pool, also those that the other end has closed long ago. */
+  @Test
+  void theNewestConnectionsAreKnownHoweverManyAreOpen() {
+    var pool = new ArrayList<Channel>();
+    for (int i = 0; i < 2 * OwnConnections.KEPT; i++) {
+      pool.add(new Channel(10_000 + i));
+      OwnConnections.opened(pool.get(i), DATABASE);
+    }
+    var asks = new Channel(42001);
+    OwnConnections.opened(asks, DATABASE);
+    pool.add(asks);
+    for (int i = 0; i < 100; i++) {
+      pool.add(new Channel(43_000 + i));
+      OwnConnections.opened(pool.get(pool.size() - 1), DATABASE);
+    }
+    assertTrue(OwnConnections.has(asks.own, 5432));
+    for (Channel each : pool) each.closed = true;
+    assertFalse(OwnConnections.has(asks.own, 5432));
   }
 
   /** The platform lets two connections begin at the same port when they lead to different ones. */
