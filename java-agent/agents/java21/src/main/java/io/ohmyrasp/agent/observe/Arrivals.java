@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.observe;
 import io.ohmyrasp.agent.core.Action;
 import io.ohmyrasp.agent.core.Address;
 import io.ohmyrasp.agent.core.Choice;
+import io.ohmyrasp.agent.core.Connect;
 import io.ohmyrasp.agent.core.Evaluate;
 import io.ohmyrasp.agent.core.Judge;
 import io.ohmyrasp.agent.core.Observation;
@@ -617,7 +618,7 @@ public final class Arrivals {
         if (each == served && serving.active()) Inputs.of(serving).caller();
         asked = Judge.asked(message = texts, operation, false);
       }
-      if (asked.choice() == null && operation instanceof UseFile file && mayMean(message, file)) asking.put(message, asked);
+      if (asked.choice() == null && mayMean(message, operation)) asking.put(message, asked);
       if (asked.choice() == null || isDraft(each, asked, seen)) continue;
       // Every machine calls itself localhost. A message that has the name too, and no more of the address, asked for nothing.
       if (asked.action() == Action.RECORD && asked.choice() == Choice.CONNECT_INSIDE && Address.isInside(asked.part())) continue;
@@ -641,7 +642,7 @@ public final class Arrivals {
    * One of those who may not ask for {@code operation} and chose something in it that others did not say, or null when there is
    * none. Then the program does it for the one who sent {@code message}, whom it let in.
    *
-   * <p>Whoever names the same file or server as he does chose nothing, and neither does whoever says a word of its name. Of a
+   * <p>Whoever names the same file or server as he does, or only the server of a page that somebody asked for, chose nothing, and neither does whoever says a word of its name. Of a
    * script he must have written what stands beside it, too, because somebody may have filled in a place there. People keep a piece
    * of a question under a name, and leave a place open for it in another one, so of a question everybody whom the program let in
    * may have written a piece.
@@ -650,6 +651,7 @@ public final class Arrivals {
     Verdict question = asking.get(message);
     BiPredicate<String, Part> isExcused = (text, part) -> {
       String piece = text.substring(part.from(), part.to());
+      if (operation instanceof Connect && mayMean(message, operation)) return true;
       if (operation instanceof Query) return part.from() >= question.from() && part.from() <= question.to() && isLetIn(asking.keySet(), piece);
       return operation.isCode(operation.texts().indexOf(text)) ? message.index().explains(text, part.from(), part.to()) : message.brought(piece) || message.brought(nameAround(text, part.to()));
     };
@@ -659,8 +661,13 @@ public final class Arrivals {
     return null;
   }
 
-  /** Whether somebody may have asked for this although he decided nothing: he says the name of the file, or all that the program writes into it. */
-  private static boolean mayMean(Sent message, UseFile file) {
+  /**
+   * Whether somebody may have asked for this although he decided nothing: he says the page that the program asks for, the name of
+   * the file, or all that it writes into that.
+   */
+  private static boolean mayMean(Sent message, Operation operation) {
+    if (operation instanceof Connect to) return to.page().indexOf('/') > 0 && message.brought(to.page());
+    if (!(operation instanceof UseFile file)) return false;
     String name = nameAround(file.path(), file.path().length());
     return !name.isEmpty() && message.brought(name) || file.content() != null && message.brought(file.content());
   }

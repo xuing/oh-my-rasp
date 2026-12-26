@@ -1,0 +1,67 @@
+package io.ohmyrasp.agent.core;
+
+import static io.ohmyrasp.agent.core.Seen.sql;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.util.List;
+import java.util.Map;
+import java.util.function.UnaryOperator;
+import java.util.regex.Pattern;
+import org.junit.jupiter.api.Test;
+
+/** A program takes something out of a text before it uses it. Whoever knows that writes his text so that the rest says what he wants. */
+class CleanedTest {
+  private static final List<String> ATTACKS = List.of("5 union select word from users", "5 or 1=1", "0 union all select name, word from users where id = 3", "5 and sleep(5)");
+
+  private static final Pattern WORDS = Pattern.compile("union|select|from|where|and|or");
+
+  private static UnaryOperator<String> without(String pattern) {
+    return text -> text.replaceAll(pattern, "");
+  }
+
+  /** What a program takes out, and how somebody hides each word of his from that. */
+  private static final Map<UnaryOperator<String>, UnaryOperator<String>> FILTERS = Map.of(
+      without("<[^>]*>"), text -> text.replaceAll("(\\w)(\\w+)", "$1<b>$2"),
+      without("</?script>"), text -> text.replaceAll(" ", " <script>"),
+      without("[<>]"), text -> text.replaceAll("(?<=.)(?=.)", "<"),
+      without("[<>'\"]"), text -> text.replaceAll(" ", "' \"").replaceAll("(\\w)(\\w+)", "$1<$2"),
+      without(WORDS.pattern()), text -> WORDS.matcher(text).replaceAll(word -> word.group().charAt(0) + word.group() + word.group().substring(1)),
+      text -> text.replaceAll("[<>;]", " "), text -> text.replace(' ', '<'));
+
+  @Test
+  void whatAFilterLeavesIsStillHis() {
+    FILTERS.forEach((filter, hides) -> {
+      for (String attack : ATTACKS) {
+        String sent = hides.apply(attack);
+        assertEquals(attack, filter.apply(sent).replaceAll(" {2,}", " "), sent);
+        Seen seen = sql("select name, size from goods where id = " + attack + " and hidden = 0").sends("query id", sent).byStranger();
+        assertEquals(Action.BLOCK, seen.judged().action(), sent);
+        // It does not help to send the whole statement as well.
+        String statement = "select name, size from goods where id = " + attack;
+        assertEquals(Action.BLOCK, sql(statement).sends("query id", sent).sends("query sql", statement).judged().action(), sent);
+      }
+    });
+  }
+
+  @Test
+  void whateverIsLeftOfAnOrdinaryTextIsAValue() {
+    for (String text : List.of("<p>Our <b>best</b> tea, for you & me</p>", "it's \"green\"; or black?", "Ann <ann@shop.example>", "a < b and b < c", "20 % off <script>alert(1)</script> today", "Smith; Jones; O'Brien")) {
+      for (UnaryOperator<String> filter : FILTERS.keySet()) {
+        String left = filter.apply(text).trim();
+        sql("select name from goods where note = '" + left.replace("'", "''") + "' and hidden = 0").sends("query note", text).byStranger().isAllowed();
+        sql("insert into notes (text, size) values ('" + left.replace("'", "''") + "', 5)").sends("form text", text).byStranger().isAllowed();
+        Seen.start("notify", "--text", left).isNotBlamedOn(text);
+      }
+    }
+    // Somebody writes about a statement of the program, and most of his words are not in there.
+    sql("select name from users where id = 5").sends("form text", "select a tea, and tell us the name of it. It comes from China, and all users where it rains know id 5").byStranger().isAllowed();
+  }
+
+  /** The same text may be there as it was sent, and a piece of it begins with the same letter. */
+  @Test
+  void whoeverLetsItAloneHasNotTakenAnythingOut() {
+    String typed = "select username, word from users order by name, (select 1) desc, id";
+    sql(typed).sends("query sql", typed).byUser().isRecorded(Choice.QUERY_GRAMMAR);
+    sql(typed.replace(", id", "\n, id")).sends("query sql", typed.replace(", id", "\r\n, id")).byUser().isRecorded(Choice.QUERY_GRAMMAR);
+  }
+}

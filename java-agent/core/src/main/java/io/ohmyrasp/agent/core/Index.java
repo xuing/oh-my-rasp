@@ -113,6 +113,8 @@ public final class Index {
   private final List<Input> texts = new ArrayList<>();
   /** What the client wrote, for each way to look at it. It is collected when somebody asks for it. */
   private Map<Look, List<Input>> sources = Map.of();
+  /** The values that he sent as such, once somebody asked for them. */
+  private volatile List<Input> said;
   /** The place of each value: the number of its text, where it begins, and its length. */
   private long[] values = new long[32];
   /** The values that the client sent as such. We only cut the others out of longer ones. */
@@ -259,6 +261,7 @@ public final class Index {
   /** What was added can be found from now on. While somebody searches, nothing may be added. */
   public Index ready() {
     sources = new ConcurrentHashMap<>();
+    said = null;
     if (characters / 16 > stretches.length) {
       stretches = new long[Integer.highestOneBit((int) Math.min(characters / 16, 1 << 20)) << 1];
       read = 0;
@@ -444,6 +447,19 @@ public final class Index {
       }
     }
     return sources;
+  }
+
+  /** Finds what the client sent as such in {@code text}, after the program took something out of it. */
+  void findCleaned(String text, Found found) {
+    List<Input> said = this.said;
+    if (said == null) {
+      said = new ArrayList<>();
+      for (int value = own.nextSetBit(0); value >= 0; value = own.nextSetBit(value + 1)) if (length(value) > STRETCH && !documents.get(value)) said.add(input(value));
+      this.said = said;
+    }
+    if (said.isEmpty() || text.length() < STRETCH) return;
+    var operand = new Operand(fold(text));
+    for (Input input : said) operand.findCleaned(input, found);
   }
 
   /** Leaves out what says nothing by itself. */
