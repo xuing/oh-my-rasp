@@ -344,6 +344,66 @@ class ConnectionsTest extends ProgramTest {
     }
   }
 
+  public record Peer(InetSocketAddress getPeerAddress, Person getLocalIdentity) {}
+
+  public record Person(Object getPrincipal) {}
+
+  /** As Elytron calls somebody who did not say who he is. */
+  public record AnonymousPrincipal() {}
+
+  /** An exchange of Undertow, a channel of Remoting, and what Grizzly read. */
+  public record Asked(Peer getConnection, String getRequestURI) {}
+
+  /** As Grizzly hands it to the administration of GlassFish. */
+  public record ToGlassFish(Asked getRequest, String getRequestURI, Object getUserPrincipal, Map<String, String> headers) {
+    public String getHeader(String name) {
+      return headers.get(name);
+    }
+  }
+
+  private static void says(String server, InetSocketAddress client, Object principal, Map<String, String> shown) {
+    var asked = new Asked(new Peer(client, new Person(principal)), "/management");
+    switch (server) {
+      case "undertow" -> OhMyRaspHooks.afterUndertowLogin(asked, new Person(principal));
+      case "remoting" -> OhMyRaspHooks.beforeRemotingMessage(asked);
+      default -> OhMyRaspHooks.afterGlassFishLogin("subject", new ToGlassFish(asked, "/management", null, shown));
+    }
+  }
+
+  private void brings(InetSocketAddress client, String program) {
+    String packed = "PK\u0003\u0004 index.jsp";
+    arrivesFrom(client, "POST /management?name=" + program + " HTTP/1.1\r\nHost: shop\r\nContent-Length: " + packed.length() + "\r\n\r\n" + packed);
+  }
+
+  /** Servers have a management that takes programs, and no servlet can say there who sent one. */
+  @ParameterizedTest
+  @CsvSource({"undertow, ann", "undertow, anonymous", "undertow, nobody", "remoting, ann", "remoting, anonymous", "remoting, nobody", "glassfish, ann", "glassfish, anonymous", "glassfish, nobody"})
+  void whomTheManagementOfAServerLetsInMayBringAProgram(String server, String who) {
+    boolean isLetIn = who.equals("ann");
+    // Those who may bring one kind of program have not brought the other.
+    String program = server + '-' + who + (isLetIn ? ".war" : ".ear");
+    brings(FAR, program);
+    // Somebody else has the same port, and this thread read last what he sent.
+    arrivesFrom(new InetSocketAddress("192.0.2.2", FAR.getPort()), asksFor("lamp"));
+    // GlassFish takes whoever shows nothing for an administrator without a password.
+    if (!who.equals("nobody")) says(server, FAR, isLetIn ? "ann" : new AnonymousPrincipal(), isLetIn ? Map.of("Authorization", "Basic YW5uOnRlYQ==") : Map.of("Cookie", "tea=1"));
+    Executable deploys = () -> OhMyRaspHooks.beforeWrite("/srv/apps/" + program);
+    CompletableFuture.runAsync(() -> {
+      if (isLetIn) allowed(deploys);
+      else refused(deploys);
+    }).join();
+    assertEquals(List.of(isLetIn ? "deploy log" : "deploy block"), events());
+  }
+
+  /** What GlassFish hands out counts as much as a password. */
+  @ParameterizedTest
+  @CsvSource({"X-GlassFish-authToken, 81fe", "X-Auth-Token, 81fe", "Cookie, tea=1; gfresttoken=81fe"})
+  void whoeverShowsATokenOfGlassFishWasLetIn(String header, String shown) {
+    brings(FAR, header + ".war");
+    says("glassfish", FAR, null, Map.of(header, shown));
+    CompletableFuture.runAsync(() -> allowed(() -> OhMyRaspHooks.beforeWrite("/srv/apps/" + header + ".war"))).join();
+  }
+
   /** Many servers look for new applications in a thread of their own. */
   @Test
   void aServerMayUnpackLaterWhatSomebodyBrought() {

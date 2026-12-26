@@ -29,7 +29,6 @@ not hook unless [`hook-miss.toml`](../probes/hook-targets/hook-miss.toml) explai
 | `EvaluateHookModule` | `co/elastic/clients/elasticsearch/_types/Script$Builder` | never | The text of a script goes into InlineScript in version 7 and into ScriptSource from version 9 on. Both are hooked. |
 | `EvaluateHookModule` | `com/mitchellbosecke/pebble/PebbleEngine` | absent | getLiteralTemplate came with Pebble 3. Before that a StringLoader hands out the text, and it is hooked. |
 | `EvaluateHookModule` | `com/sun/el/ExpressionFactoryImpl` | absent | Expressly keeps the old name for a class that only extends its own factory, which is hooked. |
-| `EvaluateHookModule` | `org/apache/velocity/runtime/RuntimeInstance` | absent | RuntimeInstance.evaluate came with Velocity 1.6; on 1.5 the evaluate methods of Velocity and VelocityEngine do the work. |
 | `KnownBugHookModule` | `org/elasticsearch/transport/Lz4TransportDecompressor` | never | Elasticsearch 9.6 decodes from a buffer that ends where the block ends, so there is nothing to stop. |
 
 `absent`: not reported when the class declares no method of a name the module looks for (a release from
@@ -334,6 +333,18 @@ before the hooked code existed). `never`: not reported.
 | `io.undertow:undertow-servlet` | 2.2.39.Final | 18 |
 | `io.undertow:undertow-servlet` | 2.3.27.Final | 18 |
 | `io.undertow:undertow-servlet-jakarta` | 2.2.20.Final | 18 |
+| `io.undertow:undertow-core` | 1.3.33.Final | 1 |
+| `io.undertow:undertow-core` | 1.4.28.Final | 1 |
+| `io.undertow:undertow-core` | 2.0.42.Final | 1 |
+| `io.undertow:undertow-core` | 2.2.39.Final | 1 |
+| `io.undertow:undertow-core` | 2.3.27.Final | 1 |
+| `io.undertow:undertow-core` | 2.4.4.Final | 1 |
+| `org.jboss.remoting:jboss-remoting` | 5.0.0.Final | 1 |
+| `org.jboss.remoting:jboss-remoting` | 5.0.32.Final | 1 |
+| `org.glassfish.main.admin:admin-util` | 4.1.2 | 1 |
+| `org.glassfish.main.admin:admin-util` | 5.1.0 | 1 |
+| `org.glassfish.main.admin:admin-util` | 7.0.26 | 1 |
+| `org.glassfish.main.admin:admin-util` | 8.0.5 | 1 |
 | `org.eclipse.jetty:jetty-server` | 9.4.57.v20241219 | 13 |
 | `org.eclipse.jetty:jetty-server` | 10.0.26 | 16 |
 | `org.eclipse.jetty:jetty-server` | 11.0.26 | 16 |
@@ -514,6 +525,7 @@ signature); each is a place to check that the hook still covers what it did.
 | `org.elasticsearch:elasticsearch` | 7.17.29 8.19.23 | 9.6.0 | `org/elasticsearch/transport/Lz4TransportDecompressor.decodeBlock` |
 | `org.elasticsearch:elasticsearch` | 8.19.23 9.6.0 | 7.17.29 | `org/elasticsearch/plugins/UberModuleClassLoader.loadClass` |
 | `org.freemarker:freemarker` | 2.3.34 | 2.3.18 2.3.22 | `freemarker/ext/jakarta/servlet/IncludePage$CustomParamsRequest.getParameter`<br>`freemarker/ext/jakarta/servlet/IncludePage$CustomParamsRequest.getParameterMap`<br>`freemarker/ext/jakarta/servlet/IncludePage$CustomParamsRequest.getParameterValues` |
+| `org.glassfish.main.common:internal-api` | 8.0.5 | 4.1.2 5.1.0 7.0.26 | `org/glassfish/internal/api/CompositeClassLoader.loadClass` |
 | `org.glassfish:jakarta.el` | 3.0.4 | 4.0.2 | `javax/el/ELProcessor.eval`<br>`javax/el/ELProcessor.getValue`<br>`javax/el/ELProcessor.setValue` |
 | `org.hibernate:hibernate-core` | 5.2.18.Final 5.6.15.Final | 4.3.11.Final 5.0.12.Final | `org/hibernate/engine/spi/SessionDelegatorBaseImpl.createQuery`<br>`org/hibernate/internal/AbstractSharedSessionContract.createQuery` |
 | `org.hibernate:hibernate-core` | 5.6.15.Final | 4.3.11.Final 5.0.12.Final 5.2.18.Final | `org/hibernate/engine/spi/SessionLazyDelegator.createQuery` |

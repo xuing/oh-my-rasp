@@ -37,6 +37,10 @@ public final class Login {
       "session.user" /* DolphinScheduler */, new String[0],
       "org.apache.solr.servlet.HttpSolrCall" /* Solr */, new String[] {"getReq", "getUserPrincipal"});
 
+  /** What somebody may show to the administration of GlassFish, beside a certificate and the cookie with the same token. */
+  private static final List<String> SHOWN_TO_GLASSFISH = List.of("Authorization", "X-GlassFish-authToken", "X-Auth-Token");
+  private static final String COOKIE_OF_GLASSFISH = "gfresttoken=";
+
   private Login() {}
 
   /** A class that many programs bring along. It knows whom the current thread works for. */
@@ -119,6 +123,39 @@ public final class Login {
     if (client != Caller.NOT_KNOWN && Ask.of(request, "getRemoteAddress") instanceof InetSocketAddress address) Arrivals.known(address, Ask.text(Ask.of(request, "getURI"), "getRawPath"), client);
   }
 
+  /** Undertow's own login has checked who sent {@code exchange}. The management of WildFly has that login and no servlets. */
+  public static void inUndertow(Object exchange, Object account) {
+    note(exchange, Ask.text(exchange, "getRequestURI"), Ask.of(account, "getPrincipal"));
+  }
+
+  /**
+   * This thread has read a message of a client of JBoss Remoting, such as the command line of WildFly. He showed who he is when
+   * he connected, and that holds for all that he sends.
+   */
+  public static void inRemoting(Object channel) {
+    note(channel, "", Ask.of(channel, "getConnection", "getLocalIdentity", "getPrincipal"));
+  }
+
+  /**
+   * The administration of GlassFish has let somebody in as {@code subject}. While the administrator has no password it does that
+   * for everybody on the same machine, and a proxy there may speak for others. So whoever shows nothing does not count.
+   */
+  public static void inGlassFish(Object subject, Object request) {
+    boolean shows = Ask.with(request, "getHeader", "Cookie") instanceof String cookies && cookies.contains(COOKIE_OF_GLASSFISH);
+    for (String name : SHOWN_TO_GLASSFISH) shows = shows || Ask.with(request, "getHeader", name) != null;
+    if (shows || Ask.of(request, "getUserPrincipal") != null) note(Ask.of(request, "getRequest"), Ask.text(request, "getRequestURI"), subject);
+  }
+
+  /** Notes on the request for {@code page} which came over the connection of {@code served} whom the login knows. */
+  private static void note(Object served, String page, Object known) {
+    if (known == null || !(Ask.of(served, "getConnection", "getPeerAddress") instanceof InetSocketAddress client)) return;
+    Arrivals.known(client, page, isAnonymous(known) ? Caller.STRANGER : Caller.LET_IN);
+  }
+
+  private static boolean isAnonymous(Object known) {
+    return known.getClass().getSimpleName().startsWith("Anonymous");
+  }
+
   private static Caller springSecurity() {
     return whoHas(Ask.of(SPRING_SECURITY.type(), "getContext", "getAuthentication"));
   }
@@ -126,7 +163,7 @@ public final class Login {
   /** @param token what Spring Security knows of somebody, or null */
   private static Caller whoHas(Object token) {
     if (token == null) return Caller.NOT_KNOWN;
-    if (token.getClass().getSimpleName().startsWith("Anonymous")) return Caller.STRANGER;
+    if (isAnonymous(token)) return Caller.STRANGER;
     return Boolean.TRUE.equals(Ask.of(token, "isAuthenticated")) ? Caller.LET_IN : Caller.STRANGER;
   }
 
