@@ -58,8 +58,6 @@ public final class Operations {
   private static final Set<String> UNESCAPE_FIRST = Set.of("ognl", "groovy", "beanshell", "jshell");
 
   /** The rights to a file as Windows numbers them. */
-  /** The address of a page that this thread was going to ask for last. */
-  private static final ThreadLocal<String> TOLD = new ThreadLocal<>();
   private static final Pattern BLANKS = Pattern.compile("\\s+");
   private static final Pattern BETWEEN_WORDS = Pattern.compile("[\\s,]+");
   private static final int FILE_READ_DATA = 0x1;
@@ -297,16 +295,7 @@ public final class Operations {
     String text = url.toString();
     // A class loader opens an archive like this for every class. Nothing connects to anywhere.
     if (text.startsWith("jar:file:") || text.startsWith("jar:nested:") || text.startsWith("jrt:")) return;
-    if (text.startsWith("http")) TOLD.set(text);
     judge(new Connect(text, address, false), null, request);
-  }
-
-  /** The same connection with the address for which the client of the platform opens it, when this thread was told one. */
-  private static Connect forUrl(Connect connect) {
-    String told = TOLD.get();
-    if (told == null) return connect;
-    var named = new Connect(told, connect.address(), false);
-    return named.place().equals(connect.place()) && CallStack.has("sun.net.www.", "http.HttpClient") ? named : connect;
   }
 
   /** This thread, which serves {@code request}, may hand it to others soon. */
@@ -322,7 +311,7 @@ public final class Operations {
     String found = target.getAddress() == null ? null : target.getAddress().getHostAddress();
     // An address in numbers has many spellings, and a library may have looked up another one than the request holds.
     String url = "tcp://" + inUrl(found != null && Address.isNumeric(host) ? Address.plain(found) : host) + ':' + target.getPort();
-    Connect connect = forUrl(new Connect(url, found, false));
+    var connect = new Connect(url, found, false);
     RequestContext request = OhMyRaspHooks.currentRequest();
     if (!request.active() && !Arrivals.any()) {
       // Nobody from outside is there. It is the program's own affair, such as its database.

@@ -200,6 +200,8 @@ class CopyTest {
     }
     String half = "join(words, '-') + shop.sum(5) + shop.load('some tea', 'green', 500, 'Tokyo')";
     Seen.script(library + "  return " + half + ";\n" + library).isNotBlamedOn("I found this somewhere, and I wonder what it is good for. Can anybody help me with it?\n  x = " + half + "\nThank you very much.");
+    String line = "shop.load('some tea', 'green', 500, 'Tokyo', 'by air', 'next week', 'Ann', 'Kim');";
+    Seen.script(library + line + "\n" + library).isNotBlamedOn("I found this somewhere, and I wonder what it is good for. Can anybody help me with it? It says " + line + " and works.");
     // Few words, half a line, and lines that open more than they close may be in two programs by chance.
     for (String shared : List.of("  return shop.sum(5);", "function load(name) {\n  var words = shop.load(name).split(' ');\n  if (words.length > 5) {")) {
       Seen.script(library + shared + "\n" + library).isNotBlamedOn("I found this somewhere, and I wonder what it is good for. Can anybody help me with it?\n" + shared + "\nThank you very much.");
