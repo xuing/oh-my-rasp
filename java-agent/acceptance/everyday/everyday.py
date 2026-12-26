@@ -12,7 +12,8 @@ private addresses. Nothing of what they do may be refused, and what they ask for
 
 Each file in products/ is one product: how it starts, and a function `use` that does the work. A step that fails without
 the agent is a mistake in that file. With `--watch` the agent refuses nothing and only says what it would refuse, so that
-one refusal does not hide the next. With `--crowd` strangers search and ask on the same server while somebody works.
+one refusal does not hide the next. With `--crowd` strangers search and ask on the same server while somebody works, and
+they have typed everything once before he begins, when the program has yet to do most things for the first time.
 """
 from __future__ import annotations
 
@@ -332,6 +333,9 @@ class Product:
         if self.crowd:
             for _ in range(4):
                 threading.Thread(target=self.strangers, args=(ready,), daemon=True).start()
+            end = time.time() + 60
+            while len(self.answered) < len(TYPED) and time.time() < end:
+                time.sleep(0.1)
 
     def strangers(self, page: str) -> None:
         """Again and again somebody comes who has never been here, and types something into the page that everybody sees. All texts come once, then each in another way."""
