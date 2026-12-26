@@ -32,6 +32,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -136,6 +137,8 @@ final class Breakages {
     private final TreeMap<Integer, Map.Entry<Integer, String>> instead = new TreeMap<>();
     /** Where a field is read that a class may fill when it is loaded: the tree, and the field or its enumeration. */
     private final List<Map.Entry<Tree, Element>> reads = new ArrayList<>();
+    /** The fields that another one is made of when their class is loaded, as a pattern is made of a list of words. */
+    private final Set<Element> readAtStart = new HashSet<>();
     private final List<String> types = new ArrayList<>();
     private String member = "";
     private boolean atStart;
@@ -146,6 +149,18 @@ final class Breakages {
       this.unit = unit;
       this.positions = trees.getSourcePositions();
       this.source = source;
+      new TreePathScanner<Void, Boolean>() {
+        @Override
+        public Void visitVariable(VariableTree field, Boolean isStatic) {
+          return super.visitVariable(field, isStatic || field.getModifiers().getFlags().contains(Modifier.STATIC));
+        }
+
+        @Override
+        public Void visitIdentifier(IdentifierTree name, Boolean isStatic) {
+          if (isStatic) readAtStart.add(trees.getElement(getCurrentPath()));
+          return null;
+        }
+      }.scan(unit, false);
     }
 
     String changed() {
@@ -210,9 +225,14 @@ final class Breakages {
       member = variable.getName().toString();
       Element field = trees.getElement(getCurrentPath());
       int first = found.size();
+      int earlier = reads.size();
       atStart = field.getModifiers().contains(Modifier.STATIC);
       if (!isTable(variable)) {
         super.visitVariable(variable, nothing);
+        // Whoever reads this field reads what it is made of.
+        for (Map.Entry<Tree, Element> read : reads.subList(earlier, reads.size())) {
+          if (atStart && filledAtStart.get(read.getValue()) instanceof int[] part) first = Math.min(first, part[0]);
+        }
         if (atStart) fillsAtStart(field.getKind() == ElementKind.ENUM_CONSTANT ? field.getEnclosingElement() : field, first);
       }
       atStart = false;
@@ -239,7 +259,8 @@ final class Breakages {
 
     /**
      * A list, a set or a table of words that a class keeps: every entry can be missing. The table then answers for the
-     * breakage whenever it is asked, so this needs no classes of its own.
+     * breakage whenever it is asked, so this needs no classes of its own. Only a list of which the class makes something else
+     * has to be broken before that.
      */
     private boolean isTable(VariableTree field) {
       if (!field.getModifiers().getFlags().contains(Modifier.STATIC) || !(field.getInitializer() instanceof MethodInvocationTree call)) return false;
@@ -247,7 +268,9 @@ final class Breakages {
       List<? extends ExpressionTree> entries = call.getArguments();
       if ((made.equals("List.of") || made.equals("Set.of")) && !entries.isEmpty()) {
         int first = found.size();
-        for (ExpressionTree entry : entries) add("without " + text(entry), false);
+        Element table = trees.getElement(getCurrentPath());
+        for (ExpressionTree entry : entries) add("without " + text(entry), readAtStart.contains(table));
+        if (readAtStart.contains(table)) fillsAtStart(table, first);
         wrap(call, "Broken." + (made.equals("List.of") ? "list(" : "set(") + first + ", ", ")");
         // The order of the source is the order of the numbers.
         instead.put(start(call.getMethodSelect()), Map.entry(end(call.getMethodSelect()), "java.util.List.of"));

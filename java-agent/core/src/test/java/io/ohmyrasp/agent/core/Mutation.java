@@ -84,7 +84,7 @@ final class Mutation {
               asked.add(lines.get(line));
               verdicts.add(unbroken.get(line));
             }
-            Object[] noticed = (Object[]) new Copy(work.resolve("classes")).call("noticesFromStart", place.id(), asked, verdicts, copy.call("takenByTest"));
+            Object[] noticed = (Object[]) new Copy(work.resolve("classes")).call("noticesFromStart", place.id(), asked, verdicts, copy.call("takenAt", place.id()));
             if ((Integer) noticed[1] >= 0) noticed[1] = through[(Integer) noticed[1]];
             note(place, noticed, byTest, byLine);
           }

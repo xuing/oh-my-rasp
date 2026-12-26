@@ -93,6 +93,15 @@ public final class Trial {
     }
   }
 
+  /** What each of the unit tests takes that go through the place. */
+  public static Map<String, long[]> takenAt(int place) {
+    var taken = new LinkedHashMap<String, long[]>();
+    tests.forEach((test, places) -> {
+      if (places.get(place)) taken.put(test, takenByTest.get(test));
+    });
+    return taken;
+  }
+
   /** The first of these tests that fails, or null. Nearly every breakage makes a quick one fail, so the few long ones are only asked about the others. */
   private static String failing(Collection<String> asking) {
     for (boolean isLong : new boolean[] {false, true}) {
@@ -127,7 +136,7 @@ public final class Trial {
    *
    * @param lines the lines that another copy found to go through the place
    * @param unbroken the verdict of each of them as {@link #start} gave it there
-   * @param taken all tests, and what each took there
+   * @param taken the tests to ask, and what each took there
    */
   public static Object[] noticesFromStart(int place, List<Map<String, Object>> lines, List<String> unbroken, Map<String, long[]> taken) {
     takenByTest.putAll(taken);

@@ -627,3 +627,240 @@ java.util.ArrayList forEach
 == proxy: a type that the platform made to pass calls on
 jdk.proxy2.$Proxy12
 com.sun.proxy.$Proxy5
+
+== builds: this word only says how a statement is built, and whoever writes about databases uses it
+select
+distinct
+all
+from
+where
+having
+order
+group
+partition
+by
+limit
+offset
+fetch
+first
+next
+row
+rows
+only
+top
+for
+update
+share
+of
+nowait
+skip
+locked
+insert
+ignore
+into
+value
+values
+duplicate
+conflict
+do
+nothing
+delete
+truncate
+set
+create
+alter
+drop
+add
+modify
+rename
+column
+columns
+table
+tables
+view
+index
+unique
+primary
+foreign
+key
+references
+constraint
+check
+on
+cascade
+restrict
+no
+action
+if
+exists
+as
+asc
+desc
+nulls
+last
+join
+left
+right
+full
+inner
+outer
+cross
+natural
+using
+union
+intersect
+except
+minus
+with
+recursive
+begin
+start
+commit
+rollback
+transaction
+isolation
+level
+read
+write
+committed
+uncommitted
+repeatable
+serializable
+temporary
+temp
+database
+schema
+sequence
+returning
+window
+over
+case
+when
+then
+else
+end
+limit 5
+offset 5
+top 5
+first 5
+next 5
+not exists
+not null
+
+== type: a column of a table has this type
+char
+varchar
+varchar2
+nchar
+nvarchar
+nvarchar2
+character
+character varying
+text
+tinytext
+mediumtext
+longtext
+blob
+tinyblob
+mediumblob
+longblob
+int
+integer
+tinyint
+smallint
+mediumint
+bigint
+serial
+smallserial
+bigserial
+numeric
+decimal
+number
+float
+real
+double
+double precision
+bool
+boolean
+bit
+date
+time
+timetz
+timestamp
+timestamptz
+datetime
+clob
+nclob
+bytea
+binary
+varbinary
+json
+jsonb
+uuid
+varchar(20)
+decimal(10, 2)
+
+== column: a statement that makes a table says this of a column
+not null
+default null
+default 0
+default now()
+default current_timestamp
+primary key
+unique
+unsigned
+auto_increment
+identity
+not null default 0
+
+== prepared: the program fills in the places later
+where a = ?
+having a = ?
+and a = ?
+on a = ?
+set a = ?
+when a = ?
+a = ?, b = ?
+a = ? and b = ?
+= ?
+a < ?
+a > ?
+a <= ?
+a != ?
+a in (?)
+a in (?, ?)
+a not in (?, ?)
+t.a = ?
+a between ? and ?
+a like ?
+a ilike ?
+a rlike ?
+a not like ?
+values (?)
+values (?, ?)
+values (?, ?), (?, ?)
+in (?, ?,
+
+== sort: this only says how to put something in order
+order by a
+order by t.a
+order by 1
+order by a asc
+order by a desc
+order by a nulls first
+order by a desc nulls last
+order by a, b
+order by a asc, b desc limit 5
+group by a
+group by a, b
+primary key (a)
+primary key (a, b)
+foreign key (a)
+unique key (a)
+as a
+as t.a
+where 1=1
+/* a */ select 1
+select 1 from
+select 1 from a.b;
+values 1

@@ -296,12 +296,15 @@ class IndexTest {
     }
   }
 
-  /** Fails when this thread works on it for more than three seconds. While the machine is busy with something else, it only waits. */
+  /**
+   * Fails when this thread works on it for more than three seconds. While the machine is busy with something else, it only waits. A
+   * copy that can be broken asks for each place whether it is ({@link Broken}). That takes longer, and has a limit of its own.
+   */
   static void assertQuick(String what, Runnable work) {
     ThreadMXBean thread = ManagementFactory.getThreadMXBean();
     long before = thread.getCurrentThreadCpuTime();
     work.run();
     long millis = (thread.getCurrentThreadCpuTime() - before) / 1_000_000;
-    assertTrue(millis < 3000, () -> what + " took " + millis + " ms");
+    assertTrue(millis < 3000 || Broken.asked > 0, () -> what + " took " + millis + " ms");
   }
 }

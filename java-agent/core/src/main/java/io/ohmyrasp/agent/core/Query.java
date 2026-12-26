@@ -34,14 +34,21 @@ public record Query(String text, Language language) implements Operation {
    * programs put them together themselves, as in {@code for update skip locked}. Words of logic such as {@code or} and
    * {@code true} are not among them, nor are those that stand for a value, such as {@code current_user}.
    */
-  private static final String FRAME = "(?:(?:(?:limit|offset|top|first|next) \\?|not (?:exists|null)|" + COUNT + "|"
-      + "select|distinct|all|from|where|having|order|group|partition|by|limit|offset|fetch|first|next|rows?|only|top|for|update|share|of|nowait|skip|locked|insert|ignore|into|values?|"
-      + "duplicate|conflict|do|nothing|delete|truncate|set|create|alter|drop|add|modify|rename|columns?|tables?|view|index|unique|primary|foreign|key|references|constraint|check|on|"
-      + "cascade|restrict|no|action|if|exists|as|asc|desc|nulls|last|join|left|right|full|inner|outer|cross|natural|using|union|intersect|except|minus|with|recursive|begin|start|commit|"
-      + "rollback|transaction|isolation|level|read|write|committed|uncommitted|repeatable|serializable|temporary|temp|database|schema|sequence|returning|window|over|case|when|then|else|end)"
-      + "(?: |$))++";
-  private static final String TYPE = "(?:n?(?:var)?char(?:acter)?2?(?: varying)?|(?:tiny|medium|long)?(?:text|blob)|(?:tiny|small|medium|big)?int(?:eger)?|(?:small|big)?serial|numeric|decimal|"
-      + "number|float|real|double(?: precision)?|bool(?:ean)?|bit|date|(?:date)?time(?:stamp)?(?:tz)?|n?clob|bytea|(?:var)?binary|jsonb?|uuid)(?: \\( \\?(?: \\)| ,$))?(?: |$)";
+  private static final List<String> BUILDS = List.of("select", "distinct", "all", "from", "where", "having", "order", "group", "partition", "by",
+      "limit", "offset", "fetch", "first", "next", "row", "rows", "only", "top", "for", "update", "share", "of", "nowait", "skip", "locked", "insert",
+      "ignore", "into", "value", "values", "duplicate", "conflict", "do", "nothing", "delete", "truncate", "set", "create", "alter", "drop", "add",
+      "modify", "rename", "column", "columns", "table", "tables", "view", "index", "unique", "primary", "foreign", "key", "references", "constraint",
+      "check", "on", "cascade", "restrict", "no", "action", "if", "exists", "as", "asc", "desc", "nulls", "last", "join", "left", "right", "full",
+      "inner", "outer", "cross", "natural", "using", "union", "intersect", "except", "minus", "with", "recursive", "begin", "start", "commit",
+      "rollback", "transaction", "isolation", "level", "read", "write", "committed", "uncommitted", "repeatable", "serializable", "temporary", "temp",
+      "database", "schema", "sequence", "returning", "window", "over", "case", "when", "then", "else", "end");
+  private static final String FRAME = "(?:(?:(?:limit|offset|top|first|next) \\?|not (?:exists|null)|" + COUNT + "|" + String.join("|", BUILDS) + ")(?: |$))++";
+  private static final List<String> TYPES = List.of("char", "varchar", "varchar2", "nchar", "nvarchar", "nvarchar2", "character", "character varying",
+      "text", "tinytext", "mediumtext", "longtext", "blob", "tinyblob", "mediumblob", "longblob", "int", "integer", "tinyint", "smallint",
+      "mediumint", "bigint", "serial", "smallserial", "bigserial", "numeric", "decimal", "number", "float", "real", "double", "double precision",
+      "bool", "boolean", "bit", "date", "time", "timetz", "timestamp", "timestamptz", "datetime", "clob", "nclob", "bytea", "binary", "varbinary",
+      "json", "jsonb", "uuid");
+  private static final String TYPE = "(?:" + String.join("|", TYPES) + ")(?: \\( \\?(?: \\)| ,$))?(?: |$)";
   /** What a statement that makes a table says of a column. */
   private static final String COLUMN = "(?:(?:not null|default (?:null|\\?|now \\( \\)|current_timestamp)|primary key|unique|unsigned|auto_increment|identity)(?: |$))*+";
   private static final String SORT = "(?:" + NAME + "|\\?)(?: (?:asc|desc))?(?: nulls (?:first|last))?";
