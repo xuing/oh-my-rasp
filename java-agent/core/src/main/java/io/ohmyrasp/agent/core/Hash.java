@@ -42,6 +42,21 @@ final class Hash {
     return hash;
   }
 
+  /** Whether {@code piece} stands in {@code text}. It costs no more when that nearly holds it everywhere. */
+  static boolean isIn(String text, String piece) {
+    long hash = of(piece, 0, piece.length());
+    long power = power(piece.length());
+    long before = 0;
+    long all = 0;
+    for (int end = 1; end <= text.length(); end++) {
+      all = all * BASE + text.charAt(end - 1);
+      int from = end - piece.length();
+      if (from > 0) before = before * BASE + text.charAt(from - 1);
+      if (from >= 0 && all - before * power == hash) return true;
+    }
+    return false;
+  }
+
   /** The last few letters of a text when {@code c} comes behind those in {@code window}. Two are the same when their letters are. */
   static long window(long window, char c) {
     return (window << 8 ^ c) & (1L << 8 * Operand.STRETCH) - 1;

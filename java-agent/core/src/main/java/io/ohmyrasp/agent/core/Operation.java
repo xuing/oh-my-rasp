@@ -24,6 +24,11 @@ public sealed interface Operation permits Start, Query, Evaluate, UseFile, Conne
   /** What {@code part} of text number {@code index} decides, or null when it only fills in a value. */
   Choice decidedBy(int index, Part part);
 
+  /** Whether somebody may decide something by text number {@code index}, whatever stands in there. */
+  default boolean matters(int index) {
+    return true;
+  }
+
   /**
    * The same for somebody whom this thread does not serve, so that it may be doing this for somebody else.
    *
@@ -42,10 +47,15 @@ public sealed interface Operation permits Start, Query, Evaluate, UseFile, Conne
    * Whether the program may have picked this part of text number {@code index} out of something longer that somebody sent, as it
    * does when it splits a list. It has to say something by itself. One word in a language does not when there is more, because
    * most programs and people use the same ones, and neither do the signs beside it. Nor does a directory that the file is in.
+   *
+   * @param text the text in one case
    */
   default boolean mayBePicked(int index, String text, Part part) {
     if (part.covers(0, text.length())) return true;
-    return isCode(index) ? Written.countWords(text, part.from(), part.to()) > 1 : !Places.isAbove(text, part.from(), part.to());
+    if (!isCode(index)) return !Places.isAbove(text, part.from(), part.to());
+    // Many scripts begin alike, and only say in the first line who shall read them.
+    int line = text.startsWith("#!", part.from()) ? text.indexOf('\n', part.from()) : part.from();
+    return line >= 0 && line < part.to() && Written.countWords(text, line, part.to()) > 1;
   }
 
   /**

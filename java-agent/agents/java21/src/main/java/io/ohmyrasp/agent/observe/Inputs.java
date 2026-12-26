@@ -48,6 +48,12 @@ final class Inputs extends Sent {
     if (Arrivals.served(ServedRequest.object()) instanceof Arrival message) message.brings(directory);
   }
 
+  /** The same for what is in it. */
+  @Override
+  void unpacks(String file) {
+    if (Arrivals.served(ServedRequest.object()) instanceof Arrival message) message.unpacks(file);
+  }
+
   /** Another thread may have loaded it, while this one waited. */
   @Override
   boolean brought(Path file) {

@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.TreeSet;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -26,9 +26,9 @@ import java.util.regex.Pattern;
  * as somebody cares to send. Texts are compared in one case, because programs change it and many languages do not mind.
  */
 public final class Index {
-  /** Whether the program may have picked what stands in the text of an operation from here to there out of {@code source}. */
+  /** Whether the program may have picked what stands in {@code text}, which is in one case, from here to there out of {@code source}. */
   interface Picks {
-    boolean test(Input source, int from, int to);
+    boolean test(String text, Input source, int from, int to);
   }
 
   /** A value that stands in the text of an operation. */
@@ -42,9 +42,11 @@ public final class Index {
   /** The number of texts and the characters in one of them for which there is room in the place of a value. */
   private static final int MOST = 1 << 20;
   private static final int LONGEST = (1 << 22) - 1;
-  /** At so many places a piece is looked for, and so many texts with it are looked at. */
-  private static final int PLACES = 1 << 10;
+  /** So many statements are looked at, and so many texts with a piece in them. */
+  private static final int STATEMENTS = 1 << 10;
   private static final int AROUND = 1 << 5;
+  /** How {@code (uid=*)} ends. A filter alone needs no parentheses. */
+  private static final Pattern EVERYBODY = Pattern.compile("=\\*(?:\\)|$)");
   /** Without one of these a text only says something, wherever in a page it ends up. */
   private static final Pattern RUNS = Pattern.compile("[<\"'`(;]|[apst]\\s*:|/\\s*/|(?:\\bon|[.\\]])\\w*\\s*=|(?:[\\s,:?{}>/\\[=\\x7f-\\uffff][\\w$]*\\s*|[-+*/%|^?>&])=\\s*[^\\s=&]");
   /** Each character in the one case in which everything is compared. */
@@ -152,8 +154,8 @@ public final class Index {
     BitSet sure = source.isMessage() ? guessed : own;
     boolean isNews = !sure.get(value) && !own.get(value);
     sure.set(value);
-    if (isNews && sure == own && statements.size() < PLACES && Query.isStatement(sourceOf(value).text(), begin(value), begin(value) + length(value))) {
-      statements.add(new Draft(input(value, begin(value)), Language.SQL));
+    if (isNews && sure == own && statements.size() < STATEMENTS && Query.isStatement(sourceOf(value).text(), begin(value), begin(value) + length(value))) {
+      statements.add(new Draft(input(value, begin(value))));
     }
     return isNews;
   }
@@ -291,43 +293,63 @@ public final class Index {
     }
     // The longest one explains all that the others do.
     search(folded, (value, from, length) -> {
-      if (!isSent(value) && (look == Look.VALUES || !mayPick.test(sourceOf(value), from, from + length)) || look == Look.WHOLE && isPiece(value)) return false;
+      if (!isSent(value) && (look == Look.VALUES || !mayPick.test(folded, sourceOf(value), from, from + length)) || look == Look.WHOLE && isPiece(value)) return false;
       found.at(input(value, begin(value)), from, from + length);
       return sourceOf(value).weight() == Input.HEAVIEST;
     });
     if (!shared || common <= 0) return;
     var operand = new Operand(folded, known);
-    Found picked = picked(mayPick, found);
+    Found picked = picked(folded, mayPick, found);
     for (int weight = Input.HEAVIEST; weight >= 0; weight--) {
       for (Input input : texts) {
         if (input.weight() != weight) continue;
         if (look != Look.VALUES) operand.findShared(input, picked);
-        else findMost(operand, input, folded.length(), picked);
+        else findMost(operand, input, folded, picked);
       }
     }
   }
 
   /** Leaves out what says nothing by itself. */
-  private static Found picked(Picks mayPick, Found found) {
+  private static Found picked(String text, Picks mayPick, Found found) {
     return (source, from, to) -> {
-      if (mayPick.test(source, from, to)) found.at(source, from, to);
+      if (mayPick.test(text, source, from, to)) found.at(source, from, to);
     };
   }
 
-  /** Finds where a directory is asked for {@code (uid=*)}, which is everybody, when somebody sent a star. */
+  /** Finds where a directory is asked for everybody, when somebody sent a star. */
   private void findStars(String text, Found found) {
-    if (letters.get('*') instanceof Input star) for (int at = text.indexOf("=*)"); at >= 0; at = text.indexOf("=*)", at + 1)) found.at(star, at + 1, at + 2);
+    if (!(letters.get('*') instanceof Input star)) return;
+    for (Matcher each = EVERYBODY.matcher(text); each.find(); ) found.at(star, each.start() + 1, each.start() + 2);
   }
 
-  /** Finds the stretches that are almost all of {@code input}, and everything from the first to the last when they are most of the text. */
-  private static void findMost(Operand operand, Input input, int length, Found found) {
+  /**
+   * Finds the stretches that are almost all of {@code input}, and everything from the first to the last when they are most of
+   * {@code text}. At both ends there may be lines of the program into which it wrote a value of his. Those are found alone.
+   */
+  private static void findMost(Operand operand, Input input, String text, Found found) {
     var common = new BitSet();
     operand.forget();
     operand.findShared(input, (source, from, to) -> {
       common.set(from, to);
       if (4 * (to - from) > 3 * source.text().length()) found.at(source, from, to);
     });
-    if (2 * common.cardinality() > length) found.at(input, common.nextSetBit(0), common.length());
+    if (2 * common.cardinality() <= text.length()) return;
+    int from = common.nextSetBit(0);
+    int to = common.length();
+    for (int end = endOfLine(text, from); end < to && !common.get(end) && !text.substring(text.lastIndexOf('\n', from) + 1, from).isBlank(); end = endOfLine(text, from)) {
+      found.at(input, from, common.nextClearBit(from));
+      from = common.nextSetBit(end);
+    }
+    for (int before = text.lastIndexOf('\n', to - 1); before > from && !common.get(before) && !text.substring(to, endOfLine(text, to)).isBlank(); before = text.lastIndexOf('\n', to - 1)) {
+      found.at(input, common.previousClearBit(to - 1) + 1, to);
+      to = common.previousSetBit(before) + 1;
+    }
+    found.at(input, from, to);
+  }
+
+  private static int endOfLine(String text, int at) {
+    int end = text.indexOf('\n', at);
+    return end < 0 ? text.length() : end;
   }
 
   /**
@@ -349,11 +371,11 @@ public final class Index {
     int common = countStretches(folded, known);
     if (common >= folded.length() - STRETCH + 1) {
       boolean isSent = isSent(folded);
-      for (Input input : texts) if (Operand.standsIn(input.text(), folded) && (isSent || mayPick.test(input, 0, folded.length()))) found.at(input, 0, folded.length());
+      for (Input input : texts) if (Operand.standsIn(input.text(), folded) && (isSent || mayPick.test(folded, input, 0, folded.length()))) found.at(input, 0, folded.length());
     }
     if (shared && common > 0) {
       var operand = new Operand(folded, known);
-      Found picked = picked(mayPick, found);
+      Found picked = picked(folded, mayPick, found);
       for (Input input : texts) {
         operand.findShared(input, picked);
         operand.forget();
@@ -403,16 +425,10 @@ public final class Index {
 
   /** What the client sent as such with {@code piece} in it. Nobody has to look at more than a few. */
   List<Input> around(String piece) {
-    var places = new TreeSet<Long>(); // the number of the text, and where in it the piece stands
-    for (int number = 0; number < texts.size() && places.size() < PLACES; number++) {
-      String text = texts.get(number).text();
-      for (int at = text.indexOf(piece); at >= 0 && places.size() < PLACES; at = text.indexOf(piece, at + 1)) places.add((long) number << 22 | at);
-    }
     var around = new ArrayList<Input>();
     for (int value = own.nextSetBit(0); value >= 0 && around.size() < AROUND; value = own.nextSetBit(value + 1)) {
-      long begin = values[value] >>> 22;
-      Long place = places.ceiling(begin);
-      if (place != null && place + piece.length() <= begin + length(value)) around.add(input(value, begin(value)));
+      Input input = input(value, begin(value));
+      if (Hash.isIn(input.text(), piece)) around.add(input);
     }
     return around;
   }
@@ -478,7 +494,7 @@ public final class Index {
     boolean isSent = isSent(text);
     for (Input input : texts) {
       if (input.text().length() < text.length() || best != null && input.weight() <= best.weight() || !Operand.standsIn(input.text(), text)) continue;
-      if (!isSent && !mayPick.test(input, 0, text.length())) continue;
+      if (!isSent && !mayPick.test(text, input, 0, text.length())) continue;
       best = input;
       if (best.weight() == Input.HEAVIEST) return best;
     }

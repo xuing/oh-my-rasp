@@ -18,7 +18,7 @@ class IndexTest {
   /** What of {@code text} was sent, each stretch after its place. */
   private List<String> found(String text, Look look) {
     var found = new ArrayList<String>();
-    index.ready().find(text, look, (source, from, to) -> true, (source, from, to) -> found.add(source.place() + ": " + text.substring(from, to)));
+    index.ready().find(text, look, (one, source, from, to) -> true, (source, from, to) -> found.add(source.place() + ": " + text.substring(from, to)));
     return found;
   }
 
@@ -174,6 +174,12 @@ class IndexTest {
     for (int i = 0; i < 1 << 20; i++) index.add("n", "7");
     index.add("q", "1 or 1=1");
     assertTrue(index.knows("1 or 1=1"));
+  }
+
+  @Test
+  void aPieceIsFoundWhereverItStandsInWhatWasSent() {
+    for (String text : List.of("b = 5", "b = 5 and c = 6", "a = 4 and b = 5", "b = 6", "a = 4 and b = 6")) index.add("a", text);
+    assertEquals(List.of("b = 5", "b = 5 and c = 6", "a = 4 and b = 5"), index.around("b = 5").stream().map(Input::text).toList());
   }
 
   @Test

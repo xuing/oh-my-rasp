@@ -33,6 +33,49 @@ args = { path = "{tmp}/glue/7.sh", content = "touch {tmp}/ran\nid", argv = ["sh"
 request = { uri = "/run", json = { jobId = 1, glueType = "GLUE_SHELL", glueSource = "touch {tmp}/ran\nid" } }
 
 [[case]]
+name = "stored-script-is-started-by-a-command-for-a-shell"
+kind = "attack"
+# Rundeck starts the file of a step like this
+op = "script.run"
+args = { path = "{tmp}/up/7.sh", content = "touch {tmp}/ran\nid", argv = ["sh", "-c", "cd {tmp} && sh up/7.sh green"] }
+request = { method = "POST", uri = "/run/script", params = { scriptFile = "touch {tmp}/ran\nid" } }
+
+[[case]]
+name = "parameter-is-one-command-of-a-script"
+kind = "attack"
+op = "process.exec"
+args = { argv = ["sh", "-c", "cd {tmp} && id"] }
+request = { params = { tool = "id" } }
+
+[[case]]
+name = "commands-behind-lines-of-the-program"
+kind = "attack"
+# Kestra, Zeppelin and every build server put lines of their own around what they were sent
+op = "process.exec"
+args = { argv = ["sh", "-c", "set -e\ncd {tmp}\ntouch ran\nid\n"] }
+request = { method = "POST", uri = "/api/flows", json = { id = "tea", commands = "touch ran\nid" } }
+
+[[case]]
+name = "commands-of-somebody-who-logged-in-behind-lines-of-the-program"
+kind = "attack"
+expect = "log"
+also = ["write_code"]
+why = "Schedulers and build servers run the commands of the people who use them, and put lines of their own around these."
+op = "script.run"
+args = { path = "{tmp}/job/7.sh", content = "#!/bin/sh\nset -e\ncd {tmp}\ntouch ran\nid\n", argv = ["sh", "{tmp}/job/7.sh"] }
+request = { client = "let-in", method = "POST", uri = "/api/flows", json = { id = "tea", commands = "touch ran\nid" } }
+
+[[case]]
+name = "commands-in-which-somebody-who-logged-in-left-places-open"
+kind = "attack"
+expect = "log"
+why = "Whoever writes a job has the program fill in what it knows only when the job runs."
+op = "process.exec"
+args = { argv = ["sh", "-c", "set -e\necho \"run 7 of tea\"\ntouch {tmp}/7/ran"] }
+setup = { files = ["{tmp}/7/a.txt"] }
+request = { client = "let-in", method = "POST", uri = "/api/flows", headers = { Content-Type = "application/x-yaml" }, body = "id: tea\ntasks:\n  - type: shell\n    commands: |\n      echo \"run {{ execution.id }} of {{ flow.id }}\"\n      touch {{ outputs.dir }}/ran\n" }
+
+[[case]]
 name = "script-that-another-server-answers-with"
 kind = "attack"
 # OFBiz, CVE-2024-45507: the request says where a part of the page is, and code in that part runs

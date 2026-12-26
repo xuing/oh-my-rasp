@@ -8,22 +8,27 @@ import io.ohmyrasp.agent.http.RequestBodySnapshot;
 import io.ohmyrasp.agent.http.ServletQueryParameters;
 import io.ohmyrasp.agent.model.RequestContext;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.lang.ref.SoftReference;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.NavigableSet;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ConcurrentSkipListSet;
 
 /** A message as it came in over a connection, or as much of it as there is so far. */
 final class Arrival extends Sent {
   /** Bytes kept of a request, and of a message whose end we do not know. */
   static final int MOST = 1 << 20;
   private static final int MOST_OPENED = 64;
+  private static final int MOST_UNPACKED = 1 << 10;
   /** What follows after such a pause is another message, unless the first one is a request that says how long it is. */
   private static final long PAUSE = 1_000_000_000L;
 
@@ -58,6 +63,8 @@ final class Arrival extends Sent {
   private volatile Caller answered;
   /** Whether somebody has waited for one of them already. That was long enough. */
   private volatile boolean isWaitedFor;
+  /** The files that the program took out of archives in here and that can be code, in order. Null when there were none. */
+  private volatile NavigableSet<String> unpacked;
   /** What the program found when it decrypted something in here. */
   private final Queue<String> opened = new ConcurrentLinkedQueue<>();
   private SoftReference<Http> http = nothing();
@@ -246,6 +253,35 @@ final class Arrival extends Sent {
       if (at == piece.length) return true;
     }
     return false;
+  }
+
+  @Override
+  synchronized void unpacks(String file) {
+    NavigableSet<String> files = unpacked;
+    if (files == null) unpacked = files = new ConcurrentSkipListSet<>();
+    if (files.size() < MOST_UNPACKED && !files.contains(file) && room.take(file.length())) files.add(file);
+    Arrivals.bringCode();
+  }
+
+  /** Whether the program took {@code file} out of an archive in here, or a class that a loader finds when that is a directory. */
+  boolean unpacked(String file) {
+    NavigableSet<String> files = unpacked;
+    if (files == null) return false;
+    if (files.contains(file)) return true;
+    for (String below : below(files, file)) if (below.endsWith(".class") && SentFile.isClass(file, below)) return true;
+    return false;
+  }
+
+  /** The program is about to put what lies at {@code from} at {@code to}. */
+  void follows(String from, String to) {
+    NavigableSet<String> files = unpacked;
+    if (files == null) return;
+    if (files.contains(from)) unpacks(to);
+    for (String below : new ArrayList<>(below(files, from))) unpacks(to + below.substring(from.length()));
+  }
+
+  private static NavigableSet<String> below(NavigableSet<String> files, String directory) {
+    return files.subSet(directory + File.separatorChar, true, directory + (char) (File.separatorChar + 1), false);
   }
 
   /** What is no request can hold anything. */

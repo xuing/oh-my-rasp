@@ -35,7 +35,9 @@ def use(product):
 
     product.start("payara/server-full:7.2026.12", 8080)
     visitor = product.user()
+    # Payara opens the port of its console a moment after the one for visitors.
     administration = product.base.replace("http:", "https:").replace(":8080", ":4848")
+    product.wait(administration + "/common/index.jsf")
 
     product.does("lets its administrator in, and hears a mistyped password first")
     ann = product.user()

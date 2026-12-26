@@ -15,8 +15,10 @@ import java.util.regex.Pattern;
  * @param place where that text came from, or null
  */
 public record Part(Author author, int from, int to, String known, String place) {
-  /** Words, names and options without a value. */
-  private static final Pattern WORDS = Pattern.compile("[\\w.+:-]+(?: [\\w.+:-]+)*");
+  /** Words, names and options without a value, or the path of one file. */
+  private static final Pattern WORDS = Pattern.compile("[\\w.+:-]+(?: [\\w.+:-]+)*|[\\w./+-]+");
+  /** What stands at the beginning of a script in front of the program that shall read it. */
+  private static final Pattern READ_BY = Pattern.compile("#! ?(?:/[\\w./-]*/env (?:-s )?)?$");
 
   /**
    * Splits {@code text}, which is text number {@code index} of the operation, by author. Every character belongs to the
@@ -32,7 +34,7 @@ public record Part(Author author, int from, int to, String known, String place) 
     boolean shared = look == Look.STRETCHES || look == Look.WHOLE;
     var known = new Part[text.length()];
     if (seen.request() instanceof Request request) {
-      request.index().find(text, look, picks(operation, index, text), (input, from, to) -> mark(known, sent(operation, text, input, from, to)));
+      request.index().find(text, look, picks(operation, index), (input, from, to) -> mark(known, sent(operation, text, input, from, to)));
       if (operation instanceof Query query) for (Part statement : query.statements(request.index().statements())) mark(known, statement);
     }
     var operand = new Operand(text);
@@ -53,8 +55,8 @@ public record Part(Author author, int from, int to, String known, String place) 
     return isNobodys ? List.of(new Part(rest, 0, text.length(), null, null)) : parts;
   }
 
-  private static Index.Picks picks(Operation operation, int index, String text) {
-    return (source, from, to) -> operation.mayBePicked(index, text, new Part(Author.OUTSIDE, from, to, source.text(), source.place()));
+  private static Index.Picks picks(Operation operation, int index) {
+    return (text, source, from, to) -> operation.mayBePicked(index, text, new Part(Author.OUTSIDE, from, to, source.text(), source.place()));
   }
 
   /** What stands in {@code text} and was sent. Whoever wrote only the beginning of a word in a query did not write that word. */
@@ -87,14 +89,14 @@ public record Part(Author author, int from, int to, String known, String place) 
     boolean isBetter = false;
     int explained = 0;
     Draft draft = null;
-    Tokens tokens = Tokens.of(query.text(), query.language());
+    var words = new Draft.Comparison(Tokens.of(query.text(), query.language()));
     for (Part part : parts) {
       if (part.author != Author.OUTSIDE || part.from < explained || query.decidedBy(0, part) == null || query.isAll(query.text(), part)) continue;
-      Part better = draft == null ? null : draft.translation(tokens, part);
+      Part better = draft == null ? null : words.translation(draft, part);
       if (better == null) {
         for (Input input : sent.around(Index.fold(part.known))) {
-          draft = new Draft(input, query.language());
-          better = draft.translation(tokens, part);
+          draft = new Draft(input);
+          better = words.translation(draft, part);
           if (better != null) break;
         }
       }
@@ -113,7 +115,7 @@ public record Part(Author author, int from, int to, String known, String place) 
   static List<Part> each(String text, int index, Observation seen) {
     var parts = new ArrayList<Part>();
     Look look = seen.operation().isCode(index) ? Look.VALUES : seen.operation().look(index);
-    seen.request().index().findEach(text, look, picks(seen.operation(), index, text), (input, from, to) -> parts.add(sent(seen.operation(), text, input, from, to)));
+    seen.request().index().findEach(text, look, picks(seen.operation(), index), (input, from, to) -> parts.add(sent(seen.operation(), text, input, from, to)));
     if (parts.isEmpty()) return parts;
     // Here too the program wrote what its own strings explain as well.
     var explained = new int[text.length()];
@@ -206,20 +208,22 @@ public record Part(Author author, int from, int to, String known, String place) 
   }
 
   /**
-   * Whether the author only mentions these words of the command {@code text}, as people do in a sentence, between two others.
-   * Whoever hands over a list of words hands over the one behind them too, with which the command goes on in {@code rest} then,
-   * and a program that takes one out of the list takes the first.
+   * Whether the author only mentions these words of the command {@code text}, as people do in a sentence, between two others, or
+   * as a script does that says in its first line who shall read it.
+   * Whoever hands over a list of words hands over the one behind them too, with which the command goes on then, there or in its
+   * argument {@code next}, and a program that takes one out of the list takes the first.
    */
-  boolean isMentioned(String text, String rest) {
-    String words = Index.fold(text.substring(from, to).trim());
+  boolean isMentioned(String text, String next) {
+    String words = text.substring(from, to).trim();
     if (!WORDS.matcher(words).matches()) return false;
     for (int at = known.indexOf(words), end; at >= 0; at = known.indexOf(words, at + 1)) {
-      if (!Operand.isApart(known, at, words.length())) continue;
+      if (!Operand.isApart(known, at, words.length()) || READ_BY.matcher(known).region(Math.max(0, at - 64), at).find()) continue;
       end = at + words.length();
       if (at < 2 || !isWordCharacter(known.charAt(at - 2)) || known.charAt(at - 1) != ' ' || end + 1 >= known.length() || known.charAt(end) != ' ') return false;
-      int next = end + 1;
-      while (next < known.length() && known.charAt(next) > ' ' && "\"'<&".indexOf(known.charAt(next)) < 0) next++;
-      if (Operand.standsIn(Index.fold(rest), known.substring(end + 1, next))) return false;
+      int behind = end + 1;
+      while (behind < known.length() && known.charAt(behind) > ' ' && "\"'<&".indexOf(known.charAt(behind)) < 0) behind++;
+      String word = known.substring(end + 1, behind);
+      if (Operand.standsIn(text, word, to) || Operand.standsIn(Index.fold(next), word, 0)) return false;
     }
     return true;
   }

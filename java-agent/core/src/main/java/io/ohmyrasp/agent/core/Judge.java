@@ -99,6 +99,7 @@ public final class Judge {
       strongest = stronger(strongest, given, new Part(Author.OUTSIDE, 0, texts.get(0).length(), null, null), texts.get(0));
     }
     for (int i = 0; i < texts.size(); i++) {
+      if (!operation.matters(i)) continue;
       String text = texts.get(i);
       Verdict here = Verdict.NOTHING;
       for (Part part : parts.apply(text, i)) {

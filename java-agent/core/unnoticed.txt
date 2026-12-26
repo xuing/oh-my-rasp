@@ -17,23 +17,15 @@ CommandLine.file: edge of script >= 0
 CommandLine.isScript: edge of script >= 0
 Start.isKnownAttack: edge of inline >= 0
 
-== An option begins with a dash, so nothing else is its first character.
-CommandLine.of: edge of argv.get(i).indexOf('c') < 0
-CommandLine.runsCode: edge of equals < 0
-
 == The agent asks only about addresses of databases that begin with "jdbc:", so nothing else stands at their beginning.
 Database.decides: edge of equals >= 0
 Database.decides: edge of remote >= 0
 Database.isKnownAttack: edge of script >= 0
 
 == It stands behind something else, so it is never the first character of the text: behind the bracket that opens, behind "://", behind the beginning of a comment, behind "eyJ", or behind where the search begins.
-Address.host: edge of end < 0
 Address.hostStart: edge of user < 0
 Places.hasDirectories: edge of resolve(path).indexOf('/', 1) > 0
 Places.suffix: edge of stream > 0
-Tokens.next: edge of end < 0
-Tokens.next: edge of end < 0 (2)
-Tokens.next: edge of end >= 0
 Written.isToken: edge of text.indexOf('.', from) > 0
 
 == A form of a text is added after the text itself, so its number is never 0.
@@ -55,6 +47,7 @@ Decoded.unpacked: edge of (count = in.read(some)) > 0
 # 2. Where the two sides are equal, both ways lead to the same.
 
 == Nothing is left there to look at.
+Draft.Comparison.translation: edge of there < draft.size
 Part.each: edge of from < part.to
 Places.holdsPath: edge of at + 2 < text.length()
 Written.addClimbs: edge of at < piece.to
@@ -64,20 +57,13 @@ Written.addSettings: edge of equals < end
 Written.takeApart: edge of from < to (2)
 
 == The token that begins where the part ends is not in the part, and what follows asks whether it is.
-Evaluate.decidedBy: edge of tokens.list().get(i).from() < part.to()
 Query.runsCode: edge of list.get(i).from() < part.to()
-
-== The program was judged some lines before, so only the arguments behind it get there.
-Start.decidedBy: edge of index > line.program()
 
 == The breakage does once more what was done: it cuts a text at its own length, moves an end to where it is, finds the same sign again, or adds the whole text as a piece of itself.
 Index.add: edge of text.length() > LONGEST
 WebPath.hasSegmentOfDots: edge of end > at
 Written.addPieces: edge of end - from < piece.to - piece.from
 Written.addSettings: edge of equals < line
-
-== Of two texts of the same length one stands in the other only when they are the same, whichever is looked for.
-Operand.find: edge of other.length() >= text.length()
 
 == The search stops at the capital letter that stands there.
 Database.namesAnUnexpectedType: edge of word > dot + 1
@@ -90,9 +76,6 @@ Decoded.base64: edge of padding < 3
 
 == The sum that follows makes no digit of character 127 either.
 Decoded.digit: edge of c > 127
-
-== The caller passes over 0 as it does over -1.
-Decoded.entity: returns 0 for -1
 
 == The last four letters give the same number one by one as they do together.
 Hash.of: edge of at + 4 <= to
@@ -116,7 +99,6 @@ Address.isPrivate: edge of number >= 0
 
 == What begins with the colon names no protocol, and both ways say so.
 Address.isOrdinary: edge of scheme > 0
-Address.isRemote: edge of scheme > 0
 
 == What begins with a dot is no group of an address, whether it is read as four numbers or as one.
 Address.readGroups: edge of field.indexOf('.') >= 0
@@ -135,7 +117,6 @@ Written.unquoted: edge of at + 4 < to
 # 3. Only the time changes.
 
 == Nothing in the text was sent, so the search that is not left out finds nothing.
-Index.find: edge of common <= 0
 Index.find: edge of folded.length() < STRETCH
 Index.findEach: edge of common > 0
 Index.search: edge of open < 0
@@ -149,9 +130,6 @@ Decoded.text: edge of b >= (byte) 0xF5
 
 == The value that is about to come is entered twice, once in a place where every search passes it by.
 Index.grow: edge of value < count
-
-== Every step up with something behind it is found either way, and none is found in the other texts that are looked through.
-Written.Kinds.in: not c == '.'
 
 == A value in which nothing is escaped is read once more, and that gives the same value.
 Written.addQuoted: not true (3)
@@ -174,22 +152,15 @@ Evaluate.whole: another Choice.WRITE_CODE
 Query.whole: another Choice.QUERY_GRAMMAR
 UseFile.whole: another Choice.READ_ELSEWHERE
 
-== Scripts are cut into the same tokens as expressions.
-CommandLine.of: another Language.EXPRESSION
-Tokens.code: another Language.EXPRESSION
-
 == The rules for a file say the same about listing as about reading, and only of a file that is written whether the server runs it.
 Connect.decidedBy: another UseFile.Kept.NOT_KNOWN
 Connect.decidedBy: another UseFile.Use.READ
 
 == What stands for a value in the shape of a query only has to be the same in all of them, and in no query as such.
-Tokens.shape: without " "
 Tokens.shape: without "'"
-Tokens.shape: without "/**/"
 
 == The question that is asked there does not depend on who wrote the part.
 Database.whole: another Author.CONTENT
-Query.isKnownAttack: another Author.UNKNOWN
 
 == The judge stops a known attack by itself and asks nobody whether he may decide it.
 Choice.KNOWN_ATTACK: another Data.MAY_NOT
@@ -198,39 +169,15 @@ Choice.KNOWN_ATTACK: another Data.MAY_NOT
 Language.LDAP: not false
 Language.LDAP: not false (2)
 
-== The code in a template is cut as an expression, so nobody asks a template for its quotes and comments.
-Language.TEMPLATE: not false
-Language.TEMPLATE: not false (2)
-Language.TEMPLATE: not false (3)
-
 == The judge passes over what the program wrote and never asks what it may decide.
 Choice.when: another Action.ALLOW (3)
-
-== Every part there is the client's, and the argument is about parts whose author nobody knows.
-Judge.judge: not false (2)
-
-== There are no strings of a program to look into: only the request and the operation are known there.
-Judge.asked: not false (2)
-
-== Nobody reads this answer.
-Part.each: not parts.add(new Part(Author.OUTSIDE, from, to, input.text(), input.place()))
 
 == The variable gets another value before anybody reads this one.
 Judge.nobodyNames: not false
 Part.mark: not false
 
-== What nobody is known to have written in a query is never reported, whether it counts as one piece or as many.
-Query.isCode: not true
-
-== Nobody asks whether the text between the expressions of a template is closed.
-Tokens.template: not true
-Tokens.template: not true (2)
-
 == Only blanks and the last closing brace of a template stand behind the last token, and no rule asks about them.
 Tokens.insideOne: not false
-
-== What was sent is kept in small letters, so there are no large ones to overlook.
-Address.isMoreThanHost: not true (2)
 
 
 # 5. The verdict changes only for something that does nothing.
@@ -261,9 +208,6 @@ Include.decidedBy: edge of archive > 0
 == Who writes the "!/" as well still names only something in the archive that the program chose.
 Include.decidedBy: edge of part.from() > archive
 
-== env takes "=x" for a setting without a name. No program writes one, and who may write that argument may as well write a command there.
-CommandLine.of: edge of argv.get(program).indexOf('=') > 0
-
 == A host that begins with the name of a zone is no address, and nobody gets anywhere with it.
 Address.plain: edge of zone > 0
 
@@ -273,53 +217,29 @@ Language.JAVA: not false
 == No parser takes a document with a CDATA section that does not end.
 Written.addMarkup: edge of close < piece.to
 
-== A last semicolon as in ${a;} counts as code or not, and no engine does anything for it.
-Tokens.template: edge of said < text.length()
-
 == What the text has in common with the sent one is found from its second stretch on. Only a row of one sign has no second one, and it says nothing.
 Operand.findShared: edge of from < 0
 
 == Two sent texts explain the operand equally well. When the chosen one does not block, each is asked by itself, so it is blocked either way, and only the reason that the report names can be another one.
 Index.whole: edge of input.weight() <= best.weight()
 
-== The path of a page is only its suffix, as in .JSP, and only the case of the letters changes that the report shows.
-Places.suffix: edge of at < 0
-
 == The limit moves by one step, and it only has to be somewhere near: a name in DNS has at most 253 characters, unpacking stops 4 KB later, and a text is decoded once more or takes the last room.
 Decoded.unpacked: edge of whole.size() < most
+Draft.Comparison.filled: edge of left-- <= 0
+Draft.Comparison.filled: edge of next - behind < MOST
+Draft.Comparison.isSame: edge of left-- <= 0
+Draft.behindPlace: edge of behind - at < MOST
+Index.around: edge of around.size() < AROUND
+Query.isStatement: edge of to - from <= LONGEST
 Written.addForm: edge of text.length() > room
 Written.takeApart: edge of piece.decoded < DECODED
-Written.withPlainHost: edge of text.length() <= 253
 
 
-# 6. The place does nothing and can go.
-
-== The value of a one-letter option may follow it directly, so -T stands for -TT too.
-CommandLine.OPTIONS: without zip -TT
-
-== The judge asks only when there is a request.
-Part.each: returns nothing for parts
-
-== Two slashes have become one before.
-Places.resolve: without "//"
-
-
-# 7. The place is wrong, so a test that notices the breakage would hold on to the mistake.
-
-== An entity with many zeros is not read, such as &#x0000000000069; for i. The breakage reads one character more.
-Decoded.entities: edge of end < at + 11
+# 6. The place is wrong, so a test that notices the breakage would hold on to the mistake.
 
 == &#0; and \u0000 stay as they are, although a program that reads them gets a zero. The breakage reads them.
-Decoded.entities: edge of point <= 0
 Decoded.unicode: edge of point > 0
 Decoded.unicode: edge of point > 0 (2)
 
 == The name of a program with one letter, such as w, is found neither in the request nor in the code. The breakage finds it.
 Operand.find: edge of text.length() > 1
-
-== Two expressions that touch look like a call of the first, as in ${first}${(last)!}. The breakage keeps them apart.
-Tokens.template: edge of at > said
-
-== The at sign and the bracket make an attack of @size=20 in Ruby and int[]size=20 in Java when a page was asked for with size=20.
-Evaluate.isPlain: without '@' in ".#@]"
-Evaluate.isPlain: without ']' in ".#@]"

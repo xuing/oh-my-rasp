@@ -37,6 +37,8 @@ final class Live implements Observation {
   private boolean isLate;
   /** It stands for all the files of an application that comes in an archive. */
   private boolean isApplication;
+  /** Somebody whom the program let in had it put an application where the server starts it, and chose no part of its name. */
+  private boolean isDeployed;
   private List<String> literals;
   /** What became of it, or null while it is not judged. */
   Verdict verdict;
@@ -155,10 +157,11 @@ final class Live implements Observation {
 
   /**
    * Whether the file that {@code found} is about came with the same message as an application or as code that runs here. Its
-   * pages can do no more than the rest of it, and somebody who may bring that sent them.
+   * pages and its libraries can do no more than the rest of it, and somebody who may bring that sent them.
    */
   boolean isUnpacked(Verdict found) {
-    return found.choice() != null && request != null && operation instanceof UseFile file && request.brought(Keeping.path(file.path()));
+    String file = operation instanceof UseFile used ? used.path() : operation instanceof Load code && code.isSent() ? code.from() : null;
+    return found.choice() != null && request != null && file != null && request.brought(Keeping.path(file));
   }
 
   /**
@@ -184,9 +187,18 @@ final class Live implements Observation {
   /** @param chosen what the client chose here, and was not refused, or null */
   private void rememberParts(Choice chosen) {
     boolean runs = operation instanceof Load && chosen != null;
-    String directory = operation instanceof UseFile file && file.kept() == UseFile.Kept.TO_RUN ? UseFile.unpacked(file.path()) : null;
+    String directory = operation instanceof UseFile file && file.use() == UseFile.Use.WRITE && file.kept() == UseFile.Kept.TO_RUN ? UseFile.unpacked(file.path()) : null;
     boolean starts = directory != null && (isApplication || WebRoots.starts(directory));
-    if ((runs || starts) && (chosen == Choice.DEPLOY || request.caller() == Caller.LET_IN)) request.brings(runs ? null : Keeping.path(directory));
+    if (!runs && !starts || chosen != Choice.DEPLOY && request.caller() != Caller.LET_IN) return;
+    isDeployed = chosen == null;
+    request.brings(runs ? null : Keeping.path(directory));
+  }
+
+  /** What a person should hear of. A program that takes nothing but applications names them itself, and still somebody brought this one. */
+  Verdict toTell(Verdict found) {
+    if (!isDeployed) return found;
+    String path = ((UseFile) operation).path();
+    return new Verdict(Action.RECORD, Choice.DEPLOY, Author.OUTSIDE, path, 0, path.length(), null);
   }
 
   /** Most pages are written by a template, and nobody asks who wrote that. */
@@ -215,9 +227,13 @@ final class Live implements Observation {
 
   /**
    * Whether a person should hear of {@code found}, which is only noted. Of what nobody can explain, one finding for each
-   * place in the program is enough, and none when its settings mention the first word.
+   * place in the program is enough, and none when its settings mention the first word. An extension may have a hundred
+   * libraries, and is still one thing that somebody sent.
+   *
+   * @param asking the request that asked for it
    */
-  boolean isNews(Verdict found) {
+  boolean isNews(Verdict found, RequestContext asking) {
+    if (operation instanceof Load code && code.isSent()) return asking.isNew(found.choice());
     if (found.author() != Author.UNKNOWN) return !isLate || Habits.isNews(List.of(found.choice(), operation.shape()));
     var place = new ArrayList<Object>(4);
     place.add(found.choice());

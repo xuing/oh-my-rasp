@@ -15,8 +15,9 @@ import java.util.Map;
  * @param from where the code begins in that word, which is behind an option in {@code --command=id}
  * @param lastScript the number of the last one; some programs join all that follow
  * @param language what the code is written in, or null
+ * @param known the programs whose options we know, and the number of the word that names each first
  */
-record CommandLine(List<String> words, int program, int option, int script, int from, int lastScript, Language language) {
+record CommandLine(List<String> words, int program, int option, int script, int from, int lastScript, Language language, Map<String, Integer> known) {
   /** Nobody has more words than this in front of the shell that he starts. */
   private static final int SEARCHED = 32;
 
@@ -28,7 +29,7 @@ record CommandLine(List<String> words, int program, int option, int script, int 
    * anywhere, and an ampersand that each letter of one is an option. The words of a shell start a program too.
    */
   private static final Map<String, Runner> RUNNERS = read("""
-      PROGRAM nohup,setsid,busybox,command,builtin,if,then,elif,else,while,until,do,!,{
+      PROGRAM nohup,setsid,busybox,command,builtin,if,then,elif,else,fi,while,until,do,done,esac,!,{,}
       PROGRAM env -u -C
       PROGRAM sudo -u -g -h -p -C -r -t
       PROGRAM doas -u -C
@@ -42,6 +43,7 @@ record CommandLine(List<String> words, int program, int option, int script, int 
       PROGRAM xargs -n -I -L -P -s -d -a
       PROGRAM exec -a
       SHELL sh,bash,dash,ash,ksh,mksh,zsh,rbash,fish,csh,tcsh & =-c -o +o -O +O --rcfile --init-file
+      SHELL source,.
       SHELL eval + ..
       SHELL watch + .. -n
       SHELL ssh + .. * -b -c -D -E -e -F -I -i -J -L -l -m -O -o -p -Q -R -S -W -w
@@ -111,16 +113,29 @@ record CommandLine(List<String> words, int program, int option, int script, int 
       // A word such as script may also be what another program looks for.
       boolean isRun = at == program || !known.has("~");
       boolean isCode = (behind.says == Runner.CODE || behind.says > 0) && isRun || at == program && known.has("+") && behind.says == Runner.NOTHING;
-      if (isCode && behind.word <= last) return new CommandLine(words, program, behind.option, behind.word, Math.max(0, behind.says), known.has("..") ? last : behind.word, known.language);
+      if (isCode && behind.word <= last) return new CommandLine(words, program, behind.option, behind.word, Math.max(0, behind.says), known.has("..") ? last : behind.word, known.language, known(words, program));
     }
-    return new CommandLine(words, program, -1, -1, 0, -1, null);
+    return new CommandLine(words, program, -1, -1, 0, -1, null, known(words, program));
   }
 
-  /** The words of the script in front of word number {@code to}, without the option that may stand in the first one. */
-  List<String> scriptBefore(int to) {
-    var before = new ArrayList<>(words.subList(script, to));
-    if (from > 0 && to > script) before.set(0, before.get(0).substring(from));
-    return before;
+  private static Map<String, Integer> known(List<String> words, int program) {
+    var known = new HashMap<String, Integer>();
+    for (int i = program; i < words.size(); i++) {
+      String name = name(words.get(i));
+      if (OPTIONS.containsKey(name) || RUNNERS.containsKey(name) && RUNNERS.get(name).has("~")) known.putIfAbsent(name, i);
+    }
+    return known;
+  }
+
+  /** Whether it only says {@code done} or {@code else}, or another word that starts nothing by itself. */
+  boolean isWordOfShell() {
+    Runner known = runner(words.get(program));
+    return known != null && known.language == null;
+  }
+
+  /** The script from word number {@code begin} to {@code end}, without the option that may stand in the first one. */
+  String script(int begin, int end) {
+    return String.join(" ", words.subList(begin, end)).substring(begin == script && begin < end ? from : 0);
   }
 
   /** The file that holds the code, or null when the command holds it, or none is known. */
@@ -144,6 +159,11 @@ record CommandLine(List<String> words, int program, int option, int script, int 
     return script >= 0 && script <= index && index <= lastScript;
   }
 
+  /** Whether somebody may decide something by word number {@code index}. */
+  boolean matters(int index) {
+    return index <= program || isScript(index) || isOption(index);
+  }
+
   /**
    * Whether the part of {@code word}, which is number {@code index}, has a program run code or write a file that the caller
    * names. It is an option then, or sets a variable in front of the program. Two commands may begin alike and name different files.
@@ -155,11 +175,12 @@ record CommandLine(List<String> words, int program, int option, int script, int 
 
   private boolean isOption(int index) {
     String option = words.get(index);
-    for (int at = program; at < index; at++) {
-      Runner known = runner(words.get(at));
+    for (Map.Entry<String, Integer> each : known.entrySet()) {
+      if (each.getValue() >= index) continue;
+      Runner runner = RUNNERS.get(each.getKey());
       // The last one counts that says what to run.
-      if (known != null && known.has("~") && known.isOption(option) && known.meaning(option) > 0) return true;
-      for (String dangerous : OPTIONS.getOrDefault(name(words.get(at)), List.of())) if (isOption(option, dangerous)) return true;
+      if (runner != null && runner.has("~") && runner.isOption(option) && runner.meaning(option) > 0) return true;
+      for (String dangerous : OPTIONS.getOrDefault(each.getKey(), List.of())) if (isOption(option, dangerous)) return true;
     }
     return false;
   }
@@ -250,12 +271,9 @@ record CommandLine(List<String> words, int program, int option, int script, int 
     }
   }
 
-  /** What is known of the program at {@code path}, or null. A version may follow its name, as in {@code python3.12}. */
+  /** What is known of the program at {@code path}, or null. */
   private static Runner runner(String path) {
-    String name = name(path);
-    int end = name.length();
-    while (end > 0 && (Character.isDigit(name.charAt(end - 1)) || name.charAt(end - 1) == '.')) end--;
-    return RUNNERS.get(name.substring(0, end));
+    return RUNNERS.get(name(path));
   }
 
   /** Whether a word behind another program may name one to start, and not a directory that is called like it. Programs lie where they are looked for. */
@@ -271,10 +289,12 @@ record CommandLine(List<String> words, int program, int option, int script, int 
     return end > 0 && word.startsWith("=", end);
   }
 
-  /** The program's name without its directory and without the suffix Windows adds. */
+  /** The program's name without its directory, the suffix that Windows adds and the version that may follow it, as in {@code python3.12}. */
   private static String name(String path) {
     String name = Places.name(Index.fold(path));
-    return name.endsWith(".exe") ? name.substring(0, name.length() - 4) : name;
+    int end = name.endsWith(".exe") ? name.length() - 4 : name.length();
+    while (end > 1 && (Character.isDigit(name.charAt(end - 1)) || name.charAt(end - 1) == '.')) end--;
+    return name.substring(0, end);
   }
 
   private static Map<String, Runner> read(String lines) {

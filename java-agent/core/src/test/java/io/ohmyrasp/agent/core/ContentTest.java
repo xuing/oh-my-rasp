@@ -17,7 +17,7 @@ class ContentTest {
   @Test
   void anExpressionMayNotPutACommandTogether() {
     start("sh", "-c", "tar -cf report.tar /srv; curl example.com").interprets(Kind.EXPRESSION, "run('tar -cf report.tar ' + directory + '; curl example.com')").serving()
-        .isBlocked(Choice.START_PROGRAM);
+        .isBlocked(Choice.RUN_SCRIPT);
   }
 
   /** It writes a path as it is, with capital letters. */

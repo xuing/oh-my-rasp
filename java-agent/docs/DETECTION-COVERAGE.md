@@ -8,8 +8,8 @@
 
 | Metric | Count |
 |--------|------:|
-| Hook modules (places where the agent watches) | 21 |
-| Rules | 39 |
+| Hook modules (places where the agent watches) | 22 |
+| Rules | 40 |
 | Rules that the rule cases show at work | 25 |
 | End-to-end vulnerability acceptance scenarios | 140 |
 
@@ -25,6 +25,7 @@ The modules that `HookRegistry` installs. Each adds calls to the methods that ca
 | `CipherHookModule` | What a program decrypts, which a client may have encrypted for it, and what it signs, which shows whether its secret is a published one. |
 | `RequestBodyHookModule` | The program reads the body of a request: the stream that a server or a filter gives it, or the reader of Tomcat. |
 | `WebFluxHookModule` | Spring without servlets. It returns the work for a request and does it later, in other threads. |
+| `LoginHookModule` | Logins of servers that serve more than servlets. Each knows the connection of the one whom it let in. |
 | `ArrivalHookModule` | Where bytes come in from others. Every server reads from one of these, whichever protocol it speaks. |
 | `ProcessHookModule` | Every way of the platform to start a program ends in one method. A few libraries have a way of their own. |
 | `LoadHookModule` | Where a program gets code or whole objects from: a directory, a class loader, a library, a configuration that names classes. |
@@ -69,6 +70,7 @@ real application. Stored policies may still use the older names in the [registry
 | `page_grammar`<br>Script in a page from outside | Text from the address or a form of a request stands in the page that answers it, in a place where the visitor's browser runs it: as a script, as code of a tag, or as a tag that loads another page. When a page of the same site sent the request, it is only recorded. | [cases](../rules/cases/page_grammar.toml), [entrances](../probes/entrances/), 1 acceptance script |
 | `query_grammar`<br>Query changed from outside | Text from a request is more than a value in a query: it adds a condition, a clause or another statement. | [cases](../rules/cases/query_grammar.toml), [libraries](../probes/libraries/), [platform](../probes/platform/), 3 acceptance scripts |
 | `read_elsewhere`<br>Read outside the chosen folder | A request makes the application read or list something outside the folder the application chose. | [cases](../rules/cases/read_elsewhere.toml), [entrances](../probes/entrances/), [platform](../probes/platform/) |
+| `read_memory`<br>Memory of the program handed out | A request makes the application write down everything it keeps in memory, with the passwords and logins of everybody who uses it. People the application let in may have that, and for a client in the same private network it is only recorded. | - |
 | `read_private`<br>Private file read | A request, or content such as an XML document, makes the application read a file that belongs to the operating system or keeps secrets. | [cases](../rules/cases/read_private.toml), [entrances](../probes/entrances/), [libraries](../probes/libraries/), [own-servers](../probes/own-servers/), [platform](../probes/platform/), [reactive-context](../probes/reactive-context/), 11 acceptance scripts |
 | `readFile_semantic_decision`<br>File read judged by the decision model | The optional decision model judged a suspicious file read, from the path and the request, to be an attack. | - |
 | `request_default_credential`<br>Login with a default password | A request to a login or administration page uses the user name and password that a product is delivered with. It is only recorded, because the login itself is an ordinary one. | [cases](../rules/cases/request_default_credential.toml) |
@@ -84,7 +86,7 @@ real application. Stored policies may still use the older names in the [registry
 | `sql_semantic_decision`<br>SQL judged by the decision model | The optional decision model judged a suspicious SQL query, from its text and the request, to be an attack. | - |
 | `ssrf_semantic_decision`<br>Outgoing request judged by the decision model | The optional decision model judged a suspicious outgoing connection, from its destination and the request, to be an attack. | - |
 | `start_program`<br>Program chosen from outside | The application is about to start a program that a request chose, or that content such as a template or a serialized object chose. Only the application itself should choose which programs run. | [cases](../rules/cases/start_program.toml), [libraries](../probes/libraries/), [platform](../probes/platform/), 19 acceptance scripts |
-| `write_code`<br>Code written by a request | Text from a request is about to run as code: it calls methods, names classes or creates objects in an expression, a template, a script or Java source. | [cases](../rules/cases/write_code.toml), [libraries](../probes/libraries/), [platform](../probes/platform/), 29 acceptance scripts |
+| `write_code`<br>Code written by a request | Text from a request is about to run as code: it calls methods, names classes or creates objects in an expression, a template, a script or Java source. | [cases](../rules/cases/write_code.toml), [libraries](../probes/libraries/), [platform](../probes/platform/), 31 acceptance scripts |
 | `write_elsewhere`<br>Change outside the chosen folder | A request, or an archive that is being unpacked, makes the application write or delete a file outside the folder the application chose. | [cases](../rules/cases/write_elsewhere.toml), [entrances](../probes/entrances/), [platform](../probes/platform/), 3 acceptance scripts |
 | `write_runnable`<br>File that the server will run | A request named a file that this server runs when somebody asks for it, such as a JSP page. | [cases](../rules/cases/write_runnable.toml), [platform](../probes/platform/), 6 acceptance scripts |
 | `writeFile_semantic_decision`<br>File write judged by the decision model | The optional decision model judged a suspicious file write, from the path and the request, to be an attack. | - |

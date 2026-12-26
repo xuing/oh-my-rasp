@@ -185,15 +185,16 @@ final class Settings {
   }
 
   /**
-   * What the script says that somebody wrote while the program ran. Null for one that was there before, because nobody
-   * from outside can have a part in it.
+   * What the first of the scripts says that somebody wrote while the program ran. Null when all of them were there before,
+   * because nobody from outside can have a part in those.
    */
-  static String newScript(String name) {
-    if (name == null) return null;
-    File file = new File(name);
-    if (file.length() > LARGEST || !isNew(file)) return null;
-    String text = contentOf(file).trim();
-    return text.isEmpty() || text.indexOf('\0') >= 0 ? null : text;
+  static String newScript(List<String> names) {
+    for (String name : names) {
+      File file = new File(name);
+      String text = file.length() > LARGEST || !isNew(file) ? "" : contentOf(file).trim();
+      if (!text.isEmpty() && text.indexOf('\0') < 0) return text;
+    }
+    return null;
   }
 
   /** Whether somebody wrote the file after this program started. Some disks only keep the second. */
