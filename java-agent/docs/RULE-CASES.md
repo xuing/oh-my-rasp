@@ -18,7 +18,8 @@ probe runs every case on every Java version that the agent is tested on. How to 
 | [create_type](../rules/cases/create_type.toml) | 7 | 7 | 0 | 7 |
 | [deploy](../rules/cases/deploy.toml) | 3 | 2 | 1 | 2 |
 | [eval_regex](../rules/cases/eval_regex.toml) | 1 | 1 | 0 | 1 |
-| [known_attack](../rules/cases/known_attack.toml) | 12 | 12 | 0 | 6 |
+| [known_attack](../rules/cases/known_attack.toml) | 10 | 10 | 0 | 5 |
+| [known_vulnerability](../rules/cases/known_vulnerability.toml) | 17 | 17 | 0 | 5 |
 | [load_code](../rules/cases/load_code.toml) | 11 | 11 | 0 | 7 |
 | [mislead_check](../rules/cases/mislead_check.toml) | 10 | 10 | 0 | 8 |
 | [page_grammar](../rules/cases/page_grammar.toml) | 20 | 18 | 2 | 20 |

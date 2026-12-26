@@ -1,6 +1,7 @@
 {
   "primary": {
     "base64_avx512_tail_underflow": "Base64 input has the length and padding that make the JDK's fast decoder for AVX-512 processors write outside its buffer (CVE-2026-114938).",
+    "known_vulnerability": "The request has what only an attack on one published vulnerability of one product has, such as the path that gets past the login of TeamCity (CVE-2023-42793). The event names the vulnerability and the product. Requests like that are not part of the ordinary use of any version.",
     "request_default_credential": "A request to a login or administration page uses the user name and password that a product is delivered with. It is only recorded, because the login itself is an ordinary one.",
     "request_default_jwt_secret": "The request's bearer token (JWT) is signed with a well-known default secret, so anyone could have made it.",
     "request_internal_identity": "A request to a sensitive path presents the user agent that Nacos servers use among themselves, a known way around Nacos's login.",
