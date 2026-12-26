@@ -24,6 +24,7 @@ public record Query(String text, Language language) implements Operation {
   /** Nobody fills in places in a longer one. */
   private static final int LONGEST = 1 << 16;
   private static final List<String> BEFORE_A_STATEMENT = List.of("explain", "analyze", "plan", "for", "as");
+  private static final List<String> EXPLAIN = List.of("explain");
   private static final List<String> BEFORE_A_TABLE = List.of("from", "join", "as");
   /**
    * These ask for nothing wherever they stand: the database only has to repeat a value, to count or to say the time. That is how
@@ -123,7 +124,13 @@ public record Query(String text, Language language) implements Operation {
     int before = first - 1;
     boolean isInside = before >= 0 && tokens.is(before, '(');
     if (isInside) before--;
-    return before < 0 || tokens.is(before, ';') || tokens.isOneOf(before, isInside ? BEFORE_A_TABLE : BEFORE_A_STATEMENT);
+    return before < 0 || tokens.is(before, ';') || tokens.isOneOf(before, isInside ? BEFORE_A_TABLE : BEFORE_A_STATEMENT) || !isInside && isExplained(tokens, before);
+  }
+
+  /** Whether the database shall say how it does what follows. Each has options of its own for that, as in {@code explain (analyze, format json) select}. */
+  private static boolean isExplained(Tokens tokens, int at) {
+    for (; at >= 0 && !tokens.isOneOf(at, STATEMENTS) && !tokens.is(at, ';'); at--) if (tokens.isOneOf(at, EXPLAIN)) return true;
+    return false;
   }
 
   /** Whether {@code part} contains an instruction to the database to run code. */
