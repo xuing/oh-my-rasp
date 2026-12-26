@@ -19,7 +19,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
@@ -46,6 +45,8 @@ final class Code {
   private volatile SoftReference<Constants> constants;
   private volatile SoftReference<Map<String, List<String>>> byMethod;
   private volatile Boolean script;
+  /** A class that the program made while it runs, such as a proxy, has no file. To look for it again asks all its loaders. */
+  private volatile boolean hasNoFile;
 
   private Code(Class<?> type, Frame.Kind kind) {
     this.type = type;
@@ -170,6 +171,7 @@ final class Code {
 
   /** What {@code reader} makes of the class file, or null when nobody can read it. */
   private <T> T tried(Reader<T> reader) {
+    if (hasNoFile) return null;
     ThreadMark entered = AgentOwnIo.enter();
     try {
       return read(reader);
@@ -189,11 +191,10 @@ final class Code {
         return reader.read(data);
       }
     }
-    File place = placeOf(type);
-    if (place == null) return null;
-    try (var archive = new ZipFile(place)) {
-      ZipEntry entry = archive.getEntry(file);
-      return entry == null ? null : reader.read(new DataInputStream(new BufferedInputStream(archive.getInputStream(entry))));
+    hasNoFile = !isInPlace(type);
+    if (hasNoFile) return null;
+    try (var archive = new ZipFile(placeOf(type))) {
+      return reader.read(new DataInputStream(new BufferedInputStream(archive.getInputStream(archive.getEntry(file)))));
     }
   }
 
