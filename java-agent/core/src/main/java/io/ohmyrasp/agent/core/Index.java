@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -110,6 +111,8 @@ public final class Index {
   private final List<Input> sent = new ArrayList<>();
   /** The texts in one case. */
   private final List<Input> texts = new ArrayList<>();
+  /** What the client wrote, for each way to look at it. It is collected when somebody asks for it. */
+  private Map<Look, List<Input>> sources = Map.of();
   /** The place of each value: the number of its text, where it begins, and its length. */
   private long[] values = new long[32];
   /** The values that the client sent as such. We only cut the others out of longer ones. */
@@ -162,9 +165,10 @@ public final class Index {
   private int add(String place, String text, boolean isOwn) {
     int number = texts.size();
     if (number == MOST) return -1;
-    texts.add(new Input(place, fold(text.length() > LONGEST ? text.substring(0, LONGEST) : text)));
-    if (add(number, 0, texts.get(number).text().length(), isOwn)) {
-      characters += texts.get(number).text().length();
+    var input = new Input(place, fold(text.length() > LONGEST ? text.substring(0, LONGEST) : text));
+    texts.add(input);
+    if (add(number, 0, input.text().length(), isOwn)) {
+      characters += input.text().length();
       return number;
     }
     texts.remove(number);
@@ -254,6 +258,7 @@ public final class Index {
 
   /** What was added can be found from now on. While somebody searches, nothing may be added. */
   public Index ready() {
+    sources = new ConcurrentHashMap<>();
     if (characters / 16 > stretches.length) {
       stretches = new long[Integer.highestOneBit((int) Math.min(characters / 16, 1 << 20)) << 1];
       read = 0;
@@ -417,26 +422,26 @@ public final class Index {
     // A command of one line has values in it, and one of more lines may be a script of his.
     Copy copy = look == Look.VALUES || look == Look.STRETCHES && folded.indexOf('\n') >= 0 ? new Copy(folded) : null;
     var operand = new Operand(folded, known);
-    for (int weight = Input.HEAVIEST; weight >= 0; weight--) {
-      for (Input input : sources(look, weight)) {
-        if (copy != null) copy.find(input, mayPick, found);
-        if (look != Look.VALUES) operand.findShared(input, picked);
-      }
+    for (Input input : sources.computeIfAbsent(look, this::collect)) {
+      if (copy != null) copy.find(input, mayPick, found);
+      if (look != Look.VALUES) operand.findShared(input, picked);
     }
   }
 
   /**
-   * What the client wrote: every text, and of a document the values in it. A page may show the document itself, and a program may
-   * look like one.
+   * What the client wrote, first what tells most about him: every text, and of a document the values in it. A page may show the
+   * document itself, and a program may look like one.
    */
-  private List<Input> sources(Look look, int weight) {
+  private List<Input> collect(Look look) {
     var sources = new ArrayList<Input>();
-    for (int value = 0; value < count; value++) {
-      Input text = sourceOf(value);
-      boolean isWhole = length(value) == text.text().length();
-      boolean isInDocument = length(value) >= STRETCH && own.get(value) && holders.get((int) (values[value] >>> 44));
-      boolean isSource = look == Look.WHOLE ? isWhole : look == Look.VALUES ? isWhole || isInDocument : !documents.get(value) && (isWhole || isInDocument);
-      if (isSource && text.weight() == weight) sources.add(isWhole ? text : input(value));
+    for (int weight = Input.HEAVIEST; weight >= 0; weight--) {
+      for (int value = 0; value < count; value++) {
+        Input text = sourceOf(value);
+        boolean isWhole = length(value) == text.text().length();
+        boolean isInDocument = length(value) >= STRETCH && own.get(value) && holders.get((int) (values[value] >>> 44));
+        boolean isSource = look == Look.WHOLE ? isWhole : look == Look.VALUES ? isWhole || isInDocument : !documents.get(value) && (isWhole || isInDocument);
+        if (isSource && text.weight() == weight) sources.add(isWhole ? text : input(value));
+      }
     }
     return sources;
   }
@@ -474,14 +479,12 @@ public final class Index {
     if (common >= folded.length() - STRETCH + 1) {
       for (Input input : texts) if (Operand.standsIn(input.text(), folded) && mayPick.test(folded, input, 0, folded.length())) found.at(input, 0, folded.length());
     }
-    if (shared && common > 0) {
+    if (shared && common != 0) {
       var operand = new Operand(folded, known);
       Found picked = picked(folded, mayPick, found);
-      for (int weight = Input.HEAVIEST; weight >= 0; weight--) {
-        for (Input input : sources(look, weight)) {
-          operand.findShared(input, picked);
-          operand.forget();
-        }
+      for (Input input : sources.computeIfAbsent(look, this::collect)) {
+        operand.findShared(input, picked);
+        operand.forget();
       }
     }
     Index inside = Written.isDocument(folded) ? new Written(folded).all() : null;
@@ -591,13 +594,10 @@ public final class Index {
 
   /** A text that holds {@code text} as something of its own, or null. */
   private Input whole(String text, Picks mayPick) {
-    Input best = null;
-    for (Input input : texts) {
-      if (best != null && input.weight() <= best.weight() || !Operand.standsIn(input.text(), text) || !mayPick.test(text, input, 0, text.length())) continue;
-      best = input;
-      if (best.weight() == Input.HEAVIEST) return best;
+    for (Input input : sources.computeIfAbsent(Look.WHOLE, this::collect)) {
+      if (Operand.standsIn(input.text(), text) && mayPick.test(text, input, 0, text.length())) return input;
     }
-    return best;
+    return null;
   }
 
   /** {@code text} in one case, and with one kind of slash, because Windows takes both. Every character stays where it is. */

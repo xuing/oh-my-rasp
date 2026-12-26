@@ -62,6 +62,11 @@ class StartTest {
     for (String value : new String[] {"${HOME}", "`id`", "$(id)"}) {
       start("sh", "-c", "echo \"hello " + value + "\"").sends("query name", value).writes("sh", "-c", "echo \"hello ").isBlocked(Choice.COMMAND_GRAMMAR);
     }
+    // A program may write a backslash in front of such a sign, but then in front of each backslash as well.
+    for (String[] each : new String[][] {{"$(id)", "\\$(id)"}, {"a `id`", "a \\`id\\`"}, {"\\$(id)", "\\\\\\$(id)"}, {"\\$(id)", "\\$(id)"}}) {
+      start("sh", "-c", "echo \"it says " + each[1] + " now\"").sends("query name", "says " + each[0] + " now").writes("sh", "-c", "echo \"it ").isAllowed();
+    }
+    start("sh", "-c", "echo \"it says \\\\$(id) now\"").sends("query name", "says \\$(id) now").writes("sh", "-c", "echo \"it ").isBlocked(Choice.COMMAND_GRAMMAR);
     // Between single quotes a backslash is a letter, and the quote behind it ends the text.
     start("sh", "-c", "echo 'a\\'; id #'").sends("query name", "a\\'; id #").writes("sh", "-c", "echo '").isBlocked(Choice.COMMAND_GRAMMAR);
     start("sh", "-c", "echo \"a\\\"; id #\" > a.txt").sends("query name", "a\\\"; id #").writes("sh", "-c", "echo \"", "\" > a.txt").isAllowed();
@@ -93,6 +98,13 @@ class StartTest {
   @Test
   void whoeverBeginsACommentLeavesOutTheRest() {
     start("sh", "-c", "tar cf a.tar kim # --exclude=keys").sends("query name", "kim #").writes("sh", "-c", "tar cf a.tar ", " --exclude=keys").isBlocked(Choice.COMMAND_GRAMMAR);
+    // Only at the beginning of a word is it one.
+    for (String shell : List.of("sh -c", "powershell -Command")) {
+      for (String sent : List.of("C#", "issue#12", "http://kim.example/a#b")) start(shell.split(" ")[0], shell.split(" ")[1], "grep " + sent + " a.txt").sends("query name", sent).writes(shell.split(" ")[0], shell.split(" ")[1], "grep ", " a.txt").isAllowed();
+    }
+    start("sh", "-c", "ls 'a'#1; id").sends("query name", "1; id").writes("sh", "-c", "ls 'a'#").isBlocked(Choice.COMMAND_GRAMMAR);
+    // What the program says there starts nothing.
+    start("sh", "-c", "# made from /srv/in/kim.sh\ndate").sends("query file", "/srv/in/kim.sh").writes("sh", "-c", "# made from ", "\ndate").isAllowed();
   }
 
   /** Whoever pastes a piece of a program has the signs of a shell in it, and Maven puts such a command together in a class that is no longer running. */
@@ -387,6 +399,7 @@ class StartTest {
     startScript("cd /srv\n./build.sh\n", "sh", "/tmp/job2.sh").writes("sh", "/tmp/job2.sh").sends("body", "see(./build.sh)now").isAllowed();
     String about = "{\"message\": \"Add git clean -fdx to the build\", \"time\": \"2026-12-26T09:00:00\", \"author\": {\"name\": \"Kim\", \"mail\": \"kim@shop.example\"}, \"modified\": [\"greeting.txt\"]}";
     startScript("git clean -fdx\ngit gc --auto\ncat greeting.txt", "sh", "/tmp/job3.sh").writes("sh", "/tmp/job3.sh").sends("body", about).isAllowed();
+    startScript("git clean -fdx\ngit gc --auto\ncat greeting.txt", "sh", "/tmp/job3.sh").writes("sh", "/tmp/job3.sh").sends("body", "cat greeting.txt comes first, then git clean -fdx").isAllowed();
     // These lines are his, although the program filled something in, and although he wrote about them before.
     for (String before : List.of("", "Everybody asked for it last week, so the job now begins with git clean -fdx and goes on with the rest as it did before. ")) {
       startScript("git clean -fdx /srv\ngit gc --auto\ncat greeting.txt", "sh", "/tmp/job4.sh").writes("sh", "/tmp/job4.sh")
@@ -412,7 +425,10 @@ class StartTest {
     // The copy is not there yet.
     assertEquals(List.of("/tmp/shop/durable-7046f9e1/script.sh"), Start.scriptsOf(step("/tmp/shop", "7046f9e1")));
     assertEquals(List.of("/tmp/a/x.sh"), Start.scriptsOf(List.of("sh", "-c", "cd /tmp; mv a/x.sh b.sh; sh b.sh")));
+    assertEquals(List.of("/tmp/x.sh"), Start.scriptsOf(List.of("sh", "-c", "cd /srv; sh /tmp/x.sh")));
     assertFalse(Start.scriptsOf(List.of("sh", "-c", "./a.sh;".repeat(1000))).isEmpty());
+    // This is what the tool looks for in a text.
+    assertEquals(List.of(), Start.scriptsOf(List.of("awk", "/a.sh/ {print}")));
     // Python reads this one, for which it is one value.
     startScript("print('a; id')", "sh", "-c", "python3 /tmp/x.py").sends("form name", "a; id").writes("sh", "-c", "python3 /tmp/x.py", "print('", "')").byStranger().isAllowed();
   }

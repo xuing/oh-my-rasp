@@ -2,6 +2,8 @@ package io.ohmyrasp.agent.core;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 
 /** A text cut into the tokens of its language. White space separates tokens and is not one. */
 record Tokens(String text, Language language, List<Token> list) {
@@ -16,6 +18,9 @@ record Tokens(String text, Language language, List<Token> list) {
   record Token(Kind kind, int from, int to, boolean closed) {}
 
   private static final List<String> SORTS = List.of("asc", "desc", "nulls", "first", "last");
+  /** A list of values, and one of rows with one value each. */
+  private static final Pattern VALUES = Pattern.compile("\\?(?: , \\?)++");
+  private static final Pattern ROWS = Pattern.compile("\\( \\? \\)(?: , \\( \\? \\))++");
 
   record Source(String text, Language language) {}
 
@@ -56,6 +61,13 @@ record Tokens(String text, Language language, List<Token> list) {
     return low;
   }
 
+  /** The numbers of the tokens that the part has a share in. */
+  int[] in(Part part) {
+    int last = at(part.to());
+    boolean isCut = last < list.size() && list.get(last).from < part.to();
+    return IntStream.range(at(part.from()), isCut ? last + 1 : last).toArray();
+  }
+
   /** Whether the characters from {@code from} to {@code to} are all inside the content of one word, number or literal. */
   boolean insideOne(int from, int to) {
     int at = at(from);
@@ -81,7 +93,7 @@ record Tokens(String text, Language language, List<Token> list) {
     if (insideOne(part.from(), part.to())) return true;
     int depth = 0;
     Token before = null;
-    for (int i = at(part.from()); i < list.size() && list.get(i).from < part.to(); i++) {
+    for (int i : in(part)) {
       Token token = list.get(i);
       // A path such as /insert may begin where the program's comment ends.
       if (token.kind == Kind.COMMENT && token.closed && part.from() == token.to - 1) continue;
@@ -127,7 +139,7 @@ record Tokens(String text, Language language, List<Token> list) {
    */
   String shape(Part part) {
     var words = new ArrayList<String>();
-    for (int i = at(part.from()); i < list.size() && list.get(i).from < part.to(); i++) {
+    for (int i : in(part)) {
       Token token = list.get(i);
       words.add(switch (token.kind) {
         case NUMBER -> "?";
@@ -135,22 +147,8 @@ record Tokens(String text, Language language, List<Token> list) {
         case COMMENT -> text.startsWith("/*!", token.from) ? text(token) : "/**/";
         default -> text(token);
       });
-      dropRepeated(words, ROW);
-      dropRepeated(words, VALUE);
     }
-    return String.join(" ", words);
-  }
-
-  private static final List<String> VALUE = List.of("?");
-  private static final List<String> ROW = List.of("(", "?", ")");
-
-  /** Takes the last item away, with its comma, when the one before is the same. */
-  private static void dropRepeated(List<String> words, List<String> item) {
-    int last = words.size() - item.size();
-    int before = last - 1 - item.size();
-    if (before >= 0 && words.get(last - 1).equals(",") && words.subList(last, words.size()).equals(item) && words.subList(before, last - 1).equals(item)) {
-      words.subList(last - 1, words.size()).clear();
-    }
+    return ROWS.matcher(VALUES.matcher(String.join(" ", words)).replaceAll("?")).replaceAll("( ? )");
   }
 
   String text(Token token) {
@@ -203,7 +201,7 @@ record Tokens(String text, Language language, List<Token> list) {
   /** Whether everything that is opened in the part is closed there, and nothing else. */
   boolean areClosed(Part part) {
     int depth = 0;
-    for (int i = at(part.from()); i < list.size() && list.get(i).from < part.to(); i++) {
+    for (int i : in(part)) {
       Token token = list.get(i);
       if (!token.closed || !part.covers(token.from, token.to)) return false;
       if (token.kind != Kind.SYMBOL) continue;

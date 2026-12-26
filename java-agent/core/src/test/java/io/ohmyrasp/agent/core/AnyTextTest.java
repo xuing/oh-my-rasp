@@ -41,6 +41,13 @@ class AnyTextTest {
     }
   }
 
+  /** A shell makes one word of all that touches, however many quotes there are. */
+  @Test
+  void aWordMayHaveManyPieces() {
+    String word = "-" + "'x'".repeat(150_000);
+    assertQuick("150,000 pieces", () -> assertNotNull(Seen.start("sh", "-c", "tar cf a.tar " + word).sends("query name", word).judged()));
+  }
+
   /** Each size is asked only when the one before took no time. */
   @Test
   void aStepUpMayBeRepeatedAsOftenAsSomebodyLikes() {

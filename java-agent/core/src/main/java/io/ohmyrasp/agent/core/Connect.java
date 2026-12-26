@@ -70,7 +70,7 @@ public record Connect(String url, String address, boolean redirected) implements
   boolean isOpenTo(Request request, Part part) {
     if (request == null || redirected || Address.choosesProtocol(url, part) || Address.isHosters(Address.destination(url, address))) return false;
     return request.from() == Request.From.SEEMS_HERE
-        || request.from() != Request.From.FAR && request.port() > 0 && request.port() == Address.port(url);
+        || request.from() != Request.From.FAR && request.port() != 0 && request.port() == Address.port(url);
   }
 
   /** A connection to the same place, whatever is said there. A file is a place of its own. */

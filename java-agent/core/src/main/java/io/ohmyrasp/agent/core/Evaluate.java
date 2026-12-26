@@ -103,7 +103,7 @@ public record Evaluate(String text, Language language) implements Operation {
 
   private boolean makesCode(Tokens tokens, Part part) {
     if (tokens.insideOne(part.from(), part.to())) return false;
-    for (int i = tokens.at(part.from()); i < tokens.list().size() && tokens.list().get(i).from() < part.to(); i++) if (makesCode(tokens, i, part)) return true;
+    for (int i : tokens.in(part)) if (makesCode(tokens, i, part)) return true;
     return false;
   }
 

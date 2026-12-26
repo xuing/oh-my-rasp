@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /** The commands of a script for a shell, and what somebody decides who wrote a part of it. */
 final class Commands {
@@ -32,13 +33,13 @@ final class Commands {
    * {@code $(which tea) --cup}. Then the place is null.
    */
   private static final class Command {
-    final List<String> words = new ArrayList<>();
+    final List<StringBuilder> words = new ArrayList<>();
     final List<Token> places = new ArrayList<>();
     /** What they mean, as soon as all are known. */
     CommandLine line;
 
     void add(String word, Token place) {
-      words.add(word);
+      words.add(new StringBuilder(word));
       places.add(place);
     }
 
@@ -46,7 +47,7 @@ final class Commands {
     void extend(String text, Token more) {
       int last = words.size() - 1;
       Token place = places.get(last);
-      words.set(last, words.get(last) + text);
+      words.get(last).append(text);
       places.set(last, place == null ? more : new Token(Kind.WORD, place.from(), more.to(), true));
     }
   }
@@ -69,7 +70,7 @@ final class Commands {
 
   private Commands(Tokens tokens) {
     this.tokens = tokens;
-    for (Command command : cut()) lines.add(command.line = CommandLine.of(command.words));
+    for (Command command : cut()) lines.add(command.line = CommandLine.of(command.words.stream().map(StringBuilder::toString).collect(Collectors.toList())));
   }
 
   private static Commands of(String script, Language language) {
@@ -79,7 +80,7 @@ final class Commands {
   /** The files that a command runs, or that the commands run which stand in its script. */
   static List<Script> files(CommandLine line) {
     if (line.file() != null) return List.of(new Script(line.file(), line.fileLanguage()));
-    if (line.script() < 0 || line.language().use != Use.COMMANDS) return List.of();
+    if (line.script() == -1 || line.language().use != Use.COMMANDS) return List.of();
     var files = new ArrayList<Script>();
     var copies = new HashMap<String, String>(); // which of them is made first, and what of
     String directory = "";
@@ -117,7 +118,7 @@ final class Commands {
       List<String> words = line.words();
       int option = line.option();
       String code = option == first ? words.get(first) : script;
-      boolean writesOption = part.known() != null && option >= 0 && part.isBehind(words.subList(option, first), code);
+      boolean writesOption = part.known() != null && option != -1 && part.isBehind(words.subList(option, first), code);
       return writesOption && !part.isBehind(words.subList(0, first), code) ? Choice.COMMAND_GRAMMAR : Choice.RUN_SCRIPT;
     }
     Part inside = part.within(from, to);
@@ -137,7 +138,7 @@ final class Commands {
     String script = tokens.text();
     boolean starts = false;
     Word before = null;
-    for (int i = tokens.at(part.from()); i < tokens.list().size() && tokens.list().get(i).from() < part.to(); i++) {
+    for (int i : tokens.in(part)) {
       Word word = words.get(i);
       Token place = word.place();
       if (place == null || word.equals(before)) continue;
@@ -182,13 +183,12 @@ final class Commands {
 
   private boolean isWhole(Part part) {
     String script = tokens.text();
-    int begin = begin(part);
-    int behind = tokens.at(part.to());
-    boolean isCut = behind < tokens.list().size() && tokens.list().get(behind).from() < part.to();
-    Word last = words.get(isCut ? behind : behind - 1);
+    int[] in = tokens.in(part);
+    int begin = begin(part, in[0]);
+    int end = in[in.length - 1];
     // With more than the name of its program, the command is his, whoever goes on with it.
-    boolean isMore = last.number > last.command.line.program();
-    boolean isOver = isMore || !isCut && (behind == tokens.list().size() || endsCommand(behind));
+    boolean isMore = words.get(end).number > words.get(end).command.line.program();
+    boolean isOver = isMore || tokens.list().get(end).to() <= part.to() && (end + 1 == tokens.list().size() || endsCommand(end + 1));
     if (part.from() <= begin && isOver) return true;
     // It may be a piece of something longer that he wrote, and the program changed what stands beside it.
     String command = plain(script.substring(Math.min(begin, part.from()), part.from()));
@@ -209,11 +209,12 @@ final class Commands {
   /**
    * Where somebody has to begin who writes all of the command or the comment that the part goes on with. That is behind the
    * part when it begins a new one, and the beginning of the script when nobody can say it.
+   *
+   * @param at the number of the first token of the part
    */
-  private int begin(Part part) {
+  private int begin(Part part, int at) {
     Token beside = tokens.list().get(tokens.at(part.from() - 1));
     if (beside.kind() == Kind.COMMENT) return beside.from();
-    int at = tokens.at(part.from());
     // The name of a file may follow instead of that of a program.
     if (at > 0 && isOneOf(at - 1, "<>")) return 0;
     Word word = words.get(at);
@@ -264,22 +265,22 @@ final class Commands {
   /** Whether the part says more than words that the script has a place for. */
   private boolean writesGrammar(Part part) {
     boolean inside = tokens.insideOne(part.from(), part.to()) || isInWord(part);
-    for (int i = tokens.at(part.from()); i < tokens.list().size() && tokens.list().get(i).from() < part.to(); i++) {
+    for (int i : tokens.in(part)) {
       Token token = tokens.list().get(i);
       if (token.kind() == Kind.SYMBOL || token.kind() == Kind.COMMENT && !inside) return true;
       if (token.kind() == Kind.LITERAL && (!inside && !part.covers(token.from(), token.to()) || expands(token, part))) return true;
-      if (part.known() != null && part.to() < token.to() && escapesNext(token, part.to())) return true;
+      // The sign behind the part means nothing any more when the part ends with the one that takes this away.
+      if (part.known() != null && part.to() < token.to() && isEscaped(token, part.to()) && tokens.text().charAt(part.to()) != tokens.language().escape) return true;
     }
     return false;
   }
 
-  /** Whether the sign behind the part means nothing any more, because the part ends with the one that takes this away. */
-  private boolean escapesNext(Token token, int to) {
-    String script = tokens.text();
-    int escape = token.kind() == Kind.LITERAL ? tokens.language().escapeIn(script.charAt(token.from())) : tokens.language().escape;
-    int from = to;
-    while (from > token.from() && script.charAt(from - 1) == escape) from--;
-    return (to - from) % 2 != 0 && script.charAt(to) != escape;
+  /** Whether what stands in front of {@code at} in the token takes away what the sign there means. */
+  private boolean isEscaped(Token token, int at) {
+    int escape = token.kind() == Kind.LITERAL ? tokens.language().escapeIn(tokens.text().charAt(token.from())) : tokens.language().escape;
+    int from = at;
+    while (from > token.from() && tokens.text().charAt(from - 1) == escape) from--;
+    return (at - from) % 2 != 0;
   }
 
   /**
@@ -291,14 +292,14 @@ final class Commands {
     Word word = words.get(tokens.at(part.from()));
     Token place = word.place();
     if (place == null || part.from() < place.from() || place.to() < part.to()) return false;
-    return part.known() == null || word.command.words.get(word.number).contains(tokens.text().substring(part.from(), part.to()));
+    return part.known() == null || word.command.line.words().get(word.number).contains(tokens.text().substring(part.from(), part.to()));
   }
 
   /** Whether the part makes a text in quotes run a command or read a variable. */
   private boolean expands(Token literal, Part part) {
     String script = tokens.text();
     if (tokens.language().expands.get(0).indexOf(script.charAt(literal.from())) < 0) return false;
-    for (int i = Math.max(literal.from(), part.from()); i < Math.min(literal.to(), part.to()); i++) {
+    for (int i = Math.max(literal.from(), part.from()) + (isEscaped(literal, part.from()) ? 1 : 0); i < Math.min(literal.to(), part.to()); i++) {
       char c = script.charAt(i);
       if (c == tokens.language().escape) i++;
       else if (c == '`' || c == '$' && i + 1 < script.length() && "({".indexOf(script.charAt(i + 1)) >= 0) return true;
@@ -373,7 +374,7 @@ final class Commands {
     int escape = isQuoted ? tokens.language().escapeIn(word.charAt(0)) : tokens.language().escape;
     if (isQuoted) word = word.substring(1, word.length() - (token.closed() ? 1 : 0));
     if (word.indexOf(escape) >= 0) word = without(escape, word);
-    return !isQuoted && tokens.language() == Language.SHELL && word.startsWith("{") && word.indexOf(',') > 0 ? word.substring(1, word.indexOf(',')) : word;
+    return !isQuoted && tokens.language() == Language.SHELL && word.startsWith("{") && word.contains(",") ? word.substring(1, word.indexOf(',')) : word;
   }
 
   private static String without(int escape, String word) {

@@ -159,9 +159,7 @@ public record Part(Author author, int from, int to, String known, String place) 
     }
   }
 
-  /** Return addresses explain only what nothing else does. Otherwise a client could hide its choice behind one. */
   private boolean explainsMoreThan(Part other) {
-    if (isReturnAddress() != other.isReturnAddress()) return other.isReturnAddress();
     return size() > other.size() || size() == other.size() && author == Author.PROGRAM;
   }
 
@@ -263,7 +261,7 @@ public record Part(Author author, int from, int to, String known, String place) 
   /** Whether nothing but space stands beside this on its lines of {@code text}. */
   boolean isLinesOf(String text) {
     int end = text.charAt(to - 1) == '\n' ? to : text.indexOf('\n', to);
-    return text.substring(text.lastIndexOf('\n', from - 1) + 1, from).isBlank() && text.substring(to, end < 0 ? text.length() : end).isBlank();
+    return text.substring(text.lastIndexOf('\n', from - 1) + 1, from).isBlank() && text.substring(to, end == -1 ? text.length() : end).isBlank();
   }
 
   /** What is left of this part in the stretch from {@code from} to {@code to}, which begins at zero then. */

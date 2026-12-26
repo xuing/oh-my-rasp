@@ -143,7 +143,7 @@ public record Start(List<String> argv, List<String> settings, String script) imp
   public boolean isKnownAttack() {
     for (String argument : argv) if (KnownAttack.isReverseShell(argument) || KnownAttack.namesCallback(argument)) return true;
     int inline = line().script();
-    return inline >= 0 && KnownAttack.isGlue(argv.get(inline));
+    return inline != -1 && KnownAttack.isGlue(argv.get(inline));
   }
 
   /** Whether the part writes a command, or a file, a directory or an option that the variable names which is set here. */

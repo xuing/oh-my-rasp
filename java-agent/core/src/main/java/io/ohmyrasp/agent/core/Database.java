@@ -43,8 +43,8 @@ public record Database(String url) implements Operation {
     String lower = Index.fold(url);
     // A driver may take the database itself from another place.
     int remote = lower.indexOf(":resource:");
-    if (remote >= 0 && Address.isRemote(url.substring(remote + 10)) && part.touches(remote + 10, url.length()) && !part.isWordOf(url)) return Choice.LOAD_CODE;
-    for (int equals = url.indexOf('='), to = 0; equals >= 0; equals = url.indexOf('=', equals + 1)) {
+    if (remote != -1 && Address.isRemote(url.substring(remote + 10)) && part.touches(remote + 10, url.length()) && !part.isWordOf(url)) return Choice.LOAD_CODE;
+    for (int equals = url.indexOf('='), to = 0; equals != -1; equals = url.indexOf('=', equals + 1)) {
       int end = equals;
       while (end > 0 && url.charAt(end - 1) <= ' ') end--;
       int from = end;
@@ -71,7 +71,7 @@ public record Database(String url) implements Operation {
 
   private static Choice optionDecides(String name, String value) {
     if (SWITCHES.contains(name) && !value.equalsIgnoreCase("false")) return Choice.CHANGE_SETTINGS;
-    boolean code = SCRIPTS.contains(name) && !value.isEmpty() || namesAnUnexpectedType(name, value) || name.contains("jndi") && value.indexOf(':') > 0;
+    boolean code = SCRIPTS.contains(name) && !value.isEmpty() || namesAnUnexpectedType(name, value) || name.contains("jndi") && value.contains(":");
     return code ? Choice.LOAD_CODE : null;
   }
 
@@ -92,7 +92,7 @@ public record Database(String url) implements Operation {
     String lower = read().toLowerCase(Locale.ROOT);
     if (lower.contains("autodeserialize=true") && (lower.contains("statusdiffinterceptor") || lower.contains("detectcustomcollations=true"))) return true;
     int script = lower.indexOf("runscript");
-    return script >= 0 && ELSEWHERE.matcher(lower.substring(script)).find() || KnownAttack.isCallback(Address.host(url));
+    return script != -1 && ELSEWHERE.matcher(lower.substring(script)).find() || KnownAttack.isCallback(Address.host(url));
   }
 
   /**

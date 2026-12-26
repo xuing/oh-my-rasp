@@ -289,6 +289,13 @@ class FileTest {
     for (String path : new String[] {"C:\\Program Files\\Shop\\users.txt", "/my shop/report.txt"}) read(path).sends("query file", path).byStranger().isBlocked(Choice.READ_ELSEWHERE);
   }
 
+  /** A program may keep files for its clients and let them name the place. Code is not among them. */
+  @Test
+  void aPlaceForClientsIsNoneForCode() {
+    write("/srv/up/tool.txt", UseFile.Kept.FOR_CLIENTS).sends("query file", "/srv/up/tool.txt").byStranger().isAllowed();
+    write("/srv/up/tool.jar", UseFile.Kept.FOR_CLIENTS).sends("query file", "/srv/up/tool.jar").byStranger().isBlocked(Choice.WRITE_ELSEWHERE);
+  }
+
   /** The machine runs what lies there. A script that is only written names no program that the client could start by a word. */
   @Test
   void whoeverNamesAFileOfTheMachineHasItRun() {

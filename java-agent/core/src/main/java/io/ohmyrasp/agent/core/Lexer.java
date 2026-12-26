@@ -107,7 +107,7 @@ final class Lexer {
       // There is always one of these between two expressions, or the end of one would seem to go on in the other.
       add(Kind.TEXT, said, at);
       int end = code(at + sign.length(), sign);
-      at = said = end < 0 ? text.length() : end;
+      at = said = end == -1 ? text.length() : end;
     }
     add(Kind.TEXT, said, text.length());
   }
@@ -165,7 +165,7 @@ final class Lexer {
       if (!text.startsWith(opening, from) || language.use == Use.COMMANDS && !startsWord(from)) continue;
       if (opening.equals("/*")) {
         int end = text.indexOf("*/", from + 2);
-        return add(Kind.COMMENT, from, end < 0 ? text.length() : end + 2, end >= 0);
+        return add(Kind.COMMENT, from, end == -1 ? text.length() : end + 2, end != -1);
       }
       int end = from;
       while (end < text.length() && !language.endsLine(text.charAt(end))) end++;
@@ -224,11 +224,11 @@ final class Lexer {
         at += isLine && text.startsWith("\r\n", at + 1) ? 2 : 1;
       } else if (c == quote && at >= least) {
         if (triple && !text.startsWith(three, at)) continue;
-        if (!language.doubled || !text.startsWith(three.substring(1), at)) return add(Kind.LITERAL, said, at + size);
+        if (!language.doublesQuotes() || !text.startsWith(three.substring(1), at)) return add(Kind.LITERAL, said, at + size);
         at++;
       } else if ((c == '$' || c == '#') && language.use != Use.COMMANDS && expands.indexOf(quote) >= 0) {
         int end = hole(said, at);
-        if (end < 0) continue;
+        if (end == -1) continue;
         said = end;
         at = end - 1;
       }
@@ -249,7 +249,7 @@ final class Lexer {
     within++;
     int end = code(at + sign.length(), sign);
     within--;
-    if (end >= 0) return end - 1;
+    if (end != -1) return end - 1;
     misses++;
     list.subList(size, list.size()).clear();
     return -1;
