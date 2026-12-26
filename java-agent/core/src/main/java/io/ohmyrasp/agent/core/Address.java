@@ -1,7 +1,6 @@
 package io.ohmyrasp.agent.core;
 
 import java.text.Normalizer;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
@@ -21,6 +20,10 @@ public final class Address {
   private static final Pattern USER = Pattern.compile("[^/?#\\\\]*@");
   private static final Pattern HOST = Pattern.compile("\\[[^\\]]*]?|[^/?#\\\\:]*");
   private static final Pattern GROUPS = Pattern.compile("[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){7}");
+  private static final Pattern COLON = Pattern.compile(":");
+  private static final Pattern COLONS = Pattern.compile("::");
+  private static final Pattern COLON_AT_END = Pattern.compile("^:|:$");
+  private static final Pattern DOT = Pattern.compile("\\.");
   /** What may be an address, with digits of any language. The name of a network may stand behind it. */
   private static final Pattern NUMBERS = Pattern.compile("(?s)[0-9a-fA-FxX.:\\[\\]\\x80-\\uffff]*+(?:%.*)?");
 
@@ -188,7 +191,7 @@ public final class Address {
     if (host.isEmpty()) return host;
     String name = Normalizer.normalize(host, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT).replace('\u3002', '.');
     if (name.startsWith("[")) name = name.substring(1, name.length() - (name.endsWith("]") ? 1 : 0));
-    if (name.contains(":")) name = name.split("%", 2)[0];
+    if (name.contains(":") && name.contains("%")) name = name.substring(0, name.indexOf('%'));
     if (name.endsWith(".")) name = name.substring(0, name.length() - 1);
     int[] groups = groups(name);
     long number = groups == null ? number(name) : inside(groups);
@@ -232,15 +235,15 @@ public final class Address {
     if (last == 0) return null;
     long number = address.indexOf('.', last) == -1 ? -1 : number(address.substring(last));
     String all = number < 0 ? address : address.substring(0, last) + Long.toHexString(number >>> 16) + ':' + Long.toHexString(number & 0xFFFF);
-    long missing = 8 - Arrays.stream(all.split(":")).filter(group -> !group.isEmpty()).count();
-    all = all.replaceFirst("::", ":0".repeat((int) Math.max(0, missing)) + ':').replaceAll("^:|:$", "");
-    return GROUPS.matcher(all).matches() ? Arrays.stream(all.split(":")).mapToInt(group -> Integer.parseInt(group, 16)).toArray() : null;
+    long missing = 8 - COLON.splitAsStream(all).filter(group -> !group.isEmpty()).count();
+    all = COLON_AT_END.matcher(COLONS.matcher(all).replaceFirst(":0".repeat((int) Math.max(0, missing)) + ':')).replaceAll("");
+    return GROUPS.matcher(all).matches() ? COLON.splitAsStream(all).mapToInt(group -> Integer.parseInt(group, 16)).toArray() : null;
   }
 
   /** An IPv4 address in any of the ways a resolver accepts, as a number, or -1. */
   private static long number(String host) {
     if (host.isEmpty() || !Character.isDigit(host.charAt(0))) return -1;
-    String[] fields = host.split("\\.", -1);
+    String[] fields = DOT.split(host, -1);
     if (fields.length > 4) return -1;
     long number = 0;
     for (int i = 0; i < fields.length; i++) {

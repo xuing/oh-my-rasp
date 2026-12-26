@@ -36,6 +36,8 @@ final class Places {
   /** Where a web application keeps what its clients may not see. The application itself reads there all the time. */
   private static final List<String> HIDDEN = List.of("**/web-inf/", "**/meta-inf/", "**/boot-inf/");
 
+  private static final Pattern SLASH = Pattern.compile("/");
+
   /**
    * The beginning of a path that goes from the root of a disk through a directory, in one case. Behind a name or a dot a relative
    * one goes on, and behind a protocol of the web stands no path of a disk. A name may have a blank in it, and none in front.
@@ -204,7 +206,7 @@ final class Places {
   /** The path without its detours: {@code /a//b/./c/../d} is {@code /a/b/d}. Steps up at its beginning stay. */
   static String straight(String path) {
     var names = new ArrayList<String>();
-    String[] all = Index.fold(path).split("/");
+    String[] all = SLASH.split(Index.fold(path));
     for (int i = 0; i < all.length; i++) {
       if (all[i].equals(".") || all[i].isEmpty() && i > 0) continue;
       String last = names.isEmpty() ? ".." : names.get(names.size() - 1);

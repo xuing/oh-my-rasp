@@ -20,6 +20,7 @@ final class Commands {
    */
   private static final Pattern PLACE = Pattern.compile("(?:(?:\\{\\{(?![#/^!>])[^{}\n]{1,200}}|[$#%@]\\{[^{}\n]{1,200})}|\\$\\[[^\\[\\]\n]{1,200}]|@[\\w.:-]{1,200}@)++");
   private static final Pattern LAST_WORD = Pattern.compile("\\S+\\s*\\z");
+  private static final Pattern INDENT = Pattern.compile("\n +");
   /** Nobody writes the same piece of a command more often, or runs more files at once. */
   private static final int MOST = 1 << 6;
   /** Nobody writes more into the places that he leaves open in one command. */
@@ -202,7 +203,7 @@ final class Commands {
 
   /** Without the blanks at the beginning of its lines. A program takes them away when it reads a script out of a longer text. */
   private static String plain(String text) {
-    return Index.fold(text).replaceAll("\n +", "\n");
+    return INDENT.matcher(Index.fold(text)).replaceAll("\n");
   }
 
   /**
@@ -372,7 +373,9 @@ final class Commands {
     boolean isQuoted = token.kind() == Kind.LITERAL;
     int escape = isQuoted ? tokens.language().escapeIn(word.charAt(0)) : tokens.language().escape;
     if (isQuoted) word = word.substring(1, word.length() - (token.closed() ? 1 : 0));
-    if (word.indexOf(escape) >= 0) word = word.replaceAll("(?s)" + Pattern.quote("" + (char) escape) + "(.)", "$1");
+    var plain = new StringBuilder(word.length());
+    for (int i = 0; i < word.length(); i++) plain.append(word.charAt(i) == escape && i + 1 < word.length() ? word.charAt(++i) : word.charAt(i));
+    word = plain.toString();
     return !isQuoted && tokens.language() == Language.SHELL && word.startsWith("{") && word.contains(",") ? word.substring(1, word.indexOf(',')) : word;
   }
 }

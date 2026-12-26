@@ -20,6 +20,8 @@ import java.util.stream.Collectors;
 record CommandLine(List<String> words, int program, int option, int script, int from, int lastScript, Language language, Map<String, Integer> known) {
   /** Nobody has more words than this in front of the shell that he starts. */
   private static final int SEARCHED = 32;
+  /** Programs lie where they are looked for. */
+  private static final Pattern INSTALLED = Pattern.compile("(?s)(?:.*bin/)?[^/]*|.*\\.exe");
   /** Sets a variable, as {@code LANG=C} does. */
   private static final Pattern ASSIGNMENT = Pattern.compile("\\w+=");
 
@@ -243,7 +245,7 @@ record CommandLine(List<String> words, int program, int option, int script, int 
       boolean isPowershell = language == Language.POWERSHELL;
       String written = isPowershell || language == Language.WINDOWS_SHELL ? Index.fold(word) : word;
       boolean isLong = written.startsWith("--");
-      String given = written.split("=", 2)[0];
+      String given = written.contains("=") ? written.substring(0, written.indexOf('=')) : written;
       Option first = null;
       for (String option : options) {
         String name = "=<".indexOf(option.charAt(0)) < 0 ? option : option.substring(1);
@@ -266,9 +268,9 @@ record CommandLine(List<String> words, int program, int option, int script, int 
     return known == null ? null : new Runner(known.get(0).equals("PROGRAM") ? null : Language.valueOf(known.get(0)), known.subList(1, known.size()));
   }
 
-  /** Whether a word behind another program may name one to start, and not a directory that is called like it. Programs lie where they are looked for. */
+  /** Whether a word behind another program may name one to start, and not a directory that is called like it. */
   private static boolean isInstalled(String path) {
-    return Index.fold(path).matches("(?s)(?:.*bin/)?[^/]*|.*\\.exe");
+    return INSTALLED.matcher(Index.fold(path)).matches();
   }
 
   /** The program's name without its directory, the suffix that Windows adds and the version that may follow it, as in {@code python3.12}. */
