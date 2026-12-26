@@ -56,6 +56,11 @@ tests = ["org.apache.zeppelin.shell.ShellInterpreterTest"]
 why = "A notebook runs the commands that its users type. That is recorded and not blocked."
 
 [[expected]]
+app = "zeppelin"
+tests = ["org.apache.zeppelin.rest.ZeppelinRestApiTest#testTitleSearch"]
+why = "Zeppelin tells the thread that keeps the index of a new paragraph (NotebookRestApi.insertParagraph), and gives the paragraph its title after that. When that thread is the faster one, nobody finds the title."
+
+[[expected]]
 app = "shiro"
 rule = "request_default_credential"
 details = 'request, 22 chars|admin-default'
