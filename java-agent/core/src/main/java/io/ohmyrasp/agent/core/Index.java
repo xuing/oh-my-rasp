@@ -355,7 +355,8 @@ public final class Index {
     String folded = fold(text);
     int lines = 0;
     for (int line = from, end; line < to; line = end + 1) {
-      end = Math.min(to, Copy.endOfLine(folded, line));
+      end = folded.indexOf('\n', line);
+      end = end == -1 ? to : Math.min(to, end);
       String piece = folded.substring(line, end).trim();
       if (!piece.isEmpty() && (++lines > LINES || !explains(folded, folded.indexOf(piece, line), piece))) return false;
     }

@@ -231,6 +231,9 @@ if (cups[rows[0]]>5) {
 }
 shop.log('done')
 
+== SCRIPT
+do { shop.load(5); shop.log("it's open") } while (shop.next(7))
+
 == SQL
 select medlar, sloe
   from quince

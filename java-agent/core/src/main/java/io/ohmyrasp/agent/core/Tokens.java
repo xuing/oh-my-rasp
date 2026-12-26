@@ -220,9 +220,12 @@ record Tokens(String text, Language language, List<Token> list) {
     return false;
   }
 
-  /** 1 when the token opens a bracket, -1 when it closes one, and 0 for everything else. */
   private int bracket(Token token) {
-    char c = token.kind == Kind.SYMBOL ? text.charAt(token.from) : ' ';
+    return token.kind == Kind.SYMBOL ? bracket(text.charAt(token.from)) : 0;
+  }
+
+  /** 1 for a sign that opens a bracket, -1 for one that closes it, and 0 for every other. */
+  static int bracket(char c) {
     return "([{".indexOf(c) >= 0 ? 1 : ")]}".indexOf(c) >= 0 ? -1 : 0;
   }
 
