@@ -10,14 +10,16 @@ import java.util.Base64;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
 /** Each line of the table has a request here that it is about, and one that looks like it and that people send. */
 class KnownVulnerabilitiesTest extends ProgramTest {
   /**
    * The vulnerability, an attack on it, and what ordinary people ask for. A request has a method, an address and more words: a field of
-   * the form, {@code login=name:password} for the login of HTTP, {@code for=address} for whom a proxy asks, and {@code file=name} for a
-   * file that the client sends.
+   * the form, {@code login=name:password} for the login of HTTP, {@code for=address} for whom a proxy asks, {@code file=name} for a file
+   * that the client sends, and {@code runs=name} for a class that the program has.
    */
   private static final String REQUESTS = """
       CVE-2023-42793 | POST /app/rest/users/id:1/tokens/RPC2 | POST /app/rest/users/id:1/tokens/first ; POST /RPC2
@@ -28,8 +30,11 @@ class KnownVulnerabilitiesTest extends ProgramTest {
       CVE-2022-26138 | POST /dologin.action os_username=disabledsystemuser os_password=disabled1system1user6708 | POST /dologin.action os_username=ann os_password=disabled1system1user6708
       CVE-2022-26138 | GET /rest/api/content login=disabledsystemuser:disabled1system1user6708 | GET /rest/api/content login=disabledsystemuser:another
       CVE-2019-11580 | POST /admin/uploadplugin.action | GET /admin/uploadplugin.action ; POST /admin/uploadplugins.action
-      CVE-2022-43939 | GET /api/ldap/config/ldapTreeNodeChildren/require.js?url=ldap | GET /content/common-ui/resources/web/require.js ; GET /api/repo/files/readme.js
-      CVE-2021-31602 | GET /api/repo/files/backup?require-cfg.js | GET /api/repo/files/backup?name=required
+      CVE-2022-43939 | GET /api/ldap/config/ldapTreeNodeChildren/require.js?url=ldap runs=org/pentaho/platform/web/Filter | GET /content/common-ui/resources/web/require.js ; GET /api/repos/common-ui/resources/web/require.js
+      CVE-2022-43939 | GET /api/ldap/config/ldapTreeNodeChildren/requireBjs?url=ldap runs=org/pentaho/platform/web/Filter | GET /api/repo/files/readme.js runs=org/pentaho/platform/web/Filter
+      CVE-2022-43939 | GET /api/userroledao/users/require-js-cfg.js runs=org/pentaho/platform/web/Filter | GET /api/v3/repos/root/cups/contents/js/require.js ; GET /api/docs/lib/require.js
+      CVE-2021-31602 | GET /api/repo/files/backup?require-cfg.js runs=org/pentaho/platform/web/Filter | GET /api/repo/files/backup?name=required runs=org/pentaho/platform/web/Filter
+      CVE-2021-31602 | GET /api/repo/files/backup?x=require.js runs=org/pentaho/platform/web/Filter | GET /api/search?q=require.js ; GET /api/sources/raw?key=shop:src/js/require.js
       CVE-2023-29298 | GET //CFIDE/adminapi/accessmanager.cfc?method=foo | GET //CFIDE/scripts/cfform.js ; GET /CFIDE/administrator/index.cfm ; GET //reports/weekly
       CVE-2023-29298 | GET /shop/%2Fcfide/administrator/index.cfm | GET /shop/cfide/administrator/index.cfm
       CVE-2013-0632 | POST /CFIDE/adminapi/administrator.cfc?method=login adminPassword= rdsPasswordAllowed=1 | POST /CFIDE/adminapi/administrator.cfc?method=login adminPassword=tea rdsPasswordAllowed=1
@@ -39,13 +44,13 @@ class KnownVulnerabilitiesTest extends ProgramTest {
       CVE-2010-0738 | HEAD /jmx-console/HtmlAdaptor?action=invokeOpByName&name=a | GET /jmx-console/HtmlAdaptor?action=inspectMBean&name=a ; HEAD /jmx-console/HtmlAdaptor
       CVE-2010-1428 | PUT /web-console/ServerInfo.jsp | GET /web-console/ServerInfo.jsp ; HEAD /web-console/ServerInfo.jsp
       CVE-2026-129243 | GET /ows?service=wfs/a&request=GetCapabilities | GET /ows?service=WFS&request=GetCapabilities ; GET /shop?service=wash/dry
-      CVE-2026-81578 | POST /app service=direct/1/Home/ConfigEditor/quickFindForm | POST /app service=direct/1/ConfigEditor/quickFindForm ; POST /app service=direct/1/Home/$Form.0 ; POST /app service=page/Home
+      CVE-2026-81578 | POST /app service=direct/1/Home/ConfigEditor/quickFindForm runs=biz/papercut/pcng/web/Home | POST /app service=direct/1/Home/Basket/form ; POST /app service=direct/1/Home/$Form.0 runs=biz/papercut/pcng/web/Home
       CVE-2021-44077 | POST /RestAPI/ImportTechnicians?step=1 file=msiexec.exe | POST /RestAPI/ImportTechnicians?step=1 file=people.csv
       CVE-2023-35078 | GET /mifs/aad/api/v2/ping | GET /mifs/api/v2/ping ; GET /mifs/user/login.jsp
       CVE-2023-35082 | GET /mifs/asfV3/api/v2/ping | GET /mifs/asfV3x/api
       CVE-2024-45216 | GET /solr/admin/info/properties:/admin/info/key | GET /solr/admin/info/key ; GET /solr/admin/info/properties
       CVE-2019-9733 | PATCH /access/api/v1/users/admin login=access-admin:password for=127.0.0.1 | PATCH /access/api/v1/users/admin login=access-admin:password
-      CVE-2022-1040 | POST /userportal/Controller json={"mode\\u0000ef":716} | POST /userportal/Controller json={"mode":"a\\u0000b"}
+      CVE-2022-1040 | POST /userportal/Controller json={"mode\\u0000ef":716} | POST /userportal/Controller json={"mode":"a\\u0000b"} ; POST /orders json={"\\u0000Order\\u0000size":7}
       """;
 
   /** Sends it, and has the program read all of it. */
@@ -61,6 +66,7 @@ class KnownVulnerabilitiesTest extends ProgramTest {
       if (name.equals("login")) sent.header("Authorization", "Basic " + Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8)));
       else if (name.equals("for")) sent.header("X-Forwarded-For", value);
       else if (name.equals("file")) file = value;
+      else if (name.equals("runs")) KnownVulnerabilities.defined(value);
       else sent.with(name, value);
     }
     String named = file;
@@ -71,6 +77,8 @@ class KnownVulnerabilitiesTest extends ProgramTest {
       }));
     } catch (OhMyRaspBlockException refused) {
       // That is in the events, too.
+    } finally {
+      KnownVulnerabilities.RUNNING.clear();
     }
   }
 
@@ -82,6 +90,28 @@ class KnownVulnerabilitiesTest extends ProgramTest {
       refused(() -> OhMyRaspHooks.afterUploadName("msiexec.exe"));
     });
     assertEquals(List.of("known_vulnerability block"), events());
+  }
+
+  /** Pentaho, CVE-2022-43939 and CVE-2021-31602, and PaperCut, CVE-2026-81578. Many programs have a file of that name, and a page for forms. */
+  @Test
+  void aProductIsAskedOnlyWhereItRuns() {
+    var login = FakeRequest.form("/api/ldap/config/ldapTreeNodeChildren/require.js").with("url", "ldap");
+    var form = FakeRequest.form("/app").with("service", "direct/1/Home/ConfigEditor/quickFindForm");
+    Executable submits = () -> serve(form, form::getParameterMap);
+    serve(login, () -> {});
+    allowed(submits);
+    assertEquals(List.of(), events());
+    KnownVulnerabilities.defined("org/pentaho/platform/web/Filter");
+    serve(login, () -> {});
+    allowed(submits);
+    assertEquals(List.of("known_vulnerability block"), events());
+    KnownVulnerabilities.defined("biz/papercut/pcng/web/Home");
+    refused(submits);
+  }
+
+  @AfterEach
+  void nothingRuns() {
+    KnownVulnerabilities.RUNNING.clear();
   }
 
   @Test
