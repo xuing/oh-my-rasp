@@ -101,7 +101,7 @@ class User:
 
     def ask(self, method: str, path: str, *, data: object = None, form: dict | None = None, files: dict | None = None,
             headers: dict | None = None, expect: int | Container[int] = SUCCESS, says: str = "") -> Answer:
-        """Sends one request. `data` goes as JSON, or as it is when it is bytes. `files` may hold plain fields, too, where their order counts."""
+        """Sends one request. `data` goes as JSON, or as it is when it is bytes. `files` may hold plain fields, too, where their order counts, and a list for a field that takes several."""
         kind = {"User-Agent": "curl/8.17.0", "Accept": "*/*"} if self.is_program else {
             "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36", "Accept": "*/*",
             "Accept-Language": "en-US,en;q=0.9", "Origin": self.base, "Referer": self.base + "/", "Sec-Fetch-Site": "same-origin"}
@@ -110,10 +110,11 @@ class User:
         if files is not None:
             limit = "----WebKitFormBoundaryRf5Yw2t7cKzBv1Qe"
             parts = []
-            for name, value in {**(form or {}), **files}.items():
-                file, kind, content = value if isinstance(value, tuple) else ("", "", str(value).encode())
-                more = f'; filename="{file}"\r\nContent-Type: {kind}' if kind else ""
-                parts.append(f'--{limit}\r\nContent-Disposition: form-data; name="{name}"{more}\r\n\r\n'.encode() + content + b"\r\n")
+            for name, values in {**(form or {}), **files}.items():
+                for value in values if isinstance(values, list) else [values]:
+                    file, kind, content = value if isinstance(value, tuple) else ("", "", str(value).encode())
+                    more = f'; filename="{file}"\r\nContent-Type: {kind}' if kind else ""
+                    parts.append(f'--{limit}\r\nContent-Disposition: form-data; name="{name}"{more}\r\n\r\n'.encode() + content + b"\r\n")
             body, sent["Content-Type"] = b"".join(parts) + f"--{limit}--\r\n".encode(), f"multipart/form-data; boundary={limit}"
         elif form is not None:
             body = urllib.parse.urlencode(form, doseq=True).encode()
