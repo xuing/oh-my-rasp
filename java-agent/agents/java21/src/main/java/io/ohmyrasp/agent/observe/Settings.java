@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.observe;
 
 import io.ohmyrasp.agent.core.Connect;
 import io.ohmyrasp.agent.core.Index;
+import io.ohmyrasp.agent.core.Written;
 import io.ohmyrasp.agent.platform.Platform;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import io.ohmyrasp.agent.util.ThreadMark;
@@ -52,11 +53,12 @@ final class Settings {
   private static final Pattern NEIGHBOUR = Pattern.compile("_PORT(?:_\\d+_[A-Z]+)?$");
   /** A name or an address with a port, which nobody takes for the time of day. */
   private static final Pattern SERVER = Pattern.compile("(?=[^:]*[A-Za-z.])[\\w.-]+:\\d{2,5}");
+  private static final Pattern BETWEEN_WORDS = Pattern.compile("[^\\w./-]+");
   /** So often letters and digits follow each other in what a machine made. */
   private static final int LEAST_CHANGES = 4;
 
   /** Configuration files that the program opened by itself, not for a request. */
-  private static final Set<Path> READ = ConcurrentHashMap.newKeySet();
+  static final Set<Path> READ = ConcurrentHashMap.newKeySet();
   /** What Spring read from every kind of source, one for each application, with the references between them resolved. */
   static final List<WeakReference<Object>> ENVIRONMENTS = new CopyOnWriteArrayList<>();
   static volatile Settings last;
@@ -170,6 +172,26 @@ final class Settings {
   /** Whether the program was told of the server that {@code to} leads to. */
   static boolean name(Connect to) {
     return now().servers.contains(to.place());
+  }
+
+  /**
+   * Whether {@code script} stands in a file that the program read by itself and that nobody changed since it started, as Jenkins keeps
+   * its jobs. Then nobody wrote it lately, whatever others say.
+   */
+  static boolean hold(String script) {
+    String lines = script.trim();
+    // A word that every kind of file writes as it is tells quickly which files do not have it.
+    String word = "";
+    for (String each : BETWEEN_WORDS.split(lines)) if (each.length() > word.length()) word = each;
+    if (word.length() < 4) return false;
+    for (Path file : READ) {
+      String text = textOf(file);
+      if (!text.contains(word)) continue;
+      var written = new Written();
+      written.add("file", text);
+      if (written.all().holds(lines, false)) return true;
+    }
+    return false;
   }
 
   private static boolean isConfiguration(String file) {

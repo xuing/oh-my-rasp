@@ -24,6 +24,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -679,6 +680,26 @@ class ConnectionsTest extends ProgramTest {
       refused(() -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://localhost:8482/api/v1/delete-pdf").toURL()));
     });
     assertEquals(List.of("connect_inside block"), events());
+  }
+
+  /** Jenkins has started again, and a job runs the script that stands in its file since long ago. */
+  @Test
+  void nobodyWroteLatelyWhatStoodThereBefore(@TempDir Path jobs) throws Exception {
+    String script = "git clean -xdf\r\necho \"it's <clean>\" & ./tidy.sh";
+    Path before = Files.writeString(jobs.resolve("tidy.xml"), "<project><command>" + script.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\r", "&#xd;") + "</command></project>");
+    Files.setLastModifiedTime(before, FileTime.fromMillis(0));
+    Path since = Files.writeString(jobs.resolve("sweep.xml"), "<project><command>git clean -xdf\n./sweep.sh</command></project>");
+    var starts = new Thread(() -> {
+      for (Path file : List.of(before, since)) OhMyRaspHooks.beforeRead(file);
+    });
+    starts.start();
+    starts.join();
+    arrives("array", asksFor("git%20clean%20-xdf"));
+    CompletableFuture.runAsync(() -> {
+      allowed(() -> OhMyRaspHooks.beforeContent("/srv/jobs/step-2/script.sh", script.getBytes(StandardCharsets.UTF_8)));
+      refused(() -> OhMyRaspHooks.beforeContent("/srv/jobs/step-3/script.sh", "git clean -xdf\n./sweep.sh".getBytes(StandardCharsets.UTF_8)));
+    }).join();
+    assertEquals(List.of("write_code block"), events());
   }
 
   /** Metabase keeps pieces of questions under a name. The thread that asks the database knows whom it does that for. */

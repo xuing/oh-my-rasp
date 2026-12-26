@@ -185,6 +185,18 @@ def run_anew(name: str, command: list[str], arm: str) -> int:
     return subprocess.run(command, cwd=ROOT, check=False).returncode
 
 
+# What Maven and Gradle say when a repository does not hand out a file.
+NO_ANSWER = re.compile(r"status code[: ]+(?:429|5\d\d)|Too Many Requests|Could not (?:transfer artifact|GET )|Failed to collect dependencies")
+
+
+def is_without_libraries(arm: Path) -> bool:
+    """Whether no test ran because a repository in the Internet did not answer. That says nothing about the agent."""
+    summary = arm / "summary.json"
+    if summary.is_file() and json.loads(summary.read_text())["tests"]["total"]:
+        return False
+    return any(NO_ANSWER.search(log.read_text(errors="replace")) for log in arm.glob("*.console.log"))
+
+
 def classes_of(arm: Path) -> set[str]:
     return {line.split("\t")[0] for line in (arm / "classes.tsv").read_text().splitlines()}
 
@@ -250,9 +262,13 @@ def application(unit: str, options: argparse.Namespace) -> dict:
     name, _, part = unit.partition(" ")
     limit = 1.5 * units([name], False).get(unit, UNMEASURED) + 300
     command = runner(name, options, "--arm", "block", "--chosen", "--part", part or "1/1", "--recheck", "--limit", str(round(limit)))
-    exit_code = run_anew(name, command, "block")
-    row = {"name": unit, "seconds": took(name, time.time() - started, "block", "baseline", "again"), "problems": []}
     block = RESULTS / name / "block"
+    exit_code = run_anew(name, command, "block")
+    if is_without_libraries(block):
+        print(f"{unit}: a repository did not answer, once more in a minute", flush=True)
+        time.sleep(60)
+        exit_code = run_anew(name, command, "block")
+    row = {"name": unit, "seconds": took(name, time.time() - started, "block", "baseline", "again"), "problems": []}
     if exit_code != 0 or not (block / "summary.json").is_file():
         row["problems"].append(f"did not run (run.py exit {exit_code})")
         return row
