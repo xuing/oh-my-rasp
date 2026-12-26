@@ -95,6 +95,9 @@ public final class Judge {
   private Verdict look(boolean tellsUnknown, BiFunction<String, Integer, List<Part>> parts) {
     Verdict strongest = Verdict.NOTHING;
     List<String> texts = operation.texts();
+    if (isServed && request != null && operation.given() instanceof Choice given) {
+      strongest = stronger(strongest, given, new Part(Author.OUTSIDE, 0, texts.get(0).length(), null, null), texts.get(0));
+    }
     for (int i = 0; i < texts.size(); i++) {
       String text = texts.get(i);
       Verdict here = Verdict.NOTHING;
@@ -151,8 +154,8 @@ public final class Judge {
     // people it let in, does what it was built to do. A stranger's request has no business there.
     boolean isScript = seen.content() instanceof Content content && content.kind() == Content.Kind.SCRIPT;
     if (isScript && part.author() == Author.CONTENT) return request == null ? Action.ALLOW : Action.RECORD;
-    // Whoever writes the pages of a wiki asks it for what they show.
-    if (letIn && sent != null && (isScript || choice == Choice.QUERY_GRAMMAR)) return Action.RECORD;
+    // Whoever writes the pages of a wiki asks it for what they show. And one part of a product runs what the other sends it.
+    if ((letIn || isPeer && isHere) && sent != null && (isScript || choice == Choice.QUERY_GRAMMAR)) return Action.RECORD;
     // What people whom the program let in have sent before is how they set it up.
     boolean isSetting = letIn && part.author() == Author.OUTSIDE && request != null && request.isAnswered();
     return switch (choice) {
@@ -206,6 +209,8 @@ public final class Judge {
         yield letIn || isHere || isPeer ? Action.ALLOW : isStranger || isUrl ? Action.BLOCK : Action.RECORD;
       }
       case READ_PRIVATE -> isSetting || letIn && operation instanceof UseFile file && file.kept() == UseFile.Kept.FOR_ITSELF ? Action.RECORD : Action.BLOCK;
+      // Whoever runs the program looks into it from his own network, and may have a login that we cannot read.
+      case READ_MEMORY -> letIn ? Action.ALLOW : isPeer || request.from() != Request.From.FAR ? Action.RECORD : Action.BLOCK;
       case START_PROGRAM, LOAD_CODE -> isSetting ? Action.RECORD : Action.BLOCK;
       default -> Action.BLOCK;
     };

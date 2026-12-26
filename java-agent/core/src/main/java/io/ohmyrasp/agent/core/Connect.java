@@ -28,12 +28,24 @@ public record Connect(String url, String address, boolean redirected) implements
       if (part.author() != Author.OUTSIDE || !Address.isFile(url)) return Choice.CONNECT_INSIDE;
       return new UseFile(url, UseFile.Use.READ, UseFile.Kept.NOT_KNOWN).decidedBy(index, part);
     }
-    if (!Address.choosesHost(url, part)) return null;
-    String destination = Address.destination(url, address);
     // A program that goes where the request was sent to calls itself.
-    if (part.isReturnAddress() && !Address.isHosters(destination)) return null;
+    boolean isOwn = part.isReturnAddress() && !Address.isHosters(Address.destination(url, address));
+    return isOwn || !Address.choosesHost(url, part) ? null : leadsTo();
+  }
+
+  /** What it means to have the program go there, or null when everybody can, and while nobody knows where that is. */
+  private Choice leadsTo() {
+    String destination = Address.destination(url, address);
     if (Address.isInside(Address.host(url)) || Address.isInside(destination)) return Choice.CONNECT_INSIDE;
     return Address.isPrivate(destination) ? Choice.CONNECT_PRIVATE : null;
+  }
+
+  /**
+   * Whether it leads to a file or to a machine that not everybody can reach. Nobody knows that of a name before somebody looked
+   * it up, and its owner may have it lead there tomorrow.
+   */
+  public boolean isGuarded() {
+    return Address.host(url).isEmpty() || leadsTo() != null;
   }
 
   /**
@@ -61,9 +73,10 @@ public record Connect(String url, String address, boolean redirected) implements
         || request.from() != Request.From.FAR && request.port() > 0 && request.port() == Address.port(url);
   }
 
-  /** A connection to the same place, whatever is said there. */
+  /** A connection to the same place, whatever is said there. A file is a place of its own. */
   public Connect place() {
-    return new Connect("tcp://" + Address.plain(Address.host(url)) + ':' + Address.port(url), null, false);
+    String host = Address.host(url);
+    return new Connect(host.isEmpty() ? url : "tcp://" + Address.plain(host) + ':' + Address.port(url), null, false);
   }
 
   /** Whether the URL gives the place a name, so that the owner of the name says where it leads. */

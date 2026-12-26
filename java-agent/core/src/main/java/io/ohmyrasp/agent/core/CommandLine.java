@@ -106,7 +106,7 @@ record CommandLine(List<String> words, int program, int option, int script, int 
     int last = words.size() - 1;
     for (int at = program; at < Math.min(last, program + SEARCHED); at++) {
       Runner known = runner(words.get(at));
-      if (known == null || known.language == null) continue;
+      if (known == null || known.language == null || at > program && !isInstalled(words.get(at))) continue;
       Behind behind = known.behind(words, at);
       // A word such as script may also be what another program looks for.
       boolean isRun = at == program || !known.has("~");
@@ -256,6 +256,12 @@ record CommandLine(List<String> words, int program, int option, int script, int 
     int end = name.length();
     while (end > 0 && (Character.isDigit(name.charAt(end - 1)) || name.charAt(end - 1) == '.')) end--;
     return RUNNERS.get(name.substring(0, end));
+  }
+
+  /** Whether a word behind another program may name one to start, and not a directory that is called like it. Programs lie where they are looked for. */
+  private static boolean isInstalled(String path) {
+    int slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+    return slash < 0 || path.startsWith("bin", slash - 3) || path.regionMatches(true, path.length() - 4, ".exe", 0, 4);
   }
 
   /** Whether the word sets a variable, as in {@code LANG=C}. */

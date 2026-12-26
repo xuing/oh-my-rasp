@@ -6,6 +6,7 @@ import io.ohmyrasp.agent.core.Choice;
 import io.ohmyrasp.agent.core.Judge;
 import io.ohmyrasp.agent.core.Observation;
 import io.ohmyrasp.agent.core.Operation;
+import io.ohmyrasp.agent.core.Query;
 import io.ohmyrasp.agent.core.Request.Caller;
 import io.ohmyrasp.agent.core.Verdict;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
@@ -474,11 +475,14 @@ public final class Arrivals {
   }
 
   /**
-   * This thread, which serves {@code request}, is going to wait for somebody on this machine, and that may be the program itself.
-   * Whoever serves it there cannot say for whom.
+   * This thread, which serves {@code request}, hands something to somebody who cannot say for whom. It writes a file that another
+   * thread is going to use, or connects to this machine, where the program itself may answer. It may wait for that, so that
+   * nobody can ask it meanwhile.
    */
-  static void waits(Object request) {
-    if (any() && Login.caller(request) == Caller.LET_IN) known(request, Caller.LET_IN);
+  static void handsOver(RequestContext request) {
+    if (!any() || request.caller() == Caller.LET_IN || Login.caller(ServedRequest.object()) != Caller.LET_IN) return;
+    request.setCaller(Caller.LET_IN);
+    known(ServedRequest.object(), Caller.LET_IN);
   }
 
   /** The program's login said who sent the request for {@code page}, whatever this thread is busy with. */
@@ -548,7 +552,7 @@ public final class Arrivals {
     Arrival served = served(ServedRequest.object());
     Arrival first = null;
     Verdict most = Verdict.NOTHING;
-    var others = new LinkedHashMap<Arrival, Verdict>();
+    var asking = new LinkedHashMap<Arrival, Verdict>();
     long now = System.nanoTime();
     for (Arrival message : lately()) {
       if (message == served || message.age(now) > LATELY_ENDS) continue;
@@ -560,14 +564,31 @@ public final class Arrivals {
         first = message;
         most = asked;
       }
-      if (asked.action() != Action.BLOCK) others.put(message, asked);
+      asking.put(message, asked);
     }
     if (most.action() != Action.BLOCK) return first;
-    for (Map.Entry<Arrival, Verdict> other : others.entrySet()) {
-      Verdict asked = other.getValue();
-      if (asked.text().equals(most.text()) && asked.from() <= most.from() && asked.to() >= most.to() && other.getKey().caller() == Caller.LET_IN) return other.getKey();
+    asking.keySet().removeIf(message -> asking.get(message).action() != Action.BLOCK && message.caller() != Caller.LET_IN);
+    for (Map.Entry<Arrival, Verdict> each : asking.entrySet()) {
+      Verdict asked = each.getValue();
+      if (asked.action() != Action.BLOCK && asked.text().equals(most.text()) && (operation instanceof Query ? isTheirs(asked, asking) : asked.from() <= most.from() && asked.to() >= most.to())) return each.getKey();
     }
     return first;
+  }
+
+  /**
+   * Whether all that somebody put into {@code question}, which a client wrote who was let in, is from others whom the program let
+   * in, too. People keep a piece of a question under a name, and leave a place open for it in another one. A guest may only fill
+   * in a value.
+   */
+  private static boolean isTheirs(Verdict question, Map<Arrival, Verdict> asking) {
+    for (Verdict piece : asking.values()) {
+      if (piece.action() != Action.BLOCK) continue;
+      if (piece.from() < question.from() || piece.from() > question.to()) return false;
+      boolean isLetIn = false;
+      for (Arrival message : asking.keySet()) isLetIn |= message.brought(piece.part()) && message.caller() == Caller.LET_IN;
+      if (!isLetIn) return false;
+    }
+    return true;
   }
 
   /**

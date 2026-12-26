@@ -89,13 +89,13 @@ public final class Operations {
   }
 
   private static Sent judge(Live seen, RequestContext request) {
-    Operation operation = seen.operation();
     return OwnRights.run(new PrivilegedAction<Sent>() {
       @Override
       public Sent run() {
         long started = System.nanoTime();
         try {
           if (seen.isLoaders()) return null;
+          seen.callByName();
           Verdict verdict = Checkpoint.judge(seen);
           if (seen.isUnpacked(verdict)) verdict = Verdict.NOTHING;
           else if (seen.application(verdict) instanceof Live application) return judge(application, request);
@@ -103,10 +103,10 @@ public final class Operations {
           RequestContext asking = seen.request() instanceof Arrival || seen.request() instanceof SentFile ? written(seen.request()) : request;
           seen.remember(verdict);
           if (verdict.action() == Action.RECORD && !seen.isNews(verdict)) verdict = Verdict.NOTHING;
-          Findings.report(operation, verdict, verdict.author() == Author.CONTENT ? seen.content() : null, asking, started);
+          Findings.report(seen.operation(), verdict, verdict.author() == Author.CONTENT ? seen.content() : null, asking, started);
           return seen.request();
         } catch (Throwable failure) {
-          Findings.failed(operation.getClass().getSimpleName(), failure);
+          Findings.failed(seen.operation().getClass().getSimpleName(), failure);
         }
         return null;
       }
@@ -211,6 +211,10 @@ public final class Operations {
     file(path, UseFile.Use.DELETE);
   }
 
+  public static void dump(String path) {
+    file(path, UseFile.Use.DUMP);
+  }
+
   /** @param names what the program got, or null when there is no such directory */
   public static void list(Object names, Object directory) {
     if (names != null) file(directory, UseFile.Use.LIST);
@@ -282,7 +286,7 @@ public final class Operations {
   public static void open(Object socket, SocketAddress address) {
     if (off() || !(address instanceof InetSocketAddress target)) return;
     OwnConnections.opened(socket, target);
-    String host = Lookups.nameOf(target);
+    String host = Lookups.hostOf(target);
     String found = target.getAddress() == null ? null : target.getAddress().getHostAddress();
     // An address in numbers has many spellings, and a library may have looked up another one than the request holds.
     String url = "tcp://" + inUrl(found != null && Address.isNumeric(host) ? Address.plain(found) : host) + ':' + target.getPort();
