@@ -76,20 +76,27 @@ public final class Address {
 
   /**
    * Whether the address that ends or goes on at {@code end} of the author's text is another one, about which he writes in a sentence:
-   * his goes on behind what both have in common, and the program asks for something there as well. When his text is an address and
-   * nothing else, a program may take the server out of it and ask for another page there.
+   * his goes on in another way than the program's, which asks for something there as well. When his text begins with an address, a
+   * program may take the server out of it and ask for another page there.
    *
    * @param page where in {@code url} it says what to ask for
    */
   private static boolean isAnother(String url, int page, Part part, int end) {
-    String text = part.known();
-    int to = end;
-    while (to < text.length() && isInUrl(text.charAt(to))) to++;
-    while (to > end && ".,:;!?)".indexOf(text.charAt(to - 1)) >= 0) to--;
-    if (to == end || Math.max(page, part.to()) == url.length()) return false;
-    int from = end - (part.to() - part.from());
-    while (from > 0 && isInUrl(text.charAt(from - 1))) from--;
-    return part.isInSentence(from, to);
+    if (Math.max(page, part.to()) == url.length()) return false;
+    String before = part.known().substring(Math.max(0, end - (part.to() - part.from()) - FARTHEST), end);
+    String behind = part.known().substring(end, Math.min(end + FARTHEST, part.known().length()));
+    if ("query".equals(part.place()) || "form".equals(part.place())) {
+      // As it was sent, with the other fields beside it, and its blanks and signs encoded.
+      before = Decoded.percent(before.substring(before.lastIndexOf('&') + 1).replace('+', ' '));
+      behind = Decoded.percent(behind.substring(0, (behind + '&').indexOf('&')).replace('+', ' '));
+    }
+    int to = 0;
+    while (to < behind.length() && isInUrl(behind.charAt(to))) to++;
+    while (to > 0 && ".,:;!?)".indexOf(behind.charAt(to - 1)) >= 0) to--;
+    if (to == 0 || url.regionMatches(true, part.to(), behind, 0, to)) return false;
+    int from = before.length();
+    while (from > 0 && isInUrl(before.charAt(from - 1))) from--;
+    return from > 1 && before.charAt(from - 1) == ' ' && Part.isWordCharacter(before.charAt(from - 2));
   }
 
   private static boolean isInUrl(char c) {

@@ -259,6 +259,20 @@ class AddressTest {
       for (String text : List.of("please show me §/images/logo.png again", "ask § for its pages", "I asked §. It said nothing", "§/api", "§")) {
         connect(url).sends("form text", text.replace("§", server)).byStranger().isBlocked(url.contains("local") ? Choice.CONNECT_INSIDE : Choice.CONNECT_PRIVATE);
       }
+      // The same as the request has it.
+      for (String form : List.of("q=why+does+§%2Fapi+return+404%3F&page=1", "q=why%20does%20§/api%20return%20404%3F", "q=why+does+§/api+return+404?&page=1")) {
+        String sent = form.replace("§", server.replace(":", "%3A").replace("/", "%2F"));
+        connect(url).sends("form", sent).isAllowed();
+        connect(url).sends("query", sent).isAllowed();
+        connect(url).sends("query", form.replace("§", server)).isAllowed();
+      }
+      Choice choice = url.contains("local") ? Choice.CONNECT_INSIDE : Choice.CONNECT_PRIVATE;
+      String encoded = server.replace(":", "%3A").replace("/", "%2F");
+      connect(url).sends("form", "url=" + encoded + "%2Fapi&page=1").byStranger().isBlocked(choice);
+      connect(url).sends("form", "q=look+at&url=" + encoded + "%2Fapi&page=1").byStranger().isBlocked(choice);
+      connect(url).sends("form", "q=look+at+" + encoded + "%2Fimages%2Flogo.png+please&page=1").byStranger().isBlocked(choice);
+      // Nobody gets out of it with a word behind his address.
+      connect(url).sends("form url", server + "/api now").byStranger().isBlocked(choice);
       // Of the connection nobody knows what is asked there.
       connect("tcp" + server.substring(4)).sends("form text", "please show me " + server + "/api now").byStranger().isBlocked(url.contains("local") ? Choice.CONNECT_INSIDE : Choice.CONNECT_PRIVATE);
     }
