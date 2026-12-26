@@ -79,7 +79,7 @@ def use(product):
     product.does("gets a module that its administrator has as a file")
     made = product.compiled(CODE, "/usr/local/tomcat/webapps/openmrs/WEB-INF/lib/*.jar")
     module = product.packed({**MODULE, "lib/greeting-api-1.0.0.jar": product.packed({"META-INF/MANIFEST.MF": "Manifest-Version: 1.0\n", **made})})
-    # Finding 32: OpenMRS writes the module's page into its own WEB-INF/view.
+    # OpenMRS writes the module's page into its own WEB-INF/view.
     admin.post("/openmrs/admin/modules/module.list", files={"moduleFile": ("greeting-1.0.0.omod", "application/octet-stream", module), "action": "upload", "OWASP-CSRFTOKEN": token(admin)}, expect=302)
     admin.get("/openmrs/admin/modules/module.list", headers=PAGE, says="Says hello")
     admin.get("/openmrs/module/greeting/greeting.form", headers=PAGE, says="2 cups")

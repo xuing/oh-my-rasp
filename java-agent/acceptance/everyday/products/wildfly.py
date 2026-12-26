@@ -80,6 +80,7 @@ def use(product):
         return product.packed({name: text.replace("VERSION", version).replace("/shop</context", f"/{place}</context") for name, text in PAGES.items()})
 
     product.start(IMAGE, 8080, "sh", "-c", START)
+    product.wait(product.base.replace(":8080", ":9990") + "/management", status=401)
 
     product.does("lets its administrator in, who mistypes the password first")
     Console(product, "ann", "Green-cups-2").post("/management", data={"operation": "whoami"}, expect=401)
@@ -122,6 +123,6 @@ def use(product):
     admin.does("add", ("system-property", "company.greeting"), value="O'Brien & Sons: a < b in C:\\Program Files\\x; see ../notes, 50% off -- SELECT the best tea")
     admin.does("add", ("socket-binding-group", "standard-sockets"), ("remote-destination-outbound-socket-binding", "letters"), host="10.213.0.9", port=25)
     admin.does("read-log-file", ("subsystem", "logging"), ("log-file", "server.log"), lines=20, says="WFLYSRV")
-    # Finding 43: WildFly may not delete its files, because plans.war has some of the same names.
+    # WildFly deletes its files now, and plans.war has some of the same names.
     admin.does("undeploy", ("deployment", "tea shop.war"))
     visitor.get("/shop/", expect=404)

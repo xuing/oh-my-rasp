@@ -26,7 +26,7 @@ A JVM that is given the agent more than once runs it once. The first copy the JV
 
 ## What the package contains
 
-The agent has **21** hook modules and **39** rules, which [DETECTION-COVERAGE.md](../../java-agent/docs/DETECTION-COVERAGE.md) lists. **124** Vulhub acceptance scripts run the exploit on a supported JVM.
+The agent has **22** hook modules and **40** rules, which [DETECTION-COVERAGE.md](../../java-agent/docs/DETECTION-COVERAGE.md) lists. **124** Vulhub acceptance scripts run the exploit on a supported JVM.
 
 The [rule cases](../../java-agent/docs/RULE-CASES.md) run ordinary operations that look like an attack next to the attacks, on every tested Java version. The tests fail when the agent stops one.
 
@@ -76,6 +76,7 @@ A rule works without a policy unless its text says otherwise. The optional decis
 | **Script in a page from outside** | Text from the address or a form of a request stands in the page that answers it, in a place where the visitor's browser runs it: as a script, as code of a tag, or as a tag that loads another page. When a page of the same site sent the request, it is only recorded. |
 | **Query changed from outside** | Text from a request is more than a value in a query: it adds a condition, a clause or another statement. |
 | **Read outside the chosen folder** | A request makes the application read or list something outside the folder the application chose. |
+| **Memory of the program handed out** | A request makes the application write down everything it keeps in memory, with the passwords and logins of everybody who uses it. People the application let in may have that, and for a client in the same private network it is only recorded. |
 | **Private file read** | A request, or content such as an XML document, makes the application read a file that belongs to the operating system or keeps secrets. |
 | **Login with a default password** | A request to a login or administration page uses the user name and password that a product is delivered with. It is only recorded, because the login itself is an ordinary one. |
 | **Token signed with a default secret** | The request's bearer token (JWT) is signed with a well-known default secret, so anyone could have made it. |
