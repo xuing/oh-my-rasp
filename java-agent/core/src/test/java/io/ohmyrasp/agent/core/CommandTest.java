@@ -43,6 +43,8 @@ class CommandTest {
     for (String shell : List.of("/usr/local/bin/python3", "sbin/python", "C:\\Python\\python.exe", "python")) {
       command("docker exec web " + shell + " -c", "show('kim'); run('id')", "kim'); run('id')").isBlocked(Choice.COMMAND_GRAMMAR);
     }
+    // Whatever stands in front is started, wherever it lies.
+    command("/srv/tools/sh -c", "id", "id").isBlocked(Choice.RUN_SCRIPT);
   }
 
   /** PowerShell takes the beginning of an option for the option, and a command without any. */
@@ -50,6 +52,9 @@ class CommandTest {
   void powerShellNeedsNoOption() {
     for (String before : List.of("powershell", "powershell -Comm", "pwsh -NoProfile -ex Bypass -Command")) command(before, PING, "8.8.8.8; id").isBlocked(Choice.COMMAND_GRAMMAR);
     command("powershell -File", "/srv/run.ps1", "run.ps1").isAllowed();
+    // Behind another program it does need one.
+    for (String option : List.of("-Command", "-c", "-ec", "-EncodedCommand", "-e")) command("docker exec web powershell " + option, "show(1)", "show(1)").isBlocked(Choice.RUN_SCRIPT);
+    command("docker exec web powershell", "show(1)", "show(1)").isAllowed();
   }
 
   /** The program puts the name into a small program for one of these. */
@@ -80,6 +85,16 @@ class CommandTest {
     command("wget", "--output-doc=/tmp/x", "--output-doc=/tmp/x").isBlocked(Choice.COMMAND_GRAMMAR);
     command("curl", "-so/tmp/x", "-so/tmp/x").isBlocked(Choice.COMMAND_GRAMMAR);
     command("su app", "--comm=id", "--comm=id").isBlocked(Choice.COMMAND_GRAMMAR);
+    command("sort a.txt", "--o=/tmp/x", "--o=/tmp/x").isBlocked(Choice.COMMAND_GRAMMAR);
+  }
+
+  /** What people write may begin with a dash as well, or have the letters of an option in it. */
+  @Test
+  void notEveryWordWithADashIsAnOption() {
+    command("curl example.com -d", "-5 to 10", "-5 to 10").isAllowed();
+    command("java -cp a.jar", "cap", "cap").isAllowed();
+    command("tar cf a.tar --", "R&D", "R&D").isAllowed();
+    command("sort a.txt", "-o=/tmp/x", "-o=/tmp/x").isBlocked(Choice.COMMAND_GRAMMAR);
   }
 
   /** The program wrote the option, and the client what it runs. */
@@ -128,10 +143,11 @@ class CommandTest {
   /** Some programs make one script of all the words that follow. */
   @Test
   void aWordOfAScriptIsAValue() {
-    for (String before : List.of("cmd /c dir", "ssh db.example.com ls", "powershell -Command dir", "eval ls")) {
+    for (String before : List.of("cmd /c dir", "ssh db.example.com ls", "powershell -Command dir", "pwsh -Command dir", "eval ls", "watch ls")) {
       command(before, "kim.txt", "kim.txt").isAllowed();
       command(before, "kim.txt|sort", "kim.txt|sort").isBlocked(Choice.COMMAND_GRAMMAR);
     }
+    command("watch sudo -u app", "/tmp/a", "/tmp/a").isBlocked(Choice.RUN_SCRIPT);
   }
 
   /** The names of some programs are words like any other. */

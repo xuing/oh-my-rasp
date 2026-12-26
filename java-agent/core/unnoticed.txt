@@ -53,6 +53,9 @@ Decoded.unpacked: edge of (count = in.read(some)) > 0
 == At one of them stands a slash, the beginning of a comment or a value, and at the other a sign that sets or calls something.
 PageScript.runs: edge of from < last
 
+== What names the program is asked before, by other rules.
+CommandLine.runsCode: edge of index < program
+
 
 # 2. Where the two sides are equal, both ways lead to the same.
 
@@ -61,8 +64,6 @@ Draft.Comparison.translation: edge of there < draft.size
 Lexer.template: edge of at < text.length()
 Part.each: edge of from < part.to
 Places.holdsPath: edge of at + 2 < text.length()
-Written.addClimbs: edge of at < piece.to
-Written.addClimbs: edge of from >= piece.to
 Written.addMarkup: edge of at < piece.to
 Written.addSettings: edge of equals < end
 Written.takeApart: edge of from < to (2)
@@ -77,9 +78,6 @@ Index.add: edge of text.length() > LONGEST
 WebPath.hasSegmentOfDots: edge of end > at
 Written.addPieces: edge of end - from < piece.to - piece.from
 Written.addSettings: edge of equals < line
-
-== The search stops at the capital letter that stands there.
-Database.namesAnUnexpectedType: edge of word > dot + 1
 
 == The part begins with the name of the file, so it names no directory, and "/" alone is no private one.
 Places.namesPrivate: edge of part.from() >= name
@@ -215,9 +213,6 @@ Choice.PAGE_GRAMMAR: another Data.MAY
 == The script that is at work stands in no header, so none of it is a return address.
 Content.holds: not false
 
-== The agent hands over no strings of the program when it asks whose work something is, so nothing depends on looking at them.
-Judge.asked: not false (3)
-
 
 # 5. The verdict changes only for something that does nothing.
 
@@ -261,6 +256,7 @@ Index.whole: edge of input.weight() <= best.weight()
 
 == The limit moves by one step, and it only has to be somewhere near: a name in DNS has at most 253 characters, unpacking stops 4 KB later, and a text is decoded once more or takes the last room.
 Address.isMoreThanHost: edge of from > least
+CommandLine.of: edge of at < Math.min(last, program + SEARCHED)
 Decoded.unpacked: edge of whole.size() < most
 Draft.Comparison.filled: edge of left-- <= 0
 Draft.Comparison.filled: edge of next - behind < MOST
