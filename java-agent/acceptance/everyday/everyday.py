@@ -361,10 +361,12 @@ class Product:
         while not self.ended:
             times, which = divmod(next(self.visits), len(TYPED))
             text, way = TYPED[which], (times + which) % 3
+            search = f"{page}{'&' if '?' in page else '?'}q={urllib.parse.quote_plus(text)}"
             try:
-                visitor, any_answer = self.user(), range(100, 600)
+                # The browser says on which page he was before, and there he looked for the same.
+                visitor, any_answer = self.user(Referer=f"{self.base}{search}&page=2"), range(100, 600)
                 if way == 0:
-                    visitor.get(f"{page}{'&' if '?' in page else '?'}q={urllib.parse.quote(text)}", expect=any_answer)
+                    visitor.get(search, expect=any_answer)
                 elif way == 1:
                     visitor.post(page, form={"q": text, "page": "1"}, expect=any_answer)
                 else:

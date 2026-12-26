@@ -2,7 +2,6 @@ package io.ohmyrasp.agent.observe;
 
 import io.ohmyrasp.agent.core.Action;
 import io.ohmyrasp.agent.core.Address;
-import io.ohmyrasp.agent.core.Choice;
 import io.ohmyrasp.agent.core.Connect;
 import io.ohmyrasp.agent.core.Evaluate;
 import io.ohmyrasp.agent.core.Judge;
@@ -627,8 +626,6 @@ public final class Arrivals {
       }
       if (asked.choice() == null && mayMean(message, operation)) asking.put(message, asked);
       if (asked.choice() == null || isDraft(each, asked, seen)) continue;
-      // Every machine calls itself localhost. A message that has the name too, and no more of the address, asked for nothing.
-      if (asked.action() == Action.RECORD && asked.choice() == Choice.CONNECT_INSIDE && Address.isInside(asked.part())) continue;
       if (first == null || asked.action().compareTo(most.action()) > 0) {
         first = message;
         most = asked;

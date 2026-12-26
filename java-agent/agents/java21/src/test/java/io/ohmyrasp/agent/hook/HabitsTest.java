@@ -99,6 +99,19 @@ class HabitsTest extends ProgramTest {
     assertEquals(List.of("connect_inside block", "connect_inside block"), events());
   }
 
+  /** A stranger looks for the word, and then the program goes to its own database for the first time. He meant that one only if he said its port. */
+  @Test
+  void aStrangerMayLookForLocalhost() throws Exception {
+    for (String said : List.of("localhost", "localhost:5441")) {
+      String page = "/search?q=" + said;
+      InetSocketAddress client = DeploymentsTest.arrives("192.0.2.1", "POST " + page + " HTTP/1.1\nHost: shop\n\n", new byte[0]);
+      byStranger(() -> serve(FakeRequest.form(page).from(client.getHostString(), client.getPort()), () -> {}));
+      Executable goes = () -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress("localhost", said.equals("localhost") ? 5440 : 5441));
+      DeploymentsTest.elsewhere(said.equals("localhost") ? goes : () -> refused(goes));
+    }
+    assertEquals(List.of("connect_inside block"), events());
+  }
+
   /** For somebody who is only served, and before that by a timer. */
   @Test
   void somebodyMayNameTheCommandsOfTheProgram() {
