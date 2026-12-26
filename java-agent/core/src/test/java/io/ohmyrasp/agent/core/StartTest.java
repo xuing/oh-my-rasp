@@ -67,6 +67,16 @@ class StartTest {
     start("sh", "-c", "echo \"5$").sends("query price", "5$").writes("sh", "-c", "echo \"").isAllowed();
   }
 
+  /** The shell takes them away before it hands over the words. */
+  @Test
+  void theQuotesOfAProgramKeepNothingFromBeingAnOption() {
+    for (String quote : List.of("'", "\"")) {
+      start("sh", "-c", "curl " + quote + "-o/tmp/x" + quote).sends("query url", "-o/tmp/x").writes("sh", "-c", "curl " + quote, quote).isBlocked(Choice.COMMAND_GRAMMAR);
+      start("sh", "-c", "curl " + quote + "a.txt -o" + quote).sends("query url", "a.txt -o").writes("sh", "-c", "curl " + quote, quote).isAllowed();
+      start("sh", "-c", quote + "/tmp/kim" + quote + " -x").sends("query name", "/tmp/kim").writes("sh", "-c", quote, quote + " -x").isBlocked(Choice.START_PROGRAM);
+    }
+  }
+
   /** The program puts a version in the middle of the path to its tool. */
   @Test
   void whoeverLeadsOutOfTheDirectoryChoosesTheProgram() {

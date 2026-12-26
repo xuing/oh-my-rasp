@@ -147,22 +147,24 @@ final class Commands {
     for (Word word : words.subMap(first == null ? part.from() : first, part.to()).values()) {
       CommandLine line = word.line;
       Token place = word.place;
-      if (!part.touches(place.from(), place.to())) continue;
       int quote = place.kind() == Kind.LITERAL ? 1 : 0;
       int from = place.from() + quote;
       int to = Math.max(from, place.to() - quote);
+      String here = script.substring(from, to);
+      Part inside = part.within(from, to);
+      if (inside.from() >= inside.to()) continue;
       if (word.number == line.program()) {
         if (line.isWordOfShell()) continue;
         int next = tokens.at(place.to());
         boolean isByChance = next < tokens.list().size() && !endsCommand(next) && part.isByChance(script, tokens.text(tokens.list().get(next)));
-        starts |= !isByChance && Places.choosesFile(script.substring(from, to), part.within(from, to));
+        starts |= !isByChance && Places.choosesFile(here, inside);
       } else if (line.isScript(word.number)) {
         if (word.number == line.script()) from = Math.min(to, from + line.from());
         // The quotes may also stand behind the option, as in --command="ls a".
         boolean isQuoted = to - from > 1 && tokens.language().quotes.indexOf(script.charAt(from)) >= 0 && script.charAt(to - 1) == script.charAt(from);
-        Choice inside = isQuoted ? inScript(line, word.number, script, from + 1, to - 1, part) : inScript(line, word.number, script, from, to, part);
-        if (inside != null) return inside;
-      } else if (line.runsCode(word.number, script.substring(place.from(), place.to()), part.within(place.from(), place.to()))) {
+        Choice choice = isQuoted ? inScript(line, word.number, script, from + 1, to - 1, part) : inScript(line, word.number, script, from, to, part);
+        if (choice != null) return choice;
+      } else if (line.runsCode(word.number, here, inside)) {
         return Choice.COMMAND_GRAMMAR;
       }
     }
