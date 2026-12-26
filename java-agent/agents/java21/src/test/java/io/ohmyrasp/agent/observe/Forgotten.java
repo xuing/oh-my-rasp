@@ -9,6 +9,7 @@ public final class Forgotten {
     WebRoots.APPLICATIONS.clear();
     Habits.KNOWN.clear();
     Settings.ENVIRONMENTS.clear();
+    Settings.READ.clear();
     Settings.last = null;
   }
 }

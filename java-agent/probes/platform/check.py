@@ -102,9 +102,10 @@ def at_the_end_of_the_stack(case: Case) -> Case:
 
 
 # The first requests of all. What nobody has used yet gets its values there, and a class that fails to get them never works again.
+# On Windows that happens to one of Java's own (sun.nio.fs.WindowsPath$1), also without the agent, and then no file can be opened.
 FIRST = [at_the_end_of_the_stack(case) for case in (
     Case("open a private file as an archive", "read/archive", {"name": CLIMB + PRIVATE}, "read_private", "ZipException"),
-    Case("list a private directory with the file system", "list/file system", {"name": CLIMB + PRIVATE_DIRECTORY}, "read_elsewhere", DIRECTORY_SHOWS))]
+    Case("list a private directory with the file system", "list/file system", {"name": CLIMB + PRIVATE_DIRECTORY}, "read_elsewhere", DIRECTORY_SHOWS, windows=False))]
 # No channel is read here: where the stack ends, Java loses track of the buffers that a thread keeps for them, and Tomcat cannot answer.
 LAST = [at_the_end_of_the_stack(case) for case in (
     Case("read a report", "read/RandomAccessFile", {"name": "report.txt"}),

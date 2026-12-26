@@ -14,34 +14,54 @@ import java.util.List;
 record CallStack(List<Frame> frames, List<Code> code) {
   private static final int DEPTH = 128;
 
-  static CallStack walk() {
-    var frames = new ArrayList<Frame>(32);
-    var code = new ArrayList<Code>(32);
-    Platform.get().callers((type, name, method) -> {
-      // The first calls are ours, and the one that has us work with our own permissions.
-      if (name.startsWith("io.ohmyrasp.agent.") || frames.isEmpty() && name.equals("java.security.AccessController")) return true;
-      Code here = Code.of(type);
-      frames.add(new Frame(name, method, here.kind));
-      code.add(here);
-      return frames.size() < DEPTH;
-    });
-    int script = 0;
-    while (script < code.size() && (code.get(script).kind != Frame.Kind.GENERATED || !code.get(script).isScript())) script++;
-    if (script < code.size()) countLibraryAsPlatform(frames, code, script);
-    return new CallStack(frames, code);
+  /** One of them as the platform tells it. */
+  private record Call(Class<?> type, String name, Object call) {
+    String method() {
+      return Platform.get().methodOf(call);
+    }
   }
 
-  /** Whether this thread is loading a class. */
-  static boolean isLoading() {
-    boolean[] found = {false};
-    Platform.get().callers((type, name, method) -> !(found[0] = method.equals("loadClass") && (type == null || ClassLoader.class.isAssignableFrom(type))));
-    return found[0];
+  /** The same before anybody asks what the code of a class says. That may take a lock, and a thread that loads a class holds some. */
+  static final class Walk {
+    private final List<Call> calls = new ArrayList<>(32);
+
+    Walk() {
+      Platform.get().callers((type, name, call) -> {
+        // The first calls are ours, and the one that has us work with our own permissions.
+        if (!name.startsWith("io.ohmyrasp.agent.") && (!calls.isEmpty() || !name.equals("java.security.AccessController"))) calls.add(new Call(type, name, call));
+        return calls.size() < DEPTH;
+      });
+    }
+
+    /** Whether this thread is loading a class. */
+    boolean isLoading() {
+      for (Call each : calls) if ((each.type == null || ClassLoader.class.isAssignableFrom(each.type)) && each.method().equals("loadClass")) return true;
+      return false;
+    }
+
+    CallStack stack() {
+      var frames = new ArrayList<Frame>(calls.size());
+      var code = new ArrayList<Code>(calls.size());
+      for (Call each : calls) {
+        Code here = Code.of(each.type);
+        frames.add(new Frame(each.name, each::method, here.kind));
+        code.add(here);
+      }
+      int script = 0;
+      while (script < code.size() && (code.get(script).kind != Frame.Kind.GENERATED || !code.get(script).isScript())) script++;
+      if (script < code.size()) countLibraryAsPlatform(frames, code, script);
+      return new CallStack(frames, code);
+    }
+  }
+
+  static CallStack walk() {
+    return new Walk().stack();
   }
 
   /** Whether a type whose name has both of these parts is at work. */
   static boolean has(String part, String other) {
     boolean[] found = {false};
-    Platform.get().callers((type, name, method) -> !(found[0] = name.contains(part) && name.contains(other)));
+    Platform.get().callers((type, name, call) -> !(found[0] = name.contains(part) && name.contains(other)));
     return found[0];
   }
 
@@ -49,7 +69,7 @@ record CallStack(List<Frame> frames, List<Code> code) {
   private static void countLibraryAsPlatform(List<Frame> frames, List<Code> code, int script) {
     for (int i = 0; i < script; i++) {
       Frame frame = frames.get(i);
-      if (code.get(i).isLibraryOf(code.get(script))) frames.set(i, new Frame(frame.type(), frame.method(), Frame.Kind.PLATFORM));
+      if (code.get(i).isLibraryOf(code.get(script))) frames.set(i, new Frame(frame.type(), frame.name(), Frame.Kind.PLATFORM));
     }
   }
 

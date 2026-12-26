@@ -23,6 +23,15 @@ complete-suites (1)\tRun\t2026-12-25T09:00:00.8Z | shop | 20 | 200 | all | nothi
 
 
 class LiveTest(unittest.TestCase):
+    def test_an_application_without_its_libraries_is_not_a_finding(self):
+        for said, total, expected in (("Received status code 429 from server: Too Many Requests", 0, True),
+                                      ("Failed to collect dependencies at org.apache.maven.surefire", 0, True),
+                                      ("Received status code 429 from server", 12, False), ("There were failing tests", 0, False)):
+            with self.subTest(said=said, total=total), tempfile.TemporaryDirectory() as work:
+                (Path(work) / "summary.json").write_text(json.dumps({"tests": {"total": total}}))
+                (Path(work) / "tests.console.log").write_text(said)
+                self.assertEqual(expected, live.is_without_libraries(Path(work)))
+
     def test_a_run_gives_the_seconds_of_what_ran_to_its_end(self):
         self.assertEqual({("shop", 1): [(21, 80)], ("long", 1): [(30, 400), (35, 410)], ("shop", 2): [(25, 300)]}, live.table_seconds(LOG))
 

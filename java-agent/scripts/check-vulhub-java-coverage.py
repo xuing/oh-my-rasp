@@ -94,7 +94,6 @@ PLACEHOLDER = "- [ ] _Add the next Java Vulhub candidate here before probing it.
 AGENT_ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = AGENT_ROOT.parent
 CHECKLIST = REPO_ROOT / "docs" / "development" / "vulhub-coverage.md"
-ALGORITHM_DOC = REPO_ROOT / "docs" / "development" / "algorithm-coverage.md"
 SCRIPTS = AGENT_ROOT / "acceptance"
 
 
@@ -130,11 +129,8 @@ def display_path(path: Path) -> str:
         return str(path)
 
 
-def search_corpus(checklist: Path, algorithm_doc: Path, scripts_dir: Path) -> str:
-    parts = [
-        read_text(checklist),
-        read_text(algorithm_doc),
-    ]
+def search_corpus(checklist: Path, scripts_dir: Path) -> str:
+    parts = [read_text(checklist)]
     for script in sorted(scripts_dir.glob("runtime/*.sh")) + sorted(scripts_dir.glob("vulhub/*/*.sh")):
         parts.append(read_text(script))
     return "\n".join(parts)
@@ -231,7 +227,6 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="Path to the local Vulhub checkout; defaults to VULHUB_ROOT or /tmp/vulhub-ohmyrasp-20260603.",
     )
     parser.add_argument("--checklist", type=Path, default=CHECKLIST, help="Coverage checklist path.")
-    parser.add_argument("--algorithm-doc", type=Path, default=ALGORITHM_DOC, help="Algorithm coverage doc path.")
     parser.add_argument("--scripts-dir", type=Path, default=SCRIPTS, help="Acceptance directory (runtime/ and vulhub/<component>/).")
     parser.add_argument("--evidence-report", type=Path,
                         help="Write a JSON inventory of every catalog entry and local historical decisions.")
@@ -250,9 +245,6 @@ def main(argv: list[str]) -> int:
     if not args.checklist.exists():
         print(f"Checklist does not exist: {args.checklist}", file=sys.stderr)
         return 2
-    if not args.algorithm_doc.exists():
-        print(f"Algorithm doc does not exist: {args.algorithm_doc}", file=sys.stderr)
-        return 2
     if not args.scripts_dir.exists():
         print(f"Scripts directory does not exist: {args.scripts_dir}", file=sys.stderr)
         return 2
@@ -268,7 +260,7 @@ def main(argv: list[str]) -> int:
             print(f"Evidence inventory failed: {exc}", file=sys.stderr)
             return 2
 
-    corpus = search_corpus(args.checklist, args.algorithm_doc, args.scripts_dir)
+    corpus = search_corpus(args.checklist, args.scripts_dir)
     readmes = java_readmes(vulhub_root)
     roots = java_roots(vulhub_root)
     cves = java_cve_tokens(vulhub_root)
@@ -290,7 +282,6 @@ def main(argv: list[str]) -> int:
 
     print(f"Vulhub root: {vulhub_root}")
     print(f"Checklist: {args.checklist}")
-    print(f"Algorithm doc: {args.algorithm_doc}")
     print(f"Scripts dir: {args.scripts_dir}")
     print(f"Java/JVM roots: {len(roots)}")
     print(f"Java/JVM README paths: {len(readmes)}")

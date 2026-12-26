@@ -31,6 +31,8 @@ final class Live implements Observation {
   private Operation operation;
   private final RequestContext context;
   private final Content given;
+  /** The calls that led here, once somebody had to know them, and what is known of their code. */
+  private CallStack.Walk walk;
   private CallStack stack;
   private Sent request;
   private boolean asked;
@@ -76,7 +78,8 @@ final class Live implements Observation {
   boolean isLoaders() {
     boolean looks = operation instanceof Connect || operation instanceof UseFile file && (file.use() == UseFile.Use.READ || file.use() == UseFile.Use.LIST);
     if (!looks || Checkpoint.witness == null && operation.isHarmless(context.active() ? Inputs.of(context) : Arrivals.here())) return false;
-    return CallStack.isLoading();
+    walk = new CallStack.Walk();
+    return walk.isLoading();
   }
 
   /**
@@ -93,7 +96,7 @@ final class Live implements Observation {
   }
 
   private CallStack callStack() {
-    if (stack == null) stack = CallStack.walk();
+    if (stack == null) stack = (walk == null ? new CallStack.Walk() : walk).stack();
     return stack;
   }
 
@@ -241,7 +244,8 @@ final class Live implements Observation {
     if (found.author() != Author.UNKNOWN) return !isLate || Habits.isNews(List.of(found.choice(), operation.shape()));
     var place = new ArrayList<Object>(4);
     place.add(found.choice());
-    for (Frame frame : stack()) if (frame.kind() != Frame.Kind.PLATFORM && place.size() < 4) place.add(frame);
+    // A frame holds its class, and so all of its application.
+    for (Frame frame : stack()) if (frame.kind() != Frame.Kind.PLATFORM && place.size() < 4) place.add(frame.toString());
     return Habits.isNews(place) && !Settings.mention(END_OF_WORD.split(found.part().trim(), 2)[0]);
   }
 }

@@ -100,35 +100,28 @@ create_rpc2_token() {
     echo "TeamCity CVE-2023-42793 did not create the unauthenticated RPC2 token; status=${status}" >&2
     exit 1
   fi
-  printf "%s" "$token" > "${dir}/token.txt"
+  printf 'Authorization: Bearer %s' "$token" > "${dir}/login.txt"
 }
 
-# TeamCity writes a password for its operator into its log. With that an administrator makes a token of his own.
-create_operator_token() {
-  local port="$1"
-  local dir="$2"
-  local password status token
+# TeamCity writes a password for its operator into its log. Whoever can read that is an administrator.
+log_in_as_operator() {
+  local dir="$1"
+  local password
   password="$(docker logs "$protected_name" 2>&1 | sed -n 's/.*Super user authentication token: *"\{0,1\}\([0-9]*\).*/\1/p' | tail -n 1)"
-  status="$(curl_status "${dir}/operator.response" \
-    -X POST -u ":${password}" "http://127.0.0.1:${port}/app/rest/users/id:1/tokens/ohmyrasp")"
-  token="$(extract_token "${dir}/operator.response")"
-  if [[ "$status" != "200" || -z "$token" ]]; then
-    cat "${dir}/operator.response" >&2 || true
-    echo "TeamCity gave its operator no token; status=${status}" >&2
+  if [[ -z "$password" ]]; then
+    echo "TeamCity wrote no password for its operator" >&2
     exit 1
   fi
-  printf "%s" "$token" > "${dir}/token.txt"
+  printf 'Authorization: Basic %s' "$(printf ':%s' "$password" | base64 -w 0)" > "${dir}/login.txt"
 }
 
 enable_debug_processes() {
   local port="$1"
   local dir="$2"
-  local token
   local status
-  token="$(cat "${dir}/token.txt")"
   status="$(curl_status "${dir}/enable-debug.response" \
     -X POST \
-    -H "Authorization: Bearer ${token}" \
+    -H "$(cat "${dir}/login.txt")" \
     "http://127.0.0.1:${port}/admin/dataDir.html?action=edit&fileName=config%2Finternal.properties&content=rest.debug.processes.enable=true")"
   if [[ "$status" != "200" ]]; then
     cat "${dir}/enable-debug.response" >&2 || true
@@ -140,11 +133,9 @@ enable_debug_processes() {
 run_debug_id() {
   local port="$1"
   local dir="$2"
-  local token
-  token="$(cat "${dir}/token.txt")"
   curl_status "${dir}/debug-id.response" \
     -X POST \
-    -H "Authorization: Bearer ${token}" \
+    -H "$(cat "${dir}/login.txt")" \
     "http://127.0.0.1:${port}/app/rest/debug/processes?exePath=id"
 }
 
@@ -235,8 +226,8 @@ run_protected() {
   fi
   ohmyrasp_expect_block "$protected_log" "TeamCity CVE-2023-42793" known_vulnerability
 
-  # Nor does the server start a program for somebody who has the token of an administrator.
-  create_operator_token "$protected_port" "$protected_dir"
+  # Nor does the server start a program for somebody who has the login of an administrator.
+  log_in_as_operator "$protected_dir"
   enable_debug_processes "$protected_port" "$protected_dir"
   if (( $(detection_count) != 1 )); then
     cat "$protected_log" >&2 || true
@@ -261,12 +252,11 @@ run_protected() {
     echo "protected TeamCity CVE-2023-42793 response leaked command output" >&2
     exit 1
   fi
-  ohmyrasp_expect_block "$protected_log" "TeamCity, a program for whoever has a token" start_program
-  # The event keeps the scheme of the Authorization header and hides the token: "Bearer [redacted]".
-  if grep -Fq -- "$(cat "${protected_dir}/token.txt")" "$protected_log" \
-      || grep -Eq 'Bearer [^[]|eyJ' "$protected_log"; then
+  ohmyrasp_expect_block "$protected_log" "TeamCity, a program for an administrator" start_program
+  # The event keeps the scheme of the Authorization header and hides what follows: "Basic [redacted]".
+  if grep -Eq 'Basic [^[]' "$protected_log"; then
     cat "$protected_log" >&2
-    echo "protected TeamCity CVE-2023-42793 log leaked the token" >&2
+    echo "protected TeamCity CVE-2023-42793 log leaked the login" >&2
     exit 1
   fi
 }

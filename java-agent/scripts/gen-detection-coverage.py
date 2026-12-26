@@ -70,13 +70,13 @@ def hook_modules() -> dict[str, str]:
     return found
 
 
-def scripts_that_name_rules() -> dict[str, int]:
-    """Rule -> how many runtime and Vulhub acceptance scripts name it, by whatever id."""
-    count: dict[str, int] = {}
+def scripts_that_name_rules() -> dict[str, list[str]]:
+    """Rule -> the runtime and Vulhub acceptance scripts that name it, by whatever id."""
+    found: dict[str, list[str]] = {}
     for script in acceptance_scripts.runtime_and_vulhub_scripts(ACCEPTANCE):
         for rule in rule_catalogue.asserted(script.read_text(encoding="utf-8", errors="ignore")):
-            count[rule] = count.get(rule, 0) + 1
-    return count
+            found.setdefault(rule, []).append(script.relative_to(ACCEPTANCE).as_posix())
+    return {rule: sorted(scripts) for rule, scripts in sorted(found.items())}
 
 
 def probe_checked_rules() -> dict[str, list[str]]:
@@ -131,7 +131,7 @@ def rules_table() -> list[str]:
         shown = [f"[cases](../rules/cases/{rule}.toml)"] if rule in cases else []
         shown += [f"[{probe}](../probes/{probe}/)" for probe in probes.get(rule, [])]
         if scripts.get(rule):
-            shown.append(f"{scripts[rule]} acceptance script{'s' if scripts[rule] > 1 else ''}")
+            shown.append(f"[{len(scripts[rule])} acceptance script{'s' if len(scripts[rule]) > 1 else ''}](#{rule.lower()})")
         lines.append(f"| `{rule}`<br>{titles[rule]} | {texts[rule]} | {', '.join(shown) or '-'} |")
     return lines
 
@@ -187,6 +187,12 @@ def render() -> str:
     w(f"The other {len(boundary)} show a boundary and no block: the {len(legacy)} for Java 6 and 7 show the agent skipping an old JVM,")
     w("which then runs unprotected, and the setup or licence scripts show an attack that the application's own setup holds up.")
     w("")
+    for rule, names in scripts_that_name_rules().items():
+        w(f"### {rule}")
+        w("")
+        w(", ".join(f"[{name.removeprefix('vulhub/').removesuffix('.sh')}](../acceptance/{name})" for name in names))
+        w("")
+    w("A script that stands under two rules accepts either of them, and one that a third rule stops fails.")
     w("The [Vulhub ledger](../../docs/development/vulhub-coverage.md) describes each script. [Known")
     w("vulnerabilities](VULNERABILITIES.md) says for each kind of vulnerability, and for each one that is used in attacks,")
     w("what stops it or why nothing does.")
@@ -203,6 +209,8 @@ def render_metrics(lang: str) -> str:
     benign = sum(case.kind == "benign" for case in rule_cases.load())
     ordinary = ordinary_operations()
     jdks = probed_jdks()
+    products = len(list((ACCEPTANCE / "everyday/products").glob("*.py")))
+    regression = "[regression.md](docs/development/regression.md)"
     coverage = "[DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md)"
     vulhub = "[vulhub-coverage.md](docs/development/vulhub-coverage.md)"
     allowed = ("[RULE-CASES.md](java-agent/docs/RULE-CASES.md), "
@@ -216,6 +224,7 @@ def render_metrics(lang: str) -> str:
             f"| 检测规则 | {rules} 条，其中 {covered} 条由规则用例验证：每条都有必须拦下的攻击和必须放行的相似操作 | {coverage} |",
             f"| 漏洞回放矩阵 | {scenarios} 个场景，覆盖 {roots} 个 [Vulhub](https://github.com/vulhub/vulhub) 组件根（追踪 {cves} 个 CVE） | {vulhub} |",
             f"| 必须放行的正常操作 | 每个受测 JDK 上运行 {benign} 个规则用例，单元测试里再判断 {ordinary} 个操作；拦下任何一个，测试就失败 | {allowed} |",
+            f"| 必须不受影响的真实产品 | {products} 个，按人们日常的用法使用，同时有陌生人在同一台服务器上输入各种文字 | {regression} |",
             f"| 运行时支持 | JDK 8 及之后的所有版本共用一个 JAR，自动化探针在 JDK {'、'.join(jdks[:-1])} 和 {jdks[-1]} 上运行它；兼容 `javax.servlet` 与 `jakarta.servlet` | {agent} |",
         ]
     else:
@@ -226,6 +235,7 @@ def render_metrics(lang: str) -> str:
             f"| Detection rules | {rules}, of which the rule cases show {covered} at work on attacks to stop and on look-alikes to allow | {coverage} |",
             f"| Exploit replay suite | {scenarios} scenarios across {roots} [Vulhub](https://github.com/vulhub/vulhub) roots ({cves} CVEs tracked) | {vulhub} |",
             f"| Ordinary use that must pass | {benign} rule cases on every tested JDK and {ordinary} more operations in the unit tests; stopping one fails the test | {allowed} |",
+            f"| Real products that must work as before | {products}, used as people do every day while strangers type into the same server | {regression} |",
             f"| Supported JVMs | One JAR for JDK 8 and later (`javax.servlet` & `jakarta.servlet`); probes run it on JDK {', '.join(jdks[:-1])}, and {jdks[-1]} | {agent} |",
         ]
     return "\n".join([REGION_BEGIN, *rows, REGION_END])

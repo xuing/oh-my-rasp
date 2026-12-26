@@ -118,7 +118,9 @@ Agent 不搜索危险词。一段含有 `Runtime.getRuntime().exec` 的文字，
 
 别人发来的程序或脚本文件也是代码。服务器启动它时，不管命令写成什么样，都由规则 `run_script` 来报，记录还是阻断和上面的插件一样。
 
-Agent 从 Servlet API（`getUserPrincipal`）、Spring Security（包括不用 Servlet 的 WebFlux）、Undertow、Apache Shiro 和 Sureness 得知用户是否登录。下面这些产品的登录是自己写的，Agent 也认得：Camunda 7、CloudBeaver、DataEase、Dependency-Track、DolphinScheduler、Elasticsearch、GitBucket、Kestra、Keycloak、Metabase、Mirth Connect、Neo4j、OFBiz、Openfire、openHAB、OpenMRS、RocketMQ Dashboard、Solr、SonarQube、XWiki、XXL-JOB，以及 WildFly、GlassFish 和 Payara 的管理端。如果你的产品用的是自己写的登录，又不在这个名单里，Agent 得到的是“不知道”，处理起来比“已登录”严格。如果这样的产品还带着 Spring Security 或 Shiro（可能只是用来防止伪造表单），它们会说没有人登录，Agent 也就按“未登录”处理。那就更严格：整条查询、完整的文件路径都会被阻断，不再只是记录。
+Agent 从 Servlet API（`getUserPrincipal`）、Spring Security（包括不用 Servlet 的 WebFlux）、JAX-RS（`setSecurityContext`）、Undertow、Apache Shiro 和 Sureness 得知用户是否登录。下面这些产品的登录是自己写的，Agent 也认得：Camunda 7、CloudBeaver、DataEase、Dependency-Track、DolphinScheduler、Elasticsearch、GitBucket、Kestra、Keycloak、Metabase、Mirth Connect、Neo4j、OFBiz、Openfire、openHAB、OpenMRS、RocketMQ Dashboard、Solr、SonarQube、XWiki、XXL-JOB，以及 WildFly、GlassFish 和 Payara 的管理端。如果你的产品用的是自己写的登录，又不在这个名单里，Agent 得到的是“不知道”，处理起来比“已登录”严格。如果这样的产品还带着 Spring Security 或 Shiro（可能只是用来防止伪造表单），它们会说没有人登录。只有它们在启动之后确实让人登录过，Agent 才相信这句话。从那以后，它们不认识的客户端就是陌生人，处理得更严格：整条查询、完整的文件路径都会被阻断，不再只是记录。
+
+一个请求往往由许多线程一起处理，不是每个线程都能去问登录信息。如果两个请求带着相同的会话或相同的登录凭据，而程序刚刚说过其中一个的发送者已登录，那么另一个也是同一个人发的。WebSocket 在打开时问一次，之后从里面来的内容都算这个人的。
 
 客户端如果拿得出程序配置里的密钥，也算已登录。XXL-JOB 这类调度中心就是这样向执行任务的机器证明自己的。这个密钥必须是机器生成的：至少 16 个字符，字母中间夹着数字。单词谁都可以逐个去试，所以 `default_token` 或 `my-shop-2024` 这样的令牌证明不了什么，执行任务的机器会拒绝用它发来的脚本。用 `openssl rand -hex 16` 就能生成一个合格的密钥。
 
@@ -291,7 +293,7 @@ Agent 从被拦下的那个调用里抛出异常，所以操作不会发生。�
 - **Agent 跟不上的文字没有作者。** 如果程序用一个个字符或者自己的对照表重新拼出一段文字，Agent 不会怪到请求头上。反射检查和 `known_attack` 仍然有效。
 - **同一台机器上的代理要说明它在替谁请求。** 有 `X-Forwarded-For`，Agent 才知道客户端来自外部；没有的话，经过这种代理来的客户端看起来会比实际更近。
 - **一个请求，Agent 只保留前四兆字节。** 客户端发得更多时，剩下的内容 Agent 不知道。这时，凡是没有人能解释、而且不管谁写的都危险的操作（例如启动程序、执行一整段脚本），一律阻断。没有人能解释的 SQL 语句不会因此阻断，因为程序自己随时会带来这样的语句。请在服务器上限制请求的大小。
-- **刚启动时，一段文字可能让程序第一次做的某件事被阻断。** Agent 要先见过一条语句、一条命令、一段脚本或一个连接，才知道程序本来就会这样做。如果在这之前有人发来一段带 `where 1=1` 或 `localhost` 的文字，而程序从映射文件或数据表里取出的内容正好有同样的词句，Agent 就会阻断这次操作。脚本文件也一样：有一条消息和其中一条命令完全相同，或者提到了它用 `ci/build.sh` 这种写法（前后都没有别的内容）启动的脚本，就会这样。等程序为别人或者自己做过一次，它就恢复正常。写在程序代码里的词句和配置里的地址不会引起这种情况。
+- **刚启动时，一段文字可能让程序第一次做的某件事被阻断。** Agent 要先见过一条语句、一条命令、一段脚本或一个连接，才知道程序本来就会这样做。如果在这之前有人发来一段带 `where 1=1` 或 `localhost` 的文字，而程序从映射文件或数据表里取出的内容正好有同样的词句，Agent 就会阻断这次操作。脚本文件也一样：有一条消息和其中一条命令完全相同，或者提到了它用 `ci/build.sh` 这种写法（前后都没有别的内容）启动的脚本，就会这样。如果脚本就写在程序启动时读过、之后没人改过的文件里，例如 Jenkins 保存的任务，则不会。等程序为别人或者自己做过一次，它就恢复正常。写在程序代码里的词句和配置里的地址不会引起这种情况。
 - **用保存的片段拼成的查询，要 Agent 读得懂程序的登录才会放行。** 例如 Metabase 可以把 `state = 'open' and size < 5` 存成一个片段（snippet），写查询时只写它的名字。在真正执行的查询里，Agent 看到的是某个人发来的一小段内容，和注入没有区别。除非知道提问的客户端已经登录，否则 Agent 会阻断这条查询。
 - **只写半条语句，登录了也会被阻断。** CloudBeaver 在每张表的上方有一个输入框，可以填 `price > 3 and name like '%tea%'` 这样的条件，它会把条件接在自己那条语句的 `WHERE` 后面。单看这条语句，分不出这个条件是用户正常填的还是注入的。在它的 SQL 编辑器里写的整条语句只记录，点选出来的筛选条件直接放行。如果你的用户需要这个输入框，请在策略里为 `/api/gql` 这一个地址加一条 `query_grammar` 规则，动作设为 `log`，做法见[怎么放行](#怎么放行)。
 - **保存下来的脚本，十分钟后就查不到是谁发来的。** 重启之后、又来了大约一千条新消息之后，或者脚本装在不是 ZIP 的压缩包里，也是这样。这时 Agent 把它当作程序自己的脚本：处理请求时，它做的事只记录；由定时器运行时，什么也不记录。客户端填进去的内容仍然照常判断。

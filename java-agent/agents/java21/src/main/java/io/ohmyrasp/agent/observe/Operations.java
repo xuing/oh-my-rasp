@@ -30,6 +30,7 @@ import io.ohmyrasp.agent.util.WeakOwners;
 import java.io.File;
 import java.io.InputStream;
 import java.io.Reader;
+import java.lang.ref.WeakReference;
 import java.net.InetSocketAddress;
 import java.net.MalformedURLException;
 import java.net.SocketAddress;
@@ -57,8 +58,8 @@ public final class Operations {
   /** Engines that undo escapes such as the one for a quote before they read anything, as a Java compiler does. */
   private static final Set<String> UNESCAPE_FIRST = Set.of("ognl", "groovy", "beanshell", "jshell");
 
-  /** A page that a thread is going to ask for, and the request for which it does that. */
-  private record Page(String url, RequestContext request) {}
+  /** A page that a thread is going to ask for, and the request for which it does that. A request may hold megabytes, and a thread lives long. */
+  private record Page(String url, WeakReference<RequestContext> request) {}
 
   /** The last one that nobody refused. */
   private static final ThreadLocal<Page> PAGE = new ThreadLocal<>();
@@ -302,12 +303,12 @@ public final class Operations {
     if (text.startsWith("jar:file:") || text.startsWith("jar:nested:") || text.startsWith("jrt:")) return;
     PAGE.remove();
     judge(new Connect(text, address, false), null, request);
-    if (text.startsWith("http")) PAGE.set(new Page(text, request));
+    if (text.startsWith("http")) PAGE.set(new Page(text, new WeakReference<>(request)));
   }
 
   /** The connection for the page that this thread is going to ask for. That page says more about it than the place does. */
   private static Connect forPage(Connect connection, RequestContext request) {
-    if (!(PAGE.get() instanceof Page page) || page.request != request) return connection;
+    if (!(PAGE.get() instanceof Page page) || page.request.get() != request) return connection;
     var asks = new Connect(page.url, connection.address(), false);
     return asks.place().equals(connection.place()) ? asks : connection;
   }
@@ -795,6 +796,7 @@ public final class Operations {
 
   /** The request is answered. This thread will serve others. */
   public static void leave() {
+    PAGE.remove();
     Inputs.forget();
     Answers.forget();
     Contents.forget();

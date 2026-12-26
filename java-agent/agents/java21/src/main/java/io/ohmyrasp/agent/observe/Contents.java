@@ -130,10 +130,10 @@ public final class Contents {
   public static void defined(ClassLoader loader, byte[] file) {
     Contents innermost = BEGUN.get();
     if (loader == null || innermost == null || COMPILED.get(loader) != null || !isScript(file)) return;
-    Platform.get().callers((type, name, method) -> {
+    Platform.get().callers((type, name, call) -> {
       for (Contents begun = innermost; begun != null; begun = begun.outer) {
         Frame interpreter = begun.calls.get(0);
-        if (!interpreter.type().equals(name) || !interpreter.method().equals(method)) continue;
+        if (!interpreter.type().equals(name) || !interpreter.method().equals(Platform.get().methodOf(call))) continue;
         Content content = begun.kind == Content.Kind.SCRIPT ? begun.content(null) : SCRIPT;
         if (content.outside()) COMPILED.putIfAbsent(loader, content);
         return false;
@@ -207,10 +207,10 @@ public final class Contents {
    */
   static boolean hashesUrl() {
     boolean[] hashes = {false, false};
-    Platform.get().callers((type, name, method) -> {
+    Platform.get().callers((type, name, call) -> {
       hashes[1] = hashes[0] && name.startsWith("java.util.");
       if (hashes[0]) return false;
-      hashes[0] = name.equals("java.net.URL") && method.equals("hashCode");
+      hashes[0] = name.equals("java.net.URL") && Platform.get().methodOf(call).equals("hashCode");
       return hashes[0] || name.startsWith("java.net.") || name.startsWith("io.ohmyrasp.agent.");
     });
     return hashes[1] && on(CallStack.walk(), null) instanceof Content content && content.kind() == Content.Kind.OBJECTS;

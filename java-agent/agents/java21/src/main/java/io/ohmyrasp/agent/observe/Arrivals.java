@@ -635,7 +635,9 @@ public final class Arrivals {
       first = notExcused(operation, asking, each.getKey());
       if (first == null) return each.getKey();
     }
-    return first;
+    // A job that was set up before the program started runs the script that it had then.
+    String blamed = asking.get(first).text();
+    return operation.isCode(operation.texts().indexOf(blamed)) && Settings.hold(blamed) ? null : first;
   }
 
   /**

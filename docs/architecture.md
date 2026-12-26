@@ -112,4 +112,4 @@ Access control (`api/internal/control/types.go`, `api/internal/httpapi/rbac.go`)
 - [API Reference](api-reference.md): Go control-plane endpoints, migrations, and store modes
 - [Shirudo Java Upatches](../deploy/shirudo/README.md): daemonless `.bee` packaging and target boundaries
 - Operations runbooks: [Backup and Restore](runbooks/backup-restore.md), [Helm Production](runbooks/helm-production.md), [Observability](runbooks/observability.md), [Release](runbooks/release.md), [Upgrade and Downgrade](runbooks/upgrade-downgrade.md)
-- Coverage ledgers: [Algorithm Coverage](development/algorithm-coverage.md), [Vulhub Coverage](development/vulhub-coverage.md)
+- Coverage ledgers: [Detection Coverage](../java-agent/docs/DETECTION-COVERAGE.md), [Vulhub Coverage](development/vulhub-coverage.md)

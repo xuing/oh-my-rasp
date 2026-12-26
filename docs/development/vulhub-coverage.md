@@ -4,8 +4,7 @@ Use this checklist before selecting or implementing another Java-compatible
 Vulhub target. A checked item means this repository has a behavior rule or sink
 hook plus playground/acceptance coverage; the protected-side acceptance key is
 listed in backticks where one exists. The rows of the
-[attacks the agent does not stop](#not-blocked-yet) and of the scripts that are
-[open for another reason](#open-for-another-reason) say so.
+[attacks the agent does not stop](#not-blocked-yet) say so.
 
 Update this file in the same patch as any new Vulhub coverage. If a target is
 only being evaluated, add it under "Candidates" first, then move it to the
@@ -61,9 +60,8 @@ environment or alias paths. The upstream catalogue lists 148 environments within
 and `xxl-job`.
 
 The Java/JVM README CVE-token audit is currently balanced: 130 unique Vulhub
-CVE tokens are present in this checklist or in
-`docs/development/algorithm-coverage.md`. Non-CVE or alias paths checked in
-the same audit:
+CVE tokens are present in this checklist. Non-CVE or alias paths checked in the
+same audit:
 
 - [x] `fastjson/vuln` is a redirect README to `fastjson/1.2.24-rce`.
 - [x] `kafka/CVE-2023-25194` is replayed through the Apache Druid sampler flow
@@ -144,8 +142,7 @@ that start-up and the requests before the exploit raise no detection.
 An entry names the rule that has to stop the attack. A block by any other rule
 fails the script. A ticked entry passed in the last run of all scripts, or when
 its script ran again after it. The unticked ones are under
-[Not blocked yet](#not-blocked-yet) and
-[Open for another reason](#open-for-another-reason).
+[Not blocked yet](#not-blocked-yet).
 
 ### Blocked
 
@@ -995,62 +992,46 @@ its script ran again after it. The unticked ones are under
   `/tmp/ohmyrasp-xxljob-success`. With the agent, `run_script` stops the job,
   and the marker is absent.
 
+- [x] **H2 Console CVE-2022-23221, Java 8.**
+  `acceptance/vulhub/h2database/23221-java8.sh` starts
+  `vulhub/spring-with-h2database:2.0.206` on OpenJDK 8. The baseline
+  `/h2-console/login.do` JDBC URL uses `INIT=CREATE TRIGGER ... //javascript`
+  to execute `id` and returns `uid=0(root)` in the H2 error response. With the
+  agent, `write_code` or `load_code` stops H2 before it compiles the script,
+  and no command output is returned.
+- [x] **Java RMI codebase, Java 8.**
+  `acceptance/vulhub/java/rmi-codebase-java8.sh` starts `vulhub/j2ee:8u222`
+  with host networking for RMI Registry port 1099 and the exported remote
+  object port 64000. The baseline sends an `ICalc.sum(List)` call carrying a
+  serializable class annotated with a temporary HTTP
+  `java.rmi.server.codebase` and creates `/tmp/ohmyrasp-rmi-codebase-success`
+  during server-side deserialization. With the agent, `load_code` stops the
+  class before it is fetched, and the marker is absent.
+- [x] **Apache Linkis CVE-2022-44645, Java 8.**
+  `acceptance/vulhub/linkis/44645-java8.sh` starts Linkis 1.3.0 on OpenJDK 8.
+  The baseline connects to a rogue MySQL listener through the Vulhub
+  `autoDeserialize` datasource test flow. With the agent, `change_settings`
+  stops the option of the driver that builds objects. The later Linkis JDBC
+  blacklist bypasses reuse the same sink.
+- [x] **Nexus Repository CVE-2019-7238, Java 8.**
+  `acceptance/vulhub/nexus/7238-java8.sh` starts `vulhub/nexus:3.14.0` on
+  Oracle Java 8u192. Both containers first upload a minimal Maven artifact to
+  `maven-releases`; the baseline unauthenticated `/service/extdirect`
+  `previewAssets` JEXL filter executes the README-shaped
+  `Runtime.exec("touch ...")` expression and creates
+  `/tmp/ohmyrasp-nexus7238-success`. With the agent, `start_program` stops the
+  command, and the marker is absent.
+- [x] **Apache OFBiz CVE-2023-49070, Java 8.**
+  `acceptance/vulhub/ofbiz/49070-java8.sh` starts `vulhub/ofbiz:18.12.09` on
+  OpenJDK 8u342. The baseline
+  `/webtools/control/xmlrpc;/?USERNAME=&PASSWORD=&requirePasswordChange=Y`
+  request deserializes a CommonsBeanutils1 `<serializable>` value and creates
+  `/tmp/ohmyrasp-ofbiz-49070-success`. With the agent, `create_type` stops the
+  stream at the first class of the gadget, and the marker is absent.
+
 ### Not blocked yet
 
 Nothing at the moment.
-
-### Open for another reason
-
-These scripts fail too, and not because an attack got through. Either the agent
-stops the attack by another rule than the script names, or the run shows
-nothing about the attack.
-
-- [ ] **H2 Console CVE-2022-23221, Java 8.**
-  `acceptance/vulhub/h2database/23221-java8.sh` starts
-  `vulhub/spring-with-h2database:2.0.206` baseline/protected containers for H2
-  CVE-2022-23221 on OpenJDK 8. The baseline `/h2-console/login.do` JDBC URL
-  uses `INIT=CREATE TRIGGER ... //javascript` to execute `id` and returns
-  `uid=0(root)` in the H2 error response. With the agent, no command output is
-  returned. The script requires `load_code`, and the agent stops the attack by
-  another rule when H2 compiles the script.
-- [ ] **Java RMI codebase, Java 8.**
-  `acceptance/vulhub/java/rmi-codebase-java8.sh` starts `vulhub/j2ee:8u222`
-  baseline/protected containers for `java/rmi-codebase` with host networking
-  for RMI Registry port 1099 and the exported remote object port 64000. The
-  baseline sends an `ICalc.sum(List)` call carrying a serializable class
-  annotated with a temporary HTTP `java.rmi.server.codebase` and creates
-  `/tmp/ohmyrasp-rmi-codebase-success` during server-side deserialization. With
-  the agent, the marker is absent. The script requires `load_code`, and
-  the agent stops the attack earlier by another rule, because the object stream
-  names `java.net.URL`.
-- [ ] **Apache Linkis CVE-2022-44645, Java 8.**
-  `acceptance/vulhub/linkis/44645-java8.sh` starts Linkis 1.3.0 on OpenJDK 8.
-  The baseline connects to a rogue MySQL listener through the Vulhub
-  `autoDeserialize` datasource test flow. The script requires `change_settings`
-  and no finding before the attack. The agent records a connection that Linkis
-  makes to its own machine, and the script fails on that.
-  The later Linkis JDBC blacklist bypasses reuse the same sink.
-- [ ] **Nexus Repository CVE-2019-7238, Java 8.**
-  `acceptance/vulhub/nexus/7238-java8.sh` starts `vulhub/nexus:3.14.0`
-  baseline/protected containers for CVE-2019-7238 on Oracle Java 8u192. Both
-  containers first upload a minimal Maven artifact to `maven-releases`; the
-  baseline unauthenticated `/service/extdirect` `previewAssets` JEXL filter
-  executes the README-shaped `Runtime.exec("touch ...")` expression and creates
-  `/tmp/ohmyrasp-nexus7238-success`. The script requires `start_program`. The
-  last run ended at its time limit, before the attack.
-- [ ] **Apache OFBiz CVE-2023-49070, Java 8.**
-  `acceptance/vulhub/ofbiz/49070-java8.sh` starts `vulhub/ofbiz:18.12.09`
-  baseline/protected containers for CVE-2023-49070 on OpenJDK 8u342. The
-  baseline
-  `/webtools/control/xmlrpc;/?USERNAME=&PASSWORD=&requirePasswordChange=Y`
-  request deserializes a CommonsBeanutils1 `<serializable>` value and creates
-  `/tmp/ohmyrasp-ofbiz-49070-success`. The script requires `create_type`. In
-  the last run the application did not answer the attack, so it shows nothing
-  about the agent. The build manifests of the two releases,
-  [17.12.01](https://github.com/apache/ofbiz-framework/blob/release17.12.01/build.gradle)
-  and the [18.12.09 source
-  archive](https://archive.apache.org/dist/ofbiz/apache-ofbiz-18.12.09.zip),
-  name the same XML-RPC library.
 
 ### Java 6 and 7
 
@@ -1361,7 +1342,7 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 - [x] Apereo CAS - 4.1 encrypted WebFlow execution state deserialization (`deserialization_apereo_cas_4_1_webflow_execution_state`; real Java8 acceptance: `acceptance/vulhub/apereo-cas/415-java8.sh` blocks `create_type`)
 - [x] Apache JMeter - CVE-2018-1297 RMI distributed test deserialization (`deserialization_jmeter_cve_2018_1297_rmi_transport`; real Java8 acceptance: `acceptance/vulhub/jmeter/1297-java8.sh` blocks `create_type`)
 - [x] Apache Log4j - CVE-2017-5645 TCP SocketServer deserialization (`deserialization_log4j_cve_2017_5645_socket_server`; real Java8 acceptance: `acceptance/vulhub/log4j/5645-java8.sh` blocks `create_type`)
-- [x] Java RMI - remote RMIClassLoader codebase class loading (`classloader_java_rmi_codebase_remote_classload`; real Java8 acceptance: `acceptance/vulhub/java/rmi-codebase-java8.sh` requires `load_code`, see [open for another reason](#open-for-another-reason))
+- [x] Java RMI - remote RMIClassLoader codebase class loading (`classloader_java_rmi_codebase_remote_classload`; real Java8 acceptance: `acceptance/vulhub/java/rmi-codebase-java8.sh` requires `load_code`)
 - [x] Java RMI Registry - JDK <= 8u111 bind deserialization (`deserialization_java_rmi_registry_bind`; real Java8 acceptance: `acceptance/vulhub/java/rmi-registry-direct-java8.sh` blocks `create_type`)
 - [x] Java RMI Registry - JDK < 8u232-b09 UnicastRef/JRMP bypass (`deserialization_java_rmi_registry_bind_bypass`; real Java8 acceptance: `acceptance/vulhub/java/rmi-registry-bypass-java8.sh` blocks `create_type`)
 
@@ -1436,7 +1417,7 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 - [x] DataEase - CVE-2025-49001 invalid JWT continuation (`request_dataease_cve_2025_49001_user_info_invalid_jwt`; real OpenJDK21 runtime acceptance: `acceptance/vulhub/dataease/49001-java21.sh` blocks `request_jwt_verification_failure`)
 - [x] H2 Database - CVE-2018-10054 console SQL ALIAS/TRIGGER execution (`sql_h2_console_query`; real Java8 acceptance: `acceptance/vulhub/h2database/10054-java8.sh` blocks `start_program`)
 - [x] H2 Database - CVE-2021-42392 console JNDI driver URL (`request_h2_cve_2021_42392_console_jndi_driver`; real Java8 acceptance: `acceptance/vulhub/h2database/42392-java8.sh` blocks `load_code`)
-- [x] H2 Database - CVE-2022-23221 console JDBC INIT login URL (`request_h2_console_login_jdbc_init`; real Java8 acceptance: `acceptance/vulhub/h2database/23221-java8.sh` requires `load_code`, see [open for another reason](#open-for-another-reason))
+- [x] H2 Database - CVE-2022-23221 console JDBC INIT login URL (`request_h2_console_login_jdbc_init`; real Java8 acceptance: `acceptance/vulhub/h2database/23221-java8.sh` requires `write_code` or `load_code`)
 - [x] Metabase - CVE-2021-41277 GeoJSON local file URL (`readFile_metabase_cve_2021_41277_geojson_file_url`; real Java11 acceptance: `acceptance/vulhub/metabase/41277-java11.sh` blocks `read_private`)
 - [x] Metabase - CVE-2023-38646 setup validate H2 INIT (`request_metabase_cve_2023_38646_setup_validate`; real Java11 acceptance: `acceptance/vulhub/metabase/38646-java11.sh` blocks `load_code`)
 
@@ -1475,7 +1456,7 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 - [x] Liferay Portal - CVE-2020-7961 JSONWS typed parameter (`request_liferay_jsonws_typed_parameter`; real Java8 acceptance: `acceptance/vulhub/liferay-portal/7961-java8.sh` blocks `start_program`)
 - [x] Nacos - CVE-2021-29441 `Nacos-Server` identity bypass (`request_nacos_cve_2021_29441_list_users`, `request_nacos_cve_2021_29441_create_user`; real Java8 acceptance: `acceptance/vulhub/nacos/29441-java8.sh` blocks `request_internal_identity`)
 - [x] Nacos - CVE-2021-29442 Derby ops SQL execution (`sql_nacos_cve_2021_29442_derby_ops_code_execution`; real Java8 acceptance: `acceptance/vulhub/nacos/java8.sh` blocks `load_code`)
-- [x] Nexus Repository - CVE-2019-7238 ExtDirect JEXL filter (`request_nexus_cve_2019_7238_extdirect_jexl_filter`; real Java8 acceptance: `acceptance/vulhub/nexus/7238-java8.sh` requires `start_program`, see [open for another reason](#open-for-another-reason))
+- [x] Nexus Repository - CVE-2019-7238 ExtDirect JEXL filter (`request_nexus_cve_2019_7238_extdirect_jexl_filter`; real Java8 acceptance: `acceptance/vulhub/nexus/7238-java8.sh` requires `start_program`)
 - [x] Nexus Repository - CVE-2018-16621 ExtDirect role EL predecessor (`request_nexus_cve_2018_16621_extdirect_role_el`; covered by the same real Java8 acceptance as CVE-2020-10204: `acceptance/vulhub/nexus/10204-java8.sh` blocks `write_code`)
 - [x] Nexus Repository - CVE-2020-10199 Go group EL (`request_nexus_cve_2020_10199_go_group_el`; real Java8 acceptance: `acceptance/vulhub/nexus/10199-java8.sh` blocks `write_code`)
 - [x] Nexus Repository - CVE-2020-10204 ExtDirect role EL (`request_nexus_cve_2020_10204_extdirect_role_el`; real Java8 acceptance: `acceptance/vulhub/nexus/10204-java8.sh` blocks `write_code`)
@@ -1493,8 +1474,8 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 
 ### Linkis / kkFileView / TeamCity
 
-- [x] Apache Linkis - CVE-2022-44645 MySQL JDBC `autoDeserialize` datasource test (`jdbc_linkis_cve_2022_44645_mysql_datasource_connect`; real Java8 acceptance: `acceptance/vulhub/linkis/44645-java8.sh` requires `change_settings`, see [open for another reason](#open-for-another-reason))
-- [x] Apache Linkis - CVE-2023-27987/CVE-2023-29215/CVE-2023-46801 JDBC blacklist bypass family (`jdbc_linkis_cve_2023_46801_mysql_datasource_connect`; covered by the same real Java8 acceptance as CVE-2022-44645: `acceptance/vulhub/linkis/44645-java8.sh` requires `change_settings`, see [open for another reason](#open-for-another-reason))
+- [x] Apache Linkis - CVE-2022-44645 MySQL JDBC `autoDeserialize` datasource test (`jdbc_linkis_cve_2022_44645_mysql_datasource_connect`; real Java8 acceptance: `acceptance/vulhub/linkis/44645-java8.sh` requires `change_settings`)
+- [x] Apache Linkis - CVE-2023-27987/CVE-2023-29215/CVE-2023-46801 JDBC blacklist bypass family (`jdbc_linkis_cve_2023_46801_mysql_datasource_connect`; covered by the same real Java8 acceptance as CVE-2022-44645: `acceptance/vulhub/linkis/44645-java8.sh` requires `change_settings`)
 - [x] kkFileView - 4.3 ZipSlip preview archive traversal (`archive_kkfileview_zipslip_preview`; real Java8 acceptance: `acceptance/vulhub/kkfileview/java8.sh` blocks `write_elsewhere`)
 - [x] JetBrains TeamCity - CVE-2023-42793 debug process launch chain (`request_teamcity_cve_2023_42793_debug_process_launch`; real Java17 acceptance: `acceptance/vulhub/teamcity/42793-java17.sh` blocks `start_program`)
 - [x] JetBrains TeamCity - CVE-2024-27198 JSP internal forward auth bypass (`request_teamcity_cve_2024_27198_internal_forward`; real Java17 acceptance: `acceptance/vulhub/teamcity/27198-java17.sh` blocks `mislead_check`)
@@ -1504,7 +1485,7 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 - [x] MeterSphere - CVE-2021-45788 case-list sort SQL injection (`request_metersphere_cve_2021_45788_case_sort_sqli`; real Java8 acceptance: `acceptance/vulhub/metersphere/45788-java8.sh` blocks `query_grammar`)
 - [x] MeterSphere - plugin add Java archive upload (`fileUpload_metersphere_plugin_add_jar_upload`; real Java8 acceptance: `acceptance/vulhub/metersphere/plugin-java8.sh` blocks `run_script`)
 - [x] OFBiz - CVE-2020-9496 XML-RPC serialized payload (`deserialization_ofbiz_cve_2020_9496_xmlrpc_serialized`; real Java8 acceptance: `acceptance/vulhub/ofbiz/9496-java8.sh` blocks `create_type`)
-- [x] OFBiz - CVE-2023-49070 XML-RPC serialized payload (`deserialization_ofbiz_cve_2023_49070_xmlrpc_serialized`; real Java8 acceptance: `acceptance/vulhub/ofbiz/49070-java8.sh` requires `create_type`, see [open for another reason](#open-for-another-reason))
+- [x] OFBiz - CVE-2023-49070 XML-RPC serialized payload (`deserialization_ofbiz_cve_2023_49070_xmlrpc_serialized`; real Java8 acceptance: `acceptance/vulhub/ofbiz/49070-java8.sh` requires `create_type`)
 - [x] OFBiz - CVE-2023-51467 ProgramExport Groovy expression (`request_ofbiz_cve_2023_51467_programexport`; real Java8 acceptance: `acceptance/vulhub/ofbiz/51467-java8.sh` blocks `start_program`)
 - [x] OFBiz - CVE-2024-32113 controller-view state desync predecessor (`request_ofbiz_cve_2024_32113_viewdatafile_remote_import`; covered by the same real Java8 acceptance as CVE-2024-45195: `acceptance/vulhub/ofbiz/45195-java8.sh` blocks `write_code` or `write_runnable`)
 - [x] OFBiz - CVE-2024-36104 controller-view state desync predecessor (`request_ofbiz_cve_2024_36104_viewdatafile_remote_import`; covered by the same real Java8 acceptance as CVE-2024-45195: `acceptance/vulhub/ofbiz/45195-java8.sh` blocks `write_code` or `write_runnable`)

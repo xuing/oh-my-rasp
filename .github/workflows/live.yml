@@ -1,7 +1,8 @@
 name: live
 
 # The part of the regression that needs running programs, on the one agent JAR in block mode: every attack scenario
-# of java-agent/acceptance/vulhub, and the chosen test classes of every application of acceptance/corpus/apps.toml.
+# of java-agent/acceptance/vulhub, the chosen test classes of every application of acceptance/corpus/apps.toml, and
+# every product of acceptance/everyday as people use it.
 # What the judgement says of the operations they do is tested without them, on every build (CorpusTest in core).
 # Each job ends with a short table in its summary: what ran, what the agent blocked in ordinary work, which attacks
 # got through, and how long it took. docs/development/regression.md says what this can and cannot prove.
@@ -223,6 +224,45 @@ jobs:
           path: java-agent/logs/**/operations-*.jsonl.gz
           if-no-files-found: ignore
           retention-days: 14
+
+  # Real products as people use them every day, with strangers who type at the same time. Nothing of that may be refused.
+  # The shares are cut from acceptance/everyday/seconds.tsv. The longest product alone is one of them.
+  products:
+    if: ${{ !inputs.recording }}
+    needs: build-agent-jar
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download the pre-built agent JAR
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vulhub-agent-jar
+          path: java-agent/agents/all/build/libs
+      - name: Use the products of share ${{ matrix.share }}/8 like people do
+        env:
+          SHARE: "${{ matrix.share }}/8"
+        run: |
+          set -euo pipefail
+          python3 java-agent/acceptance/everyday/everyday.py --agent java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar --crowd --share "$SHARE" | tee everyday.txt
+      - name: Say what each product did
+        if: always()
+        run: |
+          { echo '```'; grep -E '^(OK|FAILED|  PROBLEM|  refused on purpose)' everyday.txt | cut -c1-600; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the events and the console of each product
+        if: ${{ !success() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: products-share-${{ matrix.share }}
+          path: |
+            everyday.txt
+            java-agent/logs/everyday/**
+          if-no-files-found: ignore
+          retention-days: 7
 
   # Not on a pull request: it tests three servers on one JDK, which the probes of agent.yml do for every JDK.
   tomcat-java25-runtime:

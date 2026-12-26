@@ -71,6 +71,7 @@ class CleanedTest {
         Seen.start("notify", "--text", left).isNotBlamedOn(text);
       }
     }
+    for (String signs : List.of("========", "'\"'\"'\"'\"", "%%%%%%%%%%", "((((((((((")) sql("select name from goods where note = 'a'").sends("query note", signs).byStranger().isAllowed();
     // Two statements may differ in a word or two, and programs have short names.
     sql("alter table fonts add column kind varchar(255) null after size").sends("query q", "varchar(255) not null").byStranger().isAllowed();
     sql("select c from CashPoint c where c.uuid = :uuid").sends("query q", "select count(*) from").byStranger().isAllowed();
