@@ -3,13 +3,16 @@ package io.ohmyrasp.agent.core;
 import static io.ohmyrasp.agent.core.Seen.dump;
 import static io.ohmyrasp.agent.core.Seen.forward;
 import static io.ohmyrasp.agent.core.Seen.include;
+import static io.ohmyrasp.agent.core.Seen.list;
 import static io.ohmyrasp.agent.core.Seen.read;
 import static io.ohmyrasp.agent.core.Seen.serve;
 import static io.ohmyrasp.agent.core.Seen.write;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.ohmyrasp.agent.core.UseFile.Kept;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -49,6 +52,7 @@ class FileTest {
       write("/srv/webapps/shop/upload/shell.jsp" + end).sends("filename", "shell.jsp" + end).isBlocked(Choice.WRITE_RUNNABLE);
     }
     write("/srv/webapps/shop/NEWS.JSP").sends("query template", "old.jsp").writes("/srv/webapps/shop/", "NEWS.JSP").isAllowed();
+    write("/srv/webapps/shop/news.jsp").sends("form type", ".js").isAllowed();
   }
 
   /** The program may have worked out where the path leads. Then only what the client wrote in front of it tells that he went up. */
@@ -58,6 +62,9 @@ class FileTest {
       read("/srv/shop/conf/app.xml").sends("query file", sent).writes("/srv/shop/").isBlocked(Choice.READ_ELSEWHERE);
     }
     read("/srv/shop/files/./../conf/app.xml").sends("query file", "./../conf/app.xml").writes("/srv/shop/files/").isBlocked(Choice.READ_ELSEWHERE);
+    read("/srv/../../a").sends("query files", "one.txt,two.txt,../../a,three.txt").isBlocked(Choice.READ_ELSEWHERE);
+    // Whoever names a file names its directory.
+    list("../keys/").sends("query file", "../keys/a.txt").isBlocked(Choice.READ_ELSEWHERE);
   }
 
   /** The path may stand in a list, an address, a document or a call, and what is beside these signs does not belong to it. */
@@ -82,6 +89,7 @@ class FileTest {
       read(path).sends("query files", "a.txt," + file).writes("/srv/files/").byStranger().isBlocked(file.startsWith("/") ? Choice.READ_PRIVATE : Choice.READ_ELSEWHERE);
     }
     read("/etc/shop.conf").sends("query files", "a,/etc/shop").writes(".conf").byStranger().isBlocked(Choice.READ_PRIVATE);
+    read("/srv/shop/WEB-INF/web.xml").sends("form text", "What is /other/WEB-INF/web.xml for?").byStranger().isAllowed();
   }
 
   /** Somebody starts a job with a remark, and a minute later Git reads its settings for somebody else. */
@@ -115,9 +123,38 @@ class FileTest {
   /** A server sends the text of a page to its clients and runs what stands between these signs. */
   @Test
   void aStrangerMayNotAddCodeToAPage() {
-    for (String code : new String[] {"<%= 1 %>", "<jsp:include page=\"/a.txt\"/>", "${param.a}", "#{param.a}"}) {
-      write("/srv/webapps/shop/news.jsp", "<h1>" + code + "</h1>").sends("form text", code).writes("/srv/webapps/shop/news.jsp", "<h1>", "</h1>").isBlocked(Choice.WRITE_CODE);
+    // Somebody may put it on a server later.
+    for (Kept kept : List.of(Kept.TO_RUN, Kept.NOT_KNOWN)) {
+      for (String code : new String[] {"<%= 1 %>", "<jsp:include page=\"/a.txt\"/>", "${param.a}", "#{param.a}"}) {
+        write("/srv/shop/news.jsp", kept, "<h1>" + code + "</h1>").sends("form text", code).writes("/srv/shop/news.jsp", "<h1>", "</h1>").isBlocked(Choice.WRITE_CODE);
+      }
+      write("/srv/shop/news.jsp", kept, "<h1>Kim (new)</h1>").sends("form text", "Kim (new)").writes("/srv/shop/news.jsp", "<h1>", "</h1>").isAllowed();
     }
+    String page = "<h1><%= 1 %></h1>";
+    write("/srv/shop/news.jsp", page).sends("form text", page).writes("/srv/shop/news.jsp").isBlocked(Choice.RUN_SCRIPT);
+    write("/srv/files/news.jsp", Kept.NOT_KNOWN, page).sends("form text", page).writes("/srv/files/news.jsp").isAllowed();
+    // Where no server is known to run it, it may be a text that people work on.
+    for (Kept kept : List.of(Kept.TO_RUN, Kept.NOT_KNOWN)) {
+      Seen typed = write("/srv/files/news.jsp", kept, "<!-- shop -->\n" + page + "\n").sends("form text", page).writes("/srv/files/news.jsp", "<!-- shop -->\n").byUser();
+      if (kept == Kept.TO_RUN) typed.isBlocked(Choice.WRITE_CODE);
+      else typed.isRecorded(Choice.WRITE_CODE);
+    }
+  }
+
+  /** Every archive has a directory with that name, and an application that a server runs keeps it from its clients. */
+  @Test
+  void whatAnArchiveSaysOfItselfIsPrivateOnlyWhereAServerRunsIt() {
+    String path = "/srv/git/shop/META-INF/MANIFEST.MF";
+    write(path, Kept.NOT_KNOWN, null).sends("form file", path).byUser().isAllowed();
+    write(path, Kept.TO_RUN, null).sends("form file", path).byUser().isBlocked(Choice.WRITE_ELSEWHERE);
+  }
+
+  /** Whoever brings an application brings everything in it. */
+  @Test
+  void anApplicationHasADirectoryOfItsOwn() {
+    assertEquals("/srv/webapps/shop", UseFile.unpacked("/srv/webapps/shop.war"));
+    assertEquals("/srv/webapps/shop/", UseFile.unpacked("/srv/webapps/shop/WEB-INF"));
+    assertNull(UseFile.unpacked("/srv/webapps/shop/news.jsp"));
   }
 
   /** Programs write scripts for tools that draw charts. Text is a value there, also between backquotes. */

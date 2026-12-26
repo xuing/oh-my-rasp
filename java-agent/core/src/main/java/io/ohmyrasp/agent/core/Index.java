@@ -338,7 +338,7 @@ public final class Index {
       found.at(input(value, begin(value)), from, from + length);
       return sourceOf(value).weight() == Input.HEAVIEST;
     });
-    if (!shared || common <= 0) return;
+    if (!shared || common == 0) return;
     var operand = new Operand(folded, known);
     Found picked = picked(folded, mayPick, found);
     for (int weight = Input.HEAVIEST; weight >= 0; weight--) {
@@ -411,8 +411,7 @@ public final class Index {
     var known = new boolean[shared ? folded.length() : 0];
     int common = countStretches(folded, known);
     if (common >= folded.length() - STRETCH + 1) {
-      boolean isSent = isSent(folded);
-      for (Input input : texts) if (Operand.standsIn(input.text(), folded) && (isSent || mayPick.test(folded, input, 0, folded.length()))) found.at(input, 0, folded.length());
+      for (Input input : texts) if (Operand.standsIn(input.text(), folded) && mayPick.test(folded, input, 0, folded.length())) found.at(input, 0, folded.length());
     }
     if (shared && common > 0) {
       var operand = new Operand(folded, known);
@@ -433,7 +432,7 @@ public final class Index {
       int steps = begin(value) - begin;
       // While the steps up stand in front of it, nobody has worked out where they lead, and more of the text is there. Whoever
       // mentions ../etc in a sentence has not named /etc/gitconfig.
-      boolean isClimb = steps > 0 && !folded.regionMatches(from - steps, source.text(), 0, steps)
+      boolean isClimb = !folded.regionMatches(from - steps, source.text(), 0, steps)
           && (!Places.isDirectory(folded, end) || source.text().equals(sourceOf(value).text()) || isSent(source.text()));
       if (isClimb || isOwn && length < folded.length() && (inside == null || !inside.knows(folded.substring(from, end)))) found.at(source, from, end);
       return false;
@@ -532,10 +531,8 @@ public final class Index {
   /** A text that holds {@code text} as something of its own, or null. */
   private Input whole(String text, Picks mayPick) {
     Input best = null;
-    boolean isSent = isSent(text);
     for (Input input : texts) {
-      if (input.text().length() < text.length() || best != null && input.weight() <= best.weight() || !Operand.standsIn(input.text(), text)) continue;
-      if (!isSent && !mayPick.test(text, input, 0, text.length())) continue;
+      if (best != null && input.weight() <= best.weight() || !Operand.standsIn(input.text(), text) || !mayPick.test(text, input, 0, text.length())) continue;
       best = input;
       if (best.weight() == Input.HEAVIEST) return best;
     }
