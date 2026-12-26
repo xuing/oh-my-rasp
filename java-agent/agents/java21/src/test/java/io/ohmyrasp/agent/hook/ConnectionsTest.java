@@ -8,6 +8,7 @@ import io.ohmyrasp.agent.fake.Directory;
 import io.ohmyrasp.agent.fake.FakeApplication;
 import io.ohmyrasp.agent.fake.FakeRequest;
 import io.ohmyrasp.agent.observe.Login;
+import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -17,6 +18,7 @@ import java.net.URL;
 import java.net.URLConnection;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +31,7 @@ import javax.net.ssl.SSLEngine;
 import org.apache.shiro.util.ThreadContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -357,6 +360,26 @@ class ConnectionsTest extends ProgramTest {
         refused(() -> OhMyRaspHooks.beforeWrite("/srv/apps/shop/" + name + "-tips.jsp"));
       }).join();
     }
+  }
+
+  /** OpenMRS loads the module that an administrator sends, and then puts the pages of that among its own. */
+  @Test
+  void whoeverBringsCodeBringsItsPages(@TempDir Path directory) throws IOException {
+    var clinic = new FakeApplication(Path.of("/srv/apps/clinic"));
+    for (boolean isLetIn : new boolean[] {true, false}) {
+      String name = isLetIn ? "fern" : "moss";
+      String brings = "/modules?holds=" + name + "-tips.jsp";
+      Path module = Files.writeString(directory.resolve(name + ".jar"), (name + "PK").repeat(20));
+      arrives("netty", "POST " + brings + " HTTP/1.1\r\nHost: shop\r\nContent-Length: " + Files.size(module) + "\r\n\r\n" + Files.readString(module));
+      Executable writes = () -> OhMyRaspHooks.beforeWrite("/srv/apps/clinic/WEB-INF/view/" + name + "-tips.jsp");
+      serve(FakeRequest.form(brings).from("192.0.2.1", 4711).in(clinic).user(isLetIn ? "alice" : null), () -> {
+        allowed(() -> OhMyRaspHooks.beforeClassLoader(new URL[] {module.toUri().toURL()}));
+        if (isLetIn) allowed(writes);
+        else refused(writes);
+      });
+      serve(FakeRequest.form(brings + "&again=1").from("192.0.2.1", 4712).in(clinic).user("alice"), () -> refused(writes));
+    }
+    assertEquals(List.of("run_script log", "write_runnable block", "run_script log", "write_runnable block", "write_runnable block"), events());
   }
 
   /** The program goes there for one of them, so the other one does not matter, not even before the first time. */

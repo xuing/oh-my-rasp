@@ -214,7 +214,8 @@ class QueryTest {
         {scheduled, "select state, count(*) as size from orders where state <> 'closed' group by state order by 2 desc"},
         {view, "select * from (select id, name, size * 2 as twice, geom from places where state = 'open' and size < 100\n) as \"vtable\" where 1 = 0"},
         {"select count(*) from orders where (id in (${ids}) or id > :least) and day = #{day}", "select count(*) from orders where (id in (3, 5, 8) or id > ?) and day = ?"},
-        {"select max(a) from {{table}} where b = {{b}} and lower(c) = 'x'", "select max(a) from orders where b = 5 and lower(c) = 'x' LIMIT 100"}};
+        {"select max(a) from {{table}} where b = {{b}} and lower(c) = 'x'", "select max(a) from orders where b = 5 and lower(c) = 'x' LIMIT 100"},
+        {"select pw from users where id = ${id}", "select pw from users where id = ?"}, {"-- daily\n/* 1 */ select * from ${table}", "select * from users"}};
     for (String[] use : uses) {
       sql(use[1]).sends("parameter task", "{\"name\": \"daily\", \"sql\": \"" + use[0] + "\"}").byUser().isRecorded(Choice.QUERY_GRAMMAR);
       sql(use[1]).sends("parameter sql", use[0]).isRecorded(Choice.QUERY_GRAMMAR);
@@ -223,6 +224,8 @@ class QueryTest {
     // Somebody else's value may not go beyond the place that was left open, whoever wrote the statement.
     sql("select state from orders where state = 'x' or lower('a') = 'a'").sends("parameter sql", "select state from orders where state = '${who}'").sends("parameter who", "x' or lower('a') = 'a").byUser()
         .isBlocked(Choice.QUERY_GRAMMAR);
+    // This one only says what to do in a page.
+    for (String label : List.of("Select ${item}", "Select {0} from {1}", "Update the list")) sql("select id from orders").sends("parameter label", label).byStranger().isAllowed();
     // Here the program began the statement.
     sql("select name from users where id = 1 or lower(name) = 'x'").sends("parameter filter", "${id} or lower(name) = 'x'").byUser().isBlocked(Choice.QUERY_GRAMMAR);
   }
@@ -253,7 +256,7 @@ class QueryTest {
     String list = "(select sleep(5));name";
     sql(program).sends("parameter sort", list).byUser().isBlocked(Choice.QUERY_GRAMMAR);
     sql(program).sends("parameter sort", list).sends("parameter a", "select id from orders where state = 'x' /* (select sleep(5)) */").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
-    sql(program).sends("parameter sort", list).sends("parameter a", "select id from orders where state = 'x' /* (select sleep(5)) */").byUser().isRecorded(Choice.QUERY_GRAMMAR);
+    sql(program).sends("parameter sort", list).sends("parameter a", "select id from orders where state = 'x' /* (select sleep(5)) */").byUser().isBlocked(Choice.QUERY_GRAMMAR);
     for (String filter : List.of("name = 'a' and (select sleep(5)) = 1", "state = 'x' order by (select sleep(5))", "(select sleep(5)) > 1", "name in ((select sleep(5)))")) {
       sql(program).sends("parameter sort", list).sends("parameter a", filter).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
     }
@@ -298,6 +301,29 @@ class QueryTest {
     for (String asks : List.of("sleep(9)", "max(sleep(9))", "count((select(1)from(users)))", "version()", "1=1", "now()+sleep(9)")) {
       sql("select name from users where id = " + asks + " and state = 1").sends("query id", asks).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
     }
+  }
+
+  /** Every table has a first and a last column, and people put such words in brackets. A mapper made the statement, so none of its strings says that. */
+  @Test
+  void aWordWithABracketIsStillAWord() {
+    String inserts = "insert into tea (name,price,deleted,id) values (?,?,?,?)";
+    String asks = "/* asked by tea */ SELECT id, name || '!' FROM shop.tea t WHERE (name = ? AND deleted_at IS NOT NULL) ORDER BY upper(t.name) DESC LIMIT ?";
+    for (String text : List.of("Our tea (name and price are below) is good", "The old one (see its name and id)", "Please send me the list (price, id)", "Tea (nameless, if you ask)", "It said \"name\"; that was all",
+        "if (x == null) return;\nif (a || b) { /* why */ }", "for (t.name)\n", "<p>call(<i>x</i>);</p>", "<pre><b>if</b> (a <i>||</i> b</pre>)", "C# /* or */ Java -- both --")) {
+      for (String statement : List.of(inserts, inserts + ";", asks)) sql(statement).sends("form remark", text).byStranger().isAllowed();
+    }
+  }
+
+  /** What breaks out of a value has more than one word, or takes away what stands behind it. That holds for each piece that a program cuts out as well. */
+  @Test
+  void aPieceOfAListMayBreakOutOfItsPlace() {
+    String asks = "select id from tea where hidden = 0 and (name like '%green%' or name like '%";
+    for (String word : List.of("x')or(1=1", "x')or(1=1)--", "x')--", "x')#", "x')/*", "')--")) {
+      sql(asks + word + "%')").sends("query q", "green " + word).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+      sql(asks + word + "%')").sends("query q", "green, " + word + ", cheap").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    }
+    // Programs also write a query that somebody typed in one line.
+    for (String typed : List.of("1)  or  (1", "1)\tor\t(1", "1)\r\n or (1", "1)\nor\n\n(1")) sql("select id from tea where (id = 1) or (1)").sends("query id", typed).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
   }
 
   /** As the driver of PostgreSQL asks for the columns of a table, after somebody has set up a pool with the test {@code SELECT 1}. */

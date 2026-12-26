@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.core;
 
 import io.ohmyrasp.agent.core.Tokens.Kind;
 import io.ohmyrasp.agent.core.Tokens.Token;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -18,6 +19,10 @@ public record Query(String text, Language language) implements Operation {
 
   private static final List<String> STATEMENTS = List.of("select", "with", "insert", "update", "delete", "merge", "replace", "create", "alter", "drop",
       "truncate", "show", "describe", "desc", "values", "call", "use", "set");
+  /** How a statement begins, in one case. */
+  private static final Pattern STATEMENT = Pattern.compile("(?>\\s+|--[^\\n]*\\n|/\\*.*?\\*/)*+(?:" + String.join("|", STATEMENTS) + ")\\b", Pattern.DOTALL);
+  /** Nobody fills in places in a longer one. */
+  private static final int LONGEST = 1 << 16;
   private static final List<String> BEFORE_A_STATEMENT = List.of("explain", "analyze", "plan", "for", "as");
   private static final List<String> BEFORE_A_TABLE = List.of("from", "join", "as");
   /**
@@ -25,6 +30,8 @@ public record Query(String text, Language language) implements Operation {
    * programs find out whether it is still there and how long a list is, and people who write about databases use them too.
    */
   private static final Pattern HARMLESS = Pattern.compile("(?i)(?:/\\*\\*/ )*(?:select|values) \\?(?: from [\\w$]+(?: \\. \\w+)?)?(?: ;)?|(?:count|sum|min|max|avg) \\( (?:\\*|\\?|\\w+(?: \\. \\w+)?) \\)|now \\( \\)");
+  /** Takes away what stands behind it. */
+  private static final Pattern BEGINS_A_COMMENT = Pattern.compile("[^-#/*](?:#|--|/\\*)");
   /** What stands in front of the filters that a directory puts together. */
   private static final List<String> BEFORE_A_FILTER = List.of("&", "|", "!");
 
@@ -52,6 +59,11 @@ public record Query(String text, Language language) implements Operation {
   }
 
   @Override
+  public boolean mayBePicked(int index, String text, Part part) {
+    return Operation.super.mayBePicked(index, text, part) || BEGINS_A_COMMENT.matcher(text).region(part.from(), part.to()).find();
+  }
+
+  @Override
   public boolean isCode(int index) {
     return true;
   }
@@ -72,6 +84,12 @@ public record Query(String text, Language language) implements Operation {
     return isInside || mayBegin(tokens, first);
   }
 
+  /** The words that a text about databases shares with a statement do not make it another one. A star asks a directory for everybody. */
+  @Override
+  public boolean isAsked(Part part) {
+    return language == Language.LDAP || isAll(text, part);
+  }
+
   /** Whether the part only leaves open how a name in a directory goes on, as {@code jo*} does. That is how people look for each other. */
   boolean isPattern(Part part) {
     Tokens tokens = Tokens.of(text, language);
@@ -79,6 +97,22 @@ public record Query(String text, Language language) implements Operation {
       if (language != Language.LDAP || tokens.list().get(i).kind() == Kind.SYMBOL && !tokens.is(i, '*')) return false;
     }
     return true;
+  }
+
+  /** Whether somebody who sent this may have meant it as a statement of his own. */
+  static boolean isStatement(String text, int from, int to) {
+    return to - from <= LONGEST && STATEMENT.matcher(text).region(from, to).lookingAt();
+  }
+
+  /** What stands in the text and is a whole statement of somebody, with the places filled in that he left open. */
+  List<Part> statements(List<Draft> sent) {
+    var found = new ArrayList<Part>();
+    Tokens tokens = sent.isEmpty() ? null : Tokens.of(text, language);
+    for (int first = 0; tokens != null && first < tokens.list().size(); first++) {
+      if (!mayBegin(tokens, first)) continue;
+      for (Draft draft : sent) if (draft.statement(tokens, first) instanceof Part statement) found.add(statement);
+    }
+    return found;
   }
 
   /** Whether token number {@code first} is the beginning of a whole query, or of one in another, and can be nothing else. */

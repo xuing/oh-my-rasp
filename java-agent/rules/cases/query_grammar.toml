@@ -118,6 +118,17 @@ args = { expression = "count(/r/item[. = 'weekly'])" }
 request = { params = { item = "weekly" } }
 
 [[case]]
+name = "question-in-a-template-of-somebody-who-logged-in"
+kind = "attack"
+expect = "log"
+also = ["write_code"]
+why = "A wiki lets people write scripts into its pages, and such a script asks the wiki for other pages."
+# XWiki puts the beginning in front of the condition. Velocity reads a template first and runs it later.
+op = "velocity.merge"
+args = { text = "#set($found = $person.having(\"where city = 'Leiden' order by name desc\")) $found" }
+request = { client = "let-in", uri = "/preview", params = { page = "#set($found = $person.having(\"where city = 'Leiden' order by name desc\")) $found" } }
+
+[[case]]
 name = "statement-with-a-place-that-the-program-filled-in"
 kind = "attack"
 expect = "log"

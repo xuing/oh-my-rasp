@@ -14,7 +14,7 @@ class RequestTest {
 
   private static Verdict judge(Operation operation, Request.Caller caller, String sent) {
     var client = new Client(new Written(sent).all(), caller, Request.From.NEAR);
-    return Judge.judge(new Observation.Known(operation, List.of(), Set.of(), client, null, List.of(), List.of()));
+    return Judge.judge(new Observation.Known(operation, List.of(), Set.of(), client, null, List.of(), List.of(), false));
   }
 
   @Test

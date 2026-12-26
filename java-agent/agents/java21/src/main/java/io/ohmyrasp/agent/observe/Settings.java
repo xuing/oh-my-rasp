@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.observe;
 
+import io.ohmyrasp.agent.core.Connect;
 import io.ohmyrasp.agent.core.Index;
 import io.ohmyrasp.agent.platform.Platform;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
@@ -44,22 +45,32 @@ final class Settings {
   private static final Pattern SECRET_IN_FILE = Pattern.compile(SECRET.pattern().replace("$", "")
       + "(?:[\"']?\\s{0,9}[:=>]|[\"']\\s{1,9}value\\s{0,9}=)\\s{0,9}[\"']?([^\\s\"'<>,;]{16,})");
   private static final int SHORTEST_SECRET = 16;
+  /**
+   * How Kubernetes and Docker name every service in the neighbourhood, whether the program uses it or not. Nobody chose it:
+   * {@code REDIS_PORT_6379_TCP=tcp://10.96.0.7:6379}.
+   */
+  private static final Pattern NEIGHBOUR = Pattern.compile("_PORT(?:_\\d+_[A-Z]+)?$");
+  /** A name or an address with a port, which nobody takes for the time of day. */
+  private static final Pattern SERVER = Pattern.compile("(?=[^:]*[A-Za-z.])[\\w.-]+:\\d{2,5}");
   /** So often letters and digits follow each other in what a machine made. */
   private static final int LEAST_CHANGES = 4;
 
   /** Configuration files that the program opened by itself, not for a request. */
   private static final Set<Path> READ = ConcurrentHashMap.newKeySet();
   /** What Spring read from every kind of source, one for each application, with the references between them resolved. */
-  private static final List<WeakReference<Object>> ENVIRONMENTS = new CopyOnWriteArrayList<>();
-  private static volatile Settings last;
+  static final List<WeakReference<Object>> ENVIRONMENTS = new CopyOnWriteArrayList<>();
+  static volatile Settings last;
 
   private final long at = System.currentTimeMillis();
   private final Set<String> places = new LinkedHashSet<>();
+  /** Every server in there whose port is known, as a connection to it. */
+  private final Set<Connect> servers = new HashSet<>();
   private final Set<String> secrets = new HashSet<>();
 
   private Settings() {
     forEach((name, value) -> {
-      addPlaces(value, places);
+      if (name != null && NEIGHBOUR.matcher(name).find()) return;
+      addPlaces(value, places, servers);
       // The whole list of the directories with programs, too, as whoever starts another program hands it on.
       if (name != null && isPlace(value)) places.add(value);
       addSecrets(name, value, secrets);
@@ -156,6 +167,11 @@ final class Settings {
     return now().places;
   }
 
+  /** Whether the program was told of the server that {@code to} leads to. */
+  static boolean name(Connect to) {
+    return now().servers.contains(to.place());
+  }
+
   private static boolean isConfiguration(String file) {
     String name = file.toLowerCase(Locale.ROOT);
     for (String suffix : FILES) if (name.endsWith(suffix)) return true;
@@ -196,8 +212,8 @@ final class Settings {
     }
   }
 
-  /** Adds each web address in {@code text}, and each path that goes from the root through more than one directory. */
-  static void addPlaces(String written, Set<String> places) {
+  /** Adds each web address in {@code text}, each path that goes from the root through more than one directory, and each server. */
+  static void addPlaces(String written, Set<String> places, Set<Connect> servers) {
     // Some kinds of files write a colon or a slash with a backslash in front.
     String text = written.replace("\\:", ":").replace("\\/", "/");
     int from = 0;
@@ -205,6 +221,8 @@ final class Settings {
       if (at < text.length() && !isBetweenValues(text, at)) continue;
       String value = text.substring(from, at);
       if (isPlace(value)) places.add(value);
+      boolean isServer = SERVER.matcher(value).matches();
+      if (isServer || value.indexOf("://") > 0) servers.add(new Connect(isServer ? "tcp://" + value : value, null, false).place());
       from = at + 1;
     }
   }

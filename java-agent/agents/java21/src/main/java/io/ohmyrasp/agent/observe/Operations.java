@@ -97,7 +97,7 @@ public final class Operations {
         try {
           if (seen.isLoaders()) return null;
           Verdict verdict = Checkpoint.judge(seen);
-          if (seen.isAskedAnyway(verdict) || seen.isUnpacked(verdict)) verdict = Verdict.NOTHING;
+          if (seen.isUnpacked(verdict)) verdict = Verdict.NOTHING;
           seen.verdict = verdict;
           RequestContext asking = seen.request() instanceof Arrival arrival ? arrival.context() : request;
           seen.remember(verdict);
@@ -278,14 +278,18 @@ public final class Operations {
   public static void open(Object socket, SocketAddress address) {
     if (off() || !(address instanceof InetSocketAddress target)) return;
     OwnConnections.opened(socket, target);
-    // Nobody from outside is there.
-    RequestContext request = OhMyRaspHooks.currentRequest();
-    if (!request.active() && !Arrivals.any()) return;
     String host = Lookups.nameOf(target);
     String found = target.getAddress() == null ? null : target.getAddress().getHostAddress();
     // An address in numbers has many spellings, and a library may have looked up another one than the request holds.
     String url = "tcp://" + inUrl(found != null && Address.isNumeric(host) ? Address.plain(found) : host) + ':' + target.getPort();
-    judge(new Connect(url, found, false), null, request);
+    var connect = new Connect(url, found, false);
+    RequestContext request = OhMyRaspHooks.currentRequest();
+    if (!request.active() && !Arrivals.any()) {
+      // Nobody from outside is there. It is the program's own affair, such as its database.
+      Habits.add(connect);
+      return;
+    }
+    judge(connect, null, request);
     String sender = Redirects.senderTo(host, found, target.getPort(), socket, request);
     if (sender != null && !sender.equals(url)) redirect(sender, found == null ? host : found, request);
     quietly(() -> Redirects.opened(socket, url));
@@ -583,9 +587,16 @@ public final class Operations {
     if (!off() && made != null && text != null) Contents.read(made, text);
   }
 
+  /** The same, when the method that made it was given the text by {@link #evaluate}. */
+  public static void readAs(Object made) {
+    if (!off() && made != null) Contents.readAs(made);
+  }
+
   /** An engine works on what it made of a text. */
   public static void workOn(Object made) {
-    if (!off() && made != null && Contents.given(Content.Kind.EXPRESSION, Contents.readFrom(made)) instanceof Contents given) given.begin(sent());
+    if (off() || made == null) return;
+    String text = Contents.readFrom(made);
+    if (!text.isEmpty() && Contents.given(Content.Kind.EXPRESSION, text) instanceof Contents given) given.begin(sent());
   }
 
   /** The program writes something into an open file. What it is matters when this server or another program runs the file. */

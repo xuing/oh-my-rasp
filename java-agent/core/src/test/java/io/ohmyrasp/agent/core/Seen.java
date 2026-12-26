@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -21,6 +22,7 @@ final class Seen {
   private Request.From from = Request.From.FAR;
   private Request.Caller caller = Request.Caller.NOT_KNOWN;
   private boolean isAnswered;
+  private boolean isUsual;
   private boolean isCut;
   private int port;
   private Request.Cause cause = Request.Cause.NOT_KNOWN;
@@ -239,6 +241,12 @@ final class Seen {
     return this;
   }
 
+  /** The program does the same without being asked. */
+  Seen asUsual() {
+    isUsual = true;
+    return this;
+  }
+
   /** The program has a login, and the client did not pass it. */
   Seen byStranger() {
     caller = Request.Caller.STRANGER;
@@ -316,7 +324,7 @@ final class Seen {
     Request request = serving ? new Request.Known(sent(), caller, from, isAnswered, isCut, port, cause) : null;
     Verdict worst = null;
     for (Operation operation : operations) {
-      Verdict verdict = Judge.judge(new Observation.Known(operation, stack, silent, request, interpreted, literals, running));
+      Verdict verdict = Judge.judge(new Observation.Known(operation, stack, silent, request, interpreted, literals, running, isUsual));
       // The agent looks at a page only when these two say so.
       if (operation instanceof Show && verdict.action() != Action.ALLOW) assertTrue(sent().mayRun() && sent().mayShare(operation.texts().get(0)), "nobody looks at " + operation);
       if (worst == null || verdict.action().compareTo(worst.action()) > 0) worst = verdict;
@@ -346,6 +354,12 @@ final class Seen {
   void isAllowed() {
     Verdict verdict = judged();
     assertEquals(Action.ALLOW, verdict.action(), verdict::explain);
+  }
+
+  /** Whatever is said of the operation, it is not because of {@code text}, which the client sends as well. */
+  void isNotBlamedOn(String text) {
+    Verdict verdict = sends("form text", text).judged();
+    assertNotEquals(Author.OUTSIDE, verdict.author(), verdict::explain);
   }
 
   private void is(Action action, Choice choice) {

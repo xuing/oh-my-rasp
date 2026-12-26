@@ -9,6 +9,7 @@ import io.ohmyrasp.agent.fake.FakeRequest;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import io.ohmyrasp.agent.hook.ProgramTest;
 import java.lang.ref.Reference;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
@@ -233,9 +234,12 @@ class SurroundingsTest extends ProgramTest {
 
   /** The environment of Spring, which knows settings from anywhere. */
   public static final class Environment {
+    private static final Map<String, String> SETTINGS = Map.of("issuer", "http://10.0.0.8/issuer", "xxl.job.accessToken", "4f9c1e7a-8b02-4d6e-93a5",
+        "reindex.remote.allowlist", "10.0.0.21:80,search.example:9200", "REDIS_PORT_6379_TCP", "tcp://10.0.0.23:6379");
+
     public Object getPropertySources() { return List.of(this); }
-    public String[] getPropertyNames() { return new String[] {"issuer", "xxl.job.accessToken"}; }
-    public String getProperty(String name) { return name.equals("issuer") ? "http://10.0.0.8/issuer" : "4f9c1e7a-8b02-4d6e-93a5"; }
+    public String[] getPropertyNames() { return SETTINGS.keySet().toArray(new String[0]); }
+    public String getProperty(String name) { return SETTINGS.get(name); }
   }
 
   @Test
@@ -245,6 +249,30 @@ class SurroundingsTest extends ProgramTest {
     OhMyRaspHooks.afterSettings(environment);
     fetch("http://10.0.0.8/issuer", true);
     Reference.reachabilityFence(environment);
+  }
+
+  /** OpenSearch copies from another machine only when its own settings name that one. */
+  @Test
+  void aRequestMayChooseAServerThatTheSettingsName() {
+    var environment = new Environment();
+    connects("10.0.0.21", 80, false);
+    OhMyRaspHooks.afterSettings(environment);
+    connects("10.0.0.21", 80, true);
+    connects("10.0.0.8", 80, true);
+    // Another service of that machine is another matter, and so is what is asked there.
+    connects("10.0.0.21", 9200, false);
+    fetch("http://10.0.0.21/_cluster/settings", false);
+    // Kubernetes names every service in the neighbourhood like this. Nobody chose it for the program.
+    connects("10.0.0.23", 6379, false);
+    Reference.reachabilityFence(environment);
+  }
+
+  private void connects(String host, int port, boolean isNamed) {
+    serve(FakeRequest.get("/copy?from=http://" + host + ':' + port), () -> {
+      Executable connects = () -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(host, port));
+      if (isNamed) allowed(connects);
+      else refused(connects);
+    });
   }
 
   /** A scheduler hands a machine the script that it wants to run there. */

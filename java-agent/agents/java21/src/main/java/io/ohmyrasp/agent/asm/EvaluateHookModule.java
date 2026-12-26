@@ -83,7 +83,7 @@ final class EvaluateHookModule extends HookTable {
     given("beforeEvaluate(Ljava/lang/String;Ljava/lang/Object;)V", """
         velocity   org/apache/velocity/app/VelocityEngine                       Reader           evaluate
         velocity   org/apache/velocity/app/Velocity                             Reader           evaluate
-        velocity   org/apache/velocity/runtime/RuntimeInstance                  Reader           evaluate
+        velocity   org/apache/velocity/runtime/RuntimeInstance                  Reader           evaluate parse
         mvel       org/mvel2/MVEL                                               char[]           eval* compile*
         jexl       org/apache/commons/jexl2/UnifiedJEXL                         Reader           createTemplate
         jexl       org/apache/commons/jexl3/internal/TemplateEngine             Reader           createTemplate
@@ -114,7 +114,10 @@ final class EvaluateHookModule extends HookTable {
     after("org/beetl/core/resource/StringTemplateResource.<init>", READ, THIS, 0);
     after("com/github/jknack/handlebars/Handlebars.compileInline", READ, OBJECT, 0);
     after("org/stringtemplate/v4/ST.<init>", READ, THIS, new Argument("String", true));
+    // Velocity knows its text only while it reads it.
+    after("org/apache/velocity/runtime/RuntimeInstance.parse", "afterReading(Ljava/lang/Object;)V", OBJECT);
     for (String tree : new String[] {"ognl/Ognl.getValue", "ognl/Ognl.setValue"}) before(tree, WORKS, TREE);
+    before("org/apache/velocity/runtime/parser/node/SimpleNode.render", WORKS, THIS);
     before("com/jfinal/template/Template.render*", WORKS, THIS);
     before("*/pebble/template/PebbleTemplateImpl.evaluate", WORKS, THIS);
     before("org/beetl/core/statement/Program.execute", WORKS, new Field("res", "Lorg/beetl/core/Resource;"));

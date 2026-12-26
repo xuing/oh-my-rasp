@@ -2,10 +2,13 @@ package io.ohmyrasp.agent.observe;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import io.ohmyrasp.agent.core.Connect;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 
 class SettingsTest {
@@ -20,6 +23,8 @@ class SettingsTest {
             username: id
             url: jdbc:postgresql://db:5432/shop
         """, "http://localhost:8080/realms/shop", "jdbc:postgresql://db:5432/shop");
+    assertServers("url: jdbc:postgresql://db:5432/shop # since 12:30\nport:8080\nallow=10.0.0.5:9200,Search.example:9200\nsso: https://sso.example/login\nbackup: 10.0.0.6",
+        "tcp://db:5432", "tcp://port:8080", "tcp://10.0.0.5:9200", "tcp://search.example:9200", "tcp://sso.example:443");
     assertPlaces("sso.url=https\\://sso.example/login\ngit=/usr/bin/git # local", "https://sso.example/login", "/usr/bin/git");
     assertPlaces("<param-value>/srv/shop/files</param-value><url>http://10.0.0.5/x?a=1</url>", "/srv/shop/files", "http://10.0.0.5/x?a");
     assertPlaces("{\"home\": \"/opt/shop/data\", \"port\": 8080, \"sso\": \"https:\\/\\/sso.example\\/login\"}", "/opt/shop/data", "https://sso.example/login");
@@ -75,7 +80,13 @@ class SettingsTest {
 
   private static void assertPlaces(String text, String... expected) {
     var found = new LinkedHashSet<String>();
-    Settings.addPlaces(text, found);
+    Settings.addPlaces(text, found, new HashSet<>());
     assertEquals(List.of(expected), List.copyOf(found));
+  }
+
+  private static void assertServers(String text, String... expected) {
+    var found = new HashSet<Connect>();
+    Settings.addPlaces(text, new HashSet<>(), found);
+    assertEquals(Arrays.stream(expected).map(server -> new Connect(server, null, false)).collect(Collectors.toSet()), found);
   }
 }

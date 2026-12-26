@@ -59,7 +59,8 @@ class CustomersRulesTest extends ProgramTest {
         default -> OhMyRaspHooks.beforeEvaluate("ognl", "marker");
       }
     }));
-    assertEquals(List.of("mine block"), events());
+    // The agent only makes a note that nobody can say who chose the place to look up.
+    assertEquals(hook.equals("jndi") ? List.of("load_code log", "mine block") : List.of("mine block"), events());
   }
 
   @Test

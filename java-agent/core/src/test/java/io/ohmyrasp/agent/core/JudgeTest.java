@@ -648,7 +648,7 @@ class JudgeTest {
       String command = "${ex(\"cat /etc/shadow\")}";
       start("cat", "/etc/shadow").sends("form text", command).isBlocked(Choice.START_PROGRAM);
       start("cat", "/etc/shadow").sends("query q", "cat").sends("form text", command).isBlocked(Choice.START_PROGRAM);
-      start("cat", "/etc/shadow").sends("query q", "cat").isAllowed();
+      start("cat", "/etc/shadow").sends("query q", "cat").isRecorded(Choice.START_PROGRAM);
     }
 
     @Test
@@ -1271,6 +1271,63 @@ class JudgeTest {
       connect("file:/home/ci/.m2/woodstox.jar").sends("body", "<url>file:///home/ci/plugins/</url>").isAllowed();
       connect("file:/home/ci/.m2/woodstox.jar").sends("body", "<url>file:/home/ci/plugins/</url>").isAllowed();
       connect("gopher://192.0.2.7:6379/_INFO").sends("body", "<url>gopher://192.0.2.7:6379/_INFO</url>").isBlocked(Choice.CONNECT_INSIDE);
+    }
+
+    /** People also write about commands, servers and files. */
+    @Test
+    void sentencesChooseNothing() {
+      String text = "Take java and -jar to start it. We run it with java -Xmx2g -jar app.jar --port=81 on localhost, and curl -s http://localhost:81/health says yes. The settings are in ../conf/app.properties";
+      Supplier<List<Seen>> all = () -> List.of(start("java", "-Xmx512m", "-jar", "/srv/tools/remoting.jar"), start("sh", "-c", "cd /srv && /opt/java/bin/java -Xmx2g -jar /srv/x7.jar"),
+          load("rmi://localhost:39343/jmxrmi"), read("../conf/log4j2.properties"), write("/srv/bin/../conf/shop.properties"));
+      all.get().forEach(each -> each.byStranger().isNotBlamedOn(text));
+      all.get().forEach(each -> each.byUser().isNotBlamedOn(text));
+      start("hostname").byStranger().isNotBlamedOn("My hostname is not in the list");
+      start("id").byStranger().isNotBlamedOn("The video gives me an idea, and its id is 7");
+    }
+
+    /** A program cuts up what it was sent and passes on all of it, or takes the first. */
+    @Test
+    void listsAreHandedOver() {
+      for (String sent : List.of("-jar", "-jar /tmp/x.jar", "-ea -jar /tmp/x.jar", "-ea, -jar, /tmp/x.jar", "-jar to begin with", "options: -jar now", "\"-jar\" too", "and -jar", "a\n-jar\nb", "{\"options\": \"a -jar \"}")) {
+        start("java", "-ea", "-jar", "/tmp/x.jar").writes("java", "-ea").sends("form options", sent).byStranger().isBlocked(Choice.COMMAND_GRAMMAR);
+      }
+      start("find", "/srv", "a.txt", "-delete").writes("find", "/srv").sends("form names", "a.txt -delete").isBlocked(Choice.COMMAND_GRAMMAR);
+      for (String sent : List.of("hostname", "hostname and more", "run hostname", "<c>hostname</c>", "c: hostname now", "{\"c\": \"hostname\"}", "{c: hostname, d: 1}", "- hostname\n- a")) {
+        start("hostname").sends("body", sent).byStranger().isBlocked(Choice.START_PROGRAM);
+      }
+      // A program that is talked to picks out what it is about. Signs of a shell are no words, nor is an option with what it runs.
+      start("sh", "-c", "ping -c 1 192.0.2.7;id").writes("sh", "-c", "ping -c 1 ").sends("form text", "please ping 192.0.2.7;id now").isBlocked(Choice.COMMAND_GRAMMAR);
+      start("git", "clone", "--upload-pack=/tmp/x").writes("git", "clone").sends("form text", "please clone --upload-pack=/tmp/x now").isBlocked(Choice.COMMAND_GRAMMAR);
+    }
+
+    /** A timer starts the same command again, and a pool goes to its database. Whoever says a word of that has not asked for it. */
+    @Test
+    void doNotAskForWhatTheProgramDoesAnyway() {
+      String text = "On localhost it ran git fetch origin && git status, and now 1=1 is gone";
+      String asks = "select * from orders where 1=1 and name = ?";
+      for (boolean isUsual : new boolean[] {false, true}) {
+        var all = List.of(start("hostname").sends("form text", "hostname"), start("sh", "-c", "cd /srv && git fetch origin && git status").writes("sh", "-c").sends("form text", text),
+            connect("tcp://localhost:5432").sends("form text", text), connect("tcp://10.1.2.3:5432").sends("form host", "10.1.2.3"), sql(asks).sends("form text", text),
+            connect("tcp://10.1.2.4:9200").sends("form host", "http://10.1.2.4:9200"), connect("http://10.1.2.4:9200/_search?q=tea").sends("form text", "It runs at http://10.1.2.4:9200/ now"));
+        for (Seen each : all) {
+          if (isUsual) each.byStranger().asUsual().isAllowed();
+          else assertEquals(Action.BLOCK, each.byStranger().judged().action());
+        }
+      }
+    }
+
+    /** What the program does all day is not what he asks for: he gets the answer, or says what to do there. */
+    @Test
+    void whoeverSaysAllOfItAsksForIt() {
+      String page = "http://localhost:9200/_search";
+      connect(page).sends("form url", page).byStranger().asUsual().isBlocked(Choice.CONNECT_INSIDE);
+      for (String url : List.of(page, "http://localhost:9200?pretty")) connect("tcp://localhost:9200").sends("form url", url).byStranger().asUsual().isBlocked(Choice.CONNECT_INSIDE);
+      connect("http://169.254.169.254/latest").sends("form host", "169.254.169.254").byStranger().asUsual().isBlocked(Choice.CONNECT_INSIDE);
+      sql("select name, pw from users").sends("form q", "select name, pw from users").byStranger().asUsual().isBlocked(Choice.QUERY_GRAMMAR);
+      query(Language.LDAP, "(uid=*)").sends("form uid", "*").byStranger().asUsual().isBlocked(Choice.QUERY_GRAMMAR);
+      read("/etc/passwd").sends("query file", "/etc/passwd").byStranger().asUsual().isBlocked(Choice.READ_PRIVATE);
+      evaluate("a.b(1)").sends("form text", "a.b(1)").byStranger().asUsual().isBlocked(Choice.WRITE_CODE);
+      load("ldap://ldap:389/ou=people").sends("form server", "ldap://ldap:389/ou=people").byStranger().asUsual().isBlocked(Choice.LOAD_CODE);
     }
 
     @Test

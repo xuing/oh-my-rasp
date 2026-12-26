@@ -59,13 +59,15 @@ public final class Address {
     int from = hostStart(url);
     int to = from + host.length();
     if (host.isEmpty() || !part.covers(from, to) || part.isWordOf(url) && !isInside(host) && !isNumeric(host)) return false;
-    return part.known() == null || part.isAnywhere(url, end -> {
-      int behind = end + to - part.to();
-      int next = part.known().startsWith(".", behind) ? behind + 1 : behind;
-      if (next < part.known().length() && Character.isLetterOrDigit(part.known().charAt(next))) return false;
-      String port = port(part.known(), behind);
-      return port.isEmpty() || port.equals(port(url, to));
-    });
+    return part.known() == null || part.isAnywhere(url, end -> isHostOf(url, part.known(), end + to - part.to()));
+  }
+
+  /** Whether the host that ends in {@code text} at {@code end} is the one of the URL, which goes to the same port then. */
+  private static boolean isHostOf(String url, String text, int end) {
+    int next = text.startsWith(".", end) ? end + 1 : end;
+    if (next < text.length() && Character.isLetterOrDigit(text.charAt(next))) return false;
+    String port = port(text, end);
+    return port.isEmpty() || port.equals(port(url, hostStart(url) + host(url).length()));
   }
 
   /**
@@ -73,16 +75,25 @@ public final class Address {
    * address of a database has both, and what is said there is still up to the program.
    */
   static boolean isMoreThanHost(String url, Part part) {
+    return isMoreThanHost(url, part, true);
+  }
+
+  /** Whether the author of the part wrote what to ask the server that the URL leads to. */
+  static boolean hasPath(String url, Part part) {
+    return isMoreThanHost(url, part, false);
+  }
+
+  private static boolean isMoreThanHost(String url, Part part, boolean orProtocol) {
     String known = part.known();
     if (known == null) return true;
     return part.isAnywhere(url, end -> {
       int from = end + hostStart(url) - part.to();
       int to = behindPort(known, from + host(url).length());
-      if (isOfDatabase(known, from)) return false;
-      if (to + 1 < known.length() && known.charAt(to) == '/') return true;
+      if (!isHostOf(url, known, from + host(url).length()) || isOfDatabase(known, from)) return false;
+      if (to + 1 < known.length() && (known.charAt(to) == '/' || known.charAt(to) == '?') && UseFile.inPath(known.charAt(to + 1))) return true;
       // A name and a password may stand between the protocol and the host.
       for (int least = from - FARTHEST; from > 0 && from > least && UseFile.inPath(known.charAt(from - 1)) && known.charAt(from - 1) != '/'; ) from--;
-      return known.startsWith("://", from - 3) && !CONNECTIONS.contains(known.substring(Math.max(from - 6, 0), from - 3));
+      return orProtocol && known.startsWith("://", from - 3) && !CONNECTIONS.contains(known.substring(Math.max(from - 6, 0), from - 3));
     });
   }
 

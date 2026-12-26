@@ -18,7 +18,7 @@ class IndexTest {
   /** What of {@code text} was sent, each stretch after its place. */
   private List<String> found(String text, Look look) {
     var found = new ArrayList<String>();
-    index.ready().find(text, look, (source, from, to) -> found.add(source.place() + ": " + text.substring(from, to)));
+    index.ready().find(text, look, (source, from, to) -> true, (source, from, to) -> found.add(source.place() + ": " + text.substring(from, to)));
     return found;
   }
 

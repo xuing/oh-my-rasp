@@ -88,6 +88,13 @@ args = { text = "#set($x='') #set($rt=$x.class.forName('java.lang.Runtime')) $rt
 request = { uri = "/solr/demo/select", params = { wt = "velocity", "v.template.custom" = "#set($x='') #set($rt=$x.class.forName('java.lang.Runtime')) $rt.getRuntime().exec('id')" } }
 
 [[case]]
+name = "template-that-is-read-first-and-run-later"
+kind = "attack"
+op = "velocity.merge"
+args = { text = "#set($a = $person.class.forName('java.lang.Runtime')) $a" }
+request = { params = { page = "#set($a = $person.class.forName('java.lang.Runtime')) $a" } }
+
+[[case]]
 name = "text-that-becomes-part-of-a-template"
 kind = "attack"
 op = "velocity.render"

@@ -155,6 +155,17 @@ final class Places {
     return at < 0 || at >= text.length() || text.charAt(at) != '.' && !Part.isWordCharacter(text.charAt(at));
   }
 
+  /** Whether what ends at {@code to} in a path is a directory, and more follows. */
+  static boolean isDirectory(String path, int to) {
+    return to < path.length() && (isSeparator(path.charAt(to)) || isSeparator(path.charAt(to - 1)));
+  }
+
+  /** Whether a stretch of a path only leads from the root to a directory above the file or into the middle of a name, or only climbs. */
+  static boolean isAbove(String path, int from, int to) {
+    boolean goesOn = isDirectory(path, to) || to < path.length() && Part.isWordCharacter(path.charAt(to));
+    return goesOn && Address.host(path).isEmpty() && (isAbsolute(path.substring(from, to)) || Written.countWords(path, from, to) == 0);
+  }
+
   /** Whether a stretch of a path goes above the place it starts from. Two dots may be the end of a longer name. */
   static boolean climbs(String path, int from, int to) {
     boolean isInName = from > 0 && !isSeparator(path.charAt(from));
@@ -180,10 +191,10 @@ final class Places {
 
   /**
    * Whether the part decides which file the path leads to. It is the whole path, writes it from the root through more than
-   * one directory, or gives the file its name.
+   * one directory, leads out of the one it stands in, or gives the file its name.
    */
   static boolean choosesFile(String path, Part part) {
-    if (part.covers(0, path.length())) return true;
+    if (part.covers(0, path.length()) || climbs(path, part.from(), part.to())) return true;
     if (part.isWordOf(path)) return false;
     int name = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1;
     if (part.covers(name, path.length())) return true;

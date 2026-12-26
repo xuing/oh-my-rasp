@@ -226,7 +226,7 @@ class WrittenTest {
     assertEquals(Set.of("p2", "2026-12-25"), withName("2026-12-25"));
     assertEquals(Set.of("p2", "john.smith@example.org"), withName("john.smith@example.org"));
     // What only separates others says nothing.
-    assertEquals(Set.of("<a>\n    <b>", "<a>", "<b>", "p2"), withName("<a>\n    <b>"));
+    assertEquals(Set.of("<a>\n    <b>", "<a> <b>", "<a>", "<b>", "p2"), withName("<a>\n    <b>"));
     assertEquals(Set.of("<a> alice </a>", "<a>", "</a>", "alice", "p2"), withName("<a> alice </a>"));
     // A heading is no setting without a name, and the words of a list are words.
     assertEquals(Set.of("= orders", "p2"), withName("= Orders"));

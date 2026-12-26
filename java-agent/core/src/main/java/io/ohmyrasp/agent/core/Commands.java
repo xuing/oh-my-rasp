@@ -66,11 +66,14 @@ final class Commands {
         Token place = command.places.get(i);
         if (place == null || !part.touches(place.from(), place.to())) continue;
         String word = script.substring(place.from(), place.to());
+        int quote = place.kind() == Kind.LITERAL ? 1 : 0;
         if (i == line.program()) {
+          int from = place.from() + quote;
+          int to = Math.max(from, place.to() - quote);
           int next = tokens.at(place.to());
-          starts |= next == tokens.list().size() || !part.isByChance(script, tokens.text(tokens.list().get(next)));
+          boolean isByChance = next < tokens.list().size() && part.isByChance(script, tokens.text(tokens.list().get(next)));
+          starts |= !isByChance && Places.choosesFile(script.substring(from, to), part.within(from, to));
         } else if (line.isScript(i)) {
-          int quote = place.kind() == Kind.LITERAL ? 1 : 0;
           int from = place.from() + quote + (i == line.script() ? line.from() : 0);
           int to = Math.max(from, place.to() - quote);
           // The quotes may also stand behind the option, as in --command="ls a".

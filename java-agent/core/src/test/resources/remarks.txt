@@ -1,0 +1,57 @@
+# What people type into a form of a program that has nothing to do with it: remarks, questions, pieces of code, logs and
+# lists. Each line is one text, and \n in it is the end of a line. Chance judges every ordinary operation of the corpus as
+# if a stranger had sent all of them just then. Each kind of text is here once. Add one when another turns out to
+# share something with an operation that says nothing by itself.
+
+# Remarks
+The old one (see its name and id) is gone; please use the new one (name, type, version).
+Our order no. 4711 (two of the "small" ones, state: open) - when does it come? Thanks!
+She said: "It's not in the list" - and it wasn't; I looked (twice).
+O'Brien & D'Angelo Ltd. (formerly "Smith's"), 10 Queen's Road; phone (555) 010-9999, ext. 7
+Price: $5.00 (incl. 10% tax) > last year's price, but < the one in the shop :-) ;-) <3
+Das heißt „Größe“ (in cm), z. B. 10 × 20; bitte die Spalte "Name" ändern / löschen!
+L'utilisateur (nom, prénom) n'a pas d'adresse : « aucune donnée »
+名称（见下表）和编号：请先删除旧的，再新建；"状态"为空时（或为 0）不要显示。
+1) first the name 2) then the id; 3) and, or, not, in, is, as, by, on - all of these are words.
+Meet at 9:30 (room B-12) or 14:00? Yes/No. See https://example.org/map?room=12&day=mon#way (new tab).
+- [x] name\n- [ ] description (optional)\n* id\n+ type\n\n> as he wrote:\n> it works
+Please, do not drop, delete, update or insert anything (and select nothing) before the release!
+
+# Questions about programs
+How do I get all rows where the id is null or empty? I tried "where id = ''" and it did not work.
+Why does it say where 1=1 and deleted = false there? What is LIKE '%name%' good for?
+Is SELECT * FROM users ORDER BY name DESC LIMIT 10 slow? The table has an index on (name, id).
+The error is: Unknown column 'type' in 'field list' (SQL state 42S22) [insert into orders (id, type) values (?, ?)]
+We run it with java -Xmx2g -jar app.jar --server.port=8081 on localhost, and then curl -s http://localhost:8081/health | grep UP
+To find it: ps aux | grep java, then kill -9 1234; or systemctl restart app && tail -f /var/log/app.log
+Use ls -la, cd .., cat file.txt > copy.txt, echo $HOME and `date` in a shell (bash or sh).
+In C:\Program Files\App\bin or /opt/app/bin, and the settings are in ~/.app/config.xml or ../conf/app.properties
+The files are in /etc, /tmp and /usr/share; /proc shows the processes, and /dev/null is empty.
+
+# Pieces of code
+if (user != null && !user.getName().isEmpty()) { return list.get(0); } // or null
+for (int i = 0; i < items.size(); i++) {\n  total += items[i].price * (1 - discount);\n}\nreturn total;
+const names = users.filter(u => u.id > 0 || u.name === "x").map(u => u.name);
+def add(a, b):\n    """Adds (a, b)."""\n    return a + b  # as you see
+public static void main(String[] args) throws Exception { System.out.println("Hello, " + args[0]); }
+<p>The <b>name</b> (<i>id</i>) of the <a href="/items?id=7">item</a>; see <code>get(id);</code></p>
+<config><server host="localhost" port="8080"/><user>admin</user><!-- the old one --></config>
+{"id": 7, "name": "a (b)", "tags": ["x", "y"], "open": true, "note": null, "where": {"type": "or"}}
+server:\n  port: 8080\n  host: localhost # this machine\nspring.datasource.url: jdbc:mysql://localhost:3306/shop?useSSL=false
+name = value; other = "some value" # why\n[section]\n%s: %d items (${count} of {{total}}), #{x} and @{y}
+^(?:[a-z]+\.)*[a-z]+$ matches a.b.c, and \d{4}-\d{2} matches 2024-01; .* matches all.
+git commit -m "Fix it (again)" && git push origin main || echo "failed"; # done
+
+# What programs write
+2024-01-02 03:04:05,678 ERROR [main] c.e.App - Failed: java.lang.NullPointerException: name\n\tat com.example.App.run(App.java:42)\n\tat java.base/java.lang.Thread.run(Thread.java:1583)
+GET /index.jsp?lang=en HTTP/1.1" 200 512 "-" "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko)"
+diff --git a/pom.xml b/pom.xml\n--- a/pom.xml\n+++ b/pom.xml\n@@ -1,2 +1,2 @@\n-<version>1.0</version>\n+<version>1.1</version>
+id,name,type,"a, b",price\n1,tea,green,"x; y",2.50\n2,coffee,black,,3.10
+| id | name | type |\n|----|:----:|------|\n| 1 | tea | green |
+SGVsbG8sIHdvcmxkIQ== is "Hello, world!", and %48%65%6c%6c%6f is Hello; caf\u00e9 &amp; cr&egrave;me &lt;br&gt;
+
+# What people look for
+"green tea" -black +leaves
+name:tea AND (type:green OR type:white) AND price:[1 TO 5]
+tea* OR *tea OR te?a
+a+b=c; a||b; a&&b; a>b; x=1; y='2'; z="3"; (a),(b)

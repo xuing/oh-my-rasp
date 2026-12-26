@@ -5,6 +5,7 @@ import io.ohmyrasp.agent.core.Request.Input;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.IntPredicate;
+import java.util.regex.Pattern;
 
 /**
  * A stretch of an operation's text with one author.
@@ -14,6 +15,8 @@ import java.util.function.IntPredicate;
  * @param place where that text came from, or null
  */
 public record Part(Author author, int from, int to, String known, String place) {
+  /** Words, names and options without a value. */
+  private static final Pattern WORDS = Pattern.compile("[\\w.+:-]+(?: [\\w.+:-]+)*");
 
   /**
    * Splits {@code text}, which is text number {@code index} of the operation, by author. Every character belongs to the
@@ -28,7 +31,10 @@ public record Part(Author author, int from, int to, String known, String place) 
     Look look = operation.look(index);
     boolean shared = look == Look.STRETCHES || look == Look.WHOLE;
     var known = new Part[text.length()];
-    if (seen.request() instanceof Request request) request.index().find(text, look, (input, from, to) -> mark(known, sent(operation, text, input, from, to)));
+    if (seen.request() instanceof Request request) {
+      request.index().find(text, look, picks(operation, index, text), (input, from, to) -> mark(known, sent(operation, text, input, from, to)));
+      if (operation instanceof Query query) for (Part statement : query.statements(request.index().statements())) mark(known, statement);
+    }
     var operand = new Operand(text);
     Author rest = Author.UNKNOWN;
     if (seen.content() instanceof Content content) {
@@ -45,6 +51,10 @@ public record Part(Author author, int from, int to, String known, String place) 
     boolean isNobodys = rest == Author.UNKNOWN && operation.isCode(index) && parts.stream().anyMatch(part -> part.author == Author.UNKNOWN)
         && parts.stream().allMatch(part -> part.author == Author.UNKNOWN || part.author == Author.PROGRAM && part.isWordOf(text));
     return isNobodys ? List.of(new Part(rest, 0, text.length(), null, null)) : parts;
+  }
+
+  private static Index.Picks picks(Operation operation, int index, String text) {
+    return (source, from, to) -> operation.mayBePicked(index, text, new Part(Author.OUTSIDE, from, to, source.text(), source.place()));
   }
 
   /** What stands in {@code text} and was sent. Whoever wrote only the beginning of a word in a query did not write that word. */
@@ -77,20 +87,19 @@ public record Part(Author author, int from, int to, String known, String place) 
     boolean isBetter = false;
     int explained = 0;
     Draft draft = null;
+    Tokens tokens = Tokens.of(query.text(), query.language());
     for (Part part : parts) {
       if (part.author != Author.OUTSIDE || part.from < explained || query.decidedBy(0, part) == null || query.isAll(query.text(), part)) continue;
-      Part better = draft == null ? null : draft.explain(part);
+      Part better = draft == null ? null : draft.translation(tokens, part);
       if (better == null) {
         for (Input input : sent.around(Index.fold(part.known))) {
-          draft = new Draft(Tokens.of(query.text(), query.language()), input);
-          better = draft.explain(part);
+          draft = new Draft(input, query.language());
+          better = draft.translation(tokens, part);
           if (better != null) break;
         }
       }
       if (better == null) return isBetter;
       mark(known, better);
-      // Whoever explains something by a statement of his answers for the statement.
-      if (draft.statement() instanceof Part statement) mark(known, statement);
       explained = better.to;
       isBetter = true;
     }
@@ -104,7 +113,7 @@ public record Part(Author author, int from, int to, String known, String place) 
   static List<Part> each(String text, int index, Observation seen) {
     var parts = new ArrayList<Part>();
     Look look = seen.operation().isCode(index) ? Look.VALUES : seen.operation().look(index);
-    seen.request().index().findEach(text, look, (input, from, to) -> parts.add(sent(seen.operation(), text, input, from, to)));
+    seen.request().index().findEach(text, look, picks(seen.operation(), index, text), (input, from, to) -> parts.add(sent(seen.operation(), text, input, from, to)));
     if (parts.isEmpty()) return parts;
     // Here too the program wrote what its own strings explain as well.
     var explained = new int[text.length()];
@@ -197,6 +206,25 @@ public record Part(Author author, int from, int to, String known, String place) 
   }
 
   /**
+   * Whether the author only mentions these words of the command {@code text}, as people do in a sentence, between two others.
+   * Whoever hands over a list of words hands over the one behind them too, with which the command goes on in {@code rest} then,
+   * and a program that takes one out of the list takes the first.
+   */
+  boolean isMentioned(String text, String rest) {
+    String words = Index.fold(text.substring(from, to).trim());
+    if (!WORDS.matcher(words).matches()) return false;
+    for (int at = known.indexOf(words), end; at >= 0; at = known.indexOf(words, at + 1)) {
+      if (!Operand.isApart(known, at, words.length())) continue;
+      end = at + words.length();
+      if (at < 2 || !isWordCharacter(known.charAt(at - 2)) || known.charAt(at - 1) != ' ' || end + 1 >= known.length() || known.charAt(end) != ' ') return false;
+      int next = end + 1;
+      while (next < known.length() && known.charAt(next) > ' ' && "\"'<&".indexOf(known.charAt(next)) < 0) next++;
+      if (Operand.standsIn(Index.fold(rest), known.substring(end + 1, next))) return false;
+    }
+    return true;
+  }
+
+  /**
    * Whether this is the name of a program in {@code text} by chance. Who chose the program brought its arguments too, and
    * {@code next} is the first one.
    */
@@ -232,6 +260,12 @@ public record Part(Author author, int from, int to, String known, String place) 
 
   boolean covers(int from, int to) {
     return this.from <= from && to <= this.to;
+  }
+
+  /** Whether all that stands between the two places is a single word. */
+  static boolean isWord(String text, int from, int to) {
+    while (from < to && isWordCharacter(text.charAt(from))) from++;
+    return from == to;
   }
 
   static boolean isWordCharacter(char c) {

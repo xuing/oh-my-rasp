@@ -26,6 +26,11 @@ public interface Observation {
   /** What is being interpreted right now, or null when we know of nothing. */
   Content content();
 
+  /** Whether the program does the same without being asked, too: it asked this before, started this, went there or was told to. */
+  default boolean isUsual() {
+    return false;
+  }
+
   /** The strings written in the code that is on the stack. */
   Iterable<String> literals();
 
@@ -38,7 +43,7 @@ public interface Observation {
    * @param silent the calls whose caller does not hold the name, each as {@link #call} writes it
    */
   record Known(Operation operation, List<Frame> stack, Set<String> silent, Request request, Content content, List<String> literals,
-      List<String> runningLiterals) implements Observation {
+      List<String> runningLiterals, boolean isUsual) implements Observation {
     @Override
     public boolean holdsNameOf(Frame called, Frame caller) {
       return !silent.contains(call(called, caller));

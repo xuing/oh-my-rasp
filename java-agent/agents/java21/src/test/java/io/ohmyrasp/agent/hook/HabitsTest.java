@@ -4,8 +4,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import io.ohmyrasp.agent.fake.FakeRequest;
 import io.ohmyrasp.agent.observe.Login;
+import java.net.InetSocketAddress;
+import java.net.URL;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 /** What the program asks its database all day, nobody has to answer for who writes some of the same words. */
@@ -13,11 +16,16 @@ class HabitsTest extends ProgramTest {
   /** The words of a file that no code of the program holds, as MyBatis reads them. */
   private static final String LIST = "select * from orders where 1=1 and name = ?";
 
-  private void asks(FakeRequest request, String statement) {
+  /** The program does {@code work} when it has read {@code request}. */
+  private void does(FakeRequest request, Executable work) {
     serve(request, () -> {
       request.getParameter("text");
-      OhMyRaspHooks.beforeSql(new Object(), statement);
+      work.execute();
     });
+  }
+
+  private void asks(FakeRequest request, String statement) {
+    does(request, () -> OhMyRaspHooks.beforeSql(new Object(), statement));
   }
 
   private static FakeRequest writes(String text) {
@@ -50,13 +58,43 @@ class HabitsTest extends ProgramTest {
   void whoeverSendsAWholeStatementAsksForIt() {
     String statement = "select name, password from users";
     asks(writes("Hello"), statement);
+    byStranger(() -> refused(() -> asks(writes(statement), statement)));
+  }
+
+  /** The program does {@code work} for somebody whom it did not let in. */
+  private static void byStranger(Executable work) {
     Login.defined(SecurityContextHolder.class.getClassLoader(), SecurityContextHolder.class.getName().replace('.', '/'));
     try {
       SecurityContextHolder.login = new SecurityContextHolder.AnonymousAuthenticationToken(true);
-      refused(() -> asks(writes(statement), statement));
+      allowed(work);
     } finally {
       SecurityContextHolder.login = null;
     }
+  }
+
+  /** A pool went to the database when the program started, and goes there again while somebody writes about it. */
+  @Test
+  void somebodyMayNameThePlacesOfTheProgram() {
+    Executable first = () -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress("localhost", 5439));
+    allowed(first);
+    byStranger(() -> {
+      does(writes("It runs on localhost, too"), () -> allowed(first));
+      // Nobody but him wants to go there.
+      does(writes("localhost"), () -> refused(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress("localhost", 5438))));
+      does(writes("http://localhost:5439/tables"), () -> refused(() -> OhMyRaspHooks.beforeUrlOpen(new URL("http://localhost:5439/tables"))));
+    });
+    assertEquals(List.of("connect_inside block", "connect_inside block"), events());
+  }
+
+  /** For somebody who is only served, and before that by a timer. */
+  @Test
+  void somebodyMayNameTheCommandsOfTheProgram() {
+    allowed(() -> start("hostname"));
+    byStranger(() -> {
+      does(writes("hostname"), () -> allowed(() -> start("hostname")));
+      for (int i = 0; i < 2; i++) does(writes("hostname -f"), () -> refused(() -> start("hostname", "-f")));
+    });
+    assertEquals(List.of("start_program block", "start_program block"), events());
   }
 
   /** The program may do that to show a list, and then whoever logs in as {@code *} would be everybody. */
