@@ -357,6 +357,20 @@ before the hooked code existed). `never`: not reported.
 | `us.springett:alpine-server` | 2.0.0 | 9 |
 | `us.springett:alpine-server` | 3.0.1 | 9 |
 | `us.springett:alpine-server` | 3.11.0 | 10 |
+| `org.glassfish.jersey.core:jersey-server` | 2.0 | 1 |
+| `org.glassfish.jersey.core:jersey-server` | 2.48 | 1 |
+| `org.glassfish.jersey.core:jersey-server` | 3.1.12 | 1 |
+| `org.glassfish.jersey.core:jersey-server` | 4.0.3 | 1 |
+| `org.apache.cxf:cxf-rt-frontend-jaxrs` | 2.7.18 | 9 |
+| `org.apache.cxf:cxf-rt-frontend-jaxrs` | 3.5.11 | 12 |
+| `org.apache.cxf:cxf-rt-frontend-jaxrs` | 4.2.5 | 13 |
+| `org.jboss.resteasy:resteasy-jaxrs` | 3.0.8.Final | 6 |
+| `org.jboss.resteasy:resteasy-jaxrs` | 3.11.2.Final | 6 |
+| `org.jboss.resteasy:resteasy-core` | 4.0.0.Final | 6 |
+| `org.jboss.resteasy:resteasy-core` | 4.7.10.Final | 2 |
+| `org.jboss.resteasy:resteasy-core` | 6.2.20.Final | 2 |
+| `io.quarkus.resteasy.reactive:resteasy-reactive` | 1.11.0.Final | 1 |
+| `io.quarkus.resteasy.reactive:resteasy-reactive` | 2.12.0.Final | 1 |
 | `org.neo4j:neo4j-bolt` | 5.26.35 | 2 |
 | `org.neo4j:neo4j-bolt` | 2026.11.0 | 2 |
 | `org.eclipse.jetty:jetty-server` | 9.4.57.v20241219 | 13 |
@@ -507,6 +521,8 @@ signature); each is a place to check that the hook still covers what it did.
 | `org.apache.commons:commons-compress` | 1.28.0 | 1.4.1 1.21 | `org/apache/commons/compress/archivers/examples/Expander.lambda$expand$3`<br>`org/apache/commons/compress/archivers/examples/Expander.lambda$expand$5` |
 | `org.apache.commons:commons-jexl` | 2.1.1 | 2.0.1 | `org/apache/commons/jexl2/UnifiedJEXL.createTemplate` |
 | `org.apache.commons:commons-text` | 1.9 1.15.0 | 1.2 | `org/apache/commons/text/StringSubstitutor.resolveVariable` |
+| `org.apache.cxf:cxf-rt-frontend-jaxrs` | 3.5.11 4.2.5 | 2.7.18 | `org/apache/cxf/jaxrs/impl/HttpServletRequestFilter.getParameter`<br>`org/apache/cxf/jaxrs/impl/HttpServletRequestFilter.getParameterMap`<br>`org/apache/cxf/jaxrs/impl/HttpServletRequestFilter.getParameterValues` |
+| `org.apache.cxf:cxf-rt-frontend-jaxrs` | 4.2.5 | 2.7.18 3.5.11 | `org/apache/cxf/jaxrs/provider/RequestDispatcherProvider$HttpServletRequestFilter.getParameterValues` |
 | `org.apache.derby:derby` | 10.10.2.0 | 10.17.1.0 | `org/apache/derby/jdbc/AutoloadedDriver.connect`<br>`org/apache/derby/jdbc/Driver20.connect`<br>`org/apache/derby/jdbc/EmbeddedDriver.connect`<br>`org/apache/derby/jdbc/InternalDriver.connect` |
 | `org.apache.derby:derby` | 10.17.1.0 | 10.10.2.0 | `org/apache/derby/iapi/jdbc/AutoloadedDriver.connect`<br>`org/apache/derby/iapi/jdbc/InternalDriver.connect` |
 | `org.apache.dubbo:dubbo-common` | 2.7.23 | 3.3.8 | `org/apache/dubbo/common/utils/PojoUtils.realize0` |
@@ -547,6 +563,7 @@ signature); each is a place to check that the hook still covers what it did.
 | `org.hibernate:hibernate-core` | 5.2.18.Final 5.6.15.Final | 4.3.11.Final 5.0.12.Final | `org/hibernate/engine/spi/SessionDelegatorBaseImpl.createQuery`<br>`org/hibernate/internal/AbstractSharedSessionContract.createQuery` |
 | `org.hibernate:hibernate-core` | 5.6.15.Final | 4.3.11.Final 5.0.12.Final 5.2.18.Final | `org/hibernate/engine/spi/SessionLazyDelegator.createQuery` |
 | `org.hsqldb:hsqldb` | 2.7.4 | 2.3.4 | `org/hsqldb/jdbc/JDBCStatement.executeLargeUpdate` |
+| `org.jboss.resteasy:resteasy-core` | 4.0.0.Final | 4.7.10.Final 6.2.20.Final | `org/jboss/resteasy/util/HttpServletRequestDelegate.getParameter`<br>`org/jboss/resteasy/util/HttpServletRequestDelegate.getParameterMap`<br>`org/jboss/resteasy/util/HttpServletRequestDelegate.getParameterValues`<br>`org/jboss/resteasy/util/HttpServletRequestDelegate.getRequestDispatcher` |
 | `org.jruby:jruby-core` | 9.4.16.1 10.1.3.1 | 1.7.27 | `jnr/posix/BaseNativePOSIX.posix_spawnp`<br>`org/jruby/embed/osgi/OSGiIsolatedScriptingContainer$BundleGetResources.loadClass`<br>`org/jruby/util/ClassesLoader.loadClass`<br>`org/jruby/util/OneShotClassLoader.loadClass`<br>and 1 more |
 | `org.mariadb.jdbc:mariadb-java-client` | 2.7.11 | 3.5.11 | `org/mariadb/jdbc/Driver.connect`<br>`org/mariadb/jdbc/MariaDbConnection.prepareCall`<br>`org/mariadb/jdbc/MariaDbConnection.prepareStatement`<br>`org/mariadb/jdbc/MariaDbDatabaseMetaData.executeQuery`<br>and 5 more |
 | `org.mariadb.jdbc:mariadb-java-client` | 3.5.11 | 2.7.11 | `org/mariadb/jdbc/BasePreparedStatement.addBatch`<br>`org/mariadb/jdbc/BasePreparedStatement.execute`<br>`org/mariadb/jdbc/BasePreparedStatement.executeLargeUpdate`<br>`org/mariadb/jdbc/BasePreparedStatement.executeQuery`<br>and 10 more |

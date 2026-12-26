@@ -154,32 +154,30 @@ class CallerTest extends ProgramTest {
     assertEquals(Caller.NOT_KNOWN, OhMyRaspHooks.currentRequest().caller());
   }
 
-  /** A request as a filter on JAX-RS gets it, with the property that Dependency-Track 4 has for whoever sent it, and the user whom other programs keep there. */
-  public record Filtered(Object property, Object user) {
+  /** What a filter gives JAX-RS when it knows for whom a request is. */
+  public record ForSomebody(Object getUserPrincipal) {}
+
+  /** The request as a filter of Dependency-Track 4 sees it. */
+  public record Filtered(Object property) {
     public Object getProperty(String name) {
       return name.equals("Principal") ? property : null;
     }
-
-    public Filtered getSecurityContext() {
-      return this;
-    }
-
-    public Object getUserPrincipal() {
-      return user;
-    }
   }
 
-  /** The filter may let somebody pass who shows nothing, and openHAB has a context for him, too, but with no user in it. */
+  /** Many products have a filter of their own on JAX-RS that looks for a key or a token, and the server knows nothing of that. */
   @Test
-  void theFilterOfAnApiKnowsHim() {
-    for (var known : List.of(new Filtered("a key", null), new Filtered(null, "cleo"))) {
-      serve(page(), () -> {
-        OhMyRaspHooks.afterApiLogin(new Filtered(null, null));
-        assertEquals(Caller.NOT_KNOWN, client().caller());
-        OhMyRaspHooks.afterApiLogin(known);
-        assertEquals(Caller.LET_IN, client().caller());
-      });
-    }
+  void aFilterOfAProgramSaysForWhomARequestIs() {
+    serve(page(), () -> {
+      OhMyRaspHooks.beforeSecurityContext(new ForSomebody(null));
+      OhMyRaspHooks.afterDependencyTrackLogin(new Filtered(null));
+      assertEquals(Caller.NOT_KNOWN, client().caller());
+      OhMyRaspHooks.beforeSecurityContext(new ForSomebody("cleo"));
+      assertEquals(Caller.LET_IN, client().caller());
+    });
+    serve(page(), () -> {
+      OhMyRaspHooks.afterDependencyTrackLogin(new Filtered("a key"));
+      assertEquals(Caller.LET_IN, client().caller());
+    });
     assertEquals(Caller.NOT_KNOWN, caller(page()));
   }
 
