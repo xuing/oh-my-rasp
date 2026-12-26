@@ -25,8 +25,8 @@ final class Cleaned {
   private static final int GOES_ON = 1 << 3;
   /** To take up a value costs as much as so many steps through its letters. */
   private static final int VALUE = 1 << 4;
-  /** What many programs take out when they want no markup in a text. */
-  private static final Pattern TAG = Pattern.compile("<[^>]*>");
+  /** What many programs take out when they want no markup in a text. One that does not end is the last, so nobody looks twice. */
+  private static final Pattern TAG = Pattern.compile("<[^>]*>?");
 
   /**
    * A value from its first word to its last, and the signs around them from {@code first} to {@code last}.
@@ -48,7 +48,7 @@ final class Cleaned {
     if (last - first > LONGEST) return;
     addWords(source, first, last);
     String text = source.text().substring(first, last);
-    // Whatever begins in front of the last sign also ends there, or many of them would take too long.
+    // What begins behind the last end of one is no tag.
     int end = text.lastIndexOf('>') + 1;
     if (end == 0) return;
     // Some leave a blank there, and any sign may be gone as well.
