@@ -33,8 +33,6 @@ public record Query(String text, Language language) implements Operation {
   private static final Pattern HARMLESS = Pattern.compile("(?i)(?:/\\*\\*/ )*(?:select|values) \\?(?: from [\\w$]+(?: \\. \\w+)?)?(?: ;)?|(?:count|sum|min|max|avg) \\( (?:\\*|\\?|\\w+(?: \\. \\w+)?) \\)|now \\( \\)|(?:(?:[<>=!~]|not|is|in|between|regexp|[ir]?like)(?: |$))++(?:null)?");
   /** Takes away what stands behind it. */
   private static final Pattern BEGINS_A_COMMENT = Pattern.compile("[^-#/*](?:#|--|/\\*)");
-  /** What stands in front of the filters that a directory puts together. */
-  private static final List<String> BEFORE_A_FILTER = List.of("&", "|", "!");
 
   @Override
   public List<String> texts() {
@@ -78,11 +76,10 @@ public record Query(String text, Language language) implements Operation {
     if (part.covers(0, text.length())) return true;
     Tokens tokens = Tokens.of(text, language);
     if (!tokens.areClosed(part)) return false;
-    int first = tokens.behindComments(tokens.at(part.from()));
-    int behind = tokens.at(part.to());
     // Whoever may write a filter between parentheses of the program leaves out his own.
-    boolean isInside = language == Language.LDAP && first > 0 && behind < tokens.list().size() && tokens.is(first - 1, '(') && tokens.is(behind, ')');
-    return isInside || mayBegin(tokens, first);
+    if (language == Language.LDAP && text.startsWith("(", part.from() - 1) && text.startsWith(")", part.to())) return true;
+    int first = tokens.behindComments(tokens.at(part.from()));
+    return first < tokens.list().size() && mayBegin(tokens, first);
   }
 
   /** The words that a text about databases shares with a statement do not make it another one. A star asks a directory for everybody. */
@@ -108,22 +105,21 @@ public record Query(String text, Language language) implements Operation {
   /** What stands in the text and is a whole statement of somebody, with the places filled in that he left open. */
   List<Part> statements(List<Draft> sent) {
     var found = new ArrayList<Part>();
-    Tokens tokens = sent.isEmpty() ? null : Tokens.of(text, language).withoutComments();
-    for (int first = 0; tokens != null && first < tokens.list().size(); first++) {
-      if (!mayBegin(tokens, first)) continue;
-      for (Draft draft : sent) if (draft.statement(tokens, first) instanceof Part statement) found.add(statement);
+    if (sent.isEmpty()) return found;
+    Tokens tokens = Tokens.of(text, language).withoutComments();
+    var query = new Draft.Comparison(tokens);
+    for (int first = 0; first < tokens.list().size(); first++) {
+      if (mayBegin(tokens, first)) for (Draft draft : sent) if (query.statement(draft, first) instanceof Part statement) found.add(statement);
     }
     return found;
   }
 
   /** Whether token number {@code first} is the beginning of a whole query, or of one in another, and can be nothing else. */
   static boolean mayBegin(Tokens tokens, int first) {
-    if (first >= tokens.list().size()) return false;
-    int before = first - 1;
-    if (tokens.language() == Language.LDAP) {
-      return tokens.is(first, '(') && (before < 0 || tokens.is(before, '(') || tokens.is(before, ')') || BEFORE_A_FILTER.contains(tokens.text(tokens.list().get(before)).trim()));
-    }
+    // In a value of a filter nobody may write one.
+    if (tokens.language() == Language.LDAP) return tokens.is(first, '(');
     if (!tokens.isOneOf(first, STATEMENTS)) return false;
+    int before = first - 1;
     // Programs write there who asked.
     while (before >= 0 && tokens.isComment(before)) before--;
     boolean isInside = before >= 0 && tokens.is(before, '(');

@@ -177,6 +177,12 @@ class IndexTest {
   }
 
   @Test
+  void aPieceIsFoundWhereverItStandsInWhatWasSent() {
+    for (String text : List.of("b = 5", "b = 5 and c = 6", "a = 4 and b = 5", "b = 6", "a = 4 and b = 6")) index.add("a", text);
+    assertEquals(List.of("b = 5", "b = 5 and c = 6", "a = 4 and b = 5"), index.around("b = 5").stream().map(Input::text).toList());
+  }
+
+  @Test
   void valuesThatBeginAlikeCostNoMoreThanOthers() {
     assertQuick("values that begin alike", () -> {
       for (int i = 0; i < 30_000; i++) index.add("a", "x".repeat(64) + i);

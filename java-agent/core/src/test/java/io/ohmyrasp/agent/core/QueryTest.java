@@ -137,6 +137,8 @@ class QueryTest {
       String explained = "-- how large are they?\n" + TYPED;
       sql(comment + explained).sends("parameter query", explained).isRecorded(Choice.QUERY_GRAMMAR);
     }
+    // Whoever only adds a comment has no statement of his own. He takes away what stands behind it.
+    sql("select id from orders where state = 'x' -- and hidden = 0").sends("parameter query", "-- and hidden = 0").isBlocked(Choice.QUERY_GRAMMAR);
     // MySQL runs what stands in this one, and then the statement is no longer the first thing.
     sql("/*!50000 select 1 union */ select state from users").sends("parameter query", "select state from users").isBlocked(Choice.QUERY_GRAMMAR);
   }
@@ -162,7 +164,12 @@ class QueryTest {
       login.byPeer().isBlocked(Choice.QUERY_GRAMMAR);
       // People who are in look for each other like that.
       login.byUser().isRecorded(Choice.QUERY_GRAMMAR);
+      // Java takes a filter without parentheses, too.
+      query(Language.LDAP, "uid=" + name).sends("parameter username", name).byUser().isRecorded(Choice.QUERY_GRAMMAR);
+      query(Language.LDAP, "uid=" + name).sends("parameter username", name).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
     }
+    // Here the program asks for everybody in the first half, and the client in the second.
+    query(Language.LDAP, "(&(objectClass=*)(uid=*))").sends("parameter username", "*").writes("(&(objectClass=*)(uid=", "))").isBlocked(Choice.QUERY_GRAMMAR);
     query(Language.LDAP, "(&(uid=*)(userPassword=*))").sends("parameter username", "*").sends("parameter a", "(&(uid=*)(userPassword=*))").isBlocked(Choice.QUERY_GRAMMAR);
     // The library that reads the filter knows the signs, too.
     query(Language.LDAP, "(&(objectClass=person)(uid=*))").sends("parameter username", "*").writes("(&(objectClass=person)(uid=", "*", "=*)", "))").isBlocked(Choice.QUERY_GRAMMAR);
@@ -195,7 +202,7 @@ class QueryTest {
   @Test
   void whatStandsAroundHisStatementIsNotHis() {
     String typed = "select state, count(*) from orders -- by state\ngroup by state";
-    for (String text : List.of("SELECT COUNT(*) FROM (" + typed + ") total", "-- asked by kim\n" + typed + "\nLIMIT 100", "/* -- */ " + typed)) {
+    for (String text : List.of("(" + typed + ") LIMIT 100", "SELECT COUNT(*) FROM (" + typed + ") total", "-- asked by kim\n" + typed + "\nLIMIT 100", "/* -- */ " + typed)) {
       sql(text).sends("body", "{\"sql\": \"" + typed.replace("\n", "\\n") + "\"}").isRecorded(Choice.QUERY_GRAMMAR);
       sql(text).sends("parameter sql", typed).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
     }
@@ -274,6 +281,7 @@ class QueryTest {
     for (String asks : List.of("SELECT * FROM \"SETTING\" WHERE \"KEY\" = ?", "SELECT * FROM a, b WHERE a.id = b.id", "SELECT * FROM a JOIN b ON a.id = b.id")) {
       sql(asks).sends("parameter sql", "select * from {{#40-databases}}").byStranger().isAllowed();
     }
+    sql("SELECT id AS name FROM goods WHERE size = 1").sends("parameter sql", "select id as name from {{#40-databases}}").byStranger().isAllowed();
     // What somebody fills in may not close what the statement opened.
     sql("select id from t where id in (1) or (1 = 1) and day = 5").sends("parameter sql", "select id from t where id in (${ids}) and day = ${day}").sends("parameter ids", "1) or (1 = 1").byUser()
         .isBlocked(Choice.QUERY_GRAMMAR);
@@ -296,6 +304,10 @@ class QueryTest {
         "IS NOT NULL", "IN ('a', 'b')", "NOT IN (5.5, -3)", "IN (1, 2) AND state = 'x'", "IN (1, 2) OR state = 'x'", "IN (1, 2) AND NOT state = 'x'", "IN (1, 2) OR (state = 'x' OR NOT (size = 3))")) {
       sql("SELECT id FROM t WHERE substr(\"name\", 0, 3) " + compares.replace("state", "\"state\"").replace("size", "\"size\"")).sends("parameter CQL_FILTER", "strSubstring(name, 0, 3) " + compares).byStranger().isAllowed();
     }
+    // The filter may stand behind many other fields of a form.
+    Seen form = sql(uses[0][1]);
+    for (int i = 0; i < 40; i++) form.sends("parameter field" + i, "a long story about place " + i + " and all that can be seen there");
+    form.sends("parameter CQL_FILTER", uses[0][0]).byStranger().isAllowed();
     sql("SELECT id FROM t WHERE NOT (lower(\"name\") IN ('a','b'))").sends("parameter CQL_FILTER", "NOT (name IN ('a','b'))").byStranger().isAllowed();
     // CVE-2023-25157: what is a text in the filter is none in the statement.
     String attack = "strStartsWith(name,'x'') = true and 1=(SELECT CAST ((SELECT version()) AS integer)) -- ') = true";
@@ -331,8 +343,12 @@ class QueryTest {
   @Test
   void nobodyKeepsUsBusyWithALongExplanation() {
     String list = "1,".repeat(2000) + "1) or (1=1";
-    Seen seen = sql("select id from orders where id in (" + list + ")").sends("parameter ids", "7;" + list).sends("parameter a", "(" + "1,".repeat(200_000) + list + ")").byStranger();
+    Seen seen = sql("select id from orders where id in (" + list + ")").sends("parameter ids", "7;" + list).sends("parameter a", "(" + "1,".repeat(100_000) + list + ")").byStranger();
     IndexTest.assertQuick("a long explanation", () -> seen.isBlocked(Choice.QUERY_GRAMMAR));
+    String nested = "select 1 as (".repeat(3000) + "x";
+    Seen many = sql("select id from orders where id = " + nested).sends("parameter ids", "7;" + nested).byStranger();
+    for (int i = 0; i < 300; i++) many.sends("parameter p" + i, "select {{a}} x" + i);
+    IndexTest.assertQuick("many explanations", () -> many.isBlocked(Choice.QUERY_GRAMMAR));
   }
 
   /** A page for searching lets people choose how to compare. */

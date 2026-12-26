@@ -87,14 +87,14 @@ public record Part(Author author, int from, int to, String known, String place) 
     boolean isBetter = false;
     int explained = 0;
     Draft draft = null;
-    Tokens tokens = Tokens.of(query.text(), query.language());
+    var words = new Draft.Comparison(Tokens.of(query.text(), query.language()));
     for (Part part : parts) {
       if (part.author != Author.OUTSIDE || part.from < explained || query.decidedBy(0, part) == null || query.isAll(query.text(), part)) continue;
-      Part better = draft == null ? null : draft.translation(tokens, part);
+      Part better = draft == null ? null : words.translation(draft, part);
       if (better == null) {
         for (Input input : sent.around(Index.fold(part.known))) {
           draft = new Draft(input);
-          better = draft.translation(tokens, part);
+          better = words.translation(draft, part);
           if (better != null) break;
         }
       }

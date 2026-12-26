@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.TreeSet;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -42,9 +42,11 @@ public final class Index {
   /** The number of texts and the characters in one of them for which there is room in the place of a value. */
   private static final int MOST = 1 << 20;
   private static final int LONGEST = (1 << 22) - 1;
-  /** At so many places a piece is looked for, and so many texts with it are looked at. */
-  private static final int PLACES = 1 << 10;
+  /** So many statements are looked at, and so many texts with a piece in them. */
+  private static final int STATEMENTS = 1 << 10;
   private static final int AROUND = 1 << 5;
+  /** How {@code (uid=*)} ends. A filter alone needs no parentheses. */
+  private static final Pattern EVERYBODY = Pattern.compile("=\\*(?:\\)|$)");
   /** Without one of these a text only says something, wherever in a page it ends up. */
   private static final Pattern RUNS = Pattern.compile("[<\"'`(;]|[apst]\\s*:|/\\s*/|(?:\\bon|[.\\]])\\w*\\s*=|(?:[\\s,:?{}>/\\[=\\x7f-\\uffff][\\w$]*\\s*|[-+*/%|^?>&])=\\s*[^\\s=&]");
   /** Each character in the one case in which everything is compared. */
@@ -152,7 +154,7 @@ public final class Index {
     BitSet sure = source.isMessage() ? guessed : own;
     boolean isNews = !sure.get(value) && !own.get(value);
     sure.set(value);
-    if (isNews && sure == own && statements.size() < PLACES && Query.isStatement(sourceOf(value).text(), begin(value), begin(value) + length(value))) {
+    if (isNews && sure == own && statements.size() < STATEMENTS && Query.isStatement(sourceOf(value).text(), begin(value), begin(value) + length(value))) {
       statements.add(new Draft(input(value, begin(value))));
     }
     return isNews;
@@ -314,9 +316,10 @@ public final class Index {
     };
   }
 
-  /** Finds where a directory is asked for {@code (uid=*)}, which is everybody, when somebody sent a star. */
+  /** Finds where a directory is asked for everybody, when somebody sent a star. */
   private void findStars(String text, Found found) {
-    if (letters.get('*') instanceof Input star) for (int at = text.indexOf("=*)"); at >= 0; at = text.indexOf("=*)", at + 1)) found.at(star, at + 1, at + 2);
+    if (!(letters.get('*') instanceof Input star)) return;
+    for (Matcher each = EVERYBODY.matcher(text); each.find(); ) found.at(star, each.start() + 1, each.start() + 2);
   }
 
   /** Finds the stretches that are almost all of {@code input}, and everything from the first to the last when they are most of the text. */
@@ -400,16 +403,10 @@ public final class Index {
 
   /** What the client sent as such with {@code piece} in it. Nobody has to look at more than a few. */
   List<Input> around(String piece) {
-    var places = new TreeSet<Long>(); // the number of the text, and where in it the piece stands
-    for (int number = 0; number < texts.size() && places.size() < PLACES; number++) {
-      String text = texts.get(number).text();
-      for (int at = text.indexOf(piece); at >= 0 && places.size() < PLACES; at = text.indexOf(piece, at + 1)) places.add((long) number << 22 | at);
-    }
     var around = new ArrayList<Input>();
     for (int value = own.nextSetBit(0); value >= 0 && around.size() < AROUND; value = own.nextSetBit(value + 1)) {
-      long begin = values[value] >>> 22;
-      Long place = places.ceiling(begin);
-      if (place != null && place + piece.length() <= begin + length(value)) around.add(input(value, begin(value)));
+      Input input = input(value, begin(value));
+      if (Hash.isIn(input.text(), piece)) around.add(input);
     }
     return around;
   }
