@@ -19,6 +19,13 @@ public class Page extends javax.servlet.http.HttpServlet {
     response.getWriter().println("<html><head><title>Greeting</title><meta name='pageID' content='greeting'/></head><body>It is " + java.time.LocalDate.now() + "</body></html>");
   }
 }
+""", "Parting.java": """package company;
+public class Parting implements org.jivesoftware.openfire.container.Plugin {
+  public void initializePlugin(org.jivesoftware.openfire.container.PluginManager manager, java.io.File directory) {
+    org.jivesoftware.util.JiveGlobals.setProperty("company.parting", "Goodbye until " + java.time.LocalDate.now().getYear());
+  }
+  public void destroyPlugin() {}
+}
 """}
 PLUGIN = {"plugin.xml": """<?xml version="1.0" encoding="UTF-8"?>
 <plugin>
@@ -34,6 +41,13 @@ PLUGIN = {"plugin.xml": """<?xml version="1.0" encoding="UTF-8"?>
   <servlet-mapping><servlet-name>Page</servlet-name><url-pattern>/greeting.jsp</url-pattern></servlet-mapping>
 </web-app>
 """}
+# As a build with Maven makes it: the code is in a library, and there are no pages.
+PARTING = """<?xml version="1.0" encoding="UTF-8"?>
+<plugin>
+  <class>company.Parting</class><name>Parting</name><description>Says goodbye; it's late</description><author>O'Brien &amp; Sons</author>
+  <version>1.0.0</version><date>2026-12-01</date><minServerVersion>5.0.0</minServerVersion>
+</plugin>
+"""
 
 
 class Chat:
@@ -125,20 +139,25 @@ def use(product):
         fills("/system-emailtest.jsp", expect=range(200, 303), **{"from": "chat@company.example", "to": "ann@company.example", "subject": f"From {host}: a < b", "body": HELLO, "test": "Send"})
         product.hears("mail", f"From {host}")
 
-    # Finding 44: another thread unpacks a plugin while the request waits for it, and that thread does not know who he is.
-    product.does("gets a plugin, and settings")
-    word = re.search(r"uploadplugin&amp;csrf=(\w+)", admin.get("/plugin-admin.jsp").text).group(1)
-    plugin = product.fetch("/usr/local/openfire/plugins_org/search.jar")
-    admin.post(f"/plugin-admin.jsp?uploadplugin&csrf={word}", files={"uploadfile": ("search.jar", "application/java-archive", plugin)}, expect=302)
+    # Another thread unpacks a plugin while the request waits for it.
+    product.does("gets plugins, and settings")
+
+    def installs(name, plugin):
+        word = re.search(r"uploadplugin&amp;csrf=(\w+)", admin.get("/plugin-admin.jsp").text).group(1)
+        admin.post(f"/plugin-admin.jsp?uploadplugin&csrf={word}", files={"uploadfile": (name, "application/java-archive", plugin)}, expect=302)
+
+    installs("search.jar", product.fetch("/usr/local/openfire/plugins_org/search.jar"))
     while "search" not in admin.get("/plugin-admin.jsp").text:
         product.pause(1)
     made = product.compiled(CODE, "/usr/local/openfire/lib/*.jar", "java -jar /usr/local/openfire/lib/ecj-3.33.0.jar -17")
-    plugin = product.packed({"META-INF/MANIFEST.MF": "Manifest-Version: 1.0\n", **PLUGIN, **{f"classes/{name}": code for name, code in made.items()}})
-    word = re.search(r"uploadplugin&amp;csrf=(\w+)", admin.get("/plugin-admin.jsp").text).group(1)
-    admin.post(f"/plugin-admin.jsp?uploadplugin&csrf={word}", files={"uploadfile": ("greeting.jar", "application/java-archive", plugin)}, expect=302)
+    parting = {"company/Parting.class": made.pop("company/Parting.class")}
+    installs("greeting.jar", product.packed({"META-INF/MANIFEST.MF": "Manifest-Version: 1.0\n", **PLUGIN, **{f"classes/{name}": code for name, code in made.items()}}))
     while "It is 20" not in admin.get("/plugins/greeting/greeting.jsp", expect=(200, 404)).text:
         product.pause(1)
     admin.get("/plugin-admin.jsp", says="Says hello")
+    installs("parting.jar", product.packed({"plugin.xml": PARTING, "lib/plugin-parting.jar": product.packed({"META-INF/MANIFEST.MF": "Manifest-Version: 1.0\n", **parting})}))
+    while "Goodbye until 20" not in admin.get("/server-properties.jsp?searchName=parting").text:
+        product.pause(1)
     assert "ofgreeting" in product.within("database", "psql", "-U", "chat", "-d", "openfire", "-c", "\\dt"), "its table is missing"
     fills("/server-properties.jsp", expect=range(200, 303), action="save", key="company.greeting", value=HELLO, encrypt="false")
     admin.get("/server-properties.jsp?searchName=greeting", says="50% off")
