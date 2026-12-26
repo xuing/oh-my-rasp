@@ -9,6 +9,7 @@ import io.ohmyrasp.agent.core.Request.Input;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadMXBean;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -122,17 +123,19 @@ class IndexTest {
     assertTrue(index.holds("://SHOP.example", true));
   }
 
-  /** Whoever only mentions {@code ../conf} names no file there. Whoever sends it as a value does. */
+  /** Whoever only mentions {@code ../conf} names no file there. Whoever sends it as a value does, and the place that tells the most is named. */
   @Test
   void aClimbCountsWhenSomebodySentItAsSuch() {
     for (String sent : List.of("../conf", "../src")) {
-      var index = new Index();
-      index.add("header x-original-url", sent);
-      index.add("body", "see ../conf for more");
-      index.add(1, 7, 11, false);
-      var found = new ArrayList<Input>();
-      index.ready().findEach("conf/shop.xml", Look.PIECES, (text, source, from, to) -> true, (source, from, to) -> found.add(source));
-      assertEquals(sent.equals("../conf") ? List.of(new Input("body", sent)) : List.of(), found);
+      for (boolean isFirst : new boolean[] {true, false}) {
+        var written = new Written();
+        if (isFirst) written.addHeader("X-Original-URL", sent);
+        written.addParameter("", List.of("see ../conf for more"));
+        if (!isFirst) written.addHeader("X-Original-URL", sent);
+        var found = new ArrayList<Input>();
+        written.all().findEach("conf/shop.xml", Look.PIECES, (text, source, from, to) -> true, (source, from, to) -> found.add(source));
+        assertEquals(sent.equals("../conf") ? List.of(new Input("body", sent)) : List.of(), found);
+      }
     }
   }
 
@@ -201,8 +204,8 @@ class IndexTest {
     var page = new Written();
     page.addPath("/srv/report.txt");
     assertFalse(page.all().namesFiles());
-    for (String text : new String[] {"..", "../a", "a/..", "a\\..\\b", "v1..v2 ../a"}) assertTrue(new Written(text).all().climbs(), text);
-    for (String text : new String[] {"v1..v2", "a../b", "Well...", "a.b"}) assertFalse(new Written(text).all().climbs(), text);
+    for (String text : new String[] {"..", "../a", "a/..", "a\\..\\b", "v1..v2 ../a"}) assertTrue(new Written(text).all().goesUp(), text);
+    for (String text : new String[] {"v1..v2", "a../b", "Well...", "a.b"}) assertFalse(new Written(text).all().goesUp(), text);
   }
 
   /** Nobody can fill the memory with values, and what came first is still there. */
@@ -235,6 +238,53 @@ class IndexTest {
       assertEquals(List.of("a: " + "x".repeat(64) + "29999"), found("(" + "x".repeat(64) + "29999)", Look.PIECES));
       found(("x".repeat(500) + ' ').repeat(400), Look.STRETCHES);
     });
+  }
+
+  /** Two quotes stand in a thousand quotes at 999 places. Not all of them are looked at, but nothing they cover may be left out. */
+  @Test
+  void aValueThatOverlapsItselfExplainsAllThatItCovers() {
+    for (String value : List.of("==", "=-=", "==-==-==", "=".repeat(9), "=-".repeat(40))) {
+      var index = new Index();
+      index.add("q", value);
+      for (String begin : List.of("=", "=-", "==-", value)) {
+        for (String end : List.of("=", "=-", "==-", value)) {
+          for (String middle : List.of("==-", "=-", "-", "===-")) {
+            String text = begin.repeat(90) + middle + end.repeat(90);
+            var covered = new BitSet();
+            var all = new ArrayList<Integer>();
+            for (int at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + 1)) {
+              covered.set(at, at + value.length());
+              all.add(at);
+            }
+            var explained = new BitSet();
+            var places = new ArrayList<Integer>();
+            index.ready().find(text, Look.PIECES, (folded, source, from, to) -> true, (source, from, to) -> {
+              explained.set(from, to);
+              places.add(from);
+            });
+            assertEquals(covered, explained, value + " in " + text);
+            // At both ends of a row something else is near, so none of those may be left out.
+            for (int i = 0; i < all.size(); i++) {
+              int at = all.get(i);
+              int step = i == 0 ? 0 : at - all.get(i - 1);
+              boolean isInside = i >= 4 && i + 4 < all.size() && all.get(i - 4) == at - 4 * step && all.get(i + 4) == at + 4 * step;
+              if (!isInside) assertTrue(places.contains(at), value + " at " + at + " in " + text);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  @Test
+  void aSignThatIsRepeatedCostsNoMoreThanOthers() {
+    for (int length : new int[] {40, 63, 64, 500_000}) {
+      var index = new Index();
+      index.add("q", "=".repeat(length));
+      var places = new ArrayList<Integer>();
+      assertQuick(length + " signs", () -> index.ready().find("=".repeat(1_000_000), Look.PIECES, (text, source, from, to) -> true, (source, from, to) -> places.add(from)));
+      assertTrue(places.size() < 10 + 1_100_000 / length, places.size() + " places for " + length + " signs");
+    }
   }
 
   /** Fails when this thread works on it for more than three seconds. While the machine is busy with something else, it only waits. */

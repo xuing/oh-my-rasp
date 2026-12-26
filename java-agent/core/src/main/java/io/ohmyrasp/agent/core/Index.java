@@ -31,6 +31,52 @@ public final class Index {
     boolean test(String text, Input source, int from, int to);
   }
 
+  /**
+   * A path that goes up.
+   *
+   * @param end its last step up and what stands behind it
+   * @param isSent whether the client sent the path as such, and did not only mention it
+   */
+  private record Climb(Input end, boolean isSent) {}
+
+  /**
+   * A text in which a value may overlap itself again and again, as two quotes do in a thousand quotes. It would take much too
+   * long to look at each place, and the first few and the last few tell all there is to tell.
+   */
+  private static final class Rows {
+    private static final int FEW = 4;
+
+    private final String text;
+    private final long[] hashes;
+    /** For each value, by its hash, where it stood last, and where it counted last. */
+    private final Map<Long, int[]> rows = new HashMap<>();
+
+    private Rows(String text) {
+      this.text = text;
+      hashes = Hash.of(text);
+    }
+
+    private long hash(int from, int length, long power) {
+      return hashes[from + length] - hashes[from] * power;
+    }
+
+    /** Whether the value stands in the middle of such a row, and the next one begins before the last one that counted ends. */
+    private boolean isInside(int from, int length, long power) {
+      int[] row = rows.computeIfAbsent(hash(from, length, power), first -> new int[] {from - length, from - length});
+      int step = from - row[0];
+      row[0] = from;
+      boolean isInside = from + step <= row[1] + length && repeats(from - FEW * step, step, length + (2 * FEW - 1) * step);
+      if (!isInside) row[1] = from;
+      return isInside;
+    }
+
+    /** Whether the {@code length} characters from there on are the same again one step further. */
+    private boolean repeats(int from, int step, int length) {
+      long power = Hash.power(length);
+      return from >= 0 && from + step + length <= text.length() && hash(from, length, power) == hash(from + step, length, power);
+    }
+  }
+
   /** A value that stands in the text of an operation. */
   private interface Hit {
     /** @return whether the shorter ones that begin at the same place do not matter */
@@ -47,6 +93,8 @@ public final class Index {
   private static final int AROUND = 1 << 5;
   /** Whoever sends a script with more lines answers for all of it. */
   private static final int LINES = 1 << 10;
+  /** Two dots may also stand in a name, or at the end of a sentence. */
+  private static final Pattern STEP_UP = Pattern.compile("(?<![\\w.])\\.\\.(?![\\w.])");
   /** How {@code (uid=*)} ends. A filter alone needs no parentheses. */
   private static final Pattern EVERYBODY = Pattern.compile("=\\*(?:\\)|$)");
   /** Without one of these a text only says something, wherever in a page it ends up. */
@@ -85,7 +133,9 @@ public final class Index {
   private long characters;
   /** The values that the client sent as such and that begin like a statement. */
   private final List<Draft> statements = new ArrayList<>();
-  private boolean climbs;
+  /** For each value that stands behind the steps of a path that goes up, that path. */
+  private final Map<Integer, Climb> climbs = new HashMap<>();
+  private boolean goesUp;
   private boolean namesFiles;
 
   // What was sent.
@@ -151,13 +201,26 @@ public final class Index {
     return true;
   }
 
+  /**
+   * Adds what stands from {@code from} on, behind the last step up of the path that begins at {@code path}. Whoever writes
+   * {@code ../../conf/x.xml} says more than {@code conf/x.xml}. {@code a/../b.pdf} says no more than {@code b.pdf}.
+   */
+  void addClimb(int number, int path, int from, int to, boolean isSent) {
+    add(number, from, to, false);
+    Input source = texts.get(number);
+    int value = valueIn(source.text(), from, to - from, Hash.of(source.text(), from, to));
+    if (value < 0 || !Places.climbs(source.text().substring(path, from))) return;
+    var climb = new Climb(new Input(source.place(), source.text().substring(from - 3, to)), isSent);
+    climbs.merge(value, climb, (old, now) -> new Climb(now.end.weight() > old.end.weight() ? now.end : old.end, old.isSent || now.isSent));
+  }
+
   /** @return whether we did not know that yet */
   private boolean setOwn(int value, Input source) {
     BitSet sure = source.isMessage() ? guessed : own;
     boolean isNews = !sure.get(value) && !own.get(value);
     sure.set(value);
     if (isNews && sure == own && statements.size() < STATEMENTS && Query.isStatement(sourceOf(value).text(), begin(value), begin(value) + length(value))) {
-      statements.add(new Draft(input(value, begin(value))));
+      statements.add(new Draft(input(value)));
     }
     return isNews;
   }
@@ -193,7 +256,7 @@ public final class Index {
         int bit = Hash.spread(window, stretches.length * 64);
         stretches[bit >> 6] |= 1L << bit;
       }
-      climbs |= Places.holdsClimb(text);
+      goesUp = goesUp || text.contains("..") && STEP_UP.matcher(text).find();
       // Every page has a path, and it does not mean this disk.
       namesFiles |= !"path".equals(input.place()) && Places.holdsPath(text);
     }
@@ -212,10 +275,9 @@ public final class Index {
     return (int) values[value] & LONGEST;
   }
 
-  /** The value, and what stands before it from {@code begin} on. */
-  private Input input(int value, int begin) {
+  private Input input(int value) {
     Input source = sourceOf(value);
-    return new Input(source.place(), source.text().substring(begin, begin(value) + length(value)));
+    return new Input(source.place(), source.text().substring(begin(value), begin(value) + length(value)));
   }
 
   /** What was sent, letter by letter, so that all of this can be made again. */
@@ -226,15 +288,15 @@ public final class Index {
   /** Every value, the texts themselves among them. */
   public List<Input> inputs() {
     var inputs = new ArrayList<Input>(count);
-    for (int value = 0; value < count; value++) inputs.add(input(value, begin(value)));
+    for (int value = 0; value < count; value++) inputs.add(input(value));
     return inputs;
   }
 
   // Questions.
 
-  /** Whether there may be a path in it that climbs out of its directory. */
-  boolean climbs() {
-    return climbs;
+  /** Whether one of the texts may hold a path that goes up. */
+  boolean goesUp() {
+    return goesUp;
   }
 
   /** Whether one of the texts may hold the whole path of a file. */
@@ -335,7 +397,7 @@ public final class Index {
     // The longest one explains all that the others do.
     search(folded, (value, from, length) -> {
       if (!isSent(value) && (look == Look.VALUES || !mayPick.test(folded, sourceOf(value), from, from + length)) || look == Look.WHOLE && isPiece(value)) return false;
-      found.at(input(value, begin(value)), from, from + length);
+      found.at(input(value), from, from + length);
       return sourceOf(value).weight() == Input.HEAVIEST;
     });
     if (!shared || common == 0) return;
@@ -442,16 +504,14 @@ public final class Index {
     var ends = new int[folded.length()]; // of the longest value that begins there
     search(folded, (value, from, length) -> {
       int end = from + length;
-      int begin = climbs ? beginOfClimb(sourceOf(value).text(), begin(value)) : begin(value);
+      Climb climb = climbs.get(value);
       boolean isOwn = look == Look.WHOLE ? !isPiece(value) : own.get(value) || guessed.get(value) && !isReadBetter(ends, from, end);
       if (isOwn || guessed.get(value)) ends[from] = Math.max(ends[from], end);
-      Input source = input(value, begin);
-      int steps = begin(value) - begin;
-      // While the steps up stand in front of it, nobody has worked out where they lead, and more of the text is there. Whoever
+      // While a step up stands in front of it, nobody has worked out where that leads, and more of the text is there. Whoever
       // mentions ../etc in a sentence has not named /etc/gitconfig.
-      boolean isClimb = !folded.regionMatches(from - steps, source.text(), 0, steps)
-          && (!Places.isDirectory(folded, end) || source.text().equals(sourceOf(value).text()) || isSent(source.text()));
-      if (isClimb || isOwn && length < folded.length() && (inside == null || !inside.knows(folded.substring(from, end)))) found.at(source, from, end);
+      boolean isClimb = climb != null && (climb.isSent || !Places.isDirectory(folded, end)) && !folded.startsWith("../", from - 3);
+      if (isClimb) found.at(climb.end, from, end);
+      else if (isOwn && length < folded.length() && (inside == null || !inside.knows(folded.substring(from, end)))) found.at(input(value), from, end);
       return false;
     });
   }
@@ -459,11 +519,6 @@ public final class Index {
   /** Whether the client sent the value as such. */
   private boolean isSent(int value) {
     return own.get(value) || guessed.get(value);
-  }
-
-  private boolean isSent(String folded) {
-    int value = valueIn(folded, 0, folded.length(), Hash.of(folded, 0, folded.length()));
-    return value >= 0 && isSent(value);
   }
 
   /** Whether the value is only a part of what was sent. */
@@ -484,7 +539,7 @@ public final class Index {
   List<Input> around(String piece) {
     var around = new ArrayList<Input>();
     for (int value = own.nextSetBit(0); value >= 0 && around.size() < AROUND; value = own.nextSetBit(value + 1)) {
-      Input input = input(value, begin(value));
+      Input input = input(value);
       if (Hash.isIn(input.text(), piece)) around.add(input);
     }
     return around;
@@ -498,28 +553,31 @@ public final class Index {
 
   /** Goes through the values that stand in {@code text}, and at each place through the longest first. */
   private void search(String text, Hit hit) {
-    long[] hashes = Hash.of(text);
+    var rows = new Rows(text);
     for (int from = 0; from + 1 < text.length(); from++) {
       long open = lengths[Operand.pair(text, from) & lengths.length - 1];
-      if (open < 0 && searchLonger(text, hashes, from, hit)) continue;
+      if (open < 0 && searchLonger(rows, from, hit)) continue;
       for (open &= Long.MAX_VALUE; open != 0; ) {
         int length = 63 - Long.numberOfLeadingZeros(open);
         open ^= 1L << length;
-        if (from + length <= text.length() && isHit(text, from, length, Hash.between(hashes, from, length), hit)) break;
+        if (from + length <= text.length() && isHit(rows, from, length, Hash.power(length), hit)) break;
       }
     }
   }
 
-  private boolean searchLonger(String text, long[] hashes, int from, Hit hit) {
-    if (from + LONG > text.length() || !beginnings.contains(Hash.between(hashes, from, LONG))) return false;
-    for (Map.Entry<Integer, Long> each : longer.headMap(text.length() - from, true).descendingMap().entrySet()) {
-      int length = each.getKey();
-      if (isHit(text, from, length, hashes[from + length] - hashes[from] * each.getValue(), hit)) return true;
+  private boolean searchLonger(Rows rows, int from, Hit hit) {
+    if (from + LONG > rows.text.length() || !beginnings.contains(rows.hash(from, LONG, Hash.power(LONG)))) return false;
+    for (Map.Entry<Integer, Long> each : longer.headMap(rows.text.length() - from, true).descendingMap().entrySet()) {
+      if (isHit(rows, from, each.getKey(), each.getValue(), hit)) return true;
     }
     return false;
   }
 
-  private boolean isHit(String text, int from, int length, long hash, Hit hit) {
+  private boolean isHit(Rows rows, int from, int length, long power, Hit hit) {
+    String text = rows.text;
+    long hash = rows.hash(from, length, power);
+    // To compare a long one takes longer than to ask for its row, and to keep a row for what is no value takes room.
+    if (next(slot(Hash.mark(hash)), Hash.mark(hash), length) < 0 || rows.isInside(from, length, power)) return false;
     int value = valueIn(text, from, length, hash);
     if (value < 0) return false;
     // Where a text in a message ends is a guess. When a word goes on there, it was a wrong one.
@@ -527,22 +585,24 @@ public final class Index {
     return (isGuess ? Operand.isApart(text, from, length) : Operand.isWhole(text, from, length)) && hit.at(value, from, length);
   }
 
-  /** Whoever writes {@code ../../conf/x.xml} says more than {@code conf/x.xml}. {@code a/../b.pdf} says no more than {@code b.pdf}. */
-  private static int beginOfClimb(String text, int at) {
-    if (!text.startsWith("../", at - 3)) return at;
-    int begin = at;
-    while (begin > 0 && UseFile.inPath(text.charAt(begin - 1))) begin--;
-    return Places.climbs(text.substring(begin, at)) ? begin : at;
-  }
-
   /** The value that the {@code length} characters of {@code text} at {@code from} are, or -1. */
   private int valueIn(String text, int from, int length, long hash) {
     int mark = Hash.mark(hash);
-    for (int at = mark >>> 1 + Integer.numberOfLeadingZeros(table.length); table[at] != 0; at = at + 1 & table.length - 1) {
+    for (int at = next(slot(mark), mark, length); at >= 0; at = next(at + 1 & table.length - 1, mark, length)) {
       int value = table[at] - 1;
-      if (marks[value] == mark && length(value) == length && text.regionMatches(from, sourceOf(value).text(), begin(value), length)) return value;
+      if (text.regionMatches(from, sourceOf(value).text(), begin(value), length)) return value;
     }
     return -1;
+  }
+
+  private int slot(int mark) {
+    return mark >>> 1 + Integer.numberOfLeadingZeros(table.length);
+  }
+
+  /** Where the table holds the next value of this length with this mark, from {@code at} on, or -1. */
+  private int next(int at, int mark, int length) {
+    while (table[at] != 0 && (marks[table[at] - 1] != mark || length(table[at] - 1) != length)) at = at + 1 & table.length - 1;
+    return table[at] == 0 ? -1 : at;
   }
 
   /** A text that holds {@code text} as something of its own, or null. */

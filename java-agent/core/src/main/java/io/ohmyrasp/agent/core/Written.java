@@ -231,7 +231,7 @@ public final class Written {
     int number = addForm(piece, straight, false);
     int from = 0;
     while (straight.startsWith("../", from)) from += 3;
-    if (number >= 0) index.add(number, from, straight.length(), false);
+    if (number >= 0) index.addClimb(number, 0, from, straight.length(), piece.isOwn);
   }
 
   /** Adds the items of a list. That takes no room, so a list may be as long as somebody likes. */
@@ -247,15 +247,23 @@ public final class Written {
     }
   }
 
-  /** What stands behind the steps up in {@code ../../conf/x.xml}. Nothing else is left when a program works out where that leads. */
+  /**
+   * What stands behind the last step up of a path such as {@code ../../conf/x.xml}. Nothing else is left when a program works out
+   * where that leads.
+   */
   private void addClimbs(Piece piece) {
-    for (int at = piece.text.indexOf("..", piece.from); at >= 0 && at < piece.to; at = piece.text.indexOf("..", at + 1)) {
-      int from = at + 3;
-      if (from >= piece.to || !Places.isSeparator(piece.text.charAt(from - 1)) || piece.text.startsWith("..", from)) continue;
-      int to = from;
-      while (to < piece.to && UseFile.inPath(piece.text.charAt(to))) to++;
-      index.add(piece.number, from, to, false);
-      index.add(piece.number, from, piece.to, false);
+    String text = piece.text;
+    int end = piece.to;
+    for (int at = text.lastIndexOf("..", end - 3), path; at >= piece.from; at = text.lastIndexOf("..", path - 1)) {
+      path = at;
+      if (!Places.isSeparator(text.charAt(at + 2))) continue;
+      while (path > piece.from && UseFile.inPath(text.charAt(path - 1))) path--;
+      int to = at + 3;
+      while (to < end && UseFile.inPath(text.charAt(to))) to++;
+      index.addClimb(piece.number, path, at + 3, to, false);
+      // The name of a file may have blanks and other signs in it. Then it goes on to the next path that goes up.
+      index.addClimb(piece.number, path, at + 3, end, path == piece.from && piece.isOwn);
+      end = path - 1;
     }
   }
 
