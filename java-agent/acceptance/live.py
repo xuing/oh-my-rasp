@@ -40,11 +40,13 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
 import tomllib
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -142,7 +144,13 @@ def runner(name: str, options: argparse.Namespace, *more: str) -> list[str]:
     """The command that runs one application. What an earlier run got ready is unpacked here."""
     ready = options.skip_prepare or (options.fetch and prepared.fetch(run.load_apps()[name]))
     return [sys.executable, str(HERE / "corpus" / "run.py"), "--no-archive", "--app", name, "--agent", str(options.agent.resolve()),
-            *more, *(["--skip-prepare"] if ready else []), *(["--purge"] if options.purge else [])]
+            *more, *(["--skip-prepare"] if ready else [])]
+
+
+def purge(name: str) -> None:
+    """Removes what an application needed here. It may run twice, so this is not for run.py to do."""
+    for part in prepared.parts({"name": name}):
+        shutil.rmtree(run.CACHE / part, ignore_errors=True)
 
 
 def complete_suite(name: str, options: argparse.Namespace) -> dict:
@@ -266,6 +274,7 @@ def application(unit: str, options: argparse.Namespace) -> dict:
     exit_code = run_anew(name, command, "block")
     if is_without_libraries(block):
         print(f"{unit}: a repository did not answer, once more in a minute", flush=True)
+        prepared.forget_failures(name)
         time.sleep(60)
         exit_code = run_anew(name, command, "block")
     row = {"name": unit, "seconds": took(name, time.time() - started, "block", "baseline", "again"), "problems": []}
@@ -292,6 +301,16 @@ def application(unit: str, options: argparse.Namespace) -> dict:
     problems, row["failed_anyway"] = broken(name, "block")
     row["problems"] += problems
     return row
+
+
+def one_by_one(runs: Callable[[str, argparse.Namespace], dict], units: list[str], options: argparse.Namespace) -> list[dict]:
+    """Runs each unit, and leaves nothing of it behind where the disk is small."""
+    rows = []
+    for unit in units:
+        rows.append(runs(unit, options))
+        if options.purge:
+            purge(unit.partition(" ")[0])
+    return rows
 
 
 def applications_table(rows: list[dict]) -> list[str]:
@@ -348,10 +367,10 @@ def main() -> None:
     if options.attacks:
         lines, good = attacks(options.attacks, options.cache_dir, more)
     elif options.complete:
-        rows = [complete_suite(name, options) for name in share_of(options.complete, names, True)]
+        rows = one_by_one(complete_suite, share_of(options.complete, names, True), options)
         lines, good = complete_table(rows), not any(row["problems"] for row in rows)
     elif options.applications:
-        rows = [application(name, options) for name in share_of(options.applications, names)]
+        rows = one_by_one(application, share_of(options.applications, names), options)
         lines, good = applications_table(rows), not any(row["problems"] for row in rows)
     else:
         parser.error("one of --applications, --attacks, --complete, --plan or --measured")

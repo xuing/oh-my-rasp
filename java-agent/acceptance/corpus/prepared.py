@@ -56,8 +56,15 @@ def parts(app: dict) -> list[str]:
     return [f"src/{app['name']}", f"home/{app['name']}"]
 
 
+def forget_failures(name: str) -> None:
+    """Maven notes what a repository did not hand out, and does not ask for it again on the same day."""
+    for note in (run.CACHE / "home" / name).rglob("*.lastUpdated"):
+        note.unlink()
+
+
 def pack(app: dict, folder: Path) -> Path:
     """The archive keeps times to the nanosecond: build tools compare them to see what they have to make again."""
+    forget_failures(app["name"])
     folder.mkdir(parents=True, exist_ok=True)
     archive = folder / name_of(app)
     subprocess.run(["tar", "--create", "--format=posix", f"--use-compress-program={ZSTD} -T0", f"--file={archive}",

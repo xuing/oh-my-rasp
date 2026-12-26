@@ -32,6 +32,28 @@ class LiveTest(unittest.TestCase):
                 (Path(work) / "tests.console.log").write_text(said)
                 self.assertEqual(expected, live.is_without_libraries(Path(work)))
 
+    def test_an_application_that_runs_once_more_finds_what_it_needs(self):
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work) / "cache" / "home" / "shop"
+            home.mkdir(parents=True)
+            (home / "tea.jar.lastUpdated").touch()
+            found = []
+
+            def runs(name, command, arm):
+                self.assertNotIn("--purge", command)
+                found.append([file.name for file in home.iterdir()])
+                block = Path(work) / "results" / name / "block"
+                block.mkdir(parents=True, exist_ok=True)
+                (block / "tests.console.log").write_text("status code: 429")
+                return 1
+
+            options = mock.Mock(skip_prepare=True, purge=True, agent=Path(work) / "agent.jar")
+            with mock.patch.multiple(live, run_anew=runs, RESULTS=Path(work) / "results"), mock.patch.object(live.time, "sleep"), mock.patch.object(live.run, "CACHE", Path(work) / "cache"):
+                rows = live.one_by_one(live.application, ["shop"], options)
+            self.assertEqual([["tea.jar.lastUpdated"], []], found)
+            self.assertFalse(home.exists())
+            self.assertEqual(["did not run (run.py exit 1)"], rows[0]["problems"])
+
     def test_a_run_gives_the_seconds_of_what_ran_to_its_end(self):
         self.assertEqual({("shop", 1): [(21, 80)], ("long", 1): [(30, 400), (35, 410)], ("shop", 2): [(25, 300)]}, live.table_seconds(LOG))
 
