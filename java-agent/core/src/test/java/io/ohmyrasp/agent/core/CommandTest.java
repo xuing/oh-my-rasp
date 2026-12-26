@@ -125,6 +125,8 @@ class CommandTest {
       start("sh", "-c", before + "8.8.8.8; id" + quote + " > a.txt").sends("query name", "8.8.8.8; id").writes("sh", "-c", before, quote + " > a.txt").isBlocked(Choice.COMMAND_GRAMMAR);
       start("sh", "-c", before + "kim.example" + quote + " > a.txt").sends("query name", "kim.example").writes("sh", "-c", before, quote + " > a.txt").isAllowed();
     }
+    // The first letter counts that says something, although the next one could, too.
+    start("perl", "-eMail->show('kim'); run('id')").sends("query name", "kim'); run('id").writes("perl", "-eMail->show('", "')").isBlocked(Choice.COMMAND_GRAMMAR);
     start("cmd", "/cdir", "kim.txt&whoami").sends("query name", "kim.txt&whoami").writes("cmd", "/cdir").isBlocked(Choice.COMMAND_GRAMMAR);
   }
 

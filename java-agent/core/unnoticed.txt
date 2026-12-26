@@ -83,9 +83,6 @@ Commands.inScript: edge of part.inKnown(script, 0) >= 0
 == A quote that is alone stands at the end of the script, so the part does not go on behind it.
 Commands.decidedBy: edge of to - from > 1
 
-== No sign that escapes stands in front of the token, or it would belong to it.
-Commands.isEscaped: edge of from > token.from()
-
 == Nothing stands behind it in his text, and nothing is found everywhere.
 Part.isMentioned: edge of end + 1 >= known.length()
 

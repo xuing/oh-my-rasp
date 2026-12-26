@@ -102,6 +102,7 @@ class StartTest {
     for (String shell : List.of("sh -c", "powershell -Command")) {
       for (String sent : List.of("C#", "issue#12", "http://kim.example/a#b")) start(shell.split(" ")[0], shell.split(" ")[1], "grep " + sent + " a.txt").sends("query name", sent).writes(shell.split(" ")[0], shell.split(" ")[1], "grep ", " a.txt").isAllowed();
     }
+    start("sh", "-c", "ls 'a'#1; id").sends("query name", "1; id").writes("sh", "-c", "ls 'a'#").isBlocked(Choice.COMMAND_GRAMMAR);
     // What the program says there starts nothing.
     start("sh", "-c", "# made from /srv/in/kim.sh\ndate").sends("query file", "/srv/in/kim.sh").writes("sh", "-c", "# made from ", "\ndate").isAllowed();
   }
