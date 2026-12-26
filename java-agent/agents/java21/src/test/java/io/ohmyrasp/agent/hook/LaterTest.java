@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Random;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
@@ -18,6 +19,7 @@ import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 /** Somebody sends a program or writes about one, and the server runs something later, in another thread or for somebody else. */
@@ -81,19 +83,38 @@ class LaterTest extends ProgramTest {
     else refused(work);
   }
 
-  /** The server that has the code tells of a change, and of what people wrote about it. */
-  private void tells(String message) throws Exception {
-    sends(null, "/github-webhook/", "application/json", ("{\"commits\":[{\"message\":\"" + message + "\"}]}").getBytes(StandardCharsets.UTF_8));
+  /** The server that has the code tells of a change, of what people wrote about it and of the files. */
+  private void tells(String message, String... files) throws Exception {
+    String author = "{\"name\": \"Kim\", \"email\": \"kim@shop.example\", \"username\": \"kim\"}";
+    String commit = "{\"id\": \"1f0c77aa1f0c77aa1f0c77aa\", \"message\": \"" + message + "\", \"timestamp\": \"2026-12-26T09:00:00+09:00\", \"url\": \"http://git.shop.example/shop/commit/1f0c77aa\", "
+        + "\"author\": " + author + ", \"committer\": " + author + ", \"added\": [], \"removed\": [], \"modified\": [\"" + String.join("\", \"", files) + "\"]}";
+    String push = "{\"ref\": \"refs/heads/main\", \"repository\": {\"clone_url\": \"http://git.shop.example/shop.git\", \"default_branch\": \"main\"}, \"sender\": {\"login\": \"kim\"}, "
+        + "\"commits\": [" + commit + "], \"head_commit\": " + commit + "}";
+    sends(null, "/github-webhook/", "application/json", push.getBytes(StandardCharsets.UTF_8));
   }
 
   /** A build server writes the script of a job into a new file each time, and has a shell run that. */
   private void builds(String script) throws Exception {
     Path file = directory.resolve("jenkins" + files++ + ".sh");
+    writes(file, script);
+    start("/bin/sh", "-xe", file.toString());
+  }
+
+  /** For a step of a pipeline it makes a new directory, and the shell runs a copy that it makes first. */
+  private void runsStep(String script) throws Exception {
+    String name = String.format("%08x", 0x7046f9e1 + files++);
+    Path place = Files.createDirectories(directory.resolve("shop@tmp/durable-" + name));
+    writes(place.resolve("script.sh"), script);
+    start("nohup", "sh", "-c", "cp '" + place + "/script.sh' '" + place + "/script.sh.copy'; { while [ -d '" + place + "' -a \\! -f '" + place + "/jenkins-result.txt' ]; do touch '" + place + "/jenkins-log.txt'; sleep 3; done } & "
+        + "jsc=durable-" + name + name + "; JENKINS_SERVER_COOKIE=$jsc sh -xe  '" + place + "/script.sh.copy' > '" + place + "/jenkins-log.txt' 2>&1; echo $? > '" + place + "/jenkins-result.txt.tmp'; "
+        + "mv '" + place + "/jenkins-result.txt.tmp' '" + place + "/jenkins-result.txt'; wait");
+  }
+
+  private static void writes(Path file, String script) throws IOException {
     byte[] text = script.getBytes(StandardCharsets.UTF_8);
     OhMyRaspHooks.beforeWrite(file.toString());
     OhMyRaspHooks.beforeContent(file.toString(), text);
     Files.write(file, text);
-    start("/bin/sh", "-xe", file.toString());
   }
 
   /** Whoever changes how a program is built names the command, and right after that it runs. */
@@ -112,6 +133,33 @@ class LaterTest extends ProgramTest {
     assertEquals(List.of("write_code block"), events());
   }
 
+  /** A push names what somebody changed, and right after it these files are used, although nobody has seen the build run yet. */
+  @Test
+  void whoeverPushesDoesNotStopTheBuild() throws Exception {
+    record Push(String message, List<String> files, String script) {}
+    for (Push push : List.of(
+        new Push("Add git clean -fdx to the build", List.of("greeting.txt"), "git clean -fdx\ngit gc --auto\ncat greeting.txt\n"),
+        new Push("Run ./gradlew clean build before the deployment", List.of("deploy.sh"), "./gradlew clean build\n./deploy.sh staging\n"),
+        new Push("publish.sh: call mvn -B clean verify first", List.of("scripts/publish.sh"), "mvn -B clean verify\n./scripts/publish.sh\n"),
+        new Push("Fix the port", List.of("config/prod.yml", "restart.sh"), "cp config/prod.yml config.yml\n./restart.sh\n"))) {
+      tells(push.message, push.files.toArray(new String[0]));
+      DeploymentsTest.elsewhere(() -> builds(push.script));
+      DeploymentsTest.elsewhere(() -> runsStep(push.script + "date\n"));
+    }
+    DeploymentsTest.elsewhere(() -> start("./deploy.sh", "production"));
+    assertEquals(List.of(), events());
+  }
+
+  /** The commands of these scripts are not the product's. */
+  @Test
+  void whoeverSendsTheCommandsOfABuildIsRefused() throws Exception {
+    tells("count-medlars; count-quinces -a");
+    DeploymentsTest.elsewhere(() -> refused(() -> runsStep("echo start\ncount-medlars; count-quinces -a\necho end\n")));
+    tells("count-damsons -u && ls -la /srv/damsons");
+    DeploymentsTest.elsewhere(() -> refused(() -> runsStep("count-damsons -u && ls -la /srv/damsons")));
+    assertEquals(List.of("write_code block", "run_script block"), events());
+  }
+
   /** A person may write a script that a timer starts again and again. That is one thing to hear of. */
   @Test
   void aJobIsToldOnce() throws Exception {
@@ -119,6 +167,64 @@ class LaterTest extends ProgramTest {
     sends("ann", "/job/plums", "text/plain", script.getBytes(StandardCharsets.UTF_8));
     for (int i = 0; i < 3; i++) DeploymentsTest.elsewhere(() -> builds(script));
     assertEquals(List.of("run_script log"), events());
+    String step = "tar -czf /backup/sloes.tgz /srv/sloes\ncount-sloes\n";
+    sends("ann", "/job/sloes", "text/plain", step.getBytes(StandardCharsets.UTF_8));
+    for (int i = 0; i < 3; i++) DeploymentsTest.elsewhere(() -> runsStep(step));
+    assertEquals(List.of("run_script log", "run_script log"), events());
+  }
+
+  /** Among so many bytes any two letters stand somewhere as if they were a word. */
+  @ParameterizedTest
+  @ValueSource(strings = {"", "application/octet-stream", "multipart/form-data; boundary=b"})
+  void aPictureNamesNoProgram(String type) throws Exception {
+    byte[] picture = new byte[12_000];
+    new Random(7).nextBytes(picture);
+    String tool = "q" + (char) ('a' + programs++ % 26);
+    String other = "z" + (char) ('a' + programs++ % 26);
+    int at = 3_000;
+    for (String word : List.of(tool, "-w", other)) {
+      picture[at] = 3;
+      for (int i = 0; i < word.length(); i++) picture[at + 1 + i] = (byte) word.charAt(i);
+      picture[at + 1 + word.length()] = 4;
+      at += 2_000;
+    }
+    if (type.startsWith("multipart")) uploads("somebody", picture);
+    else sends("somebody", "/albums", type, picture);
+    DeploymentsTest.elsewhere(() -> allowed(() -> {
+      start(tool, "-w", "/srv/albums");
+      start(other);
+    }));
+    var request = FakeRequest.post("/albums", type, picture);
+    serve(request, () -> {
+      request.readBody(4096);
+      allowed(() -> start(tool + other, "-w"));
+      allowed(() -> start(other, "-w", "/srv"));
+    });
+    assertEquals(List.of(), events().stream().filter(event -> event.endsWith("block")).toList());
+  }
+
+  private static byte[] program() {
+    var program = new byte[300];
+    for (int i = 16; i < program.length; i++) program[i] = (byte) (i * 31 + ++programs);
+    System.arraycopy(new byte[] {0x7f, 'E', 'L', 'F', 2, 1, 1}, 0, program, 0, 7);
+    return program;
+  }
+
+  /** The program keeps what people send under names of its own. When it starts such a file, that is their code. */
+  @ParameterizedTest
+  @CsvSource({"ann, log", "somebody, log", "stranger, block"})
+  void aProgramThatSomebodySentIsHisCode(String user, String action) throws Exception {
+    byte[] program = program();
+    uploads(user, program);
+    Path file = Files.write(directory.resolve("goods-7"), program);
+    for (String[] command : new String[][] {{file.toString(), "-v"}, {"sh", "-c", "cd " + directory + " && chmod +x goods-7; ./goods-7 -v"}}) {
+      DeploymentsTest.elsewhere(() -> isAllowedOrRefused(action.equals("log"), () -> start(command)));
+    }
+    // This one was there before, or came from somewhere else.
+    Path other = Files.write(directory.resolve("tool"), program());
+    DeploymentsTest.elsewhere(() -> allowed(() -> start(other.toString(), "-v")));
+    // That he sent it is one thing to hear of.
+    assertEquals(action.equals("log") ? List.of("run_script log") : List.of("run_script block", "run_script block"), events());
   }
 
   /** People send the processes of an engine, and the scripts in there run when somebody starts one. */

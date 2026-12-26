@@ -107,21 +107,6 @@ reason = "A request that holds the name of the program that is started, when no 
 
 [[miss]]
 file = "ordinary"
-kind = "by chance: Start interpreter.sh | START_PROGRAM"
-reason = "A request that holds the name of the program that is started, when no method that is running holds that name, is taken to have chosen it. An attacker who wants to know whether he gets in sends just such a word (TeamCity CVE-2023-42793 with the command id)."
-
-[[miss]]
-file = "ordinary"
-kind = "by chance: Start protoc-2.5.0-linux-x86_64.exe | START_PROGRAM"
-reason = "A request that holds the name of the program that is started, when no method that is running holds that name, is taken to have chosen it. An attacker who wants to know whether he gets in sends just such a word (TeamCity CVE-2023-42793 with the command id)."
-
-[[miss]]
-file = "ordinary"
-kind = "by chance: Start protoc-3.23.4-linux-x86_64.exe | START_PROGRAM"
-reason = "A request that holds the name of the program that is started, when no method that is running holds that name, is taken to have chosen it. An attacker who wants to know whether he gets in sends just such a word (TeamCity CVE-2023-42793 with the command id)."
-
-[[miss]]
-file = "ordinary"
 kind = "by chance: Start tesseract | START_PROGRAM"
 reason = "A request that holds the name of the program that is started, when no method that is running holds that name, is taken to have chosen it. An attacker who wants to know whether he gets in sends just such a word (TeamCity CVE-2023-42793 with the command id)."
 

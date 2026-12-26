@@ -23,6 +23,9 @@ public record Start(List<String> argv, List<String> settings, String script) imp
   /** To a shell, the word behind one of these signs is a command or a file. */
   private static final Pattern SHELL_SIGN = Pattern.compile("[`;|&$<>\\n]\\W*\\w");
 
+  /** What programs make up when they need a new name, such as {@code 7046f9e1} or {@code 6930491496543341853}. */
+  private static final Pattern MADE_UP = Pattern.compile("[0-9a-fA-F]{8,}+(?:-[0-9a-fA-F]{4,}+)*+");
+
   /** Whether the variable can make a program run other code. */
   public static boolean runsCode(String variable) {
     return VARIABLES.contains(variable) || COMMANDS.contains(variable);
@@ -79,7 +82,7 @@ public record Start(List<String> argv, List<String> settings, String script) imp
     if (argument.substring(part.from(), part.to()).indexOf('\0') >= 0) return Choice.COMMAND_GRAMMAR;
     if (index == line.program()) {
       boolean alone = index + 1 == argv.size();
-      return Places.choosesFile(argument, part) && (alone || !part.isByChance(argument, argv.get(index + 1))) ? Choice.START_PROGRAM : null;
+      return Places.choosesDirectory(argument, part) && (alone || !part.isByChance(argument, argv.get(index + 1))) ? Choice.START_PROGRAM : null;
     }
     if (line.isScript(index)) return Commands.inScript(line, index, argument, index == line.script() ? line.from() : 0, argument.length(), part);
     // An argument that the program meant as a value becomes an option when it starts with a dash.
@@ -125,7 +128,7 @@ public record Start(List<String> argv, List<String> settings, String script) imp
     List<Commands.Script> files = script == null ? List.of() : Commands.files(line());
     if (files.size() != 1) return this;
     var words = new ArrayList<>(argv);
-    words.replaceAll(word -> word.replace(files.get(0).path(), ""));
+    words.replaceAll(word -> MADE_UP.matcher(word.replace(files.get(0).path(), "")).replaceAll(""));
     return new Start(words, settings, script);
   }
 

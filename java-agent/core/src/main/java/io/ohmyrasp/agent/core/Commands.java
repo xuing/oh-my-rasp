@@ -7,6 +7,7 @@ import java.lang.ref.SoftReference;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -95,16 +96,23 @@ final class Commands {
     if (line.file() != null) return List.of(new Script(line.file(), line.fileLanguage()));
     if (line.script() < 0 || line.language().use != Use.COMMANDS) return List.of();
     var files = new ArrayList<Script>();
+    var copies = new HashMap<String, String>(); // which of them is made first, and what of
     String directory = "";
     for (CommandLine each : of(line.script(line.script(), line.lastScript() + 1), line.language()).lines) {
       List<String> words = each.words();
-      if (words.size() == 2 && words.get(0).equals("cd")) directory = Places.isAbsolute(words.get(1)) ? words.get(1) + '/' : directory + words.get(1) + '/';
+      if (words.size() == 2 && words.get(0).equals("cd")) directory = in(directory, words.get(1)) + '/';
+      if (words.size() == 3 && List.of("cp", "mv").contains(words.get(0))) copies.put(in(directory, words.get(2)), in(directory, words.get(1)));
       for (Script file : files(each)) {
         if (files.size() == MOST) return files;
-        files.add(Places.isAbsolute(file.path) ? file : new Script(directory + file.path, file.language));
+        String path = in(directory, file.path);
+        files.add(new Script(copies.getOrDefault(path, path), file.language));
       }
     }
     return files;
+  }
+
+  private static String in(String directory, String path) {
+    return Places.isAbsolute(path) ? path : directory + path;
   }
 
   /**
@@ -158,7 +166,7 @@ final class Commands {
         if (line.isWordOfShell()) continue;
         int next = tokens.at(place.to());
         boolean isByChance = next < tokens.list().size() && !endsCommand(next) && part.isByChance(script, tokens.text(tokens.list().get(next)));
-        starts |= !isByChance && Places.choosesFile(here, inside);
+        starts |= !isByChance && Places.choosesDirectory(here, inside);
       } else if (line.isScript(word.number)) {
         if (word.number == line.script()) from = Math.min(to, from + line.from());
         // The quotes may also stand behind the option, as in --command="ls a".

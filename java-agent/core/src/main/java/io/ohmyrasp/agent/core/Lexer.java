@@ -17,14 +17,14 @@ final class Lexer {
   private static final String[] HOLES = {"${", "#{"};
   /**
    * What a script compares a text with. It stands where a value may stand, so that no slash of it divides something. The last
-   * one is the beginning of one that does not end.
+   * group is the beginning of one that does not end.
    */
-  private static final Pattern PATTERN = Pattern.compile("(?<=^|[(,=:\\[!&|?{;~<>]|(?<!\\+)\\+|(?<!-)-|\\b(?:return|case))\\s*+(?:/(?:[^/\\\\\\[\n]|\\\\.|\\[(?:[^\\]\\\\]|\\\\.)*+\\])++/|(?<open>/))");
+  private static final Pattern PATTERN = Pattern.compile("(?<=^|[(,=:\\[!&|?{;~<>]|(?<!\\+)\\+|(?<!-)-|\\b(?:return|case))\\s*+(?:/(?:[^/\\\\\\[\n]|\\\\.|\\[(?:[^\\]\\\\]|\\\\.)*+\\])++/|(/))");
   /**
    * What only some databases take for a text or a name: {@code $$don't$$}, {@code q'[don't]'}, {@code E'don\'t'} and
-   * {@code [don't]}. A bracket behind a word belongs to a list.
+   * {@code [don't]}. A bracket behind a word belongs to a list. The last group is the beginning of one that does not end.
    */
-  private static final Pattern DIALECT = Pattern.compile("(?s)(\\$\\w*\\$).*?\\1|[qQ]'(?:\\(.*?\\)|\\[.*?\\]|\\{.*?\\}|<.*?>|(.).*?\\2)'|[eE]'(?:[^'\\\\]|''|\\\\.)*+'|(?<!\\w)\\[\\p{L}[^\\]']{0,126}'[^\\]']*\\]|(?<open>\\$\\w*\\$|[qQ]')");
+  private static final Pattern DIALECT = Pattern.compile("(?s)(\\$\\w*\\$).*?\\1|[qQ]'(?:\\(.*?\\)|\\[.*?\\]|\\{.*?\\}|<.*?>|(.).*?\\2)'|[eE]'(?:[^'\\\\]|''|\\\\.)*+'|(?<!\\w)\\[\\p{L}[^\\]']{0,126}'[^\\]']*\\]|(\\$\\w*\\$|[qQ]')");
   /** Nobody writes texts so deep in the code of others, or so many texts and pieces of code without their ends. */
   private static final int MOST = 8;
 
@@ -184,7 +184,7 @@ final class Lexer {
   /** Whether {@code found} stands at {@code from} with its end. */
   private boolean isWhole(Matcher found, int from) {
     if (!found.region(from, text.length()).lookingAt()) return false;
-    if (found.group("open") == null) return true;
+    if (found.start(found.groupCount()) < 0) return true;
     misses++;
     return false;
   }

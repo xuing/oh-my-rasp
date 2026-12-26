@@ -263,7 +263,11 @@ public class RuleCaseDriver extends HttpServlet {
   private static String run(String op) throws Exception {
     if (SPEC.containsKey("library")) return ((Library) Class.forName(spec("library")).newInstance()).run(spec("text"));
     if ("process.exec".equals(op)) return processExec();
-    if ("script.run".equals(op)) return fileWrite(spec("path"), spec("content")) + ", " + processExec();
+    if ("script.run".equals(op)) {
+      String written = fileWrite(spec("path"), spec("content"));
+      new File(spec("path")).setExecutable(true);
+      return written + ", " + processExec();
+    }
     if ("script.fetch".equals(op)) {
       URLConnection connection = new URL(spec("url")).openConnection();
       BufferedReader answer = new BufferedReader(new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8));

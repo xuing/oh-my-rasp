@@ -199,12 +199,14 @@ final class Places {
    * one directory, leads out of the one it stands in, or gives the file its name.
    */
   static boolean choosesFile(String path, Part part) {
-    if (part.covers(0, path.length()) || climbs(path, part.from(), part.to())) return true;
-    if (part.isWordOf(path)) return false;
-    int name = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1;
-    if (part.covers(name, path.length())) return true;
+    return choosesDirectory(path, part) || part.covers(path.length() - name(path).length(), path.length()) && !part.isWordOf(path);
+  }
+
+  /** Whether the part decides where the file lies. In a directory that the program wrote, a name only says which of the files there it is. */
+  static boolean choosesDirectory(String path, Part part) {
     String piece = path.substring(part.from(), part.to());
-    return part.from() == 0 && isAbsolute(piece) && hasDirectories(piece) && !part.isOfAnotherPath(path);
+    return part.covers(0, path.length()) || climbs(path, part.from(), part.to())
+        || part.from() == 0 && isAbsolute(piece) && hasDirectories(piece) && !part.isOfAnotherPath(path);
   }
 
   /** The last name of the path. */
