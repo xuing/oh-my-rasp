@@ -913,6 +913,21 @@ class JudgeTest {
       read("/srv/files/1..2/a.txt").sends("query from", "..").sends("query name", "a.txt").writes("/srv/files/").isAllowed();
     }
 
+    /** An archive that the program fetched by itself. Java writes a path of Windows with other separators than the archive. */
+    @Test
+    void noMemberOfAnArchiveLeavesTheDirectory() {
+      for (String path : List.of("/srv/data/unpacked/../../app/a.txt", "C:\\srv\\data\\unpacked\\..\\..\\app\\a.txt")) {
+        for (String member : List.of("../../app/a.txt", "..\\..\\app\\a.txt")) write(path).interprets(Content.Kind.ARCHIVE, member).isBlocked(Choice.WRITE_ELSEWHERE);
+        for (String member : List.of("app/a.txt", "a..b/a.txt")) write(path).interprets(Content.Kind.ARCHIVE, member).isAllowed();
+      }
+    }
+
+    @Test
+    void aDocumentOnWindowsIsNoDifferent() {
+      read("C:\\Windows\\win.ini").interprets(Content.Kind.DOCUMENT, "<!ENTITY x SYSTEM 'file:///C:/Windows/win.ini'>").isBlocked(Choice.READ_PRIVATE);
+      read("C:\\data\\wsdl\\common\\types.xsd").interprets(Content.Kind.DOCUMENT, "<import schemaLocation='common/types.xsd'/>").isAllowed();
+    }
+
     @Test
     void aDocumentMayIncludeItsNeighboursButNotTheSystemsFiles() {
       read("/data/wsdl/orders/../common/types.xsd").interprets(Content.Kind.DOCUMENT, "<import schemaLocation='../common/types.xsd'/>").isAllowed();

@@ -18,7 +18,7 @@ from operations import Case, check, compile_java  # noqa: E402
 
 WINDOWS = os.name == "nt"
 CLIMB = "../" * 16
-PRIVATE, PRIVATE_SHOWS = ("Windows/win.ini", "fonts") if WINDOWS else ("etc/passwd", "root:")
+PRIVATE, PRIVATE_SHOWS = ("Windows/win.ini", "16-bit app") if WINDOWS else ("etc/passwd", "root:")  # in the first line of each
 PRIVATE_DIRECTORY, DIRECTORY_SHOWS = ("Windows", "win.ini") if WINDOWS else ("etc", "passwd")
 PAGE = "<% out.print(6 * 7); %>"
 WIDE = "\uff4c\uff4f\uff43\uff41\uff4c\uff48\uff4f\uff53\uff54"  # localhost in the letters of a Chinese keyboard

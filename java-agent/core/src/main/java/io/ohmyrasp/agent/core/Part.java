@@ -43,11 +43,10 @@ public record Part(Author author, int from, int to, String known, String place) 
       request.index().find(text, look, picks(operation, index), (input, from, to) -> mark(known, sent(operation, text, input, from, to)));
       if (operation instanceof Query query) for (Part statement : query.statements(request.index().statements())) mark(known, statement);
     }
-    var operand = new Operand(text);
     Author rest = Author.UNKNOWN;
     if (seen.content() instanceof Content content) {
       Author author = content.author();
-      if (content.text() != null) operand.find(new Input(null, content.text()), shared, (input, from, to) -> mark(known, new Part(author, from, to, input.text(), null)));
+      if (content.text() != null) new Operand(plain(text, operation)).find(new Input(null, plain(content.text(), operation)), shared, (input, from, to) -> mark(known, new Part(author, from, to, input.text(), null)));
       // Content that cannot be shown cannot be searched either. What nobody else wrote came out of it.
       else rest = author;
     }
@@ -59,6 +58,11 @@ public record Part(Author author, int from, int to, String known, String place) 
     boolean isNobodys = rest == Author.UNKNOWN && operation.isCode(index) && parts.stream().anyMatch(part -> part.author == Author.UNKNOWN)
         && parts.stream().allMatch(part -> part.author == Author.UNKNOWN || part.author == Author.PROGRAM && part.isWordOf(text));
     return isNobodys ? List.of(new Part(rest, 0, text.length(), null, null)) : parts;
+  }
+
+  /** Java writes a path of Windows with other separators than everybody else. */
+  private static String plain(String text, Operation operation) {
+    return operation instanceof UseFile ? text.replace('\\', '/') : text;
   }
 
   private static Index.Picks picks(Operation operation, int index) {
