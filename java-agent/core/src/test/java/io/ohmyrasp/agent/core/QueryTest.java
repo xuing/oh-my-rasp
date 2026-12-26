@@ -432,6 +432,19 @@ class QueryTest {
     sql("select name from users where name = 'a' or 'b'='bc'").sends("query name", "a' or 'b'='b").writes("select name from users where name = '", "c'").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
   }
 
+  /** The tool indents what she typed, or writes it in one line, and keeps the sign at its end. In front of anything else that sign ends the program's own statement. */
+  @Test
+  void theSignAtTheEndOfAStatementCutsNothingOff() {
+    String typed = "select g.name, sum(s.cups) as cups\nfrom goods g join sold s on s.goods = g.id -- it's all there is\ngroup by g.name;\n";
+    for (String written : List.of("    select g.name, sum(s.cups) as cups\n    from goods g join sold s on s.goods = g.id\n    group by g.name;", "select g.name, sum(s.cups) as cups from goods g join sold s on s.goods = g.id group by g.name; ")) {
+      sql(written).sends("form sql", typed).byUser().isRecorded(Choice.QUERY_GRAMMAR);
+      sql(written).sends("form sql", typed).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    }
+    sql("delete from goods where id = 5; and owner = 7").sends("form id", "5;").byUser().isBlocked(Choice.QUERY_GRAMMAR);
+    sql("delete from goods where id = 5; -- and owner = 7").sends("form id", "5; --").byUser().isBlocked(Choice.QUERY_GRAMMAR);
+    sql("select id from goods where id = 5; drop table goods;").sends("form id", "5; drop table goods;").byUser().isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
   /** Tools for databases ask for the plan of what somebody typed, each database in its own words. */
   @Test
   void aToolMayAskHowAStatementIsCarriedOut() {

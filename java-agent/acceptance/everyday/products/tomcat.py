@@ -19,7 +19,49 @@ PAGES = {
       if (request.getMethod().equals("POST")) { var part = request.getPart("file"); part.write(new File(kept, part.getSubmittedFileName()).getPath()); response.sendRedirect(request.getContextPath() + "/notes"); return; }
       for (String each : kept.list()) { %><li><a href="kept/<%= java.net.URLEncoder.encode(each, "UTF-8").replace("+", "%20") %>"><%= text(each) %></a></li><% } %>""",
     "missing.jsp": TOP + """<p>There is no <%= text((String) request.getAttribute("jakarta.servlet.error.request_uri")) %></p>"""}
-START = """cp -r webapps.dist/* webapps/
+# What monitoring products and jconsole do: they read every value there is, ask for the threads and the classes, and change something now and then.
+WATCH = """import java.util.*;
+import javax.management.*;
+import javax.management.openmbean.CompositeData;
+import javax.management.remote.*;
+
+public class Watch {
+  public static void main(String[] a) throws Exception {
+    var url = new JMXServiceURL("service:jmx:rmi:///jndi/rmi://" + a[0] + ":9010/jmxrmi");
+    try (var line = JMXConnectorFactory.connect(url, Map.of(JMXConnector.CREDENTIALS, new String[] {"watch", "company-3"}))) {
+      MBeanServerConnection server = line.getMBeanServerConnection();
+      int values = 0;
+      var missing = new TreeSet<String>();
+      for (int round = 0; round < 3; round++) {
+        for (ObjectName name : server.queryNames(null, null)) {
+          for (MBeanAttributeInfo each : server.getMBeanInfo(name).getAttributes()) {
+            try {
+              server.getAttribute(name, each.getName());
+              values++;
+            } catch (Exception | Error no) {
+              missing.add(each.getName());
+            }
+          }
+        }
+      }
+      var commands = new ObjectName("com.sun.management:type=DiagnosticCommand");
+      server.invoke(new ObjectName("java.lang:type=Memory"), "gc", null, null);
+      var threads = (CompositeData[]) server.invoke(new ObjectName("java.lang:type=Threading"), "dumpAllThreads", new Object[] {true, true}, new String[] {"boolean", "boolean"});
+      var many = (String) server.invoke(commands, "gcClassHistogram", new Object[] {new String[0]}, new String[] {String[].class.getName()});
+      server.invoke(new ObjectName("com.sun.management:type=HotSpotDiagnostic"), "setVMOption", new Object[] {"HeapDumpOnOutOfMemoryError", "true"}, new String[] {"java.lang.String", "java.lang.String"});
+      var reload = server.queryNames(new ObjectName("Catalina:j2eeType=WebModule,name=//localhost/examples,*"), null).iterator().next();
+      server.invoke(reload, "reload", null, null);
+      System.out.println("read " + values + " values, not " + missing + ", " + (threads.length > 5) + " threads, " + many.contains("java.lang.String") + ", " + server.invoke(commands, "vmVersion", null, null).toString().split("\\n")[1]);
+    }
+  }
+}
+"""
+IMAGE = "tomcat:10.1.63-jdk21-temurin-noble"
+CONTAINER = "ohmyrasp-everyday-tomcat"
+WATCHED = " ".join(f"-D{name}" for name in ("com.sun.management.jmxremote.port=9010", "com.sun.management.jmxremote.rmi.port=9010", "com.sun.management.jmxremote.ssl=false",
+    "com.sun.management.jmxremote.password.file=/tmp/jmx/password", "com.sun.management.jmxremote.access.file=/tmp/jmx/access", f"java.rmi.server.hostname={CONTAINER}"))
+START = """mkdir -p /tmp/jmx && echo 'watch company-3' > /tmp/jmx/password && echo 'watch readwrite' > /tmp/jmx/access && chmod 600 /tmp/jmx/*
+cp -r webapps.dist/* webapps/
 sed -i 's|allow="[^"]*"|allow="0.0.0.0/0"|' webapps/*/META-INF/context.xml
 sed -i 's|</tomcat-users>|<user username="ann" password="company-1" roles="manager-gui,admin-gui"/><user username="robot" password="company-2" roles="manager-script,manager-jmx"/>&|' conf/tomcat-users.xml
 exec catalina.sh run"""
@@ -29,7 +71,7 @@ def use(product):
     def war(version):
         return product.packed({name: text.replace("VERSION", version) for name, text in PAGES.items()})
 
-    product.start("tomcat:10.1.63-jdk21-temurin-noble", 8080, "sh", "-c", START, ready="/")
+    product.start(IMAGE, 8080, "sh", "-c", START, ready="/", env={"CATALINA_OPTS": WATCHED})
 
     product.does("lets its administrator in, who mistypes the password first")
     product.user("ann:company-2").get("/manager/html", expect=401)
@@ -92,3 +134,11 @@ def use(product):
             product.pause(1)
         visitor.get("/tea/index.jsp?name=Ann", says=f"<title>{version}</title>")
         visitor.get("/tea/more/prices.jsp?price=4", says=": 8")
+
+    product.does("is watched by the monitoring of the company, and by an administrator at home")
+    for place, options in (("monitor", ()), ("home", ("--network", "ohmyrasp-everyday-outside"))):
+        product.machine(place, IMAGE, "sleep", "infinity", options=options)
+        product.within(place, "sh", "-c", "cat > /tmp/Watch.java", stdin=WATCH.encode())
+        read = product.within(place, "java", "/tmp/Watch.java", CONTAINER, seconds=1)
+        assert "JDK 21" in read and int(read.split()[1]) > 1000, read
+        product.user().get("/examples/", says="Apache Tomcat Examples")

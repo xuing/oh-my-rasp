@@ -48,8 +48,13 @@ public record Query(String text, Language language) implements Operation {
   @Override
   public Choice decidedBy(int index, Part part) {
     Tokens tokens = Tokens.of(text, language);
-    if (tokens.fillsInValues(part) || HARMLESS.matcher(tokens.shape(part)).matches()) return null;
+    if (tokens.fillsInValues(part) || HARMLESS.matcher(tokens.shape(part)).matches() || isEnd(part)) return null;
     return runsCode(tokens, part) ? Choice.LOAD_CODE : Choice.QUERY_GRAMMAR;
+  }
+
+  /** Whether the part only ends the text, where nothing stands behind it that it could cut off. People type that sign, and a tool may write the rest anew. */
+  private boolean isEnd(Part part) {
+    return text.substring(part.from()).trim().equals(";");
   }
 
   /** Whatever reads the filters of a directory has a star in its own code. Only a text with a word in it says that the program asks for everybody. */
