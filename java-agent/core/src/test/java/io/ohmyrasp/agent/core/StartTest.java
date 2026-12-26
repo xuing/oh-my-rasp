@@ -324,6 +324,15 @@ class StartTest {
     startScript("print('kim; id')", "/srv/jobs/a.py").sends("query name", "kim; id").writes("/srv/jobs/a.py", "print('", "')").isAllowed();
   }
 
+  /** A judgement that takes a frame of the stack for each word ends in an error, and then the agent lets the program start. */
+  @Test
+  void aCommandMayHaveManyThousandWords() {
+    String sent = "touch report.txt" + " x".repeat(20_000);
+    for (String before : List.of("", "cd /srv\n")) {
+      for (String field : List.of(sent, "7," + sent)) start("sh", "-c", before + sent).sends("query job", field).writes("sh", "-c", "cd /srv\n").isBlocked(Choice.RUN_SCRIPT);
+    }
+  }
+
   /** Many programs have a name of one letter. The program's own code names it, or the client does. */
   @Test
   void aProgramMayHaveANameOfOneLetter() {

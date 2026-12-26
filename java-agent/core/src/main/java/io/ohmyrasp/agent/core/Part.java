@@ -16,7 +16,7 @@ import java.util.regex.Pattern;
  */
 public record Part(Author author, int from, int to, String known, String place) {
   /** Words, names and options without a value, or the path of one file. */
-  private static final Pattern WORDS = Pattern.compile("[\\w.+:-]+(?: [\\w.+:-]+)*|[\\w./+-]+");
+  private static final Pattern WORDS = Pattern.compile("[\\w.+:-]++(?: [\\w.+:-]++)*+|[\\w./+-]++");
   /** What stands at the beginning of a script in front of the program that shall read it. */
   private static final Pattern READ_BY = Pattern.compile("#! ?(?:/[\\w./-]*/env (?:-s )?)?$");
 
