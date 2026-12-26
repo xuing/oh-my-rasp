@@ -120,7 +120,7 @@ def use(product):
           works("ExecuteSQLRecord", {"Database Connection Pooling Service": pool, "Record Writer": writes, "SQL Query": "SELECT name, size FROM goods WHERE name = '${http.query.param.name:replace(\"'\", \"''\")}' OR size > 4"}, ("failure",)), "success",
           works("HandleHttpResponse", {"HTTP Status Code": "200", "HTTP Context Map": asks}, ("success", "failure")))
 
-    # Finding 22: NiFi puts its import lines before the Groovy script, and the request names a class of the same package.
+    # NiFi puts its import lines before the Groovy script, and the request names a class of the same package.
     product.does("starts all that")
     admin.put(f"/nifi-api/flow/process-groups/{group}", data={"id": group, "state": "RUNNING"})
     product.hears("shop", "POST /orders?by=number&kind=it_s")
@@ -128,7 +128,7 @@ def use(product):
     product.hears("mail", "Subject: it's open")
     product.within("", "sh", "-c", 'grep "O\'BRIEN" /opt/nifi/nifi-current/out/it_s/goods-*.json')
 
-    # Finding 23: the driver's question about the columns holds the first letters of "SELECT 1", the test query.
+    # The driver's question about the columns holds the first letters of "SELECT 1", the test query.
     product.does("answers visitors")
     visitor = product.program()
     door = f"http://{urllib.parse.urlsplit(product.base).hostname}:9095"

@@ -40,12 +40,12 @@ def use(product):
         shown = admin.get(f"/{page}/html").text
         return admin.post(next(each for each in map(html.unescape, re.findall(r'(?:action|href)="([^"]+)"', shown)) if re.search(what, each)), **form)
 
-    # Findings 26 and 28: Tomcat unpacks the pages of the program, whose names the client chose.
+    # Tomcat unpacks the pages of the program, whose names the client chose.
     product.does("gets a program that its administrator uploads")
     does("/html/upload", files={"deployWar": ("tea shop.war", "application/octet-stream", war("one"))}, says="tea%20shop")
     does("/html/deploy", form={"deployPath": "/second", "deployVersion": "7", "deployConfig": "", "deployWar": "/usr/local/tomcat/webapps.dist/examples"}, says="OK - Deployed")
 
-    # Finding 27: with a tag, Tomcat keeps the archive in its work directory first.
+    # With a tag, Tomcat keeps the archive in its work directory first.
     product.does("gets a program from the robot that builds it")
     robot = product.program("robot:company-2")
     robot.put("/manager/text/deploy?path=/shop&update=true&tag=build-1", data=war("one"), says="OK - Deployed")
@@ -81,7 +81,8 @@ def use(product):
     does("/host-manager/html/add", "host-manager", form={"name": "shop.company.example", "aliases": "tea.company.example", "appBase": "shop", "autoDeploy": "on", "deployOnStartup": "on", "manager": "on"}, says="shop.company.example")
     product.user(Host="shop.company.example").get("/manager/html", expect=(200, 401, 403, 404))
 
-    # Finding 35: visitors have asked for pages of the first version, and then Tomcat may not unpack the second one.
+    # Visitors have asked for pages of the first version when Tomcat unpacks the second one.
+    # Finding 43: Tomcat may not delete the first one, because the robot brought a program with the same file names.
     product.does("gets a program and its next version as files that somebody copies, while visitors use it")
     for version in ("one", "two"):
         product.within("", "sh", "-c", "cat > /tmp/tea.war && mv /tmp/tea.war /usr/local/tomcat/webapps/tea.war", stdin=war(version))

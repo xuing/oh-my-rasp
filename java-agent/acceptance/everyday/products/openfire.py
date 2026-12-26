@@ -125,6 +125,7 @@ def use(product):
         fills("/system-emailtest.jsp", expect=range(200, 303), **{"from": "chat@company.example", "to": "ann@company.example", "subject": f"From {host}: a < b", "body": HELLO, "test": "Send"})
         product.hears("mail", f"From {host}")
 
+    # Finding 44: another thread unpacks a plugin while the request waits for it, and that thread does not know who he is.
     product.does("gets a plugin, and settings")
     word = re.search(r"uploadplugin&amp;csrf=(\w+)", admin.get("/plugin-admin.jsp").text).group(1)
     plugin = product.fetch("/usr/local/openfire/plugins_org/search.jar")
