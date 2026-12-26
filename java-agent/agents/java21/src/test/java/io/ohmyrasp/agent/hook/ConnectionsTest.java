@@ -539,7 +539,6 @@ class ConnectionsTest extends ProgramTest {
     for (Class<?> each : List.of(Symbol.class, Var.class, common__init.class)) Login.defined(each.getClassLoader(), each.getName().replace('.', '/'));
     String piece = "size = 'small' and ripe = 1";
     arrives("netty", posts("/pieces", "{\"name\": \"small ones\", \"content\": \"" + piece + "\"}"));
-    serve(FakeRequest.post("/pieces", "application/json", "").from("192.0.2.1", 4711), () -> {});
     arrives("array", posts("/ask", "{\"query\": \"select plum from garden where {{piece: small ones}} order by plum\"}"));
     CompletableFuture.runAsync(() -> Var.with(user, () -> {
       Executable asks = () -> asks("-- user 1\nselect plum from garden where " + piece + " order by plum");
