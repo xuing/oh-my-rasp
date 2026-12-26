@@ -654,6 +654,20 @@ class ConnectionsTest extends ProgramTest {
     assertEquals(List.of("query_grammar log", "query_grammar log", "query_grammar log"), events());
   }
 
+  /** Jenkins writes each step of a job into a file before it runs it. A stranger who said one of its commands may not stop that. */
+  @Test
+  void whoeverSentAllOfAScriptWroteIt() {
+    metabase();
+    String script = "echo \"hello $WHO\"; uname -a; date > made.txt";
+    Executable writes = () -> OhMyRaspHooks.beforeContent("/srv/jobs/step-1/script.sh", script.getBytes(StandardCharsets.UTF_8));
+    arrives("array", asksFor("uname%20-a"));
+    CompletableFuture.runAsync(() -> refused(writes)).join();
+    arrives("array", posts("/job/tea", "{\"steps\": \"node {\\n  sh '" + script.replace("\"", "\\\"") + "'\\n}\"}"));
+    Var.with(1, () -> asks("insert into jobs (steps) values (?)"));
+    CompletableFuture.runAsync(() -> allowed(writes)).join();
+    assertEquals(List.of("write_code block"), events());
+  }
+
   /** Metabase keeps pieces of questions under a name. The thread that asks the database knows whom it does that for. */
   @ParameterizedTest
   @CsvSource({"1, true", ", false"})
