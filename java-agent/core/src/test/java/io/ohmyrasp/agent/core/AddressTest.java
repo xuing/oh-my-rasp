@@ -205,6 +205,25 @@ class AddressTest {
     connect("tcp://127.0.0.1:6379", "127.0.0.1").sends("form broker", "tcp://127.0.0.1:6379").byStranger().isBlocked(Choice.CONNECT_INSIDE);
   }
 
+  /** The program speaks a protocol of its own there, and the client says with whom. */
+  @Test
+  void whoeverNamesAServerDidNotChooseTheProtocol() {
+    connect("ldap://dir.example:389/x").sends("form host", "dir.example").writes("ldap://", ":389/x").byUser().isAllowed();
+    connect("ldap://dir.example:389/x").sends("form host", "ldap://dir.example:389/x").byUser().isBlocked(Choice.CONNECT_INSIDE);
+  }
+
+  /** Providers put many customers behind one address, and give them these. Clouds use them inside as well. */
+  @Test
+  void anAddressThatProvidersShareIsPrivate() {
+    for (String host : List.of("100.64.0.1", "100.127.255.254")) connect("http://" + host + "/x").sends("query host", host).byStranger().isBlocked(Choice.CONNECT_PRIVATE);
+    for (String host : List.of("100.63.255.254", "100.128.0.1")) connect("http://" + host + "/x").sends("query host", host).byStranger().isAllowed();
+  }
+
+  @Test
+  void aPortIsANumberOrNone() {
+    connect("http://127.0.0.1:99999999999/x").sends("query host", "127.0.0.1:99999999999").fromHere().byStranger().isAllowed();
+  }
+
   /** A browser says which page it came from. That hides nothing that somebody chose. */
   @Test
   void aHeaderThatEveryRequestHasExplainsOnlyWhatNothingElseDoes() {

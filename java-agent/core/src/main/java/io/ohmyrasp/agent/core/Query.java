@@ -25,6 +25,7 @@ public record Query(String text, Language language) implements Operation {
   private static final int LONGEST = 1 << 16;
   private static final List<String> BEFORE_A_STATEMENT = List.of("explain", "analyze", "plan", "for", "as");
   private static final List<String> EXPLAIN = List.of("explain");
+  private static final Pattern END = Pattern.compile("\\s*+;\\s*+");
   private static final List<String> BEFORE_A_TABLE = List.of("from", "join", "as");
   /**
    * These ask for nothing wherever they stand: the database only has to repeat a value, to count or to say the time. That is how
@@ -54,7 +55,7 @@ public record Query(String text, Language language) implements Operation {
 
   /** Whether the part only ends the text, where nothing stands behind it that it could cut off. People type that sign, and a tool may write the rest anew. */
   private boolean isEnd(Part part) {
-    return text.substring(part.from()).trim().equals(";");
+    return END.matcher(text).region(part.from(), text.length()).matches();
   }
 
   /** Whatever reads the filters of a directory has a star in its own code. Only a text with a word in it says that the program asks for everybody. */
@@ -98,7 +99,7 @@ public record Query(String text, Language language) implements Operation {
   /** Whether the part only leaves open how a name in a directory goes on, as {@code jo*} does. That is how people look for each other. */
   boolean isPattern(Part part) {
     Tokens tokens = Tokens.of(text, language);
-    for (int i = tokens.at(part.from()); i < tokens.list().size() && tokens.list().get(i).from() < part.to(); i++) {
+    for (int i : tokens.in(part)) {
       if (language != Language.LDAP || tokens.list().get(i).kind() == Kind.SYMBOL && !tokens.is(i, '*')) return false;
     }
     return true;
@@ -140,10 +141,10 @@ public record Query(String text, Language language) implements Operation {
 
   /** Whether {@code part} contains an instruction to the database to run code. */
   private static boolean runsCode(Tokens tokens, Part part) {
-    List<Token> list = tokens.list();
-    for (int i = tokens.at(part.from()); i < list.size() && list.get(i).from() < part.to(); i++) {
-      if (!part.covers(list.get(i).from(), list.get(i).to())) continue;
-      if (list.get(i).kind() == Kind.LITERAL && tokens.text(list.get(i)).regionMatches(true, 1, "derby.database.classpath", 0, 24)) return true;
+    for (int i : tokens.in(part)) {
+      Token token = tokens.list().get(i);
+      if (!part.covers(token.from(), token.to())) continue;
+      if (token.kind() == Kind.LITERAL && tokens.text(token).startsWith("derby.database.classpath", 1)) return true;
       for (List<String> words : CODE) if (tokens.has(words, i)) return true;
     }
     return false;
@@ -159,7 +160,7 @@ public record Query(String text, Language language) implements Operation {
   /** The database is told to run code from another machine, or code that starts a program. */
   @Override
   public boolean isKnownAttack() {
-    if (text.indexOf("://") < 0 && text.indexOf(".exec") < 0) return false;
+    if (!text.contains("://") && !text.contains(".exec")) return false;
     Tokens tokens = Tokens.of(text, language);
     if (!runsCode(tokens, tokens.all())) return false;
     if (text.replace(" ", "").contains("getRuntime().exec(")) return true;

@@ -46,6 +46,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.concurrent.Future;
 
 /**
@@ -57,6 +58,8 @@ public final class Operations {
   private static final Set<String> UNESCAPE_FIRST = Set.of("ognl", "groovy", "beanshell", "jshell");
 
   /** The rights to a file as Windows numbers them. */
+  private static final Pattern BLANKS = Pattern.compile("\\s+");
+  private static final Pattern BETWEEN_WORDS = Pattern.compile("[\\s,]+");
   private static final int FILE_READ_DATA = 0x1;
   private static final int FILE_WRITE_DATA = 0x2;
   private static final int FILE_APPEND_DATA = 0x4;
@@ -500,7 +503,7 @@ public final class Operations {
 
   /** The places of a directory, of which the program takes the first that answers. */
   private static String[] placesOf(Map<?, ?> environment) {
-    return Ask.with(environment, "get", "java.naming.provider.url") instanceof String places ? places.trim().split("\\s+") : new String[0];
+    return Ask.with(environment, "get", "java.naming.provider.url") instanceof String places ? BLANKS.split(places.trim()) : new String[0];
   }
 
   private static boolean isLdap(String place) {
@@ -725,7 +728,7 @@ public final class Operations {
     for (Object argument : arguments) {
       if (argument instanceof Object[] more) manage(more);
       if (!(argument instanceof String text)) continue;
-      for (String word : text.split("[\\s,]+")) {
+      for (String word : BETWEEN_WORDS.split(text)) {
         String value = word.substring(word.indexOf('=') + 1);
         if (value.startsWith("http://") || value.startsWith("https://") || value.startsWith("ldap") || value.startsWith("rmi://")) judge(new Load(value, false));
         else if (value.indexOf('/') >= 0 || value.indexOf('\\') >= 0) judge(new UseFile(value, UseFile.Use.WRITE, UseFile.Kept.TO_RUN));

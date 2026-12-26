@@ -23,9 +23,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /** An operation about to happen in this thread. Each fact is worked out when the judgement asks for it, once. */
 final class Live implements Observation {
+  private static final Pattern END_OF_WORD = Pattern.compile("[\\s'\"]");
   private Operation operation;
   private final RequestContext context;
   private final Content given;
@@ -239,6 +241,6 @@ final class Live implements Observation {
     var place = new ArrayList<Object>(4);
     place.add(found.choice());
     for (Frame frame : stack()) if (frame.kind() != Frame.Kind.PLATFORM && place.size() < 4) place.add(frame);
-    return Habits.isNews(place) && !Settings.mention(found.part().trim().split("[\\s'\"]", 2)[0]);
+    return Habits.isNews(place) && !Settings.mention(END_OF_WORD.split(found.part().trim(), 2)[0]);
   }
 }

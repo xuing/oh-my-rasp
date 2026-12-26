@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * What somebody outside sent to this program, each fact worked out when somebody asks for it. What was taken apart can be
@@ -23,6 +24,7 @@ import java.util.Set;
 abstract class Sent implements Request {
   /** What a program was sent is kept up to a limit. A text of this length that turns up again was sent. */
   private static final int LONG = 1024;
+  private static final Pattern BETWEEN_CLIENTS = Pattern.compile("[,;]");
   /** As much is kept of a message in a language that we do not know. */
   static final int MOST_UNKNOWN = 1 << 16;
   private static final Set<String> FORM = Set.of("application/x-www-form-urlencoded", "multipart/form-data", "text/plain");
@@ -172,7 +174,7 @@ abstract class Sent implements Request {
     if (!isNear(address)) return From.FAR;
     // A server in front of this one says for whom it asks.
     for (String name : List.of("x-forwarded-for", "x-real-ip", "forwarded")) {
-      for (String each : headers.getOrDefault(name, "").split("[,;]")) {
+      for (String each : BETWEEN_CLIENTS.split(headers.getOrDefault(name, ""))) {
         String client = each.trim();
         if (client.regionMatches(true, 0, "for=", 0, 4)) client = client.substring(4);
         else if (client.indexOf('=') >= 0) continue;

@@ -93,7 +93,7 @@ final class Operand {
       int at = i - STRETCH + 1;
       if (at < next) continue;
       int from = place(other, at, window);
-      if (from < 0) continue;
+      if (from == -1) continue;
       int size = STRETCH;
       while (from + size < text.length() && at + size < other.length() && text.charAt(from + size) == other.charAt(at + size)) size++;
       next = at + size - STRETCH + 1;

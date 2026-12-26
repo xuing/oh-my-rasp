@@ -445,6 +445,16 @@ class QueryTest {
     sql("select id from goods where id = 5; drop table goods;").sends("form id", "5; drop table goods;").byUser().isBlocked(Choice.QUERY_GRAMMAR);
   }
 
+  /** People look for each other in a directory. A phone writes an apostrophe of its own, and a company in China puts the department behind the name. */
+  @Test
+  void aNameMayHaveSignsOfAnyLanguage() {
+    for (String name : List.of("O\u2019Brien", "Smith\u2013Jones", "\u738b\u5c0f\u660e\uff08\u5317\u4eac\uff09", "Ann \u201cAnnie\u201d Lee", "50 \u20ac club", "Ann \ud83d\ude42")) {
+      for (String filter : List.of("(uid=%s)", "(&(objectClass=person)(|(cn=*%s*)(sn=*%s*)))")) query(Language.LDAP, filter.replace("%s", name)).sends("query name", name).byStranger().isAllowed();
+    }
+    String breaksOut = "O\u2019Brien)(uid=*";
+    query(Language.LDAP, "(&(objectClass=person)(uid=" + breaksOut + "))").sends("query name", breaksOut).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
   /** Tools for databases ask for the plan of what somebody typed, each database in its own words. */
   @Test
   void aToolMayAskHowAStatementIsCarriedOut() {

@@ -66,7 +66,7 @@ final class Places {
    */
   static boolean namesPrivate(String path, Part part) {
     int name = path.length() - name(path).length();
-    if (part.from() >= name || part.to() <= name) return false;
+    if (part.to() <= name) return false;
     String directory = '/' + path.substring(part.from(), name);
     return isIn(HIDDEN, directory) || isIn(KEYS, directory) || isIn(MACHINES, directory) && resolve(path.substring(0, name)).equals(resolve(directory));
   }
@@ -114,7 +114,7 @@ final class Places {
     String clean = clean(path);
     // On Windows a colon after the name opens a stream of the same file, as in a.jsp::$DATA.
     int stream = clean.indexOf(':', Math.max(2, clean.lastIndexOf('/')));
-    if (stream > 0) clean = clean.substring(0, stream);
+    if (stream != -1) clean = clean.substring(0, stream);
     return clean.substring(Math.max(0, clean.lastIndexOf('.')));
   }
 
@@ -129,6 +129,12 @@ final class Places {
 
   static boolean isSeparator(char c) {
     return c == '/' || c == '\\';
+  }
+
+  /** Whether a stretch of a path has whole names in it. One word is in many names, so it has to be all of one but for the suffix. */
+  static boolean isName(String path, int from, int to) {
+    boolean isWord = path.indexOf('/', from) < 0 || path.indexOf('/', from) >= to;
+    return !isWord || (from == 0 || isSeparator(path.charAt(from - 1))) && (to == path.length() || path.charAt(to) == '.' || isSeparator(path.charAt(to)));
   }
 
   /** Whether what ends at {@code to} in a path is a directory, and more follows. */
@@ -177,7 +183,7 @@ final class Places {
 
   /** Whether the path goes through more than one directory. */
   static boolean hasDirectories(String path) {
-    return resolve(path).indexOf('/', 1) > 0;
+    return resolve(path).indexOf('/', 1) != -1;
   }
 
   private static boolean isIn(List<String> places, String path) {

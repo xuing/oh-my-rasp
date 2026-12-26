@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * The values a recorded request body offers for matching against a sink argument, by content type:
@@ -23,6 +24,7 @@ public final class BodyValues {
   public static final int MAX_ITEMS = 1 << 12;
   public static final int MAX_VALUE_CHARS = 1 << 16;
   public static final int MAX_DEPTH = 64;
+  private static final Pattern LINES = Pattern.compile("\r?\n");
 
   public static final BodyValues EMPTY = new BodyValues(Collections.<String, List<String>>emptyMap(), false);
 
@@ -121,7 +123,7 @@ public final class BodyValues {
   /** The value of each header, and of each parameter in it with its name in lower case. */
   private static List<String[]> headerValues(String headers) {
     List<String[]> said = new ArrayList<String[]>();
-    for (String line : headers.split("\r?\n")) {
+    for (String line : LINES.split(headers)) {
       boolean more = !line.isEmpty() && line.charAt(0) <= ' ';
       String value = line.substring(more ? 0 : line.indexOf(':') + 1).trim();
       for (int from = 0, at = 0; at <= value.length(); at++) {

@@ -96,8 +96,8 @@ class DecodedTest {
   @Test
   void theShortestCommandInBase64IsFound() {
     start("id").sends("form c", base64("id")).isBlocked(Choice.START_PROGRAM);
-    // Without a sign at its end a short word is a word.
-    assertNull(Decoded.base64("aWQ7"));
+    // Without a sign at its end a short word is a word, and one byte is no text.
+    for (String text : List.of("aWQ7", "Hw==", "eA==")) assertNull(Decoded.base64(text), text);
   }
 
   @Test

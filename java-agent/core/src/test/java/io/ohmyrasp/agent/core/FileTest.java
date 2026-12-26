@@ -289,6 +289,13 @@ class FileTest {
     for (String path : new String[] {"C:\\Program Files\\Shop\\users.txt", "/my shop/report.txt"}) read(path).sends("query file", path).byStranger().isBlocked(Choice.READ_ELSEWHERE);
   }
 
+  /** A program may keep files for its clients and let them name the place. Code is not among them. */
+  @Test
+  void aPlaceForClientsIsNoneForCode() {
+    write("/srv/up/tool.txt", UseFile.Kept.FOR_CLIENTS).sends("query file", "/srv/up/tool.txt").byStranger().isAllowed();
+    write("/srv/up/tool.jar", UseFile.Kept.FOR_CLIENTS).sends("query file", "/srv/up/tool.jar").byStranger().isBlocked(Choice.WRITE_ELSEWHERE);
+  }
+
   /** The machine runs what lies there. A script that is only written names no program that the client could start by a word. */
   @Test
   void whoeverNamesAFileOfTheMachineHasItRun() {
@@ -321,5 +328,20 @@ class FileTest {
     for (String sent : new String[] {"../a&b/../conf/app.xml", "../a b/../conf/app.xml", "../a,b/../conf/app.xml"}) {
       read("/srv/shop/conf/app.xml").sends("query file", sent).writes("/srv/shop/").isBlocked(Choice.READ_ELSEWHERE);
     }
+  }
+
+  /** People write such links into every page. They do not name each file that begins with the same word. */
+  @Test
+  void aStepUpNamesAWholeName() {
+    for (String text : List.of("../shop", "look at C:\\x and ../shop for this", "<a href=\"../shop\">there</a>")) {
+      for (String file : List.of("/opt/osgi/modules/shop-hours_1.0 (new).jar", "/srv/data/my-shop", "/srv/data/shop (2).txt")) {
+        write(file, UseFile.Kept.NOT_KNOWN).isNotBlamedOn(text);
+        read(file).isNotBlamedOn(text);
+      }
+    }
+    for (String file : List.of("/srv/shop", "/srv/shop.jsp", "/srv/shop/a.txt")) read(file).sends("query page", "../shop").byStranger().isBlocked(Choice.READ_ELSEWHERE);
+    // With a directory it is more than a word, and the program may add to the name.
+    read("/etc/cron.d/x-small.png").sends("query page", "../../etc/cron.d/x").byStranger().isBlocked(Choice.READ_PRIVATE);
+    read("/srv/keys/x-small.png").sends("query page", "../keys/x").byStranger().isBlocked(Choice.READ_ELSEWHERE);
   }
 }

@@ -391,6 +391,29 @@ def check_used_up(root: Path) -> list[Violation]:
     return found
 
 
+# Calls that make a pattern out of a text each time. Java divides a text at a single sign without one.
+MAKES_A_PATTERN = re.compile(r"\.\s*(matches|replaceAll|replaceFirst|split)\s*\(|\bPattern\s*\.\s*(compile|matches)\s*\(")
+ONE_SIGN = re.compile(r'"(?:[^.$|()\[{^?*+\\]|\\[ntr0]|\\\\[^\w\s])"')
+JUDGING = WATCHING + (str(CORE), "shared/src/main/java/io/ohmyrasp/agent/http")
+
+
+def check_patterns(root: Path) -> list[Violation]:
+    """Where the stack ends, Java says that a pattern is wrong when it has no room to read it, and nobody can tell that from a mistake."""
+    found: list[Violation] = []
+    for path in sorted(path for start in JUDGING for path in (root / start).rglob("*.java")):
+        text = path.read_text(encoding="utf-8")
+        masked = mask_java(text)
+        regions = static_regions(masked)
+        for match in MAKES_A_PATTERN.finditer(masked):
+            call, arguments = match.group(1), [each for each in call_arguments(text, masked, match.end() - 1) if each]
+            # A Matcher has methods of these names that take less.
+            ordinary = call in ("replaceAll", "replaceFirst") and len(arguments) < 2 or call == "matches" and not arguments
+            divides = call == "split" and (not arguments or not arguments[0].startswith('"') or bool(ONE_SIGN.fullmatch(arguments[0])))
+            if not ordinary and not divides and not any(start <= match.start() < end for start, end in regions):
+                found.append(Violation(path.relative_to(root), line_of(masked, match.start()), "makes a pattern while the program waits; keep it in a constant"))
+    return found
+
+
 # The name of a class or a package, or of a program or product that people install.
 PRODUCT = re.compile(
     r"\b(?:org|com|net|io|javax?|jakarta|sun|jdk)[./][a-z]\w*"
@@ -447,7 +470,7 @@ def check_acceptance_layout(root: Path) -> list[Violation]:
 
 def check_tree(root: Path = ROOT) -> list[Violation]:
     return (check_launcher(root) + check_static_initializers(root) + check_hooks_facade(root) +
-            check_table_hooks(root) + check_questions(root) + check_used_up(root) + check_core(root) + check_acceptance_layout(root))
+            check_table_hooks(root) + check_questions(root) + check_used_up(root) + check_patterns(root) + check_core(root) + check_acceptance_layout(root))
 
 
 def main(argv: list[str] | None = None) -> int:

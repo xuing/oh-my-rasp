@@ -253,6 +253,17 @@ final class Preloaded {
                 self.tree.write(observe + "A.java", source % (imported, code))
                 self.assertEqual([], rules.check_used_up(self.root))
 
+    def test_no_pattern_is_made_while_the_program_waits(self):
+        source = 'package io.ohmyrasp.agent.core;\nfinal class A {\n  static final Pattern WORD = Pattern.compile("a+");\n  void a(String b) {\n    %s\n  }\n}\n'
+        for code in ('b.matches("a+");', 'b.replaceAll("a+", "");', 'b.replaceFirst("a+", c(1, 2));', 'b.split("a+");', 'b.split(".");', 'Pattern.compile(b);', 'Pattern.matches("a", b);'):
+            with self.subTest(code=code):
+                self.tree.write(CORE + "A.java", source % code)
+                self.assertEqual(["A.java:5"], [f"{each.path.name}:{each.line}" for each in rules.check_patterns(self.root)])
+        for code in ('WORD.matcher(b).matches();', 'WORD.matcher(b).replaceAll("");', 'b.split(",");', 'b.split("\\\\.", 2);', 'WORD.split(b);', 'b.replace("a", "");'):
+            with self.subTest(code=code):
+                self.tree.write(CORE + "A.java", source % code)
+                self.assertEqual([], rules.check_patterns(self.root))
+
     def test_core_names_products_only_where_that_belongs(self):
         self.tree.write(CORE + "Judge.java", """package io.ohmyrasp.agent.core;
 /** Tomcat does "org.apache.catalina" in a comment. */
