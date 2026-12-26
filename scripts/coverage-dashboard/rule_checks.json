@@ -141,6 +141,17 @@
       "outbound"
     ]
   },
+  "known_vulnerability": {
+    "scope": "specific",
+    "method": "direct",
+    "operation": "收到请求",
+    "signal": "请求里有只有攻击某个产品的某个已公开漏洞才会出现的东西，例如绕过 TeamCity 登录的路径（CVE-2023-42793）、随 Confluence 扩展带来的固定账号（CVE-2022-26138）。事件会写明是哪个漏洞、哪个产品。",
+    "normal": "同一个产品的正常登录、接口调用和页面访问。",
+    "risks": [
+      "authn",
+      "authz"
+    ]
+  },
   "load_code": {
     "scope": "general",
     "method": "direct",

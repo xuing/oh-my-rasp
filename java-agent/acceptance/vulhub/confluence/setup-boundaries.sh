@@ -228,7 +228,7 @@ probe_22515_protected() {
   fi
   curl_capture "${dir}/server-info-reset.response" \
     "http://127.0.0.1:${port}/server-info.action?bootstrapStatusProvider.applicationConfig.setupComplete=false" >/dev/null
-  ohmyrasp_expect_block "$log" "Confluence CVE-2023-22515" known_attack
+  ohmyrasp_expect_block "$log" "Confluence CVE-2023-22515" known_vulnerability
   status="$(curl_capture "${dir}/afterwards.html" "http://127.0.0.1:${port}/server-info.action")"
   location="$(location_header "${dir}/afterwards.html.headers" || true)"
   if [[ "$status" != "302" || "$location" != *"/bootstrap/selectsetupstep.action"* ]]; then

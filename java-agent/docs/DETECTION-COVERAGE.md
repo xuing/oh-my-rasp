@@ -9,8 +9,8 @@
 | Metric | Count |
 |--------|------:|
 | Hook modules (places where the agent watches) | 23 |
-| Rules | 40 |
-| Rules that the rule cases show at work | 26 |
+| Rules | 41 |
+| Rules that the rule cases show at work | 27 |
 | End-to-end vulnerability acceptance scenarios | 140 |
 
 ## Where the agent watches
@@ -65,7 +65,8 @@ real application. Stored policies may still use the older names in the [registry
 | `expression_semantic_decision`<br>Expression judged by the decision model | The optional decision model judged a suspicious expression or script, from its text and the request, to be an attack. | - |
 | `fileUpload_semantic_decision`<br>Upload judged by the decision model | The optional decision model judged a suspicious file upload, from the file name and the request, to be an attack. | - |
 | `jndi_semantic_decision`<br>JNDI lookup judged by the decision model | The optional decision model judged a suspicious JNDI lookup, from the name and the request, to be an attack. | - |
-| `known_attack`<br>Something only attackers do | The operation is one that no application needs: a shell connected to another machine, a lookup at a service that tells attackers their attack works, a chart that runs a command when it is drawn, or a database driver told to run a script from elsewhere. | [cases](../rules/cases/known_attack.toml), 2 acceptance scripts |
+| `known_attack`<br>Something only attackers do | The operation is one that no application needs: a shell connected to another machine, a lookup at a service that tells attackers their attack works, a chart that runs a command when it is drawn, or a database driver told to run a script from elsewhere. | [cases](../rules/cases/known_attack.toml), 1 acceptance script |
+| `known_vulnerability`<br>Known vulnerability of one product | The request has what only an attack on one published vulnerability of one product has, such as the path that gets past the login of TeamCity (CVE-2023-42793). The event names the vulnerability and the product. Requests like that are not part of the ordinary use of any version. | [cases](../rules/cases/known_vulnerability.toml), 2 acceptance scripts |
 | `load_code`<br>Code loaded from a place chosen outside | The application is about to load code, or an object that brings its own code, from a place that a request or content such as a log message named: a remote class, a directory lookup, a native library, a script for a database. | [cases](../rules/cases/load_code.toml), [libraries](../probes/libraries/), [own-servers](../probes/own-servers/), [platform](../probes/platform/), 11 acceptance scripts |
 | `mislead_check`<br>Path that misleads a login | The path of a request is written so that a login takes it for one page and the server opens another, or a request makes the application hand it on to a page that the server hides. | [cases](../rules/cases/mislead_check.toml), [entrances](../probes/entrances/), 12 acceptance scripts |
 | `page_grammar`<br>Script in a page from outside | Text from the address or a form of a request stands in the page that answers it, in a place where the visitor's browser runs it: as a script, as code of a tag, or as a tag that loads another page. When a page of the same site sent the request, it is only recorded. | [cases](../rules/cases/page_grammar.toml), [entrances](../probes/entrances/), 1 acceptance script |

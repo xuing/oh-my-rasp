@@ -263,6 +263,13 @@
       "default_policy": true
     },
     {
+      "canonical_id": "known_vulnerability",
+      "hook": "request",
+      "title": "Known vulnerability of one product",
+      "aliases": [],
+      "default_policy": true
+    },
+    {
       "canonical_id": "load_code",
       "hook": "classloader",
       "title": "Code loaded from a place chosen outside",

@@ -1,5 +1,7 @@
 package io.ohmyrasp.agent.asm;
 
+import java.util.List;
+
 /** Logins of servers that serve more than servlets, where each knows the connection of the one whom it let in, and of one that keeps him to itself. */
 final class LoginHookModule extends HookTable {
   LoginHookModule() {
@@ -20,8 +22,11 @@ final class LoginHookModule extends HookTable {
     after("org/camunda/bpm/engine/rest/security/auth/impl/HttpBasicAuthenticationProvider.extractAuthenticatedUser", "afterCamundaLogin(Ljava/lang/Object;)V", RESULT);
     // The servlets of Mirth Connect ask for whoever is in the session or proves himself with this request. It throws when there is nobody.
     after("com/mirth/connect/server/api/MirthServlet.initLogin()V", "afterMirthLogin()V");
-    // The APIs of Dependency-Track and openHAB have a filter of their own on JAX-RS that looks for the key or the token of each request. It returns as well when it let a guest pass.
-    after("alpine/server/filters/AuthenticationFilter.filter", "afterApiLogin(Ljava/lang/Object;)V", 0);
-    after("org/openhab/core/io/rest/auth/*.filter", "afterApiLogin(Ljava/lang/Object;)V", 0);
+    // A filter of a program on JAX-RS that has looked for the key or the token of a request says here for whom that is.
+    for (String request : List.of("org/glassfish/jersey/server/ContainerRequest", "org/apache/cxf/jaxrs/impl/ContainerRequestContextImpl", "*/PreMatchContainerRequestContext", "org/jboss/resteasy/reactive/server/jaxrs/ContainerRequestContextImpl")) {
+      before(request + ".setSecurityContext", "beforeSecurityContext(Ljava/lang/Object;)V", 0);
+    }
+    // Dependency-Track 4 does not do that. The filter returns as well when a browser only asks what the API takes, and then it looked for nobody.
+    after("alpine/server/filters/AuthenticationFilter.filter", "afterDependencyTrackLogin(Ljava/lang/Object;)V", 0);
   }
 }

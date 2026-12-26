@@ -34,8 +34,8 @@ final class NamedRules {
       "admin:admin", "activemq-admin-default", "tomcat:tomcat", "tomcat-manager-default", "weblogic:weblogic", "weblogic-common-default");
   private static final Pattern LOGIN = Pattern.compile(
       "(?i)(?:^|/)(?:admin|console|manager|host-manager|manage|management|api|jolokia|login|cas|oauth|securityrealm|webtools|accounting)(?:[;/]|$)");
-  private static final Set<String> USER_FIELDS = Set.of("username", "user", "userid", "login", "loginid", "account", "jusername");
-  private static final Set<String> PASSWORD_FIELDS = Set.of("password", "passwd", "pwd", "pass", "jpassword");
+  private static final Set<String> USER_FIELDS = Set.of("username", "user", "userid", "login", "loginid", "account", "jusername", "osusername");
+  private static final Set<String> PASSWORD_FIELDS = Set.of("password", "passwd", "pwd", "pass", "jpassword", "ospassword");
 
   private static final List<String> SCANNERS = List.of("sqlmap", "nikto", "nessus", "arachni", "webinspect", "acunetix", "appscan",
       "w3af", "masscan", "nmap", "zgrab", "dirbuster");
@@ -49,8 +49,7 @@ final class NamedRules {
         && NACOS_CONTROL.matcher(request.uri()).find()) {
       report("request_internal_identity", 90, "Request presents an internal service identity on a sensitive control path", request, "userAgent", agent);
     }
-    String authorization = request.headerValue("authorization").trim();
-    if (authorization.regionMatches(true, 0, "Basic ", 0, 6)) reportDeliveredPassword(request, "basic", decoded(authorization.substring(6).trim()));
+    reportDeliveredPassword(request, "basic", basicLogin(request));
     if (isAskedFor("request_scanner")) {
       for (String scanner : SCANNERS) {
         if (agent.contains(scanner)) report("request_scanner", 90, "Scanner-like user agent detected: " + scanner, request, "userAgent", agent);
@@ -60,7 +59,21 @@ final class NamedRules {
 
   /** Looks at the parameters {@code names}, which the program has just read. */
   static void read(RequestContext request, Set<String> names) {
-    if (hasPassword(names)) reportDeliveredPassword(request, "form", firstOf(USER_FIELDS, request) + ':' + firstOf(PASSWORD_FIELDS, request));
+    if (hasPassword(names)) reportDeliveredPassword(request, "form", formLogin(request));
+  }
+
+  /** The names and passwords that the client shows, each as {@code name:password}. */
+  static List<String> logins(RequestContext request) {
+    return List.of(basicLogin(request), formLogin(request));
+  }
+
+  private static String basicLogin(RequestContext request) {
+    String authorization = request.headerValue("authorization").trim();
+    return authorization.regionMatches(true, 0, "Basic ", 0, 6) ? decoded(authorization.substring(6).trim()) : "";
+  }
+
+  private static String formLogin(RequestContext request) {
+    return firstOf(USER_FIELDS, request) + ':' + firstOf(PASSWORD_FIELDS, request);
   }
 
   private static String decoded(String login) {
@@ -134,11 +147,11 @@ final class NamedRules {
   }
 
   /** The request without anything that may be a secret. */
-  private static RequestContext addressOf(RequestContext request) {
+  static RequestContext addressOf(RequestContext request) {
     return request.rewritten("", Map.of(), Map.of());
   }
 
-  private static void report(String rule, int confidence, String message, RequestContext request, String... details) {
+  static void report(String rule, int confidence, String message, RequestContext request, String... details) {
     long started = System.nanoTime();
     var shown = new LinkedHashMap<String, String>();
     for (int i = 0; i < details.length; i += 2) shown.put(details[i], details[i + 1]);

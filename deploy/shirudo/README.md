@@ -26,7 +26,7 @@ A JVM that is given the agent more than once runs it once. The first copy the JV
 
 ## What the package contains
 
-The agent has **23** hook modules and **40** rules, which [DETECTION-COVERAGE.md](../../java-agent/docs/DETECTION-COVERAGE.md) lists. **124** Vulhub acceptance scripts run the exploit on a supported JVM.
+The agent has **23** hook modules and **41** rules, which [DETECTION-COVERAGE.md](../../java-agent/docs/DETECTION-COVERAGE.md) lists. **124** Vulhub acceptance scripts run the exploit on a supported JVM.
 
 The [rule cases](../../java-agent/docs/RULE-CASES.md) run ordinary operations that look like an attack next to the attacks, on every tested Java version. The tests fail when the agent stops one.
 
@@ -71,6 +71,7 @@ A rule works without a policy unless its text says otherwise. The optional decis
 | **Application deployed by a stranger** | A request brings a complete web application that this server will run. People the application let in may deploy one, so for them it is only recorded. |
 | **Evaluated code matches a pattern** | Code the application evaluates matches a regular expression from the policy. Checked only when the policy has a rule for it. |
 | **Something only attackers do** | The operation is one that no application needs: a shell connected to another machine, a lookup at a service that tells attackers their attack works, a chart that runs a command when it is drawn, or a database driver told to run a script from elsewhere. |
+| **Known vulnerability of one product** | The request has what only an attack on one published vulnerability of one product has, such as the path that gets past the login of TeamCity (CVE-2023-42793). The event names the vulnerability and the product. Requests like that are not part of the ordinary use of any version. |
 | **Code loaded from a place chosen outside** | The application is about to load code, or an object that brings its own code, from a place that a request or content such as a log message named: a remote class, a directory lookup, a native library, a script for a database. |
 | **Path that misleads a login** | The path of a request is written so that a login takes it for one page and the server opens another, or a request makes the application hand it on to a page that the server hides. |
 | **Script in a page from outside** | Text from the address or a form of a request stands in the page that answers it, in a place where the visitor's browser runs it: as a script, as code of a tag, or as a tag that loads another page. When a page of the same site sent the request, it is only recorded. |

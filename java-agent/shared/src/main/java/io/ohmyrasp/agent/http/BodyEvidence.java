@@ -46,7 +46,7 @@ public final class BodyEvidence {
    */
   public static final Set<String> SHOWN = Collections.unmodifiableSet(new HashSet<String>(Arrays.asList(
       "decision_basis", "policy_basis", "process_operation", "argument_count", "multipart_source",
-      "archive_policy_sha256", "kind", "uri_source", "container_uri", "request_uri")));
+      "archive_policy_sha256", "kind", "uri_source", "container_uri", "request_uri", "cve", "product")));
 
   private BodyEvidence() {}
 

@@ -372,9 +372,6 @@ class JudgeTest {
           "/j_security_%u0063heck", "/user%31"}) {
         serve(path).isBlocked(Choice.MISLEAD_CHECK);
       }
-      // Two slashes are ordinary, but not in front of what ColdFusion keeps for its administrators.
-      serve("//CFIDE/adminapi/accessmanager.cfc").isBlocked(Choice.KNOWN_ATTACK);
-      serve("/shop//cfide/administrator/index.cfm").isBlocked(Choice.KNOWN_ATTACK);
     }
 
     @Test
@@ -382,7 +379,7 @@ class JudgeTest {
       for (String path : new String[] {
           "/", "", "/index.jsp;jsessionid=0A1B2C.node0", "//admin", "/@scope%2Fname", "/job/a%20b/lastBuild/", "/compare/v1..v2", "/a/...", "/.well-known/x",
           "/files/50%25%20off.pdf", "/route/13.38,52.51;13.39,52.52", "/caf%C3%A9/%E4%B8%AD.html", "/a%3Bb.js", "/100%", "/100%/a", "/50%.txt", "/a%zz/b", "/20%-30%/c",
-          "/a%2Db%5Fc%7Ed%2Ee", "/files/50%2541.txt", "/compare/...feature", "/app/api;v=1.2/users", "//CFIDE/scripts/cfform.js", "/CFIDE/administrator/index.cfm"}) {
+          "/a%2Db%5Fc%7Ed%2Ee", "/files/50%2541.txt", "/compare/...feature", "/app/api;v=1.2/users", "//assets/shop.js", "/CFIDE/administrator/index.cfm"}) {
         serve(path).isAllowed();
       }
     }
@@ -1430,7 +1427,6 @@ class JudgeTest {
     void theRequestMayNotReachTheFramework() {
       assign("class.module.classLoader.resources.context.parent.pipeline.first.pattern")
           .sends("name", "class.module.classLoader.resources.context.parent.pipeline.first.pattern").isBlocked(Choice.CHANGE_SETTINGS);
-      assign("bootstrapStatusProvider.applicationConfig.setupComplete").sends("name", "bootstrapStatusProvider.applicationConfig.setupComplete").isBlocked(Choice.KNOWN_ATTACK);
       assign("applicationConfig.setupComplete").sends("name", "applicationConfig.setupComplete").isAllowed();
       assign("user.class").sends("name", "user.class").isAllowed();
       assign("order.items[3].classification").sends("name", "order.items[3].classification").isAllowed();

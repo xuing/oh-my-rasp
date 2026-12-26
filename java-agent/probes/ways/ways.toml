@@ -152,7 +152,7 @@ ends = ["java/lang/UNIXProcess.forkAndExec @8", "java/lang/ProcessImpl.forkAndEx
 
 [[kind]]
 name = "open a file"
-hooks = ["beforeRead", "beforeWrite", "beforeRandomAccess", "beforeChannel", "afterList"]
+hooks = ["beforeRead", "beforeWrite", "beforeRandomAccess", "beforeChannel", "beforeDump", "afterList"]
 ends = [
   "java/io/FileInputStream.open0", "java/io/FileOutputStream.open0", "java/io/RandomAccessFile.open0", "java/util/zip/ZipFile.open(Ljava/lang/String;IJZ)J @8",
   "java/io/UnixFileSystem.createFileExclusively @-17", "java/io/UnixFileSystem.createFileExclusively0 @21-",

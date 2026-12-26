@@ -103,6 +103,23 @@ create_rpc2_token() {
   printf "%s" "$token" > "${dir}/token.txt"
 }
 
+# TeamCity writes a password for its operator into its log. With that an administrator makes a token of his own.
+create_operator_token() {
+  local port="$1"
+  local dir="$2"
+  local password status token
+  password="$(docker logs "$protected_name" 2>&1 | sed -n 's/.*Super user authentication token: *"\{0,1\}\([0-9]*\).*/\1/p' | tail -n 1)"
+  status="$(curl_status "${dir}/operator.response" \
+    -X POST -u ":${password}" "http://127.0.0.1:${port}/app/rest/users/id:1/tokens/ohmyrasp")"
+  token="$(extract_token "${dir}/operator.response")"
+  if [[ "$status" != "200" || -z "$token" ]]; then
+    cat "${dir}/operator.response" >&2 || true
+    echo "TeamCity gave its operator no token; status=${status}" >&2
+    exit 1
+  fi
+  printf "%s" "$token" > "${dir}/token.txt"
+}
+
 enable_debug_processes() {
   local port="$1"
   local dir="$2"
@@ -208,11 +225,22 @@ run_protected() {
     exit 1
   fi
 
-  create_rpc2_token "$protected_port" "$protected_dir"
+  # The way past the login is refused.
+  status="$(curl_status "${protected_dir}/token.response" \
+    -X POST "http://127.0.0.1:${protected_port}/app/rest/users/id:1/tokens/RPC2")"
+  if [[ -n "$(extract_token "${protected_dir}/token.response")" ]]; then
+    cat "${protected_dir}/token.response" >&2 || true
+    echo "protected TeamCity CVE-2023-42793 still gave a token to somebody who did not log in; status=${status}" >&2
+    exit 1
+  fi
+  ohmyrasp_expect_block "$protected_log" "TeamCity CVE-2023-42793" known_vulnerability
+
+  # Nor does the server start a program for somebody who has the token of an administrator.
+  create_operator_token "$protected_port" "$protected_dir"
   enable_debug_processes "$protected_port" "$protected_dir"
-  if (( $(detection_count) != 0 )); then
+  if (( $(detection_count) != 1 )); then
     cat "$protected_log" >&2 || true
-    echo "protected TeamCity token/debug setup emitted detections before process launch" >&2
+    echo "protected TeamCity emitted detections for what an administrator may do" >&2
     exit 1
   fi
 
@@ -233,7 +261,7 @@ run_protected() {
     echo "protected TeamCity CVE-2023-42793 response leaked command output" >&2
     exit 1
   fi
-  ohmyrasp_expect_block "$protected_log" "TeamCity CVE-2023-42793" start_program
+  ohmyrasp_expect_block "$protected_log" "TeamCity, a program for whoever has a token" start_program
   # The event keeps the scheme of the Authorization header and hides the token: "Bearer [redacted]".
   if grep -Fq -- "$(cat "${protected_dir}/token.txt")" "$protected_log" \
       || grep -Eq 'Bearer [^[]|eyJ' "$protected_log"; then
