@@ -214,6 +214,18 @@ def use(product):
     product.does("takes the project away and brings it back, and lets a program run a job")
     token = ann.post(f"{api}/tokens/admin", data={"user": "admin", "roles": ["admin"], "duration": "1d", "name": "it's ours"}).json()["token"]
     program = product.program(X_Rundeck_Auth_Token=token, **JSON)
+    asks = program.ask
+
+    def again(method, path, **more):
+        """Without a cookie its SessionIdChangeFilter finds no session now and then, when many people come at the same time. That is so without the agent, too."""
+        try:
+            return asks(method, path, **more)
+        except Exception as no:  # noqa: BLE001 (this file does not know the harness)
+            if "answered 500" not in str(no):
+                raise
+            return asks(method, path, **more)
+
+    program.ask = again
     packed = program.get(f"{api}/project/shop/export?exportAll=true").body
     program.post(f"{api}/projects", data={"name": "shop2", "config": {}})
     program.ask("PUT", f"{api}/project/shop2/import?jobUuidOption=remove&importConfig=true&importExecutions=true", data=packed, headers={"Content-Type": "application/zip"}, says='"successful":true')
