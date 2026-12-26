@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Published vulnerabilities of single products that nothing but the request shows: a page that forgets to ask for a login, a user
@@ -102,7 +103,7 @@ public final class KnownVulnerabilities {
 
   /** All that the table looks for, for a test. */
   public static List<Pattern> patterns() {
-    return ALL.stream().flatMap(known -> known.marks.stream()).map(Mark::says).toList();
+    return ALL.stream().flatMap(known -> known.marks.stream()).map(Mark::says).collect(Collectors.toList());
   }
 
   /** What stands at a place of the request. There may be several values, or none. */
