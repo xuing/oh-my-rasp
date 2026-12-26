@@ -172,7 +172,8 @@ def use(product):
     ann.ask("POST", f"{engine}/deployment/create", files={"deployment-name": "greeting", "greet.bpmn": ("greet.bpmn", "application/octet-stream", GREET.encode()), "greeting.groovy": ("greeting.groovy", "application/octet-stream", GREETING.encode())})
     two = ann.post(f"{engine}/process-definition/key/greet/start", data={"variables": {"shop": {"value": "Ann; it's <b>", "type": "String"}, "parts": {"value": 0, "type": "Integer"}}}).json()["id"]
     ann.get(f"{engine}/process-instance/{two}/variables", says="Good morning, Ann; it's <b>; it is 202")
-    job = waits(ann, f"{engine}/job?processInstanceId={two}", "Division by zero", seconds=120)[0]["id"]
+    # Only when Camunda gives up does it show her the job. Until then it may be trying once more with the old number.
+    job = waits(ann, f"{engine}/job?processInstanceId={two}", "Division by zero", '"retries":0', seconds=180)[0]["id"]
     ann.get(f"{engine}/job/{job}/stacktrace", headers={"Accept": "text/plain"}, says="ArithmeticException")
     ann.put(f"{engine}/process-instance/{two}/variables/parts", data={"value": 4, "type": "Integer"}, expect=204)
     ann.put(f"{engine}/job/{job}/retries", data={"retries": 1}, expect=204)
