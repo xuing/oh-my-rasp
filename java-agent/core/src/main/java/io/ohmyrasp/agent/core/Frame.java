@@ -1,6 +1,5 @@
 package io.ohmyrasp.agent.core;
 
-import java.util.Objects;
 import java.util.function.Supplier;
 
 /**
@@ -24,16 +23,6 @@ public record Frame(String type, Supplier<String> name, Kind kind) {
 
   public String method() {
     return name.get();
-  }
-
-  @Override
-  public boolean equals(Object other) {
-    return other instanceof Frame frame && type.equals(frame.type) && kind == frame.kind && method().equals(frame.method());
-  }
-
-  @Override
-  public int hashCode() {
-    return Objects.hash(type, method(), kind);
   }
 
   @Override
