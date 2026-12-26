@@ -16,6 +16,33 @@ metrics:
     protocol: http
     http: {host: ^_^host^_^, port: ^_^port^_^, url: /index.html, method: GET, parseType: website}
 """
+ORDERS = """category: custom
+app: company_orders
+name: {en-US: Company's orders, zh-CN: Orders}
+help: {en-US: What the shop sells, zh-CN: orders}
+params:
+  - {field: host, name: {en-US: Host, zh-CN: Host}, type: host, required: true}
+  - {field: port, name: {en-US: Port, zh-CN: Port}, type: number, range: '[0,65535]', required: true, defaultValue: 5432}
+  - {field: password, name: {en-US: Password, zh-CN: Password}, type: password, required: false}
+metrics:
+  - name: teas
+    priority: 0
+    fields: [{field: kind, type: 1}, {field: cups, type: 0}]
+    protocol: jdbc
+    jdbc:
+      host: ^_^host^_^
+      port: ^_^port^_^
+      platform: postgresql
+      username: postgres
+      password: ^_^password^_^
+      database: postgres
+      timeout: 6000
+      queryType: multiRow
+      sql: |
+        with teas as (select kind, count(*) as cups from orders group by kind)
+        select * from teas where cups > 1;
+"""
+TABLE = "create table orders (kind text, price int); insert into orders values ('green', 3), ('green', 4), ('mint', 1)"
 PLUGIN = """package company;
 public class Note implements org.apache.hertzbeat.plugin.PostAlertPlugin {
   public void execute(org.apache.hertzbeat.common.entity.alerter.GroupAlert alert, org.apache.hertzbeat.common.entity.plugin.PluginContext context) {}
@@ -25,7 +52,9 @@ public class Note implements org.apache.hertzbeat.plugin.PostAlertPlugin {
 
 def use(product):
     site = product.site("site", '[{"targets":["site.hertzbeat.example:80"],"labels":{}}]')
+    database = product.machine("database", "postgres:18-alpine", env={"POSTGRES_PASSWORD": "company"})
     product.start("apache/hertzbeat:1.9.1", 1157, ready="/")
+    product.within("database", "psql", "-h", "127.0.0.1", "-U", "postgres", "-c", TABLE)
     admin = product.user()
     fine = {"says": '"code":0'}
 
@@ -37,7 +66,7 @@ def use(product):
     admin.headers["Authorization"] = f"Bearer {token}"
 
     def monitor(name, app, host, scrape="static", **params):
-        kinds = {"port": 0, "timeout": 0, "headers": 3}
+        kinds = {"port": 0, "timeout": 0, "password": 2, "headers": 3}
         params = {"port": "80"} | params if scrape != "static" else {"host": host, "port": "80"} | params
         return {"monitor": {"name": name, "app": app, "instance": host, "host": host, "intervals": 30, "scrape": scrape, "labels": {"team": "O'Brien & Sons"}, "annotations": {}},
                 "params": [{"field": field, "type": kinds.get(field, 1), "paramValue": value} for field, value in params.items()]}
@@ -58,6 +87,13 @@ def use(product):
     admin.post("/api/apps/define/yml", data={"define": TEMPLATE}, **fine)
     admin.post("/api/monitor/detect", data=monitor("Own", "company_shop", site), **fine)
     admin.post("/api/monitor", data=monitor("Own", "company_shop", site), **fine)
+
+    product.does("learns to ask the company's database")
+    # Finding 53. The statement stands in a block of YAML, and each of its lines is further in there than in the statement.
+    admin.post("/api/apps/define/yml", data={"define": ORDERS}, **fine)
+    orders = monitor("Orders", "company_orders", database, port="5432", password="company")
+    admin.post("/api/monitor/detect", data=orders, **fine)
+    admin.post("/api/monitor", data=orders, **fine)
 
     product.does("gets a threshold that is an expression")
     admin.post("/api/alert/define", data={
