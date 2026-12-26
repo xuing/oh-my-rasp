@@ -39,9 +39,11 @@ def use(product):
             product.within("", "sh", "-c", 'mkdir -p "$(dirname "$1")" && cat > /tmp/copy && mv /tmp/copy "$1"', "sh", f"{below}/{name}", stdin=content if isinstance(content, bytes) else content.encode())
 
     def shows(path, says, seconds=60):
-        """A visitor reloads a page until it says something. The server looks for new files every second."""
+        """A visitor reloads a page until it says something. The server looks for new files every second. Who comes while it changes the program may find his session gone."""
         for _ in range(seconds):
-            if says in visitor.get(path, expect=(200, 404, 503)).text:
+            shown = visitor.get(path, expect=(200, 404, 500, 503))
+            assert shown.status != 500 or "not resident" in shown.text or "Not started" in shown.text, shown.text[:900]
+            if shown.status == 200 and says in shown.text:
                 return
             product.pause(1)
         visitor.get(path, says=says)

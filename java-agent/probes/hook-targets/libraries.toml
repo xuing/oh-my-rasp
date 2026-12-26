@@ -11,8 +11,8 @@
 #
 # Named by a table, but in no repository: org.apache.commons:commons-ognl, which was never released, org.jboss.el:jboss-el (the
 # fork of albfernandez stands in for it), the CommunityTokenFilter of DataEase, the BasicAuthService of Kestra, the
-# MirthServlet of Mirth Connect and the AuthenticationContextSerializer of Elasticsearch, which
-# its own repository has.
+# MirthServlet of Mirth Connect, the WebServiceBindingBase of CloudBeaver and the AuthenticationContextSerializer of
+# Elasticsearch, which its own repository has.
 
 # --- JSON, YAML, XML object mappers -------------------------------------------------------------
 

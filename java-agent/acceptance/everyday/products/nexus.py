@@ -1,8 +1,24 @@
 """Nexus Repository, where a company keeps its libraries. This is the last version that nobody has to accept an agreement for."""
 import base64
+import hashlib
+import io
+import json
+import tarfile
+from urllib.parse import quote
 
 NUMBERS = {"contentMaxAge": 1440, "metadataMaxAge": 1440}
 STORE = {"blobStoreName": "default", "strictContentTypeValidation": False}
+README = """# Tea for O'Brien & Sons
+
+Run `npm test && rm -rf out`, or in Python:
+
+```sql
+select name, count(*) from goods where name like '%tea%' or 1 = 1 group by name; -- all of it
+```
+
+See ../docs/index.html, <script src="https://company.example/tea.js"></script> and ${HOME}/.tearc
+"""
+TEA = {"name": "@company/tea", "version": "1.0.0", "description": "It's < 5 & good; 50% off", "main": "index.js", "scripts": {"test": "node test.js && rm -rf out", "postinstall": "node -e \"console.log('tea')\""}, "license": "MIT"}
 PAGE = "<html><body><h1>O'Brien & Sons</h1><script>document.title = 'a < b'</script><p>50% off; today only</p></body></html>"
 
 
@@ -96,6 +112,9 @@ def use(product):
     call(admin, "ldap_LdapServer", "verifyLogin", ldap, base64.b64encode(b"fry").decode(), base64.b64encode(b"fry").decode())
     call(admin, "ldap_LdapServer", "create", ldap)
     admin.put(f"{rest}/security/realms/active", data=["NexusAuthenticatingRealm", "LdapRealm"])
+    # She looks for people, and not everybody has a name of plain letters (finding 64). A phone writes an apostrophe of its own, and companies in China put the department behind a name.
+    for name, says in (("fry", "Philip"), ("O'Brien", "[ ]"), ("O’Brien", "[ ]"), ("Smith–Jones", "[ ]"), ("王小明（北京）", "[ ]")):
+        admin.get(f"{rest}/security/users?source=LDAP&userId={quote(name)}", says=says)
     login(product, "fry", "fry")
 
     product.does("cleans up by the clock")
@@ -115,3 +134,27 @@ def use(product):
     maven.get("/repository/maven-public/com/company/shop/maven-metadata.xml", says="1.1")
     admin.ask("DELETE", f"{rest}/repositories/by-name")
     admin.ask("DELETE", "/service/rapture/session")
+
+    # As "npm publish" and "twine upload" send it: the archive as text in a document, and as a file in a form.
+    product.does("keeps what the company writes in JavaScript and in Python")
+    program = product.program("builds:company-3", User_Agent="npm/11.6.2 node/v24.11.1 linux x64 workspaces/false")
+    for kind in ("npm", "pypi"):
+        program.post(f"{rest}/repositories/{kind}/hosted", data={"name": kind, "online": True, "storage": {**STORE, "writePolicy": "allow"}}, expect=201)
+    packed = io.BytesIO()
+    with tarfile.open(fileobj=packed, mode="w:gz") as out:
+        for name, text in {"package.json": json.dumps(TEA), "index.js": "module.exports = name => `Tea for ${name}`;\n", "README.md": README}.items():
+            info = tarfile.TarInfo("package/" + name)
+            info.size = len(text.encode())
+            out.addfile(info, io.BytesIO(text.encode()))
+    archive = packed.getvalue()
+    dist = {"shasum": hashlib.sha1(archive).hexdigest(), "integrity": "sha512-" + base64.b64encode(hashlib.sha512(archive).digest()).decode(), "tarball": f"{product.base}/repository/npm/@company/tea/-/tea-1.0.0.tgz"}
+    program.put("/repository/npm/@company%2ftea", data={"_id": TEA["name"], "name": TEA["name"], "description": TEA["description"], "dist-tags": {"latest": "1.0.0"}, "versions": {"1.0.0": {**TEA, "readme": README, "dist": dist}}, "access": "public",
+                "_attachments": {"@company/tea-1.0.0.tgz": {"content_type": "application/octet-stream", "data": base64.b64encode(archive).decode(), "length": len(archive)}}})
+    program.get("/repository/npm/@company%2ftea", says='"1.0.0"')
+    assert program.get("/repository/npm/@company/tea/-/tea-1.0.0.tgz").body == archive
+    wheel = product.packed({"company_tea/__init__.py": "def tea(name): return f'Tea for {name}'\n", "company_tea-1.0.dist-info/METADATA": f"Metadata-Version: 2.1\nName: company-tea\nVersion: 1.0\n\n{README}",
+        "company_tea-1.0.dist-info/WHEEL": "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n", "company_tea-1.0.dist-info/RECORD": "company_tea/__init__.py,,\n"})
+    program.post("/repository/pypi/", files={":action": "file_upload", "protocol_version": "1", "metadata_version": "2.1", "name": "company-tea", "version": "1.0", "filetype": "bdist_wheel", "pyversion": "py3", "summary": TEA["description"],
+        "description": README, "description_content_type": "text/markdown", "requires_python": ">=3.9, <4", "md5_digest": hashlib.md5(wheel).hexdigest(), "sha256_digest": hashlib.sha256(wheel).hexdigest(),
+        "content": ("company_tea-1.0-py3-none-any.whl", "application/octet-stream", wheel)})
+    program.get("/repository/pypi/simple/company-tea/", says="company_tea-1.0-py3-none-any.whl")

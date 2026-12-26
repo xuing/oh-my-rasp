@@ -154,6 +154,23 @@ class CallerTest extends ProgramTest {
     assertEquals(Caller.NOT_KNOWN, OhMyRaspHooks.currentRequest().caller());
   }
 
+  /** What CloudBeaver keeps for every visitor. */
+  public record Visit(Object getUser) {}
+
+  /** It has a session for whoever opens the page, also where nobody has to log in. */
+  @Test
+  void theSessionsOfCloudBeaverKnowHim() {
+    serve(page().with("user", "alice"), () -> {
+      for (Visit visit : new Visit[] {null, new Visit(null)}) {
+        OhMyRaspHooks.afterCloudBeaverLogin(visit);
+        assertEquals(Caller.NOT_KNOWN, client().caller());
+      }
+      OhMyRaspHooks.afterCloudBeaverLogin(new Visit("alice"));
+      assertEquals(Caller.LET_IN, client().caller());
+    });
+    assertEquals(Caller.NOT_KNOWN, caller(page()), "the next one on the same thread is somebody else");
+  }
+
   /** What a filter gives JAX-RS when it knows for whom a request is. */
   public record ForSomebody(Object getUserPrincipal) {}
 
