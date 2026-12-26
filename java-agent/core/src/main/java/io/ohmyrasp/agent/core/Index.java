@@ -15,7 +15,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 
@@ -97,12 +96,8 @@ public final class Index {
   private static final int LINES = 1 << 10;
   /** Two dots may also stand in a name, or at the end of a sentence. */
   private static final Pattern STEP_UP = Pattern.compile("(?<![\\w.])\\.\\.(?![\\w.])");
-  /** How {@code (uid=*)} ends. A filter alone needs no parentheses. */
-  private static final Pattern EVERYBODY = Pattern.compile("=\\*(?:\\)|$)");
   /** Without one of these a text only says something, wherever in a page it ends up. */
   private static final Pattern RUNS = Pattern.compile("[<\"'`(;]|[apst]\\s*:|/\\s*/|(?:\\bon|[.\\]])\\w*+\\s*+=|(?:[\\s,:?{}>/\\[=\\x7f-\\uffff](?:[\\w$]++\\s*+)?|[-+*/%|^?>&])=\\s*+[^\\s=&]");
-  /** What is more than one word, or a name with signs in it. */
-  private static final Pattern MORE = Pattern.compile("[^\\w.@:/-]");
   /** Each character in the one case in which everything is compared. */
   private static final char[] FOLDED = new char[128];
 
@@ -116,8 +111,8 @@ public final class Index {
   private final List<Input> texts = new ArrayList<>();
   /** The numbers of the values that the client wrote, for each way to look at them. They are collected when somebody asks. */
   private Map<Look, int[]> sources = Map.of();
-  /** Those that the client sent as such and that may be more than one word, once somebody asked for them. */
-  private volatile int[] said;
+  /** The values that he sent as such, for whoever asks what a program left of them. */
+  private volatile Cleaned cleaned;
   /** The place of each value: the number of its text, where it begins, and its length. */
   private long[] values = new long[32];
   /** The values that the client sent as such. We only cut the others out of longer ones. */
@@ -264,7 +259,7 @@ public final class Index {
   /** What was added can be found from now on. While somebody searches, nothing may be added. */
   public Index ready() {
     sources = new ConcurrentHashMap<>();
-    said = null;
+    cleaned = null;
     if (characters / 16 > stretches.length) {
       stretches = new long[Integer.highestOneBit((int) Math.min(characters / 16, 1 << 20)) << 1];
       read = 0;
@@ -454,17 +449,17 @@ public final class Index {
     return sources.build().toArray();
   }
 
-  /** Finds what the client sent as such in {@code text}, after the program took something out of it. */
+  /** Finds what the client sent as such in {@code text}, which is in one case, after the program took something out of it. */
   void findCleaned(String text, Found found) {
-    int[] said = this.said;
-    if (said == null) {
-      this.said = said = own.stream().filter(value -> length(value) > STRETCH && !documents.get(value) && MORE.matcher(sourceOf(value).text()).region(begin(value), begin(value) + length(value)).find()).toArray();
+    Cleaned all = cleaned;
+    if (all == null) {
+      all = new Cleaned();
+      for (int value = own.nextSetBit(0); value >= 0; value = own.nextSetBit(value + 1)) {
+        if (!documents.get(value)) all.add(sourceOf(value), begin(value), begin(value) + length(value));
+      }
+      cleaned = all;
     }
-    if (said.length == 0) return;
-    var operand = new Operand(fold(text));
-    for (int value : said) {
-      if (operand.mayBeLeft(sourceOf(value).text(), begin(value), begin(value) + length(value))) operand.findCleaned(input(value), found);
-    }
+    all.find(text, found);
   }
 
   /** Leaves out what says nothing by itself. */
@@ -477,7 +472,8 @@ public final class Index {
   /** Finds where a directory is asked for everybody, when somebody sent a star. */
   private void findStars(String text, Found found) {
     if (!(letters.get('*') instanceof Input star)) return;
-    for (Matcher each = EVERYBODY.matcher(text); each.find(); ) found.at(star, each.start() + 1, each.start() + 2);
+    // This is how (uid=*) ends. A filter alone needs no parentheses.
+    for (int at = text.indexOf("=*"); at != -1; at = text.indexOf("=*", at + 2)) if (at + 2 == text.length() || text.charAt(at + 2) == ')') found.at(star, at + 1, at + 2);
   }
 
   /**
@@ -488,38 +484,38 @@ public final class Index {
    * <p>Several values may be the same bytes of a message, each read in another way. The longest one that is here was read
    * right. The others begin with it, or behind a letter or two that belong to its length.
    *
+   * @param text in one case
    * @param look whether to look for the stretches that each text has in common with this one, too
    */
   void findEach(String text, Look look, Picks mayPick, Found found) {
     findStars(text, found);
     if (text.length() < 2 || count == 0) return;
     boolean shared = look == Look.STRETCHES || look == Look.WHOLE;
-    String folded = fold(text);
-    var known = new boolean[shared ? folded.length() : 0];
-    int common = countStretches(folded, known);
-    if (common >= folded.length() - STRETCH + 1) {
-      for (Input input : texts) if (Operand.standsIn(input.text(), folded) && mayPick.test(folded, input, 0, folded.length())) found.at(input, 0, folded.length());
+    var known = new boolean[shared ? text.length() : 0];
+    int common = countStretches(text, known);
+    if (common >= text.length() - STRETCH + 1) {
+      for (Input input : texts) if (Operand.standsIn(input.text(), text) && mayPick.test(text, input, 0, text.length())) found.at(input, 0, text.length());
     }
     if (shared && common != 0) {
-      var operand = new Operand(folded, known);
-      Found picked = picked(folded, mayPick, found);
+      var operand = new Operand(text, known);
+      Found picked = picked(text, mayPick, found);
       for (int value : sources.computeIfAbsent(look, this::collect)) {
         operand.findShared(input(value), picked);
         operand.forget();
       }
     }
-    Index inside = Written.isDocument(folded) ? new Written(folded).all() : null;
-    var ends = new int[folded.length()]; // of the longest value that begins there
-    search(folded, (value, from, length) -> {
+    Index inside = Written.isDocument(text) ? new Written(text).all() : null;
+    var ends = new int[text.length()]; // of the longest value that begins there
+    search(text, (value, from, length) -> {
       int end = from + length;
       Climb climb = climbs.get(value);
       boolean isOwn = look == Look.WHOLE ? !isPiece(value) : own.get(value) || guessed.get(value) && !isReadBetter(ends, from, end);
       if (isOwn || guessed.get(value)) ends[from] = Math.max(ends[from], end);
       // While a step up stands in front of it, nobody has worked out where that leads, and more of the text is there. Whoever
       // mentions ../etc in a sentence has not named /etc/gitconfig.
-      boolean isClimb = climb != null && (climb.isSent || !Places.isDirectory(folded, end)) && !folded.startsWith("../", from - 3) && Places.isName(folded, from, end);
+      boolean isClimb = climb != null && (climb.isSent || !Places.isDirectory(text, end)) && !text.startsWith("../", from - 3) && Places.isName(text, from, end);
       if (isClimb) found.at(climb.end, from, end);
-      else if (isOwn && length < folded.length() && (inside == null || !inside.knows(folded.substring(from, end)))) found.at(input(value), from, end);
+      else if (isOwn && length < text.length() && (inside == null || !inside.knows(text.substring(from, end)))) found.at(input(value), from, end);
       return false;
     });
   }

@@ -290,4 +290,12 @@ class AddressTest {
       connect(url).sends("query", "q=http%3A//localhost%3A4848").byStranger().isBlocked(Choice.CONNECT_INSIDE);
     }
   }
+
+  /** Without a page a connection only says where it goes. */
+  @Test
+  void aPageIsWhatStandsBehindTheServer() {
+    for (String[] each : new String[][] {{"http://localhost:8080/images/logo.png?size=/5", "images/logo.png"}, {"http://localhost/api/", "api/"}, {"http://localhost:8080/", ""}, {"http://localhost:8080", ""}, {"http://localhost:8080?a=/b/c/d", ""}, {"tcp://10.0.0.7:5432", ""}}) {
+      assertEquals(each[1], new Connect(each[0], null, false).page());
+    }
+  }
 }

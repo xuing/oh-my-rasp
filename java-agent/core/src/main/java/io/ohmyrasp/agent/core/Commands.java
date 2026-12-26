@@ -197,7 +197,8 @@ final class Commands {
     String sent = part.known();
     int at = sent.indexOf(piece);
     for (int i = 0; i < MOST && at != -1; i++, at = sent.indexOf(piece, at + 1)) {
-      if ((isOver || goesOn(script, part, at + piece.length())) && wrote(command, sent.substring(Math.max(0, at - LONGEST - 4 * command.length()), at))) return true;
+      // It is his to its end, or it goes on with a place that he left open.
+      if ((isOver || PLACE.matcher(sent).region(at + piece.length(), sent.length()).lookingAt()) && wrote(command, sent.substring(Math.max(0, at - LONGEST - 4 * command.length()), at))) return true;
     }
     return false;
   }
@@ -225,19 +226,6 @@ final class Commands {
 
   private boolean isOneOf(int at, String signs) {
     return tokens.list().get(at).kind() == Kind.SYMBOL && signs.indexOf(tokens.text().charAt(tokens.list().get(at).to() - 1)) >= 0;
-  }
-
-  /** Whether the author's text goes on at {@code there} with a place that he left open, or as the script does but for the blanks. */
-  private static boolean goesOn(String script, Part part, int there) {
-    String sent = part.known();
-    if (PLACE.matcher(sent).region(there, sent.length()).lookingAt()) return true;
-    int next = behindBlanks(sent, there);
-    return next < sent.length() && sent.charAt(next) == script.charAt(behindBlanks(script, part.to()));
-  }
-
-  private static int behindBlanks(String text, int at) {
-    while (at < text.length() && text.charAt(at) == ' ') at++;
-    return at;
   }
 
   /**

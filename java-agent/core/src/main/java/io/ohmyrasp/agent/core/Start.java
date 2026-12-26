@@ -86,7 +86,7 @@ public record Start(List<String> argv, List<String> settings, String script) imp
 
   /** Whether the script in the file says in its first line that this program shall read it. Then whoever wrote that chose the program. */
   private boolean isReader(String program) {
-    return script != null && script.startsWith("#!") && Operand.standsIn(script.substring(0, (script + '\n').indexOf('\n')), program);
+    return script != null && script.startsWith("#!") && Operand.standsIn(script.split("\n", 2)[0], program);
   }
 
   private Choice inFile(Part part) {

@@ -7,14 +7,6 @@ final class Operand {
   /** Shorter stretches are in two texts by chance, however short these are. */
   static final int STRETCH = 6;
   static final long AGAIN = 1 << 28;
-  /** A program that takes something out of a longer text did not write it into a statement as a whole. */
-  private static final int MOST_CLEANED = 1 << 12;
-  /** What a program takes out at one place, such as a tag or a word, is no longer. */
-  private static final int MOST_TAKEN = 1 << 5;
-  /** So far it matters how well a text goes on behind that. */
-  private static final int GOES_ON = 1 << 3;
-  /** So many steps are enough to compare a text at every place where it may begin. */
-  private static final int STEPS = 1 << 18;
 
   /** What occurs where in the text of an operation. */
   interface Found {
@@ -121,108 +113,6 @@ final class Operand {
     }
   }
 
-  /**
-   * Finds all of the source, out of which the program took something. A filter makes {@code union} of {@code un<b>ion}, and of
-   * {@code ununionion} too, and may leave a blank for a sign. The more different things it would have to take out, the more has to
-   * be left.
-   */
-  void findCleaned(Input source, Found found) {
-    String other = source.text();
-    int begin = 0;
-    int end = other.length();
-    while (edge(other, begin)) begin++;
-    while (edge(other, end - 1)) end--;
-    left = STEPS;
-    for (int from = 0, to; from >= 0 && left > 0; from = text.indexOf(other.charAt(begin), to)) {
-      to = edge(text, from - 1) ? endOfCleaned(other, begin, end, from) : -1;
-      if (to < 0) {
-        to = Math.max(from + 1, ~to);
-        continue;
-      }
-      // The signs before and behind are his as well, as far as they are still there.
-      for (int first = begin; from > 0 && --first >= 0; ) if (text.charAt(from - 1) == other.charAt(first)) from--;
-      for (int last = end; to < text.length() && last < other.length(); last++) if (text.charAt(to) == other.charAt(last)) to++;
-      found.at(new Input(source.place(), text.substring(from, to)), from, to);
-    }
-  }
-
-  /** Where the other text ends that begins here at {@code from}, or -1. When nothing was taken out of it, that is less than 0, too: {@code ~end}. */
-  private int endOfCleaned(String other, int begin, int end, int from) {
-    int here = from;
-    int least = STRETCH + 2;
-    String taken = "";
-    for (int there = begin; there < end; left--) {
-      boolean isBlanked = here < text.length() && text.charAt(here) == ' ' && edge(other, there);
-      if (isBlanked || here < text.length() && text.charAt(here) == other.charAt(there)) {
-        if (isBlanked && taken.isEmpty() && other.charAt(there) != ' ') taken = other.substring(there, there + 1);
-        here++;
-        there++;
-        continue;
-      }
-      if (taken.isEmpty() || !other.startsWith(taken, there)) {
-        // Many words begin with the same letter, and to compare what is behind it takes much longer.
-        if (here - from < 2 && !edge(other, there)) return -1;
-        taken = taken(other, there, end, here);
-        if (taken.isEmpty()) return -1;
-        if (has(taken, 0, taken.length(), true) && !isHidden(taken, here)) {
-          if (!splitsWord(taken, here)) return -1;
-          least += STRETCH - 2;
-        }
-        left -= taken.length();
-      }
-      there += taken.length();
-    }
-    return taken.isEmpty() ? ~here : here - from >= least && edge(text, here) ? here : -1;
-  }
-
-  /** Whether nobody writes this by chance: a tag, or a word inside the same word. */
-  private boolean isHidden(String taken, int here) {
-    if (taken.startsWith("<") && taken.endsWith(">")) return true;
-    for (int i = 1; i < taken.length() && i <= here; i++) if (text.startsWith(taken, here - i)) return true;
-    return false;
-  }
-
-  /** Whether this stood in a word. Two texts may well differ in a whole word, and that may begin like the next one. */
-  private boolean splitsWord(String taken, int here) {
-    int at = here;
-    for (int last = taken.length() - 1; last >= 0 && at > 0 && text.charAt(at - 1) == taken.charAt(last); last--) at--;
-    return !edge(text, at - 1) && !edge(text, at) && !edge(text, here - 1) && !edge(text, here);
-  }
-
-  /** What the program took out of the other text at {@code there}, so that it goes on like this one at {@code here}, or nothing. */
-  private String taken(String other, int there, int end, int here) {
-    int best = edge(other, there) ? 1 : 0;
-    // A single sign may stand between any two letters.
-    int most = 2;
-    for (int size = 1; size <= MOST_TAKEN && there + size <= end; size++) {
-      int same = 0;
-      while (same < GOES_ON && there + size + same < end && here + same < text.length() && other.charAt(there + size + same) == text.charAt(here + same)) same++;
-      if (same > 0 && there + size + same == end && !edge(other, there)) same = Math.max(same, STRETCH / 2);
-      if (same <= most) continue;
-      most = same;
-      best = size;
-    }
-    return other.substring(there, there + best);
-  }
-
-  /**
-   * Whether the other text may be here without what the program took out of it. Then its first letter stands in front of what is
-   * behind it there, of a blank or of the next letter, and so on at its end.
-   */
-  boolean mayBeLeft(String other, int from, int to) {
-    int begin = from;
-    int end = to;
-    while (begin < end && edge(other, begin)) begin++;
-    while (end > begin && edge(other, end - 1)) end--;
-    if (end - begin < STRETCH + 2 || end - begin > MOST_CLEANED) return false;
-    int next = begin + 1;
-    while (edge(other, next)) next++;
-    int before = end - 2;
-    while (edge(other, before)) before--;
-    return (holdsPair(other, begin) || holdsPair(other.charAt(begin), ' ') || holdsPair(other.charAt(begin), other.charAt(next)))
-        && (holdsPair(other, end - 2) || holdsPair(' ', other.charAt(end - 1)) || holdsPair(other.charAt(before), other.charAt(end - 1)));
-  }
-
   /** Lets the next source say again what others have said. */
   void forget() {
     round += 1L << 32;
@@ -258,15 +148,15 @@ final class Operand {
     return pair(text.charAt(at), text.charAt(at + 1));
   }
 
-  private static int pair(char first, char second) {
+  static int pair(char first, char second) {
     return first * 67 + second & 4095;
   }
 
   private boolean holdsPair(String other, int at) {
-    return holdsPair(other.charAt(at), other.charAt(at + 1));
+    return holds(other.charAt(at), other.charAt(at + 1));
   }
 
-  private boolean holdsPair(char first, char second) {
+  private boolean holds(char first, char second) {
     int pair = pair(first, second);
     return (pairs[pair >> 6] & 1L << pair) != 0;
   }
@@ -295,7 +185,7 @@ final class Operand {
     for (int i = 0; i < other.length() && pairs < STRETCH - 1; i++) {
       char c = other.charAt(i);
       if (c <= ' ') continue;
-      pairs = holdsPair(last, c) ? pairs + 1 : 0;
+      pairs = holds(last, c) ? pairs + 1 : 0;
       last = c;
     }
     return pairs == STRETCH - 1;
@@ -314,7 +204,7 @@ final class Operand {
         && (length >= STRETCH || has(text, from, length, true));
   }
 
-  private static boolean has(String text, int from, int length, boolean ofWord) {
+  static boolean has(String text, int from, int length, boolean ofWord) {
     for (int i = from; i < from + length; i++) if (Part.isWordCharacter(text.charAt(i)) == ofWord) return true;
     return false;
   }
@@ -340,7 +230,8 @@ final class Operand {
     return edge(source, at) && (at < 0 || at >= source.length() || "/.-".indexOf(source.charAt(at)) < 0);
   }
 
-  private static boolean edge(String text, int at) {
+  /** Whether no letter of a word stands there. */
+  static boolean edge(String text, int at) {
     return at < 0 || at >= text.length() || !Part.isWordCharacter(text.charAt(at));
   }
 }

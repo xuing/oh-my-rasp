@@ -180,6 +180,8 @@ Judge.asked: not false (4)
 == A value of a document also stands in the text of that document, and both came in the same place.
 Index.whole: another Look.WHOLE
 
+== A value without a word begins like no word of the text, whatever number stands for that.
+
 
 # 5. The verdict changes only for something that does nothing.
 
@@ -215,11 +217,16 @@ Draft.behindPlace: edge of behind - at < MOST
 Index.around: edge of around.size() < AROUND
 Index.explains: edge of ++lines > LINES
 Index.explains: edge of left > 0
+Cleaned.find: edge of left-- <= 0
 Index.isPiece: edge of 4 * length(value) <= 3 * sourceOf(value).text().length()
 Index.setOwn: edge of statements.size() < STATEMENTS
 Lexer.isLost: edge of misses > MOST
 Lexer.next: edge of within > MOST
+Cleaned.add: edge of to - from > LONGEST
 Operand.findShared: edge of left < 0
+Cleaned.taken: edge of same < GOES_ON
+Cleaned.taken: edge of same <= most
+Cleaned.taken: edge of size <= MOST_TAKEN
 Part.isNoise: edge of known.length() < SURE
 Query.isStatement: edge of to - from <= LONGEST
 Show.isPutIn: edge of 4 * (part.to() - part.from()) > 3 * part.known().length()
