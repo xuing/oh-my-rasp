@@ -115,7 +115,7 @@ tasks.register<Sync>("stageEntrancesProbe") {
         val (name, version) = library
         into(server) { from(rootProject.configurations.detachedConfiguration(rootProject.dependencies.create("$name:$version"))) }
         // What pages are written with stands apart, because other probes use these servers too.
-        val pages = listOfNotNull("org.freemarker:freemarker:2.3.33", if (server.startsWith("tomcat")) "${name.replace("core", "jasper")}:$version" else null)
+        val pages = listOfNotNull("org.freemarker:freemarker:2.3.35", if (server.startsWith("tomcat")) "${name.replace("core", "jasper")}:$version" else null)
         into("$server-pages") { from(rootProject.configurations.detachedConfiguration(*pages.map { rootProject.dependencies.create(it) }.toTypedArray())) }
     }
     into(layout.buildDirectory.dir("entrances-probe"))
@@ -124,7 +124,7 @@ tasks.register<Sync>("stageEntrancesProbe") {
 // The HTTP clients that applications fetch a URL with. They run beside the Tomcat 9 of stageEntrancesProbe.
 tasks.register<Sync>("stageConnectionsProbe") {
     val clients = listOf("commons-httpclient:commons-httpclient:3.1", "org.apache.httpcomponents:httpclient:4.5.14",
-        "org.apache.httpcomponents.client5:httpclient5:5.5", "com.squareup.okhttp3:okhttp:4.12.0",
+        "org.apache.httpcomponents.client5:httpclient5:5.7", "com.squareup.okhttp3:okhttp:4.12.0",
         "io.netty:netty-transport-native-epoll:4.1.138.Final:linux-x86_64")
         .map { rootProject.dependencies.create(it) }
     from(rootProject.configurations.detachedConfiguration(*clients.toTypedArray()))
@@ -141,7 +141,7 @@ tasks.register<Sync>("stageLibrariesProbe") {
         "org.apache.groovy:groovy" to "4.0.31", "org.mozilla:rhino" to "1.7.14", "org.apache-extras.beanshell:bsh" to "2.0b6",
         "com.googlecode.aviator:aviator" to "5.4.4", "com.alibaba:QLExpress" to "3.3.4", "com.alibaba:qlexpress4" to "4.1.4",
         "org.apache.tomcat:tomcat-jasper-el" to "9.0.124", "org.apache.velocity:velocity-engine-core" to "2.4.1",
-        "org.freemarker:freemarker" to "2.3.33", "org.apache.commons:commons-text" to "1.9",
+        "org.freemarker:freemarker" to "2.3.35", "org.apache.commons:commons-text" to "1.9",
         "commons-jxpath:commons-jxpath" to "1.3", "org.dom4j:dom4j" to "2.1.4", "jaxen:jaxen" to "1.2.0",
         "xerces:xercesImpl" to "2.12.2", "org.codehaus.janino:janino" to "3.1.12",
         "org.apache.logging.log4j:log4j-core" to "2.14.1", "com.alibaba:fastjson" to "1.2.24",
@@ -184,15 +184,15 @@ tasks.register<Sync>("stageObservedProbe") {
 // What the servers without servlets are made of, and a Tomcat with WebSocket. Netty comes with its native code that goes past
 // the platform, and the newer one with the engines for TLS that stand in for that of the platform.
 tasks.register<Sync>("stageOwnServersProbe") {
-    val old = "4.1.138.Final"
-    val new = "4.2.20.Final"
+    val old = "4.2.22.Final"
+    val new = "4.2.22.Final"
     val tomcat = "9.0.125"
     val servers = mapOf(
         "netty-4.1" to listOf("io.netty:netty-codec-http2:$old", "io.netty:netty-transport-native-epoll:$old:linux-x86_64"),
         "netty-4.2" to listOf("io.netty:netty-codec-http2:$new", "io.netty:netty-transport-native-epoll:$new:linux-x86_64",
             "io.netty:netty-transport-native-io_uring:$new:linux-x86_64",
-            "io.netty:netty-tcnative-classes:2.0.86.Final", "io.netty:netty-tcnative-boringssl-static:2.0.86.Final:linux-x86_64",
-            "org.conscrypt:conscrypt-openjdk-uber:2.5.2", "org.bouncycastle:bctls-jdk18on:1.87", "org.wildfly.openssl:wildfly-openssl:2.3.0.Final"),
+            "io.netty:netty-tcnative-classes:2.0.87.Final", "io.netty:netty-tcnative-boringssl-static:2.0.86.Final:linux-x86_64",
+            "org.conscrypt:conscrypt-openjdk-uber:2.10.0", "org.bouncycastle:bctls-jdk18on:1.87", "org.wildfly.openssl:wildfly-openssl:2.3.0.Final"),
         "tomcat" to listOf("org.apache.tomcat.embed:tomcat-embed-websocket:$tomcat", "org.apache.tomcat:tomcat-coyote-ffm:$tomcat@jar"),
     )
     for ((server, libraries) in servers) {
