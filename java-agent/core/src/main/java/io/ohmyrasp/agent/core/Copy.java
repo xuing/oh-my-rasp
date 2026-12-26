@@ -76,7 +76,7 @@ final class Copy {
 
   static int endOfLine(String text, int at) {
     int end = text.indexOf('\n', at);
-    return end < 0 ? text.length() : end;
+    return end == -1 ? text.length() : end;
   }
 
   /**
@@ -85,6 +85,7 @@ final class Copy {
    * @param mayPick whether somebody may have picked what stands there out of the input
    */
   void find(Input input, Picks mayPick, Found found) {
+    if (!operand.mayShareWords(input.text())) return;
     Words sent = Words.of(input.text());
     var common = new ArrayList<Stretch>();
     // Short ones count, too, when they stand between the others in both.
@@ -122,11 +123,14 @@ final class Copy {
       Stretch free = each.between(before, behind);
       if (free == null && left > 0) {
         // He may have written the same in another place, too.
-        String words = program.words.substring(each.here, each.end());
-        int from = behind != null ? behind.there : before.endThere();
-        int there = behind != null ? sent.words.lastIndexOf(words, from - each.size) : sent.words.indexOf(words, from);
-        if (there >= 0) free = new Stretch(each.here, there, each.size).between(before, behind);
-        left -= there >= 0 ? Math.abs(there - from) : behind != null ? from : sent.words.length() - from;
+        int from = before == null ? 0 : before.endThere();
+        int there = sent.words.indexOf(program.words.substring(each.here, each.end()), from);
+        if (there == -1) {
+          left -= sent.words.length() - from;
+        } else {
+          left -= there - from;
+          free = new Stretch(each.here, there, each.size).between(before, behind);
+        }
       }
       if (free != null) row.put(free.here, free);
     }

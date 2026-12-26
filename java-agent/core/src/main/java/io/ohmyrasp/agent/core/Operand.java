@@ -105,13 +105,11 @@ final class Operand {
       begin = at;
       if (size < least || ends[from] >= (round | from + size)) continue;
       ends[from] = round | from + size;
+      found.at(from, at, size);
+      if (left < 0) continue;
+      left -= text.length() - from;
       String stretch = text.substring(from, from + size);
-      for (int here = from; here >= 0; ) {
-        found.at(here, at, size);
-        int again = left < 0 ? -1 : text.indexOf(stretch, here + size);
-        left -= (again < 0 ? text.length() : again) - here;
-        here = again;
-      }
+      for (int here = text.indexOf(stretch, from + size); here != -1; here = text.indexOf(stretch, here + size)) found.at(here, at, size);
     }
   }
 
@@ -147,11 +145,19 @@ final class Operand {
   // Pairs of characters.
 
   static int pair(String text, int at) {
-    return text.charAt(at) * 67 + text.charAt(at + 1) & 4095;
+    return pair(text.charAt(at), text.charAt(at + 1));
+  }
+
+  private static int pair(char first, char second) {
+    return first * 67 + second & 4095;
   }
 
   private boolean holdsPair(String other, int at) {
-    int pair = pair(other, at);
+    return holdsPair(other.charAt(at), other.charAt(at + 1));
+  }
+
+  private boolean holdsPair(char first, char second) {
+    int pair = pair(first, second);
     return (pairs[pair >> 6] & 1L << pair) != 0;
   }
 
@@ -170,6 +176,19 @@ final class Operand {
       last = at + pairs;
     }
     return false;
+  }
+
+  /** The same when nobody counts the blanks of the other text, and this one has none. */
+  boolean mayShareWords(String other) {
+    int pairs = 0;
+    char last = ' ';
+    for (int i = 0; i < other.length() && pairs < STRETCH - 1; i++) {
+      char c = other.charAt(i);
+      if (c <= ' ') continue;
+      pairs = holdsPair(last, c) ? pairs + 1 : 0;
+      last = c;
+    }
+    return pairs == STRETCH - 1;
   }
 
   // Words.
