@@ -78,9 +78,15 @@ public abstract class Platform {
 
   /** Receives one frame; returns false to stop the walk. */
   public interface Frames {
-    /** @param type the class called {@code className}, or null where the platform does not tell it: only for its own */
-    boolean frame(Class<?> type, String className, String method);
+    /**
+     * @param type the class called {@code className}, or null where the platform does not tell it: only for its own
+     * @param call what {@link #methodOf} knows the method of, also after the walk
+     */
+    boolean frame(Class<?> type, String className, Object call);
   }
+
+  /** The name of the method of a call. The platform takes longer to tell it than for the rest of a walk, and few are needed. */
+  public abstract String methodOf(Object call);
 
   /**
    * Walks the calling thread's stack from the caller of this method outwards, with every frame the platform can show:

@@ -93,7 +93,7 @@ final class Jdk9Platform extends Platform {
         StackWalker.StackFrame frame = it.next();
         if (own && frame.getDeclaringClass() == Jdk9Platform.class) continue;
         own = false;
-        if (!visitor.frame(frame.getDeclaringClass(), frame.getClassName(), frame.getMethodName())) break;
+        if (!visitor.frame(frame.getDeclaringClass(), frame.getClassName(), frame)) break;
       }
       return null;
     }
@@ -101,6 +101,10 @@ final class Jdk9Platform extends Platform {
 
   @Override public void callers(Frames visitor) {
     FRAMES.walk(new FrameWalk(visitor));
+  }
+
+  @Override public String methodOf(Object call) {
+    return ((StackWalker.StackFrame) call).getMethodName();
   }
 
   @Override public boolean platformClass(Class<?> type) {

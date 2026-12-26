@@ -92,8 +92,12 @@ final class Jdk8Platform extends Platform {
       while (at < known.length && !known[at].getName().equals(name) && isUnnamed(known[at])) at++;
       Class<?> type = at < known.length && known[at].getName().equals(name) ? known[at] : null;
       if (type != null && !frame.isNativeMethod()) next = at + 1;
-      if (!visitor.frame(type, name, frame.getMethodName())) return;
+      if (!visitor.frame(type, name, frame)) return;
     }
+  }
+
+  @Override public String methodOf(Object call) {
+    return ((StackTraceElement) call).getMethodName();
   }
 
   /** Whether other code cannot name this class. */
