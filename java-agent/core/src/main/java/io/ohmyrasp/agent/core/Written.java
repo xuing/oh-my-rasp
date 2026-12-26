@@ -30,6 +30,8 @@ public final class Written {
   private static final Pattern LINE = Pattern.compile("(?:(?:-[ \\t]++)*+([\\w.\"'/$-]++[ \\t]*+:)(?=\\s|$)|-[ \\t]|-{3}|\\.{3}|#|[ \\t]|(?=\\r?\\n)).*+(?:\\n|$)|-(?:\\n|$)");
   /** What stands in such a line in front of the value: the distance, dashes and a name. */
   private static final Pattern SETTING = Pattern.compile("([ \\t]*+)(?:-[ \\t]++)*+(?:[\\w.\"'/$-]++[ \\t]*+:(?:[ \\t]++|$))?+");
+  /** With this the query of an address begins, and a form as a browser sends it. */
+  private static final Pattern FIELD = Pattern.compile("[^\\s=&]++=");
   private static final String VERBATIM = "<![CDATA[";
   /** What a program writes as one blank when it puts a text into one line. */
   private static final Pattern BLANKS = Pattern.compile("[\\t\\r\\n]\\s*|\\s{2,}");
@@ -47,6 +49,16 @@ public final class Written {
   /** @param text all that was sent */
   Written(String text) {
     add("", text);
+  }
+
+  /** Whether it is all that an address or a form says, as it was sent. Each blank in there is written in another way. */
+  private static boolean isForm(Piece piece) {
+    return piece.depth == 0 && isQuery(piece.place) && !piece.has(Kinds.SPACE) && FIELD.matcher(piece.text).region(piece.from, piece.to).lookingAt();
+  }
+
+  /** Whether a plus sign is a blank there. */
+  private static boolean isQuery(String place) {
+    return place.equals("query") || place.equals("form");
   }
 
   /** Whether the text is written in a language for data, so that somebody put each value in it where it is. */
@@ -206,7 +218,8 @@ public final class Written {
    * document is a piece of it like any other, or a text could hide by beginning like one.
    */
   private boolean addDocument(Piece piece) {
-    if (isMarkup(piece.text, piece.from)) addMarkup(piece);
+    if (isForm(piece)) addFields(piece);
+    else if (isMarkup(piece.text, piece.from)) addMarkup(piece);
     else if (isJson(piece.text, piece.from, piece.to)) addMembers(piece);
     else if (isYaml(piece.text, piece.from, piece.to)) addLines(piece);
     else return false;
@@ -215,8 +228,7 @@ public final class Written {
 
   private void decode(Piece piece) {
     if (piece.has(Kinds.PERCENT)) addDecoded(piece, Decoded.percent(piece.value()));
-    // In a query a plus sign is a blank.
-    if (piece.place.equals("query")) addDecoded(piece, Decoded.percent(piece.value().replace('+', ' ')));
+    if (isQuery(piece.place)) addDecoded(piece, Decoded.percent(piece.value().replace('+', ' ')));
     if (piece.has(Kinds.BACKSLASH)) addDecoded(piece, Decoded.unicode(piece.value()));
     if (piece.has(Kinds.AMPERSAND)) addDecoded(piece, Decoded.entities(piece.value()));
     if (Kinds.mayBeBase64(piece.kinds)) addDecoded(piece, Decoded.base64(piece.value()));
@@ -346,6 +358,17 @@ public final class Written {
   /** Adds what we only cut out. Nobody sent it as such, but a program may do the same. */
   private void addCut(Piece piece, int from, int to) {
     addTrimmed(piece, from, to, false);
+  }
+
+  /** What a server hands over that reads an address or a form: the names and the values. */
+  private void addFields(Piece piece) {
+    for (int at = piece.from, end; at < piece.to; at = end + 1) {
+      end = piece.next('&', at);
+      int name = at;
+      while (name < end && piece.text.charAt(name) != '=') name++;
+      addValue(piece, at, name, piece.isOwn);
+      if (name < end) addValue(piece, name + 1, end, piece.isOwn);
+    }
   }
 
   /** What stands behind the names in lines such as {@code home = /srv}. */

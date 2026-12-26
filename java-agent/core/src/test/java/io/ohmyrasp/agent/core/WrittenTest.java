@@ -142,10 +142,23 @@ class WrittenTest {
   /** A program that reads the query by itself takes a plus sign for a blank. Elsewhere it is one. */
   @Test
   void aPlusSignInAQueryIsABlank() {
-    var written = new Written();
-    written.add("query", "id=1+or+1%3D1&page=2");
-    assertTrue(texts(written).contains("id=1 or 1=1&page=2"));
+    for (String place : List.of("query", "form")) {
+      var written = new Written();
+      written.add(place, "id=1+or+1%3D1&page=2&2+or+2%3D2");
+      assertTrue(texts(written).containsAll(List.of("1 or 1=1", "2 or 2=2")), place);
+      // Nobody reads all of it as one text.
+      assertFalse(texts(written).contains("id=1 or 1=1&page=2&2 or 2=2"), place);
+    }
     assertFalse(parameter("1+or+1=1").contains("1 or 1=1"));
+    assertFalse(parameter("id=1+or+1=1&page=2").contains("1 or 1=1"));
+  }
+
+  /** What begins like a form and goes on with blanks was not sent by a browser as one, so it is a text like any other. */
+  @Test
+  void aTextWithBlanksIsNoForm() {
+    var written = new Written();
+    written.add("form", "note=tea & 'x' or 1=1");
+    assertTrue(texts(written).containsAll(List.of("note=tea & 'x' or 1=1", "note=tea & x or 1=1")));
   }
 
   /** A client that nests something deeply uses up the stack of whoever reads it level by level. */

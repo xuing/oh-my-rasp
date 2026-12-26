@@ -222,13 +222,14 @@ public record Part(Author author, int from, int to, String known, String place) 
   boolean isMentioned(String text, String next) {
     String words = text.substring(from, to).trim();
     if (!WORDS.matcher(words).matches()) return false;
+    char blank = blank();
     for (int at = known.indexOf(words), end; at >= 0; at = known.indexOf(words, at + 1)) {
       if (!Operand.isApart(known, at, words.length()) || READ_BY.matcher(known).region(Math.max(0, at - 64), at).find()) continue;
       end = at + words.length();
-      boolean isBehindAWord = at > 1 && isWordCharacter(known.charAt(at - 2)) && known.charAt(at - 1) == ' ';
-      if (!isBehindAWord && (at > 0 || !words.contains(" ")) || end + 1 >= known.length() || known.charAt(end) != ' ') return false;
+      boolean isBehindAWord = at > 1 && isWordCharacter(known.charAt(at - 2)) && known.charAt(at - 1) == blank;
+      if (!isBehindAWord && (at > 0 || !words.contains(" ")) || end + 1 >= known.length() || known.charAt(end) != blank) return false;
       int behind = end + 1;
-      while (behind < known.length() && known.charAt(behind) > ' ' && "\"<&".indexOf(known.charAt(behind)) < 0) behind++;
+      while (behind < known.length() && known.charAt(behind) > ' ' && known.charAt(behind) != blank && "\"<&".indexOf(known.charAt(behind)) < 0) behind++;
       String word = known.substring(end + 1, behind);
       if (Operand.standsIn(text, word, to) || Operand.standsIn(Index.fold(next), word, 0)) return false;
     }
@@ -246,14 +247,20 @@ public record Part(Author author, int from, int to, String known, String place) 
     String word = Index.fold(next);
     int argument = known.indexOf(word);
     while (argument >= 0 && !isInKnown(word, argument)) argument = known.indexOf(word, argument + 1);
-    return argument < 0 || !isAnywhere(text, end -> isInKnown(piece, end - size()) && (!isInSentence(end - size(), end) || isBeside(word, end - size(), end)));
+    char blank = blank();
+    return argument < 0 || !isAnywhere(text, end -> isInKnown(piece, end - size()) && (!isInSentence(end - size(), end, blank) || isBeside(word, end - size(), end)));
+  }
+
+  /** What stands between the words of the author. An address and a form have no blanks as they are sent, and a plus sign for each. */
+  private char blank() {
+    return known.indexOf(' ') < 0 ? '+' : ' ';
   }
 
   /** Whether another word stands beside what is from {@code from} to {@code to} in the author's text, with a blank in between. */
-  private boolean isInSentence(int from, int to) {
-    if (from > 1 && known.charAt(from - 1) == ' ' && isWordCharacter(known.charAt(from - 2))) return true;
-    int blank = to < known.length() && ",:;!?".indexOf(known.charAt(to)) >= 0 ? to + 1 : to;
-    return blank + 1 < known.length() && known.charAt(blank) == ' ' && isWordCharacter(known.charAt(blank + 1));
+  private boolean isInSentence(int from, int to, char blank) {
+    if (from > 1 && known.charAt(from - 1) == blank && isWordCharacter(known.charAt(from - 2))) return true;
+    int behind = to < known.length() && ",:;!?".indexOf(known.charAt(to)) >= 0 ? to + 1 : to;
+    return behind + 1 < known.length() && known.charAt(behind) == blank && isWordCharacter(known.charAt(behind + 1));
   }
 
   /** Whether {@code word} stands beside what is from {@code from} to {@code to} in the author's text, with only signs in between. */

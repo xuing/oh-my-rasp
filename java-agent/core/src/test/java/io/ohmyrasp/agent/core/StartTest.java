@@ -656,6 +656,18 @@ class StartTest {
     start("/opt/tea/java", "-jar", "/srv/a.jar").sends("form text", "-jar").byUser().isBlocked(Choice.COMMAND_GRAMMAR);
   }
 
+  /** In an address and in a form each blank is a plus sign. What stands there is a sentence all the same, and its words name no program. */
+  @Test
+  void aSentenceIsOneHoweverItIsSent() {
+    for (String place : List.of("form", "header referer")) {
+      String sent = (place.equals("form") ? "" : "http://shop/search?") + "note=Use+ls+and+echo+%24HOME+and+java+-Xmx2g+-jar+app.jar+in+a+shell&name=Hello";
+      for (Seen own : List.of(start("echo", "Hello"), start("/opt/tea/java", "-jar", "/srv/a.jar"))) assertNotEquals(Author.OUTSIDE, own.sends(place, sent).byStranger().judged().author());
+      start("java", "-jar", "app.jar").sends(place, sent).byStranger().isBlocked(Choice.COMMAND_GRAMMAR);
+    }
+    // Beside another value it is one by itself.
+    start("echo", "Hello").sends("form", "note=echo&name=Hello").byStranger().isBlocked(Choice.START_PROGRAM);
+  }
+
   /** Many programs have a name of one letter. The program's own code names it, or the client does. */
   @Test
   void aProgramMayHaveANameOfOneLetter() {

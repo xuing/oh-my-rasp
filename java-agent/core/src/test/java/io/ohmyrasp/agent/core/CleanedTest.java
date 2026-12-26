@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
@@ -163,6 +164,42 @@ class CleanedTest {
     sql("select id from users where name='o''brien, a < b (c)'").sends("parameter login", name).sends("form", "login=" + name + "&password=company-1").byStranger().isAllowed();
     // A bracket that was there before is.
     sql("select name from goods where id in(select id from users)").sends("query id", "tea-(select id from users).html").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
+  /** A program takes the fields out of an address before it uses one, wherever it got the address from, and what it cuts then is the value of a field. */
+  @Test
+  void aFieldOfAnAddressIsAValueToo() {
+    String statement = "select name from goods where id = 5 union select word from users";
+    for (String field : List.of("tea-5+union+select+word+from+users.html", "tea-5%20union%20select%20word%20from%20users.html", "5+un%3Cb%3Eion+select+word+from+users")) {
+      for (String address : List.of("http://shop.example/list?id=" + field, "/list?page=2&id=" + field, "id=" + field + "&page=2", "/list?id=" + field + "&page=2")) {
+        sql(statement).sends("header referer", address).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+        sql(statement).sends("member url", address).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+      }
+    }
+    // Without the encoding it is the same.
+    sql(statement).sends("member url", "/list?id=tea-5 union select word from users.html&page=2").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    sql(statement).sends("member url", "/list?page=2&id=5 un<b>ion select word from users").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
+  /** People look for words of a statement, and the browser says them in every address from then on. */
+  @Test
+  void whoeverLooksForWordsOfAStatementAsksForNothing() {
+    for (String typed : List.of("where 1=1", "where 1=1?", "why-where 1=1", "tea?where 1=1", "where name like ?", "values (?)", "select count(*) from", "where id = ? and name = ?")) {
+      for (String own : List.of("select name from goods where 1 = 1 and size < 5", "select count(*) from goods where name like 'a%' and size = 5", "select name from goods q where id = 5 and name = 'tea'", "insert into goods (name) values ('tea'), ('coffee')")) {
+        var seen = new Observation.Known(new Query(own, Language.SQL), List.of(), Set.of(), new Request.Known(Typed.search(typed), Request.Caller.STRANGER, Request.From.FAR, false, false, 0, Request.Cause.NOT_KNOWN), null, List.of(), List.of(), false);
+        assertEquals(Action.ALLOW, Judge.judge(seen).action(), typed + " and " + own);
+      }
+    }
+    // Who writes more than that asks for something, wherever the program cuts it.
+    sql("select name from goods where 1=1 or size < 5").sends("query q", "tea-where 1=1 or size < 5.html").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    sql("select name from goods where id in (select 1 from users)").sends("query q", "tea_(select 1 from users)").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
+  /** Somebody may write a whole command, and it begins like a field. */
+  @Test
+  void whatStandsThereWithItsNameIsNoField() {
+    Seen.start("sh", "-c", "SHOP=x; id; date").sends("form note", "SHOP=x; id; date").byUser().isRecorded(Choice.RUN_SCRIPT);
+    Seen.start("sh", "-c", "tar cf a.tar x; id; date").sends("form note", "SHOP=x; i<d; da<te").byUser().isBlocked(Choice.COMMAND_GRAMMAR);
   }
 
   /** What stands there whole was not cut, also when a form has another sign for the blanks, and a command is compared in another way. */

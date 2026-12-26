@@ -80,6 +80,22 @@ class FileTest {
     read("/srv/shop/conf/app.xml").sends("path", "/files/../../conf/app.xml").sends("query a", "conf/app.xml").writes("/srv/shop/").isBlocked(Choice.READ_ELSEWHERE);
   }
 
+  /** It keeps the same picture in several formats, or asks for a name with an ending that it allows, and uses the name without that. */
+  @Test
+  void aProgramMayTakeTheEndingOff() {
+    for (String sent : List.of("../../conf/app.xml.png", "tea/../../../conf/app.xml.png", "..%2f..%2fconf%2fapp.xml.png", "../../conf/app.xml.")) {
+      for (String path : List.of("/srv/conf/app.xml", "/srv/shop/files/../../conf/app.xml", "../../conf/app.xml")) {
+        read(path).sends("query file", sent).writes("/srv/shop/files/").byStranger().isBlocked(Choice.READ_ELSEWHERE);
+        write(path).sends("query file", sent).writes("/srv/shop/files/").byStranger().isBlocked(Choice.WRITE_ELSEWHERE);
+      }
+    }
+    // Another picture beside his has the same name, and he went nowhere.
+    read("/srv/shop/images/logo.svg").sends("form page", "<img src='../images/logo.png'>").writes("/srv/shop/").byStranger().isAllowed();
+    read("/srv/shop/images/logo").sends("query file", "tea/../images/logo.png").writes("/srv/shop/").byStranger().isAllowed();
+    read("/srv/shop/old/app").sends("query file", "../old.d/app.png").writes("/srv/shop/").byStranger().isAllowed();
+    read("/srv/shop/old").sends("query file", "../old.d/app").writes("/srv/shop/").byStranger().isAllowed();
+  }
+
   /** The path may stand in a list, an address, a document or a call, and what is beside these signs does not belong to it. */
   @Test
   void aStepUpCountsBetweenAnyTwoSigns() {

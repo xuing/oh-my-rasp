@@ -18,11 +18,13 @@ import java.util.regex.Pattern;
  * knows the program writes his text so that the rest says what he wants.
  */
 final class Cleaned {
-  /** What a program takes out at one place, such as a tag or a word, or cuts off at an end is no longer. */
+  /** What a program takes out at one place, such as a tag or a word, or cuts off at the end is no longer. */
   private static final int MOST_TAKEN = 1 << 5;
+  /** In front it may be an address up to the name of a field. */
+  private static final int MOST_IN_FRONT = 1 << 6;
   /** So far it matters how well a text goes on behind that. */
   private static final int GOES_ON = 1 << 3;
-  /** To take up a value costs as much as so many steps through its letters. */
+  /** To take up a value costs as much as so many steps through its letters, and to ask what a letter of it says as well. */
   private static final int VALUE = 1 << 4;
   /** What many programs take out when they want no markup in a text. One that does not end is the last, so nobody looks twice. */
   private static final Pattern TAG = Pattern.compile("<[^>]*>?");
@@ -31,17 +33,20 @@ final class Cleaned {
    * Where a program may divide a value and take what stands behind it, as in {@code tea-5} and {@code name_(select 1)}. A dot mostly stands
    * in the name of a column, and a list is divided anyway.
    */
-  private static final Pattern DIVIDES = Pattern.compile("\\G[^ ]*?(?:[-:/=@#~?&]\\(*+|_\\(++)(?=\\w)");
+  private static final Pattern DIVIDES = Pattern.compile("\\G[^ ]*?(?:[-:/=@#~?&]|_(?=\\())(\\(*+)(?=\\w)");
 
   /**
-   * A value from its first word to its last, and the signs around them from {@code first} to {@code last}.
+   * A value from its first word to its last. The signs in front of it from {@code first} on and all behind it are the client's too.
    *
+   * @param first where it begins, behind the sign at which a program divides the text of {@code source}, or 0
    * @param tail from where on a program may cut the value off at any sign, as it does with the end of a file's name
    * @param second its second letter, or a blank when nobody knows which one is left there: a sign stands there, or a word begins inside of
    *     itself, as in {@code sselectelect}
-   * @param isCut whether something stood in front of its first word that the program cut off
    */
-  private record Value(Input source, int first, int from, int tail, int to, int last, char second, boolean isCut) {}
+  private record Value(Input source, int first, int from, int tail, int to, char second) {}
+
+  /** Where the rest of a value ends in the text of the operation, and where it did in the value. */
+  private record End(int here, int there) {}
 
   /** The values by their first letter. */
   private final Map<Character, List<Value>> values = new HashMap<>();
@@ -56,30 +61,30 @@ final class Cleaned {
    * @param isDocument whether what is in there also stands there by itself, so that nobody has to cut it
    */
   void add(Input source, int first, int last, boolean isDocument) {
-    addWords(source, first, last, isDocument);
     String text = source.text().substring(first, last);
+    // As it was sent an address has no blanks, and whoever takes a field out of one decodes it.
+    if (text.indexOf(' ') < 0) text = Index.fold(Decoded.percent(text.replace('+', ' ')));
+    addWords(new Input(source.place(), text), isDocument);
     // What begins behind the last end of one is no tag.
     int end = text.lastIndexOf('>') + 1;
-    if (end == 0) return;
     // Some leave a blank there, and any sign may be gone as well.
-    String rest = TAG.matcher(text.substring(0, end)).replaceAll(" ") + text.substring(end);
-    addWords(new Input(source.place(), rest), 0, rest.length(), isDocument);
+    if (end > 0) addWords(new Input(source.place(), TAG.matcher(text.substring(0, end)).replaceAll(" ") + text.substring(end)), isDocument);
   }
 
-  private void addWords(Input source, int first, int last, boolean isDocument) {
+  private void addWords(Input source, boolean isDocument) {
     String text = source.text();
-    int from = first;
-    int to = last;
+    int from = 0;
+    int to = text.length();
     while (from != to && edge(text, from)) from++;
     while (from != to && edge(text, to - 1)) to--;
     // One word by itself decides nothing.
     if (to - from < STRETCH || !Operand.has(text, from, to - from, false)) return;
     int tail = to;
     while (tail != from && to - tail < MOST_TAKEN && text.charAt(tail - 1) != ' ') tail--;
-    add(new Value(source, first, from, tail, to, last, second(text, from), false));
+    add(new Value(source, 0, from, tail, to, second(text, from)));
     if (isDocument || Written.countWords(text, from, to) < 2) return;
-    for (Matcher sign = DIVIDES.matcher(text).region(from, Math.min(to, from + MOST_TAKEN)); sign.find(); ) {
-      add(new Value(source, first, sign.end(), tail, to, last, second(text, sign.end()), true));
+    for (Matcher sign = DIVIDES.matcher(text).region(from, Math.min(to, from + MOST_IN_FRONT)); sign.find(); ) {
+      add(new Value(source, sign.start(1), sign.end(), tail, to, second(text, sign.end())));
     }
   }
 
@@ -104,36 +109,55 @@ final class Cleaned {
       for (Value value : values.getOrDefault(text.charAt(from), List.of())) {
         if ((left -= VALUE) < 0) return;
         if (value.second != ' ' && value.second != text.charAt(from + 1)) continue;
-        if (value.isCut && isWhole(text, from, value)) continue;
-        int to = end(text, from, value, query != null);
-        if (to == -1 || query != null && !query.asks(value.source.text().substring(value.first, value.last))) continue;
-        // The signs around it are his as well, as far as they are still there. The one where the program cut it is not.
+        // The signs around it are his as well, as far as they are still there.
         String sent = value.source.text();
         int begin = from;
-        for (int before = value.from; begin > 0 && --before >= value.first && (!value.isCut || sent.charAt(before) == '('); ) if (text.charAt(begin - 1) == sent.charAt(before)) begin--;
-        for (int behind = value.to; to < text.length() && behind < value.last; behind++) if (text.charAt(to) == sent.charAt(behind)) to++;
+        for (int before = value.from; begin > 0 && --before >= value.first; left--) if (text.charAt(begin - 1) == sent.charAt(before)) begin--;
+        if (value.first > 0 && isWhole(text, begin, value)) continue;
+        End end = end(text, from, value, query != null);
+        if (end == null || query != null && !asks(query, value, end.there)) continue;
+        int to = end.here;
+        for (int behind = value.to; to < text.length() && behind < sent.length(); behind++) if (text.charAt(to) == sent.charAt(behind)) to++;
         found.at(new Input(value.source.place(), text.substring(begin, to)), begin, to);
       }
     }
   }
 
-  /** Whether nothing is cut off in front: the sign is still there, or behind the same word a blank for it, as {@code order by} for {@code order-by}. */
-  private static boolean isWhole(String text, int from, Value value) {
+  /**
+   * Whether nothing is taken off in front of the value that begins at {@code begin}: the sign is still there, or behind the same word a
+   * blank for it, as {@code order by} for {@code order-by}.
+   */
+  private static boolean isWhole(String text, int begin, Value value) {
     String sent = value.source.text();
-    int word = value.from - 1;
+    int sign = value.first - 1;
+    int word = sign;
     while (!edge(sent, word - 1)) word--;
-    boolean isBlank = word != value.from - 1 && text.startsWith(sent.substring(word, value.from - 1) + ' ', from - value.from + word);
-    return isBlank || text.startsWith(sent.substring(value.from - 2, value.from), from - 2);
+    boolean isBlank = word != sign && text.startsWith(sent.substring(word, sign) + ' ', begin - value.first + word);
+    return isBlank || text.startsWith(sent.substring(sign - 1, value.first), begin - 2);
   }
 
-  /** Where the rest of the value ends that begins at {@code from}, or -1. */
-  private int end(String text, int from, Value value, boolean mayBeCut) {
+  /**
+   * Whether a rest of the value that ends at {@code there} asks for anything. What is left of a text that asks for nothing does not
+   * either, and that text may be a rest itself, as {@code where 1=1} is of {@code tea?where 1=1&more}.
+   */
+  private boolean asks(Query query, Value value, int there) {
+    String sent = value.source.text();
+    for (int end = sent.length(), next = there; ; end = next++) {
+      left -= VALUE * (end - value.first);
+      if (!query.asks(sent.substring(value.first, end))) return false;
+      while (next < sent.length() && !edge(sent, next) && !edge(sent, next - 1)) next++;
+      if (next >= Math.min(sent.length(), there + MOST_TAKEN) || left < 0) return true;
+    }
+  }
+
+  /** Where the rest of the value ends that begins at {@code from}, or null. */
+  private End end(String text, int from, Value value, boolean mayBeCut) {
     String sent = value.source.text();
     int here = from;
-    int cut = -1;
+    End cut = null;
     for (int there = value.from; there < value.to; left--) {
       boolean isSame = here != text.length() && text.charAt(here) == sent.charAt(there);
-      if (!isSame && mayBeCut && there >= value.tail && edge(sent, there) && isRest(text, from, here)) cut = here;
+      if (!isSame && mayBeCut && there >= value.tail && edge(sent, there) && isRest(text, from, here)) cut = new End(here, there);
       if (here == text.length()) return cut;
       if (isSame || text.charAt(here) == ' ' && edge(sent, there)) {
         here++;
@@ -146,7 +170,7 @@ final class Cleaned {
       if (taken.isEmpty() || isWord && !splitsWord(text, here, taken)) return cut;
       there += taken.length();
     }
-    return isRest(text, from, here) ? here : cut;
+    return isRest(text, from, here) ? new End(here, value.to) : cut;
   }
 
   /** Whether that is long enough, and no word goes on behind it. */

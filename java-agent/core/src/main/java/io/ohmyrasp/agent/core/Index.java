@@ -37,8 +37,9 @@ public final class Index {
    *
    * @param end its last step up and what stands behind it
    * @param isSent whether the client sent the path as such, and did not only mention it
+   * @param isCut whether the ending of the file is not in there, which a program may take off
    */
-  private record Climb(Input end, boolean isSent) {}
+  private record Climb(Input end, boolean isSent, boolean isCut) {}
 
   /**
    * A text in which a value may overlap itself again and again, as two quotes do in a thousand quotes. It would take much too
@@ -210,15 +211,23 @@ public final class Index {
 
   /**
    * Adds what stands from {@code from} on, behind the last step up of the path that begins at {@code path}. Whoever writes
-   * {@code ../../conf/x.xml} says more than {@code conf/x.xml}. {@code a/../b.pdf} says no more than {@code b.pdf}.
+   * {@code ../../conf/x.xml} says more than {@code conf/x.xml}. {@code a/../b.pdf} says no more than {@code b.pdf}. A program that
+   * keeps pictures in another format takes the ending off, so {@code ../../conf/x.xml.png} leads there as well.
    */
   void addClimb(int number, int path, int from, int to, boolean isSent) {
+    addClimb(number, path, from, to, isSent, false);
+    String text = texts.get(number).text();
+    int ending = text.lastIndexOf('.', to - 1);
+    if (ending > from && text.indexOf('/', ending) < 0) addClimb(number, path, from, ending, isSent, true);
+  }
+
+  private void addClimb(int number, int path, int from, int to, boolean isSent, boolean isCut) {
     add(number, from, to, false);
     Input source = texts.get(number);
     int value = valueIn(source.text(), from, to - from, Hash.of(source.text(), from, to));
     if (value < 0 || !Places.climbs(source.text().substring(path, from))) return;
-    var climb = new Climb(new Input(source.place(), source.text().substring(from - 3, to)), isSent);
-    climbs.merge(value, climb, (old, now) -> new Climb(now.end.weight() > old.end.weight() ? now.end : old.end, old.isSent || now.isSent));
+    var climb = new Climb(new Input(source.place(), source.text().substring(from - 3, to)), isSent, isCut);
+    climbs.merge(value, climb, (old, now) -> new Climb(now.end.weight() > old.end.weight() ? now.end : old.end, old.isSent || now.isSent, old.isCut && now.isCut));
   }
 
   /** What stands there is a document. What a client wrote are the values in it, and its own quotes are nobody's word. */
@@ -509,9 +518,10 @@ public final class Index {
       Climb climb = climbs.get(value);
       boolean isOwn = look == Look.WHOLE ? !isPiece(value) : own.get(value) || guessed.get(value) && !isReadBetter(ends, from, end);
       if (isOwn || guessed.get(value)) ends[from] = Math.max(ends[from], end);
-      // While a step up stands in front of it, nobody has worked out where that leads, and more of the text is there. Whoever
-      // mentions ../etc in a sentence has not named /etc/gitconfig.
-      boolean isClimb = climb != null && (climb.isSent || !Places.isDirectory(text, end)) && !text.startsWith("../", from - 3) && Places.isName(text, from, end);
+      // While a step up stands in front of it, nobody has worked out where that leads, and more of the text is there, unless its
+      // end is gone. Whoever mentions ../etc in a sentence has not named /etc/gitconfig.
+      boolean isClimb = climb != null && (climb.isSent || !Places.isDirectory(text, end)) && Places.isName(text, from, end)
+          && (climb.isCut ? end == text.length() : !text.startsWith("../", from - 3));
       if (isClimb) found.at(climb.end, from, end);
       else if (isOwn && length < text.length() && (inside == null || !inside.knows(text.substring(from, end)))) found.at(input(value), from, end);
       return false;
