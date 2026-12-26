@@ -18,8 +18,7 @@ final class Commands {
    * {@code @day@}. With {@code {{#if day}}} they have it leave something out, and then nobody can say what was theirs.
    */
   private static final Pattern PLACE = Pattern.compile("(?:(?:\\{\\{(?![#/^!>])[^{}\n]{1,200}}|[$#%@]\\{[^{}\n]{1,200})}|\\$\\[[^\\[\\]\n]{1,200}]|@[\\w.:-]{1,200}@)++");
-  private static final Pattern LAST_WORD = Pattern.compile("\\S+ *\\z");
-  private static final Pattern BACKSLASH = Pattern.compile("(?s)\\\\(.)");
+  private static final Pattern LAST_WORD = Pattern.compile("\\S+\\s*\\z");
   /** Nobody writes the same piece of a command more often, or runs more files at once. */
   private static final int MOST = 1 << 6;
   /** Nobody writes more into the places that he leaves open in one command. */
@@ -107,12 +106,11 @@ final class Commands {
   static Choice inScript(CommandLine line, int index, String text, int from, int to, Part part) {
     if (!part.touches(from, to)) return null;
     int first = line.script();
-    boolean isOneWord = first == line.lastScript();
-    String here = text.substring(from, to);
     // Some programs join all words that follow. Then these are one script.
     String before = index == first ? "" : line.script(first, index) + ' ';
-    String script = isOneWord ? here : before + here + ' ' + line.script(index + 1, line.lastScript() + 1);
-    if (part.covers(from, to) && (isOneWord || part.known() == null || part.inKnown(script, 0) >= 0)) {
+    String behind = index == line.lastScript() ? "" : ' ' + line.script(index + 1, line.lastScript() + 1);
+    String script = before + text.substring(from, to) + behind;
+    if (part.covers(from, to) && (part.known() == null || part.inKnown(script, 0) >= 0)) {
       // Whoever wrote the option as well did not hand in a script. He made one of what the program took for something else.
       // Unless he wrote the whole command.
       List<String> words = line.words();
@@ -212,9 +210,8 @@ final class Commands {
    * part when it begins a new one, and the beginning of the script when nobody can say it.
    */
   private int begin(Part part) {
-    List<Token> list = tokens.list();
-    int beside = tokens.at(part.from() - 1);
-    if (beside < list.size() && list.get(beside).kind() == Kind.COMMENT) return list.get(beside).from();
+    Token beside = tokens.list().get(tokens.at(part.from() - 1));
+    if (beside.kind() == Kind.COMMENT) return beside.from();
     int at = tokens.at(part.from());
     // The name of a file may follow instead of that of a program.
     if (at > 0 && isOneOf(at - 1, "<>")) return 0;
@@ -224,23 +221,21 @@ final class Commands {
     return name != null ? name.from() : word.number > program ? 0 : tokens.text().length();
   }
 
-  /** Whether token number {@code at} ends a command, or begins to say where it writes to. The number of an open file may stand in front of that. */
+  /** Whether token number {@code at} ends a command, or begins to say where it writes to. */
   private boolean endsCommand(int at) {
-    boolean isNumber = tokens.list().get(at).kind() == Kind.NUMBER && at + 1 < tokens.list().size() && tokens.list().get(at).to() == tokens.list().get(at + 1).from();
-    return isOneOf(isNumber ? at + 1 : at, "<>") || isOneOf(at, ");&|\n(");
+    return isOneOf(at, "<>);&|\n(");
   }
 
   private boolean isOneOf(int at, String signs) {
-    return tokens.list().get(at).kind() == Kind.SYMBOL && signs.indexOf(tokens.text().charAt(tokens.list().get(at).from())) >= 0;
+    return tokens.list().get(at).kind() == Kind.SYMBOL && signs.indexOf(tokens.text().charAt(tokens.list().get(at).to() - 1)) >= 0;
   }
 
   /** Whether the author's text goes on at {@code there} with a place that he left open, or as the script does but for the blanks. */
   private static boolean goesOn(String script, Part part, int there) {
     String sent = part.known();
     if (PLACE.matcher(sent).region(there, sent.length()).lookingAt()) return true;
-    int here = behindBlanks(script, part.to());
     int next = behindBlanks(sent, there);
-    return next > there && next < sent.length() && here < script.length() && sent.charAt(next) == script.charAt(here);
+    return next < sent.length() && sent.charAt(next) == script.charAt(behindBlanks(script, part.to()));
   }
 
   private static int behindBlanks(String text, int at) {
@@ -272,8 +267,18 @@ final class Commands {
       Token token = tokens.list().get(i);
       if (token.kind() == Kind.SYMBOL || token.kind() == Kind.COMMENT && !inside) return true;
       if (token.kind() == Kind.LITERAL && (!inside && !part.covers(token.from(), token.to()) || expands(token, part))) return true;
+      if (part.known() != null && part.to() < token.to() && escapesNext(token, part.to())) return true;
     }
     return false;
+  }
+
+  /** Whether the sign behind the part means nothing any more, because the part ends with the one that takes this away. */
+  private boolean escapesNext(Token token, int to) {
+    String script = tokens.text();
+    int escape = token.kind() == Kind.LITERAL ? tokens.language().escapeIn(script.charAt(token.from())) : tokens.language().escape;
+    int from = to;
+    while (from > token.from() && script.charAt(from - 1) == escape) from--;
+    return (to - from) % 2 != 0 && script.charAt(to) != escape;
   }
 
   /**
@@ -294,7 +299,7 @@ final class Commands {
     if (tokens.language().expands.get(0).indexOf(script.charAt(literal.from())) < 0) return false;
     for (int i = Math.max(literal.from(), part.from()); i < Math.min(literal.to(), part.to()); i++) {
       char c = script.charAt(i);
-      if (c == '\\') i++;
+      if (c == tokens.language().escape) i++;
       else if (c == '`' || c == '$' && i + 1 < script.length() && "({".indexOf(script.charAt(i + 1)) >= 0) return true;
     }
     return false;
@@ -326,8 +331,8 @@ final class Commands {
         end = token.to();
         continue;
       }
-      char c = script.charAt(token.from());
-      if ("$%^".indexOf(c) >= 0) {
+      char c = script.charAt(token.to() - 1);
+      if ("$%".indexOf(c) >= 0) {
         if (goesOn) end = token.to();
         continue;
       }
@@ -360,13 +365,13 @@ final class Commands {
     return commands;
   }
 
-  /** What the shell makes of a word: it takes away the quotes and the backslashes, and makes several words of a list in braces. */
+  /** What the shell makes of a word: it takes away the quotes and the signs that escape, and makes several words of a list in braces. */
   private String word(Token token) {
     String word = tokens.text(token);
     boolean isQuoted = token.kind() == Kind.LITERAL;
+    int escape = isQuoted ? tokens.language().escapeIn(word.charAt(0)) : tokens.language().escape;
     if (isQuoted) word = word.substring(1, word.length() - (token.closed() ? 1 : 0));
-    if (tokens.language() != Language.SHELL) return word;
-    if (!tokens.text().startsWith("'", token.from())) word = BACKSLASH.matcher(word).replaceAll("$1");
-    return !isQuoted && word.startsWith("{") && word.indexOf(',') > 0 ? word.substring(1, word.indexOf(',')) : word;
+    if (word.indexOf(escape) >= 0) word = word.replaceAll("(?s)" + Pattern.quote("" + (char) escape) + "(.)", "$1");
+    return !isQuoted && tokens.language() == Language.SHELL && word.startsWith("{") && word.indexOf(',') > 0 ? word.substring(1, word.indexOf(',')) : word;
   }
 }

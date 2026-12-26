@@ -66,10 +66,12 @@ class CommandTest {
   /** In a script the name of the program is not always the first word. */
   @Test
   void aProgramIsStartedBehindTheseWordsToo() {
-    for (String before : List.of("LANG=C ", "sudo ", "sudo -u app ", "nohup ", "exec ", "time ", "env A=1 ", "command ", "ls | xargs ", "if true; then ", "! ", "{ ")) {
+    for (String before : List.of("LANG=C ", "sudo ", "sudo -u app ", "nohup ", "exec ", "time ", "env A=1 ", "command ", "ls | xargs ", "if true; then ", "! ", "{ ", "2>&1 ", "< a.txt ")) {
       start("sh", "-c", before + "/tmp/a -u kim").sends("query name", "/tmp/a").writes("sh", "-c", before, " -u kim").isBlocked(Choice.START_PROGRAM);
       command("sh -c", before + "id", "id").isBlocked(Choice.RUN_SCRIPT);
     }
+    start("sh", "-c", "/tmp/a 7").sends("query name", "/tmp/a").writes("sh", "-c", " 7").isBlocked(Choice.START_PROGRAM);
+    start("sh", "-c", "< /srv/in/kim.txt wc -l").sends("query file", "/srv/in/kim.txt").writes("sh", "-c", "< ", " wc -l").isAllowed();
   }
 
   @Test
@@ -112,6 +114,7 @@ class CommandTest {
       command("su app", option + "ping kim.example", "kim.example").isAllowed();
       command("su app", option + "whoami --version", "whoami --version").isBlocked(Choice.RUN_SCRIPT);
     }
+    start("su", "app", "--command=date").sends("query name", "command").writes("su", "app", "date").isAllowed();
     for (String quote : List.of("\"", "'")) {
       String before = "su app --command=" + quote + "ping ";
       start("sh", "-c", before + "8.8.8.8; id" + quote + " > a.txt").sends("query name", "8.8.8.8; id").writes("sh", "-c", before, quote + " > a.txt").isBlocked(Choice.COMMAND_GRAMMAR);

@@ -6,6 +6,7 @@ import static io.ohmyrasp.agent.core.Seen.startScript;
 import static io.ohmyrasp.agent.core.Seen.startWith;
 import static io.ohmyrasp.agent.core.Seen.write;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
@@ -88,6 +89,12 @@ class StartTest {
     start("/srv/tools/7.1/run.sh", "-x").writes("/srv/tools/", "/run.sh", "-x").sends("query version", "7.1").isAllowed();
   }
 
+  /** With a hash sign the client takes away what the program wrote behind it. */
+  @Test
+  void whoeverBeginsACommentLeavesOutTheRest() {
+    start("sh", "-c", "tar cf a.tar kim # --exclude=keys").sends("query name", "kim #").writes("sh", "-c", "tar cf a.tar ", " --exclude=keys").isBlocked(Choice.COMMAND_GRAMMAR);
+  }
+
   /** Whoever pastes a piece of a program has the signs of a shell in it, and Maven puts such a command together in a class that is no longer running. */
   @Test
   void signsWithoutAWordSayNothing() {
@@ -106,6 +113,28 @@ class StartTest {
   void aNameBehindADollarIsNoProgram() {
     start("sh", "-c", "echo $HOME").sends("query name", "HOME").writes("sh", "-c", "echo $").isAllowed();
     start("cmd", "/c", "echo %HOME% > a.txt").sends("query name", "HOME").writes("cmd", "/c", "echo %", "% > a.txt").isAllowed();
+  }
+
+  /** Each shell has a sign that makes the next one a letter. A program puts it there for the client, and he may not end his text with one. */
+  @Test
+  void aSignThatEscapesTakesAwayWhatTheNextOneMeans() {
+    for (String shell : List.of("sh -c \\", "cmd /c ^", "powershell -Command `")) {
+      String[] argv = shell.split(" ");
+      String sign = argv[2];
+      for (String[] each : new String[][] {{"research&development", "research" + sign + "&development"}, {"kim" + sign, "kim" + sign + sign}, {"kim" + sign + sign, "kim" + sign + sign}, {"2" + sign + "10", "2" + sign + "10"}}) {
+        start(argv[0], argv[1], "echo " + each[1] + "&date").sends("query name", each[0]).writes(argv[0], argv[1], "echo ", "&date").isAllowed();
+      }
+      for (String sent : List.of("kim" + sign, "kim" + sign + sign + sign)) {
+        start(argv[0], argv[1], "echo " + sent + "&date").sends("query name", sent).writes(argv[0], argv[1], "echo ", "&date").isBlocked(Choice.COMMAND_GRAMMAR);
+      }
+      start(argv[0], argv[1], "curl " + sign + "-o/tmp/x").sends("query name", sign + "-o/tmp/x").writes(argv[0], argv[1], "curl ").isBlocked(Choice.COMMAND_GRAMMAR);
+      // Between double quotes Windows takes it for a letter, and other shells do so between single ones.
+      Seen seen = start(argv[0], argv[1], "echo \"kim" + sign + "\" && date").sends("query name", "kim" + sign).writes(argv[0], argv[1], "echo \"", "\" && date");
+      if (sign.equals("^")) seen.isAllowed();
+      else seen.isBlocked(Choice.COMMAND_GRAMMAR);
+      if (!sign.equals("^")) start(argv[0], argv[1], "echo 'kim" + sign + "' && date").sends("query name", "kim" + sign).writes(argv[0], argv[1], "echo '", "' && date").isAllowed();
+    }
+    start("sh", "-c", "curl '\\-o'/tmp/x").sends("query name", "'\\-o'/tmp/x").writes("sh", "-c", "curl ").isAllowed();
   }
 
   /** Windows knows a backslash in a path, and nothing else is quoted by it. */
@@ -176,6 +205,7 @@ class StartTest {
     start("python3", "-c", "show('kim'); run('id')").sends("query name", "kim'); run('id").writes("python3", "-c", "show('", "')").isBlocked(Choice.COMMAND_GRAMMAR);
     // Where Java does not start the program itself, an argument ends at a zero.
     start("git", "archive", "--prefix=x\0--exec=id").sends("query prefix", "\0--exec=id").writes("git", "archive", "--prefix=x").isBlocked(Choice.COMMAND_GRAMMAR);
+    start("git", "log", "\0--output=/tmp/x").sends("query name", "\0--output=/tmp/x").writes("git", "log").isBlocked(Choice.COMMAND_GRAMMAR);
   }
 
   /** The files of a script that a program writes hold lines of its own. */
@@ -201,7 +231,7 @@ class StartTest {
   void whoeverWritesACommandFromItsBeginningHandsInAScript() {
     String script = "echo \"tea for $SHOP\" > tea.txt\ndate +%Y\necho done";
     for (String before : List.of("set -e\n", "#!/bin/sh\nexport A=1\n", "cd /srv/work && ", "cd /srv/work; ", "nohup ", "sudo -u app ")) {
-      for (String behind : List.of("", "\n", " > /tmp/out.txt 2>&1", " &")) {
+      for (String behind : List.of("", "\n", " > /tmp/out.txt 2>&1", " 2>/dev/null", " &")) {
         for (String own : List.of(script, "echo \"one of $ONE\"", "mvn -q package", "./build.sh")) handsIn(before + own + behind, own);
       }
     }
@@ -211,7 +241,8 @@ class StartTest {
       handsIn(before + FILLED, IN_YAML);
     }
     handsIn("set -e\ndocker run \\\n  -v /srv/tea:/tea \\\n  tea:4 brew --cup\n", "script: |\n    docker run \\\n      -v /srv/tea:/tea \\\n      tea:{{ v }} brew --cup\n");
-    // Two signs side by side, a long one, a title that says the same, and a long command.
+    // A sign that begins a line, two side by side, a long one, a title that says the same, and a long command.
+    handsIn("set -e\ndocker run --rm \\\ntea:4 brew --cup && date\n", "script: |\n    docker run --rm \\\n    {{ image }} brew --cup && date\n");
     handsIn("set -e\ntar czf tea2026.tgz leaves && date\n", "script: tar czf ${ name }${ year }.tgz leaves && date\n");
     handsIn("set -e\ntea 4 brew && date\n", "script: tea {{ inputs.how_many_cups_of_tea_somebody_wants_today || 'three' }} brew && date\n");
     handsIn("set -e\ntea 4 brew && date\n", "name: brew && date\nscript: tea {{ v }} brew && date\n");
@@ -244,6 +275,8 @@ class StartTest {
         for (Seen seen : List.of(start("sh", "-c", quoted), startScript(quoted + "\ndate", "sh", "/tmp/order1.sh"))) seen.sends("json who", sent).writes("sh", "-c", "/tmp/order1.sh", "echo tea for '", "' >> /srv/orders").isAllowed();
       }
     }
+    // We may not know who wrote the quotes.
+    start("sh", "-c", "brew tea for 'our friend kim' now").sends("query name", "kim").writes("sh", "-c", "brew tea for ", " now").isAllowed();
     // Nobody quotes it here, and what the program writes behind it is read in another way.
     for (String sent : List.of("O'Brien; a < b", "a'; id; 'b", "a'\"'\"'; id; '")) {
       start("sh", "-c", "echo tea for '" + sent + "' && rm -f '/srv/a'").sends("json who", sent).writes("sh", "-c", "echo tea for '", "' && rm -f '/srv/a'").byUser().isBlocked(Choice.COMMAND_GRAMMAR);
@@ -328,10 +361,30 @@ class StartTest {
     }
   }
 
+  @Test
+  void whoeverMentionsAProgramInASentenceDoesNotStartIt() {
+    for (String text : List.of("A date nobody forgets", "The date nobody forgets")) start("date").isNotBlamedOn(text);
+    for (String sign : List.of(",", ".", ":", ";", "!", "?")) start("git", "config", "-v").isNotBlamedOn("git" + sign + " say more about config");
+    for (String text : List.of(" git: say more about config", "say more about config of git ", "configure (git)")) start("git", "config", "-v").isNotBlamedOn(text);
+    // With its argument behind it, this is the command, whatever follows. The argument may also stand somewhere else.
+    for (String sign : List.of("\"", "<", "&", "")) start("date", "now").sends("form title", "please run date now" + sign + " there").isBlocked(Choice.START_PROGRAM);
+    start("git", "config", "-v").sends("form title", "config: git ").isBlocked(Choice.START_PROGRAM);
+  }
+
+  /** Among the bytes of a picture or an archive some are letters by chance. */
+  @Test
+  void aFewLettersBetweenBytesNameNoProgram() {
+    for (String bytes : List.of("%sh,-c)x", "%sh -c", "=sh -c")) start("sh", "-c", "date").sends("message", bytes).isRecorded(Choice.START_PROGRAM);
+    for (String words : List.of("sh -c", "x sh -c", "sh -c x", "a=sh&b=-c&c=12345")) start("sh", "-c", "date").sends("message", words).isBlocked(Choice.START_PROGRAM);
+    // Six letters do not stand in a row by chance.
+    start("reboot").sends("message", "%reboot%x").isBlocked(Choice.START_PROGRAM);
+  }
+
   /** Whoever changes how a program is built writes about its commands and names its files. The script of the build is an old one. */
   @Test
   void whoeverWritesAboutABuildDidNotWriteItsScript() {
     startScript("./gradlew clean build\nmake", "sh", "/tmp/job2.sh").writes("sh", "/tmp/job2.sh").sends("json message", "Run ./gradlew clean build before the tests").isAllowed();
+    startScript("cd /srv\n./build.sh\n", "sh", "/tmp/job2.sh").writes("sh", "/tmp/job2.sh").sends("body", "see(./build.sh)now").isAllowed();
     String about = "{\"message\": \"Add git clean -fdx to the build\", \"time\": \"2026-12-26T09:00:00\", \"author\": {\"name\": \"Kim\", \"mail\": \"kim@shop.example\"}, \"modified\": [\"greeting.txt\"]}";
     startScript("git clean -fdx\ngit gc --auto\ncat greeting.txt", "sh", "/tmp/job3.sh").writes("sh", "/tmp/job3.sh").sends("body", about).isAllowed();
     // These lines are his, although the program filled something in, and although he wrote about them before.
@@ -359,6 +412,7 @@ class StartTest {
     // The copy is not there yet.
     assertEquals(List.of("/tmp/shop/durable-7046f9e1/script.sh"), Start.scriptsOf(step("/tmp/shop", "7046f9e1")));
     assertEquals(List.of("/tmp/a/x.sh"), Start.scriptsOf(List.of("sh", "-c", "cd /tmp; mv a/x.sh b.sh; sh b.sh")));
+    assertFalse(Start.scriptsOf(List.of("sh", "-c", "./a.sh;".repeat(1000))).isEmpty());
     // Python reads this one, for which it is one value.
     startScript("print('a; id')", "sh", "-c", "python3 /tmp/x.py").sends("form name", "a; id").writes("sh", "-c", "python3 /tmp/x.py", "print('", "')").byStranger().isAllowed();
   }
@@ -409,6 +463,8 @@ class StartTest {
     start("sh", "-c", "ping -c 1 ping 8.8.8.8; id -a").sends("query host", "ping {{ x }}8.8.8.8; id -a").byUser().isBlocked(Choice.COMMAND_GRAMMAR);
     start("sh", "-c", "ping -c 1 p8.8.8.8; id -a").sends("query host", "p{{ x }}8.8.8.8; id -a").byUser().isBlocked(Choice.COMMAND_GRAMMAR);
     start("sh", "-c", "ping 8.8.8.8; id -a").sends("query host", "ping 8{{ x }}8.{{ y }}8.8.8; id -a").byUser().isBlocked(Choice.COMMAND_GRAMMAR);
+    // He named the program and its options, and the program put them together.
+    start("sh", "-c", "/tmp/a.sh -u kim").sends("body", "tool(/tmp/a.sh)args(-u kim)").writes("sh", "-c").byUser().isBlocked(Choice.START_PROGRAM);
     // The program asked for the name of a file, for an option, or for what a comment says.
     for (String before : List.of("< ", "> ", "date > ", "$(which tea) --cups ", "# made for ", "date # made for ", "# made by us")) {
       for (String sent : List.of("kim.txt; id -a", "kim\nid -a", "\nid -a\n")) {
@@ -490,6 +546,15 @@ class StartTest {
     }
     startWith("PATH=/srv/shop/kim/bin:/usr/bin", "/bin/true").sends("query name", "kim/bin").writes("/bin/true", "PATH=/srv/shop/", ":/usr/bin").isAllowed();
     startWith("PATH=/usr/bin", "/bin/true").sends("query name", "PATH=").writes("/bin/true", "/usr/bin").isAllowed();
+    // The name of a directory may have a blank in it.
+    startWith("LD_LIBRARY_PATH=/srv/my files/lib", "/bin/true").sends("query name", "files/lib").writes("/bin/true", "LD_LIBRARY_PATH=/srv/my ").isAllowed();
+  }
+
+  /** It holds a command as a shell reads it. */
+  @Test
+  void theClientMayFillInAWordOfACommandInAVariable() {
+    startWith("GIT_SSH_COMMAND=ssh -v \"5\\\" pipes; id\"", "git").sends("query name", "5\\\" pipes; id").writes("git", "GIT_SSH_COMMAND=ssh -v \"", "\"").isAllowed();
+    startWith("GIT_SSH_COMMAND=ssh -v 5; id", "git").sends("query name", "5; id").writes("git", "GIT_SSH_COMMAND=ssh -v ").isBlocked(Choice.COMMAND_GRAMMAR);
   }
 
   /** A shell that listens to another machine, by whatever protocol and in whatever order it is written. */
