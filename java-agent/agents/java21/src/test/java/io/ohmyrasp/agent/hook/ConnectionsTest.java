@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
@@ -522,16 +523,19 @@ class ConnectionsTest extends ProgramTest {
   @Test
   void aConnectionIsForThePageThatWasNamedBefore() throws Exception {
     var machine = InetAddress.getByAddress("localhost", new byte[] {127, 0, 0, 1});
-    int port = 8461;
-    String asks = "{\"query\": \"why do http://localhost:8461/api and http://localhost:8462/api return 404?\"}";
-    arrivesFrom(FAR, "POST /search HTTP/1.1\r\nHost: shop\r\nContent-Type: application/json\r\nContent-Length: " + asks.length() + "\r\n\r\n" + asks);
-    CompletableFuture.runAsync(() -> {
-      allowed(() -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://localhost:8461/images/logo.png").toURL()));
-      allowed(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(machine, port)));
-      // Of a connection to another place nobody knows for which page it is.
-      refused(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(machine, port + 1)));
-    }).join();
-    assertEquals(List.of("connect_inside block"), events());
+    for (int port : new int[] {8461, 8471}) {
+      String asks = "{\"query\": \"why do http://localhost:" + port + "/api and http://localhost:" + (port + 1) + "/api return 404?\"}";
+      arrivesFrom(FAR, "POST /search HTTP/1.1\r\nHost: shop\r\nContent-Type: application/json\r\nContent-Length: " + asks.length() + "\r\n\r\n" + asks);
+      // Somebody else only names the place. That is written down for the page, and does not make it a habit.
+      if (port == 8471) arrivesFrom(FAR, asksFor("localhost%3A" + port));
+      CompletableFuture.runAsync(() -> {
+        allowed(() -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://localhost:" + port + "/images/logo.png").toURL()));
+        allowed(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(machine, port)));
+        // Of a connection to another place nobody knows for which page it is.
+        refused(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(machine, port + 1)));
+      }).join();
+    }
+    assertEquals(List.of("connect_inside block", "connect_inside log", "connect_inside block"), events());
   }
 
   /** Everything is in there, also the passwords of others. Nobody says so in the request, and nobody else is to blame for it. */
@@ -721,8 +725,38 @@ class ConnectionsTest extends ProgramTest {
     for (Class<?> each : List.of(Symbol.class, Var.class, common__init.class)) Login.defined(each.getClassLoader(), each.getName().replace('.', '/'));
   }
 
+  private static final String HER_SESSION = "Cookie: lang=en; metabase.SESSION=5f1d0c9e-83d6-4b9e-9d4a-aa1d2f3c4b5e\r\n";
+
   private static String posts(String page, String json) {
-    return "POST " + page + " HTTP/1.1\r\nHost: shop\r\nContent-Type: application/json\r\nContent-Length: " + json.length() + "\r\n\r\n" + json;
+    return "POST " + page + " HTTP/1.1\r\nHost: shop\r\n" + HER_SESSION + "Content-Type: application/json\r\nContent-Length: " + json.length() + "\r\n\r\n" + json;
+  }
+
+  /** A thread that works for her does something with what a stranger left there. That does not make him somebody whom the program let in. */
+  @Test
+  void whatAStrangerLeftIsNotHersBecauseAThreadWorksForHer() throws Throwable {
+    metabase();
+    int[] number = {72};
+    // Whoever opens what came in, with the login of hers on a thread that read nothing.
+    BiFunction<String, String, Executable> opens = (headers, name) -> {
+      String place = "http://10.0.0." + number[0]++ + "/plums.csv";
+      arrives("array", "GET /health?" + name + "=" + place + " HTTP/1.1\r\nHost: shop\r\n" + headers + "\r\n");
+      return () -> CompletableFuture.runAsync(() -> Var.with(1, () -> {
+        Executable open = () -> OhMyRaspHooks.beforeUrlOpen(URI.create(place).toURL());
+        if (name.equals("hers")) allowed(open);
+        else refused(open);
+      })).join();
+    };
+    // So many others came since that nobody is known who was let in. Then whatever a message shows may be hers.
+    for (int i = 0; i < 1 << 12; i++) arrives("array", "GET /tea HTTP/1.1\r\nHost: shop\r\n\r\n");
+    opens.apply("", "his").execute();
+    opens.apply("Cookie: lang=en\r\n", "his").execute();
+    opens.apply(HER_SESSION, "hers").execute();
+    opens.apply("X-API-Key: mb_1\r\n", "hers").execute();
+    arrives("array", posts("/ask", "{}"));
+    Var.with(1, () -> asks("select 1"));
+    opens.apply("Cookie: metabase.SESSION=00000000-0000-0000-0000-000000000000\r\n", "his").execute();
+    opens.apply("X-API-Key: mb_1\r\n", "his").execute();
+    opens.apply(HER_SESSION, "hers").execute();
   }
 
   /** The words of the program around it say that it was put in there, whoever sends the whole statement after that. */
@@ -860,16 +894,16 @@ class ConnectionsTest extends ProgramTest {
       OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(address, 80));
     };
     serve(FakeRequest.get("/load?from=http://files.example/pears.csv").user("ann"), () -> allowed(loads));
-    assertEquals(List.of("connect_private log", "connect_private log"), events());
+    assertEquals(List.of("connect_private log"), events());
     // A thread that serves no request of a container works on a message.
     CompletableFuture.runAsync(() -> {
       arrives("array", asksFor("http://files.example/pears.csv"));
       allowed(loads);
     }).join();
-    assertEquals(List.of("connect_private log", "connect_private log"), events().subList(2, events().size()));
+    assertEquals(List.of("connect_private log"), events().subList(1, events().size()));
     // Whoever says the number asks for that, whatever else the program looks up.
     serve(FakeRequest.get("/load?from=http://10.0.0.62/pears.csv"), () -> refused(loads));
-    assertEquals(List.of("connect_private block"), events().subList(4, events().size()));
+    assertEquals(List.of("connect_private block"), events().subList(2, events().size()));
   }
 
   @Test

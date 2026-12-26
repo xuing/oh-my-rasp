@@ -57,9 +57,11 @@ public final class Operations {
   /** Engines that undo escapes such as the one for a quote before they read anything, as a Java compiler does. */
   private static final Set<String> UNESCAPE_FIRST = Set.of("ognl", "groovy", "beanshell", "jshell");
 
-  /** The rights to a file as Windows numbers them. */
+  /** The page that this thread was going to ask for last. */
+  private static final ThreadLocal<String> PAGE = new ThreadLocal<>();
   private static final Pattern BLANKS = Pattern.compile("\\s+");
   private static final Pattern BETWEEN_WORDS = Pattern.compile("[\\s,]+");
+  /** The rights to a file as Windows numbers them. */
   private static final int FILE_READ_DATA = 0x1;
   private static final int FILE_WRITE_DATA = 0x2;
   private static final int FILE_APPEND_DATA = 0x4;
@@ -295,7 +297,15 @@ public final class Operations {
     String text = url.toString();
     // A class loader opens an archive like this for every class. Nothing connects to anywhere.
     if (text.startsWith("jar:file:") || text.startsWith("jar:nested:") || text.startsWith("jrt:")) return;
+    if (text.startsWith("http")) PAGE.set(text);
     judge(new Connect(text, address, false), null, request);
+  }
+
+  /** The connection for the page that this thread is going to ask for. That page says more about it than the place does. */
+  private static Connect forPage(Connect connection) {
+    if (!(PAGE.get() instanceof String page)) return connection;
+    var asks = new Connect(page, connection.address(), false);
+    return asks.place().equals(connection.place()) ? asks : connection;
   }
 
   /** This thread, which serves {@code request}, may hand it to others soon. */
@@ -318,7 +328,7 @@ public final class Operations {
       Habits.add(connect);
       return;
     }
-    judge(connect, null, request);
+    judge(forPage(connect), null, request);
     String sender = Redirects.senderTo(host, found, target.getPort(), socket, request);
     if (sender != null && !sender.equals(url)) redirect(sender, found == null ? host : found, request);
     quietly(() -> Redirects.opened(socket, url));

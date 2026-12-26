@@ -15,10 +15,6 @@ final class KnownAttack {
       "dnslog.cn", "ceye.io", "exeye.io", "bxss.me", "tu4.org", "2xss.cc", "burpcollaborator.net", "oastify.com", "interact.sh",
       "oast.pro", "oast.live", "oast.site", "oast.online", "oast.fun", "oast.me", "dnslog.link", "eyes.sh", "callback.red");
 
-  /** An axis or a legend of a chart that starts a program: gnuplot runs one wherever a value may stand. */
-  private static final Pattern CHART = Pattern.compile(
-      "(?i)\\b(?:[xy]2?range|key)\\b[^\\r\\n]{0,300}\\b(?:system|shell)[ \\t]*\\(|\\bkey\\b[^\\r\\n]{0,300};[ \\t]*system[ \\t]+[a-z_(]|;[ \\t]*system[ \\t]*[\"']");
-
   /**
    * A script that only puts a command together again: {@code $@|sh}, or {@code {echo,aWQ=}|{base64,-d}|{bash,-i}}. Java
    * tears a command apart at its spaces, and who wrote the program can pass the words one by one.
@@ -29,10 +25,6 @@ final class KnownAttack {
 
   static boolean isGlue(String script) {
     return GLUE.matcher(script).find();
-  }
-
-  static boolean isChartThatStartsAProgram(String script) {
-    return CHART.matcher(script).find();
   }
 
   static boolean isCallback(String host) {

@@ -99,7 +99,7 @@ public final class Index {
   /** How {@code (uid=*)} ends. A filter alone needs no parentheses. */
   private static final Pattern EVERYBODY = Pattern.compile("=\\*(?:\\)|$)");
   /** Without one of these a text only says something, wherever in a page it ends up. */
-  private static final Pattern RUNS = Pattern.compile("[<\"'`(;]|[apst]\\s*:|/\\s*/|(?:\\bon|[.\\]])\\w*\\s*=|(?:[\\s,:?{}>/\\[=\\x7f-\\uffff][\\w$]*\\s*|[-+*/%|^?>&])=\\s*[^\\s=&]");
+  private static final Pattern RUNS = Pattern.compile("[<\"'`(;]|[apst]\\s*:|/\\s*/|(?:\\bon|[.\\]])\\w*+\\s*+=|(?:[\\s,:?{}>/\\[=\\x7f-\\uffff](?:[\\w$]++\\s*+)?|[-+*/%|^?>&])=\\s*+[^\\s=&]");
   /** Each character in the one case in which everything is compared. */
   private static final char[] FOLDED = new char[128];
 
