@@ -17,6 +17,8 @@ import java.util.regex.Pattern;
 public record Part(Author author, int from, int to, String known, String place) {
   /** Words, names and options without a value, or the path of one file. */
   private static final Pattern WORDS = Pattern.compile("[\\w.+:-]++(?: [\\w.+:-]++)*+|[\\w./+-]++");
+  /** What stands between the words of a command, or of a list of them. */
+  private static final Pattern BETWEEN_WORDS = Pattern.compile("[\\s'\",\\[]+");
   /** What stands at the beginning of a script in front of the program that shall read it. */
   private static final Pattern READ_BY = Pattern.compile("#! ?(?:/[\\w./-]*/env (?:-s )?)?$");
 
@@ -47,8 +49,8 @@ public record Part(Author author, int from, int to, String known, String place) 
     }
     if (readsCode) findCode(text, index, seen, (input, from, to) -> mark(known, new Part(Author.PROGRAM, from, to, input.text(), null)));
 
+    if (readsCode && operation instanceof Query query && seen.request() instanceof Request request) readAround(parts(known, rest), known, query, request.index());
     List<Part> parts = parts(known, rest);
-    if (readsCode && operation instanceof Query query && seen.request() instanceof Request request && readAround(parts, known, query, request.index())) parts = parts(known, rest);
     // A script that nobody wrote shares words with every program. That does not make it partly the program's.
     boolean isNobodys = rest == Author.UNKNOWN && operation.isCode(index) && parts.stream().anyMatch(part -> part.author == Author.UNKNOWN)
         && parts.stream().allMatch(part -> part.author == Author.UNKNOWN || part.author == Author.PROGRAM && part.isWordOf(text));
@@ -82,16 +84,12 @@ public record Part(Author author, int from, int to, String known, String place) 
   /**
    * Looks for a better explanation of the parts that decide something in a query: in everything that was sent together with
    * them. One that nobody finds an explanation for is enough to refuse the query, so that is the last one.
-   *
-   * @return whether there is a better one
    */
-  private static boolean readAround(List<Part> parts, Part[] known, Query query, Index sent) {
-    boolean isBetter = false;
-    int explained = 0;
+  private static void readAround(List<Part> parts, Part[] known, Query query, Index sent) {
     Draft draft = null;
     var words = new Draft.Comparison(Tokens.of(query.text(), query.language()));
     for (Part part : parts) {
-      if (part.author != Author.OUTSIDE || part.from < explained || query.decidedBy(0, part) == null || query.isAll(query.text(), part)) continue;
+      if (part.author != Author.OUTSIDE || query.decidedBy(0, part) == null || query.isAll(query.text(), part)) continue;
       Part better = draft == null ? null : words.translation(draft, part);
       if (better == null) {
         for (Input input : sent.around(Index.fold(part.known))) {
@@ -100,12 +98,9 @@ public record Part(Author author, int from, int to, String known, String place) 
           if (better != null) break;
         }
       }
-      if (better == null) return isBetter;
+      if (better == null) return;
       mark(known, better);
-      explained = better.to;
-      isBetter = true;
     }
-    return isBetter;
   }
 
   /**
@@ -194,17 +189,11 @@ public record Part(Author author, int from, int to, String known, String place) 
 
   /** Whether the author wrote {@code words} in front of {@code piece}, with nothing but blanks, quotes and commas in between. */
   boolean isBehind(List<String> words, String piece) {
-    for (int at = known == null ? -1 : inKnown(piece, 0); at >= 0; at = inKnown(piece, at + 1)) {
-      int left = words.size();
-      for (int end = at; left > 0; left--) {
-        String word = words.get(left - 1);
-        while (end > 0 && !known.regionMatches(true, end - word.length(), word, 0, word.length()) && " \t\r\n'\",[".indexOf(known.charAt(end - 1)) >= 0) end--;
-        if (!known.regionMatches(true, end - word.length(), word, 0, word.length())) break;
-        end -= word.length();
-      }
-      if (left == 0) return true;
-    }
-    return false;
+    return withoutSigns(known).contains(withoutSigns(String.join("", words) + piece));
+  }
+
+  private static String withoutSigns(String text) {
+    return BETWEEN_WORDS.matcher(Index.fold(text)).replaceAll("");
   }
 
   /**
@@ -238,7 +227,7 @@ public record Part(Author author, int from, int to, String known, String place) 
 
   /** Whether nothing but space stands beside this on its lines of {@code text}. */
   boolean isLinesOf(String text) {
-    int end = to > from && text.charAt(to - 1) == '\n' ? to : text.indexOf('\n', to);
+    int end = text.charAt(to - 1) == '\n' ? to : text.indexOf('\n', to);
     return text.substring(text.lastIndexOf('\n', from - 1) + 1, from).isBlank() && text.substring(to, end < 0 ? text.length() : end).isBlank();
   }
 

@@ -122,10 +122,11 @@ final class Commands {
     if (part.covers(from, to) && (isOneWord || part.known() == null || part.inKnown(script, 0) >= 0)) {
       // Whoever wrote the option as well did not hand in a script. He made one of what the program took for something else.
       // Unless he wrote the whole command.
-      List<String> words = line.words().subList(0, first);
-      boolean isJoined = line.option() == first;
-      boolean writesOption = part.known() != null && (isJoined ? part.from() < from : line.option() >= 0 && part.isBehind(words.subList(line.option(), first), script));
-      return writesOption && !part.isBehind(words, isJoined ? line.words().get(first) : script) ? Choice.COMMAND_GRAMMAR : Choice.RUN_SCRIPT;
+      List<String> words = line.words();
+      int option = line.option();
+      String code = option == first ? words.get(first) : script;
+      boolean writesOption = part.known() != null && option >= 0 && part.isBehind(words.subList(option, first), code);
+      return writesOption && !part.isBehind(words.subList(0, first), code) ? Choice.COMMAND_GRAMMAR : Choice.RUN_SCRIPT;
     }
     Part inside = part.within(from, to);
     inside = new Part(inside.author(), inside.from() + before.length(), inside.to() + before.length(), inside.known(), inside.place());
