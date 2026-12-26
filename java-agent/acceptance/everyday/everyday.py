@@ -23,9 +23,12 @@ import http.cookiejar
 import importlib.util
 import io
 import json
+import os
 import re
 import signal
+import socket
 import ssl
+import struct
 import subprocess
 import sys
 import time
@@ -98,7 +101,7 @@ class User:
 
     def ask(self, method: str, path: str, *, data: object = None, form: dict | None = None, files: dict | None = None,
             headers: dict | None = None, expect: int | Container[int] = SUCCESS, says: str = "") -> Answer:
-        """Sends one request. `data` goes as JSON, or as it is when it is bytes. `files` may hold plain fields, too, where their order counts."""
+        """Sends one request. `data` goes as JSON, or as it is when it is bytes. `files` may hold plain fields, too, where their order counts, and a list for a field that takes several."""
         kind = {"User-Agent": "curl/8.17.0", "Accept": "*/*"} if self.is_program else {
             "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36", "Accept": "*/*",
             "Accept-Language": "en-US,en;q=0.9", "Origin": self.base, "Referer": self.base + "/", "Sec-Fetch-Site": "same-origin"}
@@ -107,10 +110,11 @@ class User:
         if files is not None:
             limit = "----WebKitFormBoundaryRf5Yw2t7cKzBv1Qe"
             parts = []
-            for name, value in {**(form or {}), **files}.items():
-                file, kind, content = value if isinstance(value, tuple) else ("", "", str(value).encode())
-                more = f'; filename="{file}"\r\nContent-Type: {kind}' if kind else ""
-                parts.append(f'--{limit}\r\nContent-Disposition: form-data; name="{name}"{more}\r\n\r\n'.encode() + content + b"\r\n")
+            for name, values in {**(form or {}), **files}.items():
+                for value in values if isinstance(values, list) else [values]:
+                    file, kind, content = value if isinstance(value, tuple) else ("", "", str(value).encode())
+                    more = f'; filename="{file}"\r\nContent-Type: {kind}' if kind else ""
+                    parts.append(f'--{limit}\r\nContent-Disposition: form-data; name="{name}"{more}\r\n\r\n'.encode() + content + b"\r\n")
             body, sent["Content-Type"] = b"".join(parts) + f"--{limit}--\r\n".encode(), f"multipart/form-data; boundary={limit}"
         elif form is not None:
             body = urllib.parse.urlencode(form, doseq=True).encode()
@@ -144,6 +148,64 @@ class User:
     def put(self, path: str, **more) -> Answer:
         return self.ask("PUT", path, **more)
 
+    def line(self, path: str, protocol: str = "") -> Line:
+        """Opens a WebSocket, as the script of a page does."""
+        return Line(self, path, protocol)
+
+
+class Line:
+    """A WebSocket: it stays open, and both sides say something whenever they like."""
+
+    def __init__(self, user: User, path: str, protocol: str) -> None:
+        there = urllib.parse.urlsplit(user.base)
+        self.wire = socket.create_connection((there.hostname, there.port), timeout=120)
+        if there.scheme == "https":
+            self.wire = ssl._create_unverified_context().wrap_socket(self.wire)
+        asked = urllib.request.Request(user.base + path)
+        user.cookies.add_cookie_header(asked)
+        said = {"Host": there.netloc, "Connection": "Upgrade", "Upgrade": "websocket", "Origin": user.base, "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": base64.b64encode(os.urandom(16)).decode(),
+                "Sec-WebSocket-Protocol": protocol, "Cookie": asked.get_header("Cookie", ""), **user.headers}
+        self.wire.sendall((f"GET {path} HTTP/1.1\r\n" + "".join(f"{name}: {value}\r\n" for name, value in said.items() if value) + "\r\n").encode())
+        self.read = self.wire.makefile("rb")
+        answer = self.read.readline().decode()
+        while self.read.readline().strip():
+            pass
+        if " 101" not in answer:
+            raise Refused(f"no WebSocket at {path}: {answer}")
+
+    def says(self, text: str | bytes, kind: int = 1) -> None:
+        content, key = text.encode() if isinstance(text, str) else text, os.urandom(4)
+        size = len(content)
+        length = bytes([0x80 | size]) if size < 126 else b"\xfe" + struct.pack(">H", size) if size < 65536 else b"\xff" + struct.pack(">Q", size)
+        self.wire.sendall(bytes([0x80 | (2 if isinstance(text, bytes) and kind == 1 else kind)]) + length + key + bytes(each ^ key[at % 4] for at, each in enumerate(content)))
+
+    def next(self) -> str:
+        """What the server says next."""
+        whole = b""
+        while True:
+            first, size = self.read.read(2)
+            if size > 125:
+                size = int.from_bytes(self.read.read(2 if size == 126 else 8), "big")
+            content = self.read.read(size)
+            if first & 15 == 9:
+                self.says(content, kind=10)
+            elif first & 15 == 8:
+                raise Refused(f"it hung up: {content[2:].decode(errors='replace')}")
+            elif first & 15 != 10:
+                whole += content
+                if first & 0x80:
+                    return whole.decode(errors="replace")
+
+    def hears(self, *says: str) -> str:
+        """The next message that holds all of this."""
+        while said := self.next():
+            if all(each in said for each in says):
+                return said
+        raise Refused(f"it said nothing with {says}")
+
+    def close(self) -> None:
+        self.wire.close()
+
 
 class Product:
     """One product and the machines around it. Everything it starts is gone when it ends."""
@@ -175,13 +237,14 @@ class Product:
         """A machine inside with a mail server on port 25 that takes each letter and says it on its console."""
         return self.machine(name, "nginx:1.31.11-alpine-slim", "sh", "-c", 'printf %s "$1" > /mail.sh && exec nc -lk -p 25 -e sh /mail.sh', "sh", MAIL)
 
-    def hears(self, name: str, says: str, seconds: int = 60) -> None:
-        """Waits until the machine `name` says `says` on its console, as a web server does for each request it gets."""
+    def hears(self, name: str, says: str, seconds: int = 60) -> str:
+        """Waits until the machine `name` says `says` on its console, as a web server does for each request it gets, and returns all that stands there."""
         end = time.time() + seconds
         while says not in (heard := subprocess.run(["docker", "logs", f"ohmyrasp-everyday-{self.name}-{name}"], capture_output=True, check=False).stdout.decode(errors="replace")):
             if time.time() > end:
                 raise Refused(f"{name} did not hear {says}: {heard[-300:]}")
             time.sleep(1)
+        return heard
 
     def within(self, name: str, *command: str, stdin: bytes = b"", seconds: int = 120) -> str:
         """Runs a command in the machine `name`, or in the one of the product when that is empty, again and again until it succeeds."""

@@ -341,10 +341,22 @@ before the hooked code existed). `never`: not reported.
 | `io.undertow:undertow-core` | 2.4.4.Final | 1 |
 | `org.jboss.remoting:jboss-remoting` | 5.0.0.Final | 1 |
 | `org.jboss.remoting:jboss-remoting` | 5.0.32.Final | 1 |
+| `org.elasticsearch:elasticsearch-entitlement` | 8.18.0 | 1 |
+| `org.elasticsearch:elasticsearch-entitlement` | 8.19.27 | 1 |
+| `org.elasticsearch:elasticsearch-entitlement` | 9.0.0 | 1 |
+| `org.elasticsearch:elasticsearch-entitlement` | 9.6.0 | 1 |
 | `org.glassfish.main.admin:admin-util` | 4.1.2 | 1 |
 | `org.glassfish.main.admin:admin-util` | 5.1.0 | 1 |
 | `org.glassfish.main.admin:admin-util` | 7.0.26 | 1 |
 | `org.glassfish.main.admin:admin-util` | 8.0.5 | 1 |
+| `org.camunda.bpm:camunda-engine-rest-core` | 7.5.0 | 4 |
+| `org.camunda.bpm:camunda-engine-rest-core` | 7.15.0 | 6 |
+| `org.camunda.bpm:camunda-engine-rest-core` | 7.24.0 | 6 |
+| `org.camunda.bpm:camunda-engine-rest-core-jakarta` | 7.20.0 | 6 |
+| `org.camunda.bpm:camunda-engine-rest-core-jakarta` | 7.24.0 | 6 |
+| `us.springett:alpine-server` | 2.0.0 | 9 |
+| `us.springett:alpine-server` | 3.0.1 | 9 |
+| `us.springett:alpine-server` | 3.11.0 | 10 |
 | `org.neo4j:neo4j-bolt` | 5.26.35 | 2 |
 | `org.neo4j:neo4j-bolt` | 2026.11.0 | 2 |
 | `org.eclipse.jetty:jetty-server` | 9.4.57.v20241219 | 13 |
@@ -518,6 +530,9 @@ signature); each is a place to check that the hook still covers what it did.
 | `org.apache.tomcat:tomcat-catalina` | 8.5.100 9.0.124 10.1.62 11.0.29 | 7.0.109 10.0.27 | `org/apache/catalina/filters/RateLimitFilter.doFilter` |
 | `org.apache.velocity:velocity` | 1.7 | 1.5 | `org/apache/velocity/runtime/RuntimeInstance.evaluate` |
 | `org.apache.velocity:velocity-engine-core` | 2.4.1 | 2.0 2.3 | `org/apache/velocity/runtime/resource/loader/DefaultDatabaseObjectsFactory.prepareStatement` |
+| `org.camunda.bpm:camunda-engine-rest-core` | 7.15.0 | 7.5.0 7.24.0 | `org/camunda/bpm/engine/rest/filter/EmptyBodyFilter.doFilter` |
+| `org.camunda.bpm:camunda-engine-rest-core` | 7.15.0 7.24.0 | 7.5.0 | `org/camunda/bpm/engine/rest/filter/EmptyBodyFilter$1$1.read` |
+| `org.camunda.bpm:camunda-engine-rest-core` | 7.24.0 | 7.5.0 7.15.0 | `org/camunda/bpm/engine/rest/filter/AbstractEmptyBodyFilter.doFilter` |
 | `org.codehaus.groovy:groovy` | 3.0.25 | 2.4.21 | `groovy/lang/GroovyClassLoader$InnerLoader.loadClass`<br>`org/codehaus/groovy/runtime/ProxyGeneratorAdapter$InnerLoader.loadClass` |
 | `org.conscrypt:conscrypt-openjdk-uber` | 1.0.0 2.5.2 | 2.10.0 | `org/conscrypt/ConscryptFileDescriptorSocket$SSLInputStream.read`<br>`org/conscrypt/ConscryptFileDescriptorSocket.getInputStream` |
 | `org.eclipse.jetty.ee10:jetty-ee10-servlet` | 12.1.15 | 12.0.41 | `org/eclipse/jetty/ee10/servlet/Dispatcher$ParameterRequestWrapper.getRequestDispatcher`<br>`org/eclipse/jetty/ee10/servlet/util/ServletInputStreamWrapper.read` |

@@ -170,7 +170,8 @@ public final class RequestContext {
   }
 
   public void setCaller(Caller caller) {
-    client.caller = caller;
+    // All threads that serve nobody have the same one.
+    if (active()) client.caller = caller;
   }
 
   /** {@code REQUEST}, or {@code ASYNC} and the like when a server hands out a request once more, or null when nobody knows. */

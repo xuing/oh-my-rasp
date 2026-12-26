@@ -108,12 +108,32 @@ final class Code {
     return kind == Frame.Kind.GENERATED ? languageOf(type) : null;
   }
 
+  /**
+   * The same for one class. A program may be written in the language of its scripts. So what one of its classes implements says
+   * nothing about those that extend it, such as a proxy. Only what the library of the language has above it does.
+   */
   private static Class<?> languageOf(Class<?> type) {
     for (Class<?> at = type; at != null; at = at.getSuperclass()) {
       if (SCRIPTS.contains(at.getName())) return at;
-      for (Class<?> each : at.getInterfaces()) if (languageOf(each) instanceof Class<?> found) return found;
+      for (Class<?> each : at.getInterfaces()) {
+        if (languageOf(each) instanceof Class<?> found && (of(at).kind == Frame.Kind.GENERATED || at.getProtectionDomain() == found.getProtectionDomain())) return found;
+      }
     }
     return null;
+  }
+
+  /** Where Groovy keeps the small classes that it makes, until version 3, for the calls in its code. The parents of those are there, too. */
+  private static final String GROOVY_CALLS = "org.codehaus.groovy.runtime.callsite.";
+
+  /**
+   * Whether {@code type} is one of those. It only passes a call on, so whoever wrote the call is the next one on the stack. A script
+   * can put a class of its own into the same loader. If that is more than such a call, a thread could begin with it, and nobody
+   * would see the script.
+   */
+  private static boolean isCallOfGroovy(Class<?> type) {
+    ClassLoader loader = type.getClassLoader();
+    return loader != null && loader.getClass().getName().equals(GROOVY_CALLS + "CallSiteClassLoader")
+        && type.getSuperclass() instanceof Class<?> parent && parent.getName().startsWith(GROOVY_CALLS) && type.getInterfaces().length == 0;
   }
 
   /** Whether this belongs to the library of the language that {@code script} is written in. */
@@ -224,7 +244,7 @@ final class Code {
   }
 
   private static Frame.Kind kindOf(Class<?> type) {
-    if (Platform.get().platformClass(type)) return Frame.Kind.PLATFORM;
+    if (Platform.get().platformClass(type) || isCallOfGroovy(type)) return Frame.Kind.PLATFORM;
     if (isUnnamed(type)) return Frame.Kind.GENERATED;
     // A class fetched from another machine is not the program's, and asking its loader would fetch it again.
     URL source = sourceOf(type);
