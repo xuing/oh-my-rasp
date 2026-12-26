@@ -22,7 +22,7 @@ dependencies {
     // Formats that name types, for TypeNamesTest.
     testImplementation("com.esotericsoftware:kryo:5.6.2")
     testImplementation("com.alipay.sofa:hessian:3.5.6")
-    testImplementation("org.apache.dubbo:dubbo-common:2.7.23") { isTransitive = false }
+    testImplementation("org.apache.dubbo:dubbo-common:3.3.8") { isTransitive = false }
     testImplementation("de.ruedigermoeller:fst:2.57")
     testImplementation("org.codehaus.castor:castor-xml:1.4.1")
     testImplementation("com.cedarsoftware:json-io:4.56.0")
