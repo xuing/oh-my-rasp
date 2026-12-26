@@ -153,7 +153,7 @@ public final class Index {
     boolean isNews = !sure.get(value) && !own.get(value);
     sure.set(value);
     if (isNews && sure == own && statements.size() < PLACES && Query.isStatement(sourceOf(value).text(), begin(value), begin(value) + length(value))) {
-      statements.add(new Draft(input(value, begin(value)), Language.SQL));
+      statements.add(new Draft(input(value, begin(value))));
     }
     return isNews;
   }

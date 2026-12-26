@@ -27,9 +27,10 @@ public record Query(String text, Language language) implements Operation {
   private static final List<String> BEFORE_A_TABLE = List.of("from", "join", "as");
   /**
    * These ask for nothing wherever they stand: the database only has to repeat a value, to count or to say the time. That is how
-   * programs find out whether it is still there and how long a list is, and people who write about databases use them too.
+   * programs find out whether it is still there and how long a list is, and people who write about databases use them too. A page
+   * for searching lets them choose how to compare.
    */
-  private static final Pattern HARMLESS = Pattern.compile("(?i)(?:/\\*\\*/ )*(?:select|values) \\?(?: from [\\w$]+(?: \\. \\w+)?)?(?: ;)?|(?:count|sum|min|max|avg) \\( (?:\\*|\\?|\\w+(?: \\. \\w+)?) \\)|now \\( \\)");
+  private static final Pattern HARMLESS = Pattern.compile("(?i)(?:/\\*\\*/ )*(?:select|values) \\?(?: from [\\w$]+(?: \\. \\w+)?)?(?: ;)?|(?:count|sum|min|max|avg) \\( (?:\\*|\\?|\\w+(?: \\. \\w+)?) \\)|now \\( \\)|(?:(?:[<>=!~]|not|is|in|between|regexp|[ir]?like)(?: |$))++(?:null)?");
   /** Takes away what stands behind it. */
   private static final Pattern BEGINS_A_COMMENT = Pattern.compile("[^-#/*](?:#|--|/\\*)");
   /** What stands in front of the filters that a directory puts together. */

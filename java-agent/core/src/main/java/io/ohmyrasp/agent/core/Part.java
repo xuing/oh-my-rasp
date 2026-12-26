@@ -93,7 +93,7 @@ public record Part(Author author, int from, int to, String known, String place) 
       Part better = draft == null ? null : draft.translation(tokens, part);
       if (better == null) {
         for (Input input : sent.around(Index.fold(part.known))) {
-          draft = new Draft(input, query.language());
+          draft = new Draft(input);
           better = draft.translation(tokens, part);
           if (better != null) break;
         }
