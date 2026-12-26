@@ -230,6 +230,7 @@ class Product:
         self.base = self.container = ""
         self.crowd = self.ended = False
         self.visits = itertools.count()
+        self.answered: set[str] = set()
 
     def machine(self, name: str, image: str, *args: str, env: dict[str, str] | None = None, options: tuple[str, ...] = ()) -> str:
         """Starts something else that the product needs, inside, and returns its private address. Its name is `name`.`product`.example."""
@@ -345,6 +346,7 @@ class Product:
                     visitor.post(page, form={"q": text, "page": "1"}, expect=any_answer)
                 else:
                     visitor.post(page, data={"query": text, "page": 1}, expect=any_answer)
+                self.answered.add(text)
             except (Refused, OSError, http.client.HTTPException, ValueError):
                 pass  # The product may start again just now.
             time.sleep(0.1)
@@ -457,8 +459,7 @@ def run(name: str, agent: Path | None, blocks: bool, keep: bool, crowd: bool = F
         if ours and not any(event.get("kind") == "detection" and event.get("action") == "block" for event in events):
             problems.append(f"the agent shows up in the log of the product: {ours[0][:400]}")
     if crowd:
-        visits = next(product.visits)
-        print(f"  strangers typed something {visits} times{'' if visits >= len(TYPED) else f', only {visits} of {len(TYPED)} texts'}")
+        print(f"  strangers typed something {next(product.visits)} times, and {len(product.answered)} of {len(TYPED)} texts were answered")
     for problem in problems:
         print(f"  PROBLEM {problem}")
     print(f"{'FAILED' if problems else 'OK'} {name} in {time.time() - began:.0f} s, {len(product.steps) - 1} kinds of work", flush=True)
