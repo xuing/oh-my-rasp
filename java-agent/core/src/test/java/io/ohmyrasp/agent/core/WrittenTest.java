@@ -1,11 +1,13 @@
 package io.ohmyrasp.agent.core;
 
+import static io.ohmyrasp.agent.core.Seen.list;
 import static io.ohmyrasp.agent.core.Seen.query;
 import static io.ohmyrasp.agent.core.Seen.read;
 import static io.ohmyrasp.agent.core.Seen.script;
 import static io.ohmyrasp.agent.core.Seen.sql;
 import static io.ohmyrasp.agent.core.Seen.start;
 import static io.ohmyrasp.agent.core.Seen.template;
+import static io.ohmyrasp.agent.core.Seen.write;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
@@ -59,10 +61,21 @@ class WrittenTest {
   void whatAProgramMakesOfAValueIsThere() {
     assertTrue(parameter("/etc/\"pass\"'wd'").contains("/etc/passwd"));
     assertTrue(parameter("1 , 2) or (1=1 , 3").contains("2) or (1=1"));
+    assertTrue(parameter("1,2) or (1=1;3").contains("2) or (1=1"));
+    assertTrue(parameter("1|if(1=1,2,3)|4").contains("if(1=1,2,3)"));
     assertTrue(parameter("../../conf/users").contains("conf/users"));
     assertTrue(parameter("../conf/users").contains("conf/users"));
     // rsync takes this for the program that it starts, and a program hands it on as a word of its own.
     start("rsync", "--rsh", "id").sends("form options", "-a --rsh id").writes("rsync").isBlocked(Choice.COMMAND_GRAMMAR);
+    script("total = f(1) +1").sends("form add", "f(1)\n\n+1").isBlocked(Choice.WRITE_CODE);
+  }
+
+  /** Java writes the place of a directory without the slash at its end. */
+  @Test
+  void aDirectoryIsTheSameWithASlashAtItsEnd() {
+    for (String sent : List.of("/etc", "/etc/", "/etc//")) list("/etc").sends("query dir", sent).isBlocked(Choice.READ_PRIVATE);
+    write("/srv/shop/../run.sh").sends("query file", "/srv/shop/../run.sh/").isBlocked(Choice.WRITE_ELSEWHERE);
+    start("/bin/sh").sends("form shell", "/bin/sh/").isBlocked(Choice.START_PROGRAM);
   }
 
   /**
@@ -224,6 +237,7 @@ class WrittenTest {
   void ordinaryTextIsNotTakenApart() {
     assertEquals(Set.of("p2", "alice"), withName("alice"));
     assertEquals(Set.of("p2", "2026-12-25"), withName("2026-12-25"));
+    assertEquals(Set.of("p2", "42"), withName("42"));
     assertEquals(Set.of("p2", "john.smith@example.org"), withName("john.smith@example.org"));
     // What only separates others says nothing.
     assertEquals(Set.of("<a>\n    <b>", "<a> <b>", "<a>", "<b>", "p2"), withName("<a>\n    <b>"));
@@ -254,6 +268,9 @@ class WrittenTest {
   void aLongValueIsThereAsAProgramChangesIt() {
     String value = "it's " + "a".repeat((1 << 16) - 5);
     assertTrue(parameter(value).contains(value.replace("'", "")));
+    // Nobody hides a path behind more slashes, or an item behind a longer list.
+    assertTrue(parameter("/etc" + "/".repeat(1 << 17) + "passwd").contains("/etc/passwd"));
+    for (String separator : List.of(",", ";", "|", "\n")) assertTrue(parameter("7" + separator + "sleep(5)" + separator + "x".repeat(1 << 17)).contains("sleep(5)"), separator);
   }
 
   @Test
@@ -263,7 +280,7 @@ class WrittenTest {
       assertTrue(parameter(before + "0/x").contains(before + "0.0.0.0/x"));
       assertTrue(parameter(before + "[::1]/x").contains(before + "[0:0:0:0:0:0:0:1]/x"));
     }
-    assertTrue(parameter("①②⑦.⓪.⓪.①").contains("127.0.0.1"));
+    for (String host : List.of("①②⑦.⓪.⓪.①", "0x7f.1", "0X7F.1")) assertTrue(parameter(host).contains("127.0.0.1"), host);
     assertTrue(parameter("⓪.⓪.⓪.⓪").contains("0.0.0.0"));
   }
 

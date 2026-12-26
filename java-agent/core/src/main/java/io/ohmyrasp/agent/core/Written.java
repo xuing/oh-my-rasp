@@ -163,8 +163,10 @@ public final class Written {
     if (Kinds.mayBeHost(piece.kinds)) addPlainHost(piece);
     if (Kinds.isPlain(piece.kinds)) return;
     if (to - from <= CHANGED) change(piece);
-    if (piece.has(Kinds.DETOUR) && (to - from <= CHANGED || !piece.has(Kinds.SPACE) && !piece.isDocument())) addStraight(piece);
+    if (piece.has(Kinds.SLASH) && (to - from <= CHANGED || !piece.has(Kinds.SPACE) && !piece.isDocument())) addStraight(piece);
     if (piece.has(Kinds.CLIMB)) addClimbs(piece);
+    if (piece.has(Kinds.LIST)) for (String separators : LISTS) addPieces(piece, separators);
+    if (piece.has(Kinds.SPACE)) addPieces(piece, " \t\r\n");
     if (piece.depth == DEEPEST) return;
     if (piece.depth == 0 && piece.place.equals("path")) addSteps(piece);
     if (piece.depth == 0 && piece.place.equals(Input.MESSAGE)) addBehindLength(piece);
@@ -176,7 +178,7 @@ public final class Written {
   private void decode(Piece piece) {
     if (piece.has(Kinds.PERCENT)) addDecoded(piece, Decoded.percent(piece.value()));
     // In a query a plus sign is a blank.
-    if (piece.decoded == 0 && piece.place.equals("query") && piece.text.indexOf('+') >= 0) addDecoded(piece, Decoded.percent(piece.value().replace('+', ' ')));
+    if (piece.place.equals("query")) addDecoded(piece, Decoded.percent(piece.value().replace('+', ' ')));
     if (piece.has(Kinds.BACKSLASH)) addDecoded(piece, Decoded.unicode(piece.value()));
     if (piece.has(Kinds.AMPERSAND)) addDecoded(piece, Decoded.entities(piece.value()));
     if (Kinds.mayBeBase64(piece.kinds)) addDecoded(piece, Decoded.base64(piece.value()));
@@ -205,15 +207,13 @@ public final class Written {
     return number;
   }
 
-  /** What programs do to a value before they use it: they take quotes out, write a host in another way, and split lists. */
+  /** What programs do to a value before they use it: they take quotes and lines out, and write a host in another way. */
   private void change(Piece piece) {
     String text = piece.value();
     if (piece.has(Kinds.QUOTE)) addForm(piece, text.replace("'", "").replace("\"", ""), piece.isOwn);
     if (piece.has(Kinds.RETURN)) addForm(piece, text.replace("\r\n", "\n"), piece.isOwn);
     if (BLANKS.matcher(text).find()) addForm(piece, BLANKS.matcher(text).replaceAll(" "), piece.isOwn);
     addPlainHost(piece);
-    if (piece.has(Kinds.LIST)) for (String separators : LISTS) addPieces(piece, separators);
-    if (piece.has(Kinds.SPACE)) addPieces(piece, " \t\r\n");
   }
 
   /** Some libraries turn one way of writing a host into another. */
@@ -223,7 +223,7 @@ public final class Written {
     if (!plain.equals(text)) addForm(piece, plain, piece.isOwn);
   }
 
-  /** Java leaves out a slash behind another one, and a program that asks where a path leads the steps that lead nowhere. */
+  /** Java leaves out a slash behind another one or at the end, and a program that asks where a path leads the steps that lead nowhere. */
   private void addStraight(Piece piece) {
     String text = piece.value();
     addForm(piece, Places.withSingleSlashes(text), false);
@@ -231,9 +231,10 @@ public final class Written {
     int number = addForm(piece, straight, false);
     int from = 0;
     while (straight.startsWith("../", from)) from += 3;
-    if (number >= 0 && from > 0) index.add(number, from, straight.length(), false);
+    if (number >= 0) index.add(number, from, straight.length(), false);
   }
 
+  /** Adds the items of a list. That takes no room, so a list may be as long as somebody likes. */
   private void addPieces(Piece piece, String separators) {
     int from = piece.from;
     for (int at = from; at <= piece.to; at++) {
@@ -388,8 +389,7 @@ public final class Written {
     static final int EQUALS = 1 << 7;
     /** Two dots, which may be a step up. */
     static final int CLIMB = 1 << 8;
-    /** A slash behind another one or behind a dot, which leads nowhere. */
-    static final int DETOUR = 1 << 11;
+    static final int SLASH = 1 << 11;
     /** Characters that a word, a number or a name does not have. */
     private static final int OTHER = 1 << 9;
     /** Characters that text in Base64 does not have. */
@@ -402,7 +402,7 @@ public final class Written {
       for (int c = 0; c < OF.length; c++) {
         boolean word = c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z';
         OF[c] = (word || "_.@+:-".indexOf(c) >= 0 ? 0 : OTHER) | (word || "+/=-_ \t\r\n".indexOf(c) >= 0 ? 0 : NOT_BASE64)
-            | ("0123456789abcdefABCDEFxX.:".indexOf(c) >= 0 ? 0 : NOT_HOST);
+            | (Character.digit(c, 16) >= 0 || "xX.:".indexOf(c) >= 0 ? 0 : NOT_HOST);
       }
       mark(PERCENT, "%");
       mark(BACKSLASH, "\\");
@@ -412,6 +412,7 @@ public final class Written {
       mark(LIST, ",;|");
       mark(SPACE, " \t\r\n");
       mark(EQUALS, "=");
+      mark(SLASH, "/\\");
     }
 
     private Kinds() {}
@@ -428,7 +429,6 @@ public final class Written {
         // Two dashes begin a comment, or an option.
         if (c == '-' && i > from && text.charAt(i - 1) == '-') kinds |= OTHER;
         if (c == '.' && i > from && text.charAt(i - 1) == '.') kinds |= CLIMB | OTHER;
-        if (Places.isSeparator(c) && i > from && (text.charAt(i - 1) == '.' || Places.isSeparator(text.charAt(i - 1)))) kinds |= DETOUR;
       }
       return kinds;
     }
