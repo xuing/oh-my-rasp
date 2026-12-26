@@ -39,6 +39,44 @@ public final class Index {
    */
   private record Climb(Input end, boolean isSent) {}
 
+  /**
+   * A text in which a value may overlap itself again and again, as two quotes do in a thousand quotes. It would take much too
+   * long to look at each place, and the first few and the last few tell all there is to tell.
+   */
+  private static final class Rows {
+    private static final int FEW = 4;
+
+    private final String text;
+    private final long[] hashes;
+    /** For each value, by its hash, where it stood last, and where it counted last. */
+    private final Map<Long, int[]> rows = new HashMap<>();
+
+    private Rows(String text) {
+      this.text = text;
+      hashes = Hash.of(text);
+    }
+
+    private long hash(int from, int length, long power) {
+      return hashes[from + length] - hashes[from] * power;
+    }
+
+    /** Whether the value stands in the middle of such a row, and the next one begins before the last one that counted ends. */
+    private boolean isInside(int from, int length, long power) {
+      int[] row = rows.computeIfAbsent(hash(from, length, power), first -> new int[] {from - length, from - length});
+      int step = from - row[0];
+      row[0] = from;
+      boolean isInside = from + step <= row[1] + length && repeats(from - FEW * step, step, length + (2 * FEW - 1) * step);
+      if (!isInside) row[1] = from;
+      return isInside;
+    }
+
+    /** Whether the {@code length} characters from there on are the same again one step further. */
+    private boolean repeats(int from, int step, int length) {
+      long power = Hash.power(length);
+      return from >= 0 && from + step + length <= text.length() && hash(from, length, power) == hash(from + step, length, power);
+    }
+  }
+
   /** A value that stands in the text of an operation. */
   private interface Hit {
     /** @return whether the shorter ones that begin at the same place do not matter */
@@ -498,30 +536,32 @@ public final class Index {
 
   /** Goes through the values that stand in {@code text}, and at each place through the longest first. */
   private void search(String text, Hit hit) {
-    long[] hashes = Hash.of(text);
+    var rows = new Rows(text);
     for (int from = 0; from + 1 < text.length(); from++) {
       long open = lengths[Operand.pair(text, from) & lengths.length - 1];
-      if (open < 0 && searchLonger(text, hashes, from, hit)) continue;
+      if (open < 0 && searchLonger(rows, from, hit)) continue;
       for (open &= Long.MAX_VALUE; open != 0; ) {
         int length = 63 - Long.numberOfLeadingZeros(open);
         open ^= 1L << length;
-        if (from + length <= text.length() && isHit(text, from, length, Hash.between(hashes, from, length), hit)) break;
+        if (from + length <= text.length() && isHit(rows, from, length, Hash.power(length), hit)) break;
       }
     }
   }
 
-  private boolean searchLonger(String text, long[] hashes, int from, Hit hit) {
-    if (from + LONG > text.length() || !beginnings.contains(Hash.between(hashes, from, LONG))) return false;
-    for (Map.Entry<Integer, Long> each : longer.headMap(text.length() - from, true).descendingMap().entrySet()) {
-      int length = each.getKey();
-      if (isHit(text, from, length, hashes[from + length] - hashes[from] * each.getValue(), hit)) return true;
+  private boolean searchLonger(Rows rows, int from, Hit hit) {
+    if (from + LONG > rows.text.length() || !beginnings.contains(rows.hash(from, LONG, Hash.power(LONG)))) return false;
+    for (Map.Entry<Integer, Long> each : longer.headMap(rows.text.length() - from, true).descendingMap().entrySet()) {
+      if (isHit(rows, from, each.getKey(), each.getValue(), hit)) return true;
     }
     return false;
   }
 
-  private boolean isHit(String text, int from, int length, long hash, Hit hit) {
-    int value = valueIn(text, from, length, hash);
-    if (value < 0) return false;
+  private boolean isHit(Rows rows, int from, int length, long power, Hit hit) {
+    // To compare a long one takes longer than this question.
+    if (length >= LONG && rows.isInside(from, length, power)) return false;
+    String text = rows.text;
+    int value = valueIn(text, from, length, rows.hash(from, length, power));
+    if (value < 0 || length < LONG && rows.isInside(from, length, power)) return false;
     // Where a text in a message ends is a guess. When a word goes on there, it was a wrong one.
     boolean isGuess = !own.get(value) && sourceOf(value).isMessage();
     return (isGuess ? Operand.isApart(text, from, length) : Operand.isWhole(text, from, length)) && hit.at(value, from, length);

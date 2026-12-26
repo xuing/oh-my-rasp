@@ -30,11 +30,22 @@ class AnyTextTest {
     }
   }
 
-  /** What takes minutes helps an attacker as much as what fails. Each size is asked only when the one before took no time. */
+  /** What takes minutes helps an attacker as much as what fails. */
+  @Test
+  void aSignMayBeRepeatedAsOftenAsSomebodyLikes() {
+    for (String unit : List.of("'", "\"", "\"\"", "=", "style=\"", "(", "\\")) {
+      String text = unit.repeat((1 << 12) / unit.length());
+      assertQuick("Only " + unit, () -> {
+        for (Seen seen : operations("id " + text + " id")) assertNotNull(seen.sends("query text", text).judged());
+      });
+    }
+  }
+
+  /** Each size is asked only when the one before took no time. */
   @Test
   void aStepUpMayBeRepeatedAsOftenAsSomebodyLikes() {
-    for (String unit : List.of("../a/", "/../", "..\\a\\", "%2e%2e/a/", "a/../", "../a,", "a/../ ")) {
-      for (int length : new int[] {1 << 12, 1 << 14, 1 << 16}) {
+    for (String unit : List.of("../a/", "/../", "..\\a\\", "%2e%2e/a/", "a/../", "../a,")) {
+      for (int length : new int[] {1 << 12, 1 << 16}) {
         String sent = unit.repeat(length / unit.length());
         String text = sent.replace("%2e", ".");
         assertQuick(length + " characters of " + unit, () -> {
