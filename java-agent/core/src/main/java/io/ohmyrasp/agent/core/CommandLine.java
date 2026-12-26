@@ -242,6 +242,7 @@ record CommandLine(List<String> words, int program, int option, int script, int 
 
     /** The option that the word is, as the table has it, or null. */
     Option option(String word) {
+      if (word.isEmpty()) return null;
       boolean isPowershell = language == Language.POWERSHELL;
       String written = isPowershell || language == Language.WINDOWS_SHELL ? Index.fold(word) : word;
       boolean isLong = written.startsWith("--");

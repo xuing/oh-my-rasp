@@ -83,8 +83,18 @@ class QueryTest {
   void aStatementThatRunsCodeIsForNobody() {
     for (String typed : new String[] {
         "CREATE FUNCTION f(int) RETURNS int AS '/tmp/a.so', 'f' LANGUAGE C",
+        "copy goods from/**/program 'id'", "select 1; -- tea\nCOPY goods TO /* a file */ PROGRAM 'cat > a.txt'", "script nodata to '/srv/a.sql'",
         "CALL SYSCS_UTIL.SYSCS_SET_DATABASE_PROPERTY('derby.database.classpath', 'APP.X')"}) {
       sql(typed).sends("form sql", typed).byUser().isBlocked(Choice.LOAD_CODE);
+    }
+  }
+
+  /** A table or a column may be called like that, and then the statement runs nothing. */
+  @Test
+  void aNameIsNoInstruction() {
+    for (String typed : List.of("select * from program where id = 5", "select p.name from program p", "insert into log select name from program; select language from c",
+        "alter table goods rename column script to body", "select external name from goods", "select l.name from language c join language java on c.id = java.id")) {
+      sql(typed).sends("form sql", typed).byUser().isRecorded(Choice.QUERY_GRAMMAR);
     }
   }
 

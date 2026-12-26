@@ -30,6 +30,19 @@ class AnyTextTest {
     }
   }
 
+  /** People leave a field empty, and Git gets an empty message. When the judgement fails for that, nobody looks at the rest of the command. */
+  @Test
+  void anyArgumentMayBeEmptyOrASign() {
+    for (String program : List.of("git", "hg", "ssh", "tar", "find", "rsync", "curl", "java", "psql", "sh", "bash", "cmd", "cmd.exe", "powershell", "pwsh", "python3", "perl", "ruby", "node", "awk", "sed", "env", "sudo", "xargs", "nohup", "timeout", "docker", "report")) {
+      for (String odd : List.of("", " ", "-", "--", "=", "-=", "--=", "/", "<", "'", "\"", "\\", "\n", "+", ":", "-:", "@", "é", "\ud83d")) {
+        for (List<String> command : List.of(List.of(program, odd), List.of(program, odd, "-c", "id"), List.of(program, "-c", odd), List.of(program, "-c", odd, "id"), List.of(program, "--exec", odd), List.of(odd, program, odd), List.of(program, odd, odd, odd))) {
+          assertNotNull(Seen.start(command.toArray(String[]::new)).sends("query a", odd).sends("query b", "id").judged(), command.toString());
+          assertNotNull(Seen.startScript("id " + odd, command.toArray(String[]::new)).sends("query a", odd).judged(), command.toString());
+        }
+      }
+    }
+  }
+
   /** What takes minutes helps an attacker as much as what fails. */
   @Test
   void aSignMayBeRepeatedAsOftenAsSomebodyLikes() {

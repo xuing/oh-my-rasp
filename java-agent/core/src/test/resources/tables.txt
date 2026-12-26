@@ -435,15 +435,17 @@ script to
 link_schema
 file_write
 csvwrite
-external name
-language java
+create external name
+create language java
 install_jar
 replace_jar
-from program
-to program
-language c
-language plpythonu
-language plpython3u
+copy t from program
+copy t to program
+create language c
+create language plpythonu
+do language plpythonu
+create language plpython3u
+do language plpython3u
 lo_export
 into outfile
 into dumpfile
@@ -452,7 +454,7 @@ load_extension
 xp_cmdshell
 sp_oacreate
 sp_execute_external_script
-java source
+create java source
 dbms_scheduler
 dbms_java
 

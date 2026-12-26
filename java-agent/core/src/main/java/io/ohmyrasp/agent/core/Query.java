@@ -4,18 +4,24 @@ import io.ohmyrasp.agent.core.Tokens.Kind;
 import io.ohmyrasp.agent.core.Tokens.Token;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /** Sends text to something that parses it as a query: a database, a directory, a document. */
 public record Query(String text, Language language) implements Operation {
   /** What makes a database run code, load it, or write a file with it. The words stand next to each other. */
   private static final List<List<String>> CODE = List.of(
-      List.of("create", "alias"), List.of("create", "aggregate"), List.of("runscript"), List.of("script", "to"), List.of("link_schema"),
-      List.of("file_write"), List.of("csvwrite"), List.of("external", "name"), List.of("language", "java"), List.of("install_jar"),
-      List.of("replace_jar"), List.of("from", "program"), List.of("to", "program"), List.of("language", "c"), List.of("language", "plpythonu"),
-      List.of("language", "plpython3u"), List.of("lo_export"), List.of("into", "outfile"), List.of("into", "dumpfile"), List.of("soname"),
-      List.of("load_extension"), List.of("xp_cmdshell"), List.of("sp_oacreate"), List.of("sp_execute_external_script"),
-      List.of("java", "source"), List.of("dbms_scheduler"), List.of("dbms_java"));
+      List.of("create", "alias"), List.of("create", "aggregate"), List.of("runscript"), List.of("link_schema"), List.of("file_write"), List.of("csvwrite"),
+      List.of("install_jar"), List.of("replace_jar"), List.of("lo_export"), List.of("into", "outfile"), List.of("into", "dumpfile"), List.of("soname"),
+      List.of("load_extension"), List.of("xp_cmdshell"), List.of("sp_oacreate"), List.of("sp_execute_external_script"), List.of("dbms_scheduler"),
+      List.of("dbms_java"));
+  /** The same in a statement that begins with the first word. In others a table may be called {@code program}, and a column {@code script}. */
+  private static final Map<String, List<List<String>>> CODE_OF = Map.of(
+      "copy", List.of(List.of("from", "program"), List.of("to", "program")),
+      "script", List.of(List.of("to")),
+      "create", List.of(List.of("external", "name"), List.of("language", "java"), List.of("language", "c"), List.of("language", "plpythonu"),
+          List.of("language", "plpython3u"), List.of("java", "source")),
+      "do", List.of(List.of("language", "plpythonu"), List.of("language", "plpython3u")));
 
   private static final List<String> STATEMENTS = List.of("select", "with", "insert", "update", "delete", "merge", "replace", "create", "alter", "drop",
       "truncate", "show", "describe", "desc", "values", "call", "use", "set");
@@ -191,12 +197,17 @@ public record Query(String text, Language language) implements Operation {
   }
 
   /** Whether {@code part} contains an instruction to the database to run code. */
-  private static boolean runsCode(Tokens tokens, Part part) {
-    for (int i : tokens.in(part)) {
+  private static boolean runsCode(Tokens read, Part part) {
+    // A comment may stand between two words.
+    Tokens tokens = read.withoutComments();
+    int first = 0;
+    for (int i = 0; i < tokens.list().size(); i++) {
+      if (i > 0 && tokens.is(i - 1, ';')) first = i;
       Token token = tokens.list().get(i);
       if (!part.covers(token.from(), token.to())) continue;
       if (token.kind() == Kind.LITERAL && tokens.text(token).startsWith("derby.database.classpath", 1)) return true;
       for (List<String> words : CODE) if (tokens.has(words, i)) return true;
+      for (List<String> words : CODE_OF.getOrDefault(Index.fold(tokens.text(tokens.list().get(first))), List.of())) if (tokens.has(words, i)) return true;
     }
     return false;
   }
