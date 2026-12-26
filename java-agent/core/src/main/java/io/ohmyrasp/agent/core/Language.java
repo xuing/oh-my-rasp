@@ -106,9 +106,12 @@ public enum Language {
     return c == '\n' || this == PAGE && "\r\u2028\u2029".indexOf(c) >= 0;
   }
 
-  /** To a shell all signs of other languages are letters. That of Windows takes some of their blanks for a blank. */
+  /**
+   * To a shell and to a directory all signs of other languages are letters, such as the apostrophe that phones write. The shells of
+   * Windows take some of their blanks for a blank.
+   */
   boolean inWord(char c) {
-    boolean isForeign = use == Use.COMMANDS && c > 127 && (this == SHELL || !Character.isSpaceChar(c) && !Character.isISOControl(c));
+    boolean isForeign = c > '~' && (this == LDAP || this == SHELL || use == Use.COMMANDS && !Character.isSpaceChar(c) && !Character.isISOControl(c));
     return Part.isWordCharacter(c) || wordExtras.indexOf(c) >= 0 || isForeign;
   }
 }

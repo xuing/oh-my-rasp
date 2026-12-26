@@ -14,7 +14,7 @@ public record Database(String url) implements Operation {
   /** Options whose value is a script, a command or a file that names code. */
   private static final List<String> SCRIPTS = List.of("init", "model", "browser", "openbrowsercommand", "krbjaasfile", "initfile", "derby.database.classpath");
 
-  private static final Pattern FROM_ELSEWHERE = Pattern.compile("['\"]?(?:https?|ftp)://");
+  private static final Pattern ELSEWHERE = Pattern.compile("(?:https?|ftp)://");
   /** The full name of a class, and the last word of it. */
   private static final Pattern TYPE = Pattern.compile("[\\w$.]+\\.(?=[A-Z])[\\w$]*([A-Z][a-z\\d_$]*)");
 
@@ -92,7 +92,7 @@ public record Database(String url) implements Operation {
     String lower = read().toLowerCase(Locale.ROOT);
     if (lower.contains("autodeserialize=true") && (lower.contains("statusdiffinterceptor") || lower.contains("detectcustomcollations=true"))) return true;
     int script = lower.indexOf("runscript");
-    return script != -1 && FROM_ELSEWHERE.matcher(lower).find(script) || KnownAttack.isCallback(Address.host(url));
+    return script != -1 && ELSEWHERE.matcher(lower).find(script) || KnownAttack.isCallback(Address.host(url));
   }
 
   /**

@@ -496,7 +496,7 @@ public final class Index {
       if (isOwn || guessed.get(value)) ends[from] = Math.max(ends[from], end);
       // While a step up stands in front of it, nobody has worked out where that leads, and more of the text is there. Whoever
       // mentions ../etc in a sentence has not named /etc/gitconfig.
-      boolean isClimb = climb != null && (climb.isSent || !Places.isDirectory(folded, end)) && !folded.startsWith("../", from - 3);
+      boolean isClimb = climb != null && (climb.isSent || !Places.isDirectory(folded, end)) && !folded.startsWith("../", from - 3) && Places.isName(folded, from, end);
       if (isClimb) found.at(climb.end, from, end);
       else if (isOwn && length < folded.length() && (inside == null || !inside.knows(folded.substring(from, end)))) found.at(input(value), from, end);
       return false;

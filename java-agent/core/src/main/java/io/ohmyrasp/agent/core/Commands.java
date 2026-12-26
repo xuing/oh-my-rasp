@@ -19,8 +19,8 @@ final class Commands {
    * {@code @day@}. With {@code {{#if day}}} they have it leave something out, and then nobody can say what was theirs.
    */
   private static final Pattern PLACE = Pattern.compile("(?:(?:\\{\\{(?![#/^!>])[^{}\n]{1,200}}|[$#%@]\\{[^{}\n]{1,200})}|\\$\\[[^\\[\\]\n]{1,200}]|@[\\w.:-]{1,200}@)++");
+  private static final Pattern BEGIN_OF_LINE = Pattern.compile("\n +");
   private static final Pattern LAST_WORD = Pattern.compile("\\S+\\s*\\z");
-  private static final Pattern INDENT = Pattern.compile("\n +");
   /** Nobody writes the same piece of a command more often, or runs more files at once. */
   private static final int MOST = 1 << 6;
   /** Nobody writes more into the places that he leaves open in one command. */
@@ -205,7 +205,7 @@ final class Commands {
 
   /** Without the blanks at the beginning of its lines. A program takes them away when it reads a script out of a longer text. */
   private static String plain(String text) {
-    return INDENT.matcher(Index.fold(text)).replaceAll("\n");
+    return BEGIN_OF_LINE.matcher(Index.fold(text)).replaceAll("\n");
   }
 
   /**

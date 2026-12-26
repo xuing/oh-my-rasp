@@ -21,6 +21,9 @@ public final class NotOurs {
     if (isUsedUp || failure.getClass().getName().equals("java.lang.ThreadDeath")) {
       throw (Error) failure;
     }
+    // Java itself may say something else when it had no room. A pattern calls itself wrong then. So whatever fails near the end of
+    // the stack fails for that.
+    take(FOR_A_LOOK, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
   }
 
   /**

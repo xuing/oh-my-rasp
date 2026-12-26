@@ -245,7 +245,7 @@ record CommandLine(List<String> words, int program, int option, int script, int 
       boolean isPowershell = language == Language.POWERSHELL;
       String written = isPowershell || language == Language.WINDOWS_SHELL ? Index.fold(word) : word;
       boolean isLong = written.startsWith("--");
-      String given = written.contains("=") ? written.substring(0, written.indexOf('=')) : written;
+      String given = written.split("=", 2)[0];
       Option first = null;
       for (String option : options) {
         String name = "=<".indexOf(option.charAt(0)) < 0 ? option : option.substring(1);

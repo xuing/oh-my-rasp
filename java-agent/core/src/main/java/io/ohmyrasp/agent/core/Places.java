@@ -36,8 +36,6 @@ final class Places {
   /** Where a web application keeps what its clients may not see. The application itself reads there all the time. */
   private static final List<String> HIDDEN = List.of("**/web-inf/", "**/meta-inf/", "**/boot-inf/");
 
-  private static final Pattern SLASH = Pattern.compile("/");
-
   /**
    * The beginning of a path that goes from the root of a disk through a directory, in one case. Behind a name or a dot a relative
    * one goes on, and behind a protocol of the web stands no path of a disk. A name may have a blank in it, and none in front.
@@ -133,6 +131,12 @@ final class Places {
     return c == '/' || c == '\\';
   }
 
+  /** Whether a stretch of a path has whole names in it. One word is in many names, so it has to be all of one but for the suffix. */
+  static boolean isName(String path, int from, int to) {
+    boolean isWord = path.indexOf('/', from) < 0 || path.indexOf('/', from) >= to;
+    return !isWord || (from == 0 || isSeparator(path.charAt(from - 1))) && (to == path.length() || path.charAt(to) == '.' || isSeparator(path.charAt(to)));
+  }
+
   /** Whether what ends at {@code to} in a path is a directory, and more follows. */
   static boolean isDirectory(String path, int to) {
     return to < path.length() && (isSeparator(path.charAt(to)) || isSeparator(path.charAt(to - 1)));
@@ -206,7 +210,7 @@ final class Places {
   /** The path without its detours: {@code /a//b/./c/../d} is {@code /a/b/d}. Steps up at its beginning stay. */
   static String straight(String path) {
     var names = new ArrayList<String>();
-    String[] all = SLASH.split(Index.fold(path));
+    String[] all = Index.fold(path).split("/");
     for (int i = 0; i < all.length; i++) {
       if (all[i].equals(".") || all[i].isEmpty() && i > 0) continue;
       String last = names.isEmpty() ? ".." : names.get(names.size() - 1);
