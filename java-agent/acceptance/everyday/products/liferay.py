@@ -281,7 +281,7 @@ def use(product):
     runs = lambda text, says, output="text": act(ann, SERVER, "/server_admin/edit_server", cmd="runScript", redirect=ann.base + link(SERVER, page=PANEL, tabs1="script"), tabs1="script", language="groovy", output=output, script=product.typed(text), says=says)
     runs(SCRIPT, "in all 27.0 for O'Brien & Sons")
     runs("out.println(42)", "42")
-    # Finding 125: the agent refuses this one, because what stands between the two tags is code.
+    # Finding 125: once the agent refused this one, because what stands between the two tags is code.
     runs("out.println(\"<b>it's ${new Date().year + 1900}</b>\")", f"<b>it's {time.strftime('%Y')}</b>", "html")
     runs("out.println(['sh', '-c', 'echo \"it is $(date +%Y)\"; uname'].execute().text)", f"it is {time.strftime('%Y')}")
     runs("def notes = new File(System.getProperty('java.io.tmpdir'), 'notes.txt')\nnotes.text = \"it's tea\"\nout.println(notes.text.toUpperCase())\nnotes.delete()", "IT'S TEA")

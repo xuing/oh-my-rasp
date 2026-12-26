@@ -201,9 +201,10 @@ def use(product):
     tells(ann, "/server/settings", ann.get("/api/server/settings", headers=written).text.replace("<serverSettings>", f"<serverSettings>{more}"), "PUT")
     values = {"shop.url": database, "shop.number": shop, "note": WORDS}
     tells(ann, "/server/configurationMap", pairs({key: xml("com.mirth.connect.util.ConfigurationProperty", Xml(xml("value", value) + xml("comment", WORDS))) for key, value in values.items()}), "PUT")
-    # Findings 118 to 120: the agent refuses scripts behind an odd apostrophe in the XML, one that begins like Mirth's own line, and what somebody types into a mapper.
+    # Findings 118 to 120: once the agent refused scripts behind an odd apostrophe in the XML, one that begins like Mirth's own line, and what somebody types into a mapper.
     tells(ann, "/server/globalScripts", pairs({"Deploy": "// It's once for all\nglobalMap.put('since', new Date().getFullYear());\nreturn;", "Undeploy": "return;", "Preprocessor": "return message;", "Postprocessor": COUNT}), "PUT")
     everywhere = xml("contextSet", xml("delegate", Xml("".join(xml("contextType", each) for each in ("SOURCE_FILTER_TRANSFORMER", "DESTINATION_FILTER_TRANSFORMER")))))
+    # Finding 128: the agent refuses the channel below that uses this, because Mirth leaves the comment out, and that has an odd apostrophe.
     template = xml("codeTemplate", {"id": uuid.uuid4(), "name": "greet", "revision": 1, "": Xml(everywhere + xml("properties", Xml(xml("type", "FUNCTION") + xml("code", GREET)), "com.mirth.connect.model.codetemplates.BasicCodeTemplateProperties"))})
     library = xml("codeTemplateLibrary", {"id": uuid.uuid4(), "name": f"Words of {SHOP}", "revision": 1, "description": WORDS, "includeNewChannels": True, "enabledChannelIds": "", "disabledChannelIds": "", "codeTemplates": template})
     tells(ann, f"/codeTemplates/{re.search('<id>(.*?)</id>', template)[1]}", template, "PUT")
