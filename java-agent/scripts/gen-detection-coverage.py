@@ -70,13 +70,13 @@ def hook_modules() -> dict[str, str]:
     return found
 
 
-def scripts_that_name_rules() -> dict[str, int]:
-    """Rule -> how many runtime and Vulhub acceptance scripts name it, by whatever id."""
-    count: dict[str, int] = {}
+def scripts_that_name_rules() -> dict[str, list[str]]:
+    """Rule -> the runtime and Vulhub acceptance scripts that name it, by whatever id."""
+    found: dict[str, list[str]] = {}
     for script in acceptance_scripts.runtime_and_vulhub_scripts(ACCEPTANCE):
         for rule in rule_catalogue.asserted(script.read_text(encoding="utf-8", errors="ignore")):
-            count[rule] = count.get(rule, 0) + 1
-    return count
+            found.setdefault(rule, []).append(script.relative_to(ACCEPTANCE).as_posix())
+    return {rule: sorted(scripts) for rule, scripts in sorted(found.items())}
 
 
 def probe_checked_rules() -> dict[str, list[str]]:
@@ -131,7 +131,7 @@ def rules_table() -> list[str]:
         shown = [f"[cases](../rules/cases/{rule}.toml)"] if rule in cases else []
         shown += [f"[{probe}](../probes/{probe}/)" for probe in probes.get(rule, [])]
         if scripts.get(rule):
-            shown.append(f"{scripts[rule]} acceptance script{'s' if scripts[rule] > 1 else ''}")
+            shown.append(f"[{len(scripts[rule])} acceptance script{'s' if len(scripts[rule]) > 1 else ''}](#{rule.lower()})")
         lines.append(f"| `{rule}`<br>{titles[rule]} | {texts[rule]} | {', '.join(shown) or '-'} |")
     return lines
 
@@ -187,6 +187,12 @@ def render() -> str:
     w(f"The other {len(boundary)} show a boundary and no block: the {len(legacy)} for Java 6 and 7 show the agent skipping an old JVM,")
     w("which then runs unprotected, and the setup or licence scripts show an attack that the application's own setup holds up.")
     w("")
+    for rule, names in scripts_that_name_rules().items():
+        w(f"### {rule}")
+        w("")
+        w(", ".join(f"[{name.removeprefix('vulhub/').removesuffix('.sh')}](../acceptance/{name})" for name in names))
+        w("")
+    w("A script that stands under two rules accepts either of them, and one that a third rule stops fails.")
     w("The [Vulhub ledger](../../docs/development/vulhub-coverage.md) describes each script. [Known")
     w("vulnerabilities](VULNERABILITIES.md) says for each kind of vulnerability, and for each one that is used in attacks,")
     w("what stops it or why nothing does.")

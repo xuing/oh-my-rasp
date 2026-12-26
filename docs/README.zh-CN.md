@@ -38,7 +38,7 @@
 
 | 文档（英文） | 说明 |
 |---|---|
-| [Algorithm Coverage](development/algorithm-coverage.md) | 每条规则由哪些验收脚本检验。 |
+| [Detection Coverage](../java-agent/docs/DETECTION-COVERAGE.md) | 列出每条规则、由什么验证，以及每条规则由哪些验收脚本检验。 |
 | [Vulhub Coverage](development/vulhub-coverage.md) | CVE 级基线利用与防护模式验收清单。 |
 
 ## 自动生成文档

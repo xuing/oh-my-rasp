@@ -85,7 +85,7 @@ GENERATED_FILE_PATTERNS = [re.compile(r"deploy/shirudo/ohmyrasp(-[a-z0-9]+)?/REA
 GENERATED_REGIONS = {"metrics": ("README.md", "README.zh-CN.md")}  # gen-detection-coverage.py
 
 VULHUB_LEDGER = "docs/development/vulhub-coverage.md"
-LEDGERS = (VULHUB_LEDGER, "docs/development/algorithm-coverage.md")
+LEDGERS = (VULHUB_LEDGER,)
 SKIP_PREFIXES = ("docs/internal/",)
 SKIP_FILES = {
     "CHANGELOG.md",  # history by design

@@ -112,4 +112,4 @@ Agent 与宿主机守护进程协同运行时，仅通过宿主机本地的两�
 - [API Reference](api-reference.md)：Go 控制平面接口、迁移与存储模式（英文）
 - [Shirudo Java Upatches](../deploy/shirudo/README.md)：无守护进程 `.bee` 打包与目标机安全边界（英文）
 - 运维手册（英文）：[Backup and Restore](runbooks/backup-restore.md)、[Helm Production](runbooks/helm-production.md)、[Observability](runbooks/observability.md)、[Release](runbooks/release.md)、[Upgrade and Downgrade](runbooks/upgrade-downgrade.md)
-- 覆盖账本（英文）：[Algorithm Coverage](development/algorithm-coverage.md)、[Vulhub Coverage](development/vulhub-coverage.md)
+- 覆盖账本（英文）：[Detection Coverage](../java-agent/docs/DETECTION-COVERAGE.md)、[Vulhub Coverage](development/vulhub-coverage.md)

@@ -403,24 +403,21 @@ class CheckLedgersEndToEndTest(unittest.TestCase):
                 "  calls `run_case` and blocks `readFile_unwanted`)",
                 "- [x] B (`b`; real Java8 acceptance: [script](../../java-agent/acceptance/vulhub/x/b-java8.sh)"
                 " blocks `writeFile_script`)",
-                "",
-            ]),
-            "docs/development/algorithm-coverage.md": "\n".join([
-                "- `acceptance/vulhub/x/a-java8.sh` runs the",
-                "  check and blocks `writeFile_script`.",
-                "- `acceptance/vulhub/x/a-java8.sh/typo` and `java8_no_such_rule`.",
+                "- [x] A again (`acceptance/vulhub/x/a-java8.sh` runs the",
+                "  check and blocks `writeFile_script`)",
+                "- [x] `acceptance/vulhub/x/a-java8.sh/typo` and `java8_no_such_rule`.",
                 "",
             ]),
         }
         problems: list[str] = []
         with FixtureRepo(files):
             check_docs.check_ledgers(problems)
-        A = "docs/development/algorithm-coverage.md"
+        A = "docs/development/vulhub-coverage.md"
         self.assertEqual(problems, [
-            f"ledger: {A}:2: `acceptance/vulhub/x/a-java8.sh` never names `writeFile_script`;"
+            f"ledger: {A}:7: `acceptance/vulhub/x/a-java8.sh` never names `writeFile_script`;"
             " say what the script asserts",
-            f"ledger: {A}:3: `acceptance/vulhub/x/a-java8.sh/typo` is not a tracked script under java-agent/",
-            f"ledger: {A}:3: unknown rule id `java8_no_such_rule`: no rule id has a Java version in front;"
+            f"ledger: {A}:8: `acceptance/vulhub/x/a-java8.sh/typo` is not a tracked script under java-agent/",
+            f"ledger: {A}:8: unknown rule id `java8_no_such_rule`: no rule id has a Java version in front;"
             " name the rule the script asserts",
             "ledger: java-agent/acceptance/vulhub/x/c-java8.sh is not named on a Covered Targets row of"
             " docs/development/vulhub-coverage.md",
