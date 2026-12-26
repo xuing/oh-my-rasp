@@ -136,6 +136,13 @@ record Tokens(String text, Language language, List<Token> list) {
     return at;
   }
 
+  /** The same without its comments. */
+  Tokens withoutComments() {
+    var rest = new ArrayList<Token>(list.size());
+    for (int i = 0; i < list.size(); i++) if (!isComment(i)) rest.add(list.get(i));
+    return new Tokens(text, language, rest);
+  }
+
   boolean isComment(int at) {
     return list.get(at).kind == Kind.COMMENT && list.get(at).closed && !text.startsWith("/*!", list.get(at).from);
   }

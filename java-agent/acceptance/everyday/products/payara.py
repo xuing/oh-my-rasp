@@ -49,7 +49,7 @@ def use(product):
     ann.post("/j_security_check", form={"j_username": "admin", "j_password": "admin", "loginButton": "Login"}, expect=302)
     ann.get("/common/index.jsf", says="Common Tasks")
 
-    # Finding 34: Payara unpacks the pages of a program into a directory of its own, however that came.
+    # Payara unpacks the pages of a program into a directory of its own, however that came.
     product.does("gets a program that its administrator uploads")
     deploy(ann, "tea", war("one"))
     visitor.get("/tea/?" + urlencode({"name": "O'Brien; a < b"}), says="<h1>one</h1>")
@@ -69,7 +69,7 @@ def use(product):
     product.within("", "sh", "-c", "cat > /tmp/notes.war", stdin=war("three"))
     product.within("", "asadmin", "--user=admin", "--passwordfile=/opt/payara/passwordFile", "deploy", "--contextroot=/notes", "/tmp/notes.war", seconds=1)
     visitor.get("/notes/", says="<h1>three</h1>")
-    # Finding 35: somebody named another program a moment ago.
+    # Somebody named another program a moment ago.
     product.within("", "cp", "/tmp/notes.war", f"{ADMINISTRATION}/autodeploy/byhand.war")
     product.within("", "test", "-e", f"{ADMINISTRATION}/autodeploy/byhand.war_deployed", seconds=60)
     visitor.get("/byhand/", says="<h1>three</h1>")

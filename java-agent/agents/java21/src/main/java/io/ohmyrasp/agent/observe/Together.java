@@ -47,11 +47,11 @@ final class Together implements Request {
     if (next < Arrivals.count() || !changed.isEmpty() || !growing.isEmpty() && now - updated > SOON) update(now);
     lock.readLock().lock();
     try {
-      if (isBroken || Judge.asked(this, operation).choice() != null) return true;
+      if (isBroken || Judge.asked(this, operation, false).choice() != null) return true;
     } finally {
       lock.readLock().unlock();
     }
-    for (Arrival message : growing) if (Judge.asked(message, operation).choice() != null) return true;
+    for (Arrival message : growing) if (Judge.asked(message, operation, false).choice() != null) return true;
     return false;
   }
 

@@ -48,8 +48,12 @@ class OperationTest {
     assertTrue(new Query("select 1", Language.SQL).isTelling());
     assertTrue(new Evaluate("Hello ${user.name}", Language.TEMPLATE).isTelling());
     for (String path : List.of("/etc/passwd", "shop/../../report.txt")) assertTrue(file(path, Use.READ).isTelling(), path);
-    for (String path : List.of("/srv/shop/a.jsp", "/srv/shop/WEB-INF/web.xml", "/home/kim/.bashrc", "/srv/shop/lib/a.jar")) assertTrue(file(path, Use.WRITE).isTelling(), path);
-    assertTrue(new UseFile("shop/a.jsp", Use.WRITE, Kept.TO_RUN).isTelling());
+    for (String path : List.of("/srv/shop/a.jsp", "/home/kim/.bashrc", "/srv/shop/lib/a.jar")) assertTrue(file(path, Use.WRITE).isTelling(), path);
+    // Where a server sets an application up as the file says. Elsewhere it is a file like any other.
+    for (String path : List.of("shop/a.jsp", "shop/WEB-INF/web.xml")) {
+      assertTrue(new UseFile(path, Use.WRITE, Kept.TO_RUN).isTelling(), path);
+      assertFalse(file(path, Use.WRITE).isTelling(), path);
+    }
     for (String path : List.of("/srv/shop/WEB-INF/web.xml", "/home/kim/.bashrc", "/srv/shop/a.jsp")) assertFalse(file(path, Use.READ).isTelling(), path);
     assertFalse(file("/srv/shop/report.txt", Use.WRITE).isTelling());
   }

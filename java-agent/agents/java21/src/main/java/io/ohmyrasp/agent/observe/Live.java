@@ -1,7 +1,9 @@
 package io.ohmyrasp.agent.observe;
 
 import io.ohmyrasp.agent.core.Action;
+import io.ohmyrasp.agent.core.Address;
 import io.ohmyrasp.agent.core.Author;
+import io.ohmyrasp.agent.core.Choice;
 import io.ohmyrasp.agent.core.Connect;
 import io.ohmyrasp.agent.core.Content;
 import io.ohmyrasp.agent.core.Frame;
@@ -16,6 +18,7 @@ import io.ohmyrasp.agent.core.UseFile;
 import io.ohmyrasp.agent.core.Verdict;
 import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.model.RequestContext;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -32,6 +35,8 @@ final class Live implements Observation {
   private boolean isNew;
   /** The program did not do it before, and somebody who sent something lately named it. */
   private boolean isLate;
+  /** It stands for all the files of an application that comes in an archive. */
+  private boolean isApplication;
   private List<String> literals;
   /** What became of it, or null while it is not judged. */
   Verdict verdict;
@@ -96,14 +101,38 @@ final class Live implements Observation {
     Sent here = serves ? Inputs.of(context) : Arrivals.here();
     request = serves ? here : null;
     boolean late = serves ? operation.isKept() : operation.isTelling();
+    Unpacking archive = operation.isTelling() ? archive() : null;
     // A program uses files all the time.
-    if (serves ? !late : operation instanceof UseFile && operation.isHarmless(null)) return request;
-    if (here != null && Judge.asked(here, operation).choice() != null) return request = here;
+    if (archive == null && (serves ? !late : operation instanceof UseFile && operation.isHarmless(null))) return request;
+    if (here != null && Judge.asked(here, operation, true).choice() != null) return request = here;
+    // The names in an archive are the word of whoever sent it. When nobody did, somebody put it there who needs no request.
+    if (archive != null && archive.isKnown()) {
+      Sent sender = archive.sender();
+      if (sender != null || !serves) return request = sender;
+    }
     if (!late || Habits.has(operation)) return request;
-    Arrival earlier = Arrivals.behind(operation);
+    Arrival earlier = Arrivals.behind(this);
     isNew = earlier == null;
     isLate = !isNew;
     return isNew ? request : (request = earlier);
+  }
+
+  /** The archive out of which the file comes that is about to be written, or null. */
+  private Unpacking archive() {
+    return operation instanceof UseFile file && file.use() == UseFile.Use.WRITE ? Unpacking.into(file.path()) : null;
+  }
+
+  /**
+   * The application to which the file belongs that {@code found} is about, when both come out of one archive and the program had
+   * none there before. To bring that is one thing that somebody does, whatever files it has. Null for any other file.
+   */
+  Live application(Verdict found) {
+    if (found.author() != Author.OUTSIDE || request == null || !(archive() instanceof Unpacking archive)) return null;
+    if (!(archive.application(((UseFile) operation).path()) instanceof Path directory)) return null;
+    String begins = directory.resolve("WEB-INF").toString();
+    var application = new Live(new UseFile(begins, UseFile.Use.WRITE, UseFile.Kept.TO_RUN), new SentFile(request, "WEB-INF"));
+    application.isApplication = true;
+    return application;
   }
 
   @Override
@@ -125,17 +154,22 @@ final class Live implements Observation {
    * for more.
    */
   void remember(Verdict found) {
-    if (found.action() != Action.BLOCK && request != null) {
-      boolean runs = operation instanceof Load && found.choice() != null && found.author() == Author.OUTSIDE;
-      String directory = operation instanceof UseFile file && file.kept() == UseFile.Kept.TO_RUN ? UseFile.unpacked(file.path()) : null;
-      if ((runs || directory != null && WebRoots.starts(directory)) && request.caller() == Caller.LET_IN) request.brings(runs ? null : Keeping.path(directory));
-    }
+    if (operation instanceof Connect to && Address.isInside(Address.host(to.url())) && ServedRequest.is(context)) Arrivals.waits(ServedRequest.object());
+    if (found.action() != Action.BLOCK && request != null) rememberParts(found.author() == Author.OUTSIDE ? found.choice() : null);
     if (found.choice() != null && found.author() != Author.UNKNOWN) {
       if (isLate && (found.action() == Action.ALLOW || found.action() == Action.RECORD && request.caller() == Caller.LET_IN)) Habits.add(operation);
     } else if (found.action() != Action.BLOCK) {
       if (isNew || isLate || operation instanceof Query) Habits.add(operation);
       if (request != null && operation instanceof UseFile file && file.use() == UseFile.Use.WRITE) Keeping.put(file.path());
     }
+  }
+
+  /** @param chosen what the client chose here, and was not refused, or null */
+  private void rememberParts(Choice chosen) {
+    boolean runs = operation instanceof Load && chosen != null;
+    String directory = operation instanceof UseFile file && file.kept() == UseFile.Kept.TO_RUN ? UseFile.unpacked(file.path()) : null;
+    boolean starts = directory != null && (isApplication || WebRoots.starts(directory));
+    if ((runs || starts) && (chosen == Choice.DEPLOY || request.caller() == Caller.LET_IN)) request.brings(runs ? null : Keeping.path(directory));
   }
 
   /** Most pages are written by a template, and nobody asks who wrote that. */

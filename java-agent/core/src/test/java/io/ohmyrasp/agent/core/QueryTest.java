@@ -199,6 +199,11 @@ class QueryTest {
       sql(text).sends("body", "{\"sql\": \"" + typed.replace("\n", "\\n") + "\"}").isRecorded(Choice.QUERY_GRAMMAR);
       sql(text).sends("parameter sql", typed).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
     }
+    // DataEase takes the comments out first.
+    String commented = "-- who buys green tea?\nselect customer, sum(cups) as cups /* all of them */\nfrom orders -- it's the old table\nwhere tea like '%green%' and (cups > 1 or customer in ('Ann', 'O''Brien'))\ngroup by customer";
+    String asked = "SELECT t.\"cups\" FROM (\nselect customer, sum(cups) as cups \nfrom orders \nwhere tea like '%green%' and (cups > 1 or customer in ('Ann', 'O''Brien'))\ngroup by customer) t OFFSET 0 ROWS";
+    sql(asked).sends("member sql", commented).byUser().isRecorded(Choice.QUERY_GRAMMAR);
+    sql(asked).sends("member sql", commented).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
     // A value that breaks out does not become better by a statement beside it.
     sql("select state, count(*) from orders where state = 'x' or lower('a') = 'a'").sends("parameter sql", "select state, count(*) from orders where state = 'x' or lower('a') = 'a'")
         .sends("parameter state", "x' or lower('a') = 'a").byUser().isBlocked(Choice.QUERY_GRAMMAR);
@@ -228,6 +233,43 @@ class QueryTest {
     for (String label : List.of("Select ${item}", "Select {0} from {1}", "Update the list")) sql("select id from orders").sends("parameter label", label).byStranger().isAllowed();
     // Here the program began the statement.
     sql("select name from users where id = 1 or lower(name) = 'x'").sends("parameter filter", "${id} or lower(name) = 'x'").byUser().isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
+  /** In Metabase people ask questions about the answers to others. The program has statements of its own that begin like every other one. */
+  @Test
+  void aPlaceThatIsLeftOpenEndsWithItsBracket() {
+    String[][] questions = {
+        {"select * from {{#40-databases}} as counted where 1 < 2", "select * from (select count(*) from pg_stat_activity) as counted where 1 < 2"},
+        {"select * from {{#40-databases}} limit 1", "select * from (select a, b from tea where x in (1, 2) order by a) limit 1"},
+        {"select * from {{#40-databases}} where size < 9;", "select * from (select 1 as size) where size < 9"},
+        {"select * from ${table} where day = 1", "select * from \"shop\".\"goods\" where day = 1 LIMIT 100"},
+        {"select name from {{#40}} order by 1", "select name from (select name from goods) order by 1"},
+        {"select * from goods where state = {{state}} limit 2", "select * from goods where state = 'open' limit 2"},
+        {"select * from goods where {{added}} and size < 3", "select * from goods where (added >= ? and added < ?) and size < 3"},
+        {"select a, b from t where s = {{s}} [[and name like {{name}}]] order by 2", "select a, b from t where s = 1 and name like '%x%' order by 2"},
+        {"select a, b from t where s = {{s}} [[and name like {{name}}]] order by 2", "select a, b from t where s = 1 order by 2"},
+        {"select * from goods [[where size < {{size}}]] order by name", "select * from goods where size < 5 order by name"},
+        {"select * from goods [[where size < {{size}}]] order by name", "select * from goods order by name"},
+        {"select * from goods ${where} order by name", "select * from goods where size < 5 and state = 'x' order by name"},
+        {"select a from t where b = :1 and c = ? and d = @d and e in (:e)", "select a from t where b = ? and c = ? and d = ? and e in (?, ?, ?)"}};
+    for (String[] question : questions) {
+      sql(question[1]).sends("parameter sql", question[0]).byUser().isRecorded(Choice.QUERY_GRAMMAR);
+      sql(question[1]).sends("parameter sql", question[0]).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+      for (String asks : List.of("SELECT * FROM \"DASHBOARD_TAB\" WHERE \"DASHBOARD_ID\" IN (2) ORDER BY \"DASHBOARD_ID\" ASC, \"POSITION\" ASC, \"ID\" ASC",
+          "SELECT * FROM \"METABASE_TABLE\" WHERE (\"TABLE_ID\" IN (1, 2, 9)) AND (\"ACTIVE\" = true) LIMIT 1", "SELECT * FROM TEA WHERE (ID IN (1, 2)) AND SIZE < 3 ORDER BY 2",
+          "SELECT * FROM \"REPORT_CARD\" WHERE \"ID\" = 1", "SELECT * FROM \"METABASE_DATABASE\" WHERE (\"ROUTER_DATABASE_ID\" IS NULL) AND (\"ID\" = 2)",
+          "SELECT * FROM goods g LEFT JOIN states s ON g.state = s.id WHERE s.name = ? LIMIT 2", "SELECT name FROM users WHERE id IN (SELECT 1) ORDER BY 1, 2",
+          "SELECT * FROM \"REVISION\" WHERE \"ID\" IN (SELECT \"S\".\"ID\" FROM (SELECT \"R\".\"ID\" FROM \"REVISION\" AS \"R\" WHERE (\"R\".\"MODEL_ID\" = 40) OR (\"R\".\"MODEL_ID\" = 2)) AS \"S\")")) {
+        sql(asks).sends("parameter sql", question[0]).byStranger().isAllowed();
+      }
+    }
+    // Nobody can say which words of the program came into the place, and these are said by every program.
+    for (String asks : List.of("SELECT * FROM \"SETTING\" WHERE \"KEY\" = ?", "SELECT * FROM a, b WHERE a.id = b.id", "SELECT * FROM a JOIN b ON a.id = b.id")) {
+      sql(asks).sends("parameter sql", "select * from {{#40-databases}}").byStranger().isAllowed();
+    }
+    // What somebody fills in may not close what the statement opened.
+    sql("select id from t where id in (1) or (1 = 1) and day = 5").sends("parameter sql", "select id from t where id in (${ids}) and day = ${day}").sends("parameter ids", "1) or (1 = 1").byUser()
+        .isBlocked(Choice.QUERY_GRAMMAR);
   }
 
   /** GeoServer lets everybody filter a map, in a language that looks much like SQL, and writes the statement itself. */

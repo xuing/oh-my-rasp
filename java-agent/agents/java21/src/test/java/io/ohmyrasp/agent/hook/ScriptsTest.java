@@ -139,9 +139,15 @@ class ScriptsTest extends ProgramTest {
       runs("velocity", sent.getParameter("page"), () -> OhMyRaspHooks.afterReading(tree));
       Checkpoint.witness = (seen, verdict) -> askedFor.add(seen.content());
       Engine.evaluate(() -> {
-        OhMyRaspHooks.beforeWorkingOn(tree);
+        OhMyRaspHooks.beforeWorkingOnPart(tree);
         uptime();
-        // Nobody knows what this is. The template is still at work.
+        // Nobody knows this part of it. The template is still at work.
+        Engine.compile(() -> {
+          OhMyRaspHooks.beforeWorkingOnPart(new Object());
+          uptime();
+          return null;
+        });
+        // Another engine runs something of its own, and we have not seen the text of that.
         Engine.compile(() -> {
           OhMyRaspHooks.beforeWorkingOn(new Object());
           uptime();
@@ -150,8 +156,8 @@ class ScriptsTest extends ProgramTest {
         return null;
       });
     });
-    assertEquals(2, askedFor.size());
-    for (Content content : askedFor) assertEquals("#set($a = 1) $demo.show($a)", content.text());
+    String page = "#set($a = 1) $demo.show($a)";
+    assertEquals(List.of(page, page, ""), askedFor.stream().map(Content::text).toList());
   }
 
   @Test

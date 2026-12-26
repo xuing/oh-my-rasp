@@ -13,17 +13,19 @@ public final class Judge {
   private final Operation operation;
   /** What is being served, or null. */
   private final Request request;
+  private final boolean isServed;
   /** Who sent it, once that was asked. */
   private Request.Caller caller;
 
-  private Judge(Observation seen) {
+  private Judge(Observation seen, boolean isServed) {
     this.seen = seen;
+    this.isServed = isServed;
     operation = seen.operation();
     request = seen.request();
   }
 
   public static Verdict judge(Observation seen) {
-    return seen.operation().isHarmless(seen.request()) ? Verdict.NOTHING : new Judge(seen).verdict();
+    return seen.operation().isHarmless(seen.request()) ? Verdict.NOTHING : new Judge(seen, true).verdict();
   }
 
   private Verdict verdict() {
@@ -70,10 +72,12 @@ public final class Judge {
   /**
    * What the client that sent {@code request} decides in {@code operation}. When a server hands its work from thread to
    * thread, what was sent is all that tells whose work it is.
+   *
+   * @param isServed whether this thread is busy with the request
    */
-  public static Verdict asked(Request request, Operation operation) {
+  public static Verdict asked(Request request, Operation operation, boolean isServed) {
     var seen = new Observation.Known(operation, List.of(), Set.of(), request, null, List.of(), List.of(), false);
-    var judge = new Judge(seen);
+    var judge = new Judge(seen, isServed);
     return judge.lookAtEach(judge.look(false, (text, i) -> Part.split(text, i, seen, false)));
   }
 
@@ -97,7 +101,7 @@ public final class Judge {
       for (Part part : parts.apply(text, i)) {
         // The program may decide everything.
         if (part.author() == Author.PROGRAM || part.author() == Author.UNKNOWN && !tellsUnknown) continue;
-        Choice choice = operation.decidedBy(i, part);
+        Choice choice = isServed ? operation.decidedBy(i, part) : operation.decidedElsewhere(i, part, request.bringsFile());
         if (choice == null && tellsUnknown && part.author() == Author.OUTSIDE && part.isWordOf(text)) {
           // Somebody used the same word, and nobody knows who wrote it here.
           part = new Part(Author.UNKNOWN, part.from(), part.to(), null, null);
@@ -185,7 +189,7 @@ public final class Judge {
       case READ_ELSEWHERE, WRITE_ELSEWHERE -> {
         // Nobody has to climb out of the directory that the program chose, or needs what belongs to the operating system.
         boolean isUrl = operation instanceof Connect;
-        if (!isUrl && !(operation instanceof UseFile) || Places.isPrivate(text) || Places.climbs(text)) yield Action.BLOCK;
+        if (!isUrl && !(operation instanceof UseFile) || Places.climbs(text) || (operation instanceof UseFile file ? file.isPrivate() : Places.isPrivate(text))) yield Action.BLOCK;
         // A configuration file may name a class that writes a file, and a program cleans up through all kinds of helpers. It
         // may also hold an expression such as payload.delete(), and we see that nobody sent the text of it.
         if (part.author() == Author.CONTENT) {

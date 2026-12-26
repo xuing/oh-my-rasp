@@ -492,7 +492,7 @@ public final class Index {
     return new String(folded);
   }
 
-  private static char fold(char c) {
+  static char fold(char c) {
     // There are letters that only become the same when they are large.
     return c < 128 ? FOLDED[c] : Character.toLowerCase(Character.toUpperCase(c));
   }

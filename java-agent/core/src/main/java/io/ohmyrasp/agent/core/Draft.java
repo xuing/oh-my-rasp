@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.core;
 import io.ohmyrasp.agent.core.Request.Input;
 import io.ohmyrasp.agent.core.Tokens.Kind;
 import io.ohmyrasp.agent.core.Tokens.Token;
+import java.util.List;
 
 /**
  * Something that somebody sent, to be compared word by word with a query. The pieces that both have in common do not tell what
@@ -11,17 +12,20 @@ import io.ohmyrasp.agent.core.Tokens.Token;
  * does neither: his words mean something else in the query than they did in what he sent.
  */
 final class Draft {
-  /** A place that is left open, such as {@code [[and size < {{size}}]]}, has no more words. */
-  private static final int LONGEST_PLACE = 24;
-  /** One of these is in every such place. */
+  /** One of these is in every place that is left open, such as {@code {{size}}}, {@code '%day%'} and {@code :name}. */
   private static final String PLACE = "${#%?:@[&";
   /** Fewer words than that are in a sentence as well, such as {@code Select ${item}}. */
   private static final int LEAST = 3;
-  /** So many words behind a place are looked at to find where the statement goes on, and so many places with the same words in all. */
+  /** With these another part of a statement begins. What fills a place has none of them, unless parentheses are around it. */
+  private static final List<String> CLAUSES = List.of("from", "where", "join", "group", "order", "having", "set", "values");
+  /** So many words may fill a place. */
   private static final int FARTHEST = 1 << 10;
+  /** So many words has a place at most, and so many of the words behind it tell where the statement goes on. Whoever sends more only wants to keep us busy. */
   private static final int MOST = 1 << 6;
 
   private final Tokens sent;
+  /** How many words that has, without the sign that ends a statement. */
+  private final int size;
   private final String place;
 
   /**
@@ -30,13 +34,15 @@ final class Draft {
    */
   Draft(Input source, Language language) {
     // A backslash is no longer one there, and a hash sign begins a place more often than a comment.
-    sent = Tokens.read(source.text(), language == Language.SQL_BACKSLASH ? Language.SQL : language);
+    sent = Tokens.read(source.text(), language == Language.SQL_BACKSLASH ? Language.SQL : language).withoutComments();
+    int words = sent.list().size();
+    size = words > 0 && sent.is(words - 1, ';') ? words - 1 : words;
     place = source.place();
   }
 
   /** The statement in the query that begins there with word number {@code first} and is this one with its places filled in, or null. */
   Part statement(Tokens query, int first) {
-    int behind = end(query, first, sent.behindComments(0));
+    int behind = end(query, first);
     return behind == 0 ? null : part(Author.OUTSIDE, query, first, behind - 1);
   }
 
@@ -64,40 +70,76 @@ final class Draft {
   }
 
   /** Where the statement ends in the query that begins there with word number {@code here}, or 0 when the program changed more than the places in it. */
-  private int end(Tokens query, int here, int there) {
-    int size = sent.list().size();
-    if (size > there && sent.is(size - 1, ';')) size--;
+  private int end(Tokens query, int here) {
     int same = 0;
-    while (there < size) {
-      if (isSame(query, here, there)) {
-        same++;
-        here++;
-        there = sent.behindComments(there + 1);
-        if (there < size) here = query.behindComments(here);
-        continue;
-      }
-      int next = behindPlace(query, here, there, size);
-      if (next < 0) return 0;
-      // Nobody can say what belongs to a place at the end. So it is only a value.
-      if (next == size) return same < LEAST ? 0 : query.behindValues(here);
-      there = next;
-      while (!goesOn(query, here, there, size)) here++;
+    for (int there = 0; there < size; ) {
+      int run = run(query, here, there, size);
+      same += run;
+      here += run;
+      there += run;
+      if (there == size) break;
+      int begin = there;
+      for (int behind = behindPlace(there); behind > there; behind = behindPlace(there)) there = behind;
+      here = there == begin ? 0 : behindFilling(query, here, begin, there);
+      if (here == 0) return 0;
     }
     return same < LEAST ? 0 : here;
   }
 
-  /** Where the statement goes on behind the place that begins at {@code there}, or -1 when there is none. */
-  private int behindPlace(Tokens query, int here, int there, int size) {
-    if (sent.text(sent.list().get(there)).chars().noneMatch(c -> PLACE.indexOf(c) >= 0)) return -1;
-    for (int next = there + 1; next <= size && next - there <= LONGEST_PLACE; next++) {
-      if (next == size) return next;
-      for (int i = here; i < query.list().size() && i - here < FARTHEST; i++) if (goesOn(query, i, next, size)) return next;
-    }
-    return -1;
+  /** How many words are the same in both from here on, up to {@code most}. */
+  private int run(Tokens query, int here, int there, int most) {
+    int same = 0;
+    while (same < most && there + same < size && isSame(query, here + same, there + same)) same++;
+    return same;
   }
 
-  private boolean goesOn(Tokens query, int here, int there, int size) {
-    return isSame(query, here, there) && (there + 1 == size || isSame(query, here + 1, there + 1));
+  /**
+   * The number of the first word behind the place that begins with word number {@code at}, or {@code at} when none does. A
+   * place ends with the bracket that closes it, or with the word that touches its sign.
+   */
+  private int behindPlace(int at) {
+    if (at == size || !isMarked(sent.list().get(at))) return at;
+    int depth = 0;
+    for (int i = at; i - at < MOST; i++) {
+      if (i == size) return depth == 0 ? size : at;
+      Token token = sent.list().get(i);
+      char c = sent.text().charAt(token.from());
+      boolean isName = token.kind() == Kind.WORD || token.kind() == Kind.NUMBER || PLACE.indexOf(c) >= 0;
+      if (depth == 0 && i > at && (!isName || token.from() > sent.list().get(i - 1).to())) return i;
+      if ("([{".indexOf(c) >= 0) depth++;
+      else if (")]}".indexOf(c) >= 0) depth--;
+    }
+    return at;
+  }
+
+  /**
+   * Where the query goes on as the statement does behind its place from {@code begin} to {@code behind}, or 0 when it does not.
+   * What the program filled in there begins with word number {@code here}.
+   */
+  private int behindFilling(Tokens query, int here, int begin, int behind) {
+    // Nobody can say what belongs to a place at the end. So it is only a value.
+    int end = behind < size ? 0 : query.behindValues(here);
+    int next = behind;
+    while (next < size && next - behind < MOST && behindPlace(next) == next) next++;
+    int depth = 0;
+    for (int i = Math.max(here, end); i < query.list().size() && i - here < FARTHEST; i++) {
+      // All that he wrote up to his next place has to stand there.
+      if (depth == 0 && next > behind && run(query, i, behind, next - behind) == next - behind) return i;
+      if (query.is(i, ';') || query.is(i, ')') && --depth < 0) break;
+      if (query.is(i, '(')) depth++;
+      if (depth == 0 && query.isOneOf(i, CLAUSES) && !isWithin(query, i, begin, behind)) return 0;
+    }
+    return end;
+  }
+
+  private boolean isMarked(Token token) {
+    for (int i = token.from(); i < token.to(); i++) if (PLACE.indexOf(sent.text().charAt(i)) >= 0) return true;
+    return false;
+  }
+
+  private boolean isWithin(Tokens query, int here, int from, int to) {
+    for (int there = from; there < to; there++) if (isSame(query, here, there)) return true;
+    return false;
   }
 
   /** Whether the words from {@code from} on only compare what stands in front of them with values. Another column may follow, which the program has to name. */
@@ -127,6 +169,8 @@ final class Draft {
     if (here < 0 || there < 0 || here >= query.list().size() || there >= sent.list().size()) return false;
     Token one = query.list().get(here);
     Token other = sent.list().get(there);
-    return one.kind() == other.kind() && one.to() - one.from() == other.to() - other.from() && Index.fold(query.text(one)).equals(sent.text(other));
+    if (one.kind() != other.kind() || one.to() - one.from() != other.to() - other.from()) return false;
+    for (int i = one.from(), k = other.from(); i < one.to(); i++, k++) if (Index.fold(query.text().charAt(i)) != sent.text().charAt(k)) return false;
+    return true;
   }
 }

@@ -18,7 +18,7 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
   public enum Use { READ, LIST, WRITE, DELETE }
 
   public enum Kept {
-    /** For the server, which runs what lies there when somebody asks for it. */
+    /** For the server, which runs what lies there when somebody asks for it, or sets an application up as the file says. */
     TO_RUN,
     /** For the clients. The program has put files there while it served them, or everybody leaves files there for a while. */
     FOR_CLIENTS,
@@ -31,6 +31,11 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
   /** Whether a Java server that serves the file runs it. */
   public static boolean isRunnable(String path) {
     return Places.runnableSuffix(path) != null;
+  }
+
+  /** Whether an application keeps such a file from its clients. */
+  public static boolean isHidden(String path) {
+    return Places.isHiddenFromClients(path);
   }
 
   /** Where a server unpacks the application that the file is, or null when it is none. */
@@ -100,6 +105,18 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
     return !leadsOut(part) ? null : changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_ELSEWHERE;
   }
 
+  /**
+   * Whoever looks at a page names it, and so does everybody who writes about it. To change a file, somebody has to send one that
+   * is called so, or say what is in it or where on the disk it is. An application the program may also fetch by its name. All
+   * pages end alike.
+   */
+  @Override
+  public Choice decidedElsewhere(int index, Part part, boolean bringsFile) {
+    boolean isNamed = index == 0 ? bringsFile || part.from() == 0 || leadsOut(part)
+        : (bringsFile || Places.isApplication(path) && !"path".equals(part.place())) && isNamedIn(part);
+    return isNamed || isCode(index) || !changes() || Places.isMachines(path) ? decidedBy(index, part) : null;
+  }
+
   /** Whether the part goes above the place it starts from, or its author climbed before it and the program worked out where that leads. */
   private boolean leadsOut(Part part) {
     boolean climbs = Places.climbs(path, part.from(), part.to());
@@ -152,13 +169,21 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
   public boolean mayComeFrom(int index, String literal) {
     if (index != 1) return true;
     String name = Places.name(literal);
-    return !name.isEmpty() && Places.name(path).endsWith(name);
+    // Every server knows the name of the directory with which an application begins. That there is one, the archive says.
+    return !name.isEmpty() && !Places.beginsApplication(path) && Places.name(path).endsWith(name);
   }
 
   /**
-   * Whether the part decides on something private. What an application hides from its clients is open to its own scripts.
+   * Whether the place belongs to the machine, or to an application that keeps it from its clients. An archive has such a
+   * directory too, and to unpack it matters only where a server runs an application.
    */
+  boolean isPrivate() {
+    return Places.isMachines(path) || isHidden(path) && (!changes() || kept == Kept.TO_RUN);
+  }
+
+  /** Whether the part decides on something private. What an application hides from its clients is open to its own scripts. */
   private boolean choosesPrivate(Part part) {
+    if (!isPrivate()) return false;
     String piece = path.substring(part.from(), part.to());
     // A page called /sys is no reason not to look into /sys.
     if ("path".equals(part.place()) && !Places.hasDirectories(piece)) return false;
@@ -193,7 +218,7 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
 
   @Override
   public boolean isTelling() {
-    return isKept() || isPage() || isCodeInPlace() || changes() && (Places.isPrivate(path) || Places.isSystemScript(path));
+    return isKept() || isPage() || isCodeInPlace() || changes() && (isPrivate() || Places.isSystemScript(path));
   }
 
   /** Whether the server runs something in this stretch of a page instead of sending it to the client. */

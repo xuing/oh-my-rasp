@@ -86,7 +86,7 @@ def use(product):
     admin = Console(product, "ann", "Green-cups-1")
     admin.does("whoami", says="ann")
 
-    # Finding 34: WildFly unpacks the pages of a program into a directory of its own, however that came.
+    # WildFly unpacks the pages of a program into a directory of its own, however that came.
     product.does("gets a program that its administrator uploads")
     admin.brings("tea shop.war", war("one"))
     visitor = product.user()
@@ -122,5 +122,6 @@ def use(product):
     admin.does("add", ("system-property", "company.greeting"), value="O'Brien & Sons: a < b in C:\\Program Files\\x; see ../notes, 50% off -- SELECT the best tea")
     admin.does("add", ("socket-binding-group", "standard-sockets"), ("remote-destination-outbound-socket-binding", "letters"), host="10.213.0.9", port=25)
     admin.does("read-log-file", ("subsystem", "logging"), ("log-file", "server.log"), lines=20, says="WFLYSRV")
+    # Finding 43: WildFly may not delete its files, because plans.war has some of the same names.
     admin.does("undeploy", ("deployment", "tea shop.war"))
     visitor.get("/shop/", expect=404)

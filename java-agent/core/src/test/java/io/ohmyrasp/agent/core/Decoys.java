@@ -23,7 +23,7 @@ final class Decoys {
         for (boolean first : new boolean[] {true, false}) {
           Observation added = with(seen, decoy, first, ((Request.Known) seen.request()).caller(), seen.content());
           if (Judge.judge(added).action().compareTo(verdict.action()) < 0) return decoy;
-          if (verdict.place() != null && Judge.asked(added.request(), seen.operation()).choice() == null) return decoy;
+          if (verdict.place() != null && Judge.asked(added.request(), seen.operation(), true).choice() == null) return decoy;
         }
       }
     }

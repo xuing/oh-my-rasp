@@ -6,6 +6,7 @@ engine for TLS. All of them do the work in another thread. An ordinary message g
 without it, and an attack that works without the agent is stopped by the rule named here.
 """
 import argparse
+import errno
 import itertools
 import json
 import os
@@ -17,6 +18,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import zlib
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -191,13 +193,24 @@ def problem_of(case: str, way, number: str, before: str, after: str, findings: l
 
 def port_before(port: int) -> int:
     """The port from which the program connected to somebody just now. It is free again."""
-    with listen() as listening:
-        in_own_protocol(port, "", "connect", f"127.0.0.1:{listening.getsockname()[1]}", "")
-        connection, (_, own) = listening.accept()
-        # Otherwise the platform keeps the port for a while.
-        connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
-        connection.close()
-    return own
+    ends = time.monotonic() + SECONDS
+    while True:
+        with listen() as listening:
+            in_own_protocol(port, "", "connect", f"127.0.0.1:{listening.getsockname()[1]}", "")
+            connection, (_, own) = listening.accept()
+            # Otherwise the platform keeps the port for a while.
+            connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            connection.close()
+        # The program may close its end only after it has answered. And the platform may have given the port to two at the same time.
+        for _ in range(100):
+            with socket.socket() as trying:
+                try:
+                    trying.bind(("127.0.0.1", own))
+                    return own
+                except OSError as taken:
+                    if taken.errno != errno.EADDRINUSE or time.monotonic() > ends:
+                        raise
+            time.sleep(0.01)
 
 
 def compare(name: str, work: Path, agent: Path, command: list[str], doors: dict) -> int:
