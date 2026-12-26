@@ -98,7 +98,7 @@ public record Evaluate(String text, Language language) implements Operation {
   private boolean isByChance(Part part) {
     Tokens tokens = Tokens.of(text, language);
     int next = tokens.at(part.to());
-    return next < tokens.list().size() && part.isByChance(text, tokens.text(tokens.list().get(next)));
+    return next < tokens.list().size() && part.isByChance(text, text.substring(tokens.list().get(next).from(), tokens.list().get(next).to()));
   }
 
   private boolean makesCode(Tokens tokens, Part part) {

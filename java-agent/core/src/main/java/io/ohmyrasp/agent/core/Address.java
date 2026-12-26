@@ -20,11 +20,11 @@ public final class Address {
   /** A name and a password in front of the host. */
   private static final Pattern USER = Pattern.compile("[^/?#\\\\]*@");
   private static final Pattern HOST = Pattern.compile("\\[[^\\]]*]?|[^/?#\\\\:]*");
+  private static final Pattern GAP = Pattern.compile("::");
   private static final Pattern OUTER_COLONS = Pattern.compile("^:|:$");
   private static final Pattern GROUPS = Pattern.compile("[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){7}");
   /** What may be an address, with digits of any language. The name of a network may stand behind it. */
   private static final Pattern NUMBERS = Pattern.compile("(?s)[0-9a-fA-FxX.:\\[\\]\\x80-\\uffff]*+(?:%.*)?");
-
 
   private Address() {}
 
@@ -260,9 +260,7 @@ public final class Address {
     long number = address.indexOf('.', last) == -1 ? -1 : number(address.substring(last));
     String all = number < 0 ? address : address.substring(0, last) + Long.toHexString(number >>> 16) + ':' + Long.toHexString(number & 0xFFFF);
     long missing = 8 - Arrays.stream(all.split(":")).filter(group -> !group.isEmpty()).count();
-    int gap = all.indexOf("::");
-    if (gap >= 0) all = all.substring(0, gap) + ":0".repeat((int) Math.max(0, missing)) + all.substring(gap + 1);
-    all = OUTER_COLONS.matcher(all).replaceAll("");
+    all = OUTER_COLONS.matcher(GAP.matcher(all).replaceFirst(":0".repeat((int) Math.max(0, missing)) + ':')).replaceAll("");
     return GROUPS.matcher(all).matches() ? Arrays.stream(all.split(":")).mapToInt(group -> Integer.parseInt(group, 16)).toArray() : null;
   }
 

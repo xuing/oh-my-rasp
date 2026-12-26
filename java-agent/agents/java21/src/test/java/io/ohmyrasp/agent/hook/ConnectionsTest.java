@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import clojure.lang.Symbol;
 import clojure.lang.Var;
 import example.Tools;
-import fake.sun.net.www.http.HttpClient;
 import io.ohmyrasp.agent.fake.Directory;
 import io.ohmyrasp.agent.fake.FakeApplication;
 import io.ohmyrasp.agent.fake.FakeRequest;
@@ -504,18 +503,33 @@ class ConnectionsTest extends ProgramTest {
 
   /** A stranger asks on the server about a page of his own machine, and the program goes to another page of itself for the first time. */
   @Test
-  void whatThePlatformConnectsForIsThePageThatItWasAskedFor() throws Exception {
+  void aConnectionIsForThePageThatWasNamedBefore() throws Exception {
     var machine = InetAddress.getByAddress("localhost", new byte[] {127, 0, 0, 1});
     int port = 8461;
     String asks = "{\"query\": \"why do http://localhost:8461/api and http://localhost:8462/api return 404?\"}";
     arrivesFrom(FAR, "POST /search HTTP/1.1\r\nHost: shop\r\nContent-Type: application/json\r\nContent-Length: " + asks.length() + "\r\n\r\n" + asks);
     CompletableFuture.runAsync(() -> {
       allowed(() -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://localhost:8461/images/logo.png").toURL()));
-      allowed(() -> HttpClient.opens(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(machine, port))));
-      // Of any other connection nobody knows for which page it is.
+      allowed(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(machine, port)));
+      // Of a connection to another place nobody knows for which page it is.
       refused(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(machine, port + 1)));
     }).join();
     assertEquals(List.of("connect_inside block"), events());
+  }
+
+  /** Everything is in there, also the passwords of others. Nobody says so in the request, and nobody else is to blame for it. */
+  @Test
+  void theMemoryIsForThePeopleWhoRunTheProgram() {
+    Executable dumps = () -> OhMyRaspHooks.beforeDump("/tmp/heapdump7431.hprof");
+    serve(FakeRequest.get("/actuator/heapdump"), () -> refused(dumps));
+    serve(FakeRequest.get("/actuator/heapdump").user("ann"), () -> allowed(dumps));
+    serve(FakeRequest.get("/actuator/heapdump").from("10.0.0.9", 4712), () -> allowed(dumps));
+    assertEquals(List.of("read_memory block", "read_memory log"), events());
+    // A server without servlets works in the thread that read the message. Another thread does it by itself.
+    arrivesFrom(FAR, "GET /actuator/heapdump HTTP/1.1\r\nHost: shop\r\n\r\n");
+    refused(dumps);
+    CompletableFuture.runAsync(() -> allowed(dumps)).join();
+    assertEquals(List.of("read_memory block"), events().subList(2, events().size()));
   }
 
   /** What GlassFish hands out counts as much as a password. */

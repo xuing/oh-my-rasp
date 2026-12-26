@@ -532,7 +532,8 @@ none = """
 A secret looks like any other text, and the program itself writes it down or sends it. To show data to clients is what programs are for, and
 only the product knows which data is for whom."""
 instead = """
-Nothing by itself. If the secret lies in a file that a request names, the card about reading files holds. The optional rule
+Nothing by itself. If the secret lies in a file that a request names, the card about reading files holds. When the program writes down
+its whole memory for somebody whom it did not let in, the rule `read_memory` refuses that, whatever the request says. The optional rule
 `response_dataLeak` finds numbers of identity cards, mobile phones and payment cards in answers."""
 alike = "Every answer with data in it."
 no_ordinary = "The agent refuses nothing here unless a policy asks for it."

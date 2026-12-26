@@ -289,6 +289,10 @@ public class RuleCaseDriver extends HttpServlet {
     if ("jndi.lookup".equals(op)) return "returned " + typeOf(new InitialContext().lookup(spec("name")));
     if ("net.open".equals(op)) return netOpen(spec("url"));
     if ("net.socket".equals(op)) return netSocket(spec("address"));
+    if ("memory.dump".equals(op)) {
+      java.lang.management.ManagementFactory.getPlatformMXBean(com.sun.management.HotSpotDiagnosticMXBean.class).dumpHeap(spec("path"), true);
+      return "dumped";
+    }
     if ("classloader.remote".equals(op)) return classLoad(spec("url"), spec("class"));
     if ("library.load".equals(op)) {
       System.load(spec("path"));
