@@ -89,7 +89,7 @@ def use(product):
     admin.post("/api/monitor", data=monitor("Own", "company_shop", site), **fine)
 
     product.does("learns to ask the company's database")
-    # Finding 53. The statement stands in a block of YAML, and each of its lines is further in there than in the statement.
+    # The statement stands in a block of YAML, and each of its lines is further in there than in the statement.
     admin.post("/api/apps/define/yml", data={"define": ORDERS}, **fine)
     orders = monitor("Orders", "company_orders", database, port="5432", password="company")
     admin.post("/api/monitor/detect", data=orders, **fine)

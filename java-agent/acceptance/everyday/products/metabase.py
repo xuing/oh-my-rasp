@@ -108,7 +108,7 @@ def use(product):
     product.does("answers a question that ends with a piece of another one")
     admin.post("/api/dataset", says="O'Brien's tea", data=with_piece("select name from goods where {{snippet: small ones}}"))
 
-    # Its columns get names that she wrote into a table on her desk. Finding 59: one is called like two words of SQL, which Metabase's own statements have as well.
+    # Its columns get names that she wrote into a table on her desk. One is called like two words of SQL, which Metabase's own statements have as well.
     product.does("gets a table that somebody has as a file, and gives one out")
     admin.put("/api/setting/uploads-settings", data={"value": {"db_id": company, "schema_name": "public", "table_prefix": "brought_"}}, expect=204)
     model = admin.post("/api/upload/csv", files={"file": ("What's sold (2026); all.csv", "text/csv", SOLD.encode()), "collection_id": "root"}).text

@@ -70,7 +70,7 @@ def use(product):
     # Her page asks the wiki something, and the wiki puts the beginning of the statement in front of that.
     admin.post("/bin/preview/Tea/WebHome", form={"form_token": word(admin), "title": "Tea & cups", "content": product.typed(PAGE), "syntaxId": "xwiki/2.1", "action_preview": "Preview"}, says="IT'S 2 O'CLOCK")
     admin.post("/bin/save/Tea/WebHome", form={"form_token": word(admin), "title": "Tea & cups", "content": product.typed(PAGE), "syntaxId": "xwiki/2.1", "comment": "It's a < b", "action_save": "Save & View", "xredirect": ""}, expect=302)
-    # Finding 51: the texts in quotes in these scripts hold calls.
+    # The texts in quotes in these scripts hold calls.
     form = {"form_token": word(admin), "title": "Its programs", "content": product.typed(PROGRAM), "syntaxId": "xwiki/2.1"}
     admin.post("/bin/preview/Tea/Program", form={**form, "action_preview": "Preview"}, says="pages, it's 20")
     admin.post("/bin/save/Tea/Program", form={**form, "comment": "", "action_save": "Save & View", "xredirect": ""}, expect=302)

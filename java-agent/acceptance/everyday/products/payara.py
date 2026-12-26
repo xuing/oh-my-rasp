@@ -64,7 +64,7 @@ def use(product):
     for robot in robots:
         robot.base = administration
     robots[0].get(applications, expect=401)
-    # Finding 58: Payara deletes the files of the first version while it holds the second one, which has files of the same names.
+    # Payara deletes the files of the first version while it holds the second one, which has files of the same names.
     for version in ("one", "two"):
         robots[1].post(applications, files={"id": ("shop.war", "application/octet-stream", war(version)), "name": "shop", "contextroot": "/shop", "force": "true"}, says="SUCCESS")
         visitor.get("/shop/", says=f"<h1>{version}</h1>")
