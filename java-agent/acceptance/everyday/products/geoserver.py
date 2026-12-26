@@ -67,11 +67,13 @@ def use(product):
     guest.get("/geoserver/wms?service=WMS&version=1.3.0&request=GetCapabilities", says="O'Brien &amp; Sons")
 
     product.does("answers programs that want the data itself")
-    # Finding 14: the filter has a language of its own, which looks like SQL, and the product writes SQL from it.
+    # The filter has a language of its own, which looks like SQL, and the product writes SQL from it.
     ask = {"service": "WFS", "version": "2.0.0", "request": "GetFeature", "typeNames": "company:places", "outputFormat": "application/json"}
-    for more, says in (({"CQL_FILTER": "strToLowerCase(name) LIKE '%brien%' OR name = 'a < b; SELECT 1 -- x'"}, "O'Brien"), ({"CQL_FILTER": "DWITHIN(geom, POINT(36.6 136.7), 5000, meters) AND state IN ('closed', 'it''s')"}, "Harbour"), ({"sortBy": "size D", "count": 1, "propertyName": "name,size"}, "Harbour"),
-                       ({"outputFormat": "csv"}, "O'Brien"), ({"typeNames": "company:chosen", "viewparams": "state:closed"}, '"twice":18')):
-        guest.get("/geoserver/company/ows?" + urllib.parse.urlencode({**ask, **more}), says=says)
+    asked = (({"CQL_FILTER": "strToLowerCase(name) LIKE '%brien%' OR name = 'a < b; SELECT 1 -- x'"}, "O'Brien"), ({"CQL_FILTER": "DWITHIN(geom, POINT(36.6 136.7), 5000, meters) AND state IN ('closed', 'it''s')"}, "Harbour"), ({"sortBy": "size D", "count": 1, "propertyName": "name,size"}, "Harbour"),
+                       ({"outputFormat": "csv"}, "O'Brien"), ({"typeNames": "company:chosen", "viewparams": "state:closed"}, '"twice":18'))
+    for who in (guest, admin):
+        for more, says in asked:
+            who.get("/geoserver/company/ows?" + urllib.parse.urlencode({**ask, **more}), says=says)
     guest.post("/geoserver/wfs", data=b"""<wfs:GetFeature service="WFS" version="1.1.0" outputFormat="application/json" xmlns:wfs="http://www.opengis.net/wfs" xmlns:ogc="http://www.opengis.net/ogc" xmlns:company="http://company"><wfs:Query typeName="company:places"><ogc:Filter>
         <ogc:PropertyIsEqualTo><ogc:PropertyName>name</ogc:PropertyName><ogc:Literal>O'Brien &amp; Sons</ogc:Literal></ogc:PropertyIsEqualTo></ogc:Filter></wfs:Query></wfs:GetFeature>""", headers=XML, says='"numberReturned":1')
     packed = guest.get("/geoserver/company/ows?" + urllib.parse.urlencode({**ask, "outputFormat": "shape-zip"})).body
@@ -89,4 +91,7 @@ def use(product):
     user.post("/geoserver/j_spring_security_check", form={"username": "bob", "password": "company-2"}, expect=302)
     user.get("/geoserver/web/", expect=302)
     user.get("/geoserver/web/?0", says="bob")
+    for more in ({"CQL_FILTER": "name ILIKE '%brien%' AND (size BETWEEN 1 AND 5 OR state = 'it''s; gone')"}, {"viewparams": "state:open;size:4", "typeNames": "company:chosen", "CQL_FILTER": "NOT (twice > 8) AND name <> 'a < b -- x'"}):
+        user.get("/geoserver/company/ows?" + urllib.parse.urlencode({**ask, **more}), says='"numberReturned":1')
+    assert user.get("/geoserver/company/wms?" + urllib.parse.urlencode({**box, "CQL_FILTER": "size IN (3, 9) AND name LIKE '%''%'"})).body[1:4] == b"PNG"
     user.get(f"{rest}/workspaces.json", expect=403)
