@@ -87,7 +87,7 @@ If a tool or a script of your own asks for such an address, write the path witho
 Two checks do not need the author.
 
 - **Reflection.** Code that calls a method holds the method's name. If no code on the stack holds the name of the platform method that is about to run, some data chose it. The agent then treats the operation as decided by content. That is how it stops an engine or a gadget chain it has never heard of.
-- **Known attacks.** A few texts are written by attackers and nobody else: a shell that is handed to another machine through `/dev/tcp`, a command that only puts itself together again, the domains of callback services such as `dnslog.cn`, a chart that starts a program, a database address that runs a script from another machine. `known_attack` blocks them whoever seems to have written them.
+- **Known attacks.** A few texts are written by attackers and nobody else: a shell that is handed to another machine through `/dev/tcp`, a command that only puts itself together again, the domains of callback services such as `dnslog.cn`, a database address that runs a script from another machine. `known_attack` blocks them whoever seems to have written them.
 
 ### 4. Is it the ordinary use of a product?
 

@@ -28,12 +28,6 @@ args = { url = "http://abc123.oast.fun/" }
 request = { params = { id = "7" } }
 
 [[case]]
-name = "chart-that-starts-a-program"
-kind = "attack"
-op = "file.write"
-args = { path = "{tmp}/charts/chart.plot", content = "set yrange [0:system(0)]\n" }
-
-[[case]]
 name = "database-address-with-a-script-from-another-machine"
 kind = "attack"
 op = "h2.execute"
@@ -78,12 +72,6 @@ kind = "benign"
 op = "net.open"
 args = { url = "http://my-dnslog.cn/weekly" }
 request = { params = { id = "7" } }
-
-[[case]]
-name = "benign-chart-about-a-system"
-kind = "benign"
-op = "file.write"
-args = { path = "{tmp}/charts/chart.plot", content = "set yrange [0:100]\nset title 'system (all)'\n" }
 
 [[case]]
 name = "benign-database-with-a-script-of-the-program"
