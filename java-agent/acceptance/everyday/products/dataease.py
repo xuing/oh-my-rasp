@@ -48,7 +48,8 @@ def use(product):
 
     product.does("lets its administrator in, and hears a mistyped password first")
     ann = product.user()
-    key = ann.get("/de2api/dekey").json()["data"]
+    while not (key := ann.get("/de2api/dekey").json()["data"]):
+        product.pause(1)  # It makes this a moment after it has started.
     ann.post("/de2api/login/localLogin", data={"name": hidden("admin", key), "pwd": hidden("DataEase@12346", key)}, says='"code":')
     ann.headers["X-DE-TOKEN"] = asks(ann, "/login/localLogin", {"name": hidden("admin", key), "pwd": hidden("DataEase@123456", key)})["token"]
     asks(ann, "/datasource/tree", {"busiFlag": "datasource"})
