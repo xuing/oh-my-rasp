@@ -33,11 +33,17 @@ class OperationTest {
     assertTrue(file("shop/../../report.txt", Use.READ).isKept());
   }
 
-  /** A program makes a query or a page for the one it serves. Without this, everybody who sent the same word would be suspected. */
+  /** People write scripts and templates once, and a program runs them for others from then on. */
+  @Test
+  void whatPeopleKeepInAProductMayComeFromAnEarlierRequest() {
+    for (Language language : List.of(Language.TEMPLATE, Language.TEMPLATE_DOUBLED, Language.SCRIPT, Language.JAVA)) assertTrue(new Evaluate("Hello ${user.name}", language).isKept(), language.toString());
+  }
+
+  /** A program makes a query or a condition for the one it serves. Without this, everybody who sent the same word would be suspected. */
   @Test
   void whatAProgramMakesForARequestBelongsToThatRequest() {
     assertFalse(new Query("select 1", Language.SQL).isKept());
-    assertFalse(new Evaluate("Hello ${user.name}", Language.TEMPLATE).isKept());
+    assertFalse(new Evaluate("user.name", Language.EXPRESSION).isKept());
     assertFalse(new Create("java.util.Date").isKept());
     assertFalse(file("/srv/shop/report.txt", Use.READ).isKept());
   }

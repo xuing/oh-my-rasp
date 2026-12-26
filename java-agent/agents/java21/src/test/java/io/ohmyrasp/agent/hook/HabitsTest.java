@@ -1,8 +1,11 @@
 package io.ohmyrasp.agent.hook;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.ohmyrasp.agent.fake.FakeRequest;
+import io.ohmyrasp.agent.observe.Habits;
 import io.ohmyrasp.agent.observe.Login;
 import java.net.InetSocketAddress;
 import java.net.URL;
@@ -44,6 +47,16 @@ class HabitsTest extends ProgramTest {
     allowed(() -> asks(writes(note), "select * from bills where 1=1 and state = 8"));
     // This is another statement.
     refused(() -> asks(writes("7 or 1=1"), "select * from bills where 1=1 and state = 7 or 1=1"));
+  }
+
+  /** A thousand long templates would take more memory than most programs have to spare. */
+  @Test
+  void aFewLongTextsTakeTheRoomOfManyShortOnes() {
+    assertTrue(Habits.isNews("a plum"));
+    assertFalse(Habits.isNews("a plum"));
+    for (String letter : List.of("a", "b", "c", "d")) assertTrue(Habits.isNews(letter.repeat(1 << 20)));
+    assertFalse(Habits.isNews("d".repeat(1 << 20)));
+    assertTrue(Habits.isNews("a plum"));
   }
 
   @Test

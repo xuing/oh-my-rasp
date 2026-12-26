@@ -523,7 +523,7 @@ public final class Operations {
   }
 
   private static void run(SentFile sent, boolean isLibrary) {
-    judge(new Live(new Load(sent.path, isLibrary, true), sent), written(sent));
+    judge(new Live(new Load(sent.path(), isLibrary, true), sent), written(sent));
   }
 
   /** Spring builds objects from {@code resource}. Whoever wrote it chose their classes. */

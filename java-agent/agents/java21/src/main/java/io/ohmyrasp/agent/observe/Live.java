@@ -6,6 +6,7 @@ import io.ohmyrasp.agent.core.Author;
 import io.ohmyrasp.agent.core.Choice;
 import io.ohmyrasp.agent.core.Connect;
 import io.ohmyrasp.agent.core.Content;
+import io.ohmyrasp.agent.core.Evaluate;
 import io.ohmyrasp.agent.core.Frame;
 import io.ohmyrasp.agent.core.Judge;
 import io.ohmyrasp.agent.core.Load;
@@ -117,8 +118,8 @@ final class Live implements Observation {
     request = serves ? here : null;
     boolean late = serves ? operation.isKept() : operation.isTelling();
     Unpacking archive = operation.isTelling() ? archive() : null;
-    // A program uses files all the time.
-    if (archive == null && (serves ? !late : operation instanceof UseFile && operation.isHarmless(null))) return request;
+    // A program uses files all the time, and the same templates for everybody.
+    if (archive == null && (serves ? !late || Habits.has(operation) : operation instanceof UseFile && operation.isHarmless(null))) return request;
     if (here != null && Judge.asked(here, operation, true).choice() != null) return request = here;
     // The names in an archive are the word of whoever sent it. When nobody did, somebody put it there who needs no request.
     if (archive != null && archive.isKnown()) {
@@ -126,7 +127,7 @@ final class Live implements Observation {
       if (sender != null || !serves) return request = sender;
     }
     if (!late || Habits.has(operation)) return request;
-    Arrival earlier = Arrivals.behind(this);
+    Sent earlier = Arrivals.behind(this);
     isNew = earlier == null;
     isLate = !isNew;
     return isNew ? request : (request = earlier);
@@ -228,12 +229,12 @@ final class Live implements Observation {
   /**
    * Whether a person should hear of {@code found}, which is only noted. Of what nobody can explain, one finding for each
    * place in the program is enough, and none when its settings mention the first word. An extension may have a hundred
-   * libraries, and is still one thing that somebody sent.
+   * libraries, and an archive as many scripts, and each is still one thing that somebody sent.
    *
    * @param asking the request that asked for it
    */
   boolean isNews(Verdict found, RequestContext asking) {
-    if (operation instanceof Load code && code.isSent()) return asking.isNew(found.choice());
+    if (operation instanceof Load code && code.isSent() || request instanceof SentFile && operation instanceof Evaluate) return asking.isNew(found.choice());
     if (found.author() != Author.UNKNOWN) return !isLate || Habits.isNews(List.of(found.choice(), operation.shape()));
     var place = new ArrayList<Object>(4);
     place.add(found.choice());

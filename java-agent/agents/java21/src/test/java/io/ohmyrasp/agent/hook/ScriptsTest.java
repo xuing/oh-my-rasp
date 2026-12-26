@@ -18,7 +18,7 @@ class ScriptsTest extends ProgramTest {
   private static final String SCRIPT = "new ProcessBuilder(\"uptime\").start() // canary";
 
   /** An engine of the program is given {@code text} and does {@code work} while it is at it. */
-  private static void runs(String engine, String text, Executable work) throws Throwable {
+  static void runs(String engine, String text, Executable work) throws Throwable {
     var thrown = Engine.evaluate(() -> {
       OhMyRaspHooks.beforeEvaluate(engine, text);
       try {
