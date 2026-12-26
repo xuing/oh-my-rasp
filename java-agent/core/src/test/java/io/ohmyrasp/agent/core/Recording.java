@@ -34,6 +34,11 @@ final class Recording {
       return observation(json);
     }
 
+    /** The operation alone, for whoever only looks for those of one kind. */
+    Operation operation() {
+      return Recording.operation(json);
+    }
+
     /** What the judgement said when the line was written: the action, then the choice, the author and the deciding part. */
     String verdict() {
       return (String) json.get("verdict");
