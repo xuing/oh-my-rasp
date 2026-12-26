@@ -454,9 +454,7 @@ public final class Index {
     Cleaned all = cleaned;
     if (all == null) {
       all = new Cleaned();
-      for (int value = own.nextSetBit(0); value >= 0; value = own.nextSetBit(value + 1)) {
-        if (!documents.get(value)) all.add(sourceOf(value), begin(value), begin(value) + length(value));
-      }
+      for (int value = own.nextSetBit(0); value >= 0; value = own.nextSetBit(value + 1)) all.add(sourceOf(value), begin(value), begin(value) + length(value));
       cleaned = all;
     }
     all.find(text, found);
