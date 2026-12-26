@@ -35,10 +35,12 @@ final class EntranceHookModule implements HookModule {
 
   private static final class Entrance extends ScopedMethodAdvice {
     private static final Type HOOKS = Type.getType(OhMyRaspHooks.class);
+    private final boolean isServlet;
     private final Object[] locals;
 
     Entrance(Target method, MethodVisitor visitor) {
       super(OhMyRaspTransformer.api(), visitor, method.access(), method.name(), method.descriptor(), true);
+      isServlet = method.name().equals("service");
       Type[] arguments = Type.getArgumentTypes(method.descriptor());
       locals = new Object[arguments.length + 1];
       locals[0] = method.type().name();
@@ -59,6 +61,7 @@ final class EntranceHookModule implements HookModule {
       mv.visitInsn(RETURN);
       mark(admitted);
       mv.visitFrame(F_NEW, locals.length, locals, 1, new Object[] {"java/lang/Object"});
+      if (isServlet) invokeStatic(HOOKS, new Method("beforeServlet", "()V"));
     }
 
     @Override

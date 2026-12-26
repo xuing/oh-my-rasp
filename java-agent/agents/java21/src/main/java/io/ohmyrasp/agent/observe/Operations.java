@@ -295,6 +295,11 @@ public final class Operations {
     judge(new Connect(text, address, false), null, request);
   }
 
+  /** This thread, which serves {@code request}, may hand it to others soon. */
+  public static void handsOver(RequestContext request) {
+    if (!off()) Arrivals.handsOver(request);
+  }
+
   /** The program opens a connection. What it is going to say on it is not known. */
   public static void open(Object socket, SocketAddress address) {
     if (off() || !(address instanceof InetSocketAddress target)) return;
