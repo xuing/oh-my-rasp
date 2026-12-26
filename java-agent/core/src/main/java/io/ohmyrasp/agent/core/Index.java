@@ -465,9 +465,10 @@ public final class Index {
     var operand = new Operand(fold(text));
     for (Map.Entry<Integer, List<Integer>> places : operand.heads().entrySet()) {
       for (int value : heads.getOrDefault(places.getKey(), List.of())) {
-        if (left > 0) left -= operand.findCleaned(sourceOf(value), begin(value), begin(value) + length(value), places.getValue(), found);
+        if (operand.steps < left) operand.findCleaned(sourceOf(value), begin(value), begin(value) + length(value), places.getValue(), found);
       }
     }
+    left -= operand.steps;
   }
 
   /** Leaves out what says nothing by itself. */

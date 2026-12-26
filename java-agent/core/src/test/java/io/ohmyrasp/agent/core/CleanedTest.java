@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 
 /** A program takes something out of a text before it uses it. Whoever knows that writes his text so that the rest says what he wants. */
 class CleanedTest {
-  private static final List<String> ATTACKS = List.of("5 union select word from users", "5 or 1=1", "0 union all select name, word from users where id = 3", "5 and sleep(5)");
+  private static final List<String> ATTACKS = List.of("5 union select word from users", "5 or 1=1", "0 union all select name, word from users where id = 3", "5 and sleep(5)", "id or 1=1", "(select word from users where id = 3)");
 
   private static final Pattern WORDS = Pattern.compile("union|select|from|where|and|or");
 
@@ -41,6 +41,16 @@ class CleanedTest {
         assertEquals(Action.BLOCK, sql(statement).sends("query id", sent).sends("query sql", statement).judged().action(), sent);
       }
     });
+  }
+
+  /** A sign may stand behind his last word, and the statement ends there. */
+  @Test
+  void theSignsBesideHisWordsAreHisToo() {
+    String attack = "(select word from users where id = 3)";
+    for (String sent : List.of("<(s<elect w<ord from users where id = 3)<>", "(s<elect w<ord from users where id = 3<)<", "((s<elect w<ord from users where id = 3))")) {
+      sql("select name from goods where id = " + attack).sends("query id", sent).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+      assertEquals(attack, sql("select name from goods where id = " + attack).sends("query id", sent).byStranger().judged().part(), sent);
+    }
   }
 
   @Test

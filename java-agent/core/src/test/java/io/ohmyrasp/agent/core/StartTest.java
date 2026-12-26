@@ -595,6 +595,7 @@ class StartTest {
       startScript("#!" + program + " -e\nwater(5)\n", program, "-e", "/tmp/job1").byStranger().isNotBlamedOn(program);
       startScript("water(5)\n", program, "/tmp/job1").sends("query q", program).byStranger().isBlocked(Choice.START_PROGRAM);
       startScript("#!/bin/sh\nwater(5)\n", program, "/tmp/job1").sends("query q", program).byStranger().isBlocked(Choice.START_PROGRAM);
+      startScript("#!/bin/sh\n" + program + " water.txt\n", program, "/tmp/job1").sends("query q", program).byStranger().isBlocked(Choice.START_PROGRAM);
     }
   }
 

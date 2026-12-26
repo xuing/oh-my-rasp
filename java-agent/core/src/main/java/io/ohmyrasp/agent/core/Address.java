@@ -76,10 +76,16 @@ public final class Address {
     return part.known() == null || part.isAnywhere(url, end -> isHostOf(url, part.known(), end + to - part.to()) && !isAnother(url, behindPort(url, to), part, end));
   }
 
+  /** Whether the author names the server only in sentences about another page. */
+  static boolean isAboutAnother(String url, Part part) {
+    int to = hostStart(url) + host(url).length();
+    return part.covers(hostStart(url), to) && !part.isAnywhere(url, end -> !isAnother(url, behindPort(url, to), part, end));
+  }
+
   /**
    * Whether the address that ends or goes on at {@code end} of the author's text is another one, about which he writes in a sentence:
-   * his goes on behind what both have in common, and so does the program's, which asks for something there as well. When his text
-   * begins with an address, a program may take the server out of it and ask for another page there.
+   * he names a page, and the program asks for another one. When his text begins with an address, or names only a server, a program may
+   * ask there for whatever it wants.
    *
    * @param page where in {@code url} it says what to ask for
    */
@@ -96,7 +102,8 @@ public final class Address {
     int to = 0;
     while (to != behind.length() && isInUrl(behind.charAt(to))) to++;
     while (to != 0 && ".,:;!?)".indexOf(behind.charAt(to - 1)) >= 0) to--;
-    return to != 0 && BEHIND_A_WORD.matcher(before).find();
+    boolean isServer = to == 0 && part.to() <= page + 1;
+    return !isServer && !url.substring(part.to()).equalsIgnoreCase(behind.substring(0, to)) && BEHIND_A_WORD.matcher(before).find();
   }
 
   private static boolean isInUrl(char c) {

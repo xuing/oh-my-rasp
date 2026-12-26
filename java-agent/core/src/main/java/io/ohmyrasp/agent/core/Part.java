@@ -220,7 +220,7 @@ public record Part(Author author, int from, int to, String known, String place) 
       if (!Operand.isApart(known, at, words.length()) || READ_BY.matcher(known).region(Math.max(0, at - 64), at).find()) continue;
       end = at + words.length();
       boolean isBehindAWord = at > 1 && isWordCharacter(known.charAt(at - 2)) && known.charAt(at - 1) == ' ';
-      if (!isBehindAWord && (at > 0 || words.indexOf(' ') < 0) || end + 1 >= known.length() || known.charAt(end) != ' ') return false;
+      if (!isBehindAWord && (at > 0 || !words.contains(" ")) || end + 1 >= known.length() || known.charAt(end) != ' ') return false;
       int behind = end + 1;
       while (behind < known.length() && known.charAt(behind) > ' ' && "\"<&".indexOf(known.charAt(behind)) < 0) behind++;
       String word = known.substring(end + 1, behind);

@@ -42,6 +42,8 @@ final class Operand {
   private long[] ends;
   /** Counted in the upper half. */
   private long round;
+  /** How many steps {@link #findCleaned} has taken. */
+  int steps;
   /** So many characters may still be looked through for stretches that stand in the text more than once. */
   private long left = AGAIN;
 
@@ -123,16 +125,21 @@ final class Operand {
     }
   }
 
-  /** The first letter of a text and the one behind it, or a blank for any sign. */
+  /**
+   * The first letter of a text and the one behind it, or a blank when nobody knows what that will be: a sign, or a word that begins
+   * inside of itself, as in {@code sselectelect}.
+   */
   static int head(String text, int from, int to) {
     while (from < to && edge(text, from)) from++;
-    return from == to ? 0 : text.charAt(from) << 16 | (edge(text, from + 1) ? ' ' : text.charAt(from + 1));
+    if (from == to) return 0;
+    boolean isOpen = edge(text, from + 1) || text.charAt(from + 1) == text.charAt(from);
+    return text.charAt(from) << 16 | (isOpen ? ' ' : text.charAt(from + 1));
   }
 
-  /** Where its words begin, by their heads. What a program took out behind the first letter began with a sign, and then any word with that letter may follow. */
+  /** Where its words begin, by their heads. Each is also there for texts of which only the first letter is known. */
   Map<Integer, List<Integer>> heads() {
     var heads = new LinkedHashMap<Integer, List<Integer>>();
-    for (int at = 0; at < text.length(); at++) {
+    for (int at = 0; at != text.length(); at++) {
       if (edge(text, at) || !edge(text, at - 1)) continue;
       int any = text.charAt(at) << 16 | ' ';
       int head = head(text, at, text.length());
@@ -149,16 +156,14 @@ final class Operand {
    *
    * @param first where in the text of {@code source} the value begins, and {@code last} where it ends
    * @param places where words begin here as the value does
-   * @return how many steps that took
    */
-  int findCleaned(Input source, int first, int last, List<Integer> places, Found found) {
+  void findCleaned(Input source, int first, int last, List<Integer> places, Found found) {
     String other = source.text();
     int begin = first;
     int end = last;
-    while (begin < end && edge(other, begin)) begin++;
-    while (end > begin && edge(other, end - 1)) end--;
-    if (end - begin < STRETCH + 2 || end - begin > MOST_CLEANED || !mayEnd(other, end)) return 1;
-    int steps = 1;
+    while (edge(other, begin)) begin++;
+    while (edge(other, end - 1)) end--;
+    if (end - begin < STRETCH + 2 || end - begin > MOST_CLEANED) return;
     int to = 0;
     for (int from : places) {
       if (from < to) continue;
@@ -176,8 +181,7 @@ final class Operand {
         if (taken.isEmpty() || !other.startsWith(taken, there)) {
           int size = taken(other, there, end, here);
           steps += MOST_TAKEN;
-          // Two texts often begin with the same letter.
-          if (size == 0 || here - from < 2 && !edge(other, there)) {
+          if (size == 0) {
             least = Integer.MAX_VALUE;
             break;
           }
@@ -195,14 +199,12 @@ final class Operand {
       for (int behind = end; to < text.length() && behind < last; behind++) if (text.charAt(to) == other.charAt(behind)) to++;
       found.at(new Input(source.place(), text.substring(start, to)), start, to);
     }
-    return steps;
   }
 
   /** Whether nobody writes this by chance: a tag, or a word inside the same word. */
   private boolean isHidden(String taken, int here) {
-    if (taken.startsWith("<") && taken.endsWith(">")) return true;
-    for (int i = 1; i < taken.length() && i <= here; i++) if (text.startsWith(taken, here - i)) return true;
-    return false;
+    return taken.startsWith("<") && taken.endsWith(">")
+        || text.substring(Math.max(0, here - taken.length() + 1), Math.min(text.length(), here + taken.length() - 1)).contains(taken);
   }
 
   /** How much the program took out of the other text at {@code there}, so that it goes on like this one at {@code here}, or 0. */
@@ -210,22 +212,15 @@ final class Operand {
     int best = 0;
     // A single sign may stand between any two letters.
     int most = 2;
-    for (int size = 1; size <= MOST_TAKEN && there + size <= end; size++) {
+    for (int size = 1; size <= MOST_TAKEN && there + size != end; size++) {
       int same = 0;
       while (same < GOES_ON && there + size + same < end && here + same < text.length() && other.charAt(there + size + same) == text.charAt(here + same)) same++;
-      if (same > 0 && there + size + same == end && !edge(other, there)) same = Math.max(same, STRETCH / 2);
+      if (there + size + same == end && !edge(other, there)) same = Math.max(same, STRETCH / 2);
       if (same <= most) continue;
       most = same;
       best = size;
     }
     return best == 0 && edge(other, there) ? 1 : best;
-  }
-
-  /** Whether the last letter of the other text stands here behind what is in front of it there, a blank, or the letter before. */
-  private boolean mayEnd(String other, int end) {
-    int before = end - 2;
-    while (edge(other, before)) before--;
-    return holdsPair(other, end - 2) || holds(' ', other.charAt(end - 1)) || holds(other.charAt(before), other.charAt(end - 1));
   }
 
   /** Lets the next source say again what others have said. */
