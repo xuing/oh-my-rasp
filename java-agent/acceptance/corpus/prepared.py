@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Keeps an application of apps.toml as `prepare` left it, so that the live check need not clone and build it each time.
+"""Keeps an application of apps.toml as `prepare` and a first run of its tests left it, so that the live check need not
+clone and build it each time, nor ask a repository in the Internet for anything.
 
 The checkout CACHE/src/APP and the home CACHE/home/APP go into one archive, which live-prepare.yml uploads as an
 artifact of GitHub Actions. The name of the archive holds a hash of everything that decides what `prepare` makes, so a
@@ -34,8 +35,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run  # noqa: E402  (the runner of one application, beside this file)
 
-# Raise it when run.py or this file changes what an archive holds, and every archive is made again.
-FORMAT = 1
+# Raise it when run.py, live-prepare.yml or this file changes what an archive holds, and every archive is made again.
+FORMAT = 2
 # What run.py reads of an application until its `prepare` has ended. The test command and the limits are not in it.
 DECIDES = ("repo", "ref", "submodules", "image", "java", "toolchain", "chromium", "docker_args", "docker_socket",
            "prepare", "fresh_prepare")

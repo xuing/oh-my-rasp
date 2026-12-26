@@ -122,7 +122,9 @@ suite runs.
 
 Cloning an application, downloading what it needs and compiling it gives the same result every time and took a third
 of the live check. So the result is kept: the checkout and the home directory of each application, as `prepare` in
-`apps.toml` left them, are one archive, an artifact of the workflow run that made it. Its name is
+`apps.toml` and a first run of the chosen tests left them, are one archive, an artifact of the workflow run that made
+it. A build tool fetches what runs the tests only when it runs some, so without that first run each share would still
+ask repositories in the Internet, and fail when they do not answer. The name of the archive is
 `prepared-<application>-<key>`. The key is a hash of what decides the content (the commit, the image, the commands of
 `prepare`), so a change of one of these asks for an archive that does not exist yet. A changed `test` command does not.
 `java-agent/acceptance/corpus/prepared.py` packs, finds and unpacks them.
@@ -134,8 +136,8 @@ of the live check. So the result is kept: the checkout and the home directory of
 - **What to do when one is gone or damaged:** nothing. The next run makes it. A share that finds none gets the
   application ready itself, as if nothing had ever been kept, and only takes longer.
 - **How to throw away what is kept,** because it holds something wrong: start `live-prepare.yml` by hand with
-  `days: 100` (and `apps`), and it makes them again, whatever is there. After a change of `run.py` or `prepared.py`
-  that changes what an archive holds, raise `FORMAT` in `prepared.py`.
+  `days: 100` (and `apps`), and it makes them again, whatever is there. After a change of `run.py`, `prepared.py` or
+  `live-prepare.yml` that changes what an archive holds, raise `FORMAT` in `prepared.py`.
 
 A run takes archives only from runs of this repository's own branches, and from itself. Anybody can open a pull
 request from a fork, and its run could upload something else under the same name.

@@ -27,6 +27,9 @@ final class LoadHookModule extends HookTable {
     given(CLASS_LOADER, "java/net/URLClassLoader URL addURL");
     // OSGi fetches a bundle by itself. Felix and Equinox have the same name for what does it.
     given(CLASS_LOADER, "*/BundleContextImpl FIRST installBundle");
+    // Or it is given a stream, and keeps what comes out of that in a file of its own.
+    given(CLASS_LOADER, "org/apache/felix/framework/util/WeakZipFileFactory File create");
+    given(CLASS_LOADER, "org/eclipse/osgi/storage/bundlefile/ZipBundleFile File <init>");
     before("java/lang/Runtime.load0(Ljava/lang/Class;Ljava/lang/String;)V", LIBRARY, 1);
     before("jdk/internal/loader/RawNativeLibraries.load(Ljava/lang/String;)Ljdk/internal/loader/NativeLibrary;", LIBRARY, 0);
     // Keys may be on a device. The configuration names the library that can ask it, or the directory of NSS.

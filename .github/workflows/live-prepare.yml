@@ -74,6 +74,9 @@ jobs:
         run: |
           set -euo pipefail
           python3 java-agent/acceptance/corpus/run.py --no-archive --prepare-only --app "$APP"
+          # A build tool fetches what runs the tests only when it runs some. With that in the archive, no later run depends on
+          # whether a repository in the Internet answers. What the tests say does not matter here.
+          python3 java-agent/acceptance/corpus/run.py --no-archive --skip-prepare --arm baseline --chosen --limit 600 --app "$APP" || true
           python3 java-agent/acceptance/corpus/prepared.py pack "$APP" "$RUNNER_TEMP/prepared"
       # The artifact has the name of the file.
       - name: Keep the archive

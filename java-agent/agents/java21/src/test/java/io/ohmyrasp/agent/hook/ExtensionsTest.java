@@ -9,6 +9,7 @@ import example.Tools;
 import io.ohmyrasp.agent.fake.FakeRequest;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
@@ -176,6 +177,19 @@ class ExtensionsTest extends ProgramTest {
     // Openfire says it like this.
     mayNotLoad("jar:" + target.resolve("lib/pears.jar").toUri() + "!/");
     assertEquals(List.of("run_script block", "run_script block", "run_script block"), events());
+  }
+
+  /** A framework for modules, such as OSGi, reads them from a stream and keeps them under names of its own. */
+  @Test
+  void aStrangerBringsNoModule() throws Exception {
+    byte[] his = library();
+    sends("stranger", his);
+    byte[] hers = library();
+    sends("ann", hers);
+    File kept = stored(his).toFile();
+    elsewhere(() -> refused(() -> OhMyRaspHooks.beforeClassLoader(kept)));
+    for (File each : List.of(stored(hers).toFile(), stored(library()).toFile())) elsewhere(() -> allowed(() -> OhMyRaspHooks.beforeClassLoader(each)));
+    assertEquals(List.of("run_script block", "run_script log"), events());
   }
 
   /** The classes may lie there one by one. */

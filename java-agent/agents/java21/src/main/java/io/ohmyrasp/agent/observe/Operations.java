@@ -525,10 +525,11 @@ public final class Operations {
     return place.regionMatches(true, 0, "ldap://", 0, 7) || place.regionMatches(true, 0, "ldaps://", 0, 8);
   }
 
-  /** A class loader is going to look for classes in {@code places}, one address or more. */
+  /** A class loader is going to look for classes in {@code places}, one address or file, or more. */
   public static void loader(Object places) {
     if (off() || places == null) return;
     for (Object place : places instanceof Object[] all ? all : new Object[] {places}) {
+      if (place instanceof File file && SentFile.at(file) instanceof SentFile sent) run(sent, false);
       String text = place == null ? "" : Ask.text(place);
       boolean isWithin = text.startsWith("jar:");
       if (isWithin) text = text.substring(4);

@@ -458,10 +458,10 @@ before the hooked code existed). `never`: not reported.
 | `org.hsqldb:hsqldb` | 2.7.4 | 34 |
 | `org.apache.derby:derby` | 10.10.2.0 | 74 |
 | `org.apache.derby:derby` | 10.17.1.0 | 73 |
-| `org.apache.felix:org.apache.felix.framework` | 4.6.1 | 4 |
-| `org.apache.felix:org.apache.felix.framework` | 7.0.5 | 5 |
-| `org.eclipse.platform:org.eclipse.osgi` | 3.12.100 | 16 |
-| `org.eclipse.platform:org.eclipse.osgi` | 3.18.600 | 16 |
+| `org.apache.felix:org.apache.felix.framework` | 4.6.1 | 5 |
+| `org.apache.felix:org.apache.felix.framework` | 7.0.5 | 6 |
+| `org.eclipse.platform:org.eclipse.osgi` | 3.12.100 | 17 |
+| `org.eclipse.platform:org.eclipse.osgi` | 3.18.600 | 17 |
 
 ## Versions with no hook
 

@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import tarfile
+import time
 from urllib.parse import quote
 
 NUMBERS = {"contentMaxAge": 1440, "metadataMaxAge": 1440}
@@ -84,7 +85,10 @@ def use(product):
     admin.post("/service/rest/internal/ui/upload/maven-releases", files={"asset0": ("site.war", "application/octet-stream", site), "asset0.classifier": "", "asset0.extension": "war", "asset1": ("shop.jar", "application/java-archive", library), "asset1.classifier": "classes",
                "asset1.extension": "jar", "groupId": "com.company", "artifactId": "site", "version": "1.0", "generate-pom": "true", "packaging": "war", "NX-ANTI-CSRF-TOKEN": "0.88713"}, says="success")
     assert admin.get("/repository/maven-releases/com/company/site/1.0/site-1.0.war").body == site
-    admin.get("/service/rest/repository/browse/files/docs/", says="Sons.html")
+    end = time.time() + 60
+    while "Sons.html" not in admin.get("/service/rest/repository/browse/files/docs/", expect=(200, 404)).text:  # It sorts in later what came.
+        assert time.time() < end, "the file is not shown"
+        time.sleep(1)
 
     product.does("finds files")
     for path in ("/search?q=shop", "/search?repository=files&sort=name&direction=desc", "/search?q=O'Brien+%26+Sons", "/search?maven.groupId=com.company*", "/components?repository=maven-releases", "/assets?repository=files"):
