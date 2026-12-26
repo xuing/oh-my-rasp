@@ -174,6 +174,45 @@ class CopyTest {
     }
   }
 
+  /** Mirth Connect compiles what somebody typed without the comment above it, behind functions of its own. */
+  @Test
+  void aProgramMayLeaveOutAComment() {
+    String code = "function greet(name) {\n  var words = String(name).split(/\\s+/);  // a < b\n  return \"It's \" + words.join(' ') + '; 50% off';\n}";
+    for (String comment : List.of("/** Says hello.\n    It's for every channel. */\n", "// Don't change \"it\n", "/* 5\" pipe */\n")) {
+      for (String script : List.of(code, "function own() { return globalMap; }\n" + code + "\nown();")) {
+        Seen.script(script).sends("form code", comment + code).byUser().isRecorded(Choice.WRITE_CODE);
+        Seen.script(script).sends("form code", comment + code).byStranger().isBlocked(Choice.WRITE_CODE);
+        Seen.script(script).sends("body", "<template><name>Ann's</name><code>" + (comment + code).replace("<", "&lt;") + "</code></template>").byUser().isRecorded(Choice.WRITE_CODE);
+      }
+    }
+  }
+
+  /** He asks for the same field in two places, and in one of them something is done with it. */
+  @Test
+  void anExpressionMayStandInSeveralPlaces() {
+    String field = "msg['PID']['PID.5'].toString()";
+    String step = "msg['PID']['PID.5'] = " + field + ".toUpperCase();";
+    String script = "function step1() {\n  " + step + "\n}\nfunction step2() {\n  mapping = " + field + ";\n}\n";
+    Seen.script(script).sends("body", "<steps><step>" + step + "</step><step>" + field + "</step></steps>").byUser().isRecorded(Choice.WRITE_CODE);
+    Seen.script(script).sends("body", "<steps><step>" + step + "</step><step>" + field + "</step></steps>").byStranger().isBlocked(Choice.WRITE_CODE);
+    for (String place : List.of("x = 5 + §", "x = §.length()", "x = a < § && b", "x = §[0]", "x = c ? § : 5")) Seen.script(place.replace("§", field)).sends("form field", field).byUser().isRecorded(Choice.WRITE_CODE);
+    for (String place : List.of("x = '§'", "x = 'a§b' + 5")) Seen.script(place.replace("§", "'; run(1); '")).sends("form field", "'; run(1); '").byUser().isBlocked(Choice.WRITE_CODE);
+  }
+
+  /** OpenRefine has the language in front of the script, with a sign behind it that also ends the program's own line. */
+  @Test
+  void aLineOfTheProgramMayEndAsHisTextBegins() {
+    for (String own : List.of("return value.strip()", "import re\nreturn re.sub('a', value.lower())")) {
+      String script = "def f(value, cell, cells, row):\n  " + own.replace("\n", "\n  ");
+      for (String prefix : List.of("jython:", "row):", "")) {
+        Seen.evaluate(Language.SCRIPT_HASH, script).sends("form expression", prefix + own).byUser().isRecorded(Choice.WRITE_CODE);
+        Seen.evaluate(Language.SCRIPT_HASH, script).sends("form expression", prefix + own).byStranger().isBlocked(Choice.WRITE_CODE);
+      }
+    }
+    // And the same at the end.
+    Seen.script("function run() {\n  show(a.load())\n}").sends("form expression", "{{ show(a.load()) }}").byUser().isRecorded(Choice.WRITE_CODE);
+  }
+
   /** Whoever fills in a value may not leave his place, however much of the script he wrote that way, and whoever he is. */
   @Test
   void aValueIsNoScript() {

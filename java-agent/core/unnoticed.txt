@@ -12,30 +12,7 @@
 
 # 1. The two sides are never equal.
 
-== Argument 0 is the program, so the script of a command is never argument 0.
-CommandLine.file: edge of script >= 0
-CommandLine.isScript: edge of script >= 0
-Commands.files: edge of line.script() < 0
-Commands.inScript: edge of option >= 0
-Start.isKnownAttack: edge of inline >= 0
-
-== The agent asks only about addresses of databases that begin with "jdbc:", so nothing else stands at their beginning.
-Database.decides: edge of equals >= 0
-Database.decides: edge of remote >= 0
-Database.isKnownAttack: edge of script >= 0
-
 == It stands behind something else, so it is never the first character of the text: behind the bracket or the signs that open it, behind "://", behind "eyJ", or behind where the search begins.
-Address.hostAt: edge of end < 0
-Address.hostStart: edge of user < 0
-Commands.word: edge of word.indexOf(',') > 0
-Lexer.hole: edge of end >= 0
-Lexer.literal: edge of end < 0
-Lexer.next: edge of end < 0
-Lexer.next: edge of end >= 0
-Lexer.template: edge of end < 0
-Part.isLinesOf: edge of end < 0
-Places.hasDirectories: edge of resolve(path).indexOf('/', 1) > 0
-Places.suffix: edge of stream > 0
 Written.isToken: edge of text.indexOf('.', from) > 0
 
 == A form of a text is added after the text itself, so its number is never 0.
@@ -51,9 +28,6 @@ Written.addSettings: edge of line < piece.to
 Index.isReadBetter: edge of at < from
 Index.isReadBetter: edge of ends[from] > end
 
-== At the end of packed bytes the JDK answers -1, and before it at least one byte.
-Decoded.unpacked: edge of (count = in.read(some)) > 0
-
 == At one of them stands a slash, the beginning of a comment or a value, and at the other a sign that sets or calls something.
 PageScript.runs: edge of from < last
 
@@ -68,59 +42,27 @@ Draft.Comparison.translation: edge of there < draft.size
 Index.explains: edge of line < to
 Lexer.template: edge of at < text.length()
 Part.each: edge of from < part.to
-Places.holdsPath: edge of at + 2 < text.length()
 Written.addMarkup: edge of at < piece.to
 Written.addSettings: edge of equals < end
 Written.takeApart: edge of from < to (2)
 
-== The token that begins where the part ends is not in the part, and what follows asks whether it is.
-Commands.decidedBy: edge of tokens.list().get(i).from() < part.to()
-Evaluate.makesCode: edge of tokens.list().get(i).from() < part.to()
-PageScript.runs: edge of token(i).from() < part.to()
-Query.runsCode: edge of list.get(i).from() < part.to()
-
 == The breakage does once more what was done: it cuts a text at its own length, moves an end to where it is, finds the same sign again, or adds the whole text as a piece of itself.
 Index.add: edge of text.length() > LONGEST
+Index.standTogether: edge of end < at
 WebPath.hasSegmentOfDots: edge of end > at
 Written.addPieces: edge of end - from < piece.to - piece.from
 Written.addSettings: edge of equals < line
 
-== The part begins with the name of the file, so it names no directory, and "/" alone is no private one.
-Places.namesPrivate: edge of part.from() >= name
-
-== Three signs that only fill up stand behind a single letter. That is less than a byte, and Java's decoder refuses it too.
-Decoded.base64: edge of padding < 3
-
-== The sum that follows makes no digit of character 127 either.
-Decoded.digit: edge of c > 127
-
 == The last four letters give the same number one by one as they do together.
 Hash.of: edge of at + 4 <= to
-
-== A zero is written as one byte, and both ways take that byte.
-Decoded.percent: edge of point < 0
 
 == Both halves of the question count a zero among the bytes that no text has.
 Decoded.text: edge of b >= 0
 
-== Two bytes are only the head that says how something was packed, with nothing behind it to unpack.
-Decoded.unpacked: edge of bytes.length > 2
-Decoded.unpacked: edge of bytes.length > 2 (2)
-
 == Character 128 is a control character: no letter, no digit, and no part of an address.
-Address.isNumeric: edge of host.charAt(i) < 128
 Markup.open: edge of c < 128
 Markup.readVerbatim: edge of c < 128
 WebPath.isAmbiguous: edge of letter < 128
-
-== 0.0.0.0 is in none of the private networks.
-Address.isPrivate: edge of number >= 0
-
-== What begins with the colon names no protocol, and both ways say so.
-Address.isOrdinary: edge of scheme > 0
-
-== What begins with a dot is no group of an address, whether it is read as four numbers or as one.
-Address.readGroups: edge of field.indexOf('.') >= 0
 
 == A segment that begins with a semicolon does not begin with a dot.
 WebPath.hasSegmentOfDots: edge of end < 0
@@ -141,9 +83,6 @@ Commands.inScript: edge of part.inKnown(script, 0) >= 0
 == A quote that is alone stands at the end of the script, so the part does not go on behind it.
 Commands.decidedBy: edge of to - from > 1
 
-== No sign that escapes stands in front of the token, or it would belong to it.
-Commands.escapesNext: edge of from > token.from()
-
 == Nothing stands behind it in his text, and nothing is found everywhere.
 Part.isMentioned: edge of end + 1 >= known.length()
 
@@ -153,17 +92,15 @@ Part.sent: edge of to > from
 == What is left of the part there is empty, and nothing decides nothing.
 Part.touches: edge of this.from < to
 
+== The sign there is one that both have in common, and the next question says so.
+Index.findMost: edge of before > from
+
 
 # 3. Only the time changes.
 
 == Nothing in the text was sent, so the search that is not left out finds nothing.
 Index.find: edge of folded.length() < STRETCH
-Index.findEach: edge of common > 0
 Index.search: edge of open < 0
-
-== A host with a letter that no address has is no address either way. The loop only finds that out sooner.
-Address.isNumeric: not host.charAt(i) != '%'
-Address.isNumeric: not i < host.length()
 
 == The second count finds this byte too, as a letter that stands for none, and is at least as strict.
 Decoded.text: edge of b >= (byte) 0xF5
@@ -179,9 +116,6 @@ Index.ready: edge of characters / 16 > stretches.length
 
 == The shortest of these names has seven characters, so one of six is compared in vain.
 KnownAttack.namesCallback: edge of at - from > 6
-
-== The shape of a query says whether one like it was judged before. When the shapes of two differ, both are judged.
-Tokens.dropRepeated: edge of before >= 0
 
 == A value that is looked at in one more place of a row says nothing new there.
 Index.Rows.isInside: edge of from + step <= row[1] + length
@@ -212,23 +146,14 @@ Tokens.all: another Author.UNKNOWN
 == The judge stops a known attack by itself and asks nobody whether he may decide it.
 Choice.KNOWN_ATTACK: another Data.MAY_NOT
 
-== There are no quotes in a filter of LDAP, so nobody asks how one is written between them.
-Language.LDAP: not false
-
 == The judge passes over what the program wrote and never asks what it may decide.
 Choice.when: another Action.ALLOW (3)
 
 == The variable gets another value before anybody reads this one.
 Judge.nobodyNames: not false
-Part.mark: not false
 
 == Only blanks and the last closing brace of a template stand behind the last token, and no rule asks about them.
 Tokens.insideOne: not false
-
-== Two quotes in a row end a text and begin another one, or stand for a quote in it. What stands outside of the texts is the same, and an expression is judged by nothing else.
-Language.<init>: not code.doubled
-Language.EXPRESSION: not false
-Language.EXPRESSION_DOUBLED: not true
 
 == A quote that stands alone in its line says nothing in a page, neither as a sign nor as text.
 Lexer.literal: another Kind.SYMBOL
@@ -258,44 +183,18 @@ Judge.asked: not false (4)
 
 # 5. The verdict changes only for something that does nothing.
 
-== Derby knows the property by its name in small letters only, so another spelling sets nothing.
-Query.runsCode: not true
-
-== No database takes a statement that begins like this.
-Query.isKnownAttack: edge of text.indexOf(".exec") < 0
-Query.isKnownAttack: edge of text.indexOf("://") < 0
-
 == A shell opens this place only behind < or >, so a script that begins with it opens nothing.
 KnownAttack.isReverseShell: edge of script.indexOf("/dev/tcp/") < 0
 KnownAttack.isReverseShell: edge of script.indexOf("/dev/udp/") < 0
 
-== Nothing answers at port 0.
-Connect.isOpenTo: edge of request.port() > 0
-
-== Only a host that is no address begins with a colon in its plain form, and a program does not get there.
-Address.withPlainHost: edge of plain.indexOf(':') < 0
-
-== An address of an object begins with a protocol, so what begins with a colon leads nowhere.
-Database.optionDecides: edge of value.indexOf(':') > 0
-
-== No archive is called "", so no place begins with "!/".
-Include.decidedBy: edge of archive > 0
-
 == Who writes the "!/" as well still names only something in the archive that the program chose.
 Include.decidedBy: edge of part.from() > archive
-
-== A host that begins with the name of a zone is no address, and nobody gets anywhere with it.
-Address.plain: edge of zone > 0
 
 == No parser takes a document with a CDATA section that does not end.
 Written.addMarkup: edge of close < piece.to
 
-== What the text has in common with the sent one is found from its second stretch on. Only a row of one sign has no second one, and it says nothing.
-Operand.findShared: edge of from < 0
-
 == Two sent texts explain the operand equally well. When the chosen one does not block, each is asked by itself, so it is blocked either way, and only the reason that the report names can be another one.
 Index.addClimb: edge of now.end.weight() > old.end.weight()
-Index.whole: edge of input.weight() <= best.weight()
 
 == The limit moves by one step, and it only has to be somewhere near: a name in DNS has at most 253 characters, unpacking stops 4 KB later, and a text is decoded once more or takes the last room.
 Address.isMoreThanHost: edge of from > least
@@ -311,6 +210,7 @@ Index.explains: edge of ++lines > LINES
 Index.explains: edge of left > 0
 Index.isPiece: edge of 4 * length(value) <= 3 * sourceOf(value).text().length()
 Index.setOwn: edge of statements.size() < STATEMENTS
+Index.standTogether: edge of end + last.length() - at <= 2 * (to - from)
 Lexer.isLost: edge of misses > MOST
 Lexer.next: edge of within > MOST
 Part.isNoise: edge of known.length() < SURE
@@ -322,7 +222,6 @@ Written.takeApart: edge of to - from <= CHANGED (2)
 
 == A browser runs nothing of a script in which a quote follows a text at once.
 Language.PAGE: another Use.VALUES
-Language.PAGE: not false
 
 == Nobody calls a pattern or sets it to something, so a page may take it for a word.
 Lexer.next: another Kind.TEXT
@@ -335,10 +234,6 @@ Commands.begin: returns 0 for 0
 
 
 # 6. The place is wrong, so a test that notices the breakage would hold on to the mistake.
-
-== &#0; and \u0000 stay as they are, although a program that reads them gets a zero. The breakage reads them.
-Decoded.unicode: edge of point > 0
-Decoded.unicode: edge of point > 0 (2)
 
 == The name of a program with one letter, such as w, is found neither in the request nor in the code. The breakage finds it.
 Operand.find: edge of text.length() > 1

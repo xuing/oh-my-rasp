@@ -11,6 +11,7 @@ import io.ohmyrasp.agent.core.Part;
 import io.ohmyrasp.agent.core.Query;
 import io.ohmyrasp.agent.core.Request.Caller;
 import io.ohmyrasp.agent.core.Request.Cause;
+import io.ohmyrasp.agent.core.UseFile;
 import io.ohmyrasp.agent.core.Verdict;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import io.ohmyrasp.agent.hook.ServedRequest;
@@ -141,7 +142,7 @@ public final class Arrivals {
     /** The head of a request for the messages that follow it, without what it says of its own body. */
     static byte[] opening(byte[] head) {
       var kept = new StringBuilder();
-      for (String line : new String(head, StandardCharsets.ISO_8859_1).split("\r?\n")) {
+      for (String line : Arrival.LINES.split(new String(head, StandardCharsets.ISO_8859_1))) {
         String name = line.substring(0, Math.max(line.indexOf(':'), 0)).trim().toLowerCase(Locale.ROOT);
         boolean isOfBody = name.equals("transfer-encoding") || name.startsWith("content-") && line.indexOf(Grpc.TYPE) < 0;
         if (!line.isEmpty() && !isOfBody && kept.length() + line.length() < MOST_KEPT) kept.append(line).append("\r\n");
@@ -603,6 +604,8 @@ public final class Arrivals {
     Arrival served = served(ServedRequest.object());
     Sent first = null;
     Verdict most = Verdict.NOTHING;
+    // Whoever says the name of the file may have asked for this, although he decided nothing.
+    String file = operation instanceof UseFile used ? nameAround(used.path(), used.path().length()) : "";
     var asking = new LinkedHashMap<Sent, Verdict>();
     long now = System.nanoTime();
     for (Arrival each : lately()) {
@@ -616,6 +619,7 @@ public final class Arrivals {
         if (each == served && serving.active()) Inputs.of(serving).caller();
         asked = Judge.asked(message = texts, operation, false);
       }
+      if (asked.choice() == null && !file.isEmpty() && message.brought(file)) asking.put(message, asked);
       if (asked.choice() == null || isDraft(each, asked, seen)) continue;
       // Every machine calls itself localhost. A message that has the name too, and no more of the address, asked for nothing.
       if (asked.action() == Action.RECORD && asked.choice() == Choice.CONNECT_INSIDE && Address.isInside(asked.part())) continue;
@@ -639,21 +643,31 @@ public final class Arrivals {
    * One of those who may not ask for {@code operation} and chose something in it that others did not say, or null when there is
    * none. Then the program does it for the one who sent {@code message}, whom it let in.
    *
-   * <p>Whoever names the same file or server as he does chose nothing. Of a script he must have written what stands beside it,
-   * too, because somebody may have filled in a place there. People keep a piece of a question under a name, and leave a place
-   * open for it in another one, so of a question everybody whom the program let in may have written a piece.
+   * <p>Whoever names the same file or server as he does chose nothing, and neither does whoever says a word of its name. Of a
+   * script he must have written what stands beside it, too, because somebody may have filled in a place there. People keep a piece
+   * of a question under a name, and leave a place open for it in another one, so of a question everybody whom the program let in
+   * may have written a piece.
    */
   private static Sent notExcused(Operation operation, Map<Sent, Verdict> asking, Sent message) {
     Verdict question = asking.get(message);
     BiPredicate<String, Part> isExcused = (text, part) -> {
       String piece = text.substring(part.from(), part.to());
       if (operation instanceof Query) return part.from() >= question.from() && part.from() <= question.to() && isLetIn(asking.keySet(), piece);
-      return operation.isCode(operation.texts().indexOf(text)) ? message.index().explains(text, part.from(), part.to()) : message.brought(piece);
+      return operation.isCode(operation.texts().indexOf(text)) ? message.index().explains(text, part.from(), part.to()) : message.brought(piece) || message.brought(nameAround(text, part.to()));
     };
     for (Map.Entry<Sent, Verdict> each : asking.entrySet()) {
       if (each.getValue().action() == Action.BLOCK && Judge.asked(each.getKey(), operation, false, isExcused).action() == Action.BLOCK) return each.getKey();
     }
     return null;
+  }
+
+  /** The whole name in a path that stands around {@code at}. */
+  private static String nameAround(String path, int at) {
+    int from = at;
+    int to = at;
+    while (from > 0 && path.charAt(from - 1) != '/' && path.charAt(from - 1) != '\\') from--;
+    while (to < path.length() && path.charAt(to) != '/' && path.charAt(to) != '\\') to++;
+    return path.substring(from, to);
   }
 
   private static boolean isLetIn(Set<Sent> senders, String piece) {

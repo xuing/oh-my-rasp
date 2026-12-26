@@ -26,7 +26,7 @@ public record Include(String location, String base, boolean definition) implemen
     if (definition && remote && Address.isOrdinary(location) && !Address.isInside(Address.host(location))) return null;
     // Only the program knows what is in its archives. It keeps copies there of what documents call by a public name.
     int archive = location.lastIndexOf("!/");
-    if (archive > 0 && !remote && (part.known() == null || part.from() > archive)) return null;
+    if (archive != -1 && !remote && (part.known() == null || part.from() > archive)) return null;
     return Choice.READ_ELSEWHERE;
   }
 

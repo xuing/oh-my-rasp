@@ -20,7 +20,10 @@ public final class Address {
   /** A name and a password in front of the host. */
   private static final Pattern USER = Pattern.compile("[^/?#\\\\]*@");
   private static final Pattern HOST = Pattern.compile("\\[[^\\]]*]?|[^/?#\\\\:]*");
+  private static final Pattern OUTER_COLONS = Pattern.compile("^:|:$");
   private static final Pattern GROUPS = Pattern.compile("[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){7}");
+  /** What may be an address, with digits of any language. The name of a network may stand behind it. */
+  private static final Pattern NUMBERS = Pattern.compile("(?s)[0-9a-fA-FxX.:\\[\\]\\x80-\\uffff]*+(?:%.*)?");
 
 
   private Address() {}
@@ -43,7 +46,7 @@ public final class Address {
   /** Whether the location is fetched the way documents are. */
   static boolean isOrdinary(String url) {
     int scheme = url.indexOf(':');
-    return scheme > 0 && EXPECTED.contains(url.substring(0, scheme).toLowerCase(Locale.ROOT));
+    return scheme != -1 && EXPECTED.contains(url.substring(0, scheme).toLowerCase(Locale.ROOT));
   }
 
   /** Whether it is the place of a file on this machine. */
@@ -152,12 +155,12 @@ public final class Address {
     int[] groups = groups(name);
     if (groups != null) return groups[0] >>> 6 == 0xFE80 >>> 6 || name.equals("0:0:0:0:0:0:0:1") || name.equals("0:0:0:0:0:0:0:0");
     long number = number(name);
-    return number >= 0 && (number >>> 24 == 0 || number >>> 24 == 127);
+    return number >>> 24 == 0 || number >>> 24 == 127;
   }
 
   /** Whether the host is an address and not a name. */
   public static boolean isNumeric(String host) {
-    for (int i = 0; i < host.length() && host.charAt(i) != '%'; i++) if (host.charAt(i) < 128 && "0123456789abcdefABCDEFxX.:[]".indexOf(host.charAt(i)) < 0) return false;
+    if (!NUMBERS.matcher(host).matches()) return false;
     String name = plain(host);
     return number(name) >= 0 || groups(name) != null;
   }
@@ -175,7 +178,7 @@ public final class Address {
     int[] groups = groups(name);
     if (groups != null) return groups[0] >>> 9 == 0xFC00 >>> 9;
     long number = number(name);
-    return number >= 0 && (number >>> 24 == 10 || number >>> 20 == 0xAC1 || number >>> 16 == 0xC0A8 || number >>> 22 == 0x191);
+    return number >>> 24 == 10 || number >>> 20 == 0xAC1 || number >>> 16 == 0xC0A8 || number >>> 22 == 0x191;
   }
 
   /**
@@ -186,8 +189,7 @@ public final class Address {
     if (host.isEmpty()) return host;
     String name = Normalizer.normalize(host, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT).replace('\u3002', '.');
     if (name.startsWith("[")) name = name.substring(1, name.length() - (name.endsWith("]") ? 1 : 0));
-    int zone = name.indexOf('%');
-    if (zone > 0 && name.indexOf(':') >= 0) name = name.substring(0, zone);
+    if (name.contains(":")) name = name.split("%", 2)[0];
     if (name.endsWith(".")) name = name.substring(0, name.length() - 1);
     int[] groups = groups(name);
     long number = groups == null ? number(name) : inside(groups);
@@ -211,7 +213,7 @@ public final class Address {
     String plain = plain(host);
     // Every number is an address, and small ones lead nowhere.
     if (!isUrl && plain.startsWith("0.") && !plain.equals("0.0.0.0")) return text;
-    return text.substring(0, from) + (plain.indexOf(':') < 0 ? plain : '[' + plain + ']') + text.substring(from + host.length());
+    return text.substring(0, from) + (plain.contains(":") ? '[' + plain + ']' : plain) + text.substring(from + host.length());
   }
 
   /** The IPv4 address that an IPv6 address stands for, or -1. */
@@ -229,10 +231,12 @@ public final class Address {
   private static int[] groups(String address) {
     int last = address.lastIndexOf(':') + 1;
     if (last == 0) return null;
-    long number = address.indexOf('.', last) < 0 ? -1 : number(address.substring(last));
+    long number = address.indexOf('.', last) == -1 ? -1 : number(address.substring(last));
     String all = number < 0 ? address : address.substring(0, last) + Long.toHexString(number >>> 16) + ':' + Long.toHexString(number & 0xFFFF);
     long missing = 8 - Arrays.stream(all.split(":")).filter(group -> !group.isEmpty()).count();
-    all = all.replaceFirst("::", ":0".repeat((int) Math.max(0, missing)) + ':').replaceAll("^:|:$", "");
+    int gap = all.indexOf("::");
+    if (gap >= 0) all = all.substring(0, gap) + ":0".repeat((int) Math.max(0, missing)) + all.substring(gap + 1);
+    all = OUTER_COLONS.matcher(all).replaceAll("");
     return GROUPS.matcher(all).matches() ? Arrays.stream(all.split(":")).mapToInt(group -> Integer.parseInt(group, 16)).toArray() : null;
   }
 

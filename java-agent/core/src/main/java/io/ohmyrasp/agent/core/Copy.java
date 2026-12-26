@@ -173,6 +173,9 @@ final class Copy {
     int from = program.places[first.here];
     int to = program.places[last.end() - 1] + 1;
     if (!mayPick.test(program.text, input, from, to)) return;
+    // A line of the program may end with the same sign as what stands in front of his script.
+    int rest = program.end(first.here) - first.here;
+    if (first.here > program.begin(first.here) && rest < Math.min(Operand.STRETCH, first.size) && sent.end(first.there + rest - 1) > first.there + rest) from = program.places[first.here + rest];
     int begin = program.begin(first.here);
     int end = program.end(last.end() - 1);
     if (isVersion && last.end() > program.end(first.here) && sent.begin(first.there) < first.there) from = program.places[begin];

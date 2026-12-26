@@ -8,24 +8,24 @@ import java.util.List;
  */
 public enum Language {
   /** SQL whose dialect is not known, or one where a backslash is an ordinary character. */
-  SQL(Use.VALUES, "'\"`", List.of(""), true, -1, List.of("--", "/*"), "$"),
+  SQL(Use.VALUES, "'\"`", List.of(""), -1, List.of("--", "/*"), "$"),
   /** SQL where a backslash escapes, as in MySQL. */
-  SQL_BACKSLASH(Use.VALUES, "'\"`", List.of(""), true, '\\', List.of("--", "#", "/*"), "$"),
+  SQL_BACKSLASH(Use.VALUES, "'\"`", List.of(""), '\\', List.of("--", "#", "/*"), "$"),
   /** A filter for a directory. Only parentheses, the star and the backslash mean anything inside a value. */
-  LDAP(Use.VALUES, "", List.of(""), false, -1, List.of(), " !#$%&'+,-./:;<>?@[]^`{|}~\""),
-  XPATH(Use.VALUES, "'\"", List.of(""), false, -1, List.of(), "-"),
+  LDAP(Use.VALUES, "", List.of(""), -1, List.of(), " !#$%&'+,-./:;<>?@[]^`{|}~\""),
+  XPATH(Use.VALUES, "'\"", List.of(""), -1, List.of(), "-"),
   /** Expression languages. They compute values. */
-  EXPRESSION(Use.VALUES, "'\"`", List.of("`", "\""), false, '\\', List.of("//", "/*"), "$"),
+  EXPRESSION(Use.VALUES, "'\"`", List.of("`", "\""), '\\', List.of("//", "/*"), "$"),
   /** Expressions that write a quote twice and take a backslash for a letter, as in Spring. */
-  EXPRESSION_DOUBLED(Use.VALUES, "'\"", List.of(""), true, -1, List.of(), "$"),
+  EXPRESSION_DOUBLED(Use.VALUES, "'\"", List.of(""), -1, List.of(), "$"),
   /** Programming languages. Running code is what their engines are for. Code may stand between backquotes, or in double quotes as in Groovy. */
-  SCRIPT(Use.LINES, "'\"`", List.of("`", "\"/"), false, '\\', List.of("//", "/*"), "$"),
+  SCRIPT(Use.LINES, "'\"`", List.of("`", "\"/"), '\\', List.of("//", "/*"), "$"),
   /** Those in which a hash sign begins a comment, as in Python, which has no code in texts, and Ruby, which has. */
-  SCRIPT_HASH(Use.LINES, "'\"`", List.of("", "\"`/"), false, '\\', List.of("#"), "$"),
+  SCRIPT_HASH(Use.LINES, "'\"`", List.of("", "\"`/"), '\\', List.of("#"), "$"),
   /** What a browser runs. A text in quotes ends with its line. */
-  PAGE(Use.VALUES, "'\"`", List.of(""), false, '\\', List.of("//", "<!--", "/*"), "$"),
+  PAGE(Use.VALUES, "'\"`", List.of(""), '\\', List.of("//", "<!--", "/*"), "$"),
   /** What a compiler makes a class of. It may have as many lines as the program itself. */
-  JAVA(Use.LINES, "'\"", List.of(""), false, '\\', List.of("//", "/*"), "$"),
+  JAVA(Use.LINES, "'\"", List.of(""), '\\', List.of("//", "/*"), "$"),
   /** Text for a reader with expressions in it, each behind a dollar or a hash sign, or in a tag such as {@code <% %>}. */
   TEMPLATE(EXPRESSION, List.of("", "'\"`"), "$!{", "${", "#{", "<%", "$!", "$", "#@", "#"),
   /** The same with the other kind of expressions, as in Velocity. A text in double quotes is a template of its own there. */
@@ -35,10 +35,10 @@ public enum Language {
   /** Text with expressions behind an at sign. */
   TEMPLATE_AT(EXPRESSION, List.of(""), "@{", "@"),
   /** A POSIX shell. */
-  SHELL(Use.COMMANDS, "'\"", List.of("\""), false, '\\', List.of("#"), "/.-+:=,@%^~*?[]{}!"),
-  POWERSHELL(Use.COMMANDS, "'\"", List.of("\""), true, '`', List.of("#"), "/.-+:=,@%^~*?[]{}!\\"),
+  SHELL(Use.COMMANDS, "'\"", List.of("\""), '\\', List.of("#"), "/.-+:=,@%^~*?[]{}!#"),
+  POWERSHELL(Use.COMMANDS, "'\"", List.of("\""), '`', List.of("#"), "/.-+:=,@%^~*?[]{}!#\\"),
   /** The command interpreter of Windows. */
-  WINDOWS_SHELL(Use.COMMANDS, "\"", List.of(""), false, '^', List.of(), "/.-+:=,@~*?[]{}!'$\\#`");
+  WINDOWS_SHELL(Use.COMMANDS, "\"", List.of(""), '^', List.of(), "/.-+:=,@~*?[]{}!'$\\#`");
 
   /** What a text in the language is: something with values in it, the lines of a program, commands, or text for a reader. */
   enum Use { VALUES, LINES, COMMANDS, TEXT }
@@ -51,8 +51,6 @@ public enum Language {
    * this, so there may be more than one answer. Then a text is read in each of these ways.
    */
   final List<String> expands;
-  /** Whether a doubled quote stands for the quote itself. */
-  final boolean doubled;
   /** What takes away what the next character means, or -1. */
   final int escape;
   /** What begins a comment. One that begins with {@code /*} goes on until it is closed, and any other to the end of its line. */
@@ -62,11 +60,10 @@ public enum Language {
   /** What may stand in front of an expression in a text. One that begins like another stands before it. */
   final String[] signs;
 
-  Language(Use use, String quotes, List<String> expands, boolean doubled, int escape, List<String> comments, String wordExtras, String... signs) {
+  Language(Use use, String quotes, List<String> expands, int escape, List<String> comments, String wordExtras, String... signs) {
     this.use = use;
     this.quotes = quotes;
     this.expands = expands;
-    this.doubled = doubled;
     this.escape = escape;
     this.comments = comments;
     this.wordExtras = wordExtras;
@@ -75,7 +72,7 @@ public enum Language {
 
   /** @param code what the expressions in the text are written in */
   Language(Language code, List<String> expands, String... signs) {
-    this(Use.TEXT, code.quotes, expands, code.doubled, code.escape, code.comments, code.wordExtras, signs);
+    this(Use.TEXT, code.quotes, expands, code.escape, code.comments, code.wordExtras, signs);
   }
 
   /** Whether running code is what an engine for the language is there for. Whoever wrote a text in it may have asked for that. */
@@ -83,7 +80,12 @@ public enum Language {
     return this == SCRIPT || this == SCRIPT_HASH;
   }
 
-  /** The same between two quotes. A shell takes all as it is between single ones, and that of Windows between any. */
+  /** Whether a doubled quote stands for the quote itself. In an expression it does not matter whether that is one text or two. */
+  boolean doublesQuotes() {
+    return this == SQL || this == SQL_BACKSLASH || this == POWERSHELL;
+  }
+
+  /** The sign that escapes between two quotes, or -1. A shell takes all as it is between single ones, and that of Windows between any. */
   int escapeIn(char quote) {
     return use == Use.COMMANDS && (quote == '\'' || this == WINDOWS_SHELL) ? -1 : escape;
   }
@@ -94,6 +96,7 @@ public enum Language {
   }
 
   boolean inWord(char c) {
-    return Part.isWordCharacter(c) || wordExtras.indexOf(c) >= 0;
+    // A directory knows no signs outside of ASCII, so a curved apostrophe or a full-width bracket is a letter like any other.
+    return Part.isWordCharacter(c) || wordExtras.indexOf(c) >= 0 || this == LDAP && c > '~';
   }
 }

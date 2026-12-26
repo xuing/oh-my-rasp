@@ -39,7 +39,7 @@ final class Decoded {
       int first = octet(text, escape);
       int size = first < 0xC2 || first > 0xF4 ? 1 : first < 0xE0 ? 2 : first < 0xF0 ? 3 : 4;
       int point = size == 1 ? first : letter(text, escape, first, size);
-      if (point < 0) {
+      if (point == -1) {
         point = first;
         size = 1;
       }
@@ -71,7 +71,7 @@ final class Decoded {
 
   /** Some servers work out a digit without a look at whether it is one. Jetty took {@code %2>} for a dot for years. */
   private static int digit(char c) {
-    int digit = c > 127 ? -1 : (c & 31) + (c >> 6) * 25 - 16;
+    int digit = (c & 31) + (c >> 6) * 25 - 16;
     return digit < 16 ? digit : -1;
   }
 
@@ -116,7 +116,7 @@ final class Decoded {
   static String base64(String text) {
     String letters = BLANKS.matcher(text).replaceAll("").replace('-', '+').replace('_', '/');
     // One character alone says less than a byte, and a short word is a word.
-    if (letters.length() % 4 == 1 || letters.length() < 8 && letters.indexOf('=') < 0) return null;
+    if (letters.length() % 4 == 1 || letters.length() < 8 && !letters.contains("=")) return null;
     byte[] bytes;
     try {
       bytes = Base64.getDecoder().decode(letters);
@@ -132,8 +132,8 @@ final class Decoded {
    * what it has to know in an address, packed and without the head that says so.
    */
   private static byte[] unpacked(byte[] bytes) {
-    boolean isGzip = bytes.length > 2 && bytes[0] == 0x1F && bytes[1] == (byte) 0x8B;
-    boolean isZlib = bytes.length > 2 && bytes[0] == 0x78 && (0x7800 | bytes[1] & 0xFF) % 31 == 0;
+    boolean isGzip = bytes.length > 1 && bytes[0] == 0x1F && bytes[1] == (byte) 0x8B;
+    boolean isZlib = bytes.length > 1 && bytes[0] == 0x78 && (0x7800 | bytes[1] & 0xFF) % 31 == 0;
     // The first bits say in which way it was packed, and two of the four ways are for text.
     boolean isBare = bytes.length >= LEAST_PACKED && (bytes[0] >> 1 & 3) % 3 != 0;
     var whole = new ByteArrayOutputStream();
@@ -144,7 +144,7 @@ final class Decoded {
     var inflater = new Inflater(!isZlib);
     try (InputStream in = isGzip ? new GZIPInputStream(packed) : new InflaterInputStream(packed, inflater)) {
       byte[] some = new byte[4096];
-      for (int count; whole.size() < most && (count = in.read(some)) > 0; ) whole.write(some, 0, count);
+      for (int count; whole.size() < most && (count = in.read(some)) != -1; ) whole.write(some, 0, count);
     } catch (IOException somethingElse) {
       // It only looks like that, or the end is missing.
     } finally {
