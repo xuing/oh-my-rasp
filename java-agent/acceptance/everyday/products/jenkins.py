@@ -51,6 +51,20 @@ Jenkins-Version: 2.479.1
 Support-Dynamic-Loading: true
 """
 
+# What a robot sends that keeps the jobs of the company in files, another word for one in there, and what each of them says at its end.
+ROBOT = {
+    "cups": ("""<?xml version="1.0" encoding="utf-8"?>
+<project><description>Made by a robot</description><assignedNode>built-in</assignedNode><canRoam>false</canRoam><builders><hudson.tasks.Shell><command>#!/bin/bash -e
+rm -f *.txt
+for each in one two; do echo "$each cup" &gt; "$each.txt"; done
+for each in *.txt; do mv "$each" "$(basename "$each" .txt)-$(date +%Y).txt"; done
+echo "$(ls | wc -l) files are done"</command></hudson.tasks.Shell></builders></project>""", b"cup", b"mug", "2 files are done"),
+    "greets": ("""<?xml version="1.0" encoding="utf-8"?>
+<flow-definition><definition class="org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition"><script>node('built-in') {
+  def who = sh(returnStdout: true, script: 'echo fry').trim()
+  echo "it's ${who.toUpperCase()}; ${who.length()} letters"
+}</script><sandbox>true</sandbox></definition></flow-definition>""", b"fry", b"amy", "; 3 letters")}
+
 
 def login(product, name, password):
     user = product.user()
@@ -267,6 +281,14 @@ def use(product):
     program.post("/createItem?name=copied", data=program.get("/job/shell/config.xml").body, headers={"Content-Type": "application/xml"})
     program.post("/scriptText", form={"script": "println Jenkins.get().items.collect { it.name }"}, says="copied")
     program.post("/job/copied/doDelete", expect=302)
+    # Finding 51: the texts in quotes in these scripts hold commands and calls. Jenkins gives a job back with other signs for the quotes.
+    for name, (text, word, other, says) in ROBOT.items():
+        sent = text.encode()
+        for made in (name, name + "-again"):
+            program.post(f"/createItem?name={made}", data=sent, headers={"Content-Type": "application/xml"})
+            program.post(f"/job/{made}/build", expect=201)
+            finished(product, program, made, 1, says)
+            sent = program.get(f"/job/{made}/config.xml").body.replace(word, other)
     program.get("/api/json?tree=jobs[name,lastBuild[number,result]]", says="git-by-name")
     user.get("/logout", expect=302)
     user.get("/job/shell/", expect=403)

@@ -26,6 +26,19 @@ println name.toUpperCase() + new Date().format('yyyy')
 |O'Brien's tea|< 5; 50% off -- ${1+1} #{x} | SELECT 1
 """
 
+# Most pages that are little programs begin with the first of them, so with a brace.
+PROGRAM = """{{velocity}}
+#set ($link = "$doc.getURL('view')?name=Ann&cups=2")
+#set ($hello = "It's $escapetool.xml($doc.fullName)")
+$hello, [[once more>>url:$link]]
+{{/velocity}}
+
+{{groovy}}
+def found = services.query.xwql("where doc.space = 'Tea'").execute()
+println "${found.size()} pages, it's ${new Date().format('yyyy')}"
+{{/groovy}}
+"""
+
 
 def use(product):
     database = product.machine("database", "postgres:18-alpine", env={"POSTGRES_USER": "wiki", "POSTGRES_PASSWORD": "company-1", "POSTGRES_DB": "xwiki", "POSTGRES_INITDB_ARGS": "--encoding=UTF8 --locale-provider=builtin --locale=C.UTF-8"})
@@ -57,6 +70,10 @@ def use(product):
     # Her page asks the wiki something, and the wiki puts the beginning of the statement in front of that.
     admin.post("/bin/preview/Tea/WebHome", form={"form_token": word(admin), "title": "Tea & cups", "content": product.typed(PAGE), "syntaxId": "xwiki/2.1", "action_preview": "Preview"}, says="IT'S 2 O'CLOCK")
     admin.post("/bin/save/Tea/WebHome", form={"form_token": word(admin), "title": "Tea & cups", "content": product.typed(PAGE), "syntaxId": "xwiki/2.1", "comment": "It's a < b", "action_save": "Save & View", "xredirect": ""}, expect=302)
+    # Finding 51: the texts in quotes in these scripts hold calls.
+    form = {"form_token": word(admin), "title": "Its programs", "content": product.typed(PROGRAM), "syntaxId": "xwiki/2.1"}
+    admin.post("/bin/preview/Tea/Program", form={**form, "action_preview": "Preview"}, says="pages, it's 20")
+    admin.post("/bin/save/Tea/Program", form={**form, "comment": "", "action_save": "Save & View", "xredirect": ""}, expect=302)
     page = b"<page xmlns='http://www.xwiki.org'><title>It's a program</title><syntax>xwiki/2.1</syntax><content>{{velocity}}$xwiki.version{{/velocity}} a &lt; b; SELECT 1 -- x</content></page>"
     admin.put("/rest/wikis/xwiki/spaces/Tea/pages/Cups", data=page, headers={"Content-Type": "application/xml", "XWiki-Form-Token": word(admin)}, says="It's a program")
 
@@ -65,6 +82,7 @@ def use(product):
     for name in ("O'Brien", "a < b; 50% off -- ${1+1} #{x}", "<b>Ann</b>", "$xwiki.version #set ($a = 1)", "count(*) is slow, or 1 = 1"):
         guest.get("/bin/view/Tea/?" + urlencode({"name": name}), says="2 of us sell tea")
     guest.get("/bin/view/Tea/Cups", says="18.4")
+    guest.get("/bin/view/Tea/Program?name=Leela", says="pages, it's 20")
     guest.get("/bin/view/Tea/It's%20not%20here%3C5", expect=404)
     guest.get("/bin/get/Tea/WebHome?outputSyntax=plain", says="IT'S 2 O'CLOCK")
 
