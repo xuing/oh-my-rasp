@@ -229,6 +229,33 @@ class RequestBodyTest {
   }
 
   @Test
+  void jsonMayBeInAnyEncodingToo() {
+    for (String json : new String[] {"{\"a\": \"\u8336\"}", "\"\u8336 and cups\"", " [1]"}) {
+      for (Charset charset : new Charset[] {StandardCharsets.UTF_16BE, StandardCharsets.UTF_16LE}) {
+        byte[] bytes = json.getBytes(charset);
+        assertEquals(json, RequestBodySnapshot.of(bytes, null).text(), json + " in " + charset);
+      }
+    }
+  }
+
+  /** Neo4j's page in the browser sends messages like this, and so does whatever Java writes with {@code writeUTF}. */
+  @Test
+  void aTextBehindItsLengthIsStillAText() {
+    byte[] text = "ask http://shop.example/tea".getBytes(StandardCharsets.UTF_8);
+    for (int length = 1; length < 256; length++) {
+      if (length == '"') continue;
+      for (int first : new int[] {0, length}) {
+        byte[] message = new byte[text.length + 2];
+        message[0] = (byte) first;
+        message[1] = (byte) (length - first);
+        System.arraycopy(text, 0, message, 2, text.length);
+        String read = RequestBodySnapshot.of(message, null).text();
+        assertTrue(read.contains("http://shop.example/tea"), first + " " + (length - first) + " gave " + read);
+      }
+    }
+  }
+
+  @Test
   void aLineOfDashesInAFileIsContent() {
     String sql = "-- a comment\n--\n--- another\nselect 1;\n--x\nname without end";
     assertTrue(multipart(form("name=\"f\"\r\n\r\n" + sql, "name=\"g\"\r\n\r\nv"), 3).get("f").contains(sql));
