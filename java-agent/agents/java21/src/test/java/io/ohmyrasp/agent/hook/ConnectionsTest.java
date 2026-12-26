@@ -529,6 +529,20 @@ class ConnectionsTest extends ProgramTest {
     assertEquals(List.of("query_grammar " + (isAllowed ? "log" : "block")), events());
   }
 
+  /** Somebody saves a question and shows the answer to everybody. The thread that works for a guest then asks what she wrote. */
+  @Test
+  void aGuestMayLookAtWhatSomebodyElseSaved() {
+    for (Class<?> each : List.of(Symbol.class, Var.class, common__init.class)) Login.defined(each.getClassLoader(), each.getName().replace('.', '/'));
+    arrives("array", posts("/questions", "{\"query\": \"select plum from garden where ripe = {{ripe}}\"}"));
+    arrives("array", "GET /shown/7?ripe=1 HTTP/1.1\r\nHost: shop\r\n\r\n");
+    Executable asks = () -> asks("select plum from garden where ripe = 1");
+    CompletableFuture.runAsync(() -> Var.with(null, () -> allowed(asks))).join();
+    // What this thread read last came from him.
+    arrives("array", posts("/ask", "{\"query\": \"select pear from garden where ripe = 1\"}"));
+    Var.with(null, () -> refused(() -> asks("select pear from garden where ripe = 1")));
+    assertEquals(List.of("query_grammar log", "query_grammar block"), events());
+  }
+
   private static String posts(String page, String json) {
     return "POST " + page + " HTTP/1.1\r\nHost: shop\r\nContent-Type: application/json\r\nContent-Length: " + json.length() + "\r\n\r\n" + json;
   }

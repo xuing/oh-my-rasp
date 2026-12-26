@@ -341,12 +341,21 @@ final class Arrival extends Sent {
     Caller client = known();
     // Where this thread serves a request, the login speaks of the one who sent that. Where it does not, it may still know
     // somebody for whom it worked before, so what was said of this message counts more.
-    if (client == Caller.NOT_KNOWN && answered == null && ServedRequest.object() == null) client = Login.caller(null);
+    if (client == Caller.NOT_KNOWN && answered == null && ServedRequest.object() == null) client = ofThisThread();
     if (client == Caller.NOT_KNOWN) {
       awaitLogin();
       client = known();
     }
     return orBySecret(client);
+  }
+
+  /**
+   * What the login says of whoever this thread works for. A guest may have asked for a page on which somebody else shows what
+   * she wrote in this message, and then it is no word about her. Only what this thread read last is what it works on.
+   */
+  private Caller ofThisThread() {
+    Caller client = Login.caller(null);
+    return client == Caller.STRANGER && Arrivals.here() != this ? Caller.NOT_KNOWN : client;
   }
 
   private Caller known() {
