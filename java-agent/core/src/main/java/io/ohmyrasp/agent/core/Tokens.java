@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.core;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 /** A text cut into the tokens of its language. White space separates tokens and is not one. */
@@ -150,6 +151,11 @@ record Tokens(String text, Language language, List<Token> list) {
       });
     }
     return ROWS.matcher(VALUES.matcher(String.join(" ", words)).replaceAll("?")).replaceAll("( ? )");
+  }
+
+  /** What the part has a share in, with one blank between each two. */
+  String words(Part part) {
+    return IntStream.of(in(part)).mapToObj(i -> text(list.get(i))).collect(Collectors.joining(" "));
   }
 
   String text(Token token) {

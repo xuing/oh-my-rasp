@@ -40,6 +40,10 @@ public class FakeRequest {
     query = question < 0 ? null : address.substring(question + 1);
   }
 
+  public static FakeRequest of(String method, String address) {
+    return new FakeRequest(method, address);
+  }
+
   /** @param address the path as the client wrote it, with the query */
   public static FakeRequest get(String address) {
     return new FakeRequest("GET", address);

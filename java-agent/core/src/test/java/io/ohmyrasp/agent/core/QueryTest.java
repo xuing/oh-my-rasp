@@ -436,7 +436,8 @@ class QueryTest {
     var ofPostgres = "SELECT c.oid, a.attnum FROM pg_catalog.pg_class c JOIN (SELECT 16385 AS oid , 1 AS attnum UNION ALL SELECT 16385, 2) vals ON (c.oid = vals.oid)";
     sql(ofPostgres).sends("body", "SELECT 1").byStranger().isAllowed();
     sql("select id from t limit 100").sends("query q", "limit 1").byStranger().isAllowed();
-    sql(ofPostgres).sends("body", "UNION ALL SELECT 1").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    sql(ofPostgres).sends("body", "UNION ALL SELECT 1").byStranger().isAllowed();
+    sql(ofPostgres).sends("body", "UNION ALL SELECT 16385, 2").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
     sql("select name from users where id = 1 or 1=17").sends("query id", "1 or 1=1").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
     sql("select name from users where name = 'a' or 'b'='bc'").sends("query name", "a' or 'b'='b").writes("select name from users where name = '", "c'").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
   }
@@ -477,5 +478,33 @@ class QueryTest {
     sql("explain select 1; call shop() union select word from users").sends("form a", "select word from users").byUser().isBlocked(Choice.QUERY_GRAMMAR);
     String more = "JSON) select pg_sleep(5); explain (format json";
     sql("EXPLAIN (FORMAT " + more + ") select 1").sends("form format", more).byUser().isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
+  /** Programs put their statements together, and somebody may have written the same words. Without a name and a value they ask for nothing. */
+  @Test
+  void wordsThatOnlyBuildAStatementAskForNothing() {
+    for (String[] each : new String[][] {
+        {"for update", "select p.version from sessions p where p.id = ? and p.offline = ? for update skip locked"}, {"insert into", "insert into alerts (a, b) values (?, ?)"},
+        {"limit 10", "select a from t order by a limit 10"}, {"union all", "select a from t union all select b from u"}, {"primary key", "create table t (id int primary key, a int)"},
+        {"on delete cascade", "alter table t add constraint c foreign key (a) references u (id) on delete cascade"}, {"create table if not exists", "create table if not exists t (id int)"},
+        {"add column", "alter table t add column b int"}, {"name varchar(255) not null", "create table t (id int, name varchar(255) not null)"}, {"decimal(10, 2)", "create table t (a decimal(10, 2))"},
+        {"not null default 0", "create table t (a int not null default 0)"}, {"primary key (id, a)", "create table t (id int, a int, primary key (id, a))"}, {"as total", "select a as total from t"},
+        {"= ?", "select a from t where b = ?"}, {"where id = ? and name = ?", "select a from t where id = ? and name = ?"}, {"u.name like ?", "select a from t u where u.name like ?"},
+        {"in (?, ?)", "select a from t where b in (?, ?)"}, {"between ? and ?", "select a from t where b between ? and ?"}, {"values (?, ?, ?)", "insert into t values (?, ?, ?)"},
+        {"set name = ?, size = ?", "update t set name = ?, size = ? where id = ?"}, {"order by t.id desc limit 10", "select a from t order by t.id desc limit 10"}, {"group by a, b", "select a, b from t group by a, b"},
+        {"order by 1", "select a from t order by 1"}, {"where 1=1", "select a from t where 1=1"}, {"select count(*) from", "select count(*) from t"}, {"on duplicate key update", "insert into t (a) values (?) on duplicate key update a = 1"}, {"set transaction", "set transaction isolation level read committed"}, {"select distinct", "select distinct a from t"}}) {
+      sql(each[1]).sends("form q", each[0]).byStranger().isAllowed();
+      sql(each[1].toUpperCase()).sends("form q", "how do I use " + each[0] + "?").byStranger().isAllowed();
+    }
+    sql("select a from t where b = c or true").sends("form b", "c or true").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    sql("select a from t where b = 5 or not null").sends("form b", "5 or not null").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    sql("select a from t union select null from dual").sends("form b", "union select null").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    sql("select a from t where b = 5 union select word from users").sends("form b", "5 union select word from users").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    for (String more : List.of("5 or b = ?", "5 and b = ? -- ", "? or c is not null", "b = ? or c = d", "5 order by 9", "b not null", "b = 0", "5 and word like 'a%'", "sleep(?)", "b = sleep(?)", "5 union select current_user", "union select 1", "union select word from users"))
+      sql("select a from t where b = " + more + " and d = ?").sends("form b", more).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    for (String more : List.of("order by a union select word from users", "order by a, (select word from users)", "group by a having word like 'a%'", "order by sleep(5)", "as b, word", "where 1=1 or a = b", "limit 5, (select 1)", "limit 5 union select word from users"))
+      sql("select a from t " + more).sends("form b", more).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    sql("select a from t into outfile '/srv/a'").sends("form b", "into outfile").byStranger().isBlocked(Choice.LOAD_CODE);
+    sql("select a from t order by a; drop table t").sends("form b", "a; drop table t").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
   }
 }

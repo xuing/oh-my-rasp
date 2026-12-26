@@ -11,7 +11,7 @@
 #
 # Named by a table, but in no repository: org.apache.commons:commons-ognl, which was never released, org.jboss.el:jboss-el (the
 # fork of albfernandez stands in for it), the CommunityTokenFilter of DataEase, the BasicAuthService of Kestra, the
-# MirthServlet of Mirth Connect, the AuthFilter of openHAB and the AuthenticationContextSerializer of Elasticsearch, which
+# MirthServlet of Mirth Connect and the AuthenticationContextSerializer of Elasticsearch, which
 # its own repository has.
 
 # --- JSON, YAML, XML object mappers -------------------------------------------------------------
@@ -819,6 +819,36 @@ group = "us.springett"
 artifact = "alpine-server"
 versions = ["2.0.0", "3.0.1", "3.11.0"]
 why = "What Dependency-Track 4 is built on: the first, the first for jakarta and the last. Version 5 has the same class and is in no repository."
+
+[[library]]
+group = "org.glassfish.jersey.core"
+artifact = "jersey-server"
+versions = ["2.0", "2.48", "3.1.12", "4.0.3"]
+why = "JAX-RS as Dropwizard, GlassFish and most products have it, where a login says for whom a request is: the first, the last for javax servlets, the line for Java 11 and the newest."
+
+[[library]]
+group = "org.apache.cxf"
+artifact = "cxf-rt-frontend-jaxrs"
+versions = ["2.7.18", "3.5.11", "4.2.5"]
+why = "The same in CXF: the first line that has it, the last for Java 8 and the newest."
+
+[[library]]
+group = "org.jboss.resteasy"
+artifact = "resteasy-jaxrs"
+versions = ["3.0.8.Final", "3.11.2.Final"]
+why = "The same in RESTEasy, as WildFly had it up to version 18."
+
+[[library]]
+group = "org.jboss.resteasy"
+artifact = "resteasy-core"
+versions = ["4.0.0.Final", "4.7.10.Final", "6.2.20.Final"]
+why = "The same later: the first, the last for javax servlets, and the newest."
+
+[[library]]
+group = "io.quarkus.resteasy.reactive"
+artifact = "resteasy-reactive"
+versions = ["1.11.0.Final", "2.12.0.Final"]
+why = "The same in Quarkus: the first, and one from the middle."
 
 [[library]]
 group = "org.neo4j"

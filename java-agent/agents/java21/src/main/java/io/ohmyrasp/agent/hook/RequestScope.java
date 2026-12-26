@@ -41,6 +41,7 @@ final class RequestScope {
   private final Map<String, List<String>> added = new HashMap<>();
   /** The parameters all together as the program got them last, and how many there were. */
   private Object lastMap;
+  private String page;
   private int lastSize;
   private OhMyRaspBlockException refusal;
   private boolean answered;
@@ -83,6 +84,12 @@ final class RequestScope {
     return new RequestContext(Ask.text(request, "getMethod"), Ask.text(request, "getRequestURI"), query, ServletQueryParameters.parse(query), headersOf(request))
         .sentFrom(Ask.text(request, "getRemoteAddr"), port(request, "getRemotePort"), port(request, "getLocalPort"))
         .withDispatcherType(type == null ? null : type.toString());
+  }
+
+  /** The page as the server found it for the program: decoded, without the name of the application. */
+  String page() {
+    if (page == null) page = Ask.text(request, "getServletPath") + Ask.text(request, "getPathInfo");
+    return page.isEmpty() ? context.uri() : page;
   }
 
   private static int port(Object request, String call) {

@@ -20,6 +20,8 @@ public final class Address {
   /** A name and a password in front of the host. */
   private static final Pattern USER = Pattern.compile("[^/?#\\\\]*@");
   private static final Pattern HOST = Pattern.compile("\\[[^\\]]*]?|[^/?#\\\\:]*");
+  /** A word, a blank, and what may be the beginning of an address up to the end. */
+  private static final Pattern BEHIND_A_WORD = Pattern.compile("[\\p{L}\\p{Nd}_] [^\\x00- <>`]*+$");
   private static final Pattern GAP = Pattern.compile("::");
   private static final Pattern OUTER_COLONS = Pattern.compile("^:|:$");
   private static final Pattern GROUPS = Pattern.compile("[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){7}");
@@ -76,22 +78,25 @@ public final class Address {
 
   /**
    * Whether the address that ends or goes on at {@code end} of the author's text is another one, about which he writes in a sentence:
-   * his goes on behind what both have in common, and the program asks for something there as well. When his text is an address and
-   * nothing else, a program may take the server out of it and ask for another page there.
+   * his goes on in another way than the program's, which asks for something there as well. When his text begins with an address, a
+   * program may take the server out of it and ask for another page there.
    *
    * @param page where in {@code url} it says what to ask for
    */
   private static boolean isAnother(String url, int page, Part part, int end) {
-    String text = part.known();
-    int from = end - (part.to() - part.from());
-    int to = end;
+    if (Math.max(page, part.to()) == url.length()) return false;
     // Nobody writes a longer one into a sentence.
-    int least = Math.max(0, from - FARTHEST);
-    int most = Math.min(text.length(), end + FARTHEST);
-    while (from > least && isInUrl(text.charAt(from - 1))) from--;
-    while (to < most && isInUrl(text.charAt(to))) to++;
-    while (to != end && ".,:;!?)".indexOf(text.charAt(to - 1)) >= 0) to--;
-    return to != end && Math.max(page, part.to()) != url.length() && part.isInSentence(from, to);
+    String before = part.known().substring(Math.max(0, end - (part.to() - part.from()) - FARTHEST), end);
+    String behind = part.known().substring(end, Math.min(end + FARTHEST, part.known().length()));
+    if ("query".equals(part.place()) || "form".equals(part.place())) {
+      // As it was sent, with the other fields beside it, and its blanks and signs encoded.
+      before = Decoded.percent(before.substring(before.lastIndexOf('&') + 1).replace('+', ' '));
+      behind = Decoded.percent(behind.substring(0, (behind + '&').indexOf('&')).replace('+', ' '));
+    }
+    int to = 0;
+    while (to != behind.length() && isInUrl(behind.charAt(to))) to++;
+    while (to != 0 && ".,:;!?)".indexOf(behind.charAt(to - 1)) >= 0) to--;
+    return to != 0 && !url.regionMatches(true, part.to(), behind, 0, to) && BEHIND_A_WORD.matcher(before).find();
   }
 
   private static boolean isInUrl(char c) {

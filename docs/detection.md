@@ -69,7 +69,7 @@ Filling in a value decides nothing, and neither does choosing how to compare, as
 
 People also write about databases, commands and servers, and the program may use the same words at that moment. Five things keep the two apart:
 
-- **A single word decides nothing.** That holds for a word of a query with a bracket beside it, such as `id)`, and for the name of a program or an option in the middle of a sentence, as in "start it with -jar and wait". A value of its own does count, such as a form field `-jar`, and so does a list that the program hands over, such as `a.txt -delete`. Words that ask for nothing, such as `select 1` or `count(*)`, never count. Neither does the first line of a script, such as `#!/bin/sh`, with which many of them begin.
+- **A single word decides nothing.** That holds for a word of a query with a bracket beside it, such as `id)`, and for the name of a program or an option in the middle of a sentence, as in "start it with -jar and wait". A value of its own does count, such as a form field `-jar`, and so does a list that the program hands over, such as `a.txt -delete`. Words that ask for nothing never count. Such are the words with which a statement is only built, as in `for update` or `insert into`, the description of a column, as in `name varchar(255)`, an order, a comparison with a place that the program fills in, as in `id = ?`, and questions such as `select 1` or `count(*)`. Neither does the first line of a script, such as `#!/bin/sh`, with which many of them begin.
 - **What the program does anyway nobody has to answer for.** The agent remembers the statements, the commands and the connections in which nobody from outside decided anything. The program may do the same again while somebody's text holds a piece of it. A server whose address and port stand in the program's settings counts as one that it goes to, such as the machines in `reindex.remote.allowlist` of OpenSearch. The variables by which Kubernetes names every service in the neighbourhood, such as `REDIS_PORT=tcp://10.96.0.7:6379`, do not count, because nobody chose those for the program. Whoever also writes what to ask there, as in `http://10.96.0.7:9200/_cat`, still has to answer for it.
 - **One place in a text has to say all of it.** Somebody who mentions `localhost` here and `http://localhost:8081/health` there has not asked for `http://localhost:9200/_search`. A list of changes that says `git` in one sentence and `config` in another is no command `git config`.
 - **A name only picks one of the tools that the program keeps in its own directory.** `/cgi-bin/report.sh` in an address starts a script that somebody has put on the server, and a push that changes `ci/build.sh` names a script that the build starts anyway. A client decides which program starts when he gives its whole path, or one with `../`.
@@ -87,7 +87,7 @@ If a tool or a script of your own asks for such an address, write the path witho
 Two checks do not need the author.
 
 - **Reflection.** Code that calls a method holds the method's name. If no code on the stack holds the name of the platform method that is about to run, some data chose it. The agent then treats the operation as decided by content. That is how it stops an engine or a gadget chain it has never heard of.
-- **Known attacks.** A few texts are written by attackers and nobody else: a shell that is handed to another machine through `/dev/tcp`, a command that only puts itself together again, the domains of callback services such as `dnslog.cn`, a chart that starts a program, a database address that runs a script from another machine, the one parameter that opens the installation of Confluence again. `known_attack` blocks them whoever seems to have written them.
+- **Known attacks.** A few texts are written by attackers and nobody else: a shell that is handed to another machine through `/dev/tcp`, a command that only puts itself together again, the domains of callback services such as `dnslog.cn`, a chart that starts a program, a database address that runs a script from another machine. `known_attack` blocks them whoever seems to have written them.
 
 ### 4. Is it the ordinary use of a product?
 
@@ -212,8 +212,29 @@ For some holes the four questions have no answer, because the program does exact
 | `request_default_jwt_secret` | a token that somebody else signed with a secret published in the source of HugeGraph (CVE-2024-43441), Dubbo Admin or Nacos. For Nacos it is only recorded, because its servers may share the secret. |
 | `request_jwt_verification_failure` | DataEase goes on with a request after it rejected the request's token (CVE-2025-49001). |
 | `request_internal_identity` | a client that calls itself `Nacos-Server` on the pages of users and settings (CVE-2021-29441). |
+| `known_vulnerability` | a request that only an attack on one published vulnerability sends. The event names both the vulnerability and the product. They are listed below. |
 | `request_remote_job_submission` | a job for Spark's REST server or Hadoop YARN from somebody without the servlet role that you name. |
 | `request_default_credential` | a login with a password that a product is delivered with. Recorded only. |
+
+`known_vulnerability` knows these requests. None of them is part of the ordinary use of any version, so the rule needs no setting.
+
+| Product | What the request has |
+|---|---|
+| Artifactory | the user `access-admin` with its first password, sent through a proxy as if from the same machine (CVE-2019-9733) |
+| ColdFusion | the administration behind two slashes (CVE-2023-29298), or a login there with an empty password (CVE-2013-0625, CVE-2013-0632) |
+| Confluence | the parameter that opens the installation again (CVE-2023-22515), the page that restores a backup without a login (CVE-2023-22518), or the user that the extension Questions for Confluence brings along (CVE-2022-26138) |
+| Crowd | an upload to the page for plug-ins that asks for no login (CVE-2019-11580) |
+| GeoServer | something in front of the name of a service (CVE-2026-129243) |
+| Ivanti EPMM | an older address of its interface that asks for no login (CVE-2023-35078, CVE-2023-35082) |
+| JBoss | another method than `GET` and `POST` for its consoles (CVE-2010-0738, CVE-2010-1428) |
+| PaperCut | a part of an administrator's page, called through a page that is open to everybody (CVE-2026-81578) |
+| Pentaho | the name of a script at the end of an address of its interface (CVE-2022-43939, CVE-2021-31602) |
+| ServiceDesk Plus | a program instead of a list of people (CVE-2021-44077) |
+| SolarWinds Web Help Desk | the user in its own code (CVE-2024-28987), or the word that opens closed functions (CVE-2025-40536) |
+| Solr | the page of a key behind another address (CVE-2024-45216) |
+| Sophos Firewall | a control character in the name of a member of its JSON (CVE-2022-1040) |
+| Struts 1, N-central | a field of a form that reaches into the object that reads uploads (CVE-2006-1547, CVE-2016-1181, CVE-2016-1182, CVE-2026-86218) |
+| TeamCity | `/RPC2` at the end of an address of its interface (CVE-2023-42793) |
 
 For the job rule, name the role on the JVM of the Spark REST server or of the ResourceManager, with `-Dohmyrasp.spark.submitRole=submitter` or `-Dohmyrasp.yarn.submitRole=submitter`. The agent then asks the servlet container whether the client has this role. Without the property, with a wildcard, or if the container cannot answer, the rule stays silent.
 

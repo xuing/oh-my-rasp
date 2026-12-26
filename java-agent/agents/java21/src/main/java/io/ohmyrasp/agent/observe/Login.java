@@ -187,9 +187,14 @@ public final class Login {
     OhMyRaspHooks.currentRequest().setCaller(Caller.LET_IN);
   }
 
-  /** A program's own filter has looked for whoever sent the request of this thread. JAX-RS keeps with it whom the filter let in, and Dependency-Track 4 has a property for him. */
-  public static void inApi(Object request) {
-    if (Ask.with(request, "getProperty", "Principal") != null || Ask.of(request, "getSecurityContext", "getUserPrincipal") != null) OhMyRaspHooks.currentRequest().setCaller(Caller.LET_IN);
+  /** A program says to JAX-RS for whom the request of this thread is. Like a servlet it has no user for a guest. */
+  public static void inContext(Object context) {
+    if (Ask.of(context, "getUserPrincipal") != null) OhMyRaspHooks.currentRequest().setCaller(Caller.LET_IN);
+  }
+
+  /** Dependency-Track 4 keeps the owner of the right key or token with the request of this thread. */
+  public static void inDependencyTrack(Object request) {
+    if (Ask.with(request, "getProperty", "Principal") != null) OhMyRaspHooks.currentRequest().setCaller(Caller.LET_IN);
   }
 
   private static Object clientOf(Object served) {

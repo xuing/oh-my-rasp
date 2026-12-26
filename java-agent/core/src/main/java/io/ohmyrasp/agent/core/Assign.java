@@ -26,9 +26,4 @@ public record Assign(String path) implements Operation {
   public Choice decidedBy(int index, Part part) {
     return OUT.matcher(path).find() ? Choice.CHANGE_SETTINGS : null;
   }
-
-  @Override
-  public boolean isKnownAttack() {
-    return KnownAttack.opensSetup(path);
-  }
 }

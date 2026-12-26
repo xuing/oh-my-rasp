@@ -380,7 +380,7 @@ limits = [
 ]
 attacks = [
   "mislead_check::steps-behind-a-semicolon", "mislead_check::page-that-ends-like-the-description-of-a-service", "mislead_check::two-dots-that-a-name-follows",
-  "mislead_check::encoded-letter", "known_attack::administration-behind-two-slashes", "mislead_check::encoded-step-before-a-hidden-directory", "mislead_check::parameter-names-the-page-to-go-on-to", "shiro/java8.sh", "jetty/28164-java8.sh",
+  "mislead_check::encoded-letter", "known_vulnerability::administration-behind-two-slashes", "mislead_check::encoded-step-before-a-hidden-directory", "mislead_check::parameter-names-the-page-to-go-on-to", "shiro/java8.sh", "jetty/28164-java8.sh",
   "openfire/java17.sh", "JudgeTest.Paths.theClientMayNotShowTheLoginAnotherPage",
 ]
 ordinary = [

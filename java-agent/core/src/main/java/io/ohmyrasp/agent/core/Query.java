@@ -27,12 +27,39 @@ public record Query(String text, Language language) implements Operation {
   private static final List<String> EXPLAIN = List.of("explain", "analyze");
   private static final Pattern END = Pattern.compile("\\s*+;\\s*+");
   private static final List<String> BEFORE_A_TABLE = List.of("from", "join", "as");
+  private static final String NAME = "[\\p{L}_$][\\w$]*+(?: \\. [\\p{L}_$][\\w$]*+)*+";
+  private static final String COUNT = "(?:count|sum|min|max|avg) \\( (?:\\*|\\?|" + NAME + ") \\)";
   /**
-   * These ask for nothing wherever they stand: the database only has to repeat a value, to count or to say the time. That is how
-   * programs find out whether it is still there and how long a list is, and people who write about databases use them too. A page
-   * for searching lets them choose how to compare.
+   * Words that only say how a statement is built. As long as no name and no value stands beside them, they ask for nothing, and
+   * programs put them together themselves, as in {@code for update skip locked}. Words of logic such as {@code or} and
+   * {@code true} are not among them, nor are those that stand for a value, such as {@code current_user}.
    */
-  private static final Pattern HARMLESS = Pattern.compile("(?i)(?:order|group|partition) by|(?:left |right |full )?(?:inner |outer |cross )?join|(?:/\\*\\*/ )*(?:select|values) \\?(?: from [\\w$]+(?: \\. \\w+)?)?(?: ;)?|(?:count|sum|min|max|avg) \\( (?:\\*|\\?|\\w+(?: \\. \\w+)?) \\)|now \\( \\)|(?:(?:[<>=!~]|not|is|in|between|regexp|[ir]?like)(?: |$))++(?:null)?");
+  private static final String FRAME = "(?:(?:(?:limit|offset|top|first|next) \\?|not (?:exists|null)|" + COUNT + "|"
+      + "select|distinct|all|from|where|having|order|group|partition|by|limit|offset|fetch|first|next|rows?|only|top|for|update|share|of|nowait|skip|locked|insert|ignore|into|values?|"
+      + "duplicate|conflict|do|nothing|delete|truncate|set|create|alter|drop|add|modify|rename|columns?|tables?|view|index|unique|primary|foreign|key|references|constraint|check|on|"
+      + "cascade|restrict|no|action|if|exists|as|asc|desc|nulls|last|join|left|right|full|inner|outer|cross|natural|using|union|intersect|except|minus|with|recursive|begin|start|commit|"
+      + "rollback|transaction|isolation|level|read|write|committed|uncommitted|repeatable|serializable|temporary|temp|database|schema|sequence|returning|window|over|case|when|then|else|end)"
+      + "(?: |$))++";
+  private static final String TYPE = "(?:n?(?:var)?char(?:acter)?2?(?: varying)?|(?:tiny|medium|long)?(?:text|blob)|(?:tiny|small|medium|big)?int(?:eger)?|(?:small|big)?serial|numeric|decimal|"
+      + "number|float|real|double(?: precision)?|bool(?:ean)?|bit|date|(?:date)?time(?:stamp)?(?:tz)?|n?clob|bytea|(?:var)?binary|jsonb?|uuid)(?: \\( \\?(?: \\)| ,$))?(?: |$)";
+  /** What a statement that makes a table says of a column. */
+  private static final String COLUMN = "(?:(?:not null|default (?:null|\\?|now \\( \\)|current_timestamp)|primary key|unique|unsigned|auto_increment|identity)(?: |$))*+";
+  private static final String SORT = "(?:" + NAME + "|\\?)(?: (?:asc|desc))?(?: nulls (?:first|last))?";
+  /**
+   * These ask for nothing wherever they stand: the database only has to repeat a value, to count, to sort or to say the time. That
+   * is how programs find out whether it is still there and how long a list is, and people who write about databases use them too. A
+   * page for searching lets them choose how to compare.
+   */
+  private static final Pattern HARMLESS = Pattern.compile("(?i)(?:" + FRAME + "|(?:order|group) by " + SORT + "(?: , " + SORT + ")*+(?: " + FRAME + ")?|(?:(?:" + NAME + " )?" + TYPE + ")?" + COLUMN
+      + "|(?:primary|foreign|unique) key \\( " + NAME + "(?: , " + NAME + ")*+ \\)|as " + NAME + "|where \\? = \\?|(?:/\\*\\*/ )*+(?:select|values) \\?(?: from(?: " + NAME + ")?)?(?: ;)?"
+      + "|" + COUNT + "|now \\( \\)|(?:(?:[<>=!~]|not|is|in|between|regexp|[ir]?like)(?: |$))++(?:null)?)");
+  private static final String PLACES = "\\?(?: , \\?)*+(?: and \\?)?|\\( \\?(?: , \\?)*+(?: ,)?(?: \\)|$)";
+  /**
+   * Comparisons with places that the program fills in later. Whoever adds one himself changes how many values the statement needs,
+   * and then nobody runs it. So he did not, as long as he takes none away with a comment.
+   */
+  private static final Pattern PREPARED = Pattern.compile("(?i)(?:(?:(?:where|having|and|on|set|when|,) )?(?:(?:" + NAME + " )?(?:(?:[<>=!]|not|in|between|[ir]?like) )++)?(?:" + PLACES + ")(?: |$))++"
+      + "|values (?:\\( \\?(?: , \\?)*+ \\)(?: , |$))++");
   /** Takes away what stands behind it. */
   private static final Pattern BEGINS_A_COMMENT = Pattern.compile("[^-#/*](?:#|--|/\\*)");
 
@@ -49,7 +76,7 @@ public record Query(String text, Language language) implements Operation {
   @Override
   public Choice decidedBy(int index, Part part) {
     Tokens tokens = Tokens.of(text, language);
-    if (tokens.fillsInValues(part) || HARMLESS.matcher(tokens.shape(part)).matches() || isEnd(part)) return null;
+    if (tokens.fillsInValues(part) || isEnd(part) || HARMLESS.matcher(tokens.shape(part)).matches() || PREPARED.matcher(tokens.words(part)).matches()) return null;
     return runsCode(tokens, part) ? Choice.LOAD_CODE : Choice.QUERY_GRAMMAR;
   }
 
