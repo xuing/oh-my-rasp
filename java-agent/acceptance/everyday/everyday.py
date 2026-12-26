@@ -216,6 +216,11 @@ class Product:
                 out.writestr(below + name, content)
         return whole.getvalue()
 
+    @staticmethod
+    def typed(text: str) -> str:
+        """What a browser sends of a text that somebody typed into a form: each line ends with both characters."""
+        return text.replace("\n", "\r\n")
+
     def pause(self, seconds: float) -> None:
         """Lets the product finish what it does behind its user's back."""
         time.sleep(seconds)

@@ -96,5 +96,5 @@ def use(product):
     product.hears("mail", "Subject: It's a < b")
 
     product.does("answers its administrator, who asks in Groovy")
-    # Finding 30: his script says "null)" and "(product", and so do the statements that OFBiz makes itself.
-    admin.post("/webtools/control/ProgramExport", form={"groovyProgram": GROOVY}, says="TEA-1")
+    # His script says "null)" and "(product", and so do the statements that OFBiz makes itself.
+    admin.post("/webtools/control/ProgramExport", form={"groovyProgram": product.typed(GROOVY)}, says="TEA-1")

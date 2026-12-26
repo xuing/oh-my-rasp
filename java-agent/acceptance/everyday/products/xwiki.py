@@ -54,9 +54,9 @@ def use(product):
         admin.post("/bin/loginsubmit/XWiki/XWikiLogin", form={"j_username": "AnnLee", "j_password": password, "form_token": re.search(r'name="form_token" value="([^"]+)"', form).group(1)}, expect=status)
 
     product.does("gets a page with scripts in it")
-    # Finding 29: her page asks the wiki something, and the wiki puts the beginning of the statement in front of that.
-    admin.post("/bin/preview/Tea/WebHome", form={"form_token": word(admin), "title": "Tea & cups", "content": PAGE, "syntaxId": "xwiki/2.1", "action_preview": "Preview"}, says="IT'S 2 O'CLOCK")
-    admin.post("/bin/save/Tea/WebHome", form={"form_token": word(admin), "title": "Tea & cups", "content": PAGE, "syntaxId": "xwiki/2.1", "comment": "It's a < b", "action_save": "Save & View", "xredirect": ""}, expect=302)
+    # Her page asks the wiki something, and the wiki puts the beginning of the statement in front of that.
+    admin.post("/bin/preview/Tea/WebHome", form={"form_token": word(admin), "title": "Tea & cups", "content": product.typed(PAGE), "syntaxId": "xwiki/2.1", "action_preview": "Preview"}, says="IT'S 2 O'CLOCK")
+    admin.post("/bin/save/Tea/WebHome", form={"form_token": word(admin), "title": "Tea & cups", "content": product.typed(PAGE), "syntaxId": "xwiki/2.1", "comment": "It's a < b", "action_save": "Save & View", "xredirect": ""}, expect=302)
     page = b"<page xmlns='http://www.xwiki.org'><title>It's a program</title><syntax>xwiki/2.1</syntax><content>{{velocity}}$xwiki.version{{/velocity}} a &lt; b; SELECT 1 -- x</content></page>"
     admin.put("/rest/wikis/xwiki/spaces/Tea/pages/Cups", data=page, headers={"Content-Type": "application/xml", "XWiki-Form-Token": word(admin)}, says="It's a program")
 
