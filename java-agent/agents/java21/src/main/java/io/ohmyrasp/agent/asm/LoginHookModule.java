@@ -12,5 +12,7 @@ final class LoginHookModule extends HookTable {
     // For the command line and for the REST interface. It throws when it refuses somebody.
     after("com/sun/enterprise/admin/util/GenericAdminAuthenticator.loginAsAdmin(Lorg/glassfish/grizzly/http/server/Request;Ljava/lang/String;)Ljavax/security/auth/Subject;",
         "afterGlassFishLogin(Ljava/lang/Object;Ljava/lang/Object;)V", RESULT, 0);
+    // It compares the name and the password that each request brings.
+    after("io/kestra/webserver/services/BasicAuthService.isAuthenticated(Lio/micronaut/http/HttpRequest;)Z", "afterKestraLogin(ZLjava/lang/Object;)V", RESULT, 0);
   }
 }

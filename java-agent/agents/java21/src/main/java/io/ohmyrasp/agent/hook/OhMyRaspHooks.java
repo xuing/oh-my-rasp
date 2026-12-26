@@ -171,6 +171,7 @@ public final class OhMyRaspHooks {
   public static void beforeRemotingMessage(Object channel) { if (!inactive()) Login.inRemoting(channel); }
   public static void beforeNeo4jMessage(Object connection) { if (!inactive()) Login.inNeo4j(connection); }
   public static void afterGlassFishLogin(Object subject, Object request) { if (!inactive()) Login.inGlassFish(subject, request); }
+  public static void afterKestraLogin(boolean isRight, Object request) { if (!inactive()) Login.inKestra(isRight, request); }
   public static void beforeSign(Object signer, Key key) { if (!inactive()) Signatures.begin(signer, key); }
   public static void afterSign(byte[] signature, Object signer) { if (!inactive()) NamedRules.signed(signer, signature); }
   public static void beforeDataEaseFilterContinuation(String rejection, Object request) { if (!inactive()) NamedRules.beforeDataEaseFilterContinuation(rejection); }

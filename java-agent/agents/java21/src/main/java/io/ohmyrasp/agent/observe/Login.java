@@ -155,6 +155,11 @@ public final class Login {
     if (shows || Ask.of(request, "getUserPrincipal") != null) note(clientOf(Ask.of(request, "getRequest")), Ask.text(request, "getRequestURI"), subject);
   }
 
+  /** Kestra has compared the name and the password that {@code request} brings with those of its only user. */
+  public static void inKestra(boolean isRight, Object request) {
+    if (isRight) note(Ask.of(request, "getRemoteAddress"), Ask.text(Ask.of(request, "getUri"), "getRawPath"), request);
+  }
+
   private static Object clientOf(Object served) {
     return Ask.of(served, "getConnection", "getPeerAddress");
   }

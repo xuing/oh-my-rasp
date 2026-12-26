@@ -428,6 +428,24 @@ class ConnectionsTest extends ProgramTest {
     assertEquals(List.of(isLetIn ? "connect_private log" : "connect_private block"), events());
   }
 
+  /** A request to Kestra, which is built on Micronaut and has no servlets. */
+  public record ToKestra(InetSocketAddress getRemoteAddress, URI getUri) {}
+
+  /** Kestra runs a flow long after somebody sent it, on threads that serve nobody. */
+  @ParameterizedTest
+  @CsvSource({"true, 10.0.0.81", "false, 10.0.0.82"})
+  void whoeverKnowsThePasswordOfKestraMayWriteAFlowThatAsksAMachineInside(boolean isRight, String machine) {
+    String flow = "uri: http://" + machine + "/orders";
+    arrivesFrom(FAR, "POST /api/v1/main/flows HTTP/1.1\r\nHost: shop\r\nContent-Type: application/x-yaml\r\nContent-Length: " + flow.length() + "\r\n\r\n" + flow);
+    OhMyRaspHooks.afterKestraLogin(isRight, new ToKestra(FAR, URI.create("/api/v1/main/flows")));
+    Executable asks = () -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://" + machine + "/orders").toURL());
+    CompletableFuture.runAsync(() -> {
+      if (isRight) allowed(asks);
+      else refused(asks);
+    }).join();
+    assertEquals(List.of(isRight ? "connect_private log" : "connect_private block"), events());
+  }
+
   /** What GlassFish hands out counts as much as a password. */
   @ParameterizedTest
   @CsvSource({"X-GlassFish-authToken, 81fe", "X-Auth-Token, 81fe", "Cookie, tea=1; gfresttoken=81fe"})

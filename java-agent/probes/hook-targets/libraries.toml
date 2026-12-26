@@ -10,7 +10,7 @@
 # stage the JARs (task stageHookTargets). check.py and test_hook_targets.py read the whole file with tomllib.
 #
 # Named by a table, but in no repository: org.apache.commons:commons-ognl, which was never released, org.jboss.el:jboss-el (the
-# fork of albfernandez stands in for it) and the CommunityTokenFilter of DataEase.
+# fork of albfernandez stands in for it), the CommunityTokenFilter of DataEase and the BasicAuthService of Kestra.
 
 # --- JSON, YAML, XML object mappers -------------------------------------------------------------
 
