@@ -3,6 +3,8 @@ package io.ohmyrasp.agent.observe;
 import io.ohmyrasp.agent.core.Request.Caller;
 import io.ohmyrasp.agent.hook.HookActivation;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
+import io.ohmyrasp.agent.hook.ServedRequest;
+import io.ohmyrasp.agent.model.RequestContext;
 import java.lang.ref.WeakReference;
 import java.net.InetSocketAddress;
 import java.util.List;
@@ -179,27 +181,34 @@ public final class Login {
 
   /** The API of Camunda has compared the name and the password that the request of this thread brings. */
   public static void inCamunda(Object result) {
-    if (Boolean.TRUE.equals(Ask.of(result, "isAuthenticated"))) OhMyRaspHooks.currentRequest().setCaller(Caller.LET_IN);
+    if (Boolean.TRUE.equals(Ask.of(result, "isAuthenticated"))) letIn();
   }
 
   /** Mirth Connect knows a user for the request of this thread. */
   public static void inMirth() {
-    OhMyRaspHooks.currentRequest().setCaller(Caller.LET_IN);
+    letIn();
   }
 
   /** CloudBeaver has found the session of the request of this thread. Every visitor has one, and only somebody who logged in has a user there. */
   public static void inCloudBeaver(Object session) {
-    if (Ask.of(session, "getUser") != null) OhMyRaspHooks.currentRequest().setCaller(Caller.LET_IN);
+    if (Ask.of(session, "getUser") != null) letIn();
   }
 
   /** A program says to JAX-RS for whom the request of this thread is. Like a servlet it has no user for a guest. */
   public static void inContext(Object context) {
-    if (Ask.of(context, "getUserPrincipal") != null) OhMyRaspHooks.currentRequest().setCaller(Caller.LET_IN);
+    if (Ask.of(context, "getUserPrincipal") != null) letIn();
   }
 
   /** Dependency-Track 4 keeps the owner of the right key or token with the request of this thread. */
   public static void inDependencyTrack(Object request) {
-    if (Ask.with(request, "getProperty", "Principal") != null) OhMyRaspHooks.currentRequest().setCaller(Caller.LET_IN);
+    if (Ask.with(request, "getProperty", "Principal") != null) letIn();
+  }
+
+  /** Whoever sent the request of this thread has proved who he is. Threads that help with it know only the message, so that says it too. */
+  private static void letIn() {
+    RequestContext request = OhMyRaspHooks.currentRequest();
+    request.setCaller(Caller.LET_IN);
+    if (ServedRequest.is(request)) Arrivals.known(ServedRequest.object(), Caller.LET_IN);
   }
 
   private static Object clientOf(Object served) {

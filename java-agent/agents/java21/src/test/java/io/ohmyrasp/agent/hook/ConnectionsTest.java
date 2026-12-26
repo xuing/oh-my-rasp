@@ -138,6 +138,23 @@ class ConnectionsTest extends ProgramTest {
     assertEquals(List.of("connect_private " + (isLetIn ? "log" : "block")), events().stream().distinct().toList());
   }
 
+  /** As CloudBeaver tries out a database: its login speaks to the thread that serves him, and that waits for one that goes there. */
+  @ParameterizedTest
+  @CsvSource({"true, 10.0.0.23", "false, 10.0.0.24"})
+  void aThreadThatHelpsKnowsWhomALoginOfTheProgramLetIn(boolean isLetIn, String machine) {
+    String page = "/test?url=http://" + machine + "/stock";
+    arrives("netty", "POST " + page + " HTTP/1.1\r\nHost: shop\r\n\r\n");
+    Executable asks = () -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://" + machine + "/stock").toURL());
+    serve(FakeRequest.form(page).from("192.0.2.1", 4711), () -> {
+      OhMyRaspHooks.afterCloudBeaverLogin(new CallerTest.Visit(isLetIn ? "alice" : null));
+      CompletableFuture.runAsync(() -> {
+        if (isLetIn) allowed(asks);
+        else refused(asks);
+      }).join();
+    });
+    assertEquals(List.of("connect_private " + (isLetIn ? "log" : "block")), events());
+  }
+
   /** As XXL-JOB starts a job: a pool goes there while the thread that serves him still writes the answer. */
   @ParameterizedTest
   @CsvSource({"GET, true, http://10.0.0.31/run", "POST, true, http://10.0.0.32/run", "GET, false, http://10.0.0.33/run", "POST, false, http://10.0.0.34/run"})
