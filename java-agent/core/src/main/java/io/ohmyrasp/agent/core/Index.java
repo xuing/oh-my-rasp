@@ -17,6 +17,7 @@ import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 /**
@@ -114,6 +115,10 @@ public final class Index {
   private final List<Input> texts = new ArrayList<>();
   /** The numbers of the values that the client wrote, for each way to look at them. They are collected when somebody asks. */
   private Map<Look, int[]> sources = Map.of();
+  /** The values that he sent as such, by the letters with which they begin ({@link Operand#head}). They are put in order when somebody asks. */
+  private volatile Map<Integer, List<Integer>> heads;
+  /** So many steps {@link #findCleaned} may still take until something is added. A request makes thousands of queries. */
+  private long left;
   /** The place of each value: the number of its text, where it begins, and its length. */
   private long[] values = new long[32];
   /** The values that the client sent as such. We only cut the others out of longer ones. */
@@ -260,6 +265,8 @@ public final class Index {
   /** What was added can be found from now on. While somebody searches, nothing may be added. */
   public Index ready() {
     sources = new ConcurrentHashMap<>();
+    heads = null;
+    left = Operand.AGAIN;
     if (characters / 16 > stretches.length) {
       stretches = new long[Integer.highestOneBit((int) Math.min(characters / 16, 1 << 20)) << 1];
       read = 0;
@@ -447,6 +454,20 @@ public final class Index {
       }
     }
     return sources.build().toArray();
+  }
+
+  /** Finds what the client sent as such in {@code text}, after the program took something out of it. */
+  void findCleaned(String text, Found found) {
+    Map<Integer, List<Integer>> heads = this.heads;
+    if (heads == null) {
+      this.heads = heads = own.stream().filter(value -> !documents.get(value)).boxed().collect(Collectors.groupingBy(value -> Operand.head(sourceOf(value).text(), begin(value), begin(value) + length(value))));
+    }
+    var operand = new Operand(fold(text));
+    for (Map.Entry<Integer, List<Integer>> places : operand.heads().entrySet()) {
+      for (int value : heads.getOrDefault(places.getKey(), List.of())) {
+        if (left > 0) left -= operand.findCleaned(sourceOf(value), begin(value), begin(value) + length(value), places.getValue(), found);
+      }
+    }
   }
 
   /** Leaves out what says nothing by itself. */

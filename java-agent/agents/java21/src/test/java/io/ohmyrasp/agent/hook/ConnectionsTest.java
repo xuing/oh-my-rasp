@@ -668,6 +668,19 @@ class ConnectionsTest extends ProgramTest {
     assertEquals(List.of("write_code block"), events());
   }
 
+  /** Stirling-PDF asks itself for each step of a plan that she sends. A stranger who only named the machine may not stop that. */
+  @Test
+  void whoeverNamedThePageAskedForIt() throws Exception {
+    String plan = "/plan?steps=/api/v1/rotate-pdf";
+    for (int port : new int[] {8481, 8482}) arrivesFrom(FAR, asksFor("http://localhost:" + port));
+    arrives("netty", "POST " + plan + " HTTP/1.1\r\nHost: shop\r\nContent-Length: 0\r\n\r\n");
+    serve(FakeRequest.form(plan).from("192.0.2.1", 4711).user("alice"), () -> {
+      allowed(() -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://localhost:8481/api/v1/rotate-pdf").toURL()));
+      refused(() -> OhMyRaspHooks.beforeUrlOpen(URI.create("http://localhost:8482/api/v1/delete-pdf").toURL()));
+    });
+    assertEquals(List.of("connect_inside block"), events());
+  }
+
   /** Metabase keeps pieces of questions under a name. The thread that asks the database knows whom it does that for. */
   @ParameterizedTest
   @CsvSource({"1, true", ", false"})

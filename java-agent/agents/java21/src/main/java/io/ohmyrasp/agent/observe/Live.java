@@ -128,7 +128,8 @@ final class Live implements Observation {
       Sent sender = archive.sender();
       if (sender != null || !serves) return request = sender;
     }
-    if (!late || Habits.has(operation)) return request;
+    // Of a connection alone nobody can tell for which page it is. Where the program goes by itself, no later page did that.
+    if (!late || Habits.has(operation) || operation instanceof Connect to && to.page().isEmpty() && isUsual()) return request;
     Sent earlier = Arrivals.behind(this);
     isNew = earlier == null;
     isLate = !isNew;

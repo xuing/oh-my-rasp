@@ -77,11 +77,16 @@ public record Start(List<String> argv, List<String> settings, String script) imp
     if (argument.substring(part.from(), part.to()).indexOf('\0') >= 0) return Choice.COMMAND_GRAMMAR;
     if (index == line.program()) {
       boolean alone = index + 1 == argv.size();
-      return Places.choosesDirectory(argument, part) && (alone || !part.isByChance(argument, argv.get(index + 1))) ? Choice.START_PROGRAM : null;
+      return Places.choosesDirectory(argument, part) && !isReader(argument) && (alone || !part.isByChance(argument, argv.get(index + 1))) ? Choice.START_PROGRAM : null;
     }
     if (line.isScript(index)) return Commands.inScript(line, index, argument, index == line.script() ? line.from() : 0, argument.length(), part);
     // An argument that the program meant as a value becomes an option when it starts with a dash.
     return line.runsCode(index, argument, part) ? Choice.COMMAND_GRAMMAR : null;
+  }
+
+  /** Whether the script in the file says in its first line that this program shall read it. Then whoever wrote that chose the program. */
+  private boolean isReader(String program) {
+    return script != null && script.startsWith("#!") && Operand.standsIn(script.split("\n", 2)[0], program);
   }
 
   private Choice inFile(Part part) {

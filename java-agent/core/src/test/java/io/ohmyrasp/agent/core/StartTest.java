@@ -590,6 +590,24 @@ class StartTest {
 
   /** What stands behind the steps up is only the end of a script that somebody sent whole. It is all that is left where a program has worked out where they lead. */
   @Test
+  void aScriptSaysWhoShallReadIt() {
+    for (String program : List.of("/bin/bash", "/usr/bin/python3")) {
+      startScript("#!" + program + " -e\nwater(5)\n", program, "-e", "/tmp/job1").byStranger().isNotBlamedOn(program);
+      startScript("water(5)\n", program, "/tmp/job1").sends("query q", program).byStranger().isBlocked(Choice.START_PROGRAM);
+      startScript("#!/bin/sh\nwater(5)\n", program, "/tmp/job1").sends("query q", program).byStranger().isBlocked(Choice.START_PROGRAM);
+    }
+  }
+
+  @Test
+  void twoCommandsMayBeginAlike() {
+    String program = "chmod +x /tmp/1-3-dispatch-script.tmp.sh";
+    start("/bin/sh", "-c", program).isNotBlamedOn("chmod +x gradlew");
+    start("/bin/sh", "-c", program).isNotBlamedOn("I typed chmod +x gradlew and it works");
+    // These go on as the program does, or as far as they go.
+    for (String typed : List.of("chmod +x", "chmod +x /tmp/1-3-dispatch-script.tmp.sh")) start("/bin/sh", "-c", program).sends("query q", typed).byStranger().isBlocked(Choice.RUN_SCRIPT);
+  }
+
+  @Test
   void aScriptMayGoUpADirectory() {
     for (String script : List.of("cd ../build && make", "ls ../bin | wc -l; echo $(date +%Y)", "cp a.txt ../b/ && echo 'done; it works'", "cd /srv/shop\ncp build/x.jar ../out/x.jar\necho done")) {
       start("bash", "-c", script).sends("form command", script).byUser().isRecorded(Choice.RUN_SCRIPT);
