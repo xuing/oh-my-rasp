@@ -26,15 +26,16 @@ public final class Contents {
 
   private final Content.Kind kind;
   private final Object source;
-  private final Frame interpreter;
+  /** The interpreter, and what led to it. */
+  private final List<Frame> calls;
   private final Contents outer;
   /** What was asked of the program when this began, or null. */
   private Sent request;
 
-  private Contents(Content.Kind kind, Object source, Frame interpreter, Contents outer) {
+  private Contents(Content.Kind kind, Object source, List<Frame> calls, Contents outer) {
     this.kind = kind;
     this.source = source;
-    this.interpreter = interpreter;
+    this.calls = calls;
     this.outer = outer;
   }
 
@@ -51,7 +52,7 @@ public final class Contents {
     Contents outer = BEGUN.get();
     if (outer != null) outer = until(outer, stack, caller + 1);
     if (outer != null && (source == outer.source || source instanceof String text && outer.source instanceof String given && isSame(text, given))) return null;
-    return new Contents(kind, source, caller == stack.size() ? null : stack.get(caller), outer);
+    return new Contents(kind, source, stack.subList(caller, stack.size()), outer);
   }
 
   /** Whether an interpreter that was {@code given} a text handed it on as {@code text}. BeanShell ends the last statement for its caller. */
@@ -62,7 +63,7 @@ public final class Contents {
   }
 
   void begin(Sent request) {
-    if (interpreter == null) return;
+    if (calls.isEmpty()) return;
     this.request = request;
     BEGUN.set(this);
   }
@@ -131,7 +132,8 @@ public final class Contents {
     if (loader == null || innermost == null || COMPILED.get(loader) != null || !isScript(file)) return;
     Platform.get().callers((type, name, method) -> {
       for (Contents begun = innermost; begun != null; begun = begun.outer) {
-        if (!begun.interpreter.type().equals(name) || !begun.interpreter.method().equals(method)) continue;
+        Frame interpreter = begun.calls.get(0);
+        if (!interpreter.type().equals(name) || !interpreter.method().equals(method)) continue;
         Content content = begun.kind == Content.Kind.SCRIPT ? begun.content(null) : SCRIPT;
         if (content.outside()) COMPILED.putIfAbsent(loader, content);
         return false;
@@ -158,6 +160,12 @@ public final class Contents {
     READ.putIfAbsent(made, text instanceof CharSequence ? Ask.text(text) : readFrom(text));
   }
 
+  /** The interpreter whose method calls this has read what it was given, and made {@code made} of it. */
+  static void readAs(Object made) {
+    List<Frame> stack = CallStack.walk().frames();
+    if (BEGUN.get() instanceof Contents begun && begun.isAt(stack, callerOn(stack))) READ.putIfAbsent(made, textOf(begun.source));
+  }
+
   /** The text of {@code made}, or nothing when it is not known. */
   static String readFrom(Object made) {
     String text = READ.get(made);
@@ -176,11 +184,21 @@ public final class Contents {
     return Ask.text(source);
   }
 
+  /** Where the interpreter is on {@code stack}, or -1 when it is done. */
   private int positionOn(List<Frame> stack, int from) {
-    for (int i = from; i < stack.size(); i++) {
-      if (stack.get(i).type().equals(interpreter.type()) && stack.get(i).method().equals(interpreter.method())) return i;
-    }
+    for (int i = from; i < stack.size(); i++) if (isAt(stack, i)) return i;
     return -1;
+  }
+
+  /** Another call of the same interpreter has come another way. Neither stack may be a whole one. */
+  private boolean isAt(List<Frame> stack, int at) {
+    int common = Math.min(calls.size(), stack.size() - at);
+    for (int i = 0; i < common; i++) {
+      Frame call = calls.get(i);
+      Frame other = stack.get(at + i);
+      if (!call.type().equals(other.type()) || !call.method().equals(other.method())) return false;
+    }
+    return common > 0;
   }
 
   /**

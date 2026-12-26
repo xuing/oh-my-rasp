@@ -40,9 +40,15 @@ public record Connect(String url, String address, boolean redirected) implements
    * Whether the author of the part decides what is asked there, and not only where the program goes. The machines of hosters
    * answer only one kind of question. Whoever names a server of his own that sends the program on decides everything.
    */
-  boolean isAsked(Part part) {
+  @Override
+  public boolean isAsked(Part part) {
     String host = Address.host(url);
-    return redirected && !Address.isInside(host) && !Address.isPrivate(host) || Address.choosesProtocol(url, part) || Address.isHosters(Address.destination(url, address)) || Address.isMoreThanHost(url, part);
+    return redirected && !Address.isInside(host) && !Address.isPrivate(host) || Address.choosesProtocol(url, part) || Address.isHosters(Address.destination(url, address)) || Address.hasPath(url, part);
+  }
+
+  /** Whether the author of the part wrote a whole address. People name a server without one when they set up a product. */
+  boolean isWritten(Part part) {
+    return isAsked(part) || Address.isMoreThanHost(url, part);
   }
 
   /**
@@ -53,6 +59,11 @@ public record Connect(String url, String address, boolean redirected) implements
     if (request == null || redirected || Address.choosesProtocol(url, part) || Address.isHosters(Address.destination(url, address))) return false;
     return request.from() == Request.From.SEEMS_HERE
         || request.from() != Request.From.FAR && request.port() > 0 && request.port() == Address.port(url);
+  }
+
+  /** A connection to the same place, whatever is said there. */
+  public Connect place() {
+    return new Connect("tcp://" + Address.plain(Address.host(url)) + ':' + Address.port(url), null, false);
   }
 
   /** Whether the URL gives the place a name, so that the owner of the name says where it leads. */

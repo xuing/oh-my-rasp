@@ -27,6 +27,12 @@ public record Show(String text, int from, int to) implements Operation {
     return Look.WHOLE;
   }
 
+  /** What a browser makes of a piece is up to the scripts around it. */
+  @Override
+  public boolean mayBePicked(int index, String text, Part part) {
+    return true;
+  }
+
   @Override
   public Choice decidedBy(int index, Part part) {
     boolean runs = Input.isFromLink(part.place()) && (to == 0 ? isPutIn(part) && PageScript.runs(text, part)

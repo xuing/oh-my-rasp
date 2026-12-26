@@ -79,7 +79,7 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
     written.add("a", "body");
     Observation.Known once = new Observation.Known(new Load("x", false), Collections.singletonList(new Frame("a", "b", Frame.Kind.PROGRAM)), Collections.emptySet(),
         new Request.Known(written.all(), Request.Caller.NOT_KNOWN, Request.From.FAR, false, false, 0, Request.Cause.THIS_SITE),
-        new Content(Content.Kind.SCRIPT, "d", false), Collections.singletonList("e"), Collections.singletonList("e"));
+        new Content(Content.Kind.SCRIPT, "d", false), Collections.singletonList("e"), Collections.singletonList("e"), true);
     for (boolean again : new boolean[] {false, true}) recorder.line(once, new Verdict(Action.ALLOW, null, null, "", 0, 0, null), "f", again);
     instrumentation.addTransformer(new TestNames());
     Checkpoint.witness = recorder;
@@ -237,6 +237,7 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
       for (String literal : seen.runningLiterals()) if (operation.texts().contains(literal)) held.add(literal);
       texts(json, held);
     }
+    if (seen.isUsual()) json.append(",\"usual\":true");
     json.append(",\"verdict\":");
     text(json, verdict.action() + (verdict.choice() == null ? "" : " " + verdict.choice() + " " + verdict.author() + " " + verdict.part()));
     if (running != null) {
@@ -281,6 +282,11 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
     @Override
     public Content content() {
       return seen.content();
+    }
+
+    @Override
+    public boolean isUsual() {
+      return seen.isUsual();
     }
 
     @Override

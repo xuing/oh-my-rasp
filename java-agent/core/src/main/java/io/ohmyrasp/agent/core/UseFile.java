@@ -83,6 +83,8 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
       // The page that the request asked for may end the same way. It counts only when it names the file, for which a
       // program may have put something before the name.
       if (("path".equals(part.place()) || part.isReturnAddress()) && !isNamedIn(part)) return null;
+      // Whoever wrote only the beginning wrote another suffix, such as .js.
+      if (part.from() > 1 || part.to() < texts().get(1).length()) return null;
       return Places.isApplication(path) ? Choice.DEPLOY : Choice.WRITE_RUNNABLE;
     }
     if (index > 0) return decidedInCode(part);
@@ -95,9 +97,20 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
     if (isWhole && part.author() == Author.OUTSIDE && kept != Kept.FOR_CLIENTS && Places.isAbsolute(path) && Places.hasDirectories(path)) {
       return changes() ? Choice.WRITE_ELSEWHERE : kept == Kept.FOR_ITSELF ? Choice.READ_PRIVATE : Choice.READ_ELSEWHERE;
     }
-    int length = part.to() - part.from();
-    if (!Places.climbs(path, part.from(), part.to()) && (part.known() == null || !part.isAnywhere(path, end -> climbsTo(part.known(), end - length)))) return null;
-    return changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_ELSEWHERE;
+    return !leadsOut(part) ? null : changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_ELSEWHERE;
+  }
+
+  /** Whether the part goes above the place it starts from, or its author climbed before it and the program worked out where that leads. */
+  private boolean leadsOut(Part part) {
+    boolean climbs = Places.climbs(path, part.from(), part.to());
+    boolean isName = part.from() == 0 || Places.isSeparator(path.charAt(part.from() - 1)) || Places.isSeparator(path.charAt(part.from()));
+    if (part.known() == null || !climbs && !isName) return climbs;
+    boolean isDirectory = part.to() < path.length() && Places.isSeparator(path.charAt(part.to() - 1));
+    return part.isAnywhere(path, end -> {
+      // Two files in one directory begin alike.
+      boolean isAnother = isDirectory && end < part.known().length() && Part.isWordCharacter(part.known().charAt(end));
+      return !isAnother && (climbs || climbsTo(part.known(), end - part.to() + part.from()));
+    });
   }
 
   private boolean isNamedIn(Part request) {

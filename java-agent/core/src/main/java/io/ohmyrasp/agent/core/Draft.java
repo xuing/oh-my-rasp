@@ -5,8 +5,8 @@ import io.ohmyrasp.agent.core.Tokens.Kind;
 import io.ohmyrasp.agent.core.Tokens.Token;
 
 /**
- * A query, compared word by word with something that somebody sent. The pieces that both have in common do not tell what the
- * program made of that. He may have left places open in a statement of his own, which the program filled in, as schedulers
+ * Something that somebody sent, to be compared word by word with a query. The pieces that both have in common do not tell what
+ * the program made of that. He may have left places open in a statement of his own, which the program filled in, as schedulers
  * do. Or he asked in another language, as people ask maps, and the program wrote the statement. Whoever breaks out of a value
  * does neither: his words mean something else in the query than they did in what he sent.
  */
@@ -15,96 +15,93 @@ final class Draft {
   private static final int LONGEST_PLACE = 24;
   /** One of these is in every such place. */
   private static final String PLACE = "${#%?:@[&";
+  /** Fewer words than that are in a sentence as well, such as {@code Select ${item}}. */
+  private static final int LEAST = 3;
   /** So many words behind a place are looked at to find where the statement goes on, and so many places with the same words in all. */
   private static final int FARTHEST = 1 << 10;
   private static final int MOST = 1 << 6;
 
-  private final Tokens query;
   private final Tokens sent;
   private final String place;
-  /** The first word of the query that is his statement with its places filled in, and the first behind that, or 0. */
-  private int first;
-  private int behind;
 
-  /** @param source all that he sent as one, in one case as the index has it */
-  Draft(Tokens query, Input source) {
-    this.query = query;
+  /**
+   * @param source all that he sent as one, in one case as the index has it
+   * @param language of the queries
+   */
+  Draft(Input source, Language language) {
     // A backslash is no longer one there, and a hash sign begins a place more often than a comment.
-    this.sent = Tokens.read(source.text(), query.language() == Language.SQL_BACKSLASH ? Language.SQL : query.language());
-    this.place = source.place();
-    int begin = sent.behindComments(0);
-    if (!Query.mayBegin(sent, begin)) return;
-    for (int i = 0; i < query.list().size() && behind == 0; i++) if (isSame(i, begin) && Query.mayBegin(query, i)) behind = end(first = i, begin);
+    sent = Tokens.read(source.text(), language == Language.SQL_BACKSLASH ? Language.SQL : language);
+    place = source.place();
   }
 
-  /** His statement in the query, with its places filled in, or null when he sent none. */
-  Part statement() {
-    return behind == 0 ? null : part(Author.OUTSIDE, first, behind - 1);
+  /** The statement in the query that begins there with word number {@code first} and is this one with its places filled in, or null. */
+  Part statement(Tokens query, int first) {
+    int behind = end(query, first, sent.behindComments(0));
+    return behind == 0 ? null : part(Author.OUTSIDE, query, first, behind - 1);
   }
 
-  /** Who wrote {@code part} and what stands around it, when this explains it. Otherwise null. */
-  Part explain(Part part) {
+  /** What the program wrote when it put his question into the language of the query, with {@code part} in it. Otherwise null. */
+  Part translation(Tokens query, Part part) {
     int from = query.at(part.from());
     int to = query.at(part.to() - 1);
-    if (first <= from && to < behind) return statement();
-    // Many programs count the lines first, with select count(*) from (...). He has only written the same words in his own statement.
-    if (behind > 0 && (to < first || from >= behind)) return new Part(Author.PROGRAM, part.from(), part.to(), sent.text(), place);
     if (query.language() == Language.LDAP || !sent.areClosed(sent.all())) return null;
     int same = 0;
     for (int there = 0; there + to - from < sent.list().size() && same < MOST; there++) {
       int size = 0;
-      while (from + size <= to && isSame(from + size, there + size)) size++;
+      while (from + size <= to && isSame(query, from + size, there + size)) size++;
       if (from + size <= to) continue;
       same++;
-      while (isSame(from + size, there + size)) size++;
+      while (isSame(query, from + size, there + size)) size++;
       int before = 0;
-      while (isSame(from - before - 1, there - before - 1)) before++;
-      if (isOperand(query, from - before - 1) && isOperand(sent, there - before - 1) && compares(from - before, from + size)) return part(Author.PROGRAM, from - before, from + size - 1);
+      while (isSame(query, from - before - 1, there - before - 1)) before++;
+      if (isOperand(query, from - before - 1) && isOperand(sent, there - before - 1) && compares(query, from - before, from + size)) return part(Author.PROGRAM, query, from - before, from + size - 1);
     }
     return null;
   }
 
-  private Part part(Author author, int from, int to) {
+  private Part part(Author author, Tokens query, int from, int to) {
     return new Part(author, query.list().get(from).from(), query.list().get(to).to(), sent.text(), place);
   }
 
   /** Where the statement ends in the query that begins there with word number {@code here}, or 0 when the program changed more than the places in it. */
-  private int end(int here, int there) {
+  private int end(Tokens query, int here, int there) {
     int size = sent.list().size();
     if (size > there && sent.is(size - 1, ';')) size--;
+    int same = 0;
     while (there < size) {
-      if (isSame(here, there)) {
+      if (isSame(query, here, there)) {
+        same++;
         here++;
         there = sent.behindComments(there + 1);
         if (there < size) here = query.behindComments(here);
         continue;
       }
-      int next = behindPlace(here, there, size);
+      int next = behindPlace(query, here, there, size);
       if (next < 0) return 0;
       // Nobody can say what belongs to a place at the end. So it is only a value.
-      if (next == size) return query.behindValues(here);
+      if (next == size) return same < LEAST ? 0 : query.behindValues(here);
       there = next;
-      while (!goesOn(here, there, size)) here++;
+      while (!goesOn(query, here, there, size)) here++;
     }
-    return here;
+    return same < LEAST ? 0 : here;
   }
 
   /** Where the statement goes on behind the place that begins at {@code there}, or -1 when there is none. */
-  private int behindPlace(int here, int there, int size) {
+  private int behindPlace(Tokens query, int here, int there, int size) {
     if (sent.text(sent.list().get(there)).chars().noneMatch(c -> PLACE.indexOf(c) >= 0)) return -1;
     for (int next = there + 1; next <= size && next - there <= LONGEST_PLACE; next++) {
       if (next == size) return next;
-      for (int i = here; i < query.list().size() && i - here < FARTHEST; i++) if (goesOn(i, next, size)) return next;
+      for (int i = here; i < query.list().size() && i - here < FARTHEST; i++) if (goesOn(query, i, next, size)) return next;
     }
     return -1;
   }
 
-  private boolean goesOn(int here, int there, int size) {
-    return isSame(here, there) && (there + 1 == size || isSame(here + 1, there + 1));
+  private boolean goesOn(Tokens query, int here, int there, int size) {
+    return isSame(query, here, there) && (there + 1 == size || isSame(query, here + 1, there + 1));
   }
 
   /** Whether the words from {@code from} on only compare what stands in front of them with values. Another column may follow, which the program has to name. */
-  private boolean compares(int from, int behind) {
+  private static boolean compares(Tokens query, int from, int behind) {
     // A value in front would be a condition of its own, such as 1 = 1.
     if (isOperand(query, from) && !query.isComparing(from)) return false;
     boolean isRange = false;
@@ -126,7 +123,7 @@ final class Draft {
     return at >= 0 && tokens.list().get(at).kind() != Kind.SYMBOL && tokens.list().get(at).kind() != Kind.COMMENT;
   }
 
-  private boolean isSame(int here, int there) {
+  private boolean isSame(Tokens query, int here, int there) {
     if (here < 0 || there < 0 || here >= query.list().size() || there >= sent.list().size()) return false;
     Token one = query.list().get(here);
     Token other = sent.list().get(there);

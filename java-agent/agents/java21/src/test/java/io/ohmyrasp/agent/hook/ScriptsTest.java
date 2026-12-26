@@ -118,6 +118,43 @@ class ScriptsTest extends ProgramTest {
   }
 
   @Test
+  void theOuterOneIsAtWorkAgainWhenTheInnerOneIsDone() throws Throwable {
+    var askedFor = new ArrayList<String>();
+    Checkpoint.witness = (seen, verdict) -> askedFor.add(seen.content() == null ? null : seen.content().text());
+    runs("velocity", "$outer", () -> {
+      uptime();
+      runs("velocity", "$inner", ScriptsTest::uptime);
+      uptime();
+    });
+    assertEquals(Arrays.asList(null, "$outer", "$outer", "$inner", "$outer"), askedFor);
+  }
+
+  /** Velocity reads a template in one method, forgets the text, and runs it later. */
+  @Test
+  void aTemplateIsKnownWhenItRunsLater() {
+    var tree = new Object();
+    var sent = FakeRequest.form("/preview").with("page", "#set($a = 1) $demo.show($a)").user("admin");
+    var askedFor = new ArrayList<Content>();
+    serve(sent, () -> {
+      runs("velocity", sent.getParameter("page"), () -> OhMyRaspHooks.afterReading(tree));
+      Checkpoint.witness = (seen, verdict) -> askedFor.add(seen.content());
+      Engine.evaluate(() -> {
+        OhMyRaspHooks.beforeWorkingOn(tree);
+        uptime();
+        // Nobody knows what this is. The template is still at work.
+        Engine.compile(() -> {
+          OhMyRaspHooks.beforeWorkingOn(new Object());
+          uptime();
+          return null;
+        });
+        return null;
+      });
+    });
+    assertEquals(2, askedFor.size());
+    for (Content content : askedFor) assertEquals("#set($a = 1) $demo.show($a)", content.text());
+  }
+
+  @Test
   void theInnermostOneAnswers() {
     serve(FakeRequest.get("/page"), () -> {
       // A script of the program may start one. An expression in it may not.

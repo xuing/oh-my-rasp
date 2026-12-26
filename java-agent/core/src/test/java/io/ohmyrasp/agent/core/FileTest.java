@@ -5,9 +5,11 @@ import static io.ohmyrasp.agent.core.Seen.include;
 import static io.ohmyrasp.agent.core.Seen.read;
 import static io.ohmyrasp.agent.core.Seen.serve;
 import static io.ohmyrasp.agent.core.Seen.write;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /** Who chose a file or a page, however the path to it is written. */
@@ -63,6 +65,37 @@ class FileTest {
     for (char sign : "\"'<>|,;&?=()# ".toCharArray()) {
       read("/srv/shop/conf/app.xml").sends("body", "a" + sign + "../conf/app.xml" + sign + "b").writes("/srv/shop/").isBlocked(Choice.READ_ELSEWHERE);
     }
+  }
+
+  /** The first request to another server makes Java read its settings. Somebody may be writing about directories just then. */
+  @Test
+  void whoeverMentionsADirectoryNamesNoFileInIt() {
+    String text = "They moved from /etc to /usr, and \"/proc/self\" too";
+    // All is as it was without the text: nobody can say why this is read, and programs often look at how they are doing.
+    read("/etc/java-17-openjdk/net.properties").sends("form text", text).byStranger().isRecorded(Choice.READ_PRIVATE);
+    read("/proc/self/auxv").sends("form text", text).byStranger().isAllowed();
+    for (String path : List.of("/etc/java-17-openjdk/net.properties", "/proc/self/auxv")) read(path).sends("query files", "a.txt, " + path).byStranger().isBlocked(Choice.READ_PRIVATE);
+    write("../../shop.log").sends("form text", "for (; at >= 0; at = text.indexOf(\"..\", at + 1)) {").byStranger().isRecorded(Choice.WRITE_ELSEWHERE);
+    for (String file : List.of("../b.txt", "../b", "/etc/shadow", "..")) {
+      String path = file.startsWith("/") ? file : "/srv/files/" + file;
+      read(path).sends("query files", "a.txt," + file).writes("/srv/files/").byStranger().isBlocked(file.startsWith("/") ? Choice.READ_PRIVATE : Choice.READ_ELSEWHERE);
+    }
+    read("/etc/shop.conf").sends("query files", "a,/etc/shop").writes(".conf").byStranger().isBlocked(Choice.READ_PRIVATE);
+  }
+
+  /** Somebody starts a job with a remark, and a minute later Git reads its settings for somebody else. */
+  @Test
+  void whoeverMentionsAWayUpNamesNoFileThere() {
+    String path = "/etc/gitconfig";
+    for (String text : List.of("O'Brien & Sons; a < b ${HOME} ../etc", "see ../etc", "cd ../../etc/ && ls", "a ../etc b", "see ../etc/hosts for it")) {
+      read(path).byStranger().isNotBlamedOn(text);
+      write(path).byUser().isNotBlamedOn(text);
+    }
+    // The program puts the name of its file behind the directory of a customer.
+    for (String sent : List.of("../etc", "../../etc/", "..//etc", "./../etc", "..%2fetc", "{\"customer\": \"../etc\"}", "<customer>../etc</customer>")) {
+      assertEquals(Action.BLOCK, read(path).sends("query customer", sent).writes("/srv/customers/", "/gitconfig").judged().action(), sent);
+    }
+    read(path).sends("form text", "see ../../etc/gitconfig for it").isBlocked(Choice.READ_PRIVATE);
   }
 
   /** Kubernetes calls a directory {@code ..data}. */

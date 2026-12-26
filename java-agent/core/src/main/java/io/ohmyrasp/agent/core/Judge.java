@@ -72,7 +72,7 @@ public final class Judge {
    * thread, what was sent is all that tells whose work it is.
    */
   public static Verdict asked(Request request, Operation operation) {
-    var seen = new Observation.Known(operation, List.of(), Set.of(), request, null, List.of(), List.of());
+    var seen = new Observation.Known(operation, List.of(), Set.of(), request, null, List.of(), List.of(), false);
     var judge = new Judge(seen);
     return judge.lookAtEach(judge.look(false, (text, i) -> Part.split(text, i, seen, false)));
   }
@@ -98,6 +98,11 @@ public final class Judge {
         // The program may decide everything.
         if (part.author() == Author.PROGRAM || part.author() == Author.UNKNOWN && !tellsUnknown) continue;
         Choice choice = operation.decidedBy(i, part);
+        if (choice == null && tellsUnknown && part.author() == Author.OUTSIDE && part.isWordOf(text)) {
+          // Somebody used the same word, and nobody knows who wrote it here.
+          part = new Part(Author.UNKNOWN, part.from(), part.to(), null, null);
+          choice = operation.decidedBy(i, part);
+        }
         if (choice != null) here = stronger(here, choice, part, text);
       }
       // The first text says what is done, as the path of a file does. What else is known of it says less.
@@ -114,7 +119,7 @@ public final class Judge {
       // Only behind very much else can a client hide what it wrote. So that much makes it answer for what nobody can explain.
       if ((action != Action.ALLOW || choice == Choice.RUN_SCRIPT) && request.isCut()) action = Action.BLOCK;
     }
-    if (action == Action.ALLOW) return before;
+    if (action == Action.ALLOW || isByChance(part) && seen.isUsual()) return before;
     if (action == Action.BLOCK) action = asUsual(choice, part, text);
     // What somebody else decided is kept, also when he may. Of two parts that weigh the same, the longer one says more: in
     // files/../../etc/passwd the first slash is in the request too.
@@ -122,6 +127,11 @@ public final class Judge {
     int weighs = verdict.weighs(before);
     if (weighs == 0) weighs = part.to() - part.from() - (before.to() - before.from());
     return before.choice() != null && weighs <= 0 ? before : verdict;
+  }
+
+  /** Whether nobody has to answer for the part when the program does the same without being asked. Somebody may only have said a word of it. */
+  private boolean isByChance(Part part) {
+    return part.author() == Author.UNKNOWN || part.author() == Author.OUTSIDE && part.known() != null && !operation.isAsked(part);
   }
 
   /** What is an attack when a stranger does it, and the ordinary use of a product when others do. */
@@ -146,12 +156,12 @@ public final class Judge {
       // are told the names of their mail server and their database, and many of those run on the same machine too. The
       // program says there what it says to every server, unless it was told that as well.
       case CONNECT_INSIDE -> isHere && !Address.choosesProtocol(text, part) ? Action.ALLOW
-          : isSetting || operation instanceof Connect to && (!isStranger && !to.isAsked(part) || to.isOpenTo(request, part)) ? Action.RECORD : Action.BLOCK;
+          : isSetting || operation instanceof Connect to && (!isStranger && !to.isWritten(part) || to.isOpenTo(request, part)) ? Action.RECORD : Action.BLOCK;
       // A client in the same network could go there itself. Products that watch machines, read databases or start jobs are
       // told from everywhere where those are, and many have a login that we cannot read. A stranger may know a name, such as
       // the place where the whole company logs in, but has nothing to ask there, and does not know the numbers.
       case CONNECT_PRIVATE -> letIn ? Action.RECORD : request == null || request.from() != Request.From.FAR ? Action.ALLOW
-          : operation instanceof Connect to && (to.isByName() ? !isStranger || !to.isAsked(part) : !isStranger && !to.isAsked(part)) ? Action.RECORD : Action.BLOCK;
+          : operation instanceof Connect to && (to.isByName() ? !isStranger || !to.isWritten(part) : !isStranger && !to.isWritten(part)) ? Action.RECORD : Action.BLOCK;
       // A program that asks itself for a page has no login to get past.
       case MISLEAD_CHECK -> isHere ? Action.ALLOW : Action.BLOCK;
       // Who writes a page for a web site looks at it before others do. He sees what he typed himself. Whoever follows a link of

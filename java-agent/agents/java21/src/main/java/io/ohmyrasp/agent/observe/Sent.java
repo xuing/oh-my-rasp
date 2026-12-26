@@ -112,7 +112,10 @@ abstract class Sent implements Request {
     return index().holds(text, false) || text.length() >= LONG && index().isIn(text, LONG);
   }
 
-  /** Somebody who may sent an application with this. The server unpacks it into {@code directory}. */
+  /**
+   * Somebody who may sent an application with this, which the server unpacks into {@code directory}, or code that runs here
+   * and can write anywhere. Then that is null.
+   */
   void brings(Path directory) {
     var all = new HashSet<Path>(applications);
     all.add(directory);
@@ -121,7 +124,7 @@ abstract class Sent implements Request {
 
   /** Whether {@code file} belongs to one of the applications that came with this. */
   final boolean brought(Path file) {
-    for (Path application : applications) if (file != null && file.startsWith(application)) return true;
+    for (Path application : applications) if (application == null || file != null && file.startsWith(application)) return true;
     return false;
   }
 

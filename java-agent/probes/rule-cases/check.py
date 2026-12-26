@@ -63,10 +63,10 @@ LOADED = re.compile(r"^\[Loaded (\S+) from |\[class,load\]\s+(\S+)")
 LOAD_THREAD = re.compile(r"^\[[^\]]*\]\[(\d+)\]")
 LOAD_SOURCE = re.compile(r"(?: from | source: )(.*?)\]?$")
 MARKS = ("RuleCaseDriver$OperationStart", "RuleCaseDriver$OperationEnd")
-# The class that calls the library of an operation. The Java sources are in library/.
+# The class that calls the library of an operation, by the library or by the operation. The Java sources are in library/.
 LIBRARY_CLASSES = {"commons-text": "CommonsText", "fastjson": "Fastjson", "freemarker": "Freemarker", "groovy": "Groovy", "h2": "H2",
                    "commons-jxpath": "JxPath", "log4j-core": "Log4j", "ognl": "Ognl", "rhino": "Rhino", "snakeyaml": "SnakeYaml",
-                   "spring-expression": "Spel", "unboundid-ldapsdk": "UnboundId", "velocity-engine-core": "Velocity", "xstream": "Xstream"}
+                   "spring-expression": "Spel", "unboundid-ldapsdk": "UnboundId", "velocity-engine-core": "Velocity", "velocity.merge": "VelocityTemplate", "xstream": "Xstream"}
 # A named class of the agent that loads during the operation is a class missing from the agent's preload list. A
 # lambda's hidden class is reported separately. A lambda linked at startup does not count as a load during the operation.
 HIDDEN = re.compile(r"^(.*)\$\$Lambda(\$\d+)?/(0x[0-9a-f]+|\d+)$")
@@ -272,7 +272,7 @@ def spec_lines(case: rule_cases.Case, tmp: Path, classes: Path) -> str:
     if case.op:
         pairs.append(("op", case.op))
     if case.op in rule_cases.LIBRARIES:
-        pairs.append(("library", LIBRARY_CLASSES[rule_cases.LIBRARIES[case.op]]))
+        pairs.append(("library", LIBRARY_CLASSES.get(case.op) or LIBRARY_CLASSES[rule_cases.LIBRARIES[case.op]]))
     for key, value in case.args.items():
         pairs += [(f"{key}.{i}", v) for i, v in enumerate(value)] if isinstance(value, list) else [(key, value)]
     if case.completes_with:

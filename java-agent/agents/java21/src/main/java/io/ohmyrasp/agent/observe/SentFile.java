@@ -9,6 +9,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.nio.file.Path;
 
 /** A file that holds what somebody sent, as the message of the one who sent it. Its name was up to the program. */
 final class SentFile extends Sent {
@@ -56,6 +57,11 @@ final class SentFile extends Sent {
     var written = new Written();
     written.add("body", path);
     return written;
+  }
+
+  @Override
+  void brings(Path directory) {
+    message.brings(directory);
   }
 
   @Override

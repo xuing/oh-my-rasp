@@ -6,10 +6,9 @@ import io.ohmyrasp.agent.core.Connect;
 import io.ohmyrasp.agent.core.Content;
 import io.ohmyrasp.agent.core.Frame;
 import io.ohmyrasp.agent.core.Judge;
-import io.ohmyrasp.agent.core.Language;
+import io.ohmyrasp.agent.core.Load;
 import io.ohmyrasp.agent.core.Observation;
 import io.ohmyrasp.agent.core.Operation;
-import io.ohmyrasp.agent.core.Part;
 import io.ohmyrasp.agent.core.Query;
 import io.ohmyrasp.agent.core.Request.Caller;
 import io.ohmyrasp.agent.core.Show;
@@ -107,19 +106,14 @@ final class Live implements Observation {
     return isNew ? request : (request = earlier);
   }
 
-  /**
-   * Whether {@code found} is about a piece of a statement that the program asks anyway. People write about databases, too, and
-   * the words that both use do not make it another statement. Who sends all of it asks for it, and a star asks a directory
-   * for everybody.
-   */
-  boolean isAskedAnyway(Verdict found) {
-    if (found.author() != Author.OUTSIDE || !(operation instanceof Query query) || query.language() == Language.LDAP) return false;
-    return !query.isAll(found.text(), new Part(found.author(), found.from(), found.to(), null, found.place())) && Habits.has(operation);
+  @Override
+  public boolean isUsual() {
+    return operation instanceof Connect to ? Habits.has(to.place()) || Settings.name(to) : Habits.has(operation);
   }
 
   /**
-   * Whether the file that {@code found} is about belongs to an application which the same message brought. Its pages can do no
-   * more than the rest of it, and somebody who may bring that sent them.
+   * Whether the file that {@code found} is about came with the same message as an application or as code that runs here. Its
+   * pages can do no more than the rest of it, and somebody who may bring that sent them.
    */
   boolean isUnpacked(Verdict found) {
     return found.choice() != null && request != null && operation instanceof UseFile file && request.brought(Keeping.path(file.path()));
@@ -131,8 +125,11 @@ final class Live implements Observation {
    * for more.
    */
   void remember(Verdict found) {
-    if (found.action() != Action.BLOCK && request != null && operation instanceof UseFile file && file.kept() == UseFile.Kept.TO_RUN
-        && UseFile.unpacked(file.path()) instanceof String directory && WebRoots.starts(directory) && request.caller() == Caller.LET_IN) request.brings(Keeping.path(directory));
+    if (found.action() != Action.BLOCK && request != null) {
+      boolean runs = operation instanceof Load && found.choice() != null && found.author() == Author.OUTSIDE;
+      String directory = operation instanceof UseFile file && file.kept() == UseFile.Kept.TO_RUN ? UseFile.unpacked(file.path()) : null;
+      if ((runs || directory != null && WebRoots.starts(directory)) && request.caller() == Caller.LET_IN) request.brings(runs ? null : Keeping.path(directory));
+    }
     if (found.choice() != null && found.author() != Author.UNKNOWN) {
       if (isLate && (found.action() == Action.ALLOW || found.action() == Action.RECORD && request.caller() == Caller.LET_IN)) Habits.add(operation);
     } else if (found.action() != Action.BLOCK) {

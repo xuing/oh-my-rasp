@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.core;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * Starts a program.
@@ -17,6 +18,9 @@ public record Start(List<String> argv, List<String> settings, String script) imp
   private static final List<String> VARIABLES = List.of(
       "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_INSERT_LIBRARIES", "BASH_ENV", "ENV", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS",
       "PYTHONPATH", "PYTHONSTARTUP", "PERL5OPT", "PERL5LIB", "RUBYOPT", "NODE_OPTIONS", "PATH");
+
+  /** To a shell, the word behind one of these signs is a command or a file. */
+  private static final Pattern SHELL_SIGN = Pattern.compile("[`;|&$<>\\n]\\W*\\w");
 
   /** Whether the variable can make a program run other code. */
   public static boolean runsCode(String variable) {
@@ -71,17 +75,28 @@ public record Start(List<String> argv, List<String> settings, String script) imp
   }
 
   @Override
+  public boolean mayBePicked(int index, String text, Part part) {
+    String next = index + 1 < argv.size() ? argv.get(index + 1) : "";
+    if (part.isMentioned(text, text.substring(part.to()) + ' ' + next)) return false;
+    return Operation.super.mayBePicked(index, text, part) || isCode(index) && SHELL_SIGN.matcher(text).region(part.from(), part.to()).find();
+  }
+
+  @Override
   public Look look(int index) {
     return index == argv.size() + settings.size() ? Look.VALUES : Look.STRETCHES;
+  }
+
+  /** The program started just this before. */
+  @Override
+  public boolean isAsked(Part part) {
+    return false;
   }
 
   /** Whether the argument is a word that is the whole command, for this machine or for a shell. */
   @Override
   public boolean isWord(int index) {
     if (index >= argv.size() || argv.size() > 1 && !CommandLine.of(argv).isScript(index)) return false;
-    String argument = argv.get(index);
-    for (int i = 0; i < argument.length(); i++) if (!Part.isWordCharacter(argument.charAt(i))) return false;
-    return true;
+    return Part.isWord(argv.get(index), 0, argv.get(index).length());
   }
 
   @Override

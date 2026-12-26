@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.observe;
 
+import io.ohmyrasp.agent.core.Connect;
 import io.ohmyrasp.agent.core.Operation;
 import io.ohmyrasp.agent.core.Query;
 import io.ohmyrasp.agent.core.Verdict;
@@ -17,7 +18,7 @@ public final class Habits {
   private static final int KEPT = 1 << 10;
   /** Longer statements are not kept. */
   private static final int LONGEST = 1 << 12;
-  private static final Map<Class<?>, Latest> KNOWN = new ConcurrentHashMap<>();
+  static final Map<Class<?>, Latest> KNOWN = new ConcurrentHashMap<>();
   /** The shapes of statements. A program asks some again and again, and to take one apart takes longer than all the rest here. */
   private static final Latest SHAPES = new Latest();
 
@@ -29,6 +30,8 @@ public final class Habits {
     Latest known = of(operation.getClass());
     synchronized (known) {
       known.put(shape, true);
+      // Where it goes, it may ask about anything.
+      if (operation instanceof Connect to) known.put(to.place().shape(), true);
     }
   }
 
@@ -74,7 +77,7 @@ public final class Habits {
     return known;
   }
 
-  private static final class Latest extends LinkedHashMap<Object, Object> {
+  static final class Latest extends LinkedHashMap<Object, Object> {
     private static final long serialVersionUID = 1;
 
     Latest() {

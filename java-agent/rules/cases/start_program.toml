@@ -139,6 +139,7 @@ kind = "benign"
 op = "process.exec"
 args = { argv = ["/bin/echo", "-n", "done"] }
 request = { params = { tool = "echo" } }
+properties = { "app.tools" = "/bin/echo -n" }
 
 [[case]]
 name = "benign-command-of-the-program-that-reads-like-an-attack"

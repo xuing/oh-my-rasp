@@ -26,6 +26,11 @@ import java.util.regex.Pattern;
  * as somebody cares to send. Texts are compared in one case, because programs change it and many languages do not mind.
  */
 public final class Index {
+  /** Whether the program may have picked what stands in the text of an operation from here to there out of {@code source}. */
+  interface Picks {
+    boolean test(Input source, int from, int to);
+  }
+
   /** A value that stands in the text of an operation. */
   private interface Hit {
     /** @return whether the shorter ones that begin at the same place do not matter */
@@ -74,6 +79,8 @@ public final class Index {
   private long[] stretches = new long[16];
   private int read;
   private long characters;
+  /** The values that the client sent as such and that begin like a statement. */
+  private final List<Draft> statements = new ArrayList<>();
   private boolean climbs;
   private boolean namesFiles;
 
@@ -145,6 +152,9 @@ public final class Index {
     BitSet sure = source.isMessage() ? guessed : own;
     boolean isNews = !sure.get(value) && !own.get(value);
     sure.set(value);
+    if (isNews && sure == own && statements.size() < PLACES && Query.isStatement(sourceOf(value).text(), begin(value), begin(value) + length(value))) {
+      statements.add(new Draft(input(value, begin(value)), Language.SQL));
+    }
     return isNews;
   }
 
@@ -262,8 +272,10 @@ public final class Index {
 
   /**
    * Finds what was sent in {@code text}, or {@code text} in something that was sent.
+   *
+   * @param mayPick whether the program may have picked what it uses out of something longer
    */
-  void find(String text, Look look, Found found) {
+  void find(String text, Look look, Picks mayPick, Found found) {
     if (text.length() == 1 && letters.get(fold(text.charAt(0))) instanceof Input letter) found.at(letter, 0, 1);
     findStars(text, found);
     if (text.length() < 2 || count == 0) return;
@@ -272,26 +284,34 @@ public final class Index {
     var known = new boolean[shared ? folded.length() : 0];
     int common = countStretches(folded, known);
     if (common == folded.length() - STRETCH + 1 || folded.length() < STRETCH) {
-      Input whole = whole(folded);
+      Input whole = whole(folded, mayPick);
       if (whole != null) found.at(whole, 0, folded.length());
       // No other explanation can be better.
       if (whole != null && whole.weight() == Input.HEAVIEST) return;
     }
     // The longest one explains all that the others do.
     search(folded, (value, from, length) -> {
-      if (look == Look.VALUES && !own.get(value) && !guessed.get(value) || look == Look.WHOLE && isPiece(value)) return false;
+      if (!isSent(value) && (look == Look.VALUES || !mayPick.test(sourceOf(value), from, from + length)) || look == Look.WHOLE && isPiece(value)) return false;
       found.at(input(value, begin(value)), from, from + length);
       return sourceOf(value).weight() == Input.HEAVIEST;
     });
     if (!shared || common <= 0) return;
     var operand = new Operand(folded, known);
+    Found picked = picked(mayPick, found);
     for (int weight = Input.HEAVIEST; weight >= 0; weight--) {
       for (Input input : texts) {
         if (input.weight() != weight) continue;
-        if (look != Look.VALUES) operand.findShared(input, found);
-        else findMost(operand, input, folded.length(), found);
+        if (look != Look.VALUES) operand.findShared(input, picked);
+        else findMost(operand, input, folded.length(), picked);
       }
     }
+  }
+
+  /** Leaves out what says nothing by itself. */
+  private static Found picked(Picks mayPick, Found found) {
+    return (source, from, to) -> {
+      if (mayPick.test(source, from, to)) found.at(source, from, to);
+    };
   }
 
   /** Finds where a directory is asked for {@code (uid=*)}, which is everybody, when somebody sent a star. */
@@ -320,7 +340,7 @@ public final class Index {
    *
    * @param look whether to look for the stretches that each text has in common with this one, too
    */
-  void findEach(String text, Look look, Found found) {
+  void findEach(String text, Look look, Picks mayPick, Found found) {
     findStars(text, found);
     if (text.length() < 2 || count == 0) return;
     boolean shared = look == Look.STRETCHES || look == Look.WHOLE;
@@ -328,12 +348,14 @@ public final class Index {
     var known = new boolean[shared ? folded.length() : 0];
     int common = countStretches(folded, known);
     if (common >= folded.length() - STRETCH + 1) {
-      for (Input input : texts) if (Operand.standsIn(input.text(), folded)) found.at(input, 0, folded.length());
+      boolean isSent = isSent(folded);
+      for (Input input : texts) if (Operand.standsIn(input.text(), folded) && (isSent || mayPick.test(input, 0, folded.length()))) found.at(input, 0, folded.length());
     }
     if (shared && common > 0) {
       var operand = new Operand(folded, known);
+      Found picked = picked(mayPick, found);
       for (Input input : texts) {
-        operand.findShared(input, found);
+        operand.findShared(input, picked);
         operand.forget();
       }
     }
@@ -344,11 +366,22 @@ public final class Index {
       int begin = climbs ? beginOfClimb(sourceOf(value).text(), begin(value)) : begin(value);
       boolean isOwn = look == Look.WHOLE ? !isPiece(value) : own.get(value) || guessed.get(value) && !isReadBetter(ends, from, end);
       if (isOwn || guessed.get(value)) ends[from] = Math.max(ends[from], end);
-      if (begin < begin(value) || isOwn && length < folded.length() && (inside == null || !inside.knows(folded.substring(from, end)))) {
-        found.at(input(value, begin), from, end);
-      }
+      Input source = input(value, begin);
+      // Whoever mentions ../etc in a sentence has not named /etc/gitconfig.
+      boolean isClimb = begin < begin(value) && (!Places.isDirectory(folded, end) || source.text().equals(sourceOf(value).text()) || isSent(source.text()));
+      if (isClimb || isOwn && length < folded.length() && (inside == null || !inside.knows(folded.substring(from, end)))) found.at(source, from, end);
       return false;
     });
+  }
+
+  /** Whether the client sent the value as such. */
+  private boolean isSent(int value) {
+    return own.get(value) || guessed.get(value);
+  }
+
+  private boolean isSent(String folded) {
+    int value = valueIn(folded, 0, folded.length(), Hash.of(folded, 0, folded.length()));
+    return value >= 0 && isSent(value);
   }
 
   /** Whether the value is only a part of what was sent. */
@@ -359,6 +392,10 @@ public final class Index {
   private static boolean isReadBetter(int[] ends, int from, int end) {
     for (int at = Math.max(0, from - 2); at < from; at++) if (ends[at] >= end) return true;
     return ends[from] > end;
+  }
+
+  List<Draft> statements() {
+    return statements;
   }
 
   /** What the client sent as such with {@code piece} in it. Nobody has to look at more than a few. */
@@ -433,10 +470,12 @@ public final class Index {
   }
 
   /** A text that holds {@code text} as something of its own, or null. */
-  private Input whole(String text) {
+  private Input whole(String text, Picks mayPick) {
     Input best = null;
+    boolean isSent = isSent(text);
     for (Input input : texts) {
       if (input.text().length() < text.length() || best != null && input.weight() <= best.weight() || !Operand.standsIn(input.text(), text)) continue;
+      if (!isSent && !mayPick.test(input, 0, text.length())) continue;
       best = input;
       if (best.weight() == Input.HEAVIEST) return best;
     }

@@ -68,7 +68,7 @@ LIBRARIES = {
     "commons-text.replace": "commons-text", "fastjson.parse": "fastjson", "freemarker.render": "freemarker",
     "groovy.evaluate": "groovy", "h2.execute": "h2", "jxpath.evaluate": "commons-jxpath", "ldap.filter": "unboundid-ldapsdk", "log4j.replace": "log4j-core",
     "ognl.evaluate": "ognl", "rhino.evaluate": "rhino", "snakeyaml.parse": "snakeyaml",
-    "spel.evaluate": "spring-expression", "velocity.render": "velocity-engine-core", "xstream.parse": "xstream",
+    "spel.evaluate": "spring-expression", "velocity.merge": "velocity-engine-core", "velocity.render": "velocity-engine-core", "xstream.parse": "xstream",
 }
 # Operation -> what it needs, and what it takes besides.
 OPS = {

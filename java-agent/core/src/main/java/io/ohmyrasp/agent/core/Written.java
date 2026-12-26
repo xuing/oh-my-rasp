@@ -4,6 +4,7 @@ import io.ohmyrasp.agent.core.Request.Input;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * What the client wrote, each text in every form in which the program may take it up: as it is, decoded, changed as
@@ -21,6 +22,10 @@ public final class Written {
   private static final int DEEPEST = 3;
   /** How often it is decoded. */
   private static final int DECODED = 3;
+  /** What a program writes as one blank when it puts a text into one line. */
+  private static final Pattern BLANKS = Pattern.compile("[\\t\\r\\n]\\s*|\\s{2,}");
+  /** What may stand between the items of a list. A program looks for one of them, or for any. */
+  private static final List<String> LISTS = List.of(",", ";", "|", ",;|");
   /** A longer text is taken apart, but nobody changes it as a whole. */
   private static final int CHANGED = 1 << 16;
 
@@ -74,6 +79,13 @@ public final class Written {
       while (at < to && text.charAt(at) != c) at++;
       return at;
     }
+  }
+
+  /** Whether there are words between the two places: 0 for signs alone, 1 for one word or name with signs around it, and 2 for more. */
+  static int countWords(String text, int from, int to) {
+    while (from < to && !Part.isWordCharacter(text.charAt(from))) from++;
+    while (from < to && !Part.isWordCharacter(text.charAt(to - 1))) to--;
+    return from == to ? 0 : Kinds.isPlain(Kinds.in(text, from, to)) ? 1 : 2;
   }
 
   /** Everything that was added so far, in all its forms. */
@@ -198,11 +210,9 @@ public final class Written {
     String text = piece.value();
     if (piece.has(Kinds.QUOTE)) addForm(piece, text.replace("'", "").replace("\"", ""), piece.isOwn);
     if (piece.has(Kinds.RETURN)) addForm(piece, text.replace("\r\n", "\n"), piece.isOwn);
+    if (BLANKS.matcher(text).find()) addForm(piece, BLANKS.matcher(text).replaceAll(" "), piece.isOwn);
     addPlainHost(piece);
-    if (piece.has(Kinds.LIST)) {
-      addPieces(piece, ",;|");
-      addPieces(piece, ";");
-    }
+    if (piece.has(Kinds.LIST)) for (String separators : LISTS) addPieces(piece, separators);
     if (piece.has(Kinds.SPACE)) addPieces(piece, " \t\r\n");
   }
 
@@ -297,15 +307,19 @@ public final class Written {
 
   /** What stands between the tags of a document. The attributes are in quotes. */
   private void addMarkup(Piece piece) {
+    boolean isOpen = false;
     for (int at = piece.from; at < piece.to; ) {
       int open = piece.next('<', at);
       if (open == piece.to) return;
-      addTrimmed(piece, at, open, true);
+      // All that an element holds is a value. A page has pieces of sentences there as well, such as ");" behind a bold word.
+      boolean isWhole = isOpen && piece.text.startsWith("</", open);
+      addTrimmed(piece, at, open, countWords(piece.text, at, open) > (isWhole ? 0 : 1));
       boolean isVerbatim = piece.text.startsWith("<![CDATA[", open);
       int close = piece.next('>', open);
       while (isVerbatim && close < piece.to && !piece.text.startsWith("]]", close - 2)) close = piece.next('>', close + 1);
       if (close == piece.to) return;
       if (isVerbatim) addValue(piece, open + 9, close - 2, true);
+      isOpen = piece.text.charAt(open + 1) != '/' && piece.text.charAt(close - 1) != '/';
       at = close + 1;
     }
   }
@@ -413,7 +427,7 @@ public final class Written {
         kinds |= c < 128 ? OF[c] : NOT_BASE64 | NOT_HOST | (Character.isLetterOrDigit(c) ? 0 : OTHER);
         // Two dashes begin a comment, or an option.
         if (c == '-' && i > from && text.charAt(i - 1) == '-') kinds |= OTHER;
-        if (c == '.' && i > from && text.charAt(i - 1) == '.') kinds |= CLIMB;
+        if (c == '.' && i > from && text.charAt(i - 1) == '.') kinds |= CLIMB | OTHER;
         if (Places.isSeparator(c) && i > from && (text.charAt(i - 1) == '.' || Places.isSeparator(text.charAt(i - 1)))) kinds |= DETOUR;
       }
       return kinds;

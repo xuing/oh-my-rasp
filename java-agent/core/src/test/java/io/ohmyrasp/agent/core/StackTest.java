@@ -64,7 +64,7 @@ class StackTest {
     var initializer = new Frame("java.net.InetAddress", "<clinit>", Frame.Kind.PLATFORM);
     var program = new Frame("shop.Mail", "send", Frame.Kind.PROGRAM);
     var seen = new Observation.Known(new Load("/usr/lib/jvm/lib/libnet.so", true), List.of(library, initializer, program), Set.of(Observation.Known.call(initializer, program)), null,
-        null, List.of(), List.of());
+        null, List.of(), List.of(), false);
     assertEquals(Action.ALLOW, Judge.judge(seen).action());
   }
 }

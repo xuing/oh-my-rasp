@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.core;
 
+import static io.ohmyrasp.agent.core.Seen.loadLibrary;
 import static io.ohmyrasp.agent.core.Seen.start;
 import static io.ohmyrasp.agent.core.Seen.startScript;
 import static io.ohmyrasp.agent.core.Seen.startWith;
@@ -63,6 +64,30 @@ class StartTest {
     start("sh", "-c", "echo \"a\\\"; id #\" > a.txt").sends("query name", "a\\\"; id #").writes("sh", "-c", "echo \"", "\" > a.txt").isAllowed();
     // The shell says that a quote is missing.
     start("sh", "-c", "echo \"5$").sends("query price", "5$").writes("sh", "-c", "echo \"").isAllowed();
+  }
+
+  /** The program puts a version in the middle of the path to its tool. */
+  @Test
+  void whoeverLeadsOutOfTheDirectoryChoosesTheProgram() {
+    String path = "/srv/tools/../../tmp/up/run";
+    start(path + ".sh", "-x").writes("/srv/tools/", "/run.sh", "-x").sends("query version", "../../tmp/up").isBlocked(Choice.START_PROGRAM);
+    start("sh", "-c", path + ".sh -x").writes("sh", "-c", "/srv/tools/", "/run.sh -x").sends("query version", "../../tmp/up").isBlocked(Choice.START_PROGRAM);
+    loadLibrary(path + ".so").writes("/srv/tools/", "/run.so").sends("query version", "../../tmp/up").isBlocked(Choice.LOAD_CODE);
+    start("/srv/tools/7.1/run.sh", "-x").writes("/srv/tools/", "/run.sh", "-x").sends("query version", "7.1").isAllowed();
+  }
+
+  /** Whoever pastes a piece of a program has the signs of a shell in it, and Maven puts such a command together in a class that is no longer running. */
+  @Test
+  void signsWithoutAWordSayNothing() {
+    for (String text : List.of("if (a && b) return x;", "\"'\\\"`\", a", "use '\\t' for that", "say \"true\" (or not)")) {
+      start("sh", "-c", "cd '/tmp/shop' && 'java' -version; true").sends("form text", text).writes("sh", "-c").isAllowed();
+      startWith("LD_LIBRARY_PATH=/tmp/lib", "java").sends("form text", text + " in /tmp").writes("java").isRecorded(Choice.COMMAND_GRAMMAR);
+      start("/opt/tools/git", "pull").sends("form text", text + " in /opt/tools and elsewhere").writes("git", "pull").isRecorded(Choice.START_PROGRAM);
+    }
+    // A program that splits a list of hosts asks each of them.
+    for (String host : List.of("$(id)", "`id`", ";id", "a|id", "a&id")) {
+      start("sh", "-c", "ping -c 1 " + host).sends("query hosts", "10.0.0.1," + host).writes("sh", "-c", "ping -c 1 ").isBlocked(Choice.COMMAND_GRAMMAR);
+    }
   }
 
   @Test

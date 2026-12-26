@@ -22,7 +22,7 @@ probe runs every case on every Java version that the agent is tested on. How to 
 | [load_code](../rules/cases/load_code.toml) | 11 | 11 | 0 | 7 |
 | [mislead_check](../rules/cases/mislead_check.toml) | 10 | 10 | 0 | 8 |
 | [page_grammar](../rules/cases/page_grammar.toml) | 20 | 18 | 2 | 20 |
-| [query_grammar](../rules/cases/query_grammar.toml) | 16 | 11 | 5 | 14 |
+| [query_grammar](../rules/cases/query_grammar.toml) | 17 | 11 | 6 | 14 |
 | [read_elsewhere](../rules/cases/read_elsewhere.toml) | 6 | 6 | 0 | 6 |
 | [read_private](../rules/cases/read_private.toml) | 10 | 10 | 0 | 5 |
 | [request_default_credential](../rules/cases/request_default_credential.toml) | 2 | 0 | 2 | 2 |
@@ -32,7 +32,7 @@ probe runs every case on every Java version that the agent is tested on. How to 
 | [run_script](../rules/cases/run_script.toml) | 7 | 5 | 2 | 4 |
 | [sql_regex](../rules/cases/sql_regex.toml) | 1 | 1 | 0 | 1 |
 | [start_program](../rules/cases/start_program.toml) | 11 | 9 | 2 | 6 |
-| [write_code](../rules/cases/write_code.toml) | 21 | 18 | 3 | 12 |
+| [write_code](../rules/cases/write_code.toml) | 22 | 19 | 3 | 12 |
 | [write_elsewhere](../rules/cases/write_elsewhere.toml) | 9 | 8 | 1 | 5 |
 | [write_runnable](../rules/cases/write_runnable.toml) | 17 | 15 | 2 | 6 |
 
@@ -49,6 +49,7 @@ probe runs every case on every Java version that the agent is tested on. How to 
 - `page_grammar::editor-on-a-site-without-a-certificate`: Browsers do not say Sec-Fetch-Site there. The form came from the host that it was sent to, behind a server that calls this one by another name.
 - `query_grammar::query-console-for-somebody-who-logged-in`: A console for a database is there to send the queries that its user writes.
 - `query_grammar::query-for-a-program-without-a-login`: A server that is asked in SQL gets whole queries from its clients, and nothing says that this one may not ask.
+- `query_grammar::question-in-a-template-of-somebody-who-logged-in`: A wiki lets people write scripts into its pages, and such a script asks the wiki for other pages.
 - `query_grammar::statement-with-a-place-that-the-program-filled-in`: Schedulers and reports let people leave places open in their own statements, and the program puts a value there.
 - `query_grammar::statement-behind-a-comment-that-says-who-asked`: A console for a database is there to send the queries that its user writes, and this one notes who asked.
 - `query_grammar::filter-of-an-administrator-for-a-directory`: Products that let people in from a directory have a field for a filter of one's own.

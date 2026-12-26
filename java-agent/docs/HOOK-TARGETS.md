@@ -122,11 +122,11 @@ before the hooked code existed). `never`: not reported.
 | `org.apache.struts:struts2-core` | 7.5.1 | 10 |
 | `org.apache.struts.xwork:xwork-core` | 2.3.20 | 7 |
 | `org.apache.struts.xwork:xwork-core` | 2.3.37 | 6 |
-| `org.apache.velocity:velocity` | 1.5 | 4 |
-| `org.apache.velocity:velocity` | 1.7 | 6 |
-| `org.apache.velocity:velocity-engine-core` | 2.0 | 6 |
-| `org.apache.velocity:velocity-engine-core` | 2.3 | 6 |
-| `org.apache.velocity:velocity-engine-core` | 2.4.1 | 7 |
+| `org.apache.velocity:velocity` | 1.5 | 7 |
+| `org.apache.velocity:velocity` | 1.7 | 10 |
+| `org.apache.velocity:velocity-engine-core` | 2.0 | 8 |
+| `org.apache.velocity:velocity-engine-core` | 2.3 | 8 |
+| `org.apache.velocity:velocity-engine-core` | 2.4.1 | 9 |
 | `org.freemarker:freemarker` | 2.3.18 | 4 |
 | `org.freemarker:freemarker` | 2.3.22 | 4 |
 | `org.freemarker:freemarker` | 2.3.34 | 7 |

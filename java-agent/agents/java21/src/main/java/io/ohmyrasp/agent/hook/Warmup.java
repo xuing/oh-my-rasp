@@ -242,7 +242,7 @@ public final class Warmup {
         new Serve("/a;b/../WEB-INF/web.xml", Serve.By.CLIENT),
         new Resolve("a.example")));
     new Markup(operations::add).read(PAGE);
-    for (Operation operation : operations) Judge.judge(new Observation.Known(operation, List.of(), Set.of(), request, null, List.of(), List.of()));
+    for (Operation operation : operations) Judge.judge(new Observation.Known(operation, List.of(), Set.of(), request, null, List.of(), List.of(), false));
     URLEncoder.encode("/a b", StandardCharsets.UTF_8);
   }
 
