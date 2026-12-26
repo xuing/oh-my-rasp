@@ -12,14 +12,19 @@ import io.ohmyrasp.agent.fake.FakeRequest;
 import io.ohmyrasp.agent.hook.OhMyRaspBlockException;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import io.ohmyrasp.agent.hook.ProgramTest;
+import java.io.File;
 import java.io.Reader;
 import java.io.StringReader;
 import java.lang.reflect.InvocationTargetException;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /** Real libraries, changed by the agent as it changes them in a program, do real work. */
 class LibrariesTest extends ProgramTest {
@@ -133,5 +138,53 @@ class LibrariesTest extends ProgramTest {
     assertEquals("started", runs(groovy, SCRIPT));
     assertEquals(before, events().size());
     assertTrue(evaluated().contains(SCRIPT));
+  }
+
+  /**
+   * Something of Groovy that compiles as it did until version 3. For each call in the code it then makes a small class when the call
+   * comes for the first time, and no file holds that.
+   */
+  @SuppressWarnings("unchecked")
+  private static Object old(ClassLoader groovy, String type, File directory) throws Throwable {
+    Object how = make(groovy, "org.codehaus.groovy.control.CompilerConfiguration");
+    ((Map<String, Boolean>) call(how, "getOptimizationOptions", new Class<?>[0])).put("indy", false);
+    call(how, "setTargetDirectory", new Class<?>[] {File.class}, directory);
+    return groovy.loadClass(type).getConstructor(how.getClass()).newInstance(how);
+  }
+
+  @Test
+  void aProgramInGroovyDoesWhatItsSourceSays(@TempDir File directory) throws Throwable {
+    var groovy = ClassFiles.library("groovy.", "org.codehaus.groovy.", "org.apache.groovy.", "groovyjarjar");
+    Object compiler = old(groovy, "org.codehaus.groovy.control.CompilationUnit", directory);
+    call(compiler, "addSource", new Class<?>[] {String.class, String.class}, "Shop.groovy", """
+        class Shop {
+          def opens() { new StringBuilder().append(new io.ohmyrasp.agent.asm.LibrariesTest.Starter()).toString() }
+          def uses(text, starter) { text.append(starter).toString() }
+        }""");
+    call(compiler, "compile", new Class<?>[0]);
+    try (var program = new URLClassLoader(new URL[] {directory.toURI().toURL()}, groovy)) {
+      Object shop = make(program, "Shop");
+      serve(FakeRequest.get("/shop"), () -> {
+        for (int i = 0; i < 3; i++) {
+          assertEquals("started", call(shop, "opens", new Class<?>[0]));
+          assertEquals("started", call(shop, "uses", new Class<?>[] {Object.class, Object.class}, new StringBuilder(), new Starter()));
+        }
+      });
+    }
+    assertEquals(6, operations.stream().filter(seen -> seen.operation() instanceof Start).count());
+    assertEquals(List.of(), events());
+  }
+
+  @Test
+  void aCallInAScriptIsWhatTheScriptDoes() throws Throwable {
+    var groovy = ClassFiles.library("groovy.", "org.codehaus.groovy.", "org.apache.groovy.", "groovyjarjar");
+    Object shell = old(groovy, "groovy.lang.GroovyShell", null);
+    var sent = FakeRequest.form("/console").with("script", """
+        def refused = 0
+        for (i in 1..3) try { new StringBuilder().append(new io.ohmyrasp.agent.asm.LibrariesTest.Starter()) } catch (SecurityException no) { refused++ }
+        refused""");
+    serve(sent, () -> assertEquals(3, call(shell, "evaluate", new Class<?>[] {String.class}, sent.getParameter("script"))));
+    assertEquals(List.of("write_code log", "start_program block", "start_program block", "start_program block"), events());
+    assertEquals(Author.OUTSIDE, last().author());
   }
 }
