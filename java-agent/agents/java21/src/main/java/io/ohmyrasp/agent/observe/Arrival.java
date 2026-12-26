@@ -66,6 +66,8 @@ final class Arrival extends Sent {
   private volatile Caller known;
   /** The same when the program had answered, or null while it had not. */
   private volatile Caller answered;
+  /** Whether a login has looked for the client and found nobody. */
+  private volatile boolean isGuest;
   private Set<?> credentials;
   /** Whether somebody has waited for one of them already. That was long enough. */
   private volatile boolean isWaitedFor;
@@ -151,6 +153,11 @@ final class Arrival extends Sent {
 
   void known(Caller client) {
     known = client;
+  }
+
+  /** A login of the program has looked for the client and found nobody. Another one may have let him in, and says so itself when we know it. */
+  void unknown() {
+    isGuest = true;
   }
 
   /**
@@ -461,7 +468,9 @@ final class Arrival extends Sent {
   private Caller known() {
     if (opening != null && connection.isLetIn) return Caller.LET_IN;
     Caller last = answered != null ? answered : known;
-    return last == null ? Caller.NOT_KNOWN : believed(last);
+    if (last != null) return believed(last);
+    // No login can know a guest who shows nothing.
+    return isGuest && credentials().isEmpty() ? Caller.STRANGER : Caller.NOT_KNOWN;
   }
 
   /** Only the thread that serves this can ask the login, and one that helps it may be faster. */

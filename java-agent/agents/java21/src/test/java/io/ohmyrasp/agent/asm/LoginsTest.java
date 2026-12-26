@@ -8,6 +8,7 @@ import io.ohmyrasp.agent.fake.FakeRequest;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import io.ohmyrasp.agent.hook.ProgramTest;
 import java.lang.reflect.InvocationTargetException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.ByteBuffer;
@@ -144,6 +145,25 @@ class LoginsTest extends ProgramTest {
     assertEquals(List.of("connect_private log", "connect_private block"), events());
   }
 
+  /**
+   * Quarkus and Micronaut ask everything in the program that can tell who somebody is, and nobody else can know a guest who shows
+   * nothing. Another login may know one who shows a key. Vert.x by itself never says that somebody is a guest.
+   */
+  @ParameterizedTest
+  @CsvSource({"Quarkus, '', 1, false", "Micronaut, '', 2, false", "Quarkus, X-API-Key: 0f1e2d3c4b5a, 3, true", "Micronaut, Authorization: Basic YW5uOm1pbGs=, 4, true", "Vert.x 5, '', 5, true"})
+  void aGuestWhoShowsNothingIsAStranger(String login, String shown, int number, boolean isAllowed) throws Throwable {
+    String inside = "http://geo-db" + number + ":8080/orders";
+    var channel = new Channel("server", FAR, new InetSocketAddress("10.0.0.7", 80));
+    arrives(channel, "GET /fetch?from=" + inside, shown);
+    says(login, channel, null);
+    Executable fetches = () -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(InetAddress.getByAddress("geo-db" + number, new byte[] {10, 0, 2, (byte) number}), 8080));
+    CompletableFuture.runAsync(() -> {
+      if (isAllowed) allowed(fetches);
+      else refused(fetches);
+    }).join();
+    assertEquals(List.of(isAllowed ? "connect_private log" : "connect_private block"), events());
+  }
+
   /** Only some of its versions say whether there is anybody. */
   @Test
   void theUserThatPac4jHasOnVertxMayBeNobody() throws Throwable {
@@ -155,8 +175,21 @@ class LoginsTest extends ProgramTest {
     assertEquals(List.of("connect_private block"), events());
   }
 
-  private static void arrives(Channel channel, String asks) {
-    byte[] message = (asks + " HTTP/1.1\r\nHost: shop\r\n\r\n").getBytes(StandardCharsets.UTF_8);
-    OhMyRaspHooks.beforeNettyRead(new Pipeline(channel), new Message(ByteBuffer.wrap(message)));
+  /** The program's own filter may have let him in before Quarkus looks for him. */
+  @Test
+  void whoeverWasLetInIsNoGuestForAnotherLogin() throws Throwable {
+    String inside = "http://10.0.3.1/orders";
+    var channel = new Channel("server", FAR, new InetSocketAddress("10.0.0.7", 80));
+    arrives(channel, "GET /fetch?key=0f1e2d3c4b5a&from=" + inside);
+    says("a filter on Quarkus", channel, "robot");
+    says("Quarkus", channel, null);
+    CompletableFuture.runAsync(() -> allowed(() -> OhMyRaspHooks.beforeUrlOpen(URI.create(inside).toURL()))).join();
+    assertEquals(List.of("connect_private log"), events());
+  }
+
+  private static void arrives(Channel channel, String asks, String... shown) {
+    String head = asks + " HTTP/1.1\r\nHost: shop\r\n";
+    for (String each : shown) if (!each.isEmpty()) head += each + "\r\n";
+    OhMyRaspHooks.beforeNettyRead(new Pipeline(channel), new Message(ByteBuffer.wrap((head + "\r\n").getBytes(StandardCharsets.UTF_8))));
   }
 }

@@ -238,14 +238,15 @@ public final class Login {
    * pac4j, which does not say in every version whether there is anybody.
    */
   public static void inVertx(Object context, Object user) {
-    if (user == null || isOf("org.pac4j.vertx.auth.Pac4jUser", user) || Boolean.TRUE.equals(Ask.of(user, "getSecurityIdentity", "isAnonymous"))) return;
+    if (user == null || isOf("org.pac4j.vertx.auth.Pac4jUser", user)) return;
+    Caller client = Boolean.TRUE.equals(Ask.of(user, "getSecurityIdentity", "isAnonymous")) ? Caller.NOT_KNOWN : Caller.LET_IN;
     Object request = Ask.of(context, "request");
-    if (Ask.of(request, "connection", "channel", "remoteAddress") instanceof InetSocketAddress address) Arrivals.known(address, Ask.text(request, "path"), Caller.LET_IN);
+    if (Ask.of(request, "connection", "channel", "remoteAddress") instanceof InetSocketAddress address) Arrivals.known(address, Ask.text(request, "path"), client);
   }
 
   /** Micronaut Security has asked everything that can tell who sent {@code request}, and {@code user} is null when nobody knows him. */
   public static void inMicronaut(Object request, Object user) {
-    if (user != null) says(Caller.LET_IN, request, "getUri");
+    says(user == null ? Caller.NOT_KNOWN : Caller.LET_IN, request, "getUri");
   }
 
   /** Whoever sent the request of this thread has proved who he is. Threads that help with it know only the message, so that says it too. */
@@ -258,6 +259,7 @@ public final class Login {
   /**
    * A login says who sent {@code request}, which is one of Spring or Micronaut. Where they have no servlets it says itself from where it came.
    *
+   * @param client {@code NOT_KNOWN} when the login has looked for him and found nobody
    * @param address how they call the address of the page
    */
   private static void says(Caller client, Object request, String address) {
