@@ -40,7 +40,10 @@ public record Part(Author author, int from, int to, String known, String place) 
     boolean shared = look == Look.STRETCHES || look == Look.WHOLE;
     var known = new Part[text.length()];
     if (seen.request() instanceof Request request) {
-      request.index().find(text, look, picks(operation, index), (input, from, to) -> mark(known, sent(operation, text, input, from, to)));
+      Operand.Found sent = (input, from, to) -> mark(known, sent(operation, text, input, from, to));
+      request.index().find(text, look, picks(operation, index), sent);
+      // Of a program, and of a page, more than a filter leaves is compared already.
+      if (look == Look.PIECES || look == Look.STRETCHES) request.index().findCleaned(text, sent);
       if (operation instanceof Query query) for (Part statement : query.statements(request.index().statements())) mark(known, statement);
     }
     var operand = new Operand(text);
@@ -123,9 +126,9 @@ public record Part(Author author, int from, int to, String known, String place) 
   static List<Part> each(String text, int index, Observation seen) {
     var parts = new ArrayList<Part>();
     Look look = seen.operation().isCode(index) ? Look.VALUES : seen.operation().look(index);
-    seen.request().index().findEach(text, look, picks(seen.operation(), index), (input, from, to) -> {
-      parts.add(sent(seen.operation(), text, input, from, to));
-    });
+    Operand.Found sent = (input, from, to) -> parts.add(sent(seen.operation(), text, input, from, to));
+    seen.request().index().findEach(text, look, picks(seen.operation(), index), sent);
+    if (seen.operation().look(index) == Look.PIECES || seen.operation().look(index) == Look.STRETCHES) seen.request().index().findCleaned(text, sent);
     if (parts.isEmpty()) return parts;
     // Here too the program wrote what its own strings explain as well.
     var explained = new int[text.length()];
@@ -206,7 +209,7 @@ public record Part(Author author, int from, int to, String known, String place) 
 
   /**
    * Whether the author only mentions these words of the command {@code text}, as people do in a sentence, between two others, or
-   * as a script does that says in its first line who shall read it.
+   * as a script does that says in its first line who shall read it. A command of his may also begin like that one.
    * Whoever hands over a list of words hands over the one behind them too, with which the command goes on then, there or in its
    * argument {@code next}, and a program that takes one out of the list takes the first.
    */
@@ -216,7 +219,8 @@ public record Part(Author author, int from, int to, String known, String place) 
     for (int at = known.indexOf(words), end; at >= 0; at = known.indexOf(words, at + 1)) {
       if (!Operand.isApart(known, at, words.length()) || READ_BY.matcher(known).region(Math.max(0, at - 64), at).find()) continue;
       end = at + words.length();
-      if (at < 2 || !isWordCharacter(known.charAt(at - 2)) || known.charAt(at - 1) != ' ' || end + 1 >= known.length() || known.charAt(end) != ' ') return false;
+      boolean isBehindAWord = at > 1 && isWordCharacter(known.charAt(at - 2)) && known.charAt(at - 1) == ' ';
+      if (!isBehindAWord && (at > 0 || words.indexOf(' ') < 0) || end + 1 >= known.length() || known.charAt(end) != ' ') return false;
       int behind = end + 1;
       while (behind < known.length() && known.charAt(behind) > ' ' && "\"<&".indexOf(known.charAt(behind)) < 0) behind++;
       String word = known.substring(end + 1, behind);
