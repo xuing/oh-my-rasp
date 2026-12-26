@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.core;
 
+import java.lang.ref.SoftReference;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -27,9 +28,25 @@ public record Start(List<String> argv, List<String> settings, String script) imp
     return VARIABLES.contains(variable) || COMMANDS.contains(variable);
   }
 
-  /** The file that holds the script which the command {@code argv} runs, or null. */
-  public static String scriptOf(List<String> argv) {
-    return CommandLine.of(argv).file();
+  /** The command that this thread took apart last. Nobody can change the words of one. */
+  private static final ThreadLocal<SoftReference<CommandLine>> LAST = new ThreadLocal<>();
+
+  public Start {
+    argv = List.copyOf(argv);
+  }
+
+  /** The files with scripts that the command {@code argv} runs, itself or through a shell. */
+  public static List<String> scriptsOf(List<String> argv) {
+    var files = new ArrayList<String>();
+    for (Commands.Script each : Commands.files(CommandLine.of(argv))) files.add(each.path());
+    return files;
+  }
+
+  private CommandLine line() {
+    SoftReference<CommandLine> last = LAST.get();
+    CommandLine known = last == null ? null : last.get();
+    if (known == null || known.words() != argv) LAST.set(new SoftReference<>(known = CommandLine.of(argv)));
+    return known;
   }
 
   @Override
@@ -46,11 +63,17 @@ public record Start(List<String> argv, List<String> settings, String script) imp
     return Choice.START_PROGRAM;
   }
 
+  /** Most arguments are values, and there may be thousands. */
+  @Override
+  public boolean matters(int index) {
+    return index >= argv.size() || line().matters(index) || argv.get(index).indexOf('\0') >= 0;
+  }
+
   @Override
   public Choice decidedBy(int index, Part part) {
     if (index == argv.size() + settings.size()) return inFile(part);
     if (index >= argv.size()) return runsCode(settings.get(index - argv.size()), part) ? Choice.COMMAND_GRAMMAR : null;
-    CommandLine line = CommandLine.of(argv);
+    CommandLine line = line();
     String argument = argv.get(index);
     // Below Java an argument ends at a zero, and the next one begins there. Java refuses that, but not every library asks it.
     if (argument.substring(part.from(), part.to()).indexOf('\0') >= 0) return Choice.COMMAND_GRAMMAR;
@@ -64,20 +87,24 @@ public record Start(List<String> argv, List<String> settings, String script) imp
   }
 
   private Choice inFile(Part part) {
-    // Programs put a few lines of their own above what they are sent. What nobody can explain is a script that was there before.
-    if (part.known() == null || part.isLinesOf(script)) return Choice.RUN_SCRIPT;
-    return new Evaluate(script, CommandLine.of(argv).fileLanguage()).decidedBy(0, part) == null ? null : Choice.COMMAND_GRAMMAR;
+    // What nobody can explain is a script that was there before.
+    if (part.known() == null) return Choice.RUN_SCRIPT;
+    List<Commands.Script> files = Commands.files(line());
+    Language language = files.isEmpty() ? line().fileLanguage() : files.get(0).language();
+    boolean isShell = language.use == Language.Use.COMMANDS;
+    Choice choice = isShell ? Commands.decidedBy(script, language, part) : new Evaluate(script, language).decidedBy(0, part);
+    // Programs put a few lines of their own above what they are sent.
+    return (choice != null || !isShell) && Commands.isWhole(script, language, part) ? Choice.RUN_SCRIPT : choice == null ? null : Choice.COMMAND_GRAMMAR;
   }
 
   @Override
   public boolean isCode(int index) {
-    return index < argv.size() ? CommandLine.of(argv).isScript(index) : index == argv.size() + settings.size();
+    return index < argv.size() ? line().isScript(index) : index == argv.size() + settings.size();
   }
 
   @Override
   public boolean mayBePicked(int index, String text, Part part) {
-    String next = index + 1 < argv.size() ? argv.get(index + 1) : "";
-    if (part.isMentioned(text, text.substring(part.to()) + ' ' + next)) return false;
+    if (part.isMentioned(text, index + 1 < argv.size() ? argv.get(index + 1) : "")) return false;
     return Operation.super.mayBePicked(index, text, part) || isCode(index) && SHELL_SIGN.matcher(text).region(part.from(), part.to()).find();
   }
 
@@ -95,7 +122,7 @@ public record Start(List<String> argv, List<String> settings, String script) imp
   /** Whether the argument is a word that is the whole command, for this machine or for a shell. */
   @Override
   public boolean isWord(int index) {
-    if (index >= argv.size() || argv.size() > 1 && !CommandLine.of(argv).isScript(index)) return false;
+    if (index >= argv.size() || argv.size() > 1 && !line().isScript(index)) return false;
     return Part.isWord(argv.get(index), 0, argv.get(index).length());
   }
 
@@ -107,7 +134,7 @@ public record Start(List<String> argv, List<String> settings, String script) imp
   @Override
   public boolean isKnownAttack() {
     for (String argument : argv) if (KnownAttack.isReverseShell(argument) || KnownAttack.namesCallback(argument)) return true;
-    int inline = CommandLine.of(argv).script();
+    int inline = line().script();
     return inline >= 0 && KnownAttack.isGlue(argv.get(inline));
   }
 
@@ -118,7 +145,7 @@ public record Start(List<String> argv, List<String> settings, String script) imp
     String name = setting.substring(0, Math.max(0, value - 1));
     if (!runsCode(name)) return false;
     if (COMMANDS.contains(name)) {
-      return Commands.decidedBy(setting.substring(value), Language.SHELL, List.of(), part.within(value, setting.length())) != null;
+      return Commands.decidedBy(setting.substring(value), Language.SHELL, part.within(value, setting.length())) != null;
     }
     // Several stand between colons, or between blanks where they are no directories.
     return part.from() <= value || (name.endsWith("PATH") ? ":;'\"" : ":;'\" ").indexOf(setting.charAt(part.from() - 1)) >= 0;

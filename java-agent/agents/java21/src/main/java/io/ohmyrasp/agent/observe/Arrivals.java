@@ -13,6 +13,7 @@ import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.util.WeakOwners;
+import java.io.File;
 import java.io.IOException;
 import java.lang.ref.SoftReference;
 import java.lang.ref.WeakReference;
@@ -33,6 +34,7 @@ import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.function.Predicate;
 import javax.net.ssl.SSLEngine;
 
 /**
@@ -57,6 +59,8 @@ public final class Arrivals {
   private static final WeakOwners<Connection> CONNECTIONS = new WeakOwners<>();
   /** All of them in one index. */
   private static volatile SoftReference<Together> together = new SoftReference<>(null);
+  /** Whether there was ever one with code in an archive. Few programs take any. */
+  private static volatile boolean haveCode;
   /** What this thread read last. A server has many threads, and most of them wait, so memory comes first. */
   private static final ThreadLocal<SoftReference<Arrival>> HERE = new ThreadLocal<>();
 
@@ -528,8 +532,32 @@ public final class Arrivals {
 
   /** What somebody sent lately with {@code piece} in it, or null. */
   static Sent holding(byte[] piece) {
+    return last(message -> message.holds(piece));
+  }
+
+  /** What somebody sent lately with an archive in it out of which {@code file} came, or null. */
+  static Sent unpacked(File file) {
+    if (!haveCode) return null;
+    String place = SentFile.place(file);
+    return last(message -> message.unpacked(place));
+  }
+
+  /** The program is about to put what lies at {@code from} at {@code to}. */
+  static void follow(File from, File to) {
+    if (!haveCode) return;
+    String old = SentFile.place(from);
+    String now = SentFile.place(to);
+    for (Arrival message : lately()) message.follows(old, now);
+  }
+
+  /** An archive in one of them has code in it, and the program unpacked that. */
+  static void bringCode() {
+    haveCode = true;
+  }
+
+  private static Sent last(Predicate<Arrival> fits) {
     for (Arrival message : lately()) {
-      if (!message.holds(piece)) continue;
+      if (!fits.test(message)) continue;
       RequestContext serving = OhMyRaspHooks.currentRequest();
       return serving.active() && message == served(ServedRequest.object()) ? Inputs.of(serving) : message;
     }

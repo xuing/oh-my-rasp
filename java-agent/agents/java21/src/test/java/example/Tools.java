@@ -26,6 +26,11 @@ public final class Tools {
     ask.accept("select total from orders where buyer = '" + name + "'");
   }
 
+  /** Takes applications and nothing else, as the manager of a server does. */
+  public static void deploy(String file, Consumer<String> write) {
+    if (file.endsWith(".war")) write.accept(file);
+  }
+
   /** Does what it is told, with words that it does not hold itself. */
   public static void ask(String statement, Consumer<String> ask) {
     ask.accept(statement);

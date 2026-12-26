@@ -204,6 +204,13 @@ args = { text = "count(//city[@name = 'Nomi' and not(contains(@kind, 'ward'))])"
 request = { params = { where = "count(//city[@name = 'Nomi' and not(contains(@kind, 'ward'))])" } }
 
 [[case]]
+name = "benign-script-that-begins-like-one-that-somebody-sent"
+kind = "benign"
+op = "file.write"
+args = { path = "{tmp}/jobs/3-4.sh", content = "#!/bin/bash\necho one; ls", api = "Files.write" }
+request = { client = "let-in", method = "POST", params = { script = "#!/bin/bash\necho two; ls" } }
+
+[[case]]
 name = "benign-value-in-quotes"
 kind = "benign"
 op = "spel.evaluate"

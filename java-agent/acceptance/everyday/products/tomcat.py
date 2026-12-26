@@ -82,7 +82,7 @@ def use(product):
     product.user(Host="shop.company.example").get("/manager/html", expect=(200, 401, 403, 404))
 
     # Visitors have asked for pages of the first version when Tomcat unpacks the second one.
-    # Finding 43: Tomcat may not delete the first one, because the robot brought a program with the same file names.
+    # Tomcat deletes the first one, and the robot has just brought a program with the same file names.
     product.does("gets a program and its next version as files that somebody copies, while visitors use it")
     for version in ("one", "two"):
         product.within("", "sh", "-c", "cat > /tmp/tea.war && mv /tmp/tea.war /usr/local/tomcat/webapps/tea.war", stdin=war(version))

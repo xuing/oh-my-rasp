@@ -18,7 +18,7 @@ class IndexTest {
   /** What of {@code text} was sent, each stretch after its place. */
   private List<String> found(String text, Look look) {
     var found = new ArrayList<String>();
-    index.ready().find(text, look, (source, from, to) -> true, (source, from, to) -> found.add(source.place() + ": " + text.substring(from, to)));
+    index.ready().find(text, look, (one, source, from, to) -> true, (source, from, to) -> found.add(source.place() + ": " + text.substring(from, to)));
     return found;
   }
 
@@ -111,7 +111,7 @@ class IndexTest {
       index.add("body", "see ../conf for more");
       index.add(1, 7, 11, false);
       var found = new ArrayList<Input>();
-      index.ready().findEach("conf/shop.xml", Look.PIECES, (source, from, to) -> true, (source, from, to) -> found.add(source));
+      index.ready().findEach("conf/shop.xml", Look.PIECES, (text, source, from, to) -> true, (source, from, to) -> found.add(source));
       assertEquals(sent.equals("../conf") ? List.of(new Input("body", sent)) : List.of(), found);
     }
   }

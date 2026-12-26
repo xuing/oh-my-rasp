@@ -1,11 +1,14 @@
 package io.ohmyrasp.agent.observe;
 
 import io.ohmyrasp.agent.file.HostFileSystem;
+import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import io.ohmyrasp.agent.util.ThreadMark;
 import java.io.File;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystem;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
@@ -25,14 +28,24 @@ import java.util.zip.ZipFile;
 public final class Unpacking {
   /** To write what is in a member, a program loads classes out of fewer archives than this. */
   private static final int KEPT = 8;
+  /** How an archive begins, a class or a library of macOS for several machines, one for a single machine, and one of Linux. */
+  private static final Set<Integer> CODE = Set.of(0x504B0304, 0xCAFEBABE, 0xCFFAEDFE, 0x7F454C46);
+  /** And one of Windows, with the first half. */
+  private static final int WINDOWS_CODE = 0x4D5A;
   /** What libraries call the name of a member. */
   private static final List<String> NAMES = List.of("getName", "getFileName", "getFileNameString");
   /** The archives of this thread, beginning with the one that it read last. */
   private static final ThreadLocal<Deque<Unpacking>> HERE = new ThreadLocal<>();
+  /** The file that this thread opened last to read it. */
+  private static final ThreadLocal<String> OPENED = new ThreadLocal<>();
 
   private final WeakReference<Object> archive;
+  /** The file that the thread had opened when it began to read the archive, or null. */
+  private final String opened = OPENED.get();
   /** The member, or null when the program is between two of them. */
   private String name;
+  /** The member to which it came first. */
+  private String first;
   private boolean isAsked;
   private WeakReference<Sent> message = new WeakReference<>(null);
   private Set<String> applications;
@@ -86,6 +99,7 @@ public final class Unpacking {
     if (known == null) known = new Unpacking(archive);
     else here.remove(known);
     known.name = name;
+    if (known.first == null) known.first = name;
     here.addFirst(known);
     if (here.size() > KEPT) here.removeLast();
   }
@@ -100,8 +114,14 @@ public final class Unpacking {
     if (!AgentOwnIo.active() && of(archive) instanceof Unpacking known) known.name = null;
   }
 
+  /** This thread is going to read {@code file}. */
+  static void opened(String file) {
+    OPENED.set(file);
+  }
+
   static void forget() {
     HERE.remove();
+    OPENED.remove();
   }
 
   /** What this thread is unpacking into {@code file}, or null. A program chooses the directory, and mostly keeps the name. */
@@ -140,10 +160,43 @@ public final class Unpacking {
   Sent sender() {
     if (!isAsked) {
       isAsked = true;
-      if (file() instanceof File file && SentFile.at(file) instanceof SentFile sent) message = new WeakReference<>(sent.message);
+      File file = isKnown() ? file() : likely();
+      if (file == null) message = new WeakReference<>(beingRead());
+      else if (SentFile.at(file) instanceof SentFile sent) message = new WeakReference<>(sent.message);
     }
     Sent sender = message.get();
     return sender == null ? null : new SentFile(sender, name);
+  }
+
+  /** The file that this thread opened just before, when that is an archive with this member in it, or null. */
+  private File likely() {
+    if (opened == null) return null;
+    ThreadMark entered = AgentOwnIo.enter();
+    try (var all = new ZipFile(opened)) {
+      return all.getEntry(name) == null ? null : new File(opened);
+    } catch (IOException | RuntimeException other) {
+      return null;
+    } finally {
+      AgentOwnIo.exit(entered);
+    }
+  }
+
+  /** This thread may be reading what somebody sends just now. In there the name of each member stands as it is. */
+  private Sent beingRead() {
+    Arrival here = Arrivals.served(ServedRequest.object());
+    return here != null && here.bringsFile() && here.holds(first.getBytes(StandardCharsets.UTF_8)) ? here : null;
+  }
+
+  /** What the program puts into {@code file} begins with {@code bytes}. When it is code, whoever sent the archive sent that as well. */
+  void fills(String file, byte[] bytes, int from, int count) {
+    if (isCode(file, bytes, from, count) && sender() instanceof SentFile sent) sent.unpacks(SentFile.place(new File(file)));
+  }
+
+  /** Whether a program may run it. Java also reads an archive that has something else in front, so its name counts, too. */
+  private static boolean isCode(String file, byte[] bytes, int from, int count) {
+    if (file.regionMatches(true, file.length() - 4, ".jar", 0, 4)) return true;
+    int first = count < 4 ? 0 : ByteBuffer.wrap(bytes, from, 4).getInt();
+    return CODE.contains(first) || first >>> 16 == WINDOWS_CODE;
   }
 
   /**

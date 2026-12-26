@@ -1,7 +1,6 @@
 package io.ohmyrasp.agent.core;
 
 import io.ohmyrasp.agent.core.Request.Input;
-import java.util.Arrays;
 
 /** A text of an operation, ready to be compared with many others. */
 final class Operand {
@@ -23,8 +22,10 @@ final class Operand {
   /** Where each stretch begins for the first time, plus one, where its window puts it or in the next place that is free. */
   private int[] places;
   private long[] windows;
-  /** How far the longest stretch goes that was found at a place. */
-  private int[] ends;
+  /** How far the longest stretch goes that was found at a place, and in which round. */
+  private long[] ends;
+  /** Counted in the upper half. */
+  private long round;
 
   Operand(String text) {
     this(text, null);
@@ -90,8 +91,8 @@ final class Operand {
         size++;
       }
       begin = at;
-      if (size < least || ends[from] >= from + size) continue;
-      ends[from] = from + size;
+      if (size < least || ends[from] >= (round | from + size)) continue;
+      ends[from] = round | from + size;
       String stretch = text.substring(from, from + size);
       for (int again = from; again >= 0; again = text.indexOf(stretch, again + size)) found.at(source, again, again + size);
     }
@@ -99,11 +100,11 @@ final class Operand {
 
   /** Lets the next source say again what others have said. */
   void forget() {
-    if (ends != null) Arrays.fill(ends, 0);
+    round += 1L << 32;
   }
 
   private void rememberPlaces() {
-    ends = new int[text.length()];
+    ends = new long[text.length()];
     places = new int[Integer.highestOneBit(text.length()) << 2];
     windows = new long[places.length];
     long window = 0;
@@ -172,12 +173,16 @@ final class Operand {
     return false;
   }
 
-  /** Whether {@code text} occurs in {@code source} as something of its own, not as a piece of a longer word or path. */
   static boolean standsIn(String source, String text) {
+    return standsIn(source, text, 0);
+  }
+
+  /** Whether {@code text} occurs in {@code source} from {@code from} on as something of its own, not as a piece of a longer word or path. */
+  static boolean standsIn(String source, String text, int from) {
     if (text.isEmpty()) return true;
     // A server takes a.jsp/ for a.jsp, so a suffix may stand before a slash.
     boolean suffix = text.charAt(0) == '.';
-    for (int at = source.indexOf(text); at >= 0; at = source.indexOf(text, at + 1)) {
+    for (int at = source.indexOf(text, from); at >= 0; at = source.indexOf(text, at + 1)) {
       int end = at + text.length();
       if ((!Part.isWordCharacter(text.charAt(0)) || separate(source, at - 1))
           && (!Part.isWordCharacter(text.charAt(text.length() - 1)) || separate(source, end) || suffix && source.charAt(end) == '/')) return true;

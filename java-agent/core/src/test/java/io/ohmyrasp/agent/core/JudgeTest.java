@@ -191,7 +191,7 @@ class JudgeTest {
         start("sh", "-c", before + "report").sends("query name", "report").writes("sh", "-c", before).isAllowed();
       }
       for (String before : new String[] {"cd /srv && ", "echo $(", "echo `", "date | ", "echo $(id) `date` ; ", "date\n"}) {
-        start("sh", "-c", before + "report").sends("query name", "report").writes("sh", "-c", before).isBlocked(Choice.START_PROGRAM);
+        start("sh", "-c", before + "report").sends("query name", "report").writes("sh", "-c", before).isBlocked(Choice.RUN_SCRIPT);
       }
       start("curl", "http://10.0.0.1/health").sends("header user-agent", "curl/8.5.0").writes("curl").isAllowed();
       start("hostname").sends("query show", "hostname").writes("hostname").isAllowed();
@@ -265,10 +265,10 @@ class JudgeTest {
     @Test
     void aScriptIsTheSameInAFileAsOnTheCommandLine() {
       String[] bash = {"bash", "/data/xxl/gluesource/1_1586699003758.sh", "0", "1"};
-      assertEquals(bash[1], Start.scriptOf(List.of(bash)));
-      assertEquals("/work/run.sh", Start.scriptOf(List.of("sudo", "-u", "app", "/work/run.sh", "x")));
-      assertNull(Start.scriptOf(List.of("sh", "-c", "id")));
-      assertNull(Start.scriptOf(List.of("git", "status")));
+      assertEquals(List.of(bash[1]), Start.scriptsOf(List.of(bash)));
+      assertEquals(List.of("/work/run.sh"), Start.scriptsOf(List.of("sudo", "-u", "app", "/work/run.sh", "x")));
+      assertEquals(List.of(), Start.scriptsOf(List.of("sh", "-c", "id")));
+      assertEquals(List.of(), Start.scriptsOf(List.of("git", "status")));
       Seen job = startScript("cd /tmp\ntar czf backup.tgz data", bash).sends("body glueSource", "cd /tmp\ntar czf backup.tgz data\n");
       job.isBlocked(Choice.RUN_SCRIPT);
       job.byUser().isRecorded(Choice.RUN_SCRIPT);

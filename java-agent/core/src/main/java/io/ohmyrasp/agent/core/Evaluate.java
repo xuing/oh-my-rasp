@@ -57,9 +57,16 @@ public record Evaluate(String text, Language language) implements Operation {
    */
   @Override
   public Choice decidedBy(int index, Part part) {
-    if (language.use == Use.COMMANDS) return Commands.decidedBy(text, language, List.of(), part) == null ? null : Choice.WRITE_CODE;
+    if (language.use == Use.COMMANDS) return isByChance(part) || Commands.decidedBy(text, language, part) == null ? null : Choice.WRITE_CODE;
     for (Tokens tokens : Tokens.readings(text, language)) if (makesCode(tokens, part)) return Choice.WRITE_CODE;
     return null;
+  }
+
+  /** Whether the text, which nobody runs now, only shares a word with a request. Whoever wrote it in a command sent what stands behind it, too. */
+  private boolean isByChance(Part part) {
+    Tokens tokens = Tokens.of(text, language);
+    int next = tokens.at(part.to());
+    return next < tokens.list().size() && part.isByChance(text, tokens.text(tokens.list().get(next)));
   }
 
   private boolean makesCode(Tokens tokens, Part part) {

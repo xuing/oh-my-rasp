@@ -10,6 +10,7 @@ final class FileHookModule extends HookTable {
   private static final String READ = "beforeRead(Ljava/lang/Object;)V";
   private static final String WRITE = "beforeWrite(Ljava/lang/Object;)V";
   private static final String DELETE = "beforeDelete(Ljava/lang/Object;)V";
+  private static final String MOVE = "beforeMove(Ljava/lang/Object;Ljava/lang/Object;)V";
   private static final String DUMP = "beforeDump(Ljava/lang/String;)V";
   private static final String LIST = "afterList(Ljava/lang/Object;Ljava/lang/Object;)V";
   private static final String BUFFER = "beforeContent(Ljava/lang/String;Ljava/nio/ByteBuffer;)V";
@@ -43,8 +44,10 @@ final class FileHookModule extends HookTable {
     for (String system : List.of("sun/nio/fs/UnixFileSystemProvider", "sun/nio/fs/WindowsFileSystemProvider")) {
       before(system + ".copy", READ, 0);
       before(system + ".copy", WRITE, 1);
+      before(system + ".copy", MOVE, 0, 1);
       before(system + ".move", DELETE, 0);
       before(system + ".move", WRITE, 1);
+      before(system + ".move", MOVE, 0, 1);
       // Whoever reads the link reads what it leads to.
       for (String link : List.of(".createLink", ".createSymbolicLink")) {
         before(system + link, READ, 1);
@@ -58,13 +61,16 @@ final class FileHookModule extends HookTable {
     String directory = "sun/nio/fs/UnixSecureDirectoryStream";
     String move = ".move(Ljava/nio/file/Path;Ljava/nio/file/SecureDirectoryStream;Ljava/nio/file/Path;)V";
     before(directory + move, DELETE, in(THIS, 0));
-    before(directory + move, WRITE, in((method, code) -> code.loadArg(1), 2));
+    Operand target = in((method, code) -> code.loadArg(1), 2);
+    before(directory + move, WRITE, target);
+    before(directory + move, MOVE, in(THIS, 0), target);
     before(directory + ".deleteFile(Ljava/nio/file/Path;)V", DELETE, in(THIS, 0));
     before(directory + ".deleteDirectory(Ljava/nio/file/Path;)V", DELETE, in(THIS, 0));
     after(directory + ".newDirectoryStream(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Ljava/nio/file/SecureDirectoryStream;", LIST, RESULT, in(THIS, 0));
 
     before("java/io/File.renameTo(Ljava/io/File;)Z", DELETE, THIS);
     before("java/io/File.renameTo(Ljava/io/File;)Z", WRITE, 0);
+    before("java/io/File.renameTo(Ljava/io/File;)Z", MOVE, THIS, 0);
     before("java/io/File.delete()Z", DELETE, THIS);
     before("java/io/File.deleteOnExit()V", DELETE, THIS);
 

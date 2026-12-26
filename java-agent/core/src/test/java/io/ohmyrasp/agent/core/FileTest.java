@@ -133,6 +133,12 @@ class FileTest {
     String page = "<h1><%= 1 %></h1>";
     write("/srv/shop/news.jsp", page).sends("form text", page).writes("/srv/shop/news.jsp").isBlocked(Choice.RUN_SCRIPT);
     write("/srv/files/news.jsp", Kept.NOT_KNOWN, page).sends("form text", page).writes("/srv/files/news.jsp").isAllowed();
+    // Where no server is known to run it, it may be a text that people work on.
+    for (Kept kept : List.of(Kept.TO_RUN, Kept.NOT_KNOWN)) {
+      Seen typed = write("/srv/files/news.jsp", kept, "<!-- shop -->\n" + page + "\n").sends("form text", page).writes("/srv/files/news.jsp", "<!-- shop -->\n").byUser();
+      if (kept == Kept.TO_RUN) typed.isBlocked(Choice.WRITE_CODE);
+      else typed.isRecorded(Choice.WRITE_CODE);
+    }
   }
 
   /** Whoever brings an application brings everything in it. */
