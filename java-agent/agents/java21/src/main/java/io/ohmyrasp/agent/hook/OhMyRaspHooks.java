@@ -104,6 +104,7 @@ public final class OhMyRaspHooks {
   public static void beforeRead(Object path) { if (!inactive()) Operations.read(path); }
   public static void beforeWrite(Object path) { if (!inactive()) Operations.write(path); }
   public static void beforeDelete(Object path) { if (!inactive()) Operations.delete(path); }
+  public static void beforeDump(String path) { if (!inactive()) Operations.dump(path); }
   public static void afterList(Object names, Object directory) { if (!inactive()) Operations.list(names, directory); }
   public static void beforeRandomAccess(String path, int mode) { if (!inactive()) Operations.openRandomly(path, mode); }
   public static void beforeChannel(int directory, Object path, boolean read, boolean write) { if (!inactive()) Operations.openChannel(directory, path, read, write); }
@@ -167,6 +168,10 @@ public final class OhMyRaspHooks {
   /** @return what the method returns instead of {@code login} */
   public static Object afterLoginLoad(Object login, Object exchange) { return inactive() ? login : Login.awaited(login, exchange); }
   public static void beforeLoginSave(Object exchange, Object login) { if (!inactive()) Login.checked(exchange, login); }
+  public static void afterUndertowLogin(Object exchange, Object account) { if (!inactive()) Login.inUndertow(exchange, account); }
+  public static void beforeRemotingMessage(Object channel) { if (!inactive()) Login.inRemoting(channel); }
+  public static void beforeNeo4jMessage(Object connection) { if (!inactive()) Login.inNeo4j(connection); }
+  public static void afterGlassFishLogin(Object subject, Object request) { if (!inactive()) Login.inGlassFish(subject, request); }
   public static void beforeSign(Object signer, Key key) { if (!inactive()) Signatures.begin(signer, key); }
   public static void afterSign(byte[] signature, Object signer) { if (!inactive()) NamedRules.signed(signer, signature); }
   public static void beforeDataEaseFilterContinuation(String rejection, Object request) { if (!inactive()) NamedRules.beforeDataEaseFilterContinuation(rejection); }

@@ -213,18 +213,14 @@ if grep -q '"accepted":true' "${protected_dir}/snapshot.response"; then
   echo "protected WooYun-2015-110216 snapshot succeeded despite the agent" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "WooYun-2015-110216" write_runnable
-if docker exec "$protected_name" test -e /usr/local/tomcat/webapps/wwwroot/snapshot-yz.jsp; then
-  echo "protected WooYun-2015-110216 wrote snapshot-yz.jsp despite the agent" >&2
+ohmyrasp_expect_block "$protected_log" "WooYun-2015-110216" write_code write_runnable
+# The agent stops the write when it sees the code, so an empty file may be left.
+if docker exec "$protected_name" grep -r -l RandomAccessFile /usr/local/tomcat/webapps/wwwroot; then
+  echo "protected WooYun-2015-110216 wrote the code into a page despite the agent" >&2
   exit 1
 fi
-if docker exec "$protected_name" sh -c \
-    'test -e /usr/local/tomcat/webapps/wwwroot/indices/yz.jsp/snapshot-yz.jsp'; then
-  echo "protected WooYun-2015-110216 wrote the nested JSP snapshot artifact despite the agent" >&2
-  exit 1
-fi
-protected_artifact_status="$(read_snapshot_artifact "$protected_tomcat_port" "${protected_dir}/artifact.response")"
-if [[ "$protected_artifact_status" != "404" ]]; then
+read_snapshot_artifact "$protected_tomcat_port" "${protected_dir}/artifact.response" > /dev/null
+if grep -q RandomAccessFile "${protected_dir}/artifact.response"; then
   sed -n '1,120p' "${protected_dir}/artifact.response" >&2 || true
   echo "protected WooYun-2015-110216 exposed a snapshot artifact after block" >&2
   exit 1

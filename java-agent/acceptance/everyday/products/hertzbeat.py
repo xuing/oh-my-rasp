@@ -16,7 +16,7 @@ metrics:
     protocol: http
     http: {host: ^_^host^_^, port: ^_^port^_^, url: /index.html, method: GET, parseType: website}
 """
-PLUGIN = b"""package company;
+PLUGIN = """package company;
 public class Note implements org.apache.hertzbeat.plugin.PostAlertPlugin {
   public void execute(org.apache.hertzbeat.common.entity.alerter.GroupAlert alert, org.apache.hertzbeat.common.entity.plugin.PluginContext context) {}
 }
@@ -72,9 +72,8 @@ def use(product):
     product.hears("site", "POST /hook")
 
     product.does("gets a plugin")
-    product.within("", "sh", "-c", "mkdir -p /tmp/note/META-INF/services && cat > /tmp/Note.java", stdin=PLUGIN)
-    product.within("", "sh", "-c", "cd /tmp/note && javac -d . -cp '/opt/hertzbeat/lib/*' ../Note.java && echo company.Note > META-INF/services/org.apache.hertzbeat.plugin.PostAlertPlugin && jar cf ../note.jar .", seconds=1)
-    note = product.fetch("/tmp/note.jar")
+    made = product.compiled({"Note.java": PLUGIN}, "/opt/hertzbeat/lib/*.jar")
+    note = product.packed({"META-INF/MANIFEST.MF": "Manifest-Version: 1.0\n", "META-INF/services/org.apache.hertzbeat.plugin.PostAlertPlugin": "company.Note\n", **made})
     admin.post("/api/plugin", form={"name": "Company note", "enableStatus": "true"}, files={"jarFile": ("note.jar", "application/java-archive", note)}, **fine)
     admin.get("/api/plugin?pageIndex=0&pageSize=8", says="company.Note")
 
@@ -91,3 +90,10 @@ def use(product):
     product.does("watches and reports by itself")
     product.pause(35)
     admin.get("/api/alerts?pageIndex=0&pageSize=8&search=slow", **fine)
+
+    product.does("describes what it watches in a sentence")
+    # The statement that Hibernate makes for each monitor ends its columns with "id)".
+    for number, sentence in enumerate(("The old one (see its name and id)", "It stands outside (field 7); if (port == null || port < 0) port = 80;")):
+        described = monitor(f"Described {number}", "port", site, timeout="6000")
+        described["monitor"]["description"] = sentence
+        admin.post("/api/monitor", data=described, **fine)

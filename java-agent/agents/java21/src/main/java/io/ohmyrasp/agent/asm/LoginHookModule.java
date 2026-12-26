@@ -1,0 +1,16 @@
+package io.ohmyrasp.agent.asm;
+
+/** Logins of servers that serve more than servlets. Each knows the connection of the one whom it let in. */
+final class LoginHookModule extends HookTable {
+  LoginHookModule() {
+    // Every way of proving who one is ends there.
+    after("io/undertow/security/impl/AbstractSecurityContext.authenticationComplete(Lio/undertow/security/idm/Account;Ljava/lang/String;ZZ)V",
+        "afterUndertowLogin(Ljava/lang/Object;Ljava/lang/Object;)V", new Field("exchange", "Lio/undertow/server/HttpServerExchange;"), 0);
+    // The thread that has just read a message calls these with it.
+    before("org/jboss/remoting3/remote/RemoteConnectionChannel.handleMessageData(Lorg/xnio/Pooled;)V", "beforeRemotingMessage(Ljava/lang/Object;)V", THIS);
+    before("org/neo4j/bolt/protocol/common/handler/RequestHandler.channelRead0", "beforeNeo4jMessage(Ljava/lang/Object;)V", new Field("connection", "Lorg/neo4j/bolt/protocol/common/connector/connection/Connection;"));
+    // For the command line and for the REST interface. It throws when it refuses somebody.
+    after("com/sun/enterprise/admin/util/GenericAdminAuthenticator.loginAsAdmin(Lorg/glassfish/grizzly/http/server/Request;Ljava/lang/String;)Ljavax/security/auth/Subject;",
+        "afterGlassFishLogin(Ljava/lang/Object;Ljava/lang/Object;)V", RESULT, 0);
+  }
+}

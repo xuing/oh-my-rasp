@@ -54,6 +54,14 @@ class AskedTest {
     return new Start(List.of(argv), List.of(), null);
   }
 
+  /** Whoever is being served gets it, whatever he wrote. Of the others nobody asked for it. */
+  @Test
+  void theMemoryIsWrittenDownForWhoeverIsServed() {
+    var dump = new UseFile("/tmp/heapdump7431.hprof", UseFile.Use.DUMP, UseFile.Kept.NOT_KNOWN);
+    assertEquals(Choice.READ_MEMORY, new AskedTest().sent("path", "/actuator/heapdump").in(dump));
+    assertNull(new AskedTest().sent("path", "/actuator/heapdump").elsewhereIn(dump, true));
+  }
+
   @Test
   void aCommandIsTheWorkOfWhoeverSentIt() {
     assertEquals(Choice.START_PROGRAM, new AskedTest().sent("form command", "id").in(start("id")));
@@ -114,6 +122,16 @@ class AskedTest {
     }
     assertEquals(Choice.WRITE_RUNNABLE, new AskedTest().sent("query to", "../shop/index.jsp").elsewhereIn(writes("/srv/files/../shop/index.jsp", null), false));
     assertEquals(Choice.WRITE_RUNNABLE, new AskedTest().sent("query name", ".ssh/authorized_keys").elsewhereIn(writes("/root/.ssh/authorized_keys", null), false));
+  }
+
+  /** An archive says what to write. The files of an old version, which a server deletes, have the same names. */
+  @Test
+  void nobodyAsksForADeletionWithAnArchive() {
+    var file = new UseFile("/srv/apps/shop/WEB-INF/web.xml", UseFile.Use.DELETE, UseFile.Kept.TO_RUN);
+    assertNull(new AskedTest().sent("body", "WEB-INF/web.xml").elsewhereIn(file, true));
+    assertEquals(Choice.WRITE_ELSEWHERE, new AskedTest().sent("query file", "/srv/apps/shop/WEB-INF/web.xml").elsewhereIn(file, true));
+    var climbed = new UseFile("/srv/files/../apps/shop/WEB-INF/web.xml", UseFile.Use.DELETE, UseFile.Kept.TO_RUN);
+    assertEquals(Choice.WRITE_ELSEWHERE, new AskedTest().sent("query file", "../apps/shop/WEB-INF/web.xml").elsewhereIn(climbed, true));
   }
 
   /** Two people name two of them, and a scanner asks for any that somebody may have forgotten. */

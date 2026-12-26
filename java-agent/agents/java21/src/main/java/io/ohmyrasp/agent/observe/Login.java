@@ -16,17 +16,34 @@ public final class Login {
   private static final Keeper SURENESS = new Keeper("com.usthe.sureness.util.SurenessContextHolder");
   private static final Keeper KEYCLOAK = new Keeper("org.keycloak.utils.KeycloakSessionUtil");
   private static final Keeper SONARQUBE = new Keeper("org.sonar.server.user.ThreadLocalUserSession");
-  private static final List<Keeper> KEEPERS = List.of(SPRING_SECURITY, SHIRO, SURENESS, KEYCLOAK, SONARQUBE);
+  private static final Keeper DATAEASE = new Keeper("io.dataease.utils.AuthUtils");
+  private static final Keeper DATAEASE_LICENSE = new Keeper("io.dataease.license.utils.LicenseUtil");
+  // Metabase is written in Clojure. The last one is there when it has set up the variable that we ask for.
+  private static final Keeper CLOJURE_NAME = new Keeper("clojure.lang.Symbol");
+  private static final Keeper CLOJURE_VARIABLE = new Keeper("clojure.lang.Var");
+  private static final Keeper METABASE = new Keeper("metabase.api.common__init");
+  private static final List<Keeper> KEEPERS = List.of(SPRING_SECURITY, SHIRO, SURENESS, KEYCLOAK, SONARQUBE, DATAEASE, DATAEASE_LICENSE, CLOJURE_NAME, CLOJURE_VARIABLE, METABASE);
 
   // Products with a login of their own keep whom they let in under a name of their own. One belongs here when the product sets
   // it only after it has checked who the client is, and never for a guest.
-  private static final List<String> IN_SESSION = List.of("userLogin" /* OFBiz */, "jive.admin.authToken" /* Openfire */);
+  private static final List<String> IN_SESSION = List.of("userLogin" /* OFBiz */, "jive.admin.authToken" /* Openfire */,
+      "org.securityfilter.filter.SecurityRequestWrapper.PRINCIPAL" /* SecurityFilter, as in XWiki */);
+  /** It keeps something for guests, too, and that says who was let in. */
+  private static final String IN_OPENMRS = "__openmrs_user_context";
+  /** Any program may use these names, also for a form that a stranger filled in. So the type of what it keeps there counts, too. */
+  private static final Map<String, String> OF_TYPE = Map.of(
+      "loginAccount" /* GitBucket, in the session, and in the request of a program with a token */, "gitbucket.core.model.Account",
+      "userInfo" /* RocketMQ's dashboard, in the session */, "org.apache.rocketmq.dashboard.model.UserInfo");
   /** These look the client up again for each request. The calls lead from what they keep there to him. */
   private static final Map<String, String[]> IN_REQUEST = Map.of(
       "XXL_JOB_LOGIN_IDENTITY" /* XXL-JOB 2 */, new String[0],
       "xxl_sso_user" /* XXL-SSO, as in XXL-JOB 3 */, new String[0],
       "session.user" /* DolphinScheduler */, new String[0],
       "org.apache.solr.servlet.HttpSolrCall" /* Solr */, new String[] {"getReq", "getUserPrincipal"});
+
+  /** What somebody may show to the administration of GlassFish, beside a certificate and the cookie with the same token. */
+  private static final List<String> SHOWN_TO_GLASSFISH = List.of("Authorization", "X-GlassFish-authToken", "X-Auth-Token");
+  private static final String COOKIE_OF_GLASSFISH = "gfresttoken=";
 
   private Login() {}
 
@@ -83,8 +100,10 @@ public final class Login {
     if (request != null && Ask.of(request, "getUserPrincipal") != null) return Caller.LET_IN;
     Caller known = springSecurity();
     if (known == Caller.NOT_KNOWN) known = shiro();
+    if (known == Caller.NOT_KNOWN) known = metabase();
     if (known == Caller.NOT_KNOWN && isInKeycloak()) known = Caller.LET_IN;
-    if (known == Caller.NOT_KNOWN && request != null && (isInSureness(request) || isInSonarQube(request) || isInRequest(request) || isInSession(request))) known = Caller.LET_IN;
+    // A product with a login of its own may have one of these for something else, and then that knows nobody.
+    if (known != Caller.LET_IN && request != null && (isInSureness(request) || isInSonarQube(request) || isInDataEase(request) || isInRequest(request) || isInSession(request))) known = Caller.LET_IN;
     return known;
   }
 
@@ -109,6 +128,51 @@ public final class Login {
     if (client != Caller.NOT_KNOWN && Ask.of(request, "getRemoteAddress") instanceof InetSocketAddress address) Arrivals.known(address, Ask.text(Ask.of(request, "getURI"), "getRawPath"), client);
   }
 
+  /** Undertow's own login has checked who sent {@code exchange}. The management of WildFly has that login and no servlets. */
+  public static void inUndertow(Object exchange, Object account) {
+    note(clientOf(exchange), Ask.text(exchange, "getRequestURI"), Ask.of(account, "getPrincipal"));
+  }
+
+  /**
+   * This thread has read a message of a client of JBoss Remoting, such as the command line of WildFly. He showed who he is when
+   * he connected, and that holds for all that he sends.
+   */
+  public static void inRemoting(Object channel) {
+    note(clientOf(channel), "", Ask.of(channel, "getConnection", "getLocalIdentity", "getPrincipal"));
+  }
+
+  /**
+   * This thread has read a message for Neo4j. The connection has the name of whoever logged in, and an empty one where nobody
+   * has to. A browser speaks through a WebSocket that it opened with a request for this page.
+   */
+  public static void inNeo4j(Object connection) {
+    String name = Ask.text(connection, "username");
+    note(Ask.of(connection, "clientAddress"), "/", name.isEmpty() ? null : name);
+  }
+
+  /**
+   * The administration of GlassFish has let somebody in as {@code subject}. While the administrator has no password it does that
+   * for everybody on the same machine, and a proxy there may speak for others. So whoever shows nothing does not count.
+   */
+  public static void inGlassFish(Object subject, Object request) {
+    boolean shows = Ask.with(request, "getHeader", "Cookie") instanceof String cookies && cookies.contains(COOKIE_OF_GLASSFISH);
+    for (String name : SHOWN_TO_GLASSFISH) shows = shows || Ask.with(request, "getHeader", name) != null;
+    if (shows || Ask.of(request, "getUserPrincipal") != null) note(clientOf(Ask.of(request, "getRequest")), Ask.text(request, "getRequestURI"), subject);
+  }
+
+  private static Object clientOf(Object served) {
+    return Ask.of(served, "getConnection", "getPeerAddress");
+  }
+
+  /** Notes on the request for {@code page} that came from {@code client} whom the login knows. */
+  private static void note(Object client, String page, Object known) {
+    if (known != null && client instanceof InetSocketAddress address) Arrivals.known(address, page, isAnonymous(known) ? Caller.STRANGER : Caller.LET_IN);
+  }
+
+  private static boolean isAnonymous(Object known) {
+    return known.getClass().getSimpleName().startsWith("Anonymous");
+  }
+
   private static Caller springSecurity() {
     return whoHas(Ask.of(SPRING_SECURITY.type(), "getContext", "getAuthentication"));
   }
@@ -116,7 +180,7 @@ public final class Login {
   /** @param token what Spring Security knows of somebody, or null */
   private static Caller whoHas(Object token) {
     if (token == null) return Caller.NOT_KNOWN;
-    if (token.getClass().getSimpleName().startsWith("Anonymous")) return Caller.STRANGER;
+    if (isAnonymous(token)) return Caller.STRANGER;
     return Boolean.TRUE.equals(Ask.of(token, "isAuthenticated")) ? Caller.LET_IN : Caller.STRANGER;
   }
 
@@ -125,6 +189,17 @@ public final class Login {
     if (subject == null) return Caller.NOT_KNOWN;
     if (Boolean.TRUE.equals(Ask.of(subject, "isAuthenticated"))) return Caller.LET_IN;
     return Boolean.TRUE.equals(Ask.of(subject, "isRemembered")) ? Caller.NOT_KNOWN : Caller.STRANGER;
+  }
+
+  /**
+   * For each request it binds the number of whoever sent it, once it has checked his session or his key, and nothing for a guest.
+   * The threads that go on with the request have the same. All others have bound nothing at all, and that says nothing.
+   */
+  private static Caller metabase() {
+    Object name = METABASE.type() == null ? null : Ask.with(CLOJURE_NAME.type(), "intern", "metabase.api.common/*current-user-id*");
+    Object user = name == null ? null : Ask.with(CLOJURE_VARIABLE.type(), "find", name);
+    if (Ask.of(user, "getThreadBinding") == null) return Caller.NOT_KNOWN;
+    return Ask.of(user, "deref") == null ? Caller.STRANGER : Caller.LET_IN;
   }
 
   /** It forgets nobody when a thread goes on to speak WebSocket. So whom it knows must have asked for the page that is served now. */
@@ -146,14 +221,24 @@ public final class Login {
     return name != null && !name.equals("-");
   }
 
+  /**
+   * Its first filter believes what a token says, also the token of a page that is open to everybody. The next one checks the
+   * signature of all others, unless there is a license. Then a gateway in front does that, and nobody here can see whether it did.
+   */
+  private static boolean isInDataEase(Object request) {
+    return Ask.of(DATAEASE.type(), "getUser") != null && Ask.with(request, "getHeader", "X-DE-LINK-TOKEN") == null
+        && Boolean.FALSE.equals(Ask.of(DATAEASE_LICENSE.type(), "licenseValid"));
+  }
+
   /** Struts takes a name that it does not know for an expression, so we only ask for one that is there. */
   private static boolean isInRequest(Object request) {
     for (String name : Ask.names(request, "getAttributeNames")) {
       String[] calls = IN_REQUEST.get(name);
-      if (calls == null) continue;
+      String type = OF_TYPE.get(name);
+      if (calls == null && type == null) continue;
       Object kept = Ask.with(request, "getAttribute", name);
       // Whoever speaks AJP with an old Tomcat adds attributes as he likes, but only texts.
-      if (!(kept instanceof String) && Ask.of(kept, calls) != null) return true;
+      if (type != null ? isOf(type, kept) : !(kept instanceof String) && Ask.of(kept, calls) != null) return true;
     }
     return false;
   }
@@ -162,6 +247,11 @@ public final class Login {
     Object session = Ask.with(request, "getSession", false);
     if (session == null) return false;
     for (String name : IN_SESSION) if (Ask.with(session, "getAttribute", name) != null) return true;
-    return false;
+    for (Map.Entry<String, String> each : OF_TYPE.entrySet()) if (isOf(each.getValue(), Ask.with(session, "getAttribute", each.getKey()))) return true;
+    return Ask.of(Ask.with(session, "getAttribute", IN_OPENMRS), "getAuthenticatedUser") != null;
+  }
+
+  private static boolean isOf(String type, Object kept) {
+    return kept != null && kept.getClass().getName().equals(type);
   }
 }

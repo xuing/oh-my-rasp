@@ -21,8 +21,10 @@ import base64
 import http.client
 import http.cookiejar
 import importlib.util
+import io
 import json
 import re
+import signal
 import ssl
 import subprocess
 import sys
@@ -31,9 +33,10 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from collections.abc import Container
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 HERE = Path(__file__).resolve().parent
 RESULTS = HERE.parents[1] / "logs" / "everyday"
@@ -41,6 +44,7 @@ RESULTS = HERE.parents[1] / "logs" / "everyday"
 OUTSIDE = ("ohmyrasp-everyday-outside", "203.0.113")
 INSIDE = ("ohmyrasp-everyday-inside", "10.213.0")
 SUCCESS = range(200, 300)
+PATIENCE = 300
 MAIL = """printf '220 mail\\r\\n'
 while read -r word more; do
   case "$word" in
@@ -154,7 +158,7 @@ class Product:
     def machine(self, name: str, image: str, *args: str, env: dict[str, str] | None = None, options: tuple[str, ...] = ()) -> str:
         """Starts something else that the product needs, inside, and returns its private address. Its name is `name`.`product`.example."""
         container = f"ohmyrasp-everyday-{self.name}-{name}"
-        docker("rm", "-f", container, check=False)
+        docker("rm", "-f", "-v", container, check=False)
         self.containers.append(container)
         docker("run", "-d", "--name", container, "--network", INSIDE[0], "--network-alias", f"{name}.{self.name}.example",
                *(f"--env={key}={value}" for key, value in (env or {}).items()), *options, image, *args)
@@ -163,7 +167,8 @@ class Product:
     def site(self, name: str, answers: str | dict[str, str] = '{"status":"ok"}') -> str:
         """A machine inside with a web server that gives everybody the same answer, or one for each path that `answers` names."""
         pages = answers if isinstance(answers, dict) else {"/": answers}
-        places = "".join(f"location {path} {{ default_type {'text/html' if says.startswith('<') else 'application/json'}; return 200 '{says}'; }} " for path, says in pages.items())
+        quoted = str.maketrans({"'": r"\'"})
+        places = "".join(f"location {path} {{ default_type {'text/html' if says.startswith('<') else 'application/json'}; return 200 '{says.translate(quoted)}'; }} " for path, says in pages.items())
         return self.machine(name, "nginx:1.31.11-alpine-slim", "sh", "-c", 'printf %s "$1" > /etc/nginx/conf.d/default.conf && exec nginx -g "daemon off;"', "sh", f"server {{ listen 80; {places}}}")
 
     def mail(self, name: str) -> str:
@@ -194,6 +199,30 @@ class Product:
         """The content of a file on the product's own machine."""
         return subprocess.run(["docker", "exec", self.container, "cat", path], capture_output=True, check=True).stdout
 
+    def compiled(self, sources: dict[str, str], against: str, compiler: str = "javac") -> dict[str, bytes]:
+        """The classes of these Java files, made on the product's own machine with the libraries there that a pattern names."""
+        for name, source in sources.items():
+            self.within("", "sh", "-c", f"mkdir -p /tmp/made && cat > /tmp/made/{name}", stdin=source.encode())
+        self.within("", "sh", "-c", f"cd /tmp/made && env -u JAVA_TOOL_OPTIONS {compiler} -d out -cp \"$(echo {against} | tr ' ' :)\" *.java", seconds=1)
+        return {name.removeprefix("/tmp/made/out/"): self.fetch(name) for name in self.within("", "find", "/tmp/made/out", "-type", "f").split()}
+
+    @staticmethod
+    def packed(files: dict[str, str | bytes], below: str = "", *, how: int = zipfile.ZIP_DEFLATED) -> bytes:
+        """An archive with these files, as a build makes it: with a line for each folder before its first file."""
+        whole = io.BytesIO()
+        with zipfile.ZipFile(whole, "w", how) as out:
+            for name, content in files.items():
+                for folder in [str(folder) for folder in reversed(PurePosixPath(below + name).parents[:-1])]:
+                    if f"{folder}/" not in out.namelist():
+                        out.mkdir(folder)
+                out.writestr(below + name, content)
+        return whole.getvalue()
+
+    @staticmethod
+    def typed(text: str) -> str:
+        """What a browser sends of a text that somebody typed into a form: each line ends with both characters."""
+        return text.replace("\n", "\r\n")
+
     def pause(self, seconds: float) -> None:
         """Lets the product finish what it does behind its user's back."""
         time.sleep(seconds)
@@ -202,7 +231,7 @@ class Product:
               ready: str = "/", status: int | tuple[int, ...] = 200, seconds: int = 420, scheme: str = "http") -> None:
         """Starts the product with the agent and waits until it answers at `ready`."""
         self.container = f"ohmyrasp-everyday-{self.name}"
-        docker("rm", "-f", self.container, check=False)
+        docker("rm", "-f", "-v", self.container, check=False)
         self.containers.append(self.container)
         self.out.mkdir(parents=True, exist_ok=True)
         self.out.chmod(0o777)
@@ -248,8 +277,9 @@ class Product:
         return self.user(basic, is_program=True, **headers)
 
     def does(self, what: str) -> None:
-        """Says what its user does next. What the agent reports from now on belongs to it."""
+        """Says what its user does next. What the agent reports from now on belongs to it. He does not wait forever."""
         self.steps.append((time.time(), what))
+        signal.alarm(PATIENCE)
 
     def events(self) -> list[dict]:
         log = self.out / "events.jsonl"
@@ -284,6 +314,10 @@ def networks() -> None:
             docker("network", "create", "--subnet", f"{addresses}.0/24", name)
 
 
+def gives_up(*_: object) -> None:
+    raise Refused(f"it was not done after {PATIENCE} s")
+
+
 def run(name: str, agent: Path | None, blocks: bool, keep: bool) -> bool:
     spec = importlib.util.spec_from_file_location(name, HERE / "products" / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
@@ -295,6 +329,11 @@ def run(name: str, agent: Path | None, blocks: bool, keep: bool) -> bool:
         module.use(product)
     except Exception as no:  # noqa: BLE001 (whatever goes wrong is what this run is for)
         problems.append(f"while it {product.steps[-1][1]}: {no}" if isinstance(no, Refused) else traceback.format_exc())
+    except KeyboardInterrupt:
+        product.close()
+        raise
+    finally:
+        signal.alarm(0)
     said = product.log() if product.container else ""
     if agent:
         time.sleep(2)  # The agent writes its log on a thread of its own.
@@ -331,6 +370,7 @@ def main() -> int:
     options = options.parse_args()
     names = options.product or sorted(file.stem for file in (HERE / "products").glob("*.py"))
     networks()
+    signal.signal(signal.SIGALRM, gives_up)
     good = [run(name, options.agent and options.agent.resolve(), not options.watch, options.keep) for name in names]
     return 0 if all(good) else 1
 

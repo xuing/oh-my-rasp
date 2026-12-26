@@ -1,7 +1,5 @@
 """Nexus Repository, where a company keeps its libraries. This is the last version that nobody has to accept an agreement for."""
 import base64
-import io
-import zipfile
 
 NUMBERS = {"contentMaxAge": 1440, "metadataMaxAge": 1440}
 STORE = {"blobStoreName": "default", "strictContentTypeValidation": False}
@@ -23,15 +21,10 @@ def call(user, action, method, *data, says='"success":true'):
     return user.post("/service/extdirect", data={"action": action, "method": method, "data": list(data) or None, "type": "rpc", "tid": 7}, says=says).json()["result"].get("data")
 
 
-def library():
-    packed = io.BytesIO()
-    with zipfile.ZipFile(packed, "w") as jar:
-        jar.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n")
-        jar.writestr("company/shop.properties", "greeting=${name}, good morning\n")
-    return packed.getvalue()
-
-
 def use(product):
+    library = product.packed({"META-INF/MANIFEST.MF": "Manifest-Version: 1.0\n", "company/shop.properties": "greeting=${name}, good morning\n"})
+    site = product.packed({"META-INF/MANIFEST.MF": "Manifest-Version: 1.0\n", "WEB-INF/web.xml": "<web-app><display-name>O'Brien &amp; Sons</display-name></web-app>", "WEB-INF/lib/shop-1.0.jar": library,
+                           "WEB-INF/classes/shop.properties": "home=${user.home}/../shop\n", "index.jsp": "<%= new java.util.Date() %>\n", "js/shop.js": "var open = true;\n"})
     mirror = product.site("mirror", {"/tools/readme.txt": "read me", "/hook": "thanks", "/": "nothing"})
     directory = product.machine("ldap", "rroemhild/test-openldap:2.1")
     product.start("sonatype/nexus3:3.76.1", 8081, java="INSTALL4J_ADD_VM_PARAMS", ready="/service/rest/v1/status/writable", env={"INSTALL4J_ADD_VM_PARAMS": "-Xms1200m -Xmx1200m -Djava.util.prefs.userRoot=/nexus-data/javaprefs"})
@@ -69,9 +62,12 @@ def use(product):
     product.hears("mirror", "POST /hook")
     admin.post("/service/rest/internal/ui/upload/files", files={"asset0": ("report.xml", "text/xml", b'<?xml version="1.0"?><report xmlns="urn:company"><row>a &lt; b</row></report>'), "asset0.filename": "report.xml", "directory": "/reports/2026",
                "NX-ANTI-CSRF-TOKEN": "0.88713"}, says="success")
-    admin.post("/service/rest/internal/ui/upload/maven-releases", files={"asset0": ("shop.jar", "application/java-archive", library()), "asset0.classifier": "", "asset0.extension": "jar", "groupId": "com.company", "artifactId": "shop", "version": "1.0",
+    admin.post("/service/rest/internal/ui/upload/maven-releases", files={"asset0": ("shop.jar", "application/java-archive", library), "asset0.classifier": "", "asset0.extension": "jar", "groupId": "com.company", "artifactId": "shop", "version": "1.0",
                "generate-pom": "true", "packaging": "jar", "NX-ANTI-CSRF-TOKEN": "0.88713"}, says="success")
     admin.get("/repository/maven-releases/com/company/shop/1.0/shop-1.0.pom", says="<artifactId>shop</artifactId>")
+    admin.post("/service/rest/internal/ui/upload/maven-releases", files={"asset0": ("site.war", "application/octet-stream", site), "asset0.classifier": "", "asset0.extension": "war", "asset1": ("shop.jar", "application/java-archive", library), "asset1.classifier": "classes",
+               "asset1.extension": "jar", "groupId": "com.company", "artifactId": "site", "version": "1.0", "generate-pom": "true", "packaging": "war", "NX-ANTI-CSRF-TOKEN": "0.88713"}, says="success")
+    assert admin.get("/repository/maven-releases/com/company/site/1.0/site-1.0.war").body == site
     admin.get("/service/rest/repository/browse/files/docs/", says="Sons.html")
 
     product.does("finds files")
@@ -95,7 +91,7 @@ def use(product):
         call(admin, "ldap_LdapServer", "verifyConnection", ldap)
     ldap.update({"template": "", "userBaseDn": "ou=people", "userSubtree": False, "userObjectClass": "inetOrgPerson", "userLdapFilter": "(|(uid=fry)(uid=leela))", "userIdAttribute": "uid", "userRealNameAttribute": "cn", "userEmailAddressAttribute": "mail",
                  "userPasswordAttribute": "", "ldapGroupsAsRoles": False})
-    # Finding 10: the user filter is a whole filter, and Nexus puts it into another one.
+    # The user filter is a whole filter, and Nexus puts it into another one.
     call(admin, "ldap_LdapServer", "verifyUserMapping", ldap)
     call(admin, "ldap_LdapServer", "verifyLogin", ldap, base64.b64encode(b"fry").decode(), base64.b64encode(b"fry").decode())
     call(admin, "ldap_LdapServer", "create", ldap)
@@ -114,7 +110,7 @@ def use(product):
     user.get("/repository/maven-releases/com/company/shop/1.0/shop-1.0.jar")
     user.get("/repository/files/scripts/clean-up.sh", expect=403)
     maven = product.program("builds:company-3", User_Agent="Apache-Maven/3.9.11 (Java 21.0.9; Linux 6.8.0)")
-    maven.put("/repository/maven-releases/com/company/shop/1.1/shop-1.1.jar", data=library(), headers={"Content-Type": "application/java-archive"})
+    maven.put("/repository/maven-releases/com/company/shop/1.1/shop-1.1.jar", data=library, headers={"Content-Type": "application/java-archive"})
     maven.put("/repository/maven-releases/com/company/shop/1.1/shop-1.1.pom", data=b"<project><modelVersion>4.0.0</modelVersion><groupId>com.company</groupId><artifactId>shop</artifactId><version>1.1</version><name>${project.artifactId}</name></project>")
     maven.get("/repository/maven-public/com/company/shop/maven-metadata.xml", says="1.1")
     admin.ask("DELETE", f"{rest}/repositories/by-name")

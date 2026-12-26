@@ -34,6 +34,17 @@ class CommandTest {
     }
   }
 
+  /** Zeppelin starts an interpreter with a script of its own, and {@code -c} says where Zeppelin is. The directory of the interpreter is called like a shell. */
+  @Test
+  void aDirectoryMayBeCalledLikeAShell() {
+    String[] own = {"/opt/zeppelin/bin/interpreter.sh", "-d", "/opt/zeppelin/interpreter/sh", "-c"};
+    start(own[0], own[1], own[2], own[3], "203.0.113.2").sends("host", "203.0.113.2:8080").writes(own).isAllowed();
+    start("report", "--home", "C:\\Tools\\python", "-c", "kim").sends("query name", "kim").writes("report", "--home", "C:\\Tools\\python", "-c").isAllowed();
+    for (String shell : List.of("/usr/local/bin/python3", "sbin/python", "C:\\Python\\python.exe", "python")) {
+      command("docker exec web " + shell + " -c", "show('kim'); run('id')", "kim'); run('id')").isBlocked(Choice.COMMAND_GRAMMAR);
+    }
+  }
+
   /** PowerShell takes the beginning of an option for the option, and a command without any. */
   @Test
   void powerShellNeedsNoOption() {

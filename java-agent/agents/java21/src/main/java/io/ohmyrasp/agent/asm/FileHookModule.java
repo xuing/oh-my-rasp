@@ -10,6 +10,7 @@ final class FileHookModule extends HookTable {
   private static final String READ = "beforeRead(Ljava/lang/Object;)V";
   private static final String WRITE = "beforeWrite(Ljava/lang/Object;)V";
   private static final String DELETE = "beforeDelete(Ljava/lang/Object;)V";
+  private static final String DUMP = "beforeDump(Ljava/lang/String;)V";
   private static final String LIST = "afterList(Ljava/lang/Object;Ljava/lang/Object;)V";
   private static final String BUFFER = "beforeContent(Ljava/lang/String;Ljava/nio/ByteBuffer;)V";
   private static final Field PATH = new Field("path", "Ljava/lang/String;");
@@ -30,8 +31,8 @@ final class FileHookModule extends HookTable {
     before("sun/nio/fs/WindowsNativeDispatcher.CreateFile(Ljava/lang/String;IIJII)J", "beforeWindowsChannel(Ljava/lang/String;I)V", 0, 1);
     before("java/io/File.createNewFile()Z", WRITE, THIS);
     before(ARCHIVE, READ, 0);
-    before("sun/management/HotSpotDiagnostic.dumpHeap(Ljava/lang/String;Z)V", WRITE, 0);
-    before("com/sun/management/internal/HotSpotDiagnostic.dumpHeap(Ljava/lang/String;Z)V", WRITE, 0);
+    before("sun/management/HotSpotDiagnostic.dumpHeap(Ljava/lang/String;Z)V", DUMP, 0);
+    before("com/sun/management/internal/HotSpotDiagnostic.dumpHeap(Ljava/lang/String;Z)V", DUMP, 0);
 
     String copy = "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)Ljava/nio/file/Path;";
     // What is copied may be in an archive that the platform shows as a file system.

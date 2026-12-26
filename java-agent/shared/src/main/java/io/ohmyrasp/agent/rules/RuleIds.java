@@ -13,7 +13,7 @@ import java.util.Map;
  */
 public final class RuleIds {
   /** Total number of registered canonical rules (ordinals {@code 0 .. COUNT - 1}). */
-  public static final int COUNT = 39;
+  public static final int COUNT = 40;
 
   private static final String[] NAMES = {
     "base64_avx512_tail_underflow",
@@ -35,6 +35,7 @@ public final class RuleIds {
     "page_grammar",
     "query_grammar",
     "read_elsewhere",
+    "read_memory",
     "read_private",
     "readFile_semantic_decision",
     "request_default_credential",
@@ -79,6 +80,7 @@ public final class RuleIds {
     "readfile",
     "readfile",
     "readfile",
+    "readfile",
     "request",
     "request",
     "request",
@@ -102,8 +104,8 @@ public final class RuleIds {
   private static final boolean[] DEFAULT_POLICY = {
     true, true, true, false, true, true, true, true, false, false,
     false, false, false, true, true, true, true, true, true, true,
-    false, false, false, false, false, false, true, false, false, true,
-    false, false, false, true, true, true, true, false, false,
+    true, false, false, false, false, false, false, true, false, false,
+    true, false, false, false, true, true, true, true, false, false,
   };
 
   private static final String[] ALIAS_KEYS = {
@@ -521,18 +523,18 @@ public final class RuleIds {
     14, 14, 14, 14, 14, 14, 14, 15, 15, 15, 15, 15, 15, 15, 15,
     15, 16, 16, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17,
     17, 17, 17, 17, 17, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18,
-    18, 18, 18, 18, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
-    19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 21, 21, 21, 22,
-    22, 22, 23, 23, 23, 24, 24, 24, 25, 25, 25, 29, 29, 29, 29,
-    33, 33, 33, 33, 33, 33, 33, 33, 33, 34, 34, 34, 34, 34, 34,
-    34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34,
-    34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34,
-    34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34,
-    34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34,
-    34, 34, 34, 34, 34, 34, 34, 35, 35, 35, 35, 35, 35, 35, 35,
-    35, 35, 35, 35, 35, 35, 35, 35, 35, 36, 36, 36, 36, 36, 36,
-    36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36,
-    36, 36, 36, 36, 36, 36,
+    18, 18, 18, 18, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20,
+    20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 22, 22, 22, 23,
+    23, 23, 24, 24, 24, 25, 25, 25, 26, 26, 26, 30, 30, 30, 30,
+    34, 34, 34, 34, 34, 34, 34, 34, 34, 35, 35, 35, 35, 35, 35,
+    35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35,
+    35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35,
+    35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35,
+    35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35,
+    35, 35, 35, 35, 35, 35, 35, 36, 36, 36, 36, 36, 36, 36, 36,
+    36, 36, 36, 36, 36, 36, 36, 36, 36, 37, 37, 37, 37, 37, 37,
+    37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37,
+    37, 37, 37, 37, 37, 37,
   };
 
   private static final Map<String, Integer> ORDINALS = buildOrdinals();

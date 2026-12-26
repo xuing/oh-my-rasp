@@ -777,6 +777,44 @@ versions = ["2.2.20.Final"]
 why = "The jakarta flavour of Undertow's servlet module; 2.2.20 is the last release."
 
 [[library]]
+group = "io.undertow"
+artifact = "undertow-core"
+versions = ["1.3.33.Final", "1.4.28.Final", "2.0.42.Final", "2.2.39.Final", "2.3.27.Final", "2.4.4.Final"]
+why = "Its own login, which the management of WildFly uses too: 1.3 is in EAP 7.0, the newest is 2.4, the others belong to undertow-servlet."
+
+[[library]]
+group = "org.jboss.remoting"
+artifact = "jboss-remoting"
+versions = ["5.0.0.Final", "5.0.32.Final"]
+why = "The command line of WildFly and remote EJBs. 5.0 came with WildFly 11 and Elytron; an older connection does not say whose it is."
+
+[[library]]
+group = "org.glassfish.main.admin"
+artifact = "admin-util"
+versions = ["4.1.2", "5.1.0", "7.0.26", "8.0.5"]
+why = "The administration of GlassFish, one per line that is in use. Payara has the same class and is in no repository."
+
+[[library]]
+group = "org.neo4j"
+artifact = "neo4j-bolt"
+versions = ["5.26.35", "2026.11.0"]
+why = "The protocol that every client of Neo4j speaks: the line with long support, and the newest."
+
+[[library]]
+group = "org.neo4j"
+artifact = "neo4j-logging"
+versions = ["5.26.35", "2026.11.0"]
+why = "For neo4j-bolt."
+links = true
+
+[[library]]
+group = "org.neo4j"
+artifact = "neo4j-bolt-messages"
+versions = ["2026.11.0"]
+why = "For neo4j-bolt."
+links = true
+
+[[library]]
 group = "org.eclipse.jetty"
 artifact = "jetty-server"
 versions = ["9.4.57.v20241219", "10.0.26", "11.0.26"]
@@ -1112,17 +1150,38 @@ why = "For the channels of Netty."
 links = true
 
 [[library]]
-group = "io.undertow"
-artifact = "undertow-core"
-versions = ["1.4.28.Final", "2.0.42.Final", "2.2.39.Final", "2.3.27.Final"]
-why = "For undertow-servlet."
-links = true
-
-[[library]]
 group = "org.jboss.xnio"
 artifact = "xnio-api"
 versions = ["3.8.16.Final"]
-why = "For undertow-servlet."
+why = "For Undertow and JBoss Remoting."
+links = true
+
+[[library]]
+group = "org.glassfish.main.common"
+artifact = "internal-api"
+versions = ["4.1.2", "5.1.0", "7.0.26", "8.0.5"]
+why = "For admin-util of GlassFish."
+links = true
+
+[[library]]
+group = "org.glassfish.hk2"
+artifact = "hk2-api"
+versions = ["2.6.1", "4.0.3"]
+why = "For admin-util of GlassFish."
+links = true
+
+[[library]]
+group = "org.glassfish.main.common"
+artifact = "common-util"
+versions = ["8.0.5"]
+why = "For admin-util of GlassFish."
+links = true
+
+[[library]]
+group = "org.glassfish.main.security"
+artifact = "security"
+versions = ["8.0.5"]
+why = "For admin-util of GlassFish."
 links = true
 
 [[library]]

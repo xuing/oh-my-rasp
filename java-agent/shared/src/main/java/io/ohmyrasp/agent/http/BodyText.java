@@ -55,8 +55,9 @@ public final class BodyText {
   private static String shown(int first, int second) {
     if (first == 0 && (second == 0xFEFF || second < 0x100)) return "UTF-32BE";
     if (second == 0 && (first == 0xFFFE || (first & 0xFF) == 0)) return "UTF-32LE";
-    if (first == 0xFEFF || first < 0x100) return "UTF-16BE";
-    if (first == 0xFFFE || (first & 0xFF) == 0) return "UTF-16LE";
+    // Behind the first letter of XML and JSON comes another one of ASCII, or it is a quote. Many protocols begin with a length.
+    if (first == 0xFEFF || first < 0x100 && (second < 0x100 || first == '"')) return "UTF-16BE";
+    if (first == 0xFFFE || (first & 0xFF) == 0 && ((second & 0xFF) == 0 || first == '"' << 8)) return "UTF-16LE";
     // The first four letters of a document in one of the encodings of mainframes, which every reader of XML knows.
     return first == 0x4C6F && second == 0xA794 ? "IBM037" : null;
   }

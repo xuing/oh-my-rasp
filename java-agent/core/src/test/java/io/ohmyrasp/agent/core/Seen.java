@@ -67,6 +67,11 @@ final class Seen {
     return new Seen(new UseFile(path, UseFile.Use.WRITE, UseFile.Kept.TO_RUN, content));
   }
 
+  /** The program writes all that it remembers into a file. */
+  static Seen dump(String path) {
+    return new Seen(new UseFile(path, UseFile.Use.DUMP, UseFile.Kept.NOT_KNOWN));
+  }
+
   static Seen list(String path) {
     return new Seen(new UseFile(path, UseFile.Use.LIST, UseFile.Kept.NOT_KNOWN));
   }

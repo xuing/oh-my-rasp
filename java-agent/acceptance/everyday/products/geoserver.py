@@ -12,6 +12,7 @@ VIEW = """<featureType><name>chosen</name><title>Places that somebody chose: a &
   <sql>select id, name, size * 2 as twice, geom from places where state = '%state%' and size &lt; %size%</sql><escapeSql>false</escapeSql><keyColumn>id</keyColumn><geometry><name>geom</name><type>Point</type><srid>4326</srid></geometry>
   <parameter><name>state</name><defaultValue>open</defaultValue><regexpValidator>^[\\w\\d\\s]+$</regexpValidator></parameter><parameter><name>size</name><defaultValue>100</defaultValue><regexpValidator>^[\\d]+$</regexpValidator></parameter></virtualTable></entry></metadata></featureType>"""
 TEMPLATE = """<#list features as feature><p>${feature.name.value?upper_case}: <#if (feature.size.rawValue < 5)>small<#else>large</#if> ${feature.attributes?size}</p></#list>"""
+CUP = """<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><title>O'Brien &amp; Sons</title><rect x="2" y="4" width="10" height="9" fill="navy"/></svg>"""
 XML = {"Content-Type": "application/xml"}
 
 
@@ -40,12 +41,15 @@ def use(product):
         admin.post(f"{rest}/workspaces/company/datastores", data={"dataStore": {"name": name, "description": "O'Brien & Sons", "enabled": True, "connectionParameters": {"entry": [{"@key": key, "$": value} for key, value in settings.items()]}}})
         admin.get(f"{rest}/workspaces/company/datastores/{name}/featuretypes.json?list=available", says="places")
     admin.post(f"{rest}/workspaces/company/datastores/by-number/featuretypes", data={"featureType": {"name": "places", "nativeName": "places", "title": "O'Brien & Sons: a < b", "srs": "EPSG:4326", "enabled": True}})
-    # Finding 13: the product puts the default values where the person wrote %state% and %size%.
+    # The product puts the default values where the person wrote %state% and %size%.
     admin.post(f"{rest}/workspaces/company/datastores/by-name/featuretypes", data=VIEW.encode(), headers=XML)
 
     product.does("gets a style, and a page written with expressions")
     admin.post(f"{rest}/workspaces/company/styles?name=ours", data=STYLE.encode(), headers={"Content-Type": "application/vnd.ogc.sld+xml"})
     admin.put(f"{rest}/layers/company:places", data={"layer": {"defaultStyle": {"name": "company:ours"}}})
+    drawn = STYLE.replace("<Mark><WellKnownName>circle</WellKnownName>", "<ExternalGraphic><OnlineResource xlink:type=\"simple\" xlink:href=\"cup.svg\"/><Format>image/svg+xml</Format></ExternalGraphic><Mark><WellKnownName>circle</WellKnownName>")
+    assert "cup.svg" in drawn
+    admin.post(f"{rest}/workspaces/company/styles?name=cups", data=product.packed({"cups.sld": drawn, "cup.svg": CUP}), headers={"Content-Type": "application/zip"})
     admin.put(f"{rest}/workspaces/company/templates/content.ftl", data=TEMPLATE.encode(), headers={"Content-Type": "text/plain"})
     assert admin.get(f"{rest}/workspaces/company/templates/content.ftl").text == TEMPLATE
 
@@ -57,17 +61,19 @@ def use(product):
     product.does("answers everybody who looks at a map")
     guest = product.user()
     box = {"service": "WMS", "version": "1.1.1", "request": "GetMap", "layers": "company:places", "styles": "", "bbox": "136,36,137,37", "width": 256, "height": 256, "srs": "EPSG:4326", "format": "image/png"}
-    for more in ({}, {"env": "color:#00FF00", "CQL_FILTER": "name LIKE 'O''Brien%' AND size < 5"}, {"styles": "company:ours", "transparent": "true"}, {"layers": "company:chosen", "styles": "point", "viewparams": "state:closed;size:50"}, {"SLD_BODY": STYLE}):
+    for more in ({}, {"env": "color:#00FF00", "CQL_FILTER": "name LIKE 'O''Brien%' AND size < 5"}, {"styles": "company:ours", "transparent": "true"}, {"styles": "company:cups"}, {"layers": "company:chosen", "styles": "point", "viewparams": "state:closed;size:50"}, {"SLD_BODY": STYLE}):
         assert guest.get("/geoserver/company/wms?" + urllib.parse.urlencode({**box, **more})).body[1:4] == b"PNG", more
     guest.get("/geoserver/company/wms?" + urllib.parse.urlencode({**box, "request": "GetFeatureInfo", "query_layers": "company:places", "x": 154, "y": 128, "buffer": 20, "info_format": "text/html"}), says="small")
     guest.get("/geoserver/wms?service=WMS&version=1.3.0&request=GetCapabilities", says="O'Brien &amp; Sons")
 
     product.does("answers programs that want the data itself")
-    # Finding 14: the filter has a language of its own, which looks like SQL, and the product writes SQL from it.
+    # The filter has a language of its own, which looks like SQL, and the product writes SQL from it.
     ask = {"service": "WFS", "version": "2.0.0", "request": "GetFeature", "typeNames": "company:places", "outputFormat": "application/json"}
-    for more, says in (({"CQL_FILTER": "strToLowerCase(name) LIKE '%brien%' OR name = 'a < b; SELECT 1 -- x'"}, "O'Brien"), ({"CQL_FILTER": "DWITHIN(geom, POINT(36.6 136.7), 5000, meters) AND state IN ('closed', 'it''s')"}, "Harbour"), ({"sortBy": "size D", "count": 1, "propertyName": "name,size"}, "Harbour"),
-                       ({"outputFormat": "csv"}, "O'Brien"), ({"typeNames": "company:chosen", "viewparams": "state:closed"}, '"twice":18')):
-        guest.get("/geoserver/company/ows?" + urllib.parse.urlencode({**ask, **more}), says=says)
+    asked = (({"CQL_FILTER": "strToLowerCase(name) LIKE '%brien%' OR name = 'a < b; SELECT 1 -- x'"}, "O'Brien"), ({"CQL_FILTER": "DWITHIN(geom, POINT(36.6 136.7), 5000, meters) AND state IN ('closed', 'it''s')"}, "Harbour"), ({"sortBy": "size D", "count": 1, "propertyName": "name,size"}, "Harbour"),
+                       ({"outputFormat": "csv"}, "O'Brien"), ({"typeNames": "company:chosen", "viewparams": "state:closed"}, '"twice":18'))
+    for who in (guest, admin):
+        for more, says in asked:
+            who.get("/geoserver/company/ows?" + urllib.parse.urlencode({**ask, **more}), says=says)
     guest.post("/geoserver/wfs", data=b"""<wfs:GetFeature service="WFS" version="1.1.0" outputFormat="application/json" xmlns:wfs="http://www.opengis.net/wfs" xmlns:ogc="http://www.opengis.net/ogc" xmlns:company="http://company"><wfs:Query typeName="company:places"><ogc:Filter>
         <ogc:PropertyIsEqualTo><ogc:PropertyName>name</ogc:PropertyName><ogc:Literal>O'Brien &amp; Sons</ogc:Literal></ogc:PropertyIsEqualTo></ogc:Filter></wfs:Query></wfs:GetFeature>""", headers=XML, says='"numberReturned":1')
     packed = guest.get("/geoserver/company/ows?" + urllib.parse.urlencode({**ask, "outputFormat": "shape-zip"})).body
@@ -85,4 +91,7 @@ def use(product):
     user.post("/geoserver/j_spring_security_check", form={"username": "bob", "password": "company-2"}, expect=302)
     user.get("/geoserver/web/", expect=302)
     user.get("/geoserver/web/?0", says="bob")
+    for more in ({"CQL_FILTER": "name ILIKE '%brien%' AND (size BETWEEN 1 AND 5 OR state = 'it''s; gone')"}, {"viewparams": "state:open;size:4", "typeNames": "company:chosen", "CQL_FILTER": "NOT (twice > 8) AND name <> 'a < b -- x'"}):
+        user.get("/geoserver/company/ows?" + urllib.parse.urlencode({**ask, **more}), says='"numberReturned":1')
+    assert user.get("/geoserver/company/wms?" + urllib.parse.urlencode({**box, "CQL_FILTER": "size IN (3, 9) AND name LIKE '%''%'"})).body[1:4] == b"PNG"
     user.get(f"{rest}/workspaces.json", expect=403)
