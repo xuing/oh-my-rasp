@@ -21,7 +21,7 @@ dependencies {
     testImplementation("com.mchange:c3p0:0.15.1")
     // Formats that name types, for TypeNamesTest.
     testImplementation("com.esotericsoftware:kryo:5.6.2")
-    testImplementation("com.alipay.sofa:hessian:3.5.6")
+    testImplementation("com.alipay.sofa:hessian:4.0.4")
     testImplementation("org.apache.dubbo:dubbo-common:2.7.23") { isTransitive = false }
     testImplementation("de.ruedigermoeller:fst:2.57")
     testImplementation("org.codehaus.castor:castor-xml:1.4.1")
