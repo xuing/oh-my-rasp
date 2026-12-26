@@ -25,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -663,7 +664,7 @@ class ConnectionsTest extends ProgramTest {
     Executable writes = () -> OhMyRaspHooks.beforeContent("/srv/jobs/step-1/script.sh", script.getBytes(StandardCharsets.UTF_8));
     arrives("array", asksFor("uname%20-a"));
     CompletableFuture.runAsync(() -> refused(writes)).join();
-    arrives("array", posts("/job/tea", "{\"steps\": \"node {\\n  sh '" + script.replace("\"", "\\\"") + "'\\n}\"}"));
+    arrives("array", posts(HER_SESSION, "/job/tea", "{\"steps\": \"node {\\n  sh '" + script.replace("\"", "\\\"") + "'\\n}\"}"));
     Var.with(1, () -> asks("insert into jobs (steps) values (?)"));
     CompletableFuture.runAsync(() -> allowed(writes)).join();
     assertEquals(List.of("write_code block"), events());
@@ -704,15 +705,15 @@ class ConnectionsTest extends ProgramTest {
 
   /** Metabase keeps pieces of questions under a name. The thread that asks the database knows whom it does that for. */
   @ParameterizedTest
-  @CsvSource({"1, true", ", false"})
-  void whoeverIsLoggedInMayPutASavedPieceIntoHisQuestion(Integer user, boolean isAllowed) {
+  @CsvSource({"1, true, plum", ", false, damson"})
+  void whoeverIsLoggedInMayPutASavedPieceIntoHisQuestion(Integer user, boolean isAllowed, String tree) {
     metabase();
-    String piece = "size = 'small' and ripe = 1";
-    arrives("array", posts("/pieces", "{\"name\": \"small ones\", \"content\": \"" + piece + "\"}"));
+    String piece = "size = 'small' and " + tree + " = 1";
+    arrives("array", posts(user == null ? "" : HER_SESSION, "/pieces", "{\"name\": \"small ones\", \"content\": \"" + piece + "\"}"));
     Var.with(user, () -> asks("insert into saved (what) values (?)"));
-    arrives("array", posts("/ask", "{\"query\": \"select plum from garden where {{piece: small ones}} order by plum\"}"));
+    arrives("array", posts(user == null ? "" : HER_SESSION, "/ask", "{\"query\": \"select " + tree + " from garden where {{piece: small ones}} order by " + tree + "\"}"));
     CompletableFuture.runAsync(() -> Var.with(user, () -> {
-      Executable asks = () -> asks("-- user 1\nselect plum from garden where " + piece + " order by plum");
+      Executable asks = () -> asks("-- user 1\nselect " + tree + " from garden where " + piece + " order by " + tree);
       if (isAllowed) allowed(asks);
       else refused(asks);
     })).join();
@@ -739,7 +740,8 @@ class ConnectionsTest extends ProgramTest {
   void aGuestMayLookAtAQuestionWithASavedPiece(Integer saves, String tree) {
     metabase();
     String piece = "size = 'big' and " + tree + " = 1";
-    for (String saved : List.of(posts("/pieces", "{\"content\": \"" + piece + "\"}"), posts("/questions", "{\"query\": \"select name from orchard where {{piece: " + tree + "}} order by " + tree + "\"}"))) {
+    String shows = saves == null ? "" : HER_SESSION;
+    for (String saved : List.of(posts(shows, "/pieces", "{\"content\": \"" + piece + "\"}"), posts(shows, "/questions", "{\"query\": \"select name from orchard where {{piece: " + tree + "}} order by " + tree + "\"}"))) {
       arrives("array", saved);
       Var.with(saves, () -> allowed(() -> asks("insert into saved (what) values (?)")));
     }
@@ -776,7 +778,12 @@ class ConnectionsTest extends ProgramTest {
   private static final String HER_SESSION = "Cookie: lang=en; metabase.SESSION=5f1d0c9e-83d6-4b9e-9d4a-aa1d2f3c4b5e\r\n";
 
   private static String posts(String page, String json) {
-    return "POST " + page + " HTTP/1.1\r\nHost: shop\r\n" + HER_SESSION + "Content-Type: application/json\r\nContent-Length: " + json.length() + "\r\n\r\n" + json;
+    return posts("", page, json);
+  }
+
+  /** @param headers what shows who sends it */
+  private static String posts(String headers, String page, String json) {
+    return "POST " + page + " HTTP/1.1\r\nHost: shop\r\n" + headers + "Content-Type: application/json\r\nContent-Length: " + json.length() + "\r\n\r\n" + json;
   }
 
   /** A thread that works for her does something with what a stranger left there. That does not make him somebody whom the program let in. */
@@ -800,11 +807,37 @@ class ConnectionsTest extends ProgramTest {
     opens.apply("Cookie: lang=en\r\n", "his").execute();
     opens.apply(HER_SESSION, "hers").execute();
     opens.apply("X-API-Key: mb_1\r\n", "hers").execute();
-    arrives("array", posts("/ask", "{}"));
+    arrives("array", posts(HER_SESSION, "/ask", "{}"));
     Var.with(1, () -> asks("select 1"));
     opens.apply("Cookie: metabase.SESSION=00000000-0000-0000-0000-000000000000\r\n", "his").execute();
     opens.apply("X-API-Key: mb_1\r\n", "his").execute();
     opens.apply(HER_SESSION, "hers").execute();
+    String route = "Cookie: route=4f1b2c3d5e6a7b8c9d0e1f2a; metabase.SESSION=";
+    arrives("array", posts(route + "7a1d0c9e-83d6-4b9e-9d4a-aa1d2f3c4b5e\r\n", "/ask", "{}"));
+    Var.with(1, () -> asks("select 1"));
+    opens.apply(route + "00000000-0000-0000-0000-000000000000\r\n", "his").execute();
+    opens.apply("Cookie: route=4f1b2c3d5e6a7b8c9d0e1f2a\r\n", "his").execute();
+  }
+
+  /** Jenkins' command line brings its words with one request, and is let in with another. Nobody asks the login for the first. */
+  @Test
+  void whoeverShowsAllThatSheShowedIsShe() {
+    metabase();
+    for (String user : List.of("alice", "mallory")) {
+      String shows = "Authorization: Basic " + Base64.getEncoder().encodeToString((user + ":shop").getBytes(StandardCharsets.US_ASCII)) + "\r\n";
+      String place = "http://10.0.0." + (user.equals("alice") ? 91 : 92) + "/plums.csv";
+      arrives("array", posts(shows, "/cli?side=upload", "{\"from\": \"" + place + "\"}"));
+      if (user.equals("alice")) {
+        arrives("array", posts(shows, "/cli?side=download", "{}"));
+        Var.with(1, () -> asks("select 1"));
+      }
+      CompletableFuture.runAsync(() -> {
+        Executable opens = () -> OhMyRaspHooks.beforeUrlOpen(URI.create(place).toURL());
+        if (user.equals("alice")) allowed(opens);
+        else refused(opens);
+      }).join();
+    }
+    assertEquals(List.of("connect_private log", "connect_private block"), events());
   }
 
   /** The words of the program around it say that it was put in there, whoever sends the whole statement after that. */

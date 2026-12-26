@@ -15,7 +15,6 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -68,6 +67,7 @@ final class Arrival extends Sent {
   private volatile Caller known;
   /** The same when the program had answered, or null while it had not. */
   private volatile Caller answered;
+  private Set<?> credentials;
   /** Whether somebody has waited for one of them already. That was long enough. */
   private volatile boolean isWaitedFor;
   /** The files that the program took out of archives in here and that can be code, in order. Null when there were none. */
@@ -416,6 +416,8 @@ final class Arrival extends Sent {
     if (client == Caller.NOT_KNOWN) {
       awaitLogin();
       client = known();
+      // Jenkins' command line brings its words with one request, and is let in with another at the same time.
+      if (client == Caller.NOT_KNOWN && showsWhoIsLetIn(false)) client = Caller.LET_IN;
     }
     return orBySecret(client);
   }
@@ -427,25 +429,33 @@ final class Arrival extends Sent {
    */
   private Caller ofThisThread() {
     Caller client = Login.caller(null);
-    return Arrivals.here() == this || client == Caller.LET_IN && showsWhoIsLetIn() ? client : Caller.NOT_KNOWN;
+    return Arrivals.here() == this || client == Caller.LET_IN && showsWhoIsLetIn(true) ? client : Caller.NOT_KNOWN;
   }
 
-  /** Whether this shows the same as a message of somebody whom the program let in. When none of those is known, it has to show anything. */
-  private boolean showsWhoIsLetIn() {
-    Set<String> shown = credentials();
+  /**
+   * Whether this shows all that somebody showed whom the program let in. One cookie of several says nothing: a server that divides
+   * the work among others gives everybody the same.
+   *
+   * @param isAnybody whether it is enough to show anything while nobody is known who was let in
+   */
+  private boolean showsWhoIsLetIn(boolean isAnybody) {
+    Set<?> shown = credentials();
+    if (shown.isEmpty()) return false;
     boolean isOneKnown = false;
     for (Arrival each : Arrivals.lately()) {
-      if (shown.isEmpty()) return false;
       if (each.known != Caller.LET_IN && each.answered != Caller.LET_IN) continue;
-      if (!Collections.disjoint(each.credentials(), shown)) return true;
       isOneKnown = true;
+      Set<?> hers = each.credentials();
+      if (!hers.isEmpty() && shown.containsAll(hers)) return true;
     }
-    return !isOneKnown;
+    return isAnybody && !isOneKnown;
   }
 
   /** By what the program can tell who sent this. In another protocol than HTTP somebody logs in once for the whole connection. */
-  private synchronized Set<String> credentials() {
-    return http() instanceof Http request ? request.credentials() : Set.of(connection.toString());
+  private synchronized Set<?> credentials() {
+    if (credentials != null) return credentials;
+    Set<?> shown = http() instanceof Http request ? request.credentials() : Set.of(connection);
+    return isWhole() ? credentials = shown : shown;
   }
 
   private Caller known() {
@@ -525,8 +535,6 @@ final class Arrival extends Sent {
     /** Headers with a login, a token, or the name of a user that a server in front of this one let in. */
     private static final Pattern SHOWS_WHO = Pattern.compile("auth|token|session|secret|(?<!websocket-)key|(?:remote|forwarded)-user");
     private static final Pattern COOKIES = Pattern.compile("; ?");
-    /** A cookie with less in it is a setting, such as the language. */
-    private static final int SHORTEST_SESSION = 16;
 
     /** Reads what {@code size} bytes say, or null when they speak something else. */
     static Http read(byte[] bytes, int size) {
@@ -565,7 +573,8 @@ final class Arrival extends Sent {
       var shown = new HashSet<String>();
       headers.forEach((name, value) -> {
         if (name.equals("cookie")) {
-          for (String each : COOKIES.split(value)) if (each.length() - each.indexOf('=') > SHORTEST_SESSION) shown.add(each);
+          // The others are settings, such as the language.
+          for (String each : COOKIES.split(value)) if (Settings.isMadeByAMachine(each.substring(each.indexOf('=') + 1))) shown.add(each);
         } else if (SHOWS_WHO.matcher(name).find()) {
           shown.add(value);
         }

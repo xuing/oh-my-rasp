@@ -135,7 +135,7 @@ final class Settings {
    * notice them. So neither the password that a product is delivered with, nor a placeholder, nor a word that somebody
    * thought of shows who the client is.
    */
-  private static boolean isMadeByAMachine(String value) {
+  static boolean isMadeByAMachine(String value) {
     int changes = 0;
     char last = 0;
     for (int i = 0; i < value.length(); i++) {
