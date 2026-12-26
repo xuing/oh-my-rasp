@@ -106,7 +106,7 @@ def use(product):
     admin.post("/apis/api.console.halo.run/v1alpha1/posts", data={"post": post, "content": {"raw": WORDS, "content": WORDS, "rawType": "HTML"}})
     admin.put("/apis/api.console.halo.run/v1alpha1/posts/tea/publish")
 
-    # Finding 21: nothing is compressed here, so what every visitor sees stands plainly in what the administrator sent.
+    # Nothing is compressed here, so what every visitor sees stands plainly in what the administrator sent.
     product.does("gets another look, and a plugin")
     admin.post("/apis/api.console.halo.run/v1alpha1/themes/install", files={"file": ("company.zip", "application/zip", product.packed(THEME, "company/", how=zipfile.ZIP_STORED))}, says='"company"')
     admin.put("/apis/api.console.halo.run/v1alpha1/themes/company/activation")

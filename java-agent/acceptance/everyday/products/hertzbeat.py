@@ -92,7 +92,7 @@ def use(product):
     admin.get("/api/alerts?pageIndex=0&pageSize=8&search=slow", **fine)
 
     product.does("describes what it watches in a sentence")
-    # Finding 30: the statement that Hibernate makes for each monitor ends its columns with "id)".
+    # The statement that Hibernate makes for each monitor ends its columns with "id)".
     for number, sentence in enumerate(("The old one (see its name and id)", "It stands outside (field 7); if (port == null || port < 0) port = 80;")):
         described = monitor(f"Described {number}", "port", site, timeout="6000")
         described["monitor"]["description"] = sentence

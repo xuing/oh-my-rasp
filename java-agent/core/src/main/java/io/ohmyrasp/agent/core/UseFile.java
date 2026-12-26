@@ -15,7 +15,11 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
     this(path, use, kept, null);
   }
 
-  public enum Use { READ, LIST, WRITE, DELETE }
+  public enum Use {
+    READ, LIST, WRITE, DELETE,
+    /** Writes into it all that the program remembers, with its passwords and the sessions of its users. */
+    DUMP
+  }
 
   public enum Kept {
     /** For the server, which runs what lies there when somebody asks for it, or sets an application up as the file says. */
@@ -78,6 +82,11 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
   }
 
   @Override
+  public Choice given() {
+    return use == Use.DUMP ? Choice.READ_MEMORY : null;
+  }
+
+  @Override
   public boolean isGrave() {
     return Operation.super.isGrave() || Places.climbs(path);
   }
@@ -107,12 +116,12 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
 
   /**
    * Whoever looks at a page names it, and so does everybody who writes about it. To change a file, somebody has to send one that
-   * is called so, or say what is in it or where on the disk it is. An application the program may also fetch by its name. All
-   * pages end alike.
+   * is called so, or say what is in it or where on the disk it is. Nobody sends one to have it deleted. An application the
+   * program may also fetch by its name. All pages end alike.
    */
   @Override
   public Choice decidedElsewhere(int index, Part part, boolean bringsFile) {
-    boolean isNamed = index == 0 ? bringsFile || part.from() == 0 || leadsOut(part)
+    boolean isNamed = index == 0 ? bringsFile && use != Use.DELETE || part.from() == 0 || leadsOut(part)
         : (bringsFile || Places.isApplication(path) && !"path".equals(part.place())) && isNamedIn(part);
     return isNamed || isCode(index) || !changes() || Places.isMachines(path) ? decidedBy(index, part) : null;
   }
@@ -227,7 +236,7 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
   }
 
   private boolean changes() {
-    return use == Use.WRITE || use == Use.DELETE;
+    return use != Use.READ && use != Use.LIST;
   }
 
   /** Whether the path that goes on at {@code at} has climbed before. */

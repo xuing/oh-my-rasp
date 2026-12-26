@@ -91,7 +91,7 @@ def use(product):
 
     product.does("works in the shell, in the database and on another machine")
     project = Project(product, admin, "company")
-    # Finding 11: the product puts a question mark where the person wrote ${who}.
+    # The product puts a question mark where the person wrote ${who}.
     sql = {"type": "POSTGRESQL", "sqlType": "0", "sendEmail": False, "displayRows": 10, "sql": "select state, count(*) as size from orders where state <> '${who}' group by state order by 2 desc", "udfs": "", "preStatements": [], "postStatements": []}
     plan = project.draws("nightly",
         ("clean up", "SHELL", {"rawScript": CLEAN_UP, "resourceList": [{"resourceName": files[0]}], "localParams": [{"prop": "state", "direct": "OUT", "type": "VARCHAR", "value": ""}]}),

@@ -48,6 +48,12 @@ final class Inputs extends Sent {
     if (Arrivals.served(ServedRequest.object()) instanceof Arrival message) message.brings(directory);
   }
 
+  /** Another thread may have loaded it, while this one waited. */
+  @Override
+  boolean brought(Path file) {
+    return super.brought(file) || Arrivals.served(ServedRequest.object()) instanceof Arrival message && message.brought(file);
+  }
+
   /** The request is answered. What it said can take a lot of room, and nobody needs it any more. */
   static void forget() {
     LAST.remove();

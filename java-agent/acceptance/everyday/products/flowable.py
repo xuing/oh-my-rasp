@@ -75,7 +75,7 @@ def use(product):
     started = user.post(f"{service}/runtime/process-instances", data={"processDefinitionKey": "order", "businessKey": "it's 1", "variables": [{"name": name, "value": value} for name, value in order.items()]}, says="50% off").json()["id"]
     user.post(f"{service}/runtime/process-instances", data={"processDefinitionKey": "order", "variables": [{"name": name, "value": value} for name, value in {**order, "name": "Leela", "count": 1}.items()]})
 
-    # Finding 24: Flowable's own statement holds "exists ( select 1 from", and so does the note.
+    # Flowable's own statement holds "exists ( select 1 from", and so does the note.
     product.does("lets somebody look for the order and pass it on")
     found = user.post(f"{service}/query/tasks", data={"nameLike": "%O'Brien%", "assignee": "fry", "processInstanceVariables": [{"name": "note", "value": note, "operation": "equals", "type": "string"}]}).json()["data"]
     assert found[0]["name"] == "Look at O'Brien: it's much for O'BRIEN", found

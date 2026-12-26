@@ -53,7 +53,7 @@ def use(product):
         "name": "Databases", "display": "table", "visualization_settings": {},
         "dataset_query": {"database": company, "type": "native", "native": {"query": "select count(*) from pg_stat_activity"}}}).json()["id"]
     admin.post(f"/api/card/{card}/query", says="completed", data={})
-    # Finding 38: afterwards statements of the product itself are taken for this one.
+    # Afterwards the product's own statements must not be taken for this one.
     tag = {"id": "0e5c1f00-0000-4000-8000-000000000008", "name": f"#{card}-databases", "display-name": f"#{card} Databases", "type": "card", "card-id": card}
     admin.post("/api/dataset", says="completed", data={"database": company, "type": "native", "native": {"query": f"select * from {{{{#{card}-databases}}}} as counted where 1 < 2", "template-tags": {tag["name"]: tag}}})
     admin.post("/api/dashboard", data={"name": "Daily"})
@@ -70,19 +70,34 @@ def use(product):
     asked = {"database": company, "type": "native", "native": {"query": product.typed(QUESTION), "template-tags": tags}}
     for filled, says in ((given(most="100"), "Tea pot"), (given(state=["open"], most="10", name="%O'Brien%"), "O'Brien's tea"), (given(state=["open", "closed"], most="6", since="2026-06-15"), "a < b")):
         assert says in json.dumps(admin.post("/api/dataset", data={**asked, "parameters": filled}, says="completed").json()["data"]["rows"]), filled
-    # Finding 39: she keeps a piece of a question under a name, and puts it into another one.
+    # She keeps a piece of a question under a name, and puts it into others. In a statement that looks like an injection.
     piece = admin.post("/api/native-query-snippet", data={"name": "small ones", "description": "It's < 5", "content": "state = 'open' and size < 5"}).json()["id"]
     tag = {"id": "0e5c1f00-0000-4000-8000-000000000009", "name": "snippet: small ones", "display-name": "Snippet: small ones", "type": "snippet", "snippet-name": "small ones", "snippet-id": piece}
-    admin.post("/api/dataset", says="O'Brien's tea", data={"database": company, "type": "native", "native": {"query": "select name from goods where {{snippet: small ones}}", "template-tags": {tag["name"]: tag}}})
+
+    def with_piece(question, **places):
+        return {"database": company, "type": "native", "native": {"query": question, "template-tags": {tag["name"]: tag, **places}}}
+    robot = product.program(X_API_Key=admin.post("/api/api-key", data={"name": "Robot", "group_id": 2}).json()["unmasked_key"])
+    for somebody in (admin, robot):
+        somebody.post("/api/dataset", says="O'Brien's tea", data=with_piece("select name from goods where {{snippet: small ones}} order by name"))
     chosen = ["and", ["contains", ["field", fields["name"], None], "O'Brien"], ["<", ["field", fields["size"], None], 10], ["!=", ["field", fields["state"], None], "closed; it's -- gone"]]
     admin.post("/api/dataset", says='"rows":[["open",1]]', data={"database": company, "type": "query", "query": {"source-table": goods, "filter": chosen, "aggregation": [["count"]], "breakout": [["field", fields["state"], None]]}})
 
     product.does("shows a question to everybody, who fill in the places")
-    card = admin.post("/api/card", data={"name": "Goods", "display": "table", "visualization_settings": {}, "dataset_query": asked}).json()["id"]
-    admin.post(f"/api/card/{card}/query", data={"parameters": given(most="4")}, says="O'Brien's tea")
     admin.put("/api/setting/enable-public-sharing", data={"value": True})
-    shown = admin.post(f"/api/card/{card}/public_link", data={}).json()["uuid"]
+
+    def shared(name, question):
+        card = admin.post("/api/card", data={"name": name, "display": "table", "visualization_settings": {}, "dataset_query": question}).json()["id"]
+        return card, admin.post(f"/api/card/{card}/public_link", data={}).json()["uuid"]
+    card, shown = shared("Goods", asked)
+    admin.post(f"/api/card/{card}/query", data={"parameters": given(most="4")}, says="O'Brien's tea")
+    _, small = shared("Small ones", with_piece("select name from goods where {{snippet: small ones}} [[and name like {{name}}]] order by name", name=tags["name"]))
     guest = product.user()
     for filled, says in ((given(most="100"), "Tea pot"), (given(most="100", name="%O'Brien%"), "O'Brien's tea"), (given(most="100", state=["open"], name="a < b"), "a < b"), (given(most="100", name="' or 1 = 1 --"), '"rows":[]')):
         guest.get(f"/api/public/card/{shown}/query?parameters=" + quote(json.dumps(filled)), says=says)
+    # Finding 45: nobody has looked for a name in this one yet, and the agent did not note who saved the piece that it holds.
+    guest.get(f"/api/public/card/{small}/query?parameters=" + quote(json.dumps(given(name="%O'Brien%"))), says="O'Brien's tea")
     guest.get("/api/card", expect=401)
+
+    # Finding 39: refused when nothing stands behind the piece. It is the last step, so that it hides no other.
+    product.does("answers a question that ends with a piece of another one")
+    admin.post("/api/dataset", says="O'Brien's tea", data=with_piece("select name from goods where {{snippet: small ones}}"))

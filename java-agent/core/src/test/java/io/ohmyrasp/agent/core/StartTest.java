@@ -156,6 +156,17 @@ class StartTest {
     startScript("echo one", "bash", "/tmp/run").sends("query id", "7").isCut().writes("bash", "/tmp/run", "echo").isBlocked(Choice.RUN_SCRIPT);
   }
 
+  /** What stands behind the steps up is only the end of a script that somebody sent whole. It is all that is left where a program has worked out where they lead. */
+  @Test
+  void aScriptMayGoUpADirectory() {
+    for (String script : List.of("cd ../build && make", "ls ../bin | wc -l; echo $(date +%Y)", "cp a.txt ../b/ && echo 'done; it works'", "cd /srv/shop\ncp build/x.jar ../out/x.jar\necho done")) {
+      start("bash", "-c", script).sends("form command", script).byUser().isRecorded(Choice.RUN_SCRIPT);
+      startScript("#!/bin/sh -xe\n" + script, "sh", "-xe", "/tmp/jenkins123.sh").sends("form command", script).byUser().isRecorded(Choice.RUN_SCRIPT);
+    }
+    start("sh", "-c", "ls /srv/x;id").sends("query name", "../x;id").writes("sh", "-c", "ls ").byUser().isBlocked(Choice.COMMAND_GRAMMAR);
+    start("sh", "-c", "ls ../x;id").sends("query name", "../x;id").writes("sh", "-c", "ls ").byUser().isBlocked(Choice.COMMAND_GRAMMAR);
+  }
+
   /** The program writes its script to a file first. */
   @Test
   void aScriptInAFileIsReadLikeAnyOther() {

@@ -155,6 +155,6 @@ if [[ "$protected_status" =~ ^2 ]] \
   echo "protected Solr Velocity payload was not blocked" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Solr Velocity RCE" start_program
+ohmyrasp_expect_block "$protected_log" "Solr Velocity RCE" write_code start_program
 
 echo "vulhub Solr CVE-2019-17558 Velocity Java8 acceptance passed"

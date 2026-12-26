@@ -90,13 +90,6 @@ tests = [
 why = "They send an object in XML that would start a program, to see that the broker refuses it."
 
 [[expected]]
-app = "javalin"
-rule = "mislead_check"
-details = '(?i)%2e|%252e'
-tests = ["io.javalin.staticfiles.TestStaticFilesPathTraversal"]
-why = "It asks for /%2e%2e/secret.txt and /%252e%252e/secret.txt, to see that no file outside the public directory is sent."
-
-[[expected]]
 app = "spring-security"
 rule = "connect_inside"
 details = 'localhost|logout_token'

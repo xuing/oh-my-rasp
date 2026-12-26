@@ -91,7 +91,7 @@ def use(product):
         call(admin, "ldap_LdapServer", "verifyConnection", ldap)
     ldap.update({"template": "", "userBaseDn": "ou=people", "userSubtree": False, "userObjectClass": "inetOrgPerson", "userLdapFilter": "(|(uid=fry)(uid=leela))", "userIdAttribute": "uid", "userRealNameAttribute": "cn", "userEmailAddressAttribute": "mail",
                  "userPasswordAttribute": "", "ldapGroupsAsRoles": False})
-    # Finding 10: the user filter is a whole filter, and Nexus puts it into another one.
+    # The user filter is a whole filter, and Nexus puts it into another one.
     call(admin, "ldap_LdapServer", "verifyUserMapping", ldap)
     call(admin, "ldap_LdapServer", "verifyLogin", ldap, base64.b64encode(b"fry").decode(), base64.b64encode(b"fry").decode())
     call(admin, "ldap_LdapServer", "create", ldap)

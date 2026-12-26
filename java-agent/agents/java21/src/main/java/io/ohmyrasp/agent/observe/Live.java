@@ -25,7 +25,7 @@ import java.util.List;
 
 /** An operation about to happen in this thread. Each fact is worked out when the judgement asks for it, once. */
 final class Live implements Observation {
-  private final Operation operation;
+  private Operation operation;
   private final RequestContext context;
   private final Content given;
   private CallStack stack;
@@ -72,6 +72,19 @@ final class Live implements Observation {
     boolean looks = operation instanceof Connect || operation instanceof UseFile file && (file.use() == UseFile.Use.READ || file.use() == UseFile.Use.LIST);
     if (!looks || Checkpoint.witness == null && operation.isHarmless(context.active() ? Inputs.of(context) : Arrivals.here())) return false;
     return CallStack.isLoading();
+  }
+
+  /**
+   * A program may look a name up by itself and go on with the number, so that nobody can change the answer in between. Who asked
+   * it to go there said the name, unless he said the number.
+   */
+  void callByName() {
+    if (!(operation instanceof Connect to) || to.redirected()) return;
+    String number = Address.host(to.url());
+    Sent here = context.active() ? Inputs.of(context) : Arrivals.here();
+    if (here == null || !Address.isNumeric(number) || !(Lookups.nameOf(Address.plain(number)) instanceof String name) || here.index().holds(number, true)) return;
+    int at = to.url().indexOf(number);
+    operation = new Connect(to.url().substring(0, at) + name + to.url().substring(at + number.length()), Address.plain(number), false);
   }
 
   private CallStack callStack() {
@@ -154,13 +167,17 @@ final class Live implements Observation {
    * for more.
    */
   void remember(Verdict found) {
-    if (operation instanceof Connect to && Address.isInside(Address.host(to.url())) && ServedRequest.is(context)) Arrivals.waits(ServedRequest.object());
+    boolean isWrite = operation instanceof UseFile file && file.use() == UseFile.Use.WRITE;
+    if (!context.active()) Arrivals.learns();
+    else if (ServedRequest.is(context) && (isWrite || operation instanceof Connect to && Address.isInside(Address.host(to.url())))) Arrivals.handsOver(context);
     if (found.action() != Action.BLOCK && request != null) rememberParts(found.author() == Author.OUTSIDE ? found.choice() : null);
     if (found.choice() != null && found.author() != Author.UNKNOWN) {
       if (isLate && (found.action() == Action.ALLOW || found.action() == Action.RECORD && request.caller() == Caller.LET_IN)) Habits.add(operation);
     } else if (found.action() != Action.BLOCK) {
-      if (isNew || isLate || operation instanceof Query) Habits.add(operation);
-      if (request != null && operation instanceof UseFile file && file.use() == UseFile.Use.WRITE) Keeping.put(file.path());
+      // It went where everybody can go, and somebody may have named the place.
+      boolean isNobodys = operation instanceof Connect to && !to.isGuarded();
+      if ((isNew || isLate || operation instanceof Query) && !isNobodys) Habits.add(operation);
+      if (request != null && isWrite) Keeping.put(((UseFile) operation).path());
     }
   }
 

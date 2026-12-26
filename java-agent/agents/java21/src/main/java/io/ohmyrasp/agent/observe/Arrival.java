@@ -38,6 +38,8 @@ final class Arrival extends Sent {
 
   final Arrivals.Connection connection;
   final SoftReference<Arrival> here = new SoftReference<>(this);
+  /** The thread that read the beginning of this. */
+  private final long reader = Thread.currentThread().getId();
   private final Arrivals.Room room;
   private byte[] bytes = {};
   private int size;
@@ -134,6 +136,16 @@ final class Arrival extends Sent {
 
   void known(Caller client) {
     known = client;
+  }
+
+  /**
+   * This thread does something, and has read nothing since this. When it read the beginning, too, it is at work on it, and the
+   * program's login may know for whom. Other threads that read a part of it go on with requests that others have read.
+   */
+  void learn() {
+    if (known == Caller.LET_IN || answered != null || reader != Thread.currentThread().getId()) return;
+    Caller client = Login.caller(null);
+    if (client != Caller.NOT_KNOWN) known = client;
   }
 
   void answered(Caller client) {
@@ -341,12 +353,21 @@ final class Arrival extends Sent {
     Caller client = known();
     // Where this thread serves a request, the login speaks of the one who sent that. Where it does not, it may still know
     // somebody for whom it worked before, so what was said of this message counts more.
-    if (client == Caller.NOT_KNOWN && answered == null && ServedRequest.object() == null) client = Login.caller(null);
+    if (client == Caller.NOT_KNOWN && answered == null && ServedRequest.object() == null) client = ofThisThread();
     if (client == Caller.NOT_KNOWN) {
       awaitLogin();
       client = known();
     }
     return orBySecret(client);
+  }
+
+  /**
+   * What the login says of whoever this thread works for. A guest may have asked for a page on which somebody else shows what
+   * she wrote in this message, and then it is no word about her. Only what this thread read last is what it works on.
+   */
+  private Caller ofThisThread() {
+    Caller client = Login.caller(null);
+    return client == Caller.STRANGER && Arrivals.here() != this ? Caller.NOT_KNOWN : client;
   }
 
   private Caller known() {
