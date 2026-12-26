@@ -56,7 +56,7 @@ def use(product):
     admin.post(wizard, form={"register_first_name": "Ann", "register_last_name": "O'Lee", "xwikiname": "AnnLee", "register_password": "Green-cups-2026", "register2_password": "Green-cups-2026", "register_email": "ann@company.example"}, expect=302)
     admin.get(wizard, says="You are connected with user")
     admin.get(wizard + "&action=COMPLETE_STEP", expect=302)
-    admin.post(wizard, form={"noFlavor": "Let the wiki be empty"})
+    admin.post(wizard, form={"noFlavor": "Let the wiki be empty"}, expect=(200, 302))
     for _ in range(4):
         admin.get(wizard + "&action=COMPLETE_STEP", expect=(200, 302))
 

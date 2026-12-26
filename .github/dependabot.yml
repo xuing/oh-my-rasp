@@ -44,8 +44,9 @@ updates:
         patterns: ["*"]
         update-types: [minor, patch]
 
-  # Root plugin only. The playgrounds have an entry of their own below,
-  # because they stay on libraries that run on Java 8.
+  # The agent itself needs ASM, the plugin that packs it, and JUnit. The version of every other library in these builds
+  # belongs to the test that uses it: an old Netty beside a new one, the Tomcat that still runs on Java 8, the release of
+  # Dubbo that is attacked. With another version such a test shows less, and still passes. Those change by hand.
   - package-ecosystem: gradle
     directory: /java-agent
     exclude-paths:
@@ -57,26 +58,17 @@ updates:
       timezone: Asia/Tokyo
     open-pull-requests-limit: 10
     labels: [dependencies, java]
-    # Probe fixtures of java-agent/build.gradle.kts that stay where they are: the
-    # vulnerable Dubbo, Hadoop, and Elasticsearch 8.19.23 releases the probes
-    # replay (8.19.26+ switched Lz4TransportDecompressor to ByteBuffer).
+    allow:
+      - dependency-name: "com.gradleup.shadow*"
+      - dependency-name: "org.ow2.asm:*"
+      - dependency-name: "org.junit*"
     ignore:
-      - dependency-name: "org.apache.dubbo:*"
-      - dependency-name: "org.apache.hadoop:*"
-      - dependency-name: org.elasticsearch:elasticsearch
-      # stageReplayJdbc runs the driver on JDK 8. H2 2.3+ ships Java 11 bytecode.
-      - dependency-name: com.h2database:h2
-        versions: [">=2.3.0"]
       # shared/ compiles at release 8; JUnit 6 requires Java 17.
       - dependency-name: org.junit.jupiter:junit-jupiter
         versions: [">=6.0.0"]
       - dependency-name: org.junit.platform:junit-platform-launcher
         versions: [">=6.0.0"]
     groups:
-      spring-replay:
-        patterns:
-          - "org.springframework.boot:spring-boot-dependencies"
-          - "org.mybatis.spring.boot:mybatis-spring-boot-starter"
       gradle-root-compatible:
         patterns: ["*"]
         update-types: [minor, patch]
@@ -90,10 +82,10 @@ updates:
       time: "03:40"
       timezone: Asia/Tokyo
     labels: [dependencies, java]
-    ignore:
-      - dependency-name: com.alibaba:fastjson
-      # agents/all pins this build tool's SHA-256 next to its version; the two change together, by hand.
-      - dependency-name: xyz.wagyourtail.jvmdowngrader:jvmdowngrader
+    # Not JvmDowngrader: agents/all pins its SHA-256 next to its version, and the two change together, by hand.
+    allow:
+      - dependency-name: "org.ow2.asm:*"
+      - dependency-name: "org.junit*"
     groups:
       agent-compatible:
         patterns: ["*"]

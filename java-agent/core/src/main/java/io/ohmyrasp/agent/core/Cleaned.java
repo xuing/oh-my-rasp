@@ -18,10 +18,8 @@ import java.util.regex.Pattern;
  * knows the program writes his text so that the rest says what he wants.
  */
 final class Cleaned {
-  /** What a program takes out at one place, such as a tag or a word, or cuts off at the end is no longer. */
+  /** What a program takes out at one place, such as a tag or a word, or cuts off at an end is no longer. */
   private static final int MOST_TAKEN = 1 << 5;
-  /** In front it may be an address up to the name of a field. */
-  private static final int MOST_IN_FRONT = 1 << 6;
   /** So far it matters how well a text goes on behind that. */
   private static final int GOES_ON = 1 << 3;
   /** To take up a value costs as much as so many steps through its letters, and to ask what a letter of it says as well. */
@@ -34,6 +32,9 @@ final class Cleaned {
    * in the name of a column, and a list is divided anyway.
    */
   private static final Pattern DIVIDES = Pattern.compile("(?:[-:/=@#~?&]|_(?=\\())(\\(*+)(?=\\w)");
+
+  /** A field of an address: in front of the first one stands the address up to the question mark, and in front of the others an ampersand. */
+  private static final Pattern FIELD = Pattern.compile("(?:^[^\\s?]*+\\?|&)[^\\s=&?]++=([^&]*+)");
 
   /**
    * A value from its first word to its last, and the signs around them from {@code first} to {@code last}.
@@ -62,14 +63,21 @@ final class Cleaned {
    * @param isDocument whether what is in there also stands there by itself, so that nobody has to cut it
    */
   void add(Input source, int first, int last, boolean isDocument) {
-    addWords(source, first, last, isDocument);
+    addFields(source, first, last, isDocument);
     String text = source.text().substring(first, last);
     // What begins behind the last end of one is no tag.
     int end = text.lastIndexOf('>') + 1;
     if (end == 0) return;
     // Some leave a blank there, and any sign may be gone as well.
     String rest = TAG.matcher(text.substring(0, end)).replaceAll(" ") + text.substring(end);
-    addWords(new Input(source.place(), rest), 0, rest.length(), isDocument);
+    addFields(new Input(source.place(), rest), 0, rest.length(), isDocument);
+  }
+
+  /** Whoever reads an address takes the values out of it first. */
+  private void addFields(Input source, int first, int last, boolean isDocument) {
+    Matcher field = FIELD.matcher(source.text()).region(first, last);
+    if (!field.lookingAt()) addWords(source, first, last, isDocument);
+    else do addWords(source, field.start(1), field.end(1), isDocument); while (field.find());
   }
 
   private void addWords(Input source, int first, int last, boolean isDocument) {
@@ -86,10 +94,8 @@ final class Cleaned {
     while (tail != from && to - tail < MOST_TAKEN && text.charAt(tail - 1) != blank) tail--;
     add(new Value(source, first, from, tail, to, last, second(text, from), false, blank));
     if (isDocument || Written.countWords(words.replace(blank, ' '), 0, to - from) < 2) return;
-    int word = Math.min((words + blank).indexOf(blank), MOST_IN_FRONT);
-    for (Matcher sign = DIVIDES.matcher(text).region(from, from + word); sign.find(); ) {
-      add(new Value(source, sign.start(1), sign.end(), tail, to, last, second(text, sign.end()), true, blank));
-    }
+    Matcher sign = DIVIDES.matcher(text).region(from, from + Math.min((words + blank).indexOf(blank), MOST_TAKEN));
+    while (sign.find()) add(new Value(source, sign.start(1), sign.end(), tail, to, last, second(text, sign.end()), true, blank));
   }
 
   private void add(Value value) {
@@ -192,7 +198,7 @@ final class Cleaned {
     int best = edge(sent, there) ? 1 : 0;
     int most = 2;
     // No program looks for several words at once.
-    for (int size = 1; size <= MOST_TAKEN && there + size != value.to && sent.charAt(there + size - 1) > ' '; size++) {
+    for (int size = 1; size <= MOST_TAKEN && there + size != value.to && sent.charAt(there + size - 1) != value.blank; size++) {
       if (sent.charAt(there + size) != next) continue;
       int same = 1;
       while (same < GOES_ON && there + size + same < value.to && here + same < text.length() && sent.charAt(there + size + same) == text.charAt(here + same)) same++;
