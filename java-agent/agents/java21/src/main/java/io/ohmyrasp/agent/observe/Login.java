@@ -187,8 +187,8 @@ public final class Login {
     OhMyRaspHooks.currentRequest().setCaller(Caller.LET_IN);
   }
 
-  /** Dependency-Track keeps the owner of the right key or token with the request of this thread. Version 4 has a property for him, version 5 the context that JAX-RS has for it. */
-  public static void inDependencyTrack(Object request) {
+  /** A program's own filter has looked for whoever sent the request of this thread. JAX-RS keeps with it whom the filter let in, and Dependency-Track 4 has a property for him. */
+  public static void inApi(Object request) {
     if (Ask.with(request, "getProperty", "Principal") != null || Ask.of(request, "getSecurityContext", "getUserPrincipal") != null) OhMyRaspHooks.currentRequest().setCaller(Caller.LET_IN);
   }
 

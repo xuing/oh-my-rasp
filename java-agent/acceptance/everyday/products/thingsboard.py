@@ -87,7 +87,7 @@ def use(product):
     asked = {"argNames": ["msg", "metadata", "msgType"], "msg": json.dumps({"temperature": 91, "name": SHOP}), "metadata": {"deviceName": "Kettle 1"}, "msgType": "POST_TELEMETRY_REQUEST"}
     for language, change in {"TBEL": CHANGE_TBEL, "JS": CHANGE}.items():
         for kind, script, says in (("filter", HOT, '"true"'), ("switch", WHERE, "kitchen"), ("update", change, "it's Kettle 1"), ("string", TELLS, "Incoming message"), ("json", DETAILS, "It's 91 degrees; a < b")):
-            # Finding 121: a thread that nobody can ask for ann compiles TBEL. Finding 122: the sandbox for JavaScript writes the script anew.
+            # Findings 121 and 122: once the agent refused these. A thread that nobody can ask for ann compiles TBEL, and the sandbox for JavaScript writes the script anew.
             answer = ann.post(f"/api/ruleChain/testScript?scriptLang={language}", data={"script": script, "scriptType": kind, **asked}).json()
             assert not answer.get("error") and says in json.dumps(answer), (language, kind, answer)
     ann.post("/api/ruleChain/testScript?scriptLang=JS", data={"script": "return msg.temperature >", "scriptType": "filter", **asked}, says="error")
