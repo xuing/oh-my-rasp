@@ -123,7 +123,7 @@ abstract class Sent implements Request {
   }
 
   /** Whether {@code file} belongs to one of the applications that came with this. */
-  final boolean brought(Path file) {
+  boolean brought(Path file) {
     for (Path application : applications) if (application == null || file != null && file.startsWith(application)) return true;
     return false;
   }

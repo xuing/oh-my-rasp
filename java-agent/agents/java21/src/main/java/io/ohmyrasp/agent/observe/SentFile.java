@@ -10,6 +10,8 @@ import java.io.IOException;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Base64;
 
 /** A file that holds what somebody sent, as the message of the one who sent it. Its name was up to the program. */
 final class SentFile extends Sent {
@@ -20,22 +22,30 @@ final class SentFile extends Sent {
   final Sent message;
   final String path;
 
-  private SentFile(Sent message, String path) {
+  /** @param path what the client says by the file: where it lies, or how something in it is called */
+  SentFile(Sent message, String path) {
     this.message = message;
     this.path = path;
   }
 
   /** The file at {@code place} if it was sent to this program lately, or null. */
   static SentFile at(URL place) {
-    if (!Arrivals.any() || !place.getProtocol().equals("file")) return null;
+    if (!place.getProtocol().equals("file")) return null;
     File file;
     try {
       file = new File(place.toURI());
     } catch (URISyntaxException | IllegalArgumentException unusual) {
       file = new File(place.getPath());
     }
-    if (!file.isFile() || file.length() < SMALLEST || !Settings.isNew(file)) return null;
-    Sent message = Arrivals.holding(beginningOf(file));
+    return at(file);
+  }
+
+  static SentFile at(File file) {
+    if (!Arrivals.any() || !file.isFile() || file.length() < SMALLEST || !Settings.isNew(file)) return null;
+    byte[] beginning = beginningOf(file);
+    Sent message = Arrivals.holding(beginning);
+    // Within a text, such as a document, a file is written like this.
+    if (message == null) message = Arrivals.holding(Base64.getEncoder().encode(Arrays.copyOf(beginning, SMALLEST - SMALLEST % 3)));
     return message == null ? null : new SentFile(message, file.getPath());
   }
 
@@ -62,6 +72,11 @@ final class SentFile extends Sent {
   @Override
   void brings(Path directory) {
     message.brings(directory);
+  }
+
+  @Override
+  boolean brought(Path file) {
+    return message.brought(file);
   }
 
   @Override

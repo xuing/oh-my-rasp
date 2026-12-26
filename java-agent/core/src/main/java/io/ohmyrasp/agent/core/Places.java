@@ -70,13 +70,19 @@ final class Places {
 
   /** The suffix that makes a Java server run the file, as the path has it up to its end, or null. */
   static String runnableSuffix(String path) {
+    if (beginsApplication(path)) return name(path);
     String suffix = suffix(path);
     boolean isRunnable = SERVER_SCRIPTS.contains(suffix) || APPLICATIONS.contains(suffix);
     return isRunnable ? path.substring(Index.fold(path).lastIndexOf(suffix)) : null;
   }
 
   static boolean isApplication(String path) {
-    return APPLICATIONS.contains(suffix(path));
+    return APPLICATIONS.contains(suffix(path)) || beginsApplication(path);
+  }
+
+  /** Whether it is the directory by which a server knows that an application lies beside it, whatever that is called. */
+  static boolean beginsApplication(String path) {
+    return name(path).equalsIgnoreCase("web-inf");
   }
 
   /** What a script is written in that a program runs which applications start, such as a shell or a tool that draws charts. Null for another file. */

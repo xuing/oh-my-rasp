@@ -4,6 +4,7 @@ import io.ohmyrasp.agent.core.Action;
 import io.ohmyrasp.agent.core.Address;
 import io.ohmyrasp.agent.core.Choice;
 import io.ohmyrasp.agent.core.Judge;
+import io.ohmyrasp.agent.core.Observation;
 import io.ohmyrasp.agent.core.Operation;
 import io.ohmyrasp.agent.core.Request.Caller;
 import io.ohmyrasp.agent.core.Verdict;
@@ -167,6 +168,8 @@ public final class Arrivals {
     private boolean isBetween;
     /** The WebSocket for which it asked, or null. We may have forgotten the request long before the first frame comes. */
     private WebSocket asked;
+    /** Whether it asked for that or for another protocol. */
+    private boolean isLast;
 
     Connection(SocketAddress client, SocketAddress own, boolean isOfNetty) {
       this(client instanceof InetSocketAddress known ? known : null, isHere(client, own), own instanceof InetSocketAddress here ? here.getPort() : 0, isOfNetty);
@@ -232,9 +235,19 @@ public final class Arrivals {
         envelope = new Http2(this);
         return true;
       }
-      if (asked == null || !WebSocket.mayBegin(piece.get(piece.position())) || Arrival.startsRequest(piece)) return false;
-      envelope = asked;
-      return true;
+      byte first = piece.get(piece.position());
+      if (asked != null && WebSocket.mayBegin(first) && !Arrival.startsRequest(piece)) {
+        envelope = asked;
+      } else if (isLast && first >= 0 && first < '\t') {
+        // No server takes this for a request, so the two have agreed on a protocol of their own. That is a connection for itself,
+        // and says nothing about the requests before.
+        Connection rest = within();
+        envelope = next -> {
+          rest.receive(next);
+          return true;
+        };
+      }
+      return envelope != null;
     }
 
     /** Reads a piece as it is. */
@@ -254,6 +267,7 @@ public final class Arrivals {
       if (received < FIRST) speaksHttp |= message.isRequest();
       received += piece.position() - before;
       isBetween = message.isWhole();
+      isLast = message.isLast();
       asked = message.opensSocket() ? new WebSocket(this, message.head()) : null;
     }
 
@@ -459,6 +473,14 @@ public final class Arrivals {
     if (any() && served(request) instanceof Arrival message) message.known(client);
   }
 
+  /**
+   * This thread, which serves {@code request}, is going to wait for somebody on this machine, and that may be the program itself.
+   * Whoever serves it there cannot say for whom.
+   */
+  static void waits(Object request) {
+    if (any() && Login.caller(request) == Caller.LET_IN) known(request, Caller.LET_IN);
+  }
+
   /** The program's login said who sent the request for {@code page}, whatever this thread is busy with. */
   static void known(InetSocketAddress client, String page, Caller caller) {
     if (!any() || client.getAddress() == null) return;
@@ -512,12 +534,13 @@ public final class Arrivals {
   }
 
   /**
-   * The message that asked for {@code operation}, other than the one with what this thread serves, or null when none did. Of
+   * The message that asked for an operation, other than the one with what this thread serves, or null when none did. Of
    * several it is the one that asked for the most, so that nobody hides one behind another. But what the program does for
    * somebody who may ask, nobody else can have stopped by naming it.
    */
-  static Arrival behind(Operation operation) {
+  static Arrival behind(Observation seen) {
     if (!any()) return null;
+    Operation operation = seen.operation();
     Together all = together.get();
     if (all == null || all.isOver()) together = new SoftReference<>(all = new Together());
     // A program does thousands of things of which nobody outside knows, and this is much less work than to ask each message.
@@ -529,8 +552,8 @@ public final class Arrivals {
     long now = System.nanoTime();
     for (Arrival message : lately()) {
       if (message == served || message.age(now) > LATELY_ENDS) continue;
-      Verdict asked = Judge.asked(message, operation);
-      if (asked.choice() == null) continue;
+      Verdict asked = Judge.asked(message, operation, false);
+      if (asked.choice() == null || isDraft(message, asked, seen)) continue;
       // Every machine calls itself localhost. A message that has the name too, and no more of the address, asked for nothing.
       if (asked.action() == Action.RECORD && asked.choice() == Choice.CONNECT_INSIDE && Address.isInside(asked.part())) continue;
       if (first == null || asked.action().compareTo(most.action()) > 0) {
@@ -545,5 +568,23 @@ public final class Arrivals {
       if (asked.text().equals(most.text()) && asked.from() <= most.from() && asked.to() >= most.to() && other.getKey().caller() == Caller.LET_IN) return other.getKey();
     }
     return first;
+  }
+
+  /**
+   * Whether {@code message} only holds what a text looked like before: somebody sent all of it later, as people do who change
+   * a script and run it again. It is no draft when words of the program stand beside the piece. Then the program put it there.
+   */
+  private static boolean isDraft(Arrival message, Verdict asked, Observation seen) {
+    String text = asked.text();
+    if (asked.part().length() == text.length()) return false;
+    for (Arrival later : lately()) {
+      if (later == message) return false;
+      if (!later.brought(text)) continue;
+      for (String own : seen.literals()) {
+        if (own.trim().indexOf(' ') > 0 && (text.startsWith(own, asked.to()) || text.startsWith(own, asked.from() - own.length()))) return false;
+      }
+      return true;
+    }
+    return false;
   }
 }

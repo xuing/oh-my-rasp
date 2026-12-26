@@ -117,7 +117,7 @@ final class EvaluateHookModule extends HookTable {
     // Velocity knows its text only while it reads it.
     after("org/apache/velocity/runtime/RuntimeInstance.parse", "afterReading(Ljava/lang/Object;)V", OBJECT);
     for (String tree : new String[] {"ognl/Ognl.getValue", "ognl/Ognl.setValue"}) before(tree, WORKS, TREE);
-    before("org/apache/velocity/runtime/parser/node/SimpleNode.render", WORKS, THIS);
+    before("org/apache/velocity/runtime/parser/node/SimpleNode.render", "beforeWorkingOnPart(Ljava/lang/Object;)V", THIS);
     before("com/jfinal/template/Template.render*", WORKS, THIS);
     before("*/pebble/template/PebbleTemplateImpl.evaluate", WORKS, THIS);
     before("org/beetl/core/statement/Program.execute", WORKS, new Field("res", "Lorg/beetl/core/Resource;"));

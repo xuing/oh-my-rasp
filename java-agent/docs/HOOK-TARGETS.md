@@ -29,7 +29,6 @@ not hook unless [`hook-miss.toml`](../probes/hook-targets/hook-miss.toml) explai
 | `EvaluateHookModule` | `co/elastic/clients/elasticsearch/_types/Script$Builder` | never | The text of a script goes into InlineScript in version 7 and into ScriptSource from version 9 on. Both are hooked. |
 | `EvaluateHookModule` | `com/mitchellbosecke/pebble/PebbleEngine` | absent | getLiteralTemplate came with Pebble 3. Before that a StringLoader hands out the text, and it is hooked. |
 | `EvaluateHookModule` | `com/sun/el/ExpressionFactoryImpl` | absent | Expressly keeps the old name for a class that only extends its own factory, which is hooked. |
-| `EvaluateHookModule` | `org/apache/velocity/runtime/RuntimeInstance` | absent | RuntimeInstance.evaluate came with Velocity 1.6; on 1.5 the evaluate methods of Velocity and VelocityEngine do the work. |
 | `KnownBugHookModule` | `org/elasticsearch/transport/Lz4TransportDecompressor` | never | Elasticsearch 9.6 decodes from a buffer that ends where the block ends, so there is nothing to stop. |
 
 `absent`: not reported when the class declares no method of a name the module looks for (a release from

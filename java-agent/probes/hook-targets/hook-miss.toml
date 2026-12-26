@@ -14,12 +14,6 @@
 # java-agent/scripts/gen-hook-targets.py writes the run-time table from the recorded map and this file.
 
 [[pair]]
-unit = "EvaluateHookModule"
-class = "org/apache/velocity/runtime/RuntimeInstance"
-check = "absent"
-why = "RuntimeInstance.evaluate came with Velocity 1.6; on 1.5 the evaluate methods of Velocity and VelocityEngine do the work."
-
-[[pair]]
 unit = "CreateHookModule"
 class = "com/alibaba/fastjson/parser/ParserConfig"
 check = "absent"

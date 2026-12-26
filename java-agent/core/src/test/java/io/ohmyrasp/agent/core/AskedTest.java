@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import io.ohmyrasp.agent.core.Request.Caller;
@@ -21,7 +22,32 @@ class AskedTest {
   }
 
   private Choice in(Operation operation) {
-    return Judge.asked(new Request.Known(written.all(), Caller.NOT_KNOWN, From.FAR, false, false, 0, Request.Cause.NOT_KNOWN), operation).choice();
+    return Judge.asked(new Request.Known(written.all(), Caller.NOT_KNOWN, From.FAR, false, false, 0, Request.Cause.NOT_KNOWN), operation, true).choice();
+  }
+
+  /** What the client decides when the thread is not at work for him, as far as it knows. */
+  private Choice elsewhereIn(Operation operation, boolean bringsFile) {
+    return Judge.asked(new Request() {
+      @Override
+      public Index index() {
+        return written.all();
+      }
+
+      @Override
+      public Caller caller() {
+        return Caller.NOT_KNOWN;
+      }
+
+      @Override
+      public From from() {
+        return From.FAR;
+      }
+
+      @Override
+      public boolean bringsFile() {
+        return bringsFile;
+      }
+    }, operation, false).choice();
   }
 
   private static Operation start(String... argv) {
@@ -68,5 +94,35 @@ class AskedTest {
     String list = "1, 2, 3, 4, 5, 6, 7, load(it) run(them)";
     assertNull(new AskedTest().sent("query list", list).in(runs));
     assertEquals(Choice.WRITE_CODE, new AskedTest().sent("query list", list).sent("body", "{\"code\":\"load(it)\"}").in(runs));
+  }
+
+  private static UseFile writes(String path, String content) {
+    return new UseFile(path, UseFile.Use.WRITE, UseFile.Kept.TO_RUN, content);
+  }
+
+  /** Visitors name the pages that they look at. Just then somebody puts a new version of the program in its place. */
+  @Test
+  void whoeverOnlyNamesAPageDoesNotWriteIt() {
+    var page = writes("/srv/apps/shop/index.jsp", "<h1><%= 1 + 1 %></h1>");
+    for (List<String> names : List.of(List.of("path", "/shop/index.jsp"), List.of("query to", "/shop/index.jsp"), List.of("form text", "where is about.jsp?"))) {
+      assertNull(new AskedTest().sent(names.get(0), names.get(1)).elsewhereIn(page, false), names.get(1));
+      assertEquals(names.get(1).contains("index") ? Choice.WRITE_RUNNABLE : null, new AskedTest().sent(names.get(0), names.get(1)).elsewhereIn(page, true), names.get(1));
+      assertNull(new AskedTest().sent(names.get(0), "/shop/WEB-INF/web.xml").elsewhereIn(writes("/srv/apps/shop/WEB-INF/web.xml", null), false));
+    }
+    for (List<String> says : List.of(List.of("form text", "<%= 1 + 1 %>"), List.of("query to", "/srv/apps/shop/index.jsp"))) {
+      assertNotNull(new AskedTest().sent(says.get(0), says.get(1)).elsewhereIn(page, false), says.get(1));
+    }
+    assertEquals(Choice.WRITE_RUNNABLE, new AskedTest().sent("query to", "../shop/index.jsp").elsewhereIn(writes("/srv/files/../shop/index.jsp", null), false));
+    assertEquals(Choice.WRITE_RUNNABLE, new AskedTest().sent("query name", ".ssh/authorized_keys").elsewhereIn(writes("/root/.ssh/authorized_keys", null), false));
+  }
+
+  /** Two people name two of them, and a scanner asks for any that somebody may have forgotten. */
+  @Test
+  void anApplicationIsTheWorkOfWhoeverNamedIt() {
+    var application = writes("/srv/apps/plum.war", null);
+    assertEquals(Choice.DEPLOY, new AskedTest().sent("query url", "http://203.0.113.9/plum.war").elsewhereIn(application, false));
+    assertNull(new AskedTest().sent("query url", "/tmp/pear.war").elsewhereIn(application, false));
+    assertNull(new AskedTest().sent("path", "/plum.war").elsewhereIn(application, false));
+    assertEquals(Choice.DEPLOY, new AskedTest().sent("path", "/files/plum.war").elsewhereIn(application, true));
   }
 }

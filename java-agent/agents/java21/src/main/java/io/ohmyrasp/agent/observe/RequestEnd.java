@@ -22,6 +22,7 @@ final class RequestEnd {
   private int head;
   private int line;
   private boolean opensSocket;
+  private boolean isLast;
   private boolean isChunked;
   /** Bytes still to come of the body or the chunk. */
   private long left;
@@ -58,8 +59,10 @@ final class RequestEnd {
   }
 
   private void readLine(byte[] bytes, int end) {
-    if (isAbout(bytes, end, UPGRADE)) opensSocket |= value(bytes, end).contains("websocket");
-    else if (isAbout(bytes, end, ENCODING)) isChunked |= value(bytes, end).contains("chunked");
+    if (isAbout(bytes, end, UPGRADE)) {
+      isLast = true;
+      opensSocket |= value(bytes, end).contains("websocket");
+    } else if (isAbout(bytes, end, ENCODING)) isChunked |= value(bytes, end).contains("chunked");
     else if (isAbout(bytes, end, LENGTH)) {
       left = 0;
       for (int i = line + LENGTH.length; i < end; i++) if (bytes[i] >= '0' && bytes[i] <= '9') left = Math.min(left * 10 + bytes[i] - '0', Long.MAX_VALUE >> 4);
@@ -83,6 +86,11 @@ final class RequestEnd {
   /** Nothing is missing any more. */
   boolean isWhole() {
     return next == Part.NOTHING;
+  }
+
+  /** Whether the client asked to go on in another protocol. */
+  boolean isLast() {
+    return isLast;
   }
 
   /** Whether the client asked to go on with a WebSocket. */
