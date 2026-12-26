@@ -168,7 +168,7 @@ public record Part(Author author, int from, int to, String known, String place) 
     }
   }
 
-  private int size() {
+  int size() {
     return to - from;
   }
 

@@ -187,7 +187,7 @@ final class Places {
    * one directory, leads out of the one it stands in, or gives the file its name.
    */
   static boolean choosesFile(String path, Part part) {
-    return choosesDirectory(path, part) || part.covers(path.length() - name(path).length(), path.length()) && !part.isWordOf(path);
+    return choosesDirectory(path, part) || part.to() == path.length() && part.size() >= name(path).length() && !part.isWordOf(path);
   }
 
   /** Whether the part decides where the file lies. In a directory that the program wrote, a name only says which of the files there it is. */
@@ -199,7 +199,8 @@ final class Places {
 
   /** The last name of the path. */
   static String name(String path) {
-    return path.substring(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+    String name = path.substring(path.lastIndexOf('/') + 1);
+    return name.substring(name.lastIndexOf('\\') + 1);
   }
 
   /** Whether the path goes through more than one directory. */
