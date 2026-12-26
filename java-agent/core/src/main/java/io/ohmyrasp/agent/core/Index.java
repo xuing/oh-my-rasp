@@ -45,6 +45,8 @@ public final class Index {
   /** So many statements are looked at, and so many texts with a piece in them. */
   private static final int STATEMENTS = 1 << 10;
   private static final int AROUND = 1 << 5;
+  /** Whoever sends a script with more lines answers for all of it. */
+  private static final int LINES = 1 << 10;
   /** How {@code (uid=*)} ends. A filter alone needs no parentheses. */
   private static final Pattern EVERYBODY = Pattern.compile("=\\*(?:\\)|$)");
   /** Without one of these a text only says something, wherever in a page it ends up. */
@@ -263,6 +265,45 @@ public final class Index {
     if (countStretches(folded, null) < folded.length() - STRETCH + 1) return false;
     for (Input input : texts) if ((!chosen || !input.isReturnAddress()) && input.text().contains(folded)) return true;
     return false;
+  }
+
+  /**
+   * Whether somebody who wrote this said that stretch of the script {@code text} as well, and more: for each line of it he wrote
+   * another word beside it, too, or all of the line. Whoever filled in a place in his script did not write what is around it.
+   */
+  public boolean explains(String text, int from, int to) {
+    String folded = fold(text);
+    int lines = 0;
+    for (int line = from, end; line < to; line = end + 1) {
+      end = Math.min(to, endOfLine(folded, line));
+      String piece = folded.substring(line, end).trim();
+      if (!piece.isEmpty() && (++lines > LINES || !explains(folded, folded.indexOf(piece, line), piece))) return false;
+    }
+    return true;
+  }
+
+  private boolean explains(String text, int from, String piece) {
+    int to = from + piece.length();
+    for (Input input : texts) {
+      String said = input.text();
+      for (int at = said.indexOf(piece), left = AROUND; at >= 0 && left > 0; at = said.indexOf(piece, at + 1), left--) {
+        int begin = from - countSame(text, from - 1, said, at - 1, -1);
+        int end = to + countSame(text, to, said, at + piece.length(), 1);
+        if (Written.countWords(text, begin, from) + Written.countWords(text, to, end) > 0 || new Part(null, begin, end, null, null).isLinesOf(text)) return true;
+      }
+    }
+    return false;
+  }
+
+  /** How many characters are the same in both texts from there on, forwards or backwards to the end of the line. */
+  private static int countSame(String text, int at, String other, int there, int step) {
+    int count = 0;
+    while (at >= 0 && at < text.length() && there >= 0 && there < other.length() && text.charAt(at) == other.charAt(there) && text.charAt(at) != '\n') {
+      at += step;
+      there += step;
+      count++;
+    }
+    return count;
   }
 
   /** Whether one of the texts that have at least {@code size} characters stands in {@code text}. */

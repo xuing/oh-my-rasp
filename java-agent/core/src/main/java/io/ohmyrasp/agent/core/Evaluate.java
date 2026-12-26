@@ -37,6 +37,12 @@ public record Evaluate(String text, Language language) implements Operation {
     return language.use == Use.VALUES ? Look.STRETCHES : Look.VALUES;
   }
 
+  /** People save a script or a template, and it runs when somebody else asks for a page. Small expressions come by the thousand. */
+  @Override
+  public boolean isKept() {
+    return language.use != Use.VALUES;
+  }
+
   /**
    * Whether the part is lines of a program. A product puts imports before what somebody typed, or a call behind it. What an
    * import names runs nothing, so it does not matter who wrote it.

@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.security.PrivilegedAction;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.List;
 
 /** A file that holds what somebody sent, as the message of the one who sent it. Its name was up to the program. */
 final class SentFile extends Sent {
@@ -25,12 +26,21 @@ final class SentFile extends Sent {
   private static final int LARGEST_CLASS = 1 << 24;
 
   final Sent message;
-  final String path;
+  private final List<String> said;
 
   /** @param path what the client says by the file: where it lies, or how something in it is called */
   SentFile(Sent message, String path) {
+    this(message, List.of(path));
+  }
+
+  /** @param said what is written in it */
+  SentFile(Sent message, List<String> said) {
     this.message = message;
-    this.path = path;
+    this.said = said;
+  }
+
+  String path() {
+    return said.get(0);
   }
 
   /** The file at {@code place}, the address of a file, if it was sent to this program lately, or null. */
@@ -105,7 +115,7 @@ final class SentFile extends Sent {
   @Override
   Written read() {
     var written = new Written();
-    written.add("body", path);
+    for (String text : said) written.add("body", text);
     return written;
   }
 
