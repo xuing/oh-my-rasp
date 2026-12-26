@@ -165,7 +165,8 @@ class Product:
     def site(self, name: str, answers: str | dict[str, str] = '{"status":"ok"}') -> str:
         """A machine inside with a web server that gives everybody the same answer, or one for each path that `answers` names."""
         pages = answers if isinstance(answers, dict) else {"/": answers}
-        places = "".join(f"location {path} {{ default_type {'text/html' if says.startswith('<') else 'application/json'}; return 200 '{says}'; }} " for path, says in pages.items())
+        quoted = str.maketrans({"'": r"\'"})
+        places = "".join(f"location {path} {{ default_type {'text/html' if says.startswith('<') else 'application/json'}; return 200 '{says.translate(quoted)}'; }} " for path, says in pages.items())
         return self.machine(name, "nginx:1.31.11-alpine-slim", "sh", "-c", 'printf %s "$1" > /etc/nginx/conf.d/default.conf && exec nginx -g "daemon off;"', "sh", f"server {{ listen 80; {places}}}")
 
     def mail(self, name: str) -> str:

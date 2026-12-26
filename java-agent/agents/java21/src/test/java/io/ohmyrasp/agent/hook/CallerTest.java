@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import com.usthe.sureness.util.SurenessContextHolder;
 import gitbucket.core.model.Account;
+import io.dataease.license.utils.LicenseUtil;
+import io.dataease.utils.AuthUtils;
 import io.ohmyrasp.agent.core.Request;
 import io.ohmyrasp.agent.core.Request.Caller;
 import io.ohmyrasp.agent.core.Request.From;
@@ -49,7 +51,7 @@ class CallerTest extends ProgramTest {
   @BeforeAll
   static void theProgramLoadedThem() {
     for (Class<?> login : List.of(SecurityContextHolder.class, ThreadContext.class, SurenessContextHolder.class, KeycloakSessionUtil.class,
-        ThreadLocalUserSession.class)) {
+        ThreadLocalUserSession.class, AuthUtils.class, LicenseUtil.class)) {
       Login.defined(login.getClassLoader(), login.getName().replace('.', '/'));
     }
   }
@@ -60,6 +62,8 @@ class CallerTest extends ProgramTest {
     ThreadContext.subject = null;
     SurenessContextHolder.subject = null;
     KeycloakSessionUtil.user = null;
+    AuthUtils.user = null;
+    LicenseUtil.valid = false;
   }
 
   private Caller caller(FakeRequest request) {
@@ -189,6 +193,17 @@ class CallerTest extends ProgramTest {
     KeycloakSessionUtil.user = "alice";
     assertEquals(Caller.LET_IN, caller(page()));
     KeycloakSessionUtil.user = null;
+    assertEquals(Caller.NOT_KNOWN, caller(page()));
+  }
+
+  @Test
+  void dataEaseKnowsHimWhenItHasCheckedHisToken() {
+    assertEquals(Caller.NOT_KNOWN, caller(page()));
+    AuthUtils.user = "alice";
+    assertEquals(Caller.LET_IN, caller(page()));
+    // Whoever opens a page that is shared with everybody gets a token, too, and the same thread keeps what that says.
+    assertEquals(Caller.NOT_KNOWN, caller(page().header("X-DE-LINK-TOKEN", "eyJ1aWQiOjF9")));
+    LicenseUtil.valid = true;
     assertEquals(Caller.NOT_KNOWN, caller(page()));
   }
 
