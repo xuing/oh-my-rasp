@@ -1,5 +1,6 @@
 """Nexus Repository, where a company keeps its libraries. This is the last version that nobody has to accept an agreement for."""
 import base64
+from urllib.parse import quote
 
 NUMBERS = {"contentMaxAge": 1440, "metadataMaxAge": 1440}
 STORE = {"blobStoreName": "default", "strictContentTypeValidation": False}
@@ -96,6 +97,9 @@ def use(product):
     call(admin, "ldap_LdapServer", "verifyLogin", ldap, base64.b64encode(b"fry").decode(), base64.b64encode(b"fry").decode())
     call(admin, "ldap_LdapServer", "create", ldap)
     admin.put(f"{rest}/security/realms/active", data=["NexusAuthenticatingRealm", "LdapRealm"])
+    # She looks for people, and not everybody has a name of plain letters (finding 64). A phone writes an apostrophe of its own, and companies in China put the department behind a name.
+    for name, says in (("fry", "Philip"), ("O'Brien", "[ ]"), ("O’Brien", "[ ]"), ("Smith–Jones", "[ ]"), ("王小明（北京）", "[ ]")):
+        admin.get(f"{rest}/security/users?source=LDAP&userId={quote(name)}", says=says)
     login(product, "fry", "fry")
 
     product.does("cleans up by the clock")
