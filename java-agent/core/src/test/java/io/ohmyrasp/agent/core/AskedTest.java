@@ -54,6 +54,17 @@ class AskedTest {
     return new Start(List.of(argv), List.of(), null);
   }
 
+  /** Every machine calls itself localhost. Whoever says no more has not sent another thread there, and whoever is served is asked all the same. */
+  @Test
+  void theNameOfTheMachineAloneSendsNobodyThere() {
+    var database = new Connect("tcp://localhost:5432", "127.0.0.1", false);
+    assertNull(new AskedTest().sent("query q", "localhost").elsewhereIn(database, false));
+    assertNull(new AskedTest().sent("query q", "127.0.0.1").elsewhereIn(new Connect("tcp://127.0.0.1:5432", "127.0.0.1", false), false));
+    assertEquals(Choice.CONNECT_INSIDE, new AskedTest().sent("query q", "localhost").in(database));
+    assertEquals(Choice.CONNECT_INSIDE, new AskedTest().sent("query q", "localhost:5432").elsewhereIn(database, false));
+    assertEquals(Choice.CONNECT_PRIVATE, new AskedTest().sent("query q", "10.0.0.7").elsewhereIn(new Connect("tcp://10.0.0.7:5432", "10.0.0.7", false), false));
+  }
+
   /** Whoever is being served gets it, whatever he wrote. Of the others nobody asked for it. */
   @Test
   void theMemoryIsWrittenDownForWhoeverIsServed() {

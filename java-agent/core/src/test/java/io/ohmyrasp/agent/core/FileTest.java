@@ -89,6 +89,8 @@ class FileTest {
         write(path).sends("query file", sent).writes("/srv/shop/files/").byStranger().isBlocked(Choice.WRITE_ELSEWHERE);
       }
     }
+    read("/srv/conf/app.xml").sends("body", "see ../../conf/app.xml.png, and /srv/tea").writes("/srv/").byStranger().isBlocked(Choice.READ_ELSEWHERE);
+    read("/srv/conf/app").sends("query file", "../../conf.d/app").writes("/srv/").byStranger().isAllowed();
     // Another picture beside his has the same name, and he went nowhere.
     read("/srv/shop/images/logo.svg").sends("form page", "<img src='../images/logo.png'>").writes("/srv/shop/").byStranger().isAllowed();
     read("/srv/shop/images/logo").sends("query file", "tea/../images/logo.png").writes("/srv/shop/").byStranger().isAllowed();

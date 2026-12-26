@@ -218,7 +218,7 @@ public final class Index {
     addClimb(number, path, from, to, isSent, false);
     String text = texts.get(number).text();
     int ending = text.lastIndexOf('.', to - 1);
-    if (ending > from && text.indexOf('/', ending) < 0) addClimb(number, path, from, ending, isSent, true);
+    if (text.lastIndexOf('/', to - 1) < ending) addClimb(number, path, from, ending, isSent, true);
   }
 
   private void addClimb(int number, int path, int from, int to, boolean isSent, boolean isCut) {

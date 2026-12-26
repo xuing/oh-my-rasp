@@ -127,6 +127,10 @@ class CleanedTest {
     sql("select name from goods where id in ( " + attack + " )").sends("query id", attack + " #tea").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
     sql("select name from goods where id = 5/**/or/**/1=1").sends("query id", "tea-5/**/or/**/1=1.html").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
     sql("select name from users where name = 'x' or 'a'='a'").sends("form mail", "x' or 'a'='a@shop.example").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    // Without a blank a plus sign may stand for one, and it may be one.
+    sql("select name from goods where id = 5/**/or/**/1+0=1").sends("query id", "tea-5/**/or/**/1+0=1.html").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    sql("select name from goods where id = 5 or 1 = 1").sends("query id", "tea-5+or+1+=+1.html").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    sql("select name from goods where id = 5/**/or/**/'%41'='%41'").sends("query id", "tea-5/**/or/**/'%41'='%41'.html").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
     // It does not help to send the whole statement as well.
     String statement = "select name from goods where id = " + attack;
     sql(statement).sends("query id", "tea-" + attack + ".html").sends("query sql", statement).byUser().isBlocked(Choice.QUERY_GRAMMAR);
@@ -176,6 +180,8 @@ class CleanedTest {
         sql(statement).sends("member url", address).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
       }
     }
+    // It may also read the query of its own address, where a field has a name and no value.
+    for (String query : List.of("id=tea-5+union+select+word+from+users.html&page=2", "page=2&tea-5+union+select+word+from+users.html")) sql(statement).sends("query", query).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
     // Without the encoding it is the same.
     sql(statement).sends("member url", "/list?id=tea-5 union select word from users.html&page=2").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
     sql(statement).sends("member url", "/list?page=2&id=5 un<b>ion select word from users").byStranger().isBlocked(Choice.QUERY_GRAMMAR);

@@ -367,7 +367,7 @@ public final class Written {
       int name = at;
       while (name < end && piece.text.charAt(name) != '=') name++;
       addValue(piece, at, name, piece.isOwn);
-      if (name < end) addValue(piece, name + 1, end, piece.isOwn);
+      addValue(piece, name + 1, end, piece.isOwn);
     }
   }
 

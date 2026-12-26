@@ -31,6 +31,9 @@ Index.isReadBetter: edge of ends[from] > end
 == At one of them stands a slash, the beginning of a comment or a value, and at the other a sign that sets or calls something.
 PageScript.runs: edge of from < last
 
+== One is where a slash stands, and the other where a dot does.
+Index.addClimb: edge of text.lastIndexOf('/', to - 1) < ending
+
 == What names the program is asked before, by other rules.
 CommandLine.runsCode: edge of index < program
 
@@ -42,6 +45,7 @@ Draft.Comparison.translation: edge of there < draft.size
 Index.explains: edge of line < to
 Lexer.template: edge of at < text.length()
 Part.each: edge of from < part.to
+Written.addFields: edge of at < piece.to
 Written.addLines: edge of at < piece.to
 Written.addMarkup: edge of at < piece.to
 Written.addSettings: edge of equals < end
@@ -90,6 +94,12 @@ Part.touches: edge of this.from < to
 
 == A quote that is alone stands at the end of the script
 Commands.decidedBy: edge of read.length() > 1
+
+== They are equal for a blank, and then the next question is whether it is one.
+Part.isMentioned: edge of known.charAt(behind) > ' '
+
+== Without its ending a path counts only where the file's own ends, and nobody asks there whether that is a directory.
+Index.addClimb: not isSent (2)
 
 == In each of these languages the tilde is a letter by itself.
 Language.inWord: edge of c > '~'
@@ -229,7 +239,6 @@ Lexer.isLost: edge of misses > MOST
 Lexer.next: edge of within > MOST
 Operand.findShared: edge of left < 0
 Cleaned.taken: edge of same < GOES_ON
-Cleaned.taken: edge of same <= most
 Cleaned.splitsWord: edge of here - begin < MOST_TAKEN
 Cleaned.taken: edge of size <= MOST_TAKEN
 Part.isNoise: edge of known.length() < SURE

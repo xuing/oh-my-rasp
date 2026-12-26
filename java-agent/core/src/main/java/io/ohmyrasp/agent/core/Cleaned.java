@@ -33,17 +33,18 @@ final class Cleaned {
    * Where a program may divide a value and take what stands behind it, as in {@code tea-5} and {@code name_(select 1)}. A dot mostly stands
    * in the name of a column, and a list is divided anyway.
    */
-  private static final Pattern DIVIDES = Pattern.compile("\\G[^ ]*?(?:[-:/=@#~?&]|_(?=\\())(\\(*+)(?=\\w)");
+  private static final Pattern DIVIDES = Pattern.compile("(?:[-:/=@#~?&]|_(?=\\())(\\(*+)(?=\\w)");
 
   /**
-   * A value from its first word to its last. The signs in front of it from {@code first} on and all behind it are the client's too.
+   * A value from its first word to its last, and the signs around them from {@code first} to {@code last}.
    *
-   * @param first where it begins, behind the sign at which a program divides the text of {@code source}, or 0
    * @param tail from where on a program may cut the value off at any sign, as it does with the end of a file's name
    * @param second its second letter, or a blank when nobody knows which one is left there: a sign stands there, or a word begins inside of
    *     itself, as in {@code sselectelect}
+   * @param isCut whether a program divides the text in front of it, at the sign before {@code first}
+   * @param blank what stands between its words. An address and a form have no blanks as they are sent, and a plus sign for each
    */
-  private record Value(Input source, int first, int from, int tail, int to, char second) {}
+  private record Value(Input source, int first, int from, int tail, int to, int last, char second, boolean isCut, char blank) {}
 
   /** Where the rest of a value ends in the text of the operation, and where it did in the value. */
   private record End(int here, int there) {}
@@ -61,30 +62,33 @@ final class Cleaned {
    * @param isDocument whether what is in there also stands there by itself, so that nobody has to cut it
    */
   void add(Input source, int first, int last, boolean isDocument) {
+    addWords(source, first, last, isDocument);
     String text = source.text().substring(first, last);
-    // As it was sent an address has no blanks, and whoever takes a field out of one decodes it.
-    if (text.indexOf(' ') < 0) text = Index.fold(Decoded.percent(text.replace('+', ' ')));
-    addWords(new Input(source.place(), text), isDocument);
     // What begins behind the last end of one is no tag.
     int end = text.lastIndexOf('>') + 1;
+    if (end == 0) return;
     // Some leave a blank there, and any sign may be gone as well.
-    if (end > 0) addWords(new Input(source.place(), TAG.matcher(text.substring(0, end)).replaceAll(" ") + text.substring(end)), isDocument);
+    String rest = TAG.matcher(text.substring(0, end)).replaceAll(" ") + text.substring(end);
+    addWords(new Input(source.place(), rest), 0, rest.length(), isDocument);
   }
 
-  private void addWords(Input source, boolean isDocument) {
+  private void addWords(Input source, int first, int last, boolean isDocument) {
     String text = source.text();
-    int from = 0;
-    int to = text.length();
+    int from = first;
+    int to = last;
     while (from != to && edge(text, from)) from++;
     while (from != to && edge(text, to - 1)) to--;
     // One word by itself decides nothing.
     if (to - from < STRETCH || !Operand.has(text, from, to - from, false)) return;
+    String words = text.substring(from, to);
+    char blank = words.contains(" ") ? ' ' : '+';
     int tail = to;
-    while (tail != from && to - tail < MOST_TAKEN && text.charAt(tail - 1) != ' ') tail--;
-    add(new Value(source, 0, from, tail, to, second(text, from)));
-    if (isDocument || Written.countWords(text, from, to) < 2) return;
-    for (Matcher sign = DIVIDES.matcher(text).region(from, Math.min(to, from + MOST_IN_FRONT)); sign.find(); ) {
-      add(new Value(source, sign.start(1), sign.end(), tail, to, second(text, sign.end())));
+    while (tail != from && to - tail < MOST_TAKEN && text.charAt(tail - 1) != blank) tail--;
+    add(new Value(source, first, from, tail, to, last, second(text, from), false, blank));
+    if (isDocument || Written.countWords(words.replace(blank, ' '), 0, to - from) < 2) return;
+    int word = Math.min((words + blank).indexOf(blank), MOST_IN_FRONT);
+    for (Matcher sign = DIVIDES.matcher(text).region(from, from + word); sign.find(); ) {
+      add(new Value(source, sign.start(1), sign.end(), tail, to, last, second(text, sign.end()), true, blank));
     }
   }
 
@@ -113,11 +117,11 @@ final class Cleaned {
         String sent = value.source.text();
         int begin = from;
         for (int before = value.from; begin > 0 && --before >= value.first; left--) if (text.charAt(begin - 1) == sent.charAt(before)) begin--;
-        if (value.first > 0 && isWhole(text, begin, value)) continue;
+        if (value.isCut && isWhole(text, begin, value)) continue;
         End end = end(text, from, value, query != null);
         if (end == null || query != null && !asks(query, value, end.there)) continue;
         int to = end.here;
-        for (int behind = value.to; to < text.length() && behind < sent.length(); behind++) if (text.charAt(to) == sent.charAt(behind)) to++;
+        for (int behind = value.to; to < text.length() && behind < value.last; behind++) if (text.charAt(to) == sent.charAt(behind)) to++;
         found.at(new Input(value.source.place(), text.substring(begin, to)), begin, to);
       }
     }
@@ -141,13 +145,15 @@ final class Cleaned {
    * either, and that text may be a rest itself, as {@code where 1=1} is of {@code tea?where 1=1&more}.
    */
   private boolean asks(Query query, Value value, int there) {
-    String sent = value.source.text();
-    for (int end = sent.length(), next = there; ; end = next++) {
-      left -= VALUE * (end - value.first);
-      if (!query.asks(sent.substring(value.first, end))) return false;
-      while (next < sent.length() && !edge(sent, next) && !edge(sent, next - 1)) next++;
-      if (next >= Math.min(sent.length(), there + MOST_TAKEN) || left < 0) return true;
-    }
+    boolean asks = query.asks(rest(value, value.last));
+    for (int end = there; asks && end <= value.to; end++) asks = !edge(value.source.text(), end) || query.asks(rest(value, end));
+    return asks;
+  }
+
+  /** Such a rest as the program reads it, which decodes what stands in an address. */
+  private String rest(Value value, int end) {
+    left -= VALUE * (end - value.first);
+    return Decoded.percent(value.source.text().substring(value.first, end).replace(value.blank, ' '));
   }
 
   /** Where the rest of the value ends that begins at {@code from}, or null. */

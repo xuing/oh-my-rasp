@@ -36,8 +36,7 @@ public record Connect(String url, String address, boolean redirected) implements
   /** Every machine calls itself localhost. Somebody else who has that name in his text, and no more of the address, asked for nothing. */
   @Override
   public Choice decidedElsewhere(int index, Part part, boolean bringsFile) {
-    Choice choice = decidedBy(index, part);
-    return choice == Choice.CONNECT_INSIDE && Address.isInside(url.substring(part.from(), part.to())) ? null : choice;
+    return Address.isInside(url.substring(part.from(), part.to())) ? null : decidedBy(index, part);
   }
 
   /** What it means to have the program go there, or null when everybody can, and while nobody knows where that is. */
