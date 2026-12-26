@@ -430,10 +430,17 @@ class JudgeTest {
         fill("<p>Nothing found for ", sent, "</p>").isBlocked(Choice.PAGE_GRAMMAR);
       }
       for (String sent : new String[] {
-          "a < b", "O'Neill", "say \"hi\"", "<b>bold</b> and <p class=x>a paragraph</p>", "<a href=https://other.example/>a link</a>", "<img src=/logo.png alt='the logo'>",
+          "a < b", "O'Neill", "say \"hi\"", "I <3 this shop", "<!-- a > b -->", "<bean once='daily'>", "<switch on='high'>", "<svg><title>5 > 3</title></svg>", "<b>bold</b> and <p class=x>a paragraph</p>", "<a href=https://other.example/>a link</a>", "<img src=/logo.png alt='the logo'>",
           "<a href='javascript:void(0)' onclick='return false;'>a menu</a>", "<script>", "if (a<b && c>d) f(x);", "<iframe></iframe>", "<once upon=a time='x'>"}) {
         fill("<script>start()</script><p>Nothing found for ", sent, "</p><script>end()</script>").isAllowed();
       }
+      // What looks like the beginning of a tag or a comment does not hide the next one.
+      for (String before : new String[] {"Kim", "a < b", "a < b and ", "I <3 you ", "</>", "<!-- x -->and ", "<!-- x -->", "<svg><title>Kim</title></svg>"}) {
+        show(before + SCRIPT).sends("parameter q", before + SCRIPT).isBlocked(Choice.PAGE_GRAMMAR);
+      }
+      // In a drawing a comment ends as it does elsewhere, and a tag is only one with its sign.
+      fill("<svg></svg><p>", "<!-- hello -->", "</p>").isAllowed();
+      fill("<svg><title>", "Kim", "</title></svg>").isAllowed();
     }
 
     @Test
@@ -463,6 +470,9 @@ class JudgeTest {
       // The value of this attribute is a page of its own, so a program has to encode it twice.
       show("<iframe srcdoc=\"&lt;script&gt;document.title=1&lt;/script&gt;\"></iframe>").sends("parameter q", "<script>document.title=1</script>").isBlocked(Choice.PAGE_GRAMMAR);
       show("<iframe srcdoc=\"&amp;lt;script&amp;gt;document.title=1&amp;lt;/script&amp;gt;\"></iframe>").sends("parameter q", "<script>document.title=1</script>").isAllowed();
+      fill("<script src=\"", " //evil.example/x.js", "\"></script>").isBlocked(Choice.PAGE_GRAMMAR);
+      // The program may cut off the end.
+      show("<a href=\"javascript:init()\">x</a>").sends("parameter q", "javascript:init()and much more").isBlocked(Choice.PAGE_GRAMMAR);
       fill("<script src=\"/js/messages_", "de", ".js\"></script>").isAllowed();
       for (String sent : new String[] {"https://shop.example/", "why does https://shop.example/js/shop.js not work?"}) {
         show("<script src=\"https://shop.example/js/shop.js\"></script>").sends("parameter q", sent).isAllowed();
@@ -472,13 +482,15 @@ class JudgeTest {
     @Test
     void theClientMayNotLeaveTheValueInAScript() {
       fill("<script>var q = \"", "\";document.title=1//", "\";</script>").isBlocked(Choice.PAGE_GRAMMAR);
-      fill("<script>var q = '", "'-f(1)-'", "';</script>").isBlocked(Choice.PAGE_GRAMMAR);
+      for (String script : new String[] {"<script>", "<script type=\"text/javascript\">", "<script type=\"module\">"}) fill(script + "var q = '", "'-f(1)-'", "';</script>").isBlocked(Choice.PAGE_GRAMMAR);
+      // The program may put only the beginning of it there.
+      for (String quote : new String[] {"'", "`"}) show("<script>var q = " + quote + quote + ";f(1)//" + quote + ";</script>").sends("parameter q", quote + ";f(1)//and much more that the program cuts off").isBlocked(Choice.PAGE_GRAMMAR);
       fill("<script>var id = ", "1;document.title=1", ";</script>").isBlocked(Choice.PAGE_GRAMMAR);
       fill("<script>var id = ", "start`1`", ";</script>").isBlocked(Choice.PAGE_GRAMMAR);
       fill("<script>var q = `", "${document.title=1}", "`;</script>").isBlocked(Choice.PAGE_GRAMMAR);
       fill("<script>var q = \"", "</script>" + SCRIPT, "\";</script>").isBlocked(Choice.PAGE_GRAMMAR);
       // A call needs no word before the bracket, and it is enough to say where the browser goes next.
-      for (String sent : new String[] {"'-(0,f)(1)-'", "'-[f][0](1)-'", "'-f?.(1)-'", "'-(f)`1`-'", "'-f/**/(1)-'", "',location=name,x='", "'\nlocation=name\n'"}) {
+      for (String sent : new String[] {"'-new f-'", "' in f(1)+'", "' instanceof f(1)+'", "'\rlocation=name\r'", "'\u2028location=name\u2028'", "'-(0,f)(1)-'", "'-[f][0](1)-'", "'-f?.(1)-'", "'-(f)`1`-'", "'-f/**/(1)-'", "',location=name,x='", "'\nlocation=name\n'"}) {
         fill("<script>var q = '", sent, "';</script>").isBlocked(Choice.PAGE_GRAMMAR);
       }
       for (String sent : new String[] {"(0,f)(1)", "1,location=name", "1\nonerror=eval\nthrow name", "1,{a:location}={a:name}", "x\nlocation=name", "1\nvar location=name"}) {
@@ -492,15 +504,16 @@ class JudgeTest {
       fill("<script>var q = \"", "f(x); document.title=1", "\";</script>").isAllowed();
       fill("<script>var q = `", "f(x) for $5", "`;</script>").isAllowed();
       // This breaks the script, and a browser runs nothing of it.
-      for (String sent : new String[] {"O'Neill (Bob); 5' 10\"", "the dogs' bed (large)", "5' 10\" (oak)"}) fill("<script>var q = '", sent, "';</script>").isAllowed();
+      for (String sent : new String[] {"5' 10 and size=big", "O'Neill (Bob); 5' 10\"", "the dogs' bed (large)", "5' 10\" (oak)"}) fill("<script>var q = '", sent, "';</script>").isAllowed();
       fill("<script>var q = '", "'in f(1)in'", "';</script>").isBlocked(Choice.PAGE_GRAMMAR);
       // To a browser a slash may begin a pattern, and then what looks like a text or a comment behind it is none.
+      fill("<script>if (open) ", "/\"/-f(1)//\"", "\n</script>").isBlocked(Choice.PAGE_GRAMMAR);
       for (String sent : new String[] {"'-/\"/-f(1)//\"", "'+/x//f(1)//", "'+typeof/**//x//f(1)//", "'\nf\n-->\n(1)//"}) {
         fill("<script>var q = '", sent, "';</script>").isBlocked(Choice.PAGE_GRAMMAR);
       }
       fill("<script>var w = (a + b) / 2, q = '", "f(x); \"y\" / 2", "', c = d / 2;</script>").isAllowed();
       // It knows more blanks and more ways to write a name than others do, and a text of it may go on in the next line.
-      for (String sent : new String[] {"'-f\u00a0(1)-'", "'-f\ufeff(1)-'", "'-\\u{66}(1)-'", "'+'\\\r\n'-f(1)-'", "'\nimport\"//evil.example/x.js\"//"}) {
+      for (String sent : new String[] {"'<!--x[f(1)]//", "'\nexport*from\"//evil.example/x.js\"//", "'-f\u00a0(1)-'", "'-f\ufeff(1)-'", "'-\\u{66}(1)-'", "'+'\\\r\n'-f(1)-'", "'\nimport\"//evil.example/x.js\"//"}) {
         fill("<script type=\"module\">var q = '", sent, "';</script>").isBlocked(Choice.PAGE_GRAMMAR);
       }
       // A comment ends with its line, and a browser knows more ends than other readers do.
@@ -520,12 +533,19 @@ class JudgeTest {
       fill("<a href=\"javascript:find('", "%27);document.title=1//", "')\">x</a>").isBlocked(Choice.PAGE_GRAMMAR);
       show("<a onclick=\"find('O&#39;Neill')\">x</a>").sends("parameter q", "O'Neill").isAllowed();
       fill("<a onclick=\"find('", "f(x);y", "')\">x</a>").isAllowed();
+      fill("<a onclick=\"", "location=name", "\">x</a>").sends("query", "q=location=name").isBlocked(Choice.PAGE_GRAMMAR);
+      fill("<a onclick=\"", "=name", "\">x</a>").isAllowed();
+      fill("<a onclick=location='/shop/", "basket", "' class=b>x</a>").isAllowed();
+      show("<a onclick=openBasket class=b>x</a>").sends("query", "q=openBasket&at=(now)").isAllowed();
     }
 
     @Test
     void whatABrowserTakesForTextMayHoldTags() {
       fill("<title>", SCRIPT, "</title>").isAllowed();
       fill("<textarea>", SCRIPT, "</textarea>").isAllowed();
+      // Outside of a drawing the slash at the end of a tag means nothing.
+      fill("<textarea name=q />", SCRIPT, "</textarea>").isAllowed();
+      fill("<!-- asked for ", "<b>this</b> " + SCRIPT, " -->").isAllowed();
       fill("<!-- ", SCRIPT, " -->").isAllowed();
       fill("<title>", "</title>" + SCRIPT, "</title>").isBlocked(Choice.PAGE_GRAMMAR);
       fill("<textarea>", "</TEXTAREA x='>'>" + SCRIPT, "</textarea>").isBlocked(Choice.PAGE_GRAMMAR);
@@ -547,7 +567,12 @@ class JudgeTest {
         show(own + "<p>Nothing found for " + sent.replace("<", "&lt;") + "</p>").sends("parameter q", sent).isAllowed();
       }
       String much = "<script>(function($) { var self = this; for (i=0;i<9;i++) go(Math.random()); at = new Date(); })(jQuery);</script>";
+      for (String word : new String[] {"var", "let", "const"}) show("<script>" + word + " self = this;</script>").sends("parameter q", word + " self = this").isAllowed();
+      show("<script> start()</script>").sends("parameter q", "<script> ").isAllowed();
+      show("<script>varnish()</script>").sends("parameter q", "<script>vary it").isAllowed();
       for (String sent : new String[] {"var self = this", "self = this;", "(i=0;", "Math.random()", "new Date()"}) show(much + "<p>" + sent + "</p>").sends("parameter q", sent).isAllowed();
+      show("<script>go('' + name + '')</script>").sends("parameter q", "' + name + '").isAllowed();
+      show("<a onclick=\"go(1)\">x</a>").sends("parameter q", "open(1),go(1),close(1),find(1)").isAllowed();
       // The program wrote a sign in another way, or took a word out, and the browser runs the rest.
       show("<p><script>document.title=1//&#39;</script></p>").sends("parameter q", "<script>document.title=1//'</script>").isBlocked(Choice.PAGE_GRAMMAR);
       show("<p><script>document.title=1//x</script></p>").sends("parameter q", "<script>document.title=1//alertx</script>").isBlocked(Choice.PAGE_GRAMMAR);
@@ -566,10 +591,13 @@ class JudgeTest {
       show("<script>var id=1,location=name;</script>").sends("query", "page=2&id=1,location=name&sort=price").isBlocked(Choice.PAGE_GRAMMAR);
       show("<script>go(location=name)</script>").sends("query", "page=2&id=location=name&sort=price").isBlocked(Choice.PAGE_GRAMMAR);
       show("<script src=\"//evil.example/x.js\"></script>").sends("query", "page=2&theme=//evil.example/x.js&sort=price").isBlocked(Choice.PAGE_GRAMMAR);
+      show("<script>go(location=name)</script>").sends("query", "=location=name").isBlocked(Choice.PAGE_GRAMMAR);
+      show("<script>go(location=name//\n)</script>").sends("parameter q", "location=name//").isBlocked(Choice.PAGE_GRAMMAR);
       // In a query a plus sign is a blank.
       show("<p><script src=//evil.example/x.js></script></p>").sends("query", "page=2&q=%3Cscript+src%3D//evil.example/x.js%3E%3C/script%3E&sort=price").isBlocked(Choice.PAGE_GRAMMAR);
       // Between a name and its value stands the same sign.
       show("<script>go(a=s.createElement(o),m=s.getElementsByTagName(o)[0])</script>").sends("query", "a=s&m=s&q=<b>").isAllowed();
+      show("<script>go(sort=name)</script>").sends("query", "sort=name&page=2").isAllowed();
     }
 
     @Test

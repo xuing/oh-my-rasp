@@ -58,6 +58,11 @@ class ExpressionTest {
     path("//shop/country[@name = 'France']/city[@name = 'Paris']/street[" + call + "]").sends("query field", sent).isBlocked(Choice.WRITE_CODE);
   }
 
+  @Test
+  void aPieceOfAListIsStillTheClients() {
+    evaluate("user.run(1)").sends("query fields", "name,run(1),city").isBlocked(Choice.WRITE_CODE);
+  }
+
   /** A form holds the text as it was and as it shall be. */
   @Test
   void whoeverWasLetInMayChangeAnExpression() {
@@ -133,6 +138,21 @@ class ExpressionTest {
     for (String sent : List.of("evaluate''run(1)", "evaluate' 'run(1)")) script("title = '" + sent + "'").sends("form title", sent).writes("title = '").isBlocked(Choice.WRITE_CODE);
   }
 
+  /** There a call needs no parentheses. */
+  @Test
+  void aWordBeforeATextCallsSomething() {
+    for (String sent : List.of("run 'x'", "x = run 'x'")) script(sent).sends("form text", sent).isRecorded(Choice.WRITE_CODE);
+    script("x = run 'x'\nshow(x)").sends("form text", "run 'x'").writes("x = ").isBlocked(Choice.WRITE_CODE);
+  }
+
+  @Test
+  void aWordBetweenTwoValuesComparesThem() {
+    for (String sent : List.of("a and 'b'", "['a', 'b']", "'kim'")) script(sent).sends("form text", sent).isAllowed();
+    for (String value : List.of("f(1) ", "a[1] ")) script(value + "and 'b'").sends("form text", "and 'b'").writes(value).isAllowed();
+    // This is only the end of a word.
+    script("return 'kim'").sends("form text", "n 'kim'").isAllowed();
+  }
+
   /** In Groovy, Ruby, gnuplot and a shell a command ends with its line, and a call needs no parentheses. */
   @Test
   void aNewLineBeginsANewCommand() {
@@ -158,6 +178,7 @@ class ExpressionTest {
   @Test
   void aSettingOfAScriptMayBeNamedLikeOneOfThePage() {
     for (String line : List.of("@size=20", "int[]size=20")) script(line + "\nshow(size)").sends("path", "/list?size=20").sends("query", "size=20").isAllowed();
+    script("$size=20\nshow(size)").sends("query", "$size=20").byUser().isRecorded(Choice.WRITE_CODE);
   }
 
   @Test

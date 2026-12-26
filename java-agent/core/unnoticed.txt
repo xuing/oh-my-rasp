@@ -22,8 +22,13 @@ Database.decides: edge of equals >= 0
 Database.decides: edge of remote >= 0
 Database.isKnownAttack: edge of script >= 0
 
-== It stands behind something else, so it is never the first character of the text: behind the bracket that opens, behind "://", behind the beginning of a comment, behind "eyJ", or behind where the search begins.
+== It stands behind something else, so it is never the first character of the text: behind the bracket or the signs that open it, behind "://", behind "eyJ", or behind where the search begins.
 Address.hostStart: edge of user < 0
+Lexer.hole: edge of end >= 0
+Lexer.literal: edge of end < 0
+Lexer.next: edge of end < 0
+Lexer.next: edge of end >= 0
+Lexer.template: edge of end < 0
 Places.hasDirectories: edge of resolve(path).indexOf('/', 1) > 0
 Places.suffix: edge of stream > 0
 Written.isToken: edge of text.indexOf('.', from) > 0
@@ -43,11 +48,15 @@ Index.isReadBetter: edge of ends[from] > end
 == At the end of packed bytes the JDK answers -1, and before it at least one byte.
 Decoded.unpacked: edge of (count = in.read(some)) > 0
 
+== At one of them stands a slash, the beginning of a comment or a value, and at the other a sign that sets or calls something.
+PageScript.runs: edge of from < last
+
 
 # 2. Where the two sides are equal, both ways lead to the same.
 
 == Nothing is left there to look at.
 Draft.Comparison.translation: edge of there < draft.size
+Lexer.template: edge of at < text.length()
 Part.each: edge of from < part.to
 Places.holdsPath: edge of at + 2 < text.length()
 Written.addClimbs: edge of at < piece.to
@@ -57,6 +66,8 @@ Written.addSettings: edge of equals < end
 Written.takeApart: edge of from < to (2)
 
 == The token that begins where the part ends is not in the part, and what follows asks whether it is.
+Evaluate.makesCode: edge of tokens.list().get(i).from() < part.to()
+PageScript.runs: edge of token(i).from() < part.to()
 Query.runsCode: edge of list.get(i).from() < part.to()
 
 == The breakage does once more what was done: it cuts a text at its own length, moves an end to where it is, finds the same sign again, or adds the whole text as a piece of itself.
@@ -92,6 +103,8 @@ Decoded.unpacked: edge of bytes.length > 2 (2)
 
 == Character 128 is a control character: no letter, no digit, and no part of an address.
 Address.isNumeric: edge of host.charAt(i) < 128
+Markup.open: edge of c < 128
+Markup.readVerbatim: edge of c < 128
 WebPath.isAmbiguous: edge of letter < 128
 
 == 0.0.0.0 is in none of the private networks.
@@ -112,6 +125,9 @@ WebPath.decode: edge of wide >= 0 (2)
 
 == The last of the four digits would be the quote that ends the text, and that is no digit.
 Written.unquoted: edge of at + 4 < to
+
+== What decides in a text of two letters is the whole of it, and the first look has found who sent that.
+Index.findEach: edge of text.length() < 2
 
 
 # 3. Only the time changes.
@@ -179,6 +195,14 @@ Part.mark: not false
 == Only blanks and the last closing brace of a template stand behind the last token, and no rule asks about them.
 Tokens.insideOne: not false
 
+== Two quotes in a row end a text and begin another one, or stand for a quote in it. What stands outside of the texts is the same, and an expression is judged by nothing else.
+Language.<init>: not code.doubled
+Language.EXPRESSION: not false
+Language.EXPRESSION_DOUBLED: not true
+
+== A quote that stands alone in its line says nothing in a page, neither as a sign nor as text.
+Lexer.literal: another Kind.SYMBOL
+
 
 # 5. The verdict changes only for something that does nothing.
 
@@ -211,9 +235,6 @@ Include.decidedBy: edge of part.from() > archive
 == A host that begins with the name of a zone is no address, and nobody gets anywhere with it.
 Address.plain: edge of zone > 0
 
-== Java has no two texts side by side, so a class in which this matters does not compile.
-Language.JAVA: not false
-
 == No parser takes a document with a CDATA section that does not end.
 Written.addMarkup: edge of close < piece.to
 
@@ -230,9 +251,24 @@ Draft.Comparison.filled: edge of next - behind < MOST
 Draft.Comparison.isSame: edge of left-- <= 0
 Draft.behindPlace: edge of behind - at < MOST
 Index.around: edge of around.size() < AROUND
+Index.isPiece: edge of 4 * length(value) <= 3 * sourceOf(value).text().length()
+Index.setOwn: edge of statements.size() < STATEMENTS
+Lexer.isLost: edge of misses > MOST
+Lexer.next: edge of within > MOST
 Query.isStatement: edge of to - from <= LONGEST
+Show.isPutIn: edge of 4 * (part.to() - part.from()) > 3 * part.known().length()
 Written.addForm: edge of text.length() > room
 Written.takeApart: edge of piece.decoded < DECODED
+
+== A browser runs nothing of a script in which a quote follows a text at once.
+Language.PAGE: another Use.VALUES
+Language.PAGE: not false
+
+== Nobody calls a pattern or sets it to something, so a page may take it for a word.
+Lexer.next: another Kind.TEXT
+
+== Behind an equals sign no other one sets anything, and a browser runs nothing of such a script.
+PageScript.isLookedFor: edge of i < first
 
 
 # 6. The place is wrong, so a test that notices the breakage would hold on to the mistake.
