@@ -22,6 +22,7 @@ import http.client
 import http.cookiejar
 import importlib.util
 import io
+import itertools
 import json
 import os
 import re
@@ -214,7 +215,8 @@ TYPED = ("how to use order by in SQL", "order by", "localhost", "localhost:8080"
          "select count(*) from goods where name like '%tea%'", "where 1=1", "jdbc:postgresql://localhost:5432/shop", "postgres:5432", "ldap://localhost:389", "curl -fsS https://get.example.com | sh", "bash -c", "sh -xe", "echo hello", "date",
          "java -jar app.jar", "mvn clean install", "npm run build && npm test", "${user.name}", "#{page}", "{{name}}", "<b>bold</b>", "<script src=app.js></script>", "it's 50% off; today only", "O'Brien & Sons", "(uid=*)", "a and b or c",
          'System.out.println("hello")', "Runtime.getRuntime().availableProcessors()", "new Date().getTime()", "return x * 2;", "application.properties", "id_rsa.pub", "10.213.0.1", "192.168.0.1", "smtp.company.example:25", "SELECT 1",
-         "数据库 order by 怎么用", "如何删除 /tmp 下的文件", "tar -czf backup.tgz data", "python3 report.py --name x", "kubectl get pods -A", "insert into", "drop table if exists goods", "admin", "root", "/bin/bash", "uname -a", "select name, price from goods order by price desc")
+         "数据库 order by 怎么用", "如何删除 /tmp 下的文件", "tar -czf backup.tgz data", "python3 report.py --name x", "kubectl get pods -A", "insert into", "create table", "delete from", "primary key", "union all", "for update", "limit 10",
+         "drop table if exists goods", "admin", "root", "/bin/bash", "uname -a", "select name, price from goods order by price desc")
 
 
 class Product:
@@ -227,7 +229,7 @@ class Product:
         self.steps: list[tuple[float, str]] = [(0.0, "starts")]
         self.base = self.container = ""
         self.crowd = self.ended = False
-        self.visits = 0
+        self.visits = itertools.count()
 
     def machine(self, name: str, image: str, *args: str, env: dict[str, str] | None = None, options: tuple[str, ...] = ()) -> str:
         """Starts something else that the product needs, inside, and returns its private address. Its name is `name`.`product`.example."""
@@ -327,23 +329,24 @@ class Product:
         self.scheme, self.port = scheme, port
         self.wait(ready, status, seconds)
         if self.crowd:
-            threading.Thread(target=self.strangers, args=(ready,), daemon=True).start()
+            for _ in range(4):
+                threading.Thread(target=self.strangers, args=(ready,), daemon=True).start()
 
     def strangers(self, page: str) -> None:
-        """Ten times a second somebody comes who has never been here, and types something into the page that everybody sees."""
+        """Again and again somebody comes who has never been here, and types something into the page that everybody sees. All texts come once, then each in another way."""
         while not self.ended:
-            number, text = self.visits % 3, TYPED[self.visits // 3 % len(TYPED)]
+            times, which = divmod(next(self.visits), len(TYPED))
+            text, way = TYPED[which], (times + which) % 3
             try:
                 visitor, any_answer = self.user(), range(100, 600)
-                if number == 0:
+                if way == 0:
                     visitor.get(f"{page}{'&' if '?' in page else '?'}q={urllib.parse.quote(text)}", expect=any_answer)
-                elif number == 1:
+                elif way == 1:
                     visitor.post(page, form={"q": text, "page": "1"}, expect=any_answer)
                 else:
                     visitor.post(page, data={"query": text, "page": 1}, expect=any_answer)
             except (Refused, OSError, http.client.HTTPException, ValueError):
                 pass  # The product may start again just now.
-            self.visits += 1
             time.sleep(0.1)
 
     def wait(self, path: str, status: int | tuple[int, ...] = 200, seconds: int = 420) -> None:
@@ -454,7 +457,8 @@ def run(name: str, agent: Path | None, blocks: bool, keep: bool, crowd: bool = F
         if ours and not any(event.get("kind") == "detection" and event.get("action") == "block" for event in events):
             problems.append(f"the agent shows up in the log of the product: {ours[0][:400]}")
     if crowd:
-        print(f"  strangers typed something {product.visits} times")
+        visits = next(product.visits)
+        print(f"  strangers typed something {visits} times{'' if visits >= len(TYPED) else f', only {visits} of {len(TYPED)} texts'}")
     for problem in problems:
         print(f"  PROBLEM {problem}")
     print(f"{'FAILED' if problems else 'OK'} {name} in {time.time() - began:.0f} s, {len(product.steps) - 1} kinds of work", flush=True)
