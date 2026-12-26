@@ -23,8 +23,11 @@ import http.cookiejar
 import importlib.util
 import io
 import json
+import os
 import re
+import socket
 import ssl
+import struct
 import subprocess
 import sys
 import time
@@ -141,6 +144,64 @@ class User:
 
     def put(self, path: str, **more) -> Answer:
         return self.ask("PUT", path, **more)
+
+    def line(self, path: str, protocol: str = "") -> Line:
+        """Opens a WebSocket, as the script of a page does."""
+        return Line(self, path, protocol)
+
+
+class Line:
+    """A WebSocket: it stays open, and both sides say something whenever they like."""
+
+    def __init__(self, user: User, path: str, protocol: str) -> None:
+        there = urllib.parse.urlsplit(user.base)
+        self.wire = socket.create_connection((there.hostname, there.port), timeout=120)
+        if there.scheme == "https":
+            self.wire = ssl._create_unverified_context().wrap_socket(self.wire)
+        asked = urllib.request.Request(user.base + path)
+        user.cookies.add_cookie_header(asked)
+        said = {"Host": there.netloc, "Connection": "Upgrade", "Upgrade": "websocket", "Origin": user.base, "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": base64.b64encode(os.urandom(16)).decode(),
+                "Sec-WebSocket-Protocol": protocol, "Cookie": asked.get_header("Cookie", ""), **user.headers}
+        self.wire.sendall((f"GET {path} HTTP/1.1\r\n" + "".join(f"{name}: {value}\r\n" for name, value in said.items() if value) + "\r\n").encode())
+        self.read = self.wire.makefile("rb")
+        answer = self.read.readline().decode()
+        while self.read.readline().strip():
+            pass
+        if " 101" not in answer:
+            raise Refused(f"no WebSocket at {path}: {answer}")
+
+    def says(self, text: str | bytes, kind: int = 1) -> None:
+        content, key = text.encode() if isinstance(text, str) else text, os.urandom(4)
+        size = len(content)
+        length = bytes([0x80 | size]) if size < 126 else b"\xfe" + struct.pack(">H", size) if size < 65536 else b"\xff" + struct.pack(">Q", size)
+        self.wire.sendall(bytes([0x80 | (2 if isinstance(text, bytes) and kind == 1 else kind)]) + length + key + bytes(each ^ key[at % 4] for at, each in enumerate(content)))
+
+    def next(self) -> str:
+        """What the server says next."""
+        whole = b""
+        while True:
+            first, size = self.read.read(2)
+            if size > 125:
+                size = int.from_bytes(self.read.read(2 if size == 126 else 8), "big")
+            content = self.read.read(size)
+            if first & 15 == 9:
+                self.says(content, kind=10)
+            elif first & 15 == 8:
+                raise Refused(f"it hung up: {content[2:].decode(errors='replace')}")
+            elif first & 15 != 10:
+                whole += content
+                if first & 0x80:
+                    return whole.decode(errors="replace")
+
+    def hears(self, *says: str) -> str:
+        """The next message that holds all of this."""
+        while said := self.next():
+            if all(each in said for each in says):
+                return said
+        raise Refused(f"it said nothing with {says}")
+
+    def close(self) -> None:
+        self.wire.close()
 
 
 class Product:
