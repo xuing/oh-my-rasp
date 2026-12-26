@@ -30,7 +30,7 @@ public record Query(String text, Language language) implements Operation {
    * programs find out whether it is still there and how long a list is, and people who write about databases use them too. A page
    * for searching lets them choose how to compare.
    */
-  private static final Pattern HARMLESS = Pattern.compile("(?i)(?:/\\*\\*/ )*(?:select|values) \\?(?: from [\\w$]+(?: \\. \\w+)?)?(?: ;)?|(?:count|sum|min|max|avg) \\( (?:\\*|\\?|\\w+(?: \\. \\w+)?) \\)|now \\( \\)|(?:(?:[<>=!~]|not|is|in|between|regexp|[ir]?like)(?: |$))++(?:null)?");
+  private static final Pattern HARMLESS = Pattern.compile("(?i)(?:order|group|partition) by|(?:left |right |full )?(?:inner |outer |cross )?join|(?:/\\*\\*/ )*(?:select|values) \\?(?: from [\\w$]+(?: \\. \\w+)?)?(?: ;)?|(?:count|sum|min|max|avg) \\( (?:\\*|\\?|\\w+(?: \\. \\w+)?) \\)|now \\( \\)|(?:(?:[<>=!~]|not|is|in|between|regexp|[ir]?like)(?: |$))++(?:null)?");
   /** Takes away what stands behind it. */
   private static final Pattern BEGINS_A_COMMENT = Pattern.compile("[^-#/*](?:#|--|/\\*)");
 

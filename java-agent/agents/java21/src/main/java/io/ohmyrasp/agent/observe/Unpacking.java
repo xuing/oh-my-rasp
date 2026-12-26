@@ -56,6 +56,9 @@ public final class Unpacking {
   /** The member to which it came first. */
   private String first;
   private boolean isAsked;
+  /** Where the archive probably lies, for a library that does not say it. */
+  private File place;
+  private boolean isPlaced;
   private WeakReference<Sent> message = new WeakReference<>(null);
   private Set<String> applications;
 
@@ -154,10 +157,14 @@ public final class Unpacking {
     return name.contains("..") || name.startsWith("/") || name.startsWith("\\") || name.indexOf(':') == 1;
   }
 
-  /** Where the archive lies, or null when the program reads it from somewhere else, or with a library that does not say it. */
+  /** Where the archive lies, or null when the program reads it from somewhere else. */
   private File file() {
     Object known = archive.get();
-    return known instanceof ZipFile zip ? new File(zip.getName()) : known instanceof FileSystem ? new File(Ask.text(known)) : null;
+    if (known instanceof ZipFile zip) return new File(zip.getName());
+    if (known instanceof FileSystem) return new File(Ask.text(known));
+    if (!isPlaced) place = likely();
+    isPlaced = true;
+    return place;
   }
 
   /** Whether we can find out who sent the archive. */
@@ -169,7 +176,7 @@ public final class Unpacking {
   Sent sender() {
     if (!isAsked) {
       isAsked = true;
-      File file = isKnown() ? file() : likely();
+      File file = file();
       if (file == null) message = new WeakReference<>(beingRead());
       else if (SentFile.at(file) instanceof SentFile sent) message = new WeakReference<>(sent.message);
     }
@@ -236,7 +243,7 @@ public final class Unpacking {
     return left - (bytes.length - from - packed.available());
   }
 
-  private static boolean isArchive(byte[] bytes, int at) {
+  static boolean isArchive(byte[] bytes, int at) {
     return bytes.length - at > 4 && bytes[at] == 'P' && bytes[at + 1] == 'K' && bytes[at + 2] == 3 && bytes[at + 3] == 4;
   }
 
