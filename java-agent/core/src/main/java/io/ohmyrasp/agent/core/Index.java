@@ -367,8 +367,11 @@ public final class Index {
       boolean isOwn = look == Look.WHOLE ? !isPiece(value) : own.get(value) || guessed.get(value) && !isReadBetter(ends, from, end);
       if (isOwn || guessed.get(value)) ends[from] = Math.max(ends[from], end);
       Input source = input(value, begin);
-      // Whoever mentions ../etc in a sentence has not named /etc/gitconfig.
-      boolean isClimb = begin < begin(value) && (!Places.isDirectory(folded, end) || source.text().equals(sourceOf(value).text()) || isSent(source.text()));
+      int steps = begin(value) - begin;
+      // While the steps up stand in front of it, nobody has worked out where they lead, and more of the text is there. Whoever
+      // mentions ../etc in a sentence has not named /etc/gitconfig.
+      boolean isClimb = steps > 0 && !folded.regionMatches(from - steps, source.text(), 0, steps)
+          && (!Places.isDirectory(folded, end) || source.text().equals(sourceOf(value).text()) || isSent(source.text()));
       if (isClimb || isOwn && length < folded.length() && (inside == null || !inside.knows(folded.substring(from, end)))) found.at(source, from, end);
       return false;
     });

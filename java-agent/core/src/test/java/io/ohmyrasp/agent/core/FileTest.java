@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.core;
 
+import static io.ohmyrasp.agent.core.Seen.dump;
 import static io.ohmyrasp.agent.core.Seen.forward;
 import static io.ohmyrasp.agent.core.Seen.include;
 import static io.ohmyrasp.agent.core.Seen.read;
@@ -236,6 +237,23 @@ class FileTest {
   @Test
   void aDirectoryMayHaveABlankInItsName() {
     for (String path : new String[] {"C:\\Program Files\\Shop\\users.txt", "/my shop/report.txt"}) read(path).sends("query file", path).byStranger().isBlocked(Choice.READ_ELSEWHERE);
+  }
+
+  /** A page for the people who run the program hands out its memory, and nobody asked for a login. The program chose the file. */
+  @Test
+  void theMemoryOfAProgramIsForThePeopleWhoRunIt() {
+    String file = "/tmp/heapdump7431.hprof";
+    dump(file).serving().byStranger().isBlocked(Choice.READ_MEMORY);
+    dump(file).serving().isBlocked(Choice.READ_MEMORY);
+    dump(file).serving().byUser().isAllowed();
+    // They may do that from their own network, with a login that we cannot read or none.
+    dump(file).serving().byStranger().fromNearby().isRecorded(Choice.READ_MEMORY);
+    dump(file).serving().byStranger().seemsFromHere().isRecorded(Choice.READ_MEMORY);
+    dump(file).serving().byPeer().isRecorded(Choice.READ_MEMORY);
+    // A timer, or somebody at the machine.
+    dump(file).isAllowed();
+    // It is a file, too.
+    dump("/srv/shop/a.hprof").sends("query to", "/srv/shop/a.hprof").byStranger().fromNearby().isBlocked(Choice.WRITE_ELSEWHERE);
   }
 
   /** The program works out where the path leads. A sign in the name of a directory that he goes into and out of again hides the way up. */

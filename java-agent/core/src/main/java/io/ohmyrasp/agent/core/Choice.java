@@ -18,6 +18,7 @@ public enum Choice {
   WRITE_ELSEWHERE(Data.MAY_NOT, "a change outside the directory the program chose"),
   CHANGE_SETTINGS(Data.GRAVE, "a setting of the framework itself"),
   READ_PRIVATE(Data.GRAVE, "a file that belongs to the operating system or keeps secrets"),
+  READ_MEMORY(Data.MAY_NOT, "that all the program remembers is written down, its passwords too"),
   READ_ELSEWHERE(Data.MAY, "a read outside the directory the program chose"),
   CONNECT_INSIDE(Data.MAY, "a connection to this machine, to what its hoster keeps for it, or over another protocol"),
   CONNECT_PRIVATE(Data.MAY, "a connection into the private network, where the client cannot go itself"),

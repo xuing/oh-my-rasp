@@ -57,7 +57,7 @@ class ConnectionsTest extends ProgramTest {
 
   private static ByteBuffer read(String text) {
     byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
-    return ByteBuffer.allocate(256).put(bytes);
+    return ByteBuffer.allocate(512).put(bytes);
   }
 
   private static String asksFor(String name) {
@@ -82,7 +82,7 @@ class ConnectionsTest extends ProgramTest {
       case "array" -> OhMyRaspHooks.afterReceive(count, connection, buffer.array(), 0);
       case "buffer" -> OhMyRaspHooks.afterReceive(count, connection, buffer);
       case "buffers" -> {
-        var buffers = new ByteBuffer[] {ByteBuffer.allocate(5), ByteBuffer.allocate(256)};
+        var buffers = new ByteBuffer[] {ByteBuffer.allocate(5), ByteBuffer.allocate(512)};
         Object token = OhMyRaspHooks.beforeReceive(connection, buffers, 0, 2);
         buffers[0].put(buffer.array(), 0, 5);
         buffers[1].put(buffer.array(), 5, count - 5);
@@ -478,6 +478,26 @@ class ConnectionsTest extends ProgramTest {
     assertEquals(List.of("run_script log", "write_runnable block", "run_script log", "write_runnable block", "write_runnable block"), events());
   }
 
+  /** It does so in a thread of its own, and the one that serves the administrator waits for it. */
+  @Test
+  void whoeverWaitsForTheCodeBringsItsPages(@TempDir Path directory) throws IOException {
+    var clinic = new FakeApplication(Path.of("/srv/apps/clinic"));
+    for (boolean isLetIn : new boolean[] {true, false}) {
+      String name = isLetIn ? "heather" : "lichen";
+      String brings = "/modules?holds=" + name + "-tips.jsp";
+      Path module = Files.writeString(directory.resolve(name + ".jar"), (name + "PK").repeat(20));
+      arrives("netty", "POST " + brings + " HTTP/1.1\r\nHost: shop\r\nContent-Length: " + Files.size(module) + "\r\n\r\n" + Files.readString(module));
+      serve(FakeRequest.form(brings).from("192.0.2.1", 4711).in(clinic).user(isLetIn ? "alice" : null), () -> {
+        allowed(() -> OhMyRaspHooks.beforeWrite(module.toString()));
+        CompletableFuture.runAsync(() -> allowed(() -> OhMyRaspHooks.beforeClassLoader(new URL[] {module.toUri().toURL()}))).join();
+        Executable writes = () -> OhMyRaspHooks.beforeWrite("/srv/apps/clinic/WEB-INF/view/" + name + "-tips.jsp");
+        if (isLetIn) allowed(writes);
+        else refused(writes);
+      });
+    }
+    assertEquals(List.of("run_script log", "run_script log", "write_runnable block"), events());
+  }
+
   /** The program goes there for one of them, so the other one does not matter, not even before the first time. */
   @Test
   void whoeverMaySendsTheProgramThereWhateverAStrangerSays() {
@@ -565,6 +585,30 @@ class ConnectionsTest extends ProgramTest {
     assertEquals(List.of("query_grammar block", "query_grammar block"), events());
   }
 
+  /** Two people of a company write a question together. One keeps a piece of it under a name, and the other leaves a place open for that. */
+  @Test
+  void whoeverLeavesAPlaceOpenAnswersForThoseWhoMayAskAsWell() {
+    int port = 4720;
+    for (String end : List.of("", " order by plum")) {
+      for (boolean isLetIn : new boolean[] {true, false}) {
+        // What a person may ask for is a habit of the program from then on.
+        String piece = (isLetIn ? "colour = 'blue' and size < " : "age > 3 or ripe = ") + port;
+        String saves = "/pieces?content=" + piece.replace(" ", "%20").replace("<", "%3C");
+        arrivesFrom(new InetSocketAddress("192.0.2.1", ++port), "POST " + saves + " HTTP/1.1\r\nHost: shop\r\n\r\n");
+        serve(FakeRequest.form(saves).from("192.0.2.1", port).user(isLetIn ? "bob" : null), () -> {});
+        String asks = "/questions?asks=" + ("select plum from hedge" + end.length() + " where ${piece}" + end).replace(" ", "%20").replace("{", "%7B").replace("}", "%7D");
+        arrivesFrom(new InetSocketAddress("192.0.2.1", ++port), "POST " + asks + " HTTP/1.1\r\nHost: shop\r\n\r\n");
+        serve(FakeRequest.form(asks).from("192.0.2.1", port).user("alice"), () -> {});
+        Executable runs = () -> Tools.ask("select plum from hedge" + end.length() + " where " + piece + end, ConnectionsTest::asks);
+        CompletableFuture.runAsync(() -> {
+          if (isLetIn) allowed(runs);
+          else refused(runs);
+        }).join();
+      }
+    }
+    assertEquals(List.of("query_grammar log", "query_grammar block", "query_grammar log", "query_grammar block"), events());
+  }
+
   private String address() {
     return log().replaceFirst("(?s).*\"uri\":\"([^\"]*)\".*", "$1");
   }
@@ -595,6 +639,37 @@ class ConnectionsTest extends ProgramTest {
 
   // ---- Where a request sends the program ----
 
+  /** Where the name leads nobody knows at first. That the program has gone there says nothing, because the client had it do so. */
+  @Test
+  void whoeverNamesAServerIsAskedOnceItsAddressIsKnown() throws Exception {
+    var inside = InetAddress.getByAddress("target.example", new byte[] {10, 0, 0, 63});
+    var outside = InetAddress.getByAddress("target.example", new byte[] {(byte) 192, 0, 2, 63});
+    URL url = URI.create("http://target.example:18080/").toURL();
+    for (int round = 0; round < 2; round++) {
+      serve(FakeRequest.form("/test?url=http://target.example:18080/"), () -> {
+        allowed(() -> OhMyRaspHooks.beforeUrlOpen(url));
+        allowed(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(outside, 18080)));
+        int told = events().size();
+        // Nobody can say whether the program let the client in, so it is not refused.
+        allowed(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(inside, 18080)));
+        assertEquals(List.of("connect_private log"), events().subList(told, events().size()));
+      });
+    }
+    assertEquals(2, events().size());
+  }
+
+  /** A program that opens one file of its own does not open every other one. */
+  @Test
+  void eachFileIsAPlaceOfItsOwn() throws Exception {
+    URL own = URI.create("file:/srv/app/conf/rules.xml").toURL();
+    CompletableFuture.runAsync(() -> allowed(() -> OhMyRaspHooks.beforeUrlOpen(own))).join();
+    arrives("array", asksFor("file:/srv/app/conf/rules.xml"));
+    CompletableFuture.runAsync(() -> allowed(() -> OhMyRaspHooks.beforeUrlOpen(own))).join();
+    arrives("array", asksFor("file:/srv/app/keys/secret.key"));
+    CompletableFuture.runAsync(() -> refused(() -> OhMyRaspHooks.beforeUrlOpen(URI.create("file:/srv/app/keys/secret.key").toURL()))).join();
+    assertEquals(List.of("read_elsewhere block"), events());
+  }
+
   /** Either way it is one connection, and we tell of it once. */
   @Test
   void aHostIsKnownByTheNameThatTheRequestGaveIt() throws Exception {
@@ -612,6 +687,31 @@ class ConnectionsTest extends ProgramTest {
     int before = events().size();
     serve(FakeRequest.get("/ping?host=17"), () -> allowed(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(address, 80))));
     assertEquals(before, events().size());
+  }
+
+  /** Neo4j looks a name up by itself and goes on with the number, so that nobody can change the answer in between. */
+  @Test
+  void aProgramMayGoOnWithTheNumberThatItFound() throws Exception {
+    var address = InetAddress.getByAddress(new byte[] {10, 0, 0, 62});
+    arrives("array", asksFor("http://10.0.0.62/plums.csv"));
+    Executable loads = () -> {
+      OhMyRaspHooks.afterDnsLookup(new InetAddress[] {address}, "files.example");
+      OhMyRaspHooks.beforeUrlOpen(URI.create("http://10.0.0.62/pears.csv").toURL());
+      // The platform looks the number up once more before it connects.
+      OhMyRaspHooks.afterDnsLookup(new InetAddress[] {address}, "10.0.0.62");
+      OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress(address, 80));
+    };
+    serve(FakeRequest.get("/load?from=http://files.example/pears.csv").user("ann"), () -> allowed(loads));
+    assertEquals(List.of("connect_private log", "connect_private log"), events());
+    // A thread that serves no request of a container works on a message.
+    CompletableFuture.runAsync(() -> {
+      arrives("array", asksFor("http://files.example/pears.csv"));
+      allowed(loads);
+    }).join();
+    assertEquals(List.of("connect_private log", "connect_private log"), events().subList(2, events().size()));
+    // Whoever says the number asks for that, whatever else the program looks up.
+    serve(FakeRequest.get("/load?from=http://10.0.0.62/pears.csv"), () -> refused(loads));
+    assertEquals(List.of("connect_private block"), events().subList(4, events().size()));
   }
 
   @Test

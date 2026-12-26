@@ -88,6 +88,17 @@ class ContentTest {
     sql(statement).sends("message", "1 or id = 2").byPeer().fromNearby().isBlocked(Choice.QUERY_GRAMMAR);
   }
 
+  /** Zeppelin runs a program of its own for each language, and sends it what somebody wrote. That may start others, as a shell may that gets a script in the same way. */
+  @Test
+  void aPartOfTheProductMayRunWhatTheOtherSends() {
+    String script = "println 'date +%Y'.execute().text";
+    start("date", "+%Y").interpretsWhatWasSentBy(Request.Caller.PEER, script).sends("message", script).byPeer().fromHere().isRecorded(Choice.START_PROGRAM);
+    start("sh", "-c", script).sends("message", script).byPeer().fromHere().isRecorded(Choice.RUN_SCRIPT);
+    start("date", "+%Y").interpretsWhatWasSentBy(Request.Caller.PEER, script).sends("message", script).byPeer().fromNearby().isBlocked(Choice.START_PROGRAM);
+    // That holds only for what the script does. Whoever comes through a tunnel may say anything to a program that runs none.
+    start("date", "+%Y").sends("message", "date +%Y").byPeer().fromHere().isBlocked(Choice.START_PROGRAM);
+  }
+
   /** Products put a line or two above what somebody typed into their console. */
   @Test
   void aConsoleMayAddALineToAScript() {

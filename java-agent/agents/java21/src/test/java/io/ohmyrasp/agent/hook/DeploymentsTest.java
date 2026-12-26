@@ -218,6 +218,40 @@ class DeploymentsTest extends ProgramTest {
     assertEquals(List.of("deploy log"), events());
   }
 
+  /** Openfire stores what an administrator sends, and waits for another thread that unpacks it. That one cannot ask who it was. */
+  @Test
+  void whoeverStoresAnUploadSaysWhoseItIs() throws Exception {
+    for (String user : new String[] {"admin", null}) {
+      byte[] plugin = packed(members("plugin.xml", "web/plums.jsp", "web/WEB-INF/web.xml"));
+      String page = "/plugins/" + user;
+      InetSocketAddress client = uploads(page, plugin);
+      Path archive = stored("waiting/" + user + ".jar", plugin);
+      Path target = directory.resolve("waiting/" + user);
+      serve(FakeRequest.form(page).from(client.getHostString(), client.getPort()).user(user), () -> {
+        allowed(() -> OhMyRaspHooks.beforeWrite(archive.toString()));
+        if (user == null) elsewhere(() -> refused(() -> unpack(archive, target)));
+        else elsewhere(() -> unpack(archive, target));
+      });
+    }
+    assertEquals(List.of("deploy log", "deploy block"), events());
+  }
+
+  /** The files of an old version, which a server deletes, have the same names as those that somebody brought for another program. */
+  @Test
+  void nobodyAsksForADeletionWithAnArchive() throws Exception {
+    serve(FakeRequest.get("/fen/").in(new FakeApplication(Path.of("/srv/apps/fen"))), () -> OhMyRaspHooks.beforeWrite("/srv/apps/fen/WEB-INF/visits.txt"));
+    List<String> files = List.of("WEB-INF/web.xml", "WEB-INF/lib/plums.jar", "more/about.jsp");
+    // In a tar each name fills a field of its own.
+    login(uploads("/deploy?name=moor", String.join("\0\0\0\0", files).getBytes(StandardCharsets.UTF_8)), "/deploy", "robot");
+    for (String file : files) elsewhere(() -> OhMyRaspHooks.beforeDelete("/srv/apps/fen/" + file));
+    assertEquals(List.of(), events());
+    for (String file : List.of("/srv/apps/fen/WEB-INF/shop.xml", "../WEB-INF/lib/pears.jar")) {
+      arrives("192.0.2.1", "POST /clean?file=" + file + " HTTP/1.1\nHost: shop\n\n", new byte[0]);
+      elsewhere(() -> refused(() -> OhMyRaspHooks.beforeDelete(file.startsWith("/") ? file : "/srv/apps/fen/files/" + file)));
+    }
+    assertEquals(List.of("write_elsewhere block", "write_elsewhere block"), events());
+  }
+
   /** The command line of WildFly asks for a page first, and goes on in a language of its own. */
   @ParameterizedTest
   @CsvSource({"10.0.0.7, true", "10.0.0.9, true", "192.0.2.7, false"})

@@ -104,6 +104,7 @@ public final class OhMyRaspHooks {
   public static void beforeRead(Object path) { if (!inactive()) Operations.read(path); }
   public static void beforeWrite(Object path) { if (!inactive()) Operations.write(path); }
   public static void beforeDelete(Object path) { if (!inactive()) Operations.delete(path); }
+  public static void beforeDump(String path) { if (!inactive()) Operations.dump(path); }
   public static void afterList(Object names, Object directory) { if (!inactive()) Operations.list(names, directory); }
   public static void beforeRandomAccess(String path, int mode) { if (!inactive()) Operations.openRandomly(path, mode); }
   public static void beforeChannel(int directory, Object path, boolean read, boolean write) { if (!inactive()) Operations.openChannel(directory, path, read, write); }

@@ -416,6 +416,13 @@
       "default_policy": true
     },
     {
+      "canonical_id": "read_memory",
+      "hook": "readfile",
+      "title": "Memory of the program handed out",
+      "aliases": [],
+      "default_policy": true
+    },
+    {
       "canonical_id": "read_private",
       "hook": "readfile",
       "title": "Private file read",

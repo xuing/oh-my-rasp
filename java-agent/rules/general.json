@@ -12,6 +12,7 @@
     "change_settings": "A request reaches a setting of the framework or of a database driver that it should not be able to change, such as the class loader behind a form field.",
     "read_private": "A request, or content such as an XML document, makes the application read a file that belongs to the operating system or keeps secrets.",
     "read_elsewhere": "A request makes the application read or list something outside the folder the application chose.",
+    "read_memory": "A request makes the application write down everything it keeps in memory, with the passwords and logins of everybody who uses it. People the application let in may have that, and for a client in the same private network it is only recorded.",
     "connect_inside": "A request makes the application connect to the machine it runs on, to the address where a cloud provider keeps credentials for it, or over a protocol that is not meant for documents.",
     "connect_private": "A client from outside makes the application connect to an address of the private network, where the client cannot go itself.",
     "write_code": "Text from a request is about to run as code: it calls methods, names classes or creates objects in an expression, a template, a script or Java source.",

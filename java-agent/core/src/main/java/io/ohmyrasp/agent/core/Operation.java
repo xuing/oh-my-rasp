@@ -16,6 +16,11 @@ public sealed interface Operation permits Start, Query, Evaluate, UseFile, Conne
     return null;
   }
 
+  /** What somebody gets for whom the program does this, whatever he wrote, or null when it depends on what he wrote. */
+  default Choice given() {
+    return null;
+  }
+
   /** What {@code part} of text number {@code index} decides, or null when it only fills in a value. */
   Choice decidedBy(int index, Part part);
 
