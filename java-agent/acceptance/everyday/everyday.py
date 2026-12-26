@@ -24,6 +24,7 @@ import importlib.util
 import io
 import json
 import re
+import signal
 import ssl
 import subprocess
 import sys
@@ -43,6 +44,7 @@ RESULTS = HERE.parents[1] / "logs" / "everyday"
 OUTSIDE = ("ohmyrasp-everyday-outside", "203.0.113")
 INSIDE = ("ohmyrasp-everyday-inside", "10.213.0")
 SUCCESS = range(200, 300)
+PATIENCE = 300
 MAIL = """printf '220 mail\\r\\n'
 while read -r word more; do
   case "$word" in
@@ -275,8 +277,9 @@ class Product:
         return self.user(basic, is_program=True, **headers)
 
     def does(self, what: str) -> None:
-        """Says what its user does next. What the agent reports from now on belongs to it."""
+        """Says what its user does next. What the agent reports from now on belongs to it. He does not wait forever."""
         self.steps.append((time.time(), what))
+        signal.alarm(PATIENCE)
 
     def events(self) -> list[dict]:
         log = self.out / "events.jsonl"
@@ -311,6 +314,10 @@ def networks() -> None:
             docker("network", "create", "--subnet", f"{addresses}.0/24", name)
 
 
+def gives_up(*_: object) -> None:
+    raise Refused(f"it was not done after {PATIENCE} s")
+
+
 def run(name: str, agent: Path | None, blocks: bool, keep: bool) -> bool:
     spec = importlib.util.spec_from_file_location(name, HERE / "products" / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
@@ -322,6 +329,11 @@ def run(name: str, agent: Path | None, blocks: bool, keep: bool) -> bool:
         module.use(product)
     except Exception as no:  # noqa: BLE001 (whatever goes wrong is what this run is for)
         problems.append(f"while it {product.steps[-1][1]}: {no}" if isinstance(no, Refused) else traceback.format_exc())
+    except KeyboardInterrupt:
+        product.close()
+        raise
+    finally:
+        signal.alarm(0)
     said = product.log() if product.container else ""
     if agent:
         time.sleep(2)  # The agent writes its log on a thread of its own.
@@ -358,6 +370,7 @@ def main() -> int:
     options = options.parse_args()
     names = options.product or sorted(file.stem for file in (HERE / "products").glob("*.py"))
     networks()
+    signal.signal(signal.SIGALRM, gives_up)
     good = [run(name, options.agent and options.agent.resolve(), not options.watch, options.keep) for name in names]
     return 0 if all(good) else 1
 
