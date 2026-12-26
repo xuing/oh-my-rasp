@@ -25,6 +25,8 @@ The agent cuts the text of the operation into parts and names an author for each
 
 In the example `sh`, `-c` and `ping -c 1 ` belong to the program, and `127.0.0.1; id` belongs to the request.
 
+The agent reads a document as the program does: a text in JSON, the text and the attributes of XML or HTML, a CDATA section, a line or a block in YAML, a field of a list. What it finds there is what the client wrote. The quotes and tags around it belong to the format, and those inside it are letters. So it does not matter in which format somebody sends a value or a script. The verdict is the same.
+
 If a part could belong to the program or to somebody else, the program wins. The program would have used it anyway.
 
 ### 2. What did that part decide?
@@ -92,7 +94,7 @@ Some products exist to do what would be an attack elsewhere: a database console 
 
 | Rules | Recorded, not blocked, when |
 |---|---|
-| `query_grammar`, `write_code`, `run_script`, `deploy` | a user who is logged in sends the **whole** query, script or application. The program may have filled in places that he left open, such as `${day}` or `{{day}}`. Of a shell script, whole commands are enough, because programs put lines of their own around them, such as `set -e` or `cd /srv/job7`. A piece that breaks out of a value is blocked for everybody. |
+| `query_grammar`, `write_code`, `run_script`, `deploy` | a user who is logged in sends the **whole** query, script or application. The program may have filled in places that he left open, such as `${day}` or `{{day}}`, indented the script, written it anew or put a function around it. Of a shell script, whole commands are enough, because programs put lines of their own around them, such as `set -e` or `cd /srv/job7`. Of a script in JavaScript, Groovy, Python or Ruby, it is enough to send a whole statement or expression for a place that the program has for one, such as `mapping = …;`. A piece that breaks out of its place is blocked for everybody. |
 | `query_grammar`, and scripts in a programming language | the agent cannot tell whether the client is logged in, and it sends the whole question. If the agent knows that nobody is logged in, it blocks. |
 | `query_grammar` | the question stands in a template that a logged-in user sent, as in the preview of a wiki page. |
 | `write_code`, `run_script` | a template came in an earlier request that was already answered, and its sender is not known to be logged out. Products keep the templates that people write, for mails and pages, and fill them in later for others. |
@@ -136,7 +138,7 @@ Programs work without being asked: they start, run jobs and read queues. Six thi
 
 **Work that somebody asked for is still found.** Many servers hand a request to other threads, and many do not use servlets at all. The agent keeps the last messages that arrived at the sockets of the process, for up to ten minutes and within a fixed amount of memory. When a thread starts a program, opens a connection, asks a database, loads code or uses an unusual file, the agent compares the operation with these messages. If one of them decided it, the finding belongs to that request, with its address and its login. What the program had done before anybody asked, or for somebody who may ask for it, is its own habit and is not blamed on a client that names it later. Whoever changes a query and runs it again sent an older version of it before, and that older version is not blamed for the new one.
 
-**A script may be stored first and run later.** One request saves the script of a job, and another one runs it. When a script or a template runs, the agent therefore also looks through the messages that came before. The script belongs to whoever sent it, and what it does is judged by his login. It may have come in a ZIP archive, also in one within another. The agent opens such an archive only when a script runs that no message explains.
+**A script may be stored first and run later.** One request saves the script of a job, and another one runs it. When a script or a template runs, the agent therefore also looks through the messages that came before. The script belongs to whoever sent it, and what it does is judged by his login. It may have changed since: people try a script in the browser and put it into a file with a line more or less. When most of the script and its order are the same, it still counts as his. It may have come in a ZIP archive, also in one within another. The agent opens such an archive only when a script runs that no message explains.
 
 **When several people sent the same text, the one who asked for the most answers for it.** If the agent would block because of him, it first looks whether somebody who is logged in wrote the same. A saved piece of a query, an address or a path only has to be the same text. In a script she must also have written what stands around it, so whoever fills in a place in her script answers for that himself.
 

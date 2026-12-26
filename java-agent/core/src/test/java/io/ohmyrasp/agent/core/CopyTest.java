@@ -1,0 +1,197 @@
+package io.ohmyrasp.agent.core;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.UnaryOperator;
+import org.junit.jupiter.api.Test;
+
+/**
+ * A script that somebody sends is the same script when the program writes it in another way, or puts something of its own around it. So
+ * whoever may run a script may do that in every product, and whoever may not is stopped in every product.
+ */
+class CopyTest {
+  /** What products do with a script before they run it. */
+  private static final Map<String, UnaryOperator<String>> WRAPS = new LinkedHashMap<>();
+
+  static {
+    WRAPS.put("a function around it", script -> "function run() {\n" + script + "\n}");
+    WRAPS.put("a function that begins in its first line", script -> "function run(msg) {" + script + "\n}");
+    WRAPS.put("a function, with the script further in", script -> "// Made by the shop. Do not change this file, it is written again each time.\nfunction run(msg, metadata, type) {\n    " + script.replace("\n", "\n    ") + "\n}\nrun(load(), {}, 'order');\n");
+    WRAPS.put("something before each line", script -> "import shop.Tools;\nimport shop.orders.*;\n\n\t" + script.replace("\n", "\n\t"));
+    WRAPS.put("a sandbox that writes it anew", script -> "var run = function (msg) {\n  " + script.replace("; ", ";\n    ").replace("{ ", "{\n      ").replace(" }", "\n    }").replace("\n", "\n  ") + "\n};\nrun(5);");
+    WRAPS.put("a try around it", script -> "try {\n\t" + script + " \n} catch (e) {\n\tlog(e);\n}");
+  }
+
+  private static List<String> scripts() throws IOException {
+    var scripts = new ArrayList<String>();
+    for (String each : Files.readString(Path.of("src", "test", "resources", "texts.txt")).split("(?m)^== ")) {
+      if (each.startsWith("SCRIPT\n")) scripts.add(each.substring(7).strip());
+    }
+    return scripts;
+  }
+
+  private static Seen by(Seen seen, Request.Caller caller) {
+    return caller == Request.Caller.LET_IN ? seen.byUser() : caller == Request.Caller.STRANGER ? seen.byStranger() : caller == Request.Caller.PEER ? seen.byPeer() : seen;
+  }
+
+  @Test
+  void aScriptIsTheSameWhateverStandsAroundIt() throws IOException {
+    var differences = new ArrayList<String>();
+    for (String script : scripts()) {
+      for (Request.Caller caller : Request.Caller.values()) {
+        Verdict plain = by(Seen.script(script).sends("form script", script), caller).judged();
+        WRAPS.forEach((name, wrap) -> {
+          // Of somebody whom nobody knows, a piece in a line of the program is no script.
+          if (name.endsWith("in its first line") && caller != Request.Caller.LET_IN && caller != Request.Caller.STRANGER) return;
+          Verdict there = by(Seen.script(wrap.apply(script)).sends("form script", script), caller).judged();
+          if (there.action() != plain.action() || there.choice() != plain.choice()) differences.add(caller + ", " + name + ": " + there.action() + " " + there.choice() + " [" + there.part() + "], alone " + plain.action() + "\n" + wrap.apply(script));
+        });
+      }
+    }
+    differences.stream().limit(12).forEach(System.err::println);
+    assertEquals(0, differences.size());
+  }
+
+  private static final String[] FIRST = {"def total = orders.findAll { it.price > 10 }", "log.info(\"${total.size()} orders\")", "for (order in total) {", "  order.done(new Date())", "}", "mail.send('kim@shop.example', total)"};
+
+  private static String lines(String... lines) {
+    return String.join("\n", lines) + "\n";
+  }
+
+  /** People try a script in the browser, and then they put it where the product finds it, with a line more or less. */
+  @Test
+  void aScriptMayHaveChangedSinceSomebodySentIt() {
+    String script = lines(FIRST);
+    var versions = new ArrayList<String>();
+    for (int line = 0; line < FIRST.length; line++) {
+      String[] other = FIRST.clone();
+      if (line != 4) {
+        other[line] = other[line].replace("total", "sums").replace("orders", "goods").replace("order", "each");
+        versions.add(lines(other));
+      }
+      var more = new ArrayList<>(List.of(FIRST));
+      more.add(line, "print('step')");
+      versions.add(lines(more.toArray(String[]::new)));
+      if (line == 2 || line == 4) continue;
+      var less = new ArrayList<>(List.of(FIRST));
+      less.remove(line);
+      versions.add(lines(less.toArray(String[]::new)));
+    }
+    for (String sent : versions) {
+      Seen.script(script).sends("form script", sent).byUser().isRecorded(Choice.WRITE_CODE);
+      Seen.script(script).sends("form script", sent).byStranger().isBlocked(Choice.WRITE_CODE);
+      Seen.script(sent).sends("form script", script).byUser().isRecorded(Choice.WRITE_CODE);
+      Seen.script(sent).sends("form script", script).byStranger().isBlocked(Choice.WRITE_CODE);
+    }
+  }
+
+  private static final String PIPELINE = """
+      pipeline {
+        agent any
+        options { timestamps() }
+        stages {
+          stage('Build') {
+            steps { sh './gradlew clean build' }
+          }
+          stage('Tidy') { steps { sh '''git clean -fdx
+      git gc --auto
+      ./tidy.sh''' } }
+        }
+      }
+      """;
+  private static final String BACKUP = """
+      #!/bin/bash -e
+      cd /srv/shop
+      tar -czf /srv/backup/shop-$(date +%F).tgz data
+      find /srv/backup -name '*.tgz' -mtime +30 -delete
+      echo all done
+      """;
+
+  /** What somebody may have typed in the browser before {@code script} came out of a file. */
+  private static List<String> versions(String script, String first, String last, String more, String comment) {
+    var lines = new ArrayList<>(List.of(script.split("\n")));
+    var versions = new ArrayList<String>(List.of(script, comment + "\n" + script, script + "\n" + script));
+    for (int changed = 0; changed < 5; changed++) {
+      var other = new ArrayList<>(lines);
+      if (changed == 0) other.set(0, first);
+      if (changed == 1) other.set(lines.size() - 1, last);
+      if (changed == 2) other.add(3, more);
+      if (changed == 3) other.remove(2);
+      if (changed == 4) other.remove(lines.size() - 1);
+      versions.add(String.join("\n", other) + "\n");
+    }
+    for (String each : List.copyOf(versions)) versions.add(each.replace("\n", "\r\n"));
+    return versions;
+  }
+
+  @Test
+  void peopleTryAScriptInTheBrowserAndPutItIntoAFileThen() {
+    for (String typed : versions(PIPELINE, "node {", "// end", "  environment { SHOP = 'http://shop.example' }", "// tried on Friday")) {
+      Seen.script(PIPELINE).sends("form script", typed).byUser().isRecorded(Choice.WRITE_CODE);
+      Seen.script(PIPELINE).sends("form script", typed).byStranger().isBlocked(Choice.WRITE_CODE);
+    }
+    for (String typed : versions(BACKUP, "#!/bin/sh", "echo ready", "mkdir -p /srv/backup", "# tried on Friday")) {
+      Seen.start("/bin/bash", "-c", BACKUP).sends("form script", typed).byUser().isRecorded(Choice.RUN_SCRIPT);
+      Seen.start("/bin/bash", "-c", BACKUP).sends("form script", typed).byStranger().isBlocked(Choice.RUN_SCRIPT);
+      Seen.startScript(BACKUP, "/bin/bash", "/tmp/job7.sh").sends("form script", typed).byUser().isRecorded(Choice.RUN_SCRIPT);
+      Seen.startScript(BACKUP, "/bin/bash", "/tmp/job7.sh").sends("form script", typed).byStranger().isBlocked(Choice.RUN_SCRIPT);
+    }
+  }
+
+  /** Mirth Connect asks for the value of each field of a message like that. */
+  @Test
+  void anExpressionMayStandWhereTheProgramHasAPlaceForOne() {
+    for (String place : List.of("var mapping;\n\ntry {\n\tmapping = §; \n} catch (e) {\n\tmapping = '';\n}", "show(§)", "show(1, §, 2)", "rows.each { § }", "if (§) { run() }", "function f() { return §; }")) {
+      for (String own : List.of("JSON.parse(msg).name", "msg['PID']['PID.5'].toString()", "(a, b).trim()")) {
+        String script = place.replace("§", own);
+        Seen.script(script).sends("form mapping", own).byUser().isRecorded(Choice.WRITE_CODE);
+        Seen.script(script).sends("form mapping", own).byStranger().isBlocked(Choice.WRITE_CODE);
+        Seen.script(script).sends("form mapping", own).isBlocked(Choice.WRITE_CODE);
+        Seen.evaluate(Language.EXPRESSION, script).sends("form mapping", own).byUser().isBlocked(Choice.WRITE_CODE);
+      }
+      // One that ends the place and begins something else is no expression.
+      for (String own : List.of("1; JSON.parse(msg)", "1, JSON.parse(msg)", "1); JSON.parse(msg", "'a' + JSON.parse(msg")) {
+        if (!place.equals("rows.each { § }") || !own.endsWith(")")) Seen.script(place.replace("§", own)).sends("form mapping", own).byUser().isBlocked(Choice.WRITE_CODE);
+      }
+    }
+  }
+
+  /** However many places he leaves open for the program, it is still his script. */
+  @Test
+  void aScriptWithManyPlacesIsStillHis() {
+    var sent = new StringBuilder();
+    for (int i = 0; i < 2000; i++) sent.append(i % 3 == 0 ? "shop.add(${" : "shop.sum" + i + "(${").append(i).append("});\n");
+    for (String value : List.of("7", "1234")) {
+      Seen.script(sent.toString().replaceAll("\\$\\{\\d+}", value)).sends("form script", sent.toString()).byStranger().isBlocked(Choice.WRITE_CODE);
+      Seen.script(sent.toString().replaceAll("\\$\\{\\d+}", value)).sends("form script", sent.toString()).byUser().isRecorded(Choice.WRITE_CODE);
+    }
+  }
+
+  /** Whoever fills in a value may not leave his place, however much of the script he wrote that way, and whoever he is. */
+  @Test
+  void aValueIsNoScript() {
+    for (String value : List.of("\"; new Shop().close(); \"", "x\" + new Shop().close() + \"", "\"\nnew Shop().close()\n\"")) {
+      for (String script : List.of("var q = \"§\";", "var q = \"§\";\nshop.find(q);", "function run() {\n  return shop.find(\"§\");\n}", "title = \"Shop: §\"; run()")) {
+        Seen.script(script.replace("§", value)).sends("form name", value).byUser().isBlocked(Choice.WRITE_CODE);
+        // A longer text with the same in it does not make it any better.
+        Seen.script(script.replace("§", value)).sends("form name", value).sends("form note", "I like " + value + " very much").byUser().isBlocked(Choice.WRITE_CODE);
+      }
+    }
+  }
+
+  /** The text goes on in a script of its own, with tags in the texts that it prints. */
+  @Test
+  void aScriptThatPrintsAPageIsNoPage() {
+    for (String script : List.of("out.println(\"<b>it's ${new Date().year + 1900}</b>\")", "println \"<td>${user.name.trim()}</td>\"", "def xml = \"<order><id>${UUID.randomUUID()}</id></order>\"\nxml.trim()")) {
+      Seen.script("import shop.Tools\n" + script + "\n").sends("form script", script).byUser().isRecorded(Choice.WRITE_CODE);
+      Seen.script("import shop.Tools\n" + script + "\n").sends("form script", script).byStranger().isBlocked(Choice.WRITE_CODE);
+    }
+  }
+}

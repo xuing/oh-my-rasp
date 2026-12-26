@@ -122,7 +122,7 @@ final class Arrival extends Sent {
 
   /** Whether the client goes on with a WebSocket after this. */
   synchronized boolean opensSocket() {
-    return isWhole() && end.opensSocket();
+    return opening == null && isWhole() && end.opensSocket();
   }
 
   /** The request up to its body. */
@@ -425,6 +425,7 @@ final class Arrival extends Sent {
   }
 
   private Caller known() {
+    if (opening != null && connection.isLetIn) return Caller.LET_IN;
     Caller last = answered != null ? answered : known;
     return last == null ? Caller.NOT_KNOWN : last;
   }

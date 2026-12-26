@@ -25,11 +25,6 @@ final class Hash {
     return hashes;
   }
 
-  /** @param length less than 64 */
-  static long between(long[] beginnings, int from, int length) {
-    return beginnings[from + length] - beginnings[from] * POWERS[length];
-  }
-
   /** The hash of what stands between {@code from} and {@code to}. */
   static long of(String text, int from, int to) {
     long hash = 0;
@@ -63,6 +58,7 @@ final class Hash {
   }
 
   static long power(int exponent) {
+    if (exponent < POWERS.length) return POWERS[exponent];
     long power = 1;
     long square = BASE;
     for (int left = exponent; left > 0; left >>= 1, square *= square) if ((left & 1) != 0) power *= square;

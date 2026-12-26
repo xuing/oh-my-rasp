@@ -81,7 +81,9 @@ abstract class Sent implements Request {
     return bytes.length > 1 && Written.textIn(bytes) == null;
   }
 
+  /** The names in an archive stand in it as they are. They count for what is unpacked, and that is looked after where it is unpacked. */
   private static void addTexts(Written written, byte[] bytes) {
+    if (Unpacking.isArchive(bytes, 0)) return;
     for (String text : Strings.in(bytes, Math.min(bytes.length, MOST_UNKNOWN))) written.addMessage(text);
   }
 
