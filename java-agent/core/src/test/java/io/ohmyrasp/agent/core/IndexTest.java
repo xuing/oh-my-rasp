@@ -35,6 +35,26 @@ class IndexTest {
     assertEquals(List.of("p: QUICK BROWN fox JUMPS OVER the lazy DOG"), found("QUICK BROWN fox JUMPS OVER the lazy DOG", Look.PIECES));
   }
 
+  /** Somebody else may fill in a place that he left open, and say there what he said in another place. */
+  @Test
+  void whoeverWroteAScriptAlsoWroteWhatStandsBesideEachPieceOfIt() {
+    index.add("body", "steps:\n    cd /srv/shop; id\n    ping -c 1 ${host}\n    date\n");
+    index.ready();
+    String script = "cd /srv/shop; id\nping -c 1 10.0.0.7; id\ndate\n";
+    int first = script.indexOf("; id");
+    int second = script.lastIndexOf("; id");
+    int date = script.indexOf("date");
+    assertTrue(index.explains(script, first, first + 4));
+    assertTrue(index.explains(script, 0, first + 4));
+    assertTrue(index.explains(script, date, date + 4));
+    assertFalse(index.explains(script, second, second + 4));
+    assertFalse(index.explains(script, 0, script.length()));
+    // Nobody compares so many lines with everything that he sent.
+    String many = "date\n".repeat(2_000);
+    assertTrue(index.explains(many, 0, 5_000));
+    assertFalse(index.explains(many, 0, 10_000));
+  }
+
   @Test
   void aValueOfAnyLengthIsFound() {
     String longest = "z" + "7 or 2=2 ".repeat(20);

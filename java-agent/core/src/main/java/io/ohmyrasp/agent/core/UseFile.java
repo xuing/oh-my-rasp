@@ -220,9 +220,22 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
     return content != null && KnownAttack.isChartThatStartsAProgram(content);
   }
 
+  /** Who writes about a script in a sentence did not write it. */
+  @Override
+  public boolean mayBePicked(int index, String text, Part part) {
+    return !(isCode(index) && !isPage() && part.isMentioned(text, "")) && Operation.super.mayBePicked(index, text, part);
+  }
+
   @Override
   public Look look(int index) {
     return isCode(index) ? Look.VALUES : isKept() ? Look.STRETCHES : Look.PIECES;
+  }
+
+  /** Many programs write a script into a file with a new name each time. What is in there says what it does, unless the place does. */
+  @Override
+  public Object shape() {
+    boolean isAnywhere = content != null && !isPage() && !Places.isMachines(path) && !Places.isSystemScript(path) && !Places.climbs(path);
+    return isAnywhere ? new UseFile("", use, kept, content) : this;
   }
 
   @Override

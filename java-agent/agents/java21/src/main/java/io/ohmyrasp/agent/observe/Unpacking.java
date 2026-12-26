@@ -1,9 +1,12 @@
 package io.ohmyrasp.agent.observe;
 
+import io.ohmyrasp.agent.core.Written;
 import io.ohmyrasp.agent.file.HostFileSystem;
 import io.ohmyrasp.agent.hook.ServedRequest;
+import io.ohmyrasp.agent.http.Packed;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import io.ohmyrasp.agent.util.ThreadMark;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
@@ -12,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystem;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.Enumeration;
 import java.util.List;
@@ -19,6 +23,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import java.util.zip.ZipInputStream;
 
 /**
  * An archive that a thread is unpacking, and the member at which it is. The names in there are the word of whoever made the
@@ -28,6 +33,10 @@ import java.util.zip.ZipFile;
 public final class Unpacking {
   /** To write what is in a member, a program loads classes out of fewer archives than this. */
   private static final int KEPT = 8;
+  /** An archive with the parts of a product may hold others. */
+  private static final int DEEPEST = 3;
+  /** To open one is as much work as to unpack so many bytes. */
+  private static final int OPENING = 1 << 10;
   /** How an archive begins, a class or a library of macOS for several machines, one for a single machine, and one of Linux. */
   private static final Set<Integer> CODE = Set.of(0x504B0304, 0xCAFEBABE, 0xCFFAEDFE, 0x7F454C46);
   /** And one of Windows, with the first half. */
@@ -190,6 +199,54 @@ public final class Unpacking {
   /** What the program puts into {@code file} begins with {@code bytes}. When it is code, whoever sent the archive sent that as well. */
   void fills(String file, byte[] bytes, int from, int count) {
     if (isCode(file, bytes, from, count) && sender() instanceof SentFile sent) sent.unpacks(SentFile.place(new File(file)));
+  }
+
+  /**
+   * The texts in the archives that {@code body} is, or that stand in there as files of a form, and in the archives in those. A
+   * small archive can hold very much, or hold nothing and take long to read. So what is read and what comes out counts, and there
+   * is room for as much more than the body as a message may have.
+   */
+  static List<String> texts(byte[] body) {
+    var texts = new ArrayList<String>();
+    int left = Arrival.MOST + body.length;
+    ThreadMark entered = AgentOwnIo.enter();
+    try {
+      for (int at = 0; at < body.length && left > 0; at++) if (isArchive(body, at) && isContent(body, at)) left = addTexts(body, at, left, DEEPEST, texts);
+    } finally {
+      AgentOwnIo.exit(entered);
+    }
+    return texts;
+  }
+
+  /** @return how many bytes may still be read or unpacked */
+  private static int addTexts(byte[] bytes, int from, int most, int depth, List<String> texts) {
+    int left = most - OPENING;
+    var packed = new ByteArrayInputStream(bytes, from, bytes.length - from);
+    try (var archive = new ZipInputStream(packed)) {
+      while (left > 0 && archive.getNextEntry() != null) {
+        byte[] member = Packed.read(archive, left);
+        left -= member.length;
+        String text = Written.textIn(member);
+        if (text != null) texts.add(text);
+        else if (depth > 1 && isArchive(member, 0)) left = addTexts(member, 0, left, depth - 1, texts);
+      }
+    } catch (IOException | RuntimeException notAllOfItIsThere) {
+      // What could be read so far has to do.
+    }
+    return left - (bytes.length - from - packed.available());
+  }
+
+  private static boolean isArchive(byte[] bytes, int at) {
+    return bytes.length - at > 4 && bytes[at] == 'P' && bytes[at + 1] == 'K' && bytes[at + 2] == 3 && bytes[at + 3] == 4;
+  }
+
+  /** Whether the body begins at {@code at}, or a part of a form after the empty line below its headers. */
+  private static boolean isContent(byte[] body, int at) {
+    return at == 0 || endsLine(body, at) && (endsLine(body, at - 1) || body[at - 2] == '\r' && endsLine(body, at - 2));
+  }
+
+  private static boolean endsLine(byte[] body, int at) {
+    return at > 1 && body[at - 1] == '\n';
   }
 
   /** Whether a program may run it. Java also reads an archive that has something else in front, so its name counts, too. */

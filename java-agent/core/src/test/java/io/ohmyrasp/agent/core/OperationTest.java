@@ -33,11 +33,17 @@ class OperationTest {
     assertTrue(file("shop/../../report.txt", Use.READ).isKept());
   }
 
-  /** A program makes a query or a page for the one it serves. Without this, everybody who sent the same word would be suspected. */
+  /** People write scripts and templates once, and a program runs them for others from then on. */
+  @Test
+  void whatPeopleKeepInAProductMayComeFromAnEarlierRequest() {
+    for (Language language : List.of(Language.TEMPLATE, Language.TEMPLATE_DOUBLED, Language.SCRIPT, Language.JAVA)) assertTrue(new Evaluate("Hello ${user.name}", language).isKept(), language.toString());
+  }
+
+  /** A program makes a query or a condition for the one it serves. Without this, everybody who sent the same word would be suspected. */
   @Test
   void whatAProgramMakesForARequestBelongsToThatRequest() {
     assertFalse(new Query("select 1", Language.SQL).isKept());
-    assertFalse(new Evaluate("Hello ${user.name}", Language.TEMPLATE).isKept());
+    assertFalse(new Evaluate("user.name", Language.EXPRESSION).isKept());
     assertFalse(new Create("java.util.Date").isKept());
     assertFalse(file("/srv/shop/report.txt", Use.READ).isKept());
   }
@@ -69,6 +75,29 @@ class OperationTest {
     assertNotEquals(new Connect("http://example.com/a", "10.0.0.5", true).shape(), new Connect("http://example.com/a", "10.0.0.6", true).shape());
     assertEquals(new Create("java.util.Date").shape(), new Create("java.util.Date").shape());
     assertNotEquals(new Create("java.util.Date").shape(), new Create("java.util.Locale").shape());
+  }
+
+  /** A build server writes its script into a new file each time. What is in there is still the same. */
+  @Test
+  void aScriptIsKnownByWhatIsInIt() {
+    String script = "npm ci\nnpm test";
+    Object known = new Start(List.of("sh", "-xe", "/tmp/build17.sh"), List.of(), script).shape();
+    assertEquals(known, new Start(List.of("sh", "-xe", "/tmp/build18.sh"), List.of(), script).shape());
+    assertNotEquals(known, new Start(List.of("sh", "-xe", "/tmp/build17.sh"), List.of(), script + "\nid").shape());
+    assertNotEquals(known, new Start(List.of("sh", "/tmp/build17.sh"), List.of(), script).shape());
+    assertNotEquals(known, new Start(List.of("sh", "-xe", "/tmp/build17.sh"), List.of("PATH=/tmp"), script).shape());
+    // Of two files we read one.
+    assertNotEquals(new Start(List.of("sh", "-c", "./a17.sh; ./b.sh"), List.of(), script).shape(), new Start(List.of("sh", "-c", "./a18.sh; ./b.sh"), List.of(), script).shape());
+    // Nobody read these.
+    assertNotEquals(new Start(List.of("sh", "/tmp/build17.sh"), List.of(), null).shape(), new Start(List.of("sh", "/tmp/build18.sh"), List.of(), null).shape());
+    assertEquals(written("/tmp/build17.sh", script), written("/tmp/more/build18.sh", script));
+    assertNotEquals(written("/tmp/build17.sh", script), written("/tmp/build17.sh", script + "\nid"));
+    for (String place : List.of("/etc/cron.daily/a.sh", "/home/kim/.bashrc", "shop/../../a.sh")) assertNotEquals(written(place, script), written("/tmp/build17.sh", script), place);
+    assertNotEquals(written("/srv/shop/a.jsp", "<%= 1 %>"), written("/srv/shop/b.jsp", "<%= 1 %>"));
+  }
+
+  private static Object written(String path, String text) {
+    return new UseFile(path, Use.WRITE, path.endsWith(".jsp") ? Kept.TO_RUN : Kept.NOT_KNOWN, text).shape();
   }
 
   /** A word is in the code of most programs, so it is the program's own only where the running method holds it. A whole query is not. */
