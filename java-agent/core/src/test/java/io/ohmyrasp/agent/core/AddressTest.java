@@ -254,7 +254,7 @@ class AddressTest {
   void whoeverWritesAboutAnAddressDidNotSendTheProgramToAnotherOne() {
     for (String url : List.of("http://localhost:8080/images/logo.png", "http://10.0.0.7:8080/images/logo.png")) {
       String server = url.substring(0, url.indexOf("/images"));
-      for (String text : List.of("why does §/api return 404?", "see §/api, it is broken", "is §/images/big.png too large?")) connect(url).isNotBlamedOn(text.replace("§", server));
+      for (String text : List.of("why does §/api return 404?", "see §/api, it is broken", "is §/images/big.png too large?", "what is in §/images please")) connect(url).isNotBlamedOn(text.replace("§", server));
       // This is the address, or a server without a page, or an address and nothing else.
       for (String text : List.of("please show me §/images/logo.png again", "ask § for its pages", "I asked §. It said nothing", "§/api", "§")) {
         connect(url).sends("form text", text.replace("§", server)).byStranger().isBlocked(url.contains("local") ? Choice.CONNECT_INSIDE : Choice.CONNECT_PRIVATE);

@@ -196,8 +196,8 @@ public final class Judge {
         // One part of a product may finish what the other began. And a product may ask people for a piece, and know where it belongs.
         boolean isPlaced = operation instanceof Query query ? query.isPattern(part) : operation instanceof Evaluate code && code.isPlaced(part);
         if (!operation.isAll(text, part)) yield isPeer && isHere || letIn && isPlaced ? Action.RECORD : Action.BLOCK;
-        // Whoever speaks the protocol of a database does nothing else.
-        if (isQuestion && isPeer) yield Action.ALLOW;
+        // Whoever speaks the protocol of a database does nothing else, and one part of a server sends the others what they run.
+        if (isPeer && (choice == Choice.QUERY_GRAMMAR || operation instanceof Load)) yield Action.ALLOW;
         // The members of a cluster hand each other their work.
         yield letIn || isPeer && request != null && request.from() != Request.From.FAR || isQuestion && !isStranger ? Action.RECORD : Action.BLOCK;
       }

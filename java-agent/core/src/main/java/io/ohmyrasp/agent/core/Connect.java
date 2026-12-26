@@ -58,6 +58,11 @@ public record Connect(String url, String address, boolean redirected) implements
     return redirected && !Address.isInside(host) && !Address.isPrivate(host) || Address.choosesProtocol(url, part) || Address.isHosters(Address.destination(url, address)) || Address.hasPath(url, part);
   }
 
+  @Override
+  public boolean mayBePicked(int index, String text, Part part) {
+    return Operation.super.mayBePicked(index, text, part) && !Address.isAboutAnother(url, part);
+  }
+
   /** What is asked there, from the first slash on, without the question. It is empty for the page that a server begins with. */
   public String page() {
     int from = url.indexOf('/', url.indexOf("//") + 2);
