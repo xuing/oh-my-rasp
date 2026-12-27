@@ -236,7 +236,8 @@ def render_top_readme(vulhub: int) -> str:
     w("- **Load.** shirudo checks the signature, measures the load and puts the JAR into `/run/shirudo-java`, sealed. "
       "Its agent installs the shield in each JVM that it reaches. A request that a JVM is answering at that moment "
       "goes on unwatched, and the next one is checked.")
-    w("- **Upgrade.** The old release goes out and the new one comes in, within about two seconds in a small application. "
+    w("- **Upgrade.** The old release goes out and the new one comes in. In a small application that takes about one second on Java 17 and later. "
+      "On Java 8 and 11 it takes up to three seconds, and up to seven while the application is busy, and a little longer for each further upgrade of the same JVM. "
       "In between, the JVM runs without protection. The JVM keeps the classes of the old release until it ends, which "
       "takes about 5 MB for each release.")
     w("- **Unload.** The hooks do nothing from the first moment on. Then the changed classes get their own bytes back and "
