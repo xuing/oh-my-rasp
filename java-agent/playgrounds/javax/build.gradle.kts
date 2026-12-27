@@ -2,19 +2,11 @@ plugins {
     war
 }
 
-// One WAR for Tomcat 8.5 and 9 on every Java version that the agent is tested on. playgrounds/jakarta compiles the same
-// sources for Tomcat 10 and later.
 dependencies {
-    providedCompile("javax.servlet:javax.servlet-api:3.1.0")
-    implementation("com.h2database:h2:2.1.214")
+    providedCompile("javax.servlet:javax.servlet-api:4.0.1")
+    implementation("com.h2database:h2:2.6.260")
     implementation("org.apache.velocity:velocity-engine-core:2.5")
-    implementation("org.springframework:spring-expression:5.3.39")
+    implementation("org.springframework:spring-expression:7.1.1")
 }
 
-tasks.withType<JavaCompile>().configureEach {
-    options.release.set(8)
-}
-
-tasks.war {
-    archiveFileName.set("playground-javax.war")
-}
+apply(from = "../compatibility.gradle.kts")

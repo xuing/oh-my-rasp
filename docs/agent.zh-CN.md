@@ -256,6 +256,8 @@ hook 内部的故障绝不会影响应用：这次调用会照常继续，就像
 
 靶场是一个 Servlet，每个地址都直接拿请求带来的内容做一件危险的事：打开文件、启动程序、发送查询。`/rasp/ui` 为每个地址列出一个攻击和一个正常请求，内容来自 [`cases.json`](../java-agent/playgrounds/javax/src/main/webapp/cases.json)。攻击文本不能写在 Servlet 的代码里，因为 Agent 会把程序里的文本当成程序自己的。源码在 `playgrounds/javax`，`playgrounds/jakarta` 把同一份源码编译给 Tomcat 10 及以后的版本。
 
+Compose 使用文件名以 `-jdk25.war` 结尾的包。跨 JDK 测试从同一份源码构建兼容包，依赖版本见 [compatibility.gradle.kts](../java-agent/playgrounds/compatibility.gradle.kts)。在 `java-agent/` 下运行 `playgrounds/check.sh`，可以验证两种包的正常数据库查询、表达式求值和模板渲染。
+
 受保护容器把事件写入 `logs/tomcat{9,10,11}-protected/events.jsonl`。[`docker-compose.daemon.yml`](../java-agent/docker-compose.daemon.yml) 将 Tomcat 11（`18090`）与宿主机守护进程控制台（`7070`）通过共享 spool/控制卷组合运行。
 
 `java-agent/acceptance/` 中的端到端验证脚本：

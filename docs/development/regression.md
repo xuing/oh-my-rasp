@@ -24,6 +24,16 @@ only the observation, so what real programs did is recorded once and judged agai
 `scripts/gates.py` knows the first three as the gate `judgement` and the live check as the slow gate `live`. The gate
 `vulnerabilities` checks the cards against the tests they name.
 
+## Updating the examples
+
+A change confined to the two playground `build.gradle.kts` files runs the `playground` workflow in place of the
+Java agent and live suites. The workflow starts both JDK 25 WARs on the three Tomcat lines used by Compose and
+both compatibility WARs on Java 8. It checks a query, an expression and a template against their expected answers.
+Run `java-agent/playgrounds/check.sh` locally. The regular nightly Tomcat suite still covers the wider JDK matrix.
+
+The servlet probes have their own API dependencies in `stageServletProbe`. Changes to shared Gradle configuration,
+the compatibility script or Java sources still select the wider checks, even alongside an example dependency update.
+
 ## The files
 
 - `java-agent/corpus/ordinary/<application>.jsonl.gz`, `everyday/<product>.jsonl.gz` and

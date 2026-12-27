@@ -14,6 +14,9 @@ on:
       - "scripts/vulhub_runner.py"
       - ".github/workflows/live.yml"
       - ".github/workflows/live-prepare.yml"
+      # These two builds supply the examples only. playground.yml starts the WARs.
+      - "!java-agent/playgrounds/javax/build.gradle.kts"
+      - "!java-agent/playgrounds/jakarta/build.gradle.kts"
   schedule:
     # Run nightly at 03:37 UTC
     - cron: "37 3 * * *"
