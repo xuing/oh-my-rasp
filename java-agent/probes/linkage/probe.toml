@@ -1,0 +1,8 @@
+# Windows has classes of its own that the hook tables name.
+windows = true
+
+# ASM's analysis of a method, which the agent JAR does not hold.
+[[fixture]]
+flag = "--asm"
+path = "build/linkage-probe"
+gradle = ":stageLinkageProbe"

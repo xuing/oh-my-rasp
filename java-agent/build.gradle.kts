@@ -208,6 +208,13 @@ tasks.register<Sync>("stageElasticLz4Probe") {
     into(layout.buildDirectory.dir("elastic-lz4-probe"))
 }
 
+// ASM's analysis, with which probes/linkage verifies the classes of the platform that the agent rewrites. It runs outside the agent.
+tasks.register<Sync>("stageLinkageProbe") {
+    val analysis = rootProject.dependencies.create("org.ow2.asm:asm-analysis:9.11.1")
+    from(rootProject.configurations.detachedConfiguration(analysis))
+    into(layout.buildDirectory.dir("linkage-probe"))
+}
+
 // Real library versions the agent hooks. probes/hook-targets reads them as ZIP entries and loads none of them.
 // The list is probes/hook-targets/libraries.toml: one [[library]] per module, its group, artifact and
 // versions each on one line. Parsed here at configuration time, so the file is a configuration-cache input.

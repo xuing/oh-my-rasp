@@ -83,7 +83,7 @@ public final class LinkageCheck {
     System.exit(failures == 0 ? 0 : 1);
   }
 
-  private static byte[] read(InputStream in) throws java.io.IOException {
+  static byte[] read(InputStream in) throws java.io.IOException {
     try {
       ByteArrayOutputStream out = new ByteArrayOutputStream();
       byte[] buffer = new byte[8192];
@@ -195,6 +195,13 @@ public final class LinkageCheck {
       if (handle.getTag() <= Opcodes.H_PUTSTATIC) field(user, handle.getOwner(), handle.getName(), handle.getDesc());
       else method(user, handle.getOwner(), handle.getName(), handle.getDesc());
     }
+  }
+
+  /** What this one class names and the running JDK does not show. */
+  static Set<String> unresolved(String name, byte[] bytes) {
+    missing.clear();
+    scan(name, bytes);
+    return new TreeSet<String>(missing.keySet());
   }
 
   private static void scan(final String user, byte[] bytes) {
