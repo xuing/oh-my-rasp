@@ -20,7 +20,7 @@ import java.util.Set;
 final class RequestScope {
   private static final ThreadLocal<RequestScope> CURRENT = new ThreadLocal<>();
   /** What is known of requests that the program answers later, in another thread. */
-  private static final WeakOwners<RequestContext> LATER = new WeakOwners<>();
+  static final WeakOwners<RequestContext> LATER = new WeakOwners<>();
   /** No program wraps a request as often as this. */
   private static final int DEEPEST = 32;
 
@@ -28,6 +28,7 @@ final class RequestScope {
   final Object request;
   final Object response;
   final RequestContext context;
+  private final int endings = HookActivation.endings();
   /** The answer as far as it is written, or null while the program has written nothing. */
   ResponseHooks.Answer answer;
   /** What a model was told about this request, or null. */
@@ -56,6 +57,11 @@ final class RequestScope {
     same.add(request);
   }
 
+  /** Whether the agent saw all of it. It may have been taken out and put in again meanwhile, and missed a piece of the body or of the answer. */
+  boolean isWhole() {
+    return endings == HookActivation.endings();
+  }
+
   /** The request that this thread serves, or null. */
   static RequestScope current() {
     return CURRENT.get();
@@ -71,7 +77,7 @@ final class RequestScope {
   void end() {
     CURRENT.remove();
     ServedRequest.SCOPES.remove(Thread.currentThread());
-    if (Boolean.TRUE.equals(Ask.of(request, "isAsyncStarted"))) LATER.put(request, context);
+    if (isWhole() && Boolean.TRUE.equals(Ask.of(request, "isAsyncStarted"))) LATER.put(request, context);
   }
 
   private static RequestContext contextOf(Object request) {

@@ -2,6 +2,7 @@ package io.ohmyrasp.agent;
 
 import io.ohmyrasp.agent.hookmiss.HookMisses;
 import java.io.File;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -67,11 +68,31 @@ public final class BootstrapAgentFailureMain {
     final boolean enumerationFailsOnce = scenario.equals("again-after-begin-failure");
     final AtomicInteger enumerationCalls = new AtomicInteger();
     final boolean loadsAMiss = scenario.startsWith("miss-");
-    // The start fails after it retransformed one class, so that its undo retransforms it again: the undo's call is
+    // The start fails after it retransformed classes, so that its undo retransforms them again: the undo's call is
     // held until the threads of ours are gone, or 3 s have passed, and what was still alive is recorded.
     final boolean retransformThenFails = scenario.equals("fails-after-retransform");
     final AtomicInteger retransforms = new AtomicInteger();
-    final AtomicInteger modifiableAsked = new AtomicInteger();
+    if (retransformThenFails) {
+      System.setErr(new java.io.PrintStream(new java.io.ByteArrayOutputStream()) {
+        @Override
+        public void println(String line) {
+          if (line.startsWith("[OHMYRASP] agent started")) throw new IllegalStateException("the application's standard error refuses the banner");
+        }
+      });
+    }
+    if (scenario.equals("again-after-runtime-failure")) {
+      // The settings cannot be read the first time.
+      System.setProperties(new java.util.Properties(System.getProperties()) {
+        private boolean isOver;
+
+        @Override
+        public String getProperty(String key) {
+          if (isOver || !key.equals("ohmyrasp.standalone")) return super.getProperty(key);
+          isOver = true;
+          throw new IllegalStateException("the program refuses to say its settings");
+        }
+      });
+    }
     final String[] aliveDuringUndoRetransform = {""};
     final ClassLoader application = new ClassLoader(null) {};
     Instrumentation instrumentation =
@@ -104,12 +125,18 @@ public final class BootstrapAgentFailureMain {
                         : new Class<?>[0];
                   }
                   case "isModifiableClass" -> {
-                    if (retransformThenFails && modifiableAsked.incrementAndGet() > 1) {
-                      throw new UnsupportedOperationException("modifiability cannot be read");
-                    }
                     return Boolean.valueOf(retransformThenFails);
                   }
                   case "retransformClasses" -> {
+                    for (Class<?> each : (Class<?>[]) arguments[0]) {
+                      try (InputStream file = Object.class.getResourceAsStream("/" + each.getName().replace('.', '/') + ".class")) {
+                        for (ClassFileTransformer transformer : List.copyOf(registered)) {
+                          transformer.transform(null, each.getName().replace('.', '/'), each, null, file.readAllBytes());
+                        }
+                      } catch (Exception e) {
+                        throw new IllegalStateException(e);
+                      }
+                    }
                     if (retransforms.incrementAndGet() == 2) {
                       long give = System.nanoTime() + 3_000_000_000L;
                       TreeSet<String> alive = ourThreads();
@@ -164,9 +191,9 @@ public final class BootstrapAgentFailureMain {
       String second = first.startsWith("threw ") ? start(instrumentation, jar) : "the first start did not fail: " + first;
       String third = second.equals("started") ? start(instrumentation, jar) : "second did not start: " + second;
       ended = second + " + " + third;
-    } else if (scenario.equals("again-after-begin-failure")) {
-      // The first start fails after starting runtime/logger/transformer and rolls back cleanly;
-      // a subsequent healthy start succeeds and starts fresh threads.
+    } else if (scenario.equals("again-after-begin-failure") || scenario.equals("again-after-runtime-failure")) {
+      // The first start fails after starting runtime/logger/transformer, or while the runtime starts, and rolls back
+      // cleanly; a subsequent healthy start succeeds and starts fresh threads.
       String first = start(instrumentation, jar);
       ended = first.startsWith("threw ") ? start(instrumentation, jar) : "the first start did not fail: " + first;
     } else {
@@ -196,7 +223,7 @@ public final class BootstrapAgentFailureMain {
 
   private static String start(Instrumentation instrumentation, File jar) {
     try {
-      BootstrapAgent.start("", instrumentation, jar);
+      BootstrapAgent.start("", instrumentation, jar, false);
       return "started";
     } catch (Throwable failure) {
       Throwable root = failure;

@@ -25,7 +25,7 @@ val jdk9: SourceSet by sourceSets.creating
 val jdk8Api: SourceSet by sourceSets.creating
 dependencies {
     compileOnly(jdk8Api.output)
-    "jdk9Implementation"("org.ow2.asm:asm:9.11.1")
+    "jdk9Implementation"("org.ow2.asm:asm-commons:9.11.1")
 }
 
 tasks.withType<JavaCompile>().configureEach {

@@ -31,8 +31,7 @@ import rule_catalogue  # noqa: E402
 
 PACKAGE = "ohmyrasp"
 JAR = f"{PACKAGE}.jar"
-OPTION = f"-javaagent:/run/shirudo-java/{JAR}"  # what shirudo adds to JAVA_TOOL_OPTIONS
-JAVA8_OPTIONS_LIMIT = 1024  # bytes of JAVA_TOOL_OPTIONS an OpenJDK 8 reads (JDK-8288483)
+AGENT_OPTION = "-javaagent:/run/shirudo-java/java-agent.jar"  # shirudo's own agent, which runs every shield
 REPO_URL = "https://github.com/xuing/oh-my-rasp"
 
 
@@ -79,25 +78,36 @@ def render_active_section(w) -> None:
       "`OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap "
       "classpath has been appended`. It is the JVM's notice that class-data sharing is limited, not an error.")
     w("")
-    w("A JVM that was already running when the package was loaded shows none of this: it has to restart. "
-      "A JVM that a systemd user manager starts also needs a manager that has read the change. The manager reads "
-      "`/run/environment.d/shirudo.conf` when it starts and when it reloads, so a manager that started before the "
-      "upatch was loaded (or unloaded) still passes the old options, and a restarted JVM starts without the agent. "
-      "Run `systemctl --user daemon-reload` as the JVM's user, check with `systemctl --user show-environment | "
-      "grep JAVA_TOOL_OPTIONS` that the manager now names the agent, then restart the JVM.")
+    w("To ask a running JVM, read its system properties:")
     w("")
-    w("To see whether a running JVM has the agent, look for the start line in its log, or ask the JVM: "
-      "`jcmd <pid> VM.system_properties | grep ohmyrasp.agent.state` prints `ohmyrasp.agent.state=installed` when "
-      "the agent runs in it, `failed` when the agent could not start, and nothing when the JVM was started without it.")
+    w("```sh")
+    w("jcmd <pid> VM.system_properties | grep -E 'ohmyrasp.agent.state|shirudo.agent'")
+    w("```")
     w("")
-    w("When the agent does not start, one JSON line on standard error says why, and the application starts all the same:")
+    w("| Property | Meaning |")
+    w("|---|---|")
+    w("| `ohmyrasp.agent.state=installed` | The agent runs. |")
+    w("| `ohmyrasp.agent.state=removed` | The agent was taken out of this JVM. |")
+    w("| `ohmyrasp.agent.state=failed` | The agent could not start. The JVM runs without it. |")
+    w(f"| `shirudo.agent.{PACKAGE}=<payload>` | shirudo's agent installed the package with this payload digest. |")
+    w("| `shirudo.agent=<digest>` | The JVM runs every shield that shirudo has loaded. |")
     w("")
-    w("- `{\"event\":\"ohmyrasp-agent-skipped\",\"reason\":\"unsupported-java\", ...}`: the JVM is Java 7 or older. "
-      "It runs without protection.")
-    w("- `{\"event\":\"ohmyrasp-agent-skipped\",\"reason\":\"already-active\", ...}`: the JVM was given the agent more "
-      "than once, and an earlier copy runs. The JVM is protected.")
-    w("- `{\"event\":\"ohmyrasp-agent-start-failed\", ...}`: the agent threw while starting. Protection is inactive "
-      "or incomplete.")
+    w("A JVM that shirudo did not reach has none of the last two. `shirudo` names such JVMs when it loads the package.")
+    w("")
+    w("The application always starts. When the package cannot, the reason stands on the JVM's standard error, and shirudo "
+      "gets it as the JVM's answer and does not count that JVM as reached:")
+    w("")
+    w("```text")
+    w(f"shirudo agent: not installed: {PACKAGE}: <reason>")
+    w("```")
+    w("")
+    w("When the reason is `OhMyRASP runs in this JVM already` or `NoClassDefFoundError: com/shirudo/agent/api/v1/Shield`, "
+      "the JVM has our agent from a `-javaagent` option as well. It is protected, but shirudo cannot manage it. Take the "
+      "option away and restart the JVM.")
+    w("")
+    w("When it is `OhMyRASP cannot watch these classes of this Java`, the Java is mostly newer than this release of "
+      "OhMyRASP knows. Install a newer release. A line that says `These classes are not watched` names classes of the "
+      "application that the JVM did not let the agent change. The rest is protected.")
     w("")
     w("Detections are JSON objects on the JVM's standard error, one per line after the prefix `[OHMYRASP]` "
       "(`\"kind\":\"detection\"`, with the hook, the rule in `algorithm`, and `action`: `block`, or `log` when the "
@@ -124,29 +134,25 @@ def render_top_readme(vulhub: int) -> str:
     w("[GitHub Releases](https://github.com/xuing/oh-my-rasp/releases), ready to sign")
     w("with `shirudo bpm build`.")
     w("")
-    w("**The present shirudo does not take this package yet.** Since 18 December 2026 its own `java-agent` package is the "
-      "only agent that it loads into a JVM, and every other Java upatch is a shield that this agent runs. This package "
-      "still is an agent of its own. `shirudo bpm build` has refused it since 30 November 2026, because its manifest "
-      "names no `Shirudo-Agent-Version`. Until it is a shield, give the JAR to the JVMs yourself: put it on the host and "
-      f"add `Environment=JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/{JAR}` to the unit of each service, or name it on "
-      "the command line. It needs neither a daemon nor a control plane. What follows is about a shirudo from before that.")
+    w("In a JVM the package is a *shield*: a module that shirudo's own Java agent installs, and takes out again. So the "
+      "target needs the `java-agent` package of shirudo as well.")
     w("")
     w("## Quick start")
     w("")
-    w(f"Install the `{PACKAGE}` package. It protects every JVM on the host from Java 8 on:")
+    w(f"Install shirudo's `java-agent` and then `{PACKAGE}`, on a shirudo of 18 December 2026 or later:")
     w("")
     w("```sh")
+    w("sudo shirudo bpm install <repository>/java-agent")
     w(f"sudo shirudo bpm install <repository>/{PACKAGE}")
     w("```")
     w("")
-    w(f"`{JAR}` is one agent for Java 8 and every later version, so a host with Java 8, 11, 17 and 21 applications "
-      "needs no per-version setup. The agent never stops a JVM from starting: when the agent cannot start, one JSON "
-      "line on stderr says why and the application runs without protection.")
+    w(f"`{JAR}` is one shield for Java 8 and every later version, so a host with Java 8, 11, 17 and 21 applications "
+      "needs no per-version setup. JVMs that already run take it within seconds, without a restart. "
+      "[Which JVMs get it](#which-jvms-get-it) says which ones do not.")
     w("")
-    w("A JVM that is given the agent more than once runs it once. The first copy the JVM reads starts, with its own "
-      "settings, and each later one writes `\"reason\":\"already-active\"` and does nothing more. The JVM reads "
-      "`JAVA_TOOL_OPTIONS` before its command line, so this package takes the place of an OhMyRASP agent that the "
-      "command line names.")
+    w("**Without shirudo**, the same file is an agent of its own, with the same settings. Put it on the host and add "
+      f"`Environment=JAVA_TOOL_OPTIONS=-javaagent:/opt/{PACKAGE}/{JAR}` to the unit of each service, or name it on the "
+      "command line. It needs neither a daemon nor a control plane. Do not do both in one JVM.")
     w("")
     w("## What the package contains")
     w("")
@@ -182,7 +188,8 @@ def render_top_readme(vulhub: int) -> str:
     w("")
     w("- In block mode the agent blocks a finding when the evidence at the hook shows an attack, and logs one that only "
       "shows that an operation happened. A blocked call throws `OhMyRaspBlockException`; a request blocked at the "
-      "servlet entry ends before application code runs.")
+      "servlet entry ends before application code runs. As a shield, each release has its classes in a package of its own, "
+      "so a stack trace shows `io.r1a2b3c4.agent.hook.OhMyRaspBlockException`, with other digits.")
     w("- A finding outside an HTTP request (a scheduled job, a consumer, start-up code) is decided by what shows the "
       "attack: one whose argument is the exploit itself blocks, a cloud provider's own credential client reading "
       "instance metadata is logged, the rest (a remote class, a remote DTD, the metadata address included) blocks as "
@@ -217,49 +224,53 @@ def render_top_readme(vulhub: int) -> str:
     w("")
     w("`build.sh` accepts `--mode block|monitor` and `--outside-request block|log` (both default to `block`) and honors `SHIRUDO_BIN` when `shirudo` is not on `PATH`. If `gradle` is not installed locally, it runs the Gradle Docker image that `java-agent/Dockerfile` pins, under the caller's UID/GID.")
     w("")
-    w("## Load, Unload, and How `shirudo` Attaches the Agent")
-    w("")
-    w("Install a built `.bee` package (or load a signed `.upatch` directly) on a shirudo target:")
+    w("## Load, Upgrade and Unload")
     w("")
     w("```sh")
-    w(f"sudo shirudo bpm install <repository>/{PACKAGE}")
-    w("# or load a standalone signed artifact:")
-    w(f"sudo shirudo upatch load {PACKAGE}.upatch")
+    w(f"sudo shirudo bpm install <repository>/{PACKAGE}     # or: shirudo upatch load {PACKAGE}.upatch")
+    w(f"sudo shirudo bpm uninstall {PACKAGE}                # or: shirudo upatch unload {PACKAGE}.unload.upatch")
     w("```")
     w("")
-    w("Unload on the target:")
+    w("None of the three needs a restart:")
     w("")
-    w("```sh")
-    w(f"sudo shirudo bpm uninstall {PACKAGE}")
-    w("# or unload a standalone signed artifact:")
-    w(f"sudo shirudo upatch unload {PACKAGE}.unload.upatch")
-    w("```")
+    w("- **Load.** shirudo checks the signature, measures the load and puts the JAR into `/run/shirudo-java`, sealed. "
+      "Its agent installs the shield in each JVM that it reaches. A request that a JVM is answering at that moment "
+      "goes on unwatched, and the next one is checked.")
+    w("- **Upgrade.** The old release goes out and the new one comes in. In a small application that takes about one second on Java 17 and later. "
+      "On Java 8 and 11 it takes up to three seconds, and up to seven while the application is busy, and a little longer for each further upgrade of the same JVM. "
+      "In between, the JVM runs without protection. The JVM keeps the classes of the old release until it ends, which "
+      "takes about 5 MB for each release.")
+    w("- **Unload.** The hooks do nothing from the first moment on. Then the changed classes get their own bytes back and "
+      "the agent's threads end. One line on standard error says so: `[OHMYRASP] agent taken out`. When it names classes "
+      "as well, these keep a call that does nothing, because the JVM cannot restore a class whose class loader is closed.")
     w("")
-    w("When a Java upatch `<name>` is loaded, `shirudo`:")
+    w("While classes are changed or restored, the application stands still for moments. With 20,000 loaded classes these "
+      "took up to 0.03 seconds on Java 17 and later, and up to 0.12 seconds on Java 8.")
     w("")
-    w("1. Verifies the ML-DSA-87 signature against the target's sealed `.bpf` keyring, extends the TPM2 measurement register with a `java_load` event, and seals the signed JAR at `/run/shirudo-java/<name>.jar` (mode `0644`).")
-    w("2. Writes `/run/environment.d/shirudo.conf` with `-javaagent:/run/shirudo-java/<name>.jar` for each loaded Java upatch in name order, appended to `JAVA_TOOL_OPTIONS`.")
+    w("## Which JVMs Get It")
     w("")
-    w("On `unload`, `shirudo` measures a `java_unload` event, replaces `/run/shirudo-java/<name>.jar` with a no-op stub JAR (so JVMs started from an already-running systemd user manager do not abort on a missing `-javaagent` path), and updates `/run/environment.d/shirudo.conf`.")
+    w("shirudo's agent decides that, for every shield alike:")
     w("")
-    w("## Java 8 `JAVA_TOOL_OPTIONS` Limit")
+    w("- **JVMs that a systemd user manager starts** get the agent from `/run/environment.d/shirudo.conf`. A manager reads "
+      "that file when it starts or reloads. After the first load of `java-agent`, run `systemctl --user daemon-reload` as "
+      "the user of the JVM.")
+    w(f"- **System services and direct logins** do not read it. Name shirudo's agent in the unit: "
+      f"`Environment=JAVA_TOOL_OPTIONS={AGENT_OPTION}`. It then installs every loaded shield.")
+    w("- **Containers** do not see `/run/shirudo-java`. Mount the directory read-only at the same path, and set the same option.")
+    w("- **JVMs that already run** are asked to load the agent. One with `-XX:+DisableAttachMechanism`, for example, refuses. "
+      "shirudo lists those that it did not reach. Restart them.")
     w("")
-    w(f"OpenJDK 8 does not honor a `JAVA_TOOL_OPTIONS` of **{JAVA8_OPTIONS_LIMIT} bytes** or more, or more than **64 options**, and reports no error (JDK-8288483). shirudo's documentation says the trailing options are dropped; the control run in `smoke-test.sh` saw Temurin 8 ignore the whole variable at {JAVA8_OPTIONS_LIMIT} bytes, so the agent was lost. The package name is deliberately kept short: `{OPTION}` takes {len(OPTION)} bytes, which leaves the rest for other upatches and for what other `environment.d` files set. `{JAR}` omits `Boot-Class-Path`: the agent appends the JAR it was started from, the sealed `/run/shirudo-java/{JAR}`, to the bootstrap search itself.")
-    w("")
-    w("## Containers and System Services")
-    w("")
-    w("`systemd` user managers read `/run/environment.d/shirudo.conf` at startup and pass `JAVA_TOOL_OPTIONS` to JVMs they launch afterwards.")
-    w("")
-    w("- **Containers, system services, and direct logins** do not inherit user-manager `environment.d` files. Pass `-javaagent:/run/shirudo-java/<name>.jar` explicitly on the unit or container (for example via `JAVA_TOOL_OPTIONS` with the sealed JAR bind-mounted read-only).")
-    w("- **Already-running JVMs** only read `JAVA_TOOL_OPTIONS` at process start and must be restarted to pick up a newly loaded or unloaded upatch.")
-    w("- **A user manager that started before a load or unload** still passes the old options. Run `systemctl --user daemon-reload` as the JVM's user (or restart the manager) before restarting the JVM.")
+    w(f"The shield writes its classes to a private directory below `java.io.tmpdir`, has the JVM open them, and deletes them at "
+      "once. shirudo's agent needs a writable directory there too. A container with a read-only file system therefore needs a "
+      "`tmpfs` at `/tmp`.")
     w("")
     w("## Security Boundary")
     w("")
     w("A Java upatch is **an application-level mitigation inside the JVM**, not a kernel security boundary:")
     w("")
-    w("- `shirudo`'s seal protects `/run/shirudo-java/<name>.jar` from tampering by unprivileged tasks, while `/run/environment.d/shirudo.conf` is not sealed.")
-    w("- `root` or the user launching a JVM can override `JAVA_TOOL_OPTIONS` or start a JVM without `-javaagent`. Use BPF upatches for policies that `root` must not bypass.")
+    w("- `shirudo`'s seal protects the JARs and the index in `/run/shirudo-java` from every task but its own, while `/run/environment.d/shirudo.conf` is not sealed.")
+    w("- `root` or the user launching a JVM can override `JAVA_TOOL_OPTIONS`, start a JVM without `-javaagent` or refuse an attach. Use BPF upatches for policies that `root` must not bypass.")
+    w("- Code of the application cannot take the agent out by calling a method of it. Only shirudo's agent holds what does that. Code that already runs in the JVM can still get around the agent ([known limitations](../../docs/detection.md#known-limitations)).")
     w("- A Java agent cannot query or call BPF upatches because shirudo's BPF LSM denies `BPF_OBJ_GET` and `BPF_PROG_TEST_RUN` to all tasks except `shirudo`.")
     w("")
     w("## Verification and Smoke Tests")
@@ -272,10 +283,12 @@ def render_top_readme(vulhub: int) -> str:
     w("./deploy/shirudo/verify-shirudo-upatch.sh")
     w("```")
     w("")
-    w("Run the real-JVM Docker integration suite across Temurin 8, 11, 17, 21, and 25, including a JVM that is given the agent twice:")
+    w("Run the package in real JVMs on Java 8, 11, 17, 21 and 25, with shirudo's own agent. It goes in at the start of a JVM and "
+      "by an attach, comes out, goes in again, is exchanged for another release, and runs beside shirudo's `java-base64` and "
+      "`java-pqc-tls`, while threads work and attack:")
     w("")
     w("```sh")
-    w("./deploy/shirudo/smoke-test.sh")
+    w("java-agent/scripts/check-agent.sh --line java8,java11,java17,java21,java25 shirudo-shield")
     w("```")
     return "\n".join(lines) + "\n"
 
@@ -291,7 +304,8 @@ def render_package_readme(vulhub: int) -> str:
     w("")
     w(
         f"OhMyRASP runtime self-protection for every Java on the host. The `{PACKAGE}` package installs one Java upatch, "
-        f"`{JAR}`, a standalone, daemonless agent for Java 8 and every later version. It hooks the JVM's own sinks "
+        f"`{JAR}`, a standalone, daemonless shield for Java 8 and every later version. shirudo's `java-agent` package runs "
+        "it. It hooks the JVM's own sinks "
         "(process execution, JNDI, deserialization, SQL, file writes, XXE, SSRF, expression engines) and blocks "
         f"exploit-grade calls inside the JVM, backed by **{vulhub}** end-to-end Vulhub acceptance scripts that run the "
         "exploit on a supported JVM."
@@ -300,19 +314,15 @@ def render_package_readme(vulhub: int) -> str:
     w("## Install and uninstall")
     w("")
     w("```sh")
+    w("sudo shirudo bpm install <repository>/java-agent")
     w(f"sudo shirudo bpm install <repository>/{PACKAGE}")
     w(f"sudo shirudo bpm uninstall {PACKAGE}")
     w("```")
     w("")
     w(f"The upatch is also loadable on its own (`shirudo upatch load {PACKAGE}.upatch`, `shirudo upatch unload "
-      f"{PACKAGE}.unload.upatch`). shirudo seals the JAR at `/run/shirudo-java/{JAR}` and adds "
-      f"`{OPTION}` to the `JAVA_TOOL_OPTIONS` of the JVMs that systemd user managers start. "
-      "A JVM that is already running has to restart to pick the change up. System services and containers do not "
-      f"inherit it: pass the same `-javaagent` in their own unit or `JAVA_TOOL_OPTIONS`.")
-    w("")
-    w("The agent never stops a JVM from starting. When the agent cannot start, one JSON line on stderr says why and the "
-      "application runs without protection. A JVM that is given the agent more than once runs it once: each later copy "
-      "writes `\"reason\":\"already-active\"`.")
+      f"{PACKAGE}.unload.upatch`). JVMs that already run take a load, an upgrade and an unload without a restart. System "
+      f"services and containers need shirudo's agent in their own unit or options: `{AGENT_OPTION}`. A container has to mount "
+      "`/run/shirudo-java` as well.")
     w("")
     render_active_section(w)
     w("## Monitor and block builds")
@@ -346,8 +356,6 @@ def render_package_readme(vulhub: int) -> str:
     w("")
     w("- A Java agent is an application-level mitigation inside the JVM, not a kernel security boundary against "
       "`root` or the JVM-launching user.")
-    w(f"- OpenJDK 8 ignores a `JAVA_TOOL_OPTIONS` of {JAVA8_OPTIONS_LIMIT} bytes or more without an error; the short "
-      f"package name keeps this option at {len(OPTION)} bytes.")
     w("- The signed `.upatch` artifact must stay under shirudo's 16 MiB limit.")
     w("")
     w("## Documentation")

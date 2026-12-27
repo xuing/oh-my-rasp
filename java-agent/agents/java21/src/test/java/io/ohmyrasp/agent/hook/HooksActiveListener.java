@@ -10,8 +10,18 @@ import org.junit.platform.launcher.LauncherSessionListener;
  * start-failure tests) has no listener and starts with the hooks off.
  */
 public final class HooksActiveListener implements LauncherSessionListener {
+  private static final Object KEY = new Object();
+
   @Override
   public void launcherSessionOpened(LauncherSession session) {
-    HookActivation.activate();
+    turnOn();
+  }
+
+  static void turnOn() {
+    HookActivation.activate(KEY);
+  }
+
+  static void turnOff() {
+    HookActivation.deactivate(KEY);
   }
 }

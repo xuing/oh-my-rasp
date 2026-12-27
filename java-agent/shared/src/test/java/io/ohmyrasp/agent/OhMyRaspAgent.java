@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent;
 
+import java.io.File;
 import java.lang.instrument.Instrumentation;
 
 /**
@@ -9,6 +10,7 @@ import java.lang.instrument.Instrumentation;
  */
 public final class OhMyRaspAgent {
   public static int starts;
+  public static int ends;
 
   private OhMyRaspAgent() {}
 
@@ -18,5 +20,16 @@ public final class OhMyRaspAgent {
 
   public static void agentmain(String agentArgs, Instrumentation instrumentation) {
     starts++;
+  }
+
+  /** Fails without a JAR, as the agent does. */
+  public static AutoCloseable startShield(Instrumentation instrumentation, File agentJar) {
+    if (agentJar == null) throw new IllegalStateException("no JAR");
+    starts++;
+    return new AutoCloseable() {
+      @Override public void close() {
+        ends++;
+      }
+    };
   }
 }

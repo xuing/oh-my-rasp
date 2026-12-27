@@ -12,6 +12,7 @@ import io.ohmyrasp.agent.core.Serve;
 import io.ohmyrasp.agent.fake.FakeRequest;
 import io.ohmyrasp.agent.http.RequestBodySnapshot;
 import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.observe.Operations;
 import io.ohmyrasp.agent.runtime.Installation;
 import java.io.ByteArrayOutputStream;
 import java.lang.ref.WeakReference;
@@ -354,6 +355,49 @@ class RequestTest extends ProgramTest {
 
     // Answered. When the server uses the same object again it is another request.
     serve(request.type("REQUEST"), () -> allowed(() -> read(FILE)));
+  }
+
+  /** While the agent is away the server may answer it, and use the same object for the request of somebody else. */
+  @Test
+  void aRequestThatIsAnsweredLaterIsForgottenWhenTheAgentIsTakenOut() {
+    var request = FakeRequest.form("/later").with("file", FILE).later(true);
+    serve(request, () -> request.getParameter("file"));
+    HooksActiveListener.turnOff();
+    Operations.forgetAll();
+    HooksActiveListener.turnOn();
+    serve(request.type("ASYNC").later(false), () -> allowed(() -> read(FILE)));
+  }
+
+  /** The same, but the program has only put it off when the agent is gone already. */
+  @Test
+  void aRequestThatIsPutOffAfterTheAgentWasTakenOutIsForgottenToo() {
+    var request = FakeRequest.form("/later").with("file", FILE).later(true);
+    Object entered = OhMyRaspHooks.enterRequest(request, null);
+    request.getParameter("file");
+    HooksActiveListener.turnOff();
+    Operations.forgetAll();
+    OhMyRaspHooks.exitRequest(entered);
+    HooksActiveListener.turnOn();
+    serve(request.type("ASYNC").later(false), () -> allowed(() -> read(FILE)));
+  }
+
+  /** Two pieces that did not stand beside each other may say what nobody sent. */
+  @Test
+  void aBodyOfWhichTheAgentMissedAPieceIsNotReadOn() {
+    String body = "{\"file\":\"" + FILE + "\"}";
+    var seen = FakeRequest.post("/notes", "application/json", body);
+    serve(seen, () -> {
+      seen.readBody(9);
+      refused(() -> read(FILE));
+    });
+    var missed = FakeRequest.post("/notes", "application/json", body);
+    serve(missed, () -> {
+      missed.readBody(9, piece -> {
+        HooksActiveListener.turnOff();
+        HooksActiveListener.turnOn();
+      });
+      allowed(() -> read(FILE));
+    });
   }
 
   @Test

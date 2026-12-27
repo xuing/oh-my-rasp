@@ -45,14 +45,14 @@ public final class JsonEventLogger {
   private static final Object INSTANCE_LOCK = new Object();
   private static volatile JsonEventLogger instance;
 
-  /** Clears the shared singleton after a failed startup cancelled it, so a healthy retry starts clean. One that works stays. */
-  public static void resetAfterUndo(JsonEventLogger undone) {
+  /** A new logger for a start, with the settings of {@link AgentRuntime}. That of an agent that runs stays. */
+  public static JsonEventLogger forStart() {
     synchronized (INSTANCE_LOCK) {
-      if (instance == undone && !HookActivation.active()) {
-        instance = null;
-      }
+      if (!HookActivation.active()) instance = null;
+      return get();
     }
   }
+
   // At JVM exit, how long the shutdown hook lets the writer drain what was queued before the hook returns. The hook
   // does no output itself: what the writer has not taken by then is dropped and counted.
   private static final long SHUTDOWN_JOIN_MILLIS = 2000;
@@ -119,7 +119,7 @@ public final class JsonEventLogger {
   // (a sync-mode or console write still happens on the caller's thread), no diagnostic is written, and writes wait
   // only a bounded time for the write lock.
   private volatile boolean closed;
-  // Set by cancel, for a start that failed: every event from then on is dropped, and nothing is written.
+  // Set by cancel, for a start that failed or was ended: every event from then on is dropped, and nothing is written.
   private volatile boolean cancelled;
   // Set by start, for every target (a console or none target has no writer to show it): a diagnostic is written
   // only by a logger that started and was not cancelled. Written under lifecycle.
@@ -127,7 +127,7 @@ public final class JsonEventLogger {
 
   private JsonEventLogger() {
     this(
-        ShirudoDefaults.load(),
+        AgentRuntime.get().shirudoDefaults(),
         AgentRuntime.get(),
         null,
         null,
@@ -781,8 +781,10 @@ public final class JsonEventLogger {
    * now on is dropped, the shutdown hook is removed, and the writer is told to stop and waited for at most
    * {@value #CANCEL_JOIN_MILLIS} ms. It never takes the write lock and never waits on a file or the console: a
    * writer stuck in an output call (a full pipe) is left to finish it on its own and then ends, dropping the rest.
+   * The logger of an agent that runs goes on, whoever calls this.
    */
   public void cancel() {
+    if (isInUse()) return;
     Thread current;
     Thread hook;
     synchronized (lifecycle) {
@@ -817,6 +819,21 @@ public final class JsonEventLogger {
     if (queue != null) {
       queue.clear();
     }
+  }
+
+  /**
+   * Ends a logger that worked while the program goes on: what is queued is still written, within
+   * {@value #SHUTDOWN_JOIN_MILLIS} ms, and then the writer and the shutdown hook go.
+   * That of an agent that runs goes on, whoever calls this: the hooks are turned off first.
+   */
+  public void stop() {
+    if (isInUse()) return;
+    shutdown(SHUTDOWN_JOIN_MILLIS);
+    cancel();
+  }
+
+  private boolean isInUse() {
+    return this == instance && HookActivation.active();
   }
 
   /** The writer thread once started, else null. Tests only. */

@@ -19,6 +19,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
 
 /** Which methods of which classes tell the agent something, by what they look like. */
@@ -28,6 +29,26 @@ class ShapesTest {
   private static List<String> added(byte[] file, String name, String method) {
     return ClassFiles.calls(ClassFiles.changed(ClassFiles.PROGRAM, name, file)).getOrDefault(method, List.of()).stream()
         .map(call -> call.substring(call.indexOf('.') + 1, call.indexOf('('))).toList();
+  }
+
+  /** When the agent comes into a running program, or comes back, it has to find the classes that it would change while they load. */
+  @ParameterizedTest
+  @CsvSource({"shop/Upload,javax/servlet/http/Part", "shop/Upload,jakarta/servlet/http/Part", "shop/Filter,javax/servlet/Filter",
+      "shop/Logins,org/springframework/security/web/server/context/ServerSecurityContextRepository",
+      "org/apache/catalina/core/StandardHostValve,java/io/Serializable", "org/apache/catalina/connector/CoyoteReader,java/io/Serializable"})
+  void findsAClassThatIsLoadedAlready(String name, String implemented) throws ClassNotFoundException {
+    var loader = new ClassLoader(null) {
+      @Override
+      protected Class<?> findClass(String wanted) {
+        boolean isInterface = !wanted.replace('.', '/').equals(name);
+        var file = new ClassWriter(0);
+        file.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT | (isInterface ? Opcodes.ACC_INTERFACE : 0), wanted.replace('.', '/'), null,
+            "java/lang/Object", isInterface ? null : new String[] {implemented});
+        file.visitEnd();
+        return defineClass(wanted, file.toByteArray(), 0, file.toByteArray().length);
+      }
+    };
+    assertTrue(HookRegistry.defaults().mayConcern(loader.loadClass(name.replace('/', '.'))));
   }
 
   /** A class of some program or library: its name, what it extends and implements, one method, and what the agent is told there. */

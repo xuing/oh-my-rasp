@@ -287,7 +287,7 @@ public final class HookExpectations {
   }
 
   /** As {@link #load(String)}, from {@code agentJar} when it is not null. */
-  static HookExpectations load(String family, File agentJar) throws IOException {
+  public static HookExpectations load(String family, File agentJar) throws IOException {
     String name = RESOURCE_DIRECTORY + family + ".txt";
     byte[] data;
     if (agentJar != null) {

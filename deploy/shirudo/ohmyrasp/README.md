@@ -2,18 +2,17 @@
 
 > **Generated** by `deploy/shirudo/gen-readmes.py` from `java-agent/` sources.
 
-OhMyRASP runtime self-protection for every Java on the host. The `ohmyrasp` package installs one Java upatch, `ohmyrasp.jar`, a standalone, daemonless agent for Java 8 and every later version. It hooks the JVM's own sinks (process execution, JNDI, deserialization, SQL, file writes, XXE, SSRF, expression engines) and blocks exploit-grade calls inside the JVM, backed by **124** end-to-end Vulhub acceptance scripts that run the exploit on a supported JVM.
+OhMyRASP runtime self-protection for every Java on the host. The `ohmyrasp` package installs one Java upatch, `ohmyrasp.jar`, a standalone, daemonless shield for Java 8 and every later version. shirudo's `java-agent` package runs it. It hooks the JVM's own sinks (process execution, JNDI, deserialization, SQL, file writes, XXE, SSRF, expression engines) and blocks exploit-grade calls inside the JVM, backed by **124** end-to-end Vulhub acceptance scripts that run the exploit on a supported JVM.
 
 ## Install and uninstall
 
 ```sh
+sudo shirudo bpm install <repository>/java-agent
 sudo shirudo bpm install <repository>/ohmyrasp
 sudo shirudo bpm uninstall ohmyrasp
 ```
 
-The upatch is also loadable on its own (`shirudo upatch load ohmyrasp.upatch`, `shirudo upatch unload ohmyrasp.unload.upatch`). shirudo seals the JAR at `/run/shirudo-java/ohmyrasp.jar` and adds `-javaagent:/run/shirudo-java/ohmyrasp.jar` to the `JAVA_TOOL_OPTIONS` of the JVMs that systemd user managers start. A JVM that is already running has to restart to pick the change up. System services and containers do not inherit it: pass the same `-javaagent` in their own unit or `JAVA_TOOL_OPTIONS`.
-
-The agent never stops a JVM from starting. When the agent cannot start, one JSON line on stderr says why and the application runs without protection. A JVM that is given the agent more than once runs it once: each later copy writes `"reason":"already-active"`.
+The upatch is also loadable on its own (`shirudo upatch load ohmyrasp.upatch`, `shirudo upatch unload ohmyrasp.unload.upatch`). JVMs that already run take a load, an upgrade and an unload without a restart. System services and containers need shirudo's agent in their own unit or options: `-javaagent:/run/shirudo-java/java-agent.jar`. A container has to mount `/run/shirudo-java` as well.
 
 ## Check that it is active
 
@@ -25,15 +24,31 @@ A protected JVM writes one line to its standard error when it starts, before the
 
 JVMs that start a Java agent with an appended bootstrap path may also print `OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended`. It is the JVM's notice that class-data sharing is limited, not an error.
 
-A JVM that was already running when the package was loaded shows none of this: it has to restart. A JVM that a systemd user manager starts also needs a manager that has read the change. The manager reads `/run/environment.d/shirudo.conf` when it starts and when it reloads, so a manager that started before the upatch was loaded (or unloaded) still passes the old options, and a restarted JVM starts without the agent. Run `systemctl --user daemon-reload` as the JVM's user, check with `systemctl --user show-environment | grep JAVA_TOOL_OPTIONS` that the manager now names the agent, then restart the JVM.
+To ask a running JVM, read its system properties:
 
-To see whether a running JVM has the agent, look for the start line in its log, or ask the JVM: `jcmd <pid> VM.system_properties | grep ohmyrasp.agent.state` prints `ohmyrasp.agent.state=installed` when the agent runs in it, `failed` when the agent could not start, and nothing when the JVM was started without it.
+```sh
+jcmd <pid> VM.system_properties | grep -E 'ohmyrasp.agent.state|shirudo.agent'
+```
 
-When the agent does not start, one JSON line on standard error says why, and the application starts all the same:
+| Property | Meaning |
+|---|---|
+| `ohmyrasp.agent.state=installed` | The agent runs. |
+| `ohmyrasp.agent.state=removed` | The agent was taken out of this JVM. |
+| `ohmyrasp.agent.state=failed` | The agent could not start. The JVM runs without it. |
+| `shirudo.agent.ohmyrasp=<payload>` | shirudo's agent installed the package with this payload digest. |
+| `shirudo.agent=<digest>` | The JVM runs every shield that shirudo has loaded. |
 
-- `{"event":"ohmyrasp-agent-skipped","reason":"unsupported-java", ...}`: the JVM is Java 7 or older. It runs without protection.
-- `{"event":"ohmyrasp-agent-skipped","reason":"already-active", ...}`: the JVM was given the agent more than once, and an earlier copy runs. The JVM is protected.
-- `{"event":"ohmyrasp-agent-start-failed", ...}`: the agent threw while starting. Protection is inactive or incomplete.
+A JVM that shirudo did not reach has none of the last two. `shirudo` names such JVMs when it loads the package.
+
+The application always starts. When the package cannot, the reason stands on the JVM's standard error, and shirudo gets it as the JVM's answer and does not count that JVM as reached:
+
+```text
+shirudo agent: not installed: ohmyrasp: <reason>
+```
+
+When the reason is `OhMyRASP runs in this JVM already` or `NoClassDefFoundError: com/shirudo/agent/api/v1/Shield`, the JVM has our agent from a `-javaagent` option as well. It is protected, but shirudo cannot manage it. Take the option away and restart the JVM.
+
+When it is `OhMyRASP cannot watch these classes of this Java`, the Java is mostly newer than this release of OhMyRASP knows. Install a newer release. A line that says `These classes are not watched` names classes of the application that the JVM did not let the agent change. The rest is protected.
 
 Detections are JSON objects on the JVM's standard error, one per line after the prefix `[OHMYRASP]` (`"kind":"detection"`, with the hook, the rule in `algorithm`, and `action`: `block`, or `log` when the operation ran). Nothing is written to a file. Read them where the JVM's stderr goes: `journalctl -u <unit>` for a systemd unit, `docker logs <container>` for a container.
 
@@ -69,7 +84,6 @@ Each advisory is backed by a Vulhub acceptance script that exploits an unprotect
 ## Limits
 
 - A Java agent is an application-level mitigation inside the JVM, not a kernel security boundary against `root` or the JVM-launching user.
-- OpenJDK 8 ignores a `JAVA_TOOL_OPTIONS` of 1024 bytes or more without an error; the short package name keeps this option at 41 bytes.
 - The signed `.upatch` artifact must stay under shirudo's 16 MiB limit.
 
 ## Documentation

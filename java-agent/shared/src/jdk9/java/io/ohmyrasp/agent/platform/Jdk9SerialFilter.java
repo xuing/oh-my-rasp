@@ -18,10 +18,14 @@ public final class Jdk9SerialFilter {
 
   private Jdk9SerialFilter() {}
 
+  /** Asked once at the beginning of each check. */
+  public static boolean watches() {
+    return !HookActivation.inactive();
+  }
+
   /** The stream field stays unchanged. Supply a filter for the duration of the JDK check even on unfiltered streams. */
-  public static ObjectInputFilter filterOrGuard(ObjectInputFilter selected) {
-    if (HookActivation.inactive()) return selected;
-    return selected == null ? GUARD : selected;
+  public static ObjectInputFilter filterOrGuard(ObjectInputFilter selected, boolean watching) {
+    return watching && selected == null ? GUARD : selected;
   }
 
   /** Invoked inside the JDK's rejection and exception handling with the stream being checked. */
@@ -29,7 +33,7 @@ public final class Jdk9SerialFilter {
       ObjectInputStream stream) {
     if (HookActivation.inactive()) {
       // What the JDK's own check does without the agent: the selected filter decides; the guard alone decides nothing.
-      return selected == null || selected == GUARD ? ObjectInputFilter.Status.UNDECIDED : selected.checkInput(info);
+      return selected == GUARD ? ObjectInputFilter.Status.UNDECIDED : selected.checkInput(info);
     }
     Class<?> serialClass = info == null ? null : info.serialClass();
     // An array descriptor or allocation does not establish the presence of any component instance. Leave array
