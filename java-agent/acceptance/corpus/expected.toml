@@ -31,6 +31,11 @@ tests = ["org.eclipse.jetty.ee10.webapp.HugeResourceTest#testUploadMultipartDela
 why = "It gives an upload of 10 GB 90 seconds. The disk of a runner on GitHub needs about as long, with and without the agent."
 
 [[expected]]
+app = "hadoop-common"
+tests = ["org.apache.hadoop.security.token.delegation.TestZKDelegationTokenSecretManager#testNodesLoadedAfterRestart"]
+why = "It looks into memory right after a restart, while the cache of tokens still loads from ZooKeeper in the background. Without the agent the token came some milliseconds too late in 2 of 160 restarts, too."
+
+[[expected]]
 app = "geoserver"
 rule = "read_elsewhere"
 details = 'readfile, |externalEntities\.sld'
