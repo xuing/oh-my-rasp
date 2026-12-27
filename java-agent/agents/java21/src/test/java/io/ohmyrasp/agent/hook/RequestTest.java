@@ -381,6 +381,25 @@ class RequestTest extends ProgramTest {
     serve(request.type("ASYNC").later(false), () -> allowed(() -> read(FILE)));
   }
 
+  /** Two pieces that did not stand beside each other may say what nobody sent. */
+  @Test
+  void aBodyOfWhichTheAgentMissedAPieceIsNotReadOn() {
+    String body = "{\"file\":\"" + FILE + "\"}";
+    var seen = FakeRequest.post("/notes", "application/json", body);
+    serve(seen, () -> {
+      seen.readBody(9);
+      refused(() -> read(FILE));
+    });
+    var missed = FakeRequest.post("/notes", "application/json", body);
+    serve(missed, () -> {
+      missed.readBody(9, piece -> {
+        HooksActiveListener.turnOff();
+        HooksActiveListener.turnOn();
+      });
+      allowed(() -> read(FILE));
+    });
+  }
+
   @Test
   void oneThreadServesManyRequestsAndTheyKnowNothingOfEachOther() {
     serve(FakeRequest.get("/show?file=/etc/passwd"), () -> refused(() -> read(FILE)));

@@ -297,7 +297,6 @@ public final class BootstrapAgent {
     AgentRuntime runtime = AgentRuntime.forStart();
     started.runtime = runtime;
     if (!runtime.start(agentArgs, agentJar)) {
-      started.runtime = null;
       throw new IllegalStateException("the agent runtime was started before this start: nothing is installed");
     }
 
