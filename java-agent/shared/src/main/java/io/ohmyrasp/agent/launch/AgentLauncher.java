@@ -6,6 +6,7 @@ import java.lang.instrument.Instrumentation;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.regex.Pattern;
 
 /**
  * Starts the agent from the JAR its entry class came from, once per JVM, and never lets the JVM stop
@@ -40,6 +41,9 @@ public final class AgentLauncher {
    */
   private static String state;
 
+  /** What this class is called in each release. No other class counts: asking it for its state would run code of the program. */
+  private static final Pattern LAUNCHER = Pattern.compile("io\\.(ohmyrasp|r[0-9a-f]{7})\\.agent\\.launch\\.AgentLauncher");
+
   /** The class the launcher starts: its {@code premain} or {@code agentmain}. */
   static final String AGENT_CLASS = "io.ohmyrasp.agent.OhMyRaspAgent";
 
@@ -70,10 +74,12 @@ public final class AgentLauncher {
           + " Take that away and restart the JVM, so that shirudo can manage it");
     }
     try {
-      Object running = Class.forName(AGENT_CLASS, true, AgentLauncher.class.getClassLoader())
+      // Made first: once the agent runs, nothing may fail that takes it out again.
+      Shield shield = new Shield();
+      shield.running = (AutoCloseable) Class.forName(AGENT_CLASS, true, AgentLauncher.class.getClassLoader())
           .getMethod("startShield", Instrumentation.class, File.class).invoke(null, instrumentation, agentJar);
       settle("installed");
-      return new Shield((AutoCloseable) running);
+      return shield;
     } catch (InvocationTargetException failure) {
       release("failed");
       Throwable cause = failure.getCause();
@@ -89,11 +95,7 @@ public final class AgentLauncher {
 
   /** An agent that runs for a shield. */
   private static final class Shield implements AutoCloseable {
-    private final AutoCloseable running;
-
-    Shield(AutoCloseable running) {
-      this.running = running;
-    }
+    private AutoCloseable running;
 
     @Override
     public void close() throws Exception {
@@ -174,7 +176,7 @@ public final class AgentLauncher {
     Class<?>[] loaded = instrumentation.getAllLoadedClasses();
     for (int i = 0; i < loaded.length; i++) {
       Class<?> other = loaded[i];
-      if (other == null || other == AgentLauncher.class || !other.getName().endsWith(".agent.launch.AgentLauncher")) {
+      if (other == null || other == AgentLauncher.class || !LAUNCHER.matcher(other.getName()).matches()) {
         continue;
       }
       try {
@@ -185,7 +187,7 @@ public final class AgentLauncher {
           return (String) value;
         }
       } catch (Throwable unreadable) {
-        // Not one of our launchers after all; it records nothing we can use.
+        // It records nothing we can use.
       }
     }
     return null;

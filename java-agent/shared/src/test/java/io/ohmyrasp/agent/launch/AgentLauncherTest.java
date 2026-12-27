@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.launch;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -123,6 +124,14 @@ class AgentLauncherTest {
     } finally {
       loader.close();
     }
+  }
+
+  /** Its state is none of ours. And whoever asks for it has it set itself up, which may wait for the program to start. */
+  @Test
+  void aClassOfTheProgramWithANameLikeOursIsLeftAlone() throws Exception {
+    Class<?> other = Class.forName("com.vendor.agent.launch.AgentLauncher", false, getClass().getClassLoader());
+    assertTrue(AgentLauncher.launch("premain", "", loadedClasses(other), getClass().getClassLoader(), Starting.class.getName(), err), output());
+    assertNull(System.getProperty("com.vendor.agent.launch"));
   }
 
   @Test
