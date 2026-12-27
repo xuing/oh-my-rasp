@@ -17,12 +17,34 @@ final class PersonalData {
 
   private PersonalData() {}
 
-  /** What the text has first of them, or null. */
+  /** What the text has first of them, or null. To try each pattern at each letter would take milliseconds for a long page. */
   static String kindIn(String text) {
-    for (Matcher found = IDENTITY_CARD.matcher(text); found.find(); ) if (isIdentityCard(found.group())) return "Identity Card";
-    for (Matcher found = MOBILE.matcher(text); found.find(); ) if (MOBILE_PREFIXES.contains(found.group(1))) return "Mobile Number";
-    for (Matcher found = BANK_CARD.matcher(text); found.find(); ) if (isBankCard(found.group().replace(" ", "").replace("-", ""))) return "Bank Card";
+    Matcher identityCard = IDENTITY_CARD.matcher(text).useTransparentBounds(true);
+    Matcher mobile = MOBILE.matcher(text).useTransparentBounds(true);
+    Matcher bankCard = BANK_CARD.matcher(text).useTransparentBounds(true);
+    for (int at = 0; at < text.length(); at++) {
+      if (!mayBegin(text, at)) continue;
+      if (identityCard.region(at, text.length()).lookingAt() && isIdentityCard(identityCard.group())) return "Identity Card";
+      if (mobile.region(at, text.length()).lookingAt() && MOBILE_PREFIXES.contains(mobile.group(1))) return "Mobile Number";
+      if (bankCard.region(at, text.length()).lookingAt() && isBankCard(bankCard.group().replace(" ", "").replace("-", ""))) return "Bank Card";
+    }
     return null;
+  }
+
+  /** Whether eleven digits begin there, with nothing but blanks and dashes between them. The shortest of these numbers has as many. */
+  private static boolean mayBegin(String text, int at) {
+    if (at > 0 && isDigit(text.charAt(at - 1))) return false;
+    int digits = 0;
+    for (int i = at; i < text.length() && digits < 11; i++) {
+      char c = text.charAt(i);
+      if (isDigit(c)) digits++;
+      else if (i == at ? c != '+' : c != ' ' && c != '-') return false;
+    }
+    return digits == 11;
+  }
+
+  private static boolean isDigit(char c) {
+    return c >= '0' && c <= '9';
   }
 
   private static boolean isIdentityCard(String number) {
