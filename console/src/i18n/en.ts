@@ -1020,7 +1020,7 @@ export const en = {
     entryInvalid: (line: number) => `Line ${line} is too long or holds a control character.`,
     tooMany: (max: number) => `Use at most ${max} lines.`,
     decision: "Decision model",
-    decisionHint: "An external model that judges detections the rules are unsure about. API keys stay on each host daemon.",
+    decisionHint: "An external model that judges detections the rules are unsure about. In block mode a call waits for its answer, up to the timeout. API keys stay on each host daemon.",
     decisionUnset: "Not configured: each host daemon uses its own configuration.",
     decisionInherited: (scope: string, model: string | null) => (model ? `Set at ${scope}: ${model}.` : `Turned off at ${scope}.`),
     configureHere: "Configure here",

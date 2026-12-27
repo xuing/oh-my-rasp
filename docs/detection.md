@@ -243,13 +243,13 @@ For the job rule, name the role on the JVM of the Spark REST server or of the Re
 
 ## Optional rules
 
-These work only when a policy names them.
+What is on by default stops an operation at once, and all of it together may take a busy server at most 2.5 times the processor time that it needs without the agent. The [regression](development/regression.md) checks that with pages that do next to nothing. What takes longer, or what only some people want, is off until a policy names it.
 
-- **`request_scanner`** looks for the names of scanners in the `User-Agent` header.
-- **`response_dataLeak`** reads up to 64 KiB of an HTML, JSON or XML answer on Tomcat, Jetty and Undertow, and looks for Chinese identity card numbers (18 digits with a valid checksum), Chinese mobile numbers and payment card numbers (with a valid Luhn digit). The event names only the kind.
-- **`sql_regex` and `eval_regex`** look for your own patterns in queries and in evaluated code.
+- **`request_scanner`** looks for the names of scanners in the `User-Agent` header. That takes next to no time.
+- **`response_dataLeak`** reads up to 64 KiB of an HTML, JSON or XML answer on Tomcat, Jetty and Undertow, and looks for Chinese identity card numbers (18 digits with a valid checksum), Chinese mobile numbers and payment card numbers (with a valid Luhn digit). The event names only the kind. An answer of 64 KiB takes about a third of a millisecond longer.
+- **`sql_regex` and `eval_regex`** look for your own patterns in queries and in evaluated code. Each query and each piece of code takes as much longer as your patterns do.
 - **Declarative rules** compare the operation, the stack and the request with conditions of yours. They arrive in the control file (`custom_rules`) or in a policy, log by default, and need no restart.
-- **`*_semantic_decision`** asks a [decision model](decision-model.md) about what the rules let pass.
+- **`*_semantic_decision`** asks a [decision model](decision-model.md) about what the rules let pass. In block mode the program waits for the answer, by default for up to 1.5 seconds. In monitor mode it waits only until the daemon has taken the question, and the daemon records the answer later.
 
 The agent asks your own rules about everything that it lets pass itself, also when it recorded a finding.
 

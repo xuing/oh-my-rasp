@@ -243,13 +243,13 @@ Agent 按浏览器的读法，在程序写页面的同时读这个页面。
 
 ## 可选规则
 
-下面这些只有在策略点名后才工作。
+默认开启的检测都当场拦截；全部加起来，繁忙的服务器处理一个请求所用的处理器时间，最多是没装 Agent 时的 2.5 倍。[回归测试](development/regression.md)用几乎什么都不做的页面检查这个上限。更费时间的，或者只有一部分人需要的，默认关闭，在策略里点名后才工作。
 
-- **`request_scanner`**：在 `User-Agent` 里找扫描器的名字。
-- **`response_dataLeak`**：在 Tomcat、Jetty 和 Undertow 上读取 HTML、JSON 或 XML 响应的前 64 KiB，查找中国居民身份证号（18 位且校验码正确）、中国大陆手机号和银行卡号（Luhn 校验正确）。事件里只写类别。
-- **`sql_regex` 和 `eval_regex`**：在查询和被执行的代码里找你自己写的正则。
+- **`request_scanner`**：在 `User-Agent` 里找扫描器的名字，几乎不花时间。
+- **`response_dataLeak`**：在 Tomcat、Jetty 和 Undertow 上读取 HTML、JSON 或 XML 响应的前 64 KiB，查找中国居民身份证号（18 位且校验码正确）、中国大陆手机号和银行卡号（Luhn 校验正确）。事件里只写类别。64 KiB 的响应大约多花三分之一毫秒。
+- **`sql_regex` 和 `eval_regex`**：在查询和被执行的代码里找你自己写的正则。每条查询、每段代码多花的时间，就是你的正则匹配一次的时间。
 - **声明式规则**：用你写的条件去比对操作、调用栈和请求。它们通过控制文件（`custom_rules`）或策略下发，默认只记录，不用重启。
-- **`*_semantic_decision`**：规则放行的内容，再请[决策模型](decision-model.zh-CN.md)判断一次。
+- **`*_semantic_decision`**：规则放行的内容，再请[决策模型](decision-model.zh-CN.md)判断一次。拦截模式下程序会等待回答，默认最多 1.5 秒。监控模式下只等到守护进程收下问题，回答由守护进程稍后记录。
 
 凡是 Agent 自己放行的操作，都会再问一遍你的规则，包括它只做了记录的那些。
 

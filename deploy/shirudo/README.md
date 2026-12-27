@@ -69,7 +69,7 @@ A rule works without a policy unless its text says otherwise. The optional decis
 | **Connection into the private network** | A client from outside makes the application connect to an address of the private network, where the client cannot go itself. |
 | **Type that only attacks create** | Data that is being turned into objects names a class that is no use to the application and does harm when it is created. |
 | **Application deployed by a stranger** | A request brings a complete web application that this server will run. People the application let in may deploy one, so for them it is only recorded. |
-| **Evaluated code matches a pattern** | Code the application evaluates matches a regular expression from the policy. Checked only when the policy has a rule for it. |
+| **Evaluated code matches a pattern** | Code the application evaluates matches a regular expression from the policy. Checked only when the policy has a rule for it. Every piece of code takes as much longer as the expression does. |
 | **Something only attackers do** | The operation is one that no application needs: a shell connected to another machine, a lookup at a service that tells attackers their attack works, or a database driver told to run a script from elsewhere. |
 | **Known vulnerability of one product** | The request has what only an attack on one published vulnerability of one product has, such as the path that gets past the login of TeamCity (CVE-2023-42793). The event names the vulnerability and the product. Requests like that are not part of the ordinary use of any version. |
 | **Code loaded from a place chosen outside** | The application is about to load code, or an object that brings its own code, from a place that a request or content such as a log message named: a remote class, a directory lookup, a native library, a script for a database. |
@@ -85,9 +85,9 @@ A rule works without a policy unless its text says otherwise. The optional decis
 | **Request goes on after its token failed** | In DataEase, a request goes on to the application although the check of its login token (JWT) failed. |
 | **Job from somebody without the role for it** | Spark or YARN takes a job over its REST interface from somebody without the role that the deployment asks for. A job runs any program, so only the deployment can say who may send one. Checked only when it names that role. |
 | **Request from a security scanner** | The request's user agent names a known scanner, such as sqlmap or Nikto. Checked only when the policy has a rule for it. |
-| **Personal data in a response** | A response holds what looks like a Chinese identity card number, a mobile phone number or a bank card number. Checked only when the policy has a rule for it. |
+| **Personal data in a response** | A response holds what looks like a Chinese identity card number, a mobile phone number or a bank card number. Checked only when the policy has a rule for it, because every answer has to be read for that. |
 | **Whole script handed in** | A request hands in a complete shell script or program text, and the application is about to run it. People the application let in may use such a feature, so for them it is only recorded. |
-| **SQL matches a pattern** | A SQL query matches a regular expression from the policy. Checked only when the policy has a rule for it. |
+| **SQL matches a pattern** | A SQL query matches a regular expression from the policy. Checked only when the policy has a rule for it. Every query takes as much longer as the expression does. |
 | **Program chosen from outside** | The application is about to start a program that a request chose, or that content such as a template or a serialized object chose. Only the application itself should choose which programs run. |
 | **Code written by a request** | Text from a request is about to run as code: it calls methods, names classes or creates objects in an expression, a template, a script or Java source. |
 | **Change outside the chosen folder** | A request, or an archive that is being unpacked, makes the application write or delete a file outside the folder the application chose. |
