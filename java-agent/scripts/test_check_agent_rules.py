@@ -42,7 +42,7 @@ def hooks(*methods: str) -> str:
 
 
 VALID_HOOKS = hooks(
-    "public static void installPolicy(Object policy, String key) { AgentRuntime.get().installPolicy(policy, key); }",
+    "public static Object currentRequest() { return RequestHooks.current(); }",
     "public static void nothing(Object value) {}",
     "public static void beforeSql(Object receiver, String query) { if (!inactive()) Operations.sql(receiver, query); }",
     "public static void exitBodyRead(int result, Object token) {",

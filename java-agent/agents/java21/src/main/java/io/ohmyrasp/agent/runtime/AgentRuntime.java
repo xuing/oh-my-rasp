@@ -4,6 +4,7 @@ import io.ohmyrasp.agent.config.StartupSettings;
 import io.ohmyrasp.agent.decision.ControlDocument;
 import io.ohmyrasp.agent.decision.ControlSnapshot;
 import io.ohmyrasp.agent.decision.DeclarativeRuleEngine;
+import io.ohmyrasp.agent.hook.HookActivation;
 import io.ohmyrasp.agent.policy.AgentPolicy;
 import io.ohmyrasp.agent.rules.OutsideRequest;
 import io.ohmyrasp.agent.semantic.SemanticConfig;
@@ -41,9 +42,9 @@ public final class AgentRuntime {
 
   private static volatile AgentRuntime INSTANCE = new AgentRuntime(ShirudoDefaults.load());
 
-  /** Replaces the shared singleton after a failed startup rolled it back, so a healthy retry starts clean. */
+  /** Replaces the shared singleton after a failed startup rolled it back, so a healthy retry starts clean. One that works stays. */
   public static void resetAfterUndo(AgentRuntime undone) {
-    if (INSTANCE == undone) {
+    if (INSTANCE == undone && !HookActivation.active()) {
       INSTANCE = new AgentRuntime(ShirudoDefaults.load());
     }
   }
@@ -261,12 +262,12 @@ public final class AgentRuntime {
   }
 
   /**
-   * Installs a policy programmatically. The last source to install a policy owns it:
+   * Installs a policy for a test. The last source to install a policy owns it:
    * a later control-file policy replaces this one, and removing the control file leaves it in
    * place, because the control file did not install it. A stopped runtime installs nothing: the start that owned
    * it failed and was undone.
    */
-  public void installPolicy(AgentPolicy policy, String agentKey) {
+  void installPolicy(AgentPolicy policy, String agentKey) {
     synchronized (stateLock) {
       if (stopped) {
         return;
@@ -293,8 +294,8 @@ public final class AgentRuntime {
     }
   }
 
-  /** Programmatically installs a {@link SemanticConfig} (honors Shirudo {@code lock_config=true}). */
-  public void installDecisionModel(SemanticConfig decisionModel) {
+  /** Installs a {@link SemanticConfig} for a test (honors Shirudo {@code lock_config=true}). */
+  void installDecisionModel(SemanticConfig decisionModel) {
     synchronized (stateLock) {
       if (stopped || (defaults != null && defaults.lockConfig())) {
         return;

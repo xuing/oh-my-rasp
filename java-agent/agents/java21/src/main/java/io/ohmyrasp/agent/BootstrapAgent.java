@@ -152,12 +152,11 @@ public final class BootstrapAgent {
 
     /**
      * Undoes what the start did, each step on its own: a failing step is added to {@code failure} as suppressed
-     * and the next still runs. The hooks are turned off first and the workers are stopped before the compensating
+     * and the next still runs. The hooks were never turned on. The workers are stopped before the compensating
      * retransformations, which can wait on other agents' transformers; nothing here writes an event or waits on
      * output.
      */
     void undo(Instrumentation instrumentation, Throwable failure) {
-      HookActivation.deactivate();
       if (hookMisses) {
         try {
           HookMisses.stop();
