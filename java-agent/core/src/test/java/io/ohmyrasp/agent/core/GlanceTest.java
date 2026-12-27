@@ -513,7 +513,7 @@ class GlanceTest {
         "\u9867\u5ba2\u756a\u53f7 caf\u00e9 \u041f\u0440\u0438\u0432\u0435\u0442")) {
       for (String name : List.of("select", "merge", "stock.internal")) assertFalse(quickly(text, name), name + " in " + text);
     }
-    for (String text : List.of("a merge b", "MERGE", "m'er\"\"ge", "m\\\"erge", "mer\\u0067e", "\\merge", "bWVyZ2U=", "x-bWVyZ2UgYQ==", "%6derge", "%256derge", "%25256derge", "\\\\u006derge", "bWVy%5A2U=", "&#109;erge", "mer&amp;ge", "\uFF4Derge", "mer<![CDATA[ge", "a-".repeat(10_000) + "bWVyZ2U=")) assertTrue(quickly(text, "merge"), text);
+    for (String text : List.of("a merge b", "MERGE", "m'er\"\"ge", "m\\\"erge", "mer\\u0067e", "\\merge", "bWVyZ2U=", "x-bWVyZ2UgYQ==", "%6derge", "%256derge", "%25256derge", "\\\\u006derge", "bWVy%5A2U=", "&#109;erge", "mer&amp;ge", "\uFF4Derge", "mer<![CDATA[ge", "a-".repeat(10_000) + "bWVyZ2U=", "%" + "25".repeat(30) + "6derge")) assertTrue(quickly(text, "merge"), text);
   }
 
   private static boolean quickly(String text, String name) {

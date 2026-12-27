@@ -16,10 +16,10 @@ There is one agent, and it runs on Java 8 and every later version. Its source is
 The build works in this order:
 
 1. **Compile.** Everything compiles on a JDK 25 toolchain: `core` and `agents/java21` with `options.release` set to `21`, `shared` with `8`. The one part of `shared` that calls newer JDK classes, `shared/src/jdk9`, is compiled for Java 9 and loaded only on Java 9 and later.
-2. **Lower.** `downgradeAgent` runs [JvmDowngrader](https://github.com/unimined/JvmDowngrader) on the classes of `core` and `agents/java21`. They become Java 8 bytecode, and each call to a library method that Java 8 lacks goes to a stand-in class the tool adds under `io/ohmyrasp/agent/lowered/`. The build accepts only the stand-ins that `allowedStandIns` in [`agents/all/build.gradle.kts`](../java-agent/agents/all/build.gradle.kts) lists. `lowerAgent` then turns every lambda and method reference into a plain class, so the JAR holds no `invokedynamic` call site.
+2. **Lower.** `downgradeAgent` runs [JvmDowngrader](https://github.com/unimined/JvmDowngrader) on the classes of `core` and `agents/java21`. They become Java 8 bytecode. `lowerAgent` then sends each call to a library method that Java 8 lacks to a class of ours that does the same ([`agents/all/src/standins`](../java-agent/agents/all/src/standins/java/io/ohmyrasp/agent/lowered)), and fails for a method that nobody has written there. It also turns every lambda and method reference into a plain class, so the JAR holds no `invokedynamic` call site.
 3. **Pack.** ShadowJar adds the classes of `shared` and ASM (`asm` and `asm-commons`), which it relocates under `io.ohmyrasp.agent.shaded.asm` so the agent does not collide with ASM copies bundled by instrumented applications (such as Spring CGLIB, Hibernate, or Struts2).
 
-The stand-in classes are JvmDowngrader's and stay under the LGPL-2.1. Both JARs carry `META-INF/NOTICE` and the license text; keep them when you redistribute a JAR ([`NOTICE`](../NOTICE)).
+Both JARs carry `META-INF/NOTICE` with the license of ASM; keep it when you redistribute a JAR ([`NOTICE`](../NOTICE)). JvmDowngrader is under the LGPL-2.1, but only a tool of the build: no class of it is in a JAR.
 
 No agent JAR names `Boot-Class-Path`: the agent appends the JAR it was started from to the bootstrap search, and [the shield](#as-a-shield-of-shirudo) appends a copy. Each JAR also carries `META-INF/ohmyrasp/preload/java21.txt`, written by [`gradle/preload-index.gradle.kts`](../java-agent/gradle/preload-index.gradle.kts): the agent's classes, the stand-ins, the classes of `shared` they reach, and the ASM classes all of these use. The agent loads the listed classes before it installs a hook.
 
@@ -39,7 +39,7 @@ docker run --rm -v "$PWD/java-agent":/workspace -w /workspace "$GRADLE_IMAGE" \
 
 `shirudoUpatchJar` accepts optional Gradle properties: `-PshirudoMode=block|monitor` (default `block`), `-PshirudoOutsideRequest=block|log` (default `block`), baked as `outside_request` ([Outside an HTTP request](detection.md#outside-an-http-request)), and `-PshirudoLockConfig=true|false` (default `true`).
 
-`verifyAgentAllJars`, which `check` runs, verifies both JARs: the entry class in `Premain-Class` and `Agent-Class`, no `Boot-Class-Path`, no class file newer than Java 8 can load (except the platform classes for Java 9 and later), no class outside `io.ohmyrasp.agent`, no stand-in the build does not list, a preload list whose classes are all in the JAR, the generated [hook table](#hooks-that-did-not-apply), and the notice and license files. For `ohmyrasp.jar` it also checks the `< 16 MiB` size limit, the baked `META-INF/ohmyrasp-shirudo.properties`, and what shirudo asks of a shield: `Shirudo-Agent-Version: 2` and `Shirudo-Shield-Class` in a manifest at the front of the JAR.
+`verifyAgentAllJars`, which `check` runs, verifies both JARs: the entry class in `Premain-Class` and `Agent-Class`, no `Boot-Class-Path`, no class file newer than Java 8 can load (except the platform classes for Java 9 and later), no class outside `io.ohmyrasp.agent`, no class of JvmDowngrader, a preload list whose classes are all in the JAR, the generated [hook table](#hooks-that-did-not-apply), and the notice. For `ohmyrasp.jar` it also checks the `< 16 MiB` size limit, the `OhMyRasp-Shirudo-Upatch: true` manifest header, the baked `META-INF/ohmyrasp-shirudo.properties`, and what shirudo asks of a shield: `Shirudo-Agent-Version: 2` and `Shirudo-Shield-Class` in a manifest at the front of the JAR.
 
 ### Which JAR to attach
 
@@ -175,6 +175,17 @@ What an attach does to a running application:
 
 - `agentmain` runs on the JVM's `Attach Listener` thread, never on an application thread, and the preload, the warm-up and the retransformation all run there.
 - The application's own threads are paused only while the JVM retransforms an already-loaded class the hooks target: each retransformation is a safepoint operation that stops every application thread, one class at a time. That is the longest pause an application thread sees, and it exists with or without the preload.
+
+### What a request costs
+
+The agent looks at an operation on the application's own thread, before the operation happens. So the price is processor time. What it adds depends on how much was sent and on how many queries, files and connections a page makes, and not on how long the page computes. These programs do next to nothing else, so the agent's share is as large as it gets (Tomcat 10.1 on Java 21, two processors, 32 clients, after a few minutes of work):
+
+| Program | Without the agent | With it |
+|---|---|---|
+| A page: two queries to a database in memory, and a request to another server | 1.1 ms | 1.6 ms |
+| An order: a JSON document of a kilobyte, stored with six statements | 0.7 ms | 1.1 ms |
+
+**After a start it takes much longer for a while.** A JVM first runs code that it has hardly optimised, and the agent, which reads what was sent letter by letter, suffers more from that than most programs. In a container with two processors that gets all its clients at once, an order took 21 ms in the first half minute, against 1.7 ms without the agent, and it was three minutes until the numbers of the table were reached, against half a minute. More processors shorten this: with eight it was over after about ten seconds. If your server gets its full load at once after a restart, let it take the load step by step, or restart one instance after the other.
 
 ### Hooks that read application objects
 
