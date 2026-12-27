@@ -11,7 +11,7 @@ Agent 只有一个，可在 Java 8 及之后的所有版本上运行。源码由
 | JAR | Gradle 任务 | 用途 |
 |---|---|---|
 | `java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar` | `:agents:all:agentAllJar` | 任意应用，有无宿主机守护进程均可 |
-| `java-agent/agents/all/build/libs/ohmyrasp.jar` | `:agents:all:shirudoUpatchJar` | Shirudo 部署：同一个 Agent，配置已烘焙在 JAR 内 |
+| `java-agent/agents/all/build/libs/ohmyrasp.jar` | `:agents:all:shirudoUpatchJar` | 给 shirudo 的包：同一个 Agent，配置已烘焙在 JAR 内，另带一个由 shirudo 自己的 agent 安装的 shield |
 
 构建依次分为三步：
 
@@ -21,7 +21,7 @@ Agent 只有一个，可在 Java 8 及之后的所有版本上运行。源码由
 
 替身类属于 JvmDowngrader，沿用 LGPL-2.1 许可。两种 JAR 都带有 `META-INF/NOTICE` 与许可证全文，再分发时请一并保留（见 [`NOTICE`](../NOTICE)）。
 
-所有 Agent JAR 均不声明 `Boot-Class-Path`：Agent 会把启动它的那个 JAR 追加到引导类搜索路径，从而使 OpenJDK 8 引导搜索在 1024 字节的 `JAVA_TOOL_OPTIONS` 限制下也能直接使用封装路径 `/run/shirudo-java/ohmyrasp.jar`。每个 JAR 还包含由 [`gradle/preload-index.gradle.kts`](../java-agent/gradle/preload-index.gradle.kts) 生成的 `META-INF/ohmyrasp/preload/java21.txt`，列出 Agent 的类、替身类、它们可达的 `shared` 类，以及这些类用到的 ASM 类；Agent 会在安装任何 hook 之前加载清单中的类。
+所有 Agent JAR 均不声明 `Boot-Class-Path`：Agent 会把启动它的那个 JAR 追加到引导类搜索路径，[shield](#作为-shirudo-的-shield) 追加的则是一份副本。每个 JAR 还包含由 [`gradle/preload-index.gradle.kts`](../java-agent/gradle/preload-index.gradle.kts) 生成的 `META-INF/ohmyrasp/preload/java21.txt`，列出 Agent 的类、替身类、它们可达的 `shared` 类，以及这些类用到的 ASM 类；Agent 会在安装任何 hook 之前加载清单中的类。
 
 Gradle 与 JDK 25 构建镜像固定在 [`java-agent/Dockerfile`](../java-agent/Dockerfile) 中以保证构建可复现。按与 CI 相同的方式从 Dockerfile 解析镜像：
 
@@ -39,26 +39,39 @@ docker run --rm -v "$PWD/java-agent":/workspace -w /workspace "$GRADLE_IMAGE" \
 
 `shirudoUpatchJar` 接受可选 Gradle 属性：`-PshirudoMode=block|monitor`（默认 `block`）、`-PshirudoOutsideRequest=block|log`（默认 `block`，烘焙为 `outside_request`，见[请求之外](detection.zh-CN.md#请求之外)）与 `-PshirudoLockConfig=true|false`（默认 `true`）。
 
-`check` 会执行 `verifyAgentAllJars`，对两种 JAR 做以下校验：`Premain-Class` 与 `Agent-Class` 均为入口类；不含 `Boot-Class-Path`；除供 Java 9 及更高版本使用的平台类外，类文件版本都不超出 Java 8 可加载的范围；`io.ohmyrasp.agent` 之外没有任何类；没有构建清单之外的替身；预加载清单中的类都在 JAR 内；带有生成的[预期表](#未生效的-hook)，以及声明与许可证文件。对 `ohmyrasp.jar` 还会校验 `< 16 MiB` 体积上限、`OhMyRasp-Shirudo-Upatch: true` 清单头和烘焙的 `META-INF/ohmyrasp-shirudo.properties`。
+`check` 会执行 `verifyAgentAllJars`，对两种 JAR 做以下校验：`Premain-Class` 与 `Agent-Class` 均为入口类；不含 `Boot-Class-Path`；除供 Java 9 及更高版本使用的平台类外，类文件版本都不超出 Java 8 可加载的范围；`io.ohmyrasp.agent` 之外没有任何类；没有构建清单之外的替身；预加载清单中的类都在 JAR 内；带有生成的[预期表](#未生效的-hook)，以及声明与许可证文件。对 `ohmyrasp.jar` 还会校验 `< 16 MiB` 体积上限、烘焙的 `META-INF/ohmyrasp-shirudo.properties`，以及 shirudo 对 shield 的要求：清单位于 JAR 最前面，并写有 `Shirudo-Agent-Version: 2` 和 `Shirudo-Shield-Class`。
 
 ### 选择要挂载的 JAR
 
-在任何受支持的 Java 上都挂载 `ohmyrasp-agent-all.jar`。Shirudo 独立部署则挂载 `ohmyrasp.jar`，即 [`deploy/shirudo/`](../deploy/shirudo/README.md) 中的 `ohmyrasp` 包。两者是同一个 Agent，可在 Java 8 及之后的所有版本上启动；自动化探针覆盖 8、11、17、21 和 25。
+在任何受支持的 Java 上都挂载 `ohmyrasp-agent-all.jar`。使用 shirudo 时，安装 [`deploy/shirudo/`](../deploy/shirudo/README.md) 中的 `ohmyrasp` 包，不需要自己挂载。包里的 `ohmyrasp.jar` 本身也是 Agent，没有 shirudo 的 JVM 可以直接挂载它。两者是同一个 Agent，可在 Java 8 及之后的所有版本上启动；自动化探针覆盖 8、11、17、21 和 25。
 
 两种 JAR 的 `Premain-Class` 与 `Agent-Class` 都是入口类 `io.ohmyrasp.agent.launch.AgentEntry`。构建把它生成为 Java 5 字节码（`java-agent/shared/src/entryGenerator`），这样即使 JVM 旧到无法运行 Agent，也能加载入口类并说明 Agent 没有启动的原因。入口类调用启动器 `io.ohmyrasp.agent.launch.AgentLauncher`，由它启动 `io.ohmyrasp.agent.OhMyRaspAgent`。
 
-无论是 `premain` 还是后续的 `agentmain` 动态挂载，每个 JVM 只启动一个 Agent。启动器在静态字段中维护状态：未设置、`starting`，随后变为 `installed`。同一个 JVM 可能多次定义启动器类（Agent 把自己的 JAR 追加到引导搜索路径后，再挂载的 JAR 的入口类会解析到那里的副本），因此启动器在启动 Agent 之前，会持有所有副本共用的一把锁，并通过 `Instrumentation.getAllLoadedClasses()` 读取每个已加载副本的状态。它把状态发布为系统属性 `ohmyrasp.agent.state`（`starting`、`installed` 或 `failed`），供运维和探针读取，但从不回读该属性，因此在命令行上设置它不起任何作用。
+无论是 `premain` 还是后续的 `agentmain` 动态挂载，每个 JVM 只启动一个 Agent。启动器在静态字段中维护状态：未设置、`starting`，随后变为 `installed`。同一个 JVM 可能多次定义启动器类（Agent 把自己的 JAR 追加到引导搜索路径后，再挂载的 JAR 的入口类会解析到那里的副本），因此启动器在启动 Agent 之前，会持有所有副本共用的一把锁，并通过 `Instrumentation.getAllLoadedClasses()` 读取每个已加载副本的状态。它把状态发布为系统属性 `ohmyrasp.agent.state`（`starting`、`installed` 或 `failed`；shirudo 把 Agent 取出后为 `removed`），供运维和探针读取，但从不回读该属性，因此在命令行上设置它不起任何作用。
 
 启动器绝不中止 JVM。遇到以下任一情况时，它只向标准错误输出一行 JSON，应用照常启动：
 
 - **Java 7 或更早版本。** 入口类可以加载，但启动器是 Java 8 字节码。入口类捕获错误并自行打印跳过日志（包含 Java 规范版本、自身类名与异常类），JVM 在无保护下启动。
   `{"event":"ohmyrasp-agent-skipped","reason":"unsupported-java","java_version":"1.7","entry":"io.ohmyrasp.agent.launch.AgentEntry","exception":"java.lang.UnsupportedClassVersionError"}`
-- **已有 Agent 启动或正在启动**，例如 Shirudo 和命令行各添加了一个我们的 JAR，或 `-javaagent` 之后又执行动态挂载。先启动的继续运行，后来的不做任何事。
+- **已有 Agent 启动或正在启动**，例如命令行写了两个我们的 JAR，或 `-javaagent` 之后又执行动态挂载。先启动的继续运行，后来的不做任何事。
   `{"event":"ohmyrasp-agent-skipped","reason":"already-active","java_version":"25.0.1","state":"installed"}`
 - **Agent 启动过程中抛出异常**（包括 `LinkageError`）。启动过程会撤销已做的改动（见[下文](#agent-模块agentsjava21)的 `BootstrapAgent`），`ohmyrasp.agent.state` 为 `failed`，JVM 在无保护下运行。排在其后的 JAR（命令行上的或动态挂载的）仍可启动。
   `{"event":"ohmyrasp-agent-start-failed","protection":"inactive or incomplete","java_version":"1.8.0_472","exception":"java.lang.NoClassDefFoundError","message":"..."}`
 
 同时挂载两种 JAR 时，排在前面的那个启动；只有它是 `ohmyrasp.jar` 时，烘焙的 `META-INF/ohmyrasp-shirudo.properties` 才生效：Agent 按类名经系统类加载器加载，且只从自身类所在的 JAR 读取该文件。需要由 `ohmyrasp.jar` 主导时请最先挂载它。应用类路径上的同名属性文件绝不会被读取。应用类路径上若有包含我们的类的 JAR，会优先于挂载的 Agent JAR（JVM 把后者追加在类路径末尾），因此能够设置 JVM 类路径或启动参数的人可以替换或禁用 Agent，包括锁定的 `ohmyrasp.jar`（见[已知限制](detection.zh-CN.md#已知限制)）。`java-agent/probes/` 下的 `launcher` 探针会在运行时矩阵的每个 JDK 上检查启动、跳过与启动失败这几种情形；对 Java 7 的情形，用一个版本高于当前 JDK 的启动器来模拟。
+
+### 作为 shirudo 的 shield
+
+shirudo 在一个 JVM 里只运行它自己的一个 Java agent，它的其他 Java 包都是 *shield*：由这个 agent 在程序运行时装入和取出的模块。`ohmyrasp.jar` 里的 `io.ohmyrasp.agent.shirudo.OhMyRaspShield` 就是我们的 shield（[源码](../java-agent/agents/all/src/shield/java/io/ohmyrasp/agent/shirudo/OhMyRaspShield.java)）。安装方法见 [`deploy/shirudo/`](../deploy/shirudo/README.md)（英文）。JVM 里会发生这些事：
+
+- **装入。** JVM 的引导搜索路径只接受 JAR 文件。shield 把自己以外的全部内容写到 `java.io.tmpdir` 下的一个目录，只有运行 JVM 的用户能进入。JVM 打开这个文件后，shield 就把它删掉，之后谁也换不了它。接着 Agent 按 `-javaagent` 的方式启动。
+- **取出。** 从第一刻起 hook 就不再做任何事。随后移除转换器，把改过的类恢复成原来的字节码，写完还在排队的发现，并结束线程。正在处理的请求会继续完成，但不再受检查。`ohmyrasp.agent.state` 变为 `removed`。
+- **换成另一个版本。** 引导搜索路径上的类会一直留到 JVM 结束，JVM 也不接受同名的另一个类。所以 shield 会把类里的 `io.ohmyrasp` 改成由内容算出的名字，例如 `io.r1a2b3c4`。新版本的名字没有被占用，换回旧版本时旧的类还在。每个版本约占 5 MB 内存，直到 JVM 结束。
+- **失败时。** `install()` 抛出异常，已做的改动会撤销。程序照常启动，shirudo 会得到原因，并且不把这个 JVM 算作已覆盖。
+
+`BootstrapAgent.start` 把唯一能结束这次启动的对象交给调用者。shield 会留着它，普通的 `-javaagent` 则直接丢弃。没有任何方法会交出它，所以程序里的代码无法靠调用找到的方法把 Agent 取出。
+
+`shirudo-shield` 探针用 shirudo 真正的 agent 检查以上各项。
 
 ## 架构与模块布局
 
@@ -67,7 +80,7 @@ docker run --rm -v "$PWD/java-agent":/workspace -w /workspace "$GRADLE_IMAGE" \
 源码位于 `java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/`：
 
 - **`OhMyRaspAgent`：** `premain` / `agentmain` 入口。将 Agent JAR 追加到引导类加载器搜索路径（`Instrumentation.appendToBootstrapClassLoaderSearch`），再在引导加载器（`ClassLoader == null`）上反射调用 `BootstrapAgent.start` 并传入该 JAR，使 `ProcessBuilder`、`Base64$Decoder` 等 JDK 类可直接解析 hook 类。调用前会检查注入代码所调用的类（`OhMyRaspHooks`、`HookActivation`、`Platform` 等，见 `INJECTED_TARGETS`）通过自身加载器是否解析为引导定义；若 Agent JAR 同时位于应用类路径且应用在挂载前已使用其中某个类，启动会在任何初始化前直接失败并指出类名和加载器。启动失败会原样传回启动器，而不包装为反射异常。JVM 无法把已追加的 JAR 从引导搜索路径移除。
-- **`BootstrapAgent`：** 每个 JVM 仅允许一次启动，首次调用获得启动权，其余并发或后续调用（含绕过启动器的直接调用）直接失败而不改动任何状态；启动失败后会归还启动权，后续启动仍可成功；在 JVM 退出阶段的 shutdown hook 中启动也会立即失败。启动过程读取 JAR 内的预加载清单并确认清单中每个类都在 JAR 内，随后依次启动 `AgentRuntime`、启动 `JsonEventLogger`（先注册 shutdown hook 再启动写线程）、以暂挂模式开启[未生效 hook 报告](#未生效的-hook)、初始化 hook 静态状态、加载并初始化清单上其余全部类（`Preload`）、运行 `Warmup`，最后才注册 `OhMyRaspTransformer` 并重转换已加载的目标类。没有任何 hook 会在请求线程上启动写线程、注册 shutdown hook 或首次加载我们的类。
+- **`BootstrapAgent`：** 同一时间只允许一次启动，首次调用获得启动权，在它结束之前，其余并发或后续调用（含绕过启动器的直接调用）直接失败而不改动任何状态；启动失败，或者调用者结束了这次启动，都会归还启动权，后续启动仍可成功；在 JVM 退出阶段的 shutdown hook 中启动也会立即失败。启动过程读取 JAR 内的预加载清单并确认清单中每个类都在 JAR 内，随后依次启动 `AgentRuntime`、启动 `JsonEventLogger`（先注册 shutdown hook 再启动写线程）、以暂挂模式开启[未生效 hook 报告](#未生效的-hook)、初始化 hook 静态状态、加载并初始化清单上其余全部类（`Preload`）、运行 `Warmup`，最后才注册 `OhMyRaspTransformer` 并重转换已加载的目标类，每次 16 个，因为每次重转换时程序都会停顿。没有任何 hook 会在请求线程上启动写线程、注册 shutdown hook 或首次加载我们的类。
 
   注入代码调用的每个入口（`OhMyRaspHooks`、`DeserializationGuard`）第一条指令就是读取一个 volatile 标志 `HookActivation`：关闭时立即返回与未插桩代码等价的结果。该标志仅在启动提交的最后一步（打印启动行之后）才打开，因此在启动过程中被转换的类在提交前不会触发任何行为。提交之后才会创建 hook-miss 报告的工作线程。
 
@@ -108,7 +121,7 @@ docker run --rm -v "$PWD/java-agent":/workspace -w /workspace "$GRADLE_IMAGE" \
 
    Agent 在每次轮询时都会读取控制文件，仅在内容与上次已应用内容不同时生效（不依赖文件修改时间）。只有格式合规的内容才会生效：不超过 1 MiB（与守护进程共享 [`limits.properties`](../java-agent/contracts/agent-daemon/control/limits.properties) 上限）、无 BOM 的严格 UTF-8、符合 RFC 8259 语法且嵌套深度不超过 64 的单个 JSON 对象；该对象还需通过 Agent 的 `SimpleJson` 解析，后者拒绝超出 64 位范围的整数。`mode` 仅从顶层读取，半截写入或非法格式会被忽略且不更新已应用状态。
 2. **独立模式（`standalone=true`）：** 关闭控制文件轮询，无论控制路径为何。未显式设置 `mode` 时，独立模式默认 `block`，`log` 默认 `stderr`，`latency_sample` 默认 `0`。
-3. **Shirudo 无守护进程锁定模式（`META-INF/ohmyrasp-shirudo.properties`）：** 供 `shirudoUpatchJar` 构建的 `ohmyrasp.jar` 通过 `/run/shirudo-java/ohmyrasp.jar` 在目标机挂载使用。烘焙属性为：
+3. **Shirudo 无守护进程锁定模式（`META-INF/ohmyrasp-shirudo.properties`）：** 供 `shirudoUpatchJar` 构建的 `ohmyrasp.jar` 使用，作为 shield 安装和用 `-javaagent` 挂载时都一样。烘焙属性为：
    ```properties
    standalone=true
    lock_config=true

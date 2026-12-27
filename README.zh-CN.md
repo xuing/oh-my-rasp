@@ -91,11 +91,11 @@ OhMyRASP 以 Java agent 的方式挂到 JVM 上，盯住攻击最终必须经过
 
 ### Shirudo Java upatch 包
 
-[shirudo](https://github.com/shirudo-dev/shirudo) 是基于 eBPF 的安全平台，采用拉取式、带签名的部署模型。Java upatch 是带签名的 shirudo 包，里面有一个 JAR。JVM 把这个 JAR 当作 Java agent 加载。OhMyRASP 在 [`deploy/shirudo/`](deploy/shirudo/README.md) 提供 Java upatch 包。
+[shirudo](https://github.com/shirudo-dev/shirudo) 是基于 eBPF 的安全平台，采用拉取式、带签名的部署模型。Java upatch 是带签名的 shirudo 包，里面有一个 JAR。shirudo 自己的 Java agent 会在主机的 JVM 运行时装入它，也能再把它取出。OhMyRASP 在 [`deploy/shirudo/`](deploy/shirudo/README.md) 提供 Java upatch 包。
 
 安装 `ohmyrasp` 这个包。运行在 Java 8 及更高版本上的每个 JVM 加载包内 JAR 之后，都会启动 agent。Java 7 或更早版本上的 JVM 在无保护下启动，并向 `stderr` 写一行 JSON 说明原因。包内的 JAR 不需要 `ohmyrasp-daemon`。运行模式写在已签名的 JAR 里，默认是 `block`。`OHMYRASP_MODE` 和控制文件都改不了运行模式。默认情况下，JAR 不启动控制文件轮询线程，也不启动日志写盘线程。检测事件以 JSON 行输出到 JVM 的 `stderr`，除非启动时用日志覆盖项指定了文件。
 
-预构建的 JAR 和 upatch 打包制品在 [GitHub Releases](https://github.com/xuing/oh-my-rasp/releases) 下载。[deploy/shirudo/README.md](deploy/shirudo/README.md) 说明哪些 JVM 会加载这个包。它还说明签名、校验、`ohmyrasp` 包列出的漏洞公告，以及使用限制。
+预构建的 JAR 和 upatch 打包制品在 [GitHub Releases](https://github.com/xuing/oh-my-rasp/releases) 下载。[deploy/shirudo/README.md](deploy/shirudo/README.md) 说明怎样安装这个包，以及哪些 JVM 会装上它。它还说明签名、校验、`ohmyrasp` 包列出的漏洞公告，以及使用限制。
 
 ## 边界与取舍
 

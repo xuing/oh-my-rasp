@@ -192,7 +192,14 @@ echo '{"mode":"block"}' > /tmp/ohmyrasp-control.json
 
 ### 挂载 Agent：无守护进程 shirudo 模式
 
-如需不依赖 `/tmp/ohmyrasp-control.json` 或 `/tmp/ohmyrasp-events.jsonl` 的不可变、无守护进程部署，请安装 shirudo upatch `ohmyrasp`（`ohmyrasp.jar`，由 `:agents:all:shirudoUpatchJar` 构建）：它保护主机上 Java 8 及更高版本的每个 JVM。JAR 内置已签名的 `META-INF/ohmyrasp-shirudo.properties`（`standalone=true`、`lock_config=true`、`mode=block`、`outside_request=block`、`control=none`、`log=stderr`、`latency_sample=0`），默认不启动控制文件轮询线程和日志写盘线程（除非启动时将 `log` 覆盖为文件），可通过 `shirudo bpm install` 或 `-javaagent:/run/shirudo-java/ohmyrasp.jar` 安装。2026 年 11 月 30 日之后的 shirudo 暂时不接受这个包，请在那里用 `-javaagent` 直接指定 JAR。详见 [Shirudo Java Upatches](../deploy/shirudo/README.md)（英文）。
+如需不依赖 `/tmp/ohmyrasp-control.json` 或 `/tmp/ohmyrasp-events.jsonl` 的不可变、无守护进程部署，请安装 shirudo upatch `ohmyrasp`（`ohmyrasp.jar`，由 `:agents:all:shirudoUpatchJar` 构建）：它保护主机上 Java 8 及更高版本的 JVM。JAR 内置已签名的 `META-INF/ohmyrasp-shirudo.properties`（`standalone=true`、`lock_config=true`、`mode=block`、`outside_request=block`、`control=none`、`log=stderr`、`latency_sample=0`），默认不启动控制文件轮询线程和日志写盘线程（除非启动时将 `log` 覆盖为文件），检测结果写到 JVM 的标准错误。
+
+```bash
+sudo shirudo bpm install <repository>/java-agent   # shirudo 自己的 agent，由它在每个 JVM 里运行这个包
+sudo shirudo bpm install <repository>/ohmyrasp
+```
+
+已经在运行的 JVM 不用重启就会装上这个包，卸载时也会随之取出。系统服务和容器需要在自己的启动选项里写上 shirudo 的 agent（见 [Which JVMs get it](../deploy/shirudo/README.md#which-jvms-get-it)，英文）。没有 shirudo 的机器可以自己挂载同一个 JAR：`-javaagent:/opt/ohmyrasp/ohmyrasp.jar`。
 
 ### 挂载 Agent：接入控制平面
 

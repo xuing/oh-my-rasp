@@ -193,7 +193,14 @@ echo '{"mode":"block"}' > /tmp/ohmyrasp-control.json
 
 ### Attach the agent: daemonless shirudo mode
 
-For immutable, daemonless deployments without `/tmp/ohmyrasp-control.json` or `/tmp/ohmyrasp-events.jsonl`, install the shirudo upatch `ohmyrasp` (`ohmyrasp.jar`, built by `:agents:all:shirudoUpatchJar`): it protects every JVM on the host from Java 8 on. The JAR embeds signed `META-INF/ohmyrasp-shirudo.properties` (`standalone=true`, `lock_config=true`, `mode=block`, `outside_request=block`, `control=none`, `log=stderr`, `latency_sample=0`), starts zero background threads by default (no control poller, and no file-writer thread unless `log` is overridden to a file at start-up), and installs via `shirudo bpm install` or `-javaagent:/run/shirudo-java/ohmyrasp.jar`. A shirudo from after 30 November 2026 does not take the package yet; name the JAR with `-javaagent` there. See [Shirudo Java Upatches](../deploy/shirudo/README.md).
+For immutable, daemonless deployments without `/tmp/ohmyrasp-control.json` or `/tmp/ohmyrasp-events.jsonl`, install the shirudo upatch `ohmyrasp` (`ohmyrasp.jar`, built by `:agents:all:shirudoUpatchJar`): it protects the JVMs on the host from Java 8 on. The JAR embeds signed `META-INF/ohmyrasp-shirudo.properties` (`standalone=true`, `lock_config=true`, `mode=block`, `outside_request=block`, `control=none`, `log=stderr`, `latency_sample=0`), starts zero background threads by default (no control poller, and no file-writer thread unless `log` is overridden to a file at start-up), and writes detections to the standard error of the JVM.
+
+```bash
+sudo shirudo bpm install <repository>/java-agent   # shirudo's own agent, which runs the package in each JVM
+sudo shirudo bpm install <repository>/ohmyrasp
+```
+
+JVMs that already run take the package without a restart, and give it up again when you uninstall it. System services and containers need shirudo's agent in their own options ([Which JVMs get it](../deploy/shirudo/README.md#which-jvms-get-it)). On a machine without shirudo, attach the same JAR yourself: `-javaagent:/opt/ohmyrasp/ohmyrasp.jar`.
 
 ### Attach the agent: connected to the control plane
 

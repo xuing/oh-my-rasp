@@ -91,11 +91,11 @@ The semantic decision model is an optional detector. It is off by default. When 
 
 ### Shirudo Java upatch package
 
-[shirudo](https://github.com/shirudo-dev/shirudo) is an eBPF-based security platform with a pull-based, signed deployment model. A Java upatch is a signed shirudo package that carries a JAR. A JVM loads that JAR as a Java agent. OhMyRASP ships as a Java upatch package in [`deploy/shirudo/`](deploy/shirudo/README.md).
+[shirudo](https://github.com/shirudo-dev/shirudo) is an eBPF-based security platform with a pull-based, signed deployment model. A Java upatch is a signed shirudo package that carries a JAR. shirudo's own Java agent installs it in the JVMs of a host while they run, and takes it out again. OhMyRASP ships as a Java upatch package in [`deploy/shirudo/`](deploy/shirudo/README.md).
 
 Install the `ohmyrasp` package. Every JVM on Java 8 or later that loads the package JAR starts the agent. A JVM on Java 7 or older starts without protection, and writes one JSON line to `stderr` that gives the reason. The package JAR does not need `ohmyrasp-daemon`. The signed JAR carries the mode, and the default mode is `block`. `OHMYRASP_MODE` and a control file cannot change the mode. By default the JAR starts no control-file poller and no log-file writer thread. Detections go to the JVM's `stderr` as JSON lines unless a log override names a file at startup.
 
-Download the pre-built JAR and the package bundle from [GitHub Releases](https://github.com/xuing/oh-my-rasp/releases). [deploy/shirudo/README.md](deploy/shirudo/README.md) says which JVMs load the package. It also covers signing, verification, the advisories that the `ohmyrasp` package lists, and the limits.
+Download the pre-built JAR and the package bundle from [GitHub Releases](https://github.com/xuing/oh-my-rasp/releases). [deploy/shirudo/README.md](deploy/shirudo/README.md) says how to install the package and which JVMs get it. It also covers signing, verification, the advisories that the `ohmyrasp` package lists, and the limits.
 
 ## Trade-offs and limits
 
