@@ -1,12 +1,12 @@
 """XXL-JOB: an administrator tells it which machines run the jobs, writes a script, and lets it run."""
 
-TABLES = "https://raw.githubusercontent.com/xuxueli/xxl-job/{version}/doc/db/tables_xxl_job.sql"
 VERSION = "3.5.0"
+TABLES_SHA256 = "0ab12dbda74de586dd71a044f52136ae17ebfcde82ee8e5693a689a34f56b600"
 
 
 def use(product):
     # The publisher keeps the tables beside the source and not in the image.
-    tables = product.download(TABLES.format(version=VERSION))
+    tables = product.github_file("xuxueli/xxl-job", VERSION, "doc/db/tables_xxl_job.sql", TABLES_SHA256)
     database = product.machine("database", "mysql:5.7", "--character-set-server=utf8mb4", env={"MYSQL_ROOT_PASSWORD": "company"})
     product.within("database", "mysql", "-h127.0.0.1", "-uroot", "-pcompany", "-e", "select 1")
     product.within("database", "mysql", "-h127.0.0.1", "-uroot", "-pcompany", "--default-character-set=utf8mb4", stdin=tables)

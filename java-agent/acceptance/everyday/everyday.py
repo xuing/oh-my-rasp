@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import http.client
 import http.cookiejar
 import importlib.util
@@ -304,17 +305,29 @@ class Product:
             time.sleep(1)
 
     @staticmethod
-    def download(address: str) -> bytes:
+    def download(address: str, *, alternate: urllib.request.Request | None = None) -> bytes:
         """A file from the Internet, which a server there may refuse for a moment."""
-        for wait in (5, 20, 60, 0):
+        for attempt, wait in enumerate((5, 20, 60, 0)):
             try:
-                with urllib.request.urlopen(address, timeout=60) as reply:
+                source = alternate if alternate is not None and attempt % 2 else address
+                with urllib.request.urlopen(source, timeout=60) as reply:
                     return reply.read()
             except OSError:
                 if not wait:
                     raise
                 time.sleep(wait)
         raise AssertionError("not reached")
+
+    @staticmethod
+    def github_file(repository: str, tag: str, path: str, sha256: str) -> bytes:
+        """Try both GitHub hosts within the usual retry budget. Only the pinned bytes may be used."""
+        raw = f"https://raw.githubusercontent.com/{repository}/{tag}/{path}"
+        api = urllib.request.Request(f"https://api.github.com/repos/{repository}/contents/{path}?ref={tag}",
+                                     headers={"Accept": "application/vnd.github.raw+json"})
+        data = Product.download(raw, alternate=api)
+        if hashlib.sha256(data).hexdigest() != sha256:
+            raise Refused(f"unexpected contents of {repository} {tag} {path}")
+        return data
 
     def fetch(self, path: str) -> bytes:
         """The content of a file on the product's own machine."""
@@ -490,7 +503,9 @@ def run(name: str, agent: Path | None, blocks: bool, keep: bool, crowd: bool = F
         signal.alarm(0)
         product.ended = True
     said = product.log() if product.container else ""
-    if agent:
+    if not product.container and not problems:
+        problems.append("the product was never started")
+    if agent and product.container:
         time.sleep(2)  # The agent writes its log on a thread of its own.
         events = product.events()
         if not any(event.get("kind") == "lifecycle" for event in events):
