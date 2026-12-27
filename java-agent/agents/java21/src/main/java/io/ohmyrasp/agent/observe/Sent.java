@@ -58,6 +58,7 @@ abstract class Sent implements Request {
   static void addBody(Taker taker, RequestBodySnapshot body, String type) {
     boolean isForm = isForm(type);
     String all = isForm ? "form" : "body";
+    if (!taker.takes(all)) return;
     byte[] bytes = body.bytes();
     addTexts(taker, bytes);
     if (!body.isSaidToBeText() && isNoText(bytes)) return;

@@ -158,9 +158,13 @@ final class Arrival extends Sent {
     return 1 + (Address.plain(address()).equals(address) ? 2 : 0) + (opening == null ? 1 : 0) + (asksFor(page) ? opening == null ? 1 : 2 : 0);
   }
 
-  /** Whether this is a request for {@code page}. */
+  /** Whether this is a request for {@code page}. Nearly always the first line says so as it is. */
   private synchronized boolean asksFor(String page) {
-    return http() instanceof Http request && request.path.equals(page);
+    int from = 0;
+    while (from < size && bytes[from] != ' ') from++;
+    int end = ++from + page.length();
+    boolean isThere = end < size && (bytes[end] == ' ' || bytes[end] == '?') && new String(bytes, from, page.length(), StandardCharsets.ISO_8859_1).equals(page);
+    return isThere || http() instanceof Http request && request.path.equals(page);
   }
 
   void known(Caller client) {

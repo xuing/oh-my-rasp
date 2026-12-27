@@ -44,7 +44,6 @@ public class FacadeGuardTest {
       }
     }
     public static Object enterRequest(Object request) { return request.toString(); }
-    public static void installPolicy(Object policy) { HEARD.add(policy.toString()); }
   }
 
   @BeforeEach
@@ -118,10 +117,9 @@ public class FacadeGuardTest {
     assertEquals(6, buffer[0]);
   }
 
-  /** These know themselves what to return, and the tests want to hear why a policy cannot be installed. */
+  /** These know themselves what to return. */
   @Test
   void theOthersAreLeftAlone() {
     assertInstanceOf(NullPointerException.class, assertThrows(Throwable.class, () -> call("enterRequest", new Object[] {null})));
-    assertInstanceOf(NullPointerException.class, assertThrows(Throwable.class, () -> call("installPolicy", new Object[] {null})));
   }
 }

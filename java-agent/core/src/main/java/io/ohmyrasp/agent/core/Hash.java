@@ -10,6 +10,8 @@ final class Hash {
   /** Nobody can know it, so nobody can send texts that all land in one place. */
   private static final long BASE = new Random().nextLong() | 1;
   private static final long[] POWERS = new long[64];
+  private static final long PRIME = (1L << 31) - 1;
+  private static final long[] BASES = new Random().longs(2, 1 << 16, PRIME).toArray();
 
   static {
     POWERS[0] = 1;
@@ -40,6 +42,26 @@ final class Hash {
     }
     for (; at < to; at++) hash = hash * BASE + text.charAt(at);
     return hash;
+  }
+
+  /**
+   * A number that tells a text from every other one. The hashes above are quicker, but they overflow, and somebody can write two
+   * texts of a thousand letters that have the same one, whatever the base is. Of remainders by a prime nobody can without the bases.
+   */
+  static long certain(String text) {
+    long one = 0;
+    long other = 0;
+    for (int at = 0; at < text.length(); at++) {
+      one = remainder(one * BASES[0] + text.charAt(at) + 1);
+      other = remainder(other * BASES[1] + text.charAt(at) + 1);
+    }
+    return one << 32 | other;
+  }
+
+  /** What is left of it by the prime, or once more than that. As 2^31 leaves one, nobody has to divide. */
+  private static long remainder(long number) {
+    long once = (number & PRIME) + (number >>> 31);
+    return (once & PRIME) + (once >>> 31);
   }
 
   /** Whether {@code piece} stands in {@code text}. It costs no more when that nearly holds it everywhere. */
