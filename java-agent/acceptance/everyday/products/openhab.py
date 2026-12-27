@@ -68,6 +68,19 @@ def signs_in(user, name, word, scope="admin", is_first=False, **more):
     return given["refresh_token"]
 
 
+def install_channels(product, admin):
+    """The install requests return before the services are registered. Wait for each before installing the next."""
+    end = time.monotonic() + 200
+    admin.post("/rest/addons/transformation-jsonpath/install")
+    while "JSONPATH" not in admin.get("/rest/transformations/services").json():
+        assert time.monotonic() < end, "the JSONPATH transformation did not start"
+        product.pause(1)
+    admin.post("/rest/addons/binding-http/install")
+    while "http:url" not in admin.get("/rest/thing-types").text:
+        assert time.monotonic() < end, "the HTTP binding did not start"
+        product.pause(2)
+
+
 def use(product):
     stove = product.site("stove", STOVE)
     product.machine("store", "nginx:1.31.11-alpine-slim")
@@ -115,12 +128,7 @@ def use(product):
     ann.get("/rest/transformations/config:map:say", says="at last")
 
     product.does("talks to the stove")
-    for addon in ("transformation-jsonpath", "binding-http"):
-        ann.post(f"/rest/addons/{addon}/install")
-    end = time.time() + 200
-    while "http:url" not in ann.get("/rest/thing-types").text:
-        assert time.time() < end, "the binding did not come"
-        product.pause(2)
+    install_channels(product, ann)
     for name, where in (("byname", "stove.openhab.example"), ("bynumber", stove)):
         channels = [{"uid": f"http:url:{name}:heat", "id": "heat", "channelTypeUID": "http:number", "itemType": "Number", "kind": "STATE", "properties": {}, "defaultTags": [], "label": "It's how hot", "configuration": {"stateExtension": "state", "stateTransformation": ["JSONPATH:$.heat"], "mode": "READONLY"}},
                     {"uid": f"http:url:{name}:says", "id": "says", "channelTypeUID": "http:string", "itemType": "String", "kind": "STATE", "properties": {}, "defaultTags": [], "label": "What it says", "configuration": {"stateExtension": "state", "stateTransformation": ["JSONPATH:$.says"]}}]

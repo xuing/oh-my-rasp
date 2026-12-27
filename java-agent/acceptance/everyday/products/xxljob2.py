@@ -1,12 +1,12 @@
 """XXL-JOB 2, which many still run. Its login is not the one of version 3, and neither are its pages."""
 
-TABLES = "https://raw.githubusercontent.com/xuxueli/xxl-job/{version}/doc/db/tables_xxl_job.sql"
 VERSION = "2.4.1"
+TABLES_SHA256 = "f495e8a258111af4f79befad3c70256d656952cf56e64bd5db69494bf1fdcf36"
 
 
 def use(product):
     # The publisher keeps the tables beside the source and not in the image.
-    tables = product.download(TABLES.format(version=VERSION))
+    tables = product.github_file("xuxueli/xxl-job", VERSION, "doc/db/tables_xxl_job.sql", TABLES_SHA256)
     database = product.machine("database", "mysql:5.7", "--character-set-server=utf8mb4", env={"MYSQL_ROOT_PASSWORD": "company"})
     product.within("database", "mysql", "-h127.0.0.1", "-uroot", "-pcompany", "-e", "select 1")
     product.within("database", "mysql", "-h127.0.0.1", "-uroot", "-pcompany", "--default-character-set=utf8mb4", stdin=tables)
