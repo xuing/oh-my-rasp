@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.hookmiss;
 
+import io.ohmyrasp.agent.platform.Platform;
 import io.ohmyrasp.agent.util.ThreadMark;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -395,9 +396,9 @@ public final class HookMisses {
   /**
    * Under LOCK, on the calling thread (a start's, never a class-loading thread's): creates and starts the worker of
    * {@code generation} and publishes it only once it runs, so {@link #stop}, which takes the same lock, always finds
-   * either no worker or one that has started. It is a daemon with no context loader that, where the JDK allows it (9
-   * and later), inherits no inheritable thread-local, so no application {@code childValue} runs and no application
-   * value is kept alive by it. When that fails the report is turned off.
+   * either no worker or one that has started. It is a daemon with no context loader that inherits no inheritable
+   * thread-local, so no application {@code childValue} runs and no application value is kept alive by it. When that
+   * fails the report is turned off.
    */
   private static void startWorker(Generation generation) {
     if (current != generation || !generation.open || generation.worker != null) {
@@ -405,7 +406,7 @@ public final class HookMisses {
     }
     Thread created;
     try {
-      created = newThread(new Drain(generation), "ohmyrasp-hook-miss");
+      created = Platform.get().isolatedThread(new Drain(generation), "ohmyrasp-hook-miss");
       created.setDaemon(true);
       created.setContextClassLoader(null);
       created.start();
@@ -416,19 +417,6 @@ public final class HookMisses {
       return;
     }
     generation.worker = created;
-  }
-
-  /** A thread that does not inherit inheritable thread-locals, on a JDK that has the constructor for it (9+). */
-  private static Thread newThread(Runnable task, String name) {
-    try {
-      java.lang.reflect.Constructor<Thread> noInheritance = Thread.class.getConstructor(
-          ThreadGroup.class, Runnable.class, String.class, long.class, boolean.class);
-      return noInheritance.newInstance(null, task, name, Long.valueOf(0L), Boolean.FALSE);
-    } catch (NoSuchMethodException javaEight) {
-      return new Thread(task, name);
-    } catch (ReflectiveOperationException | RuntimeException unavailable) {
-      return new Thread(task, name);
-    }
   }
 
   /** The worker of one generation: waits for its misses and writes them, until the generation ends. */

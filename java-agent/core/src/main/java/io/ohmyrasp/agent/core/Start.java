@@ -106,8 +106,12 @@ public record Start(List<String> argv, List<String> settings, String script) imp
   }
 
   @Override
+  public String goesOnWith(int index) {
+    return index + 1 < argv.size() ? argv.get(index + 1) : "";
+  }
+
+  @Override
   public boolean mayBePicked(int index, String text, Part part) {
-    if (part.isMentioned(text, index + 1 < argv.size() ? argv.get(index + 1) : "")) return false;
     return Operation.super.mayBePicked(index, text, part) || isCode(index) && SHELL_SIGN.matcher(text).region(part.from(), part.to()).lookingAt();
   }
 

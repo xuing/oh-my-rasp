@@ -32,6 +32,12 @@ public record Serve(String path, By by) implements Operation {
     return by == By.PROGRAM && names && Places.isHiddenFromClients('/' + WebPath.decode(written)) ? Choice.MISLEAD_CHECK : null;
   }
 
+  /** Whoever asks for an ordinary page misleads nobody. */
+  @Override
+  public boolean isHarmless(Request request) {
+    return !isKnownAttack() && decidedBy(0, Part.all(path)) == null;
+  }
+
   /** Only a server that is in the middle of an include says so. */
   @Override
   public boolean isKnownAttack() {

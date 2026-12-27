@@ -114,16 +114,23 @@ final class Jdk8Platform extends Platform {
   private static final ClassLoader EXTENSIONS = sun.misc.Launcher.getLauncher().getClassLoader().getParent();
 
   @Override public Thread isolatedThread(Runnable task, String name) {
-    Thread thread = new Thread(null, task, name);
-    // Java 8 always copies the creator's inheritable thread-locals; drop the copy before the thread starts.
+    // Java 8 always copies the creator's inheritable thread-locals, and has the program make each copy. So the creator has none
+    // meanwhile.
+    Thread creator = Thread.currentThread();
     try {
-      java.lang.reflect.Field inherited = Thread.class.getDeclaredField("inheritableThreadLocals");
-      inherited.setAccessible(true);
-      inherited.set(thread, null);
+      java.lang.reflect.Field inheritable = Thread.class.getDeclaredField("inheritableThreadLocals");
+      inheritable.setAccessible(true);
+      Object own = inheritable.get(creator);
+      inheritable.set(creator, null);
+      try {
+        return new Thread(null, task, name);
+      } finally {
+        inheritable.set(creator, own);
+      }
     } catch (ReflectiveOperationException | RuntimeException unavailable) {
-      // A JVM that lays Thread out differently: the copy stays, and the warm-up never reads a thread-local of others.
+      // A JVM that lays Thread out differently: the copies stay, and no thread of ours ever reads one.
+      return new Thread(null, task, name);
     }
-    return thread;
   }
 
   @Override public boolean exported(Class<?> type) {

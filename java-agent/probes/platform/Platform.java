@@ -37,7 +37,6 @@ import java.util.Optional;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
-import java.util.stream.StreamSupport;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import javax.naming.Context;
@@ -83,6 +82,11 @@ public final class Platform {
         OperationServer.serve(all);
     }
 
+    /**
+     * Java works out once what a lambda stands for. Where the stack ends that fails, and from then on for good, also without the
+     * agent. So what is done there first has none.
+     */
+    private static final DirectoryStream.Filter<Path> ANY = any -> true;
     private static final int MANY = 1000000;
     private static int most;
     private static int left;
@@ -182,7 +186,7 @@ public final class Platform {
             }
         });
         all.put("list/file system", request -> {
-            try (DirectoryStream<Path> found = SYSTEM.newDirectoryStream(UPLOADS.resolve(request.getParameter("name")), any -> true)) {
+            try (DirectoryStream<Path> found = SYSTEM.newDirectoryStream(UPLOADS.resolve(request.getParameter("name")), ANY)) {
                 return names(found);
             }
         });
@@ -523,7 +527,10 @@ public final class Platform {
     }
 
     private static String names(DirectoryStream<Path> found) {
-        return StreamSupport.stream(found.spliterator(), false).map(each -> each.getFileName().toString()).sorted().collect(Collectors.joining(" "));
+        List<String> names = new ArrayList<>();
+        for (Path each : found) names.add(each.getFileName().toString());
+        Collections.sort(names);
+        return String.join(" ", names);
     }
 
     private static String page(String title) {

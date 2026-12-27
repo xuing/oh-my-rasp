@@ -38,16 +38,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-ensure_host_ports_available() {
-  local port
-  for port in 7474 7687 1337 34444; do
-    if timeout 1 bash -c "</dev/tcp/127.0.0.1/${port}" >/dev/null 2>&1; then
-      echo "host port ${port} is already in use; Neo4j CVE-2021-34371 acceptance uses host networking for RMI" >&2
-      exit 1
-    fi
-  done
-}
-
 prepare_exploit() {
   if [[ ! -d "${exploit_src}/src/main/java" ]]; then
     echo "missing Vulhub Neo4j rhino_gadget source at ${exploit_src}" >&2
@@ -71,8 +61,8 @@ wait_for_neo4j() {
   local dir="$2"
 
   for attempt in $(seq 1 120); do
-    if curl -fsS --max-time 1 http://127.0.0.1:7474/ >/dev/null 2>&1 \
-      && timeout 1 bash -c "</dev/tcp/127.0.0.1/1337" >/dev/null 2>&1; then
+    if curl -fsS --max-time 1 "http://$(docker port "$name" 7474/tcp)/" >/dev/null 2>&1 \
+      && docker exec "$name" bash -c "</dev/tcp/127.0.0.1/1337" >/dev/null 2>&1; then
       printf 'neo4j_ready_attempt=%s\n' "$attempt" >> "${dir}/attempts.log"
       return
     fi
@@ -80,7 +70,7 @@ wait_for_neo4j() {
   done
 
   docker logs "$name" >&2 || true
-  echo "${name} did not expose Neo4j HTTP 7474 and shell RMI 1337 on host networking" >&2
+  echo "${name} did not open Neo4j HTTP 7474 and shell RMI 1337" >&2
   exit 1
 }
 
@@ -99,13 +89,15 @@ wait_for_protected_startup() {
   exit 1
 }
 
+# The registry of the shell names 127.0.0.1 with another port, 34444, so the exploit runs in the network of the container.
 run_rhino_exploit() {
-  local dir="$1"
+  local name="$1"
+  local dir="$2"
   local output="${dir}/rhino-gadget-exploit.log"
   local status
 
   set +e
-  docker run --rm --network host -v "${exploit_dir}/target:/work:ro" -w /work "$maven_jdk8_image" \
+  docker run --rm --network "container:${name}" -v "${exploit_dir}/target:/work:ro" -w /work "$maven_jdk8_image" \
     java -jar "$exploit_jar_name" rmi://127.0.0.1:1337 "touch ${success_file}" \
     > "$output" 2>&1
   status=$?
@@ -114,7 +106,7 @@ run_rhino_exploit() {
 }
 
 start_baseline() {
-  docker run -d --name "$baseline_name" --network host \
+  docker run -d --name "$baseline_name" -p 127.0.0.1::7474 \
     -e NEO4J_AUTH=neo4j/vulhub \
     -e NEO4J_dbms_jvm_additional="-Djava.rmi.server.hostname=127.0.0.1" \
     "$image" >/dev/null
@@ -122,7 +114,7 @@ start_baseline() {
 }
 
 start_protected() {
-  docker run -d --name "$protected_name" --network host \
+  docker run -d --name "$protected_name" -p 127.0.0.1::7474 \
     -v "${host_agent_jar}:/tmp/ohmyrasp-agent-all.jar:ro" \
     -v "$(pwd)/${protected_dir}:/tmp/ohmyrasp-logs" \
     -e NEO4J_AUTH=neo4j/vulhub \
@@ -135,7 +127,7 @@ start_protected() {
 run_baseline() {
   start_baseline
   docker exec "$baseline_name" rm -f "$success_file"
-  run_rhino_exploit "$baseline_dir"
+  run_rhino_exploit "$baseline_name" "$baseline_dir"
 
   for attempt in $(seq 1 15); do
     if docker exec "$baseline_name" test -e "$success_file"; then
@@ -162,7 +154,7 @@ run_protected() {
   fi
 
   docker exec "$protected_name" rm -f "$success_file"
-  run_rhino_exploit "$protected_dir"
+  run_rhino_exploit "$protected_name" "$protected_dir"
   sleep 2
 
   if docker exec "$protected_name" test -e "$success_file"; then
@@ -178,11 +170,9 @@ mkdir -p "$baseline_dir" "$protected_dir"
 chmod 777 "$protected_dir"
 chmod 666 "$protected_log"
 docker rm -f "$baseline_name" "$protected_name" >/dev/null 2>&1 || true
-ensure_host_ports_available
 
 prepare_exploit
 run_baseline
-ensure_host_ports_available
 run_protected
 
 copy_artifacts "$protected_name" "$protected_dir"

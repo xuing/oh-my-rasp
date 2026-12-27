@@ -49,6 +49,43 @@ class AddressTest {
     }
   }
 
+  /** The name of another machine may begin like that of this one. */
+  @Test
+  void aLongerNameIsAnotherOne() {
+    connect("http://localhost:9200/a").sends("form text", "localhost.example.com").byStranger().isAllowed();
+    connect("http://localhost:9200/a").sends("form text", "localhost.").byStranger().isBlocked(Choice.CONNECT_INSIDE);
+  }
+
+  /** What nobody told its address gives itself one of these. Hosters answer only at a few of them. */
+  @Test
+  void aPrinterMayHaveGivenItselfItsAddress() {
+    connect("http://169.254.42.17/status").sends("form printer", "169.254.42.17").fromNearby().isAllowed();
+    connect("http://169.254.42.17/status").sends("form printer", "169.254.42.17").byUser().isRecorded(Choice.CONNECT_PRIVATE);
+    connect("http://169.254.42.17/status").sends("form printer", "169.254.42.17").byStranger().isBlocked(Choice.CONNECT_PRIVATE);
+    for (String hoster : new String[] {"169.254.169.254", "169.254.170.2", "169.254.0.23", "169.254.42.42", "100.100.100.200", "168.63.129.16", "192.0.0.192", "0xa9fea9fe", "[::ffff:169.254.42.42]"}) {
+      connect("http://" + hoster + "/latest").sends("form printer", hoster).byUser().isBlocked(Choice.CONNECT_INSIDE);
+    }
+  }
+
+  /** A document in several files stays one, however the program writes where they are. */
+  @Test
+  void aPartOfADocumentLiesBesideIt() {
+    for (String base : new String[] {"file:///srv/books/book.xml", "file:/srv/books/book.xml"}) {
+      for (String part : new String[] {"file:///srv/books/chapter.xml", "file:/srv/books/parts/chapter.xml"}) {
+        include(part, base).sends("body", "<book><include href='" + part + "'/><include href='chapter.xml'/></book>").byStranger().isAllowed();
+      }
+      for (String other : new String[] {"file:///srv/keys/a.xml", "file:/srv/books/../keys/a.xml", "file:////srv/books/a.xml"}) {
+        include(other, base).sends("body", "<include href='" + other + "'/>").byStranger().isBlocked(Choice.READ_ELSEWHERE);
+      }
+    }
+  }
+
+  /** With four slashes it is another machine for Windows, and with two it is one for Java. */
+  @Test
+  void aPartOfADocumentOnAnotherMachineIsNotBesideIt() {
+    include("file:////stock/books/a.xml", "file://stock/books/book.xml").sends("body", "<include href='file:////stock/books/a.xml'/>").byStranger().isBlocked(Choice.READ_ELSEWHERE);
+  }
+
   @Test
   void aPageMayBeAskedForInEveryUsualWay() {
     for (String scheme : List.of("http", "HTTPS", "ws", "wss")) opens(scheme + "://example.com/news").isAllowed();
@@ -65,6 +102,12 @@ class AddressTest {
     connect("http://localhost/a").sends("query host", "localhost/a").isBlocked(Choice.CONNECT_INSIDE);
     connect("http://kim:secret@localhost:9200").sends("query url", "http://kim:secret@localhost:9200").isBlocked(Choice.CONNECT_INSIDE);
     connect("http://localhost:9200/_cat").readsWhatItSent().isBlocked(Choice.CONNECT_INSIDE);
+  }
+
+  /** A program calls itself where the request was sent to, and that says more than a word that stands somewhere in a document. */
+  @Test
+  void whoeverUsesTheNameInADocumentDidNotSendTheProgramThere() {
+    connect("tcp://localhost:38629").sends("body", "{\"server\": localhost, \"tries\": 3}").sends("header host", "localhost:42931").byStranger().isAllowed();
   }
 
   /** The program asks the server that it was told, and hands the whole address on to it. */

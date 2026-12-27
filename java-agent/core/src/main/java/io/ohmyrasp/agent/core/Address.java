@@ -28,6 +28,9 @@ public final class Address {
   /** What may be an address, with digits of any language. The name of a network may stand behind it. */
   private static final Pattern NUMBERS = Pattern.compile("(?s)[0-9a-fA-FxX.:\\[\\]\\x80-\\uffff]*+(?:%.*)?");
 
+  /** Where hosters answer besides 169.254.169 and 169.254.170. A printer that nobody told its address has one that begins like that, too. */
+  private static final List<String> HOSTERS = List.of("169.254.0.23", "169.254.42.42", "100.100.100.200", "168.63.129.16", "192.0.0.192");
+
   private Address() {}
 
   /**
@@ -35,9 +38,14 @@ public final class Address {
    * whom, or about which file. The name of a protocol alone turns up in many texts.
    */
   static boolean choosesProtocol(String url, Part part) {
-    int scheme = url.indexOf(':');
-    if (scheme <= 1 || isOrdinary(url) || CONNECTIONS.contains(url.substring(0, scheme)) || !part.covers(0, scheme + 1)) return false;
+    if (isExpected(url) || !part.covers(0, url.indexOf(':') + 1)) return false;
     return host(url).isEmpty() ? Places.choosesFile(url, part) : choosesHost(url, part);
+  }
+
+  /** Whether the protocol is one that a program speaks for whatever address it gets, so that nobody decides anything by it. */
+  static boolean isExpected(String url) {
+    int scheme = url.indexOf(':');
+    return scheme <= 1 || isOrdinary(url) || CONNECTIONS.contains(url.substring(0, scheme));
   }
 
   /** Where the connection goes: the address that the host resolved to, or the host itself while that is not known. */
@@ -138,10 +146,11 @@ public final class Address {
     return part.isAnywhere(url, end -> {
       int from = end + hostStart(url) - part.to();
       int to = behindPort(known, from + host(url).length());
-      if (!isHostOf(url, known, from + host(url).length()) || DATABASE.matcher(known).region(Math.max(0, from - FARTHEST), from).find()) return false;
+      int least = Math.max(0, from - FARTHEST);
+      if (!isHostOf(url, known, from + host(url).length()) || DATABASE.matcher(known).region(least, from).find()) return false;
       if (to + 1 < known.length() && (known.charAt(to) == '/' || known.charAt(to) == '?') && UseFile.inPath(known.charAt(to + 1))) return true;
       // A name and a password may stand between the protocol and the host.
-      for (int least = from - FARTHEST; from > 0 && from > least && UseFile.inPath(known.charAt(from - 1)) && known.charAt(from - 1) != '/'; ) from--;
+      while (from > least && UseFile.inPath(known.charAt(from - 1)) && known.charAt(from - 1) != '/') from--;
       return orProtocol && known.startsWith("://", from - 3) && !CONNECTIONS.contains(known.substring(Math.max(from - 6, 0), from - 3));
     });
   }
@@ -210,7 +219,7 @@ public final class Address {
   static boolean isHosters(String host) {
     String name = plain(host);
     long number = number(name);
-    return number >>> 16 == 0xA9FE || number == 0x646464C8L || name.equals("metadata.google.internal") || name.startsWith("fd00:ec2:");
+    return HOSTERS.contains(name) || number >>> 8 == 0xA9FEA9 || number >>> 8 == 0xA9FEAA || name.equals("metadata.google.internal") || name.startsWith("fd00:ec2:");
   }
 
   /** Whether the address belongs to a private network. */
@@ -219,7 +228,7 @@ public final class Address {
     int[] groups = groups(name);
     if (groups != null) return groups[0] >>> 9 == 0xFC00 >>> 9;
     long number = number(name);
-    return number >>> 24 == 10 || number >>> 20 == 0xAC1 || number >>> 16 == 0xC0A8 || number >>> 22 == 0x191;
+    return number >>> 24 == 10 || number >>> 20 == 0xAC1 || number >>> 16 == 0xC0A8 || number >>> 22 == 0x191 || number >>> 16 == 0xA9FE;
   }
 
   /**
@@ -234,7 +243,7 @@ public final class Address {
     if (name.endsWith(".")) name = name.substring(0, name.length() - 1);
     int[] groups = groups(name);
     long number = groups == null ? number(name) : inside(groups);
-    if (number >= 0) return (number >>> 24) + "." + (number >>> 16 & 255) + '.' + (number >>> 8 & 255) + '.' + (number & 255);
+    if (number >= 0) return inFields(number);
     if (groups == null) return name;
     var plain = new StringBuilder();
     for (int group : groups) plain.append(plain.length() == 0 ? "" : ":").append(Integer.toHexString(group));
@@ -278,28 +287,42 @@ public final class Address {
     return GROUPS.matcher(all).matches() ? Arrays.stream(all.split(":")).mapToInt(group -> Integer.parseInt(group, 16)).toArray() : null;
   }
 
+  /** The address that {@code name}, which is in one case, is in numbers, or null when it is something else. */
+  static String inNumbers(String name) {
+    long number = number(name);
+    return number < 0 ? null : inFields(number);
+  }
+
+  private static String inFields(long number) {
+    return (number >>> 24) + "." + (number >>> 16 & 255) + '.' + (number >>> 8 & 255) + '.' + (number & 255);
+  }
+
   /** An IPv4 address in any of the ways a resolver accepts, as a number, or -1. */
   private static long number(String host) {
-    if (host.isEmpty() || !Character.isDigit(host.charAt(0))) return -1;
-    String[] fields = host.split("\\.", -1);
-    if (fields.length > 4) return -1;
     long number = 0;
-    for (int i = 0; i < fields.length; i++) {
-      int bits = i == fields.length - 1 ? 8 * (5 - fields.length) : 8;
-      long field = field(fields[i]);
+    int fields = 0;
+    for (int from = 0, to; from <= host.length(); from = to + 1) {
+      int dot = host.indexOf('.', from);
+      to = dot == -1 ? host.length() : dot;
+      long field = ++fields > 4 ? -1 : field(host, from, to);
+      int bits = dot == -1 ? 8 * (5 - fields) : 8;
       if (field < 0 || field >= 1L << bits) return -1;
       number = number << bits | field;
     }
     return number;
   }
 
-  /** A number in decimal, octal or hexadecimal digits, or -1. */
-  private static long field(String digits) {
-    boolean isHex = digits.startsWith("0x");
-    try {
-      return Long.parseLong(isHex ? digits.substring(2) : digits, isHex ? 16 : digits.startsWith("0") ? 8 : 10);
-    } catch (NumberFormatException noNumber) {
-      return -1;
+  /** The number in decimal, octal or hexadecimal digits that stands there, or -1. */
+  private static long field(String host, int from, int to) {
+    boolean isHex = host.startsWith("0x", from);
+    int base = isHex ? 16 : host.startsWith("0", from) ? 8 : 10;
+    int first = isHex ? from + 2 : from;
+    long number = first < to ? 0 : -1;
+    for (int i = first; i < to && number >= 0; i++) {
+      int digit = Character.digit(host.charAt(i), base);
+      // Nothing that is longer is an address.
+      number = digit < 0 || number >> Integer.SIZE != 0 ? -1 : number * base + digit;
     }
+    return number;
   }
 }

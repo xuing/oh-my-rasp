@@ -13,6 +13,7 @@ import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.security.MessageDigest;
 import java.util.Base64;
+import java.util.BitSet;
 import java.util.List;
 import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
@@ -51,6 +52,17 @@ class DecodedTest {
     }
   }
 
+  /** So an image or a key is known by its bytes. Of the signs that control something a text has only the blanks. */
+  @Test
+  void aByteIsStrangeWhenNoLetterOfAnyLanguageHasIt() {
+    var known = new BitSet();
+    for (int letter = '\t'; letter <= Character.MAX_CODE_POINT; letter += letter < 0x800 ? 1 : 61) {
+      if (letter > '\r' && letter < ' ' || Character.getType(letter) == Character.SURROGATE) continue;
+      for (byte each : Character.toString(letter).getBytes(UTF_8)) known.set(each & 0xFF);
+    }
+    for (int each = 0; each < 256; each++) assertEquals(!known.get(each), Decoded.isStrange((byte) each), Integer.toHexString(each));
+  }
+
   @Test
   void aPercentSignThatBeginsNoByteStaysWhatItIs() {
     assertTrue(sent("5%gain%27 or 1=1").knows("5%gain' or 1=1"));
@@ -86,6 +98,7 @@ class DecodedTest {
       assertTrue(sent("<name>O" + quote + quote + " or 1=1</name>").knows("O'' or 1=1"), quote);
     }
     for (String tag : List.of("&#x3c;p&#x3E;", "&#60;p&#62;", "&lt;p&gt;", "&#x3Cp&#x3e")) assertTrue(sent(tag + " or 1=1").knows("<p> or 1=1"), tag);
+    assertTrue(sent("; &lt;p&gt; or 1=1").knows("; <p> or 1=1"));
     // There is no letter with this number, and Q&A is no letter either.
     assertTrue(sent("&#x110000;&#39; or 1=1").knows("&#x110000;' or 1=1"));
     assertTrue(sent("Q&A; &#39; or 1=1").knows("Q&A; ' or 1=1"));
@@ -150,5 +163,12 @@ class DecodedTest {
       assertTrue(sent(Base64.getEncoder().encodeToString(packed.toByteArray())).knows(text), text);
     }
     assertEquals(64, shortest);
+  }
+
+  /** A semicolon alone names no letter, and others may follow it. */
+  @Test
+  void aSignMayStandInFrontOfALetterInNumbers() {
+    assertEquals(";s;", Decoded.entities(";&#115;;"));
+    assertEquals("&amp", Decoded.entities("&amp"));
   }
 }

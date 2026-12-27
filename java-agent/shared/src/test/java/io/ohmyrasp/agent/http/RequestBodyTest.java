@@ -13,10 +13,12 @@ import java.nio.CharBuffer;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.concurrent.CountDownLatch;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.GZIPOutputStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -609,6 +611,74 @@ class RequestBodyTest {
     assertFalse(body.next().truncated());
     read(big, 0, 1);
     assertTrue(body.next().truncated());
+  }
+
+  /** Some have taken all the memory there is for bodies, and then somebody else comes. */
+  @Test
+  void theBeginningOfABodyIsKeptWhateverTheOthersTake() throws Exception {
+    byte[] big = new byte[RequestBody.MAX_UNITS];
+    Arrays.fill(big, (byte) 'b');
+    int others = (int) (Math.max(1L << 24, Runtime.getRuntime().maxMemory() >> 5) / big.length) + 2;
+    CountDownLatch taken = new CountDownLatch(others);
+    CountDownLatch isOver = new CountDownLatch(1);
+    for (int i = 0; i < others; i++) {
+      Thread other = new Thread() {
+        @Override public void run() {
+          RequestBody body = request("text/plain", null, -1);
+          while (!body.done()) read(big, 0, 1 << 14);
+          taken.countDown();
+          try {
+            isOver.await();
+          } catch (InterruptedException stop) {
+            interrupt();
+          }
+          RequestBodyCapture.end();
+        }
+      };
+      other.setDaemon(true);
+      other.start();
+    }
+    try {
+      taken.await();
+      for (String type : new String[] {"application/octet-stream", "text/plain"}) {
+        RequestBody body = request(type, null, -1);
+        read(big, 0, 1 << 15);
+        RequestBodySnapshot known = body.next();
+        assertEquals(1 << 14, known.text().length(), type);
+        assertTrue(known.truncated());
+        RequestBodyCapture.end();
+      }
+      RequestBody body = request("text/plain", null, -1);
+      Object[] token = RequestBodyCapture.enter(SOURCE);
+      RequestBodyCapture.exitChars(1 << 15, token, new String(big, 0, 1 << 15, StandardCharsets.US_ASCII).toCharArray(), 0);
+      assertEquals(1 << 13, body.next().text().length());
+    } finally {
+      isOver.countDown();
+    }
+  }
+
+  /** The others have left too little to double the room for this one, and the program reads it byte by byte. */
+  @Test
+  void whereLittleIsLeftABodyIsNotCopiedForEachByte() throws Exception {
+    AtomicLong taken = (AtomicLong) field(null, "TAKEN");
+    byte[] text = new byte[1 << 16];
+    Arrays.fill(text, (byte) 'a');
+    RequestBody body = request("text/plain", null, -1);
+    read(text, 0, text.length);
+    long others = (Long) field(null, "BUDGET") - taken.get() - 40_000;
+    taken.addAndGet(others);
+    try {
+      int copies = 0;
+      for (int i = 0; i < 30_000; i++) {
+        Object before = field(body, "bytes");
+        read(text, 0, 1);
+        if (field(body, "bytes") != before) copies++;
+      }
+      assertEquals(text.length + 30_000, body.next().text().length());
+      assertTrue(copies < 20, copies + " times all of it was copied");
+    } finally {
+      taken.addAndGet(-others);
+    }
   }
 
   private static Object field(RequestBody body, String name) throws Exception {

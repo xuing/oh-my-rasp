@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.observe;
 
+import io.ohmyrasp.agent.core.Glance;
 import io.ohmyrasp.agent.core.Markup;
 import io.ohmyrasp.agent.core.Show;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
@@ -38,7 +39,8 @@ public final class Page {
     if (!type.isEmpty() && !TYPES.contains(type)) return;
     RequestContext request = OhMyRaspHooks.currentRequest();
     // The program may ask for the fields of a form when half of the page is written.
-    if (Sent.isForm(request.headerValue("content-type")) || Inputs.of(request).index().mayRun()) reader = new Markup(this::judge);
+    Sent sent = Inputs.of(request);
+    if (Sent.isForm(request.headerValue("content-type")) || sent.glance(Glance.For.SCRIPTS).mayRun() && sent.index().mayRun()) reader = new Markup(this::judge);
   }
 
   public boolean isOver() {

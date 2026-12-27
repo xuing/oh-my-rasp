@@ -8,6 +8,7 @@ import static io.ohmyrasp.agent.core.Seen.show;
 import static io.ohmyrasp.agent.core.Seen.sql;
 import static io.ohmyrasp.agent.core.Seen.start;
 import static io.ohmyrasp.agent.core.Seen.write;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.List;
 import java.util.Map;
@@ -18,9 +19,9 @@ import org.junit.jupiter.api.Test;
 /** What a quote, a comment and a name are. Each language has its own answer, and what does nothing in one is an attack in another. */
 class LanguageTest {
 
-  /** {@code text} as an expression, as a script and as a class in Java. */
+  /** {@code text} as an expression, as a script, as one for a browser or a server, and as a class in Java. */
   private static List<Seen> code(String text) {
-    return List.of(evaluate(text), script(text), compile(text));
+    return List.of(evaluate(text), script(text), evaluate(Language.JAVASCRIPT, text), compile(text));
   }
 
   /** The client sent what stands between {@code before} and {@code behind}. */
@@ -53,6 +54,11 @@ class LanguageTest {
   }
 
   /** One of the shells of Windows has a sign of its own for that, except between single quotes. */
+  @Test
+  void aDatabaseIsAskedInTwoOfThem() {
+    for (Language language : Language.values()) assertEquals(language.name().startsWith("SQL"), language.isSql(), language.name());
+  }
+
   @Test
   void aBackquoteEscapesInOneShell() {
     start("powershell", "-Command", "Get-Item \"D:\\5`\" pipe & more\"").sends("form name", "5\" pipe & more").writes("powershell", "-Command", "Get-Item \"D:\\", "\"").isAllowed();
@@ -166,6 +172,16 @@ class LanguageTest {
     start("sh", "-c", "cat /srv/shop#1/a.txt; id").sends("form file", "a.txt; id").isBlocked(Choice.COMMAND_GRAMMAR);
     start("sh", "-c", "cp /*.txt a; id").sends("form directory", "a; id").isBlocked(Choice.COMMAND_GRAMMAR);
     start("cmd", "/c", "copy /*.txt a & whoami").sends("form directory", "a & whoami").isBlocked(Choice.COMMAND_GRAMMAR);
+  }
+
+  /** Whoever may write a script may write a line of one. An engine for scripts is there to be asked in them, so nobody is refused only because we cannot read the login. */
+  @Test
+  void anEngineForTheScriptsOfBrowsersIsOneForScripts() {
+    for (Language language : List.of(Language.SCRIPT, Language.JAVASCRIPT, Language.SCRIPT_HASH)) {
+      evaluate(language, "var a = 1;\nshop.total = run(2);\nshow(a);").sends("form script", "shop.total = run(2);").byUser().isRecorded(Choice.WRITE_CODE);
+      evaluate(language, "run(2)").sends("form script", "run(2)").isRecorded(Choice.WRITE_CODE);
+    }
+    evaluate(Language.JAVA, "run(2)").sends("form script", "run(2)").isBlocked(Choice.WRITE_CODE);
   }
 
   @Test

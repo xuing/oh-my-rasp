@@ -1,6 +1,8 @@
 package io.ohmyrasp.agent.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -66,6 +68,27 @@ class CopyTest {
   }
 
   /** People try a script in the browser, and then they put it where the product finds it, with a line more or less. */
+  /** Hardly two signs stand side by side in both, and yet it is the same script. */
+  /** Of a script that somebody sent, a program may leave out a little. */
+  @Test
+  void threeQuartersAreNotYetNearlyAll() {
+    assertTrue(Operand.isNearlyAll(4, 5) && Operand.isNearlyAll(1, 1));
+    assertFalse(Operand.isNearlyAll(3, 4) || Operand.isNearlyAll(2, 3));
+    assertTrue(Operand.isMost(3, 4));
+    assertFalse(Operand.isMost(2, 4));
+  }
+
+  @Test
+  void aProgramMayWriteEveryBlankAnew() {
+    String sent = "a=b(goods);\nc.d(goods);\ne=f(goods);\ng.h(goods);";
+    String made = "a = b (goods) ;\nc . d (goods) ;\ne = f (goods) ;\ng . h (goods) ;";
+    // Now and then a stretch seems to have been sent that was not. So a single name may be found for the wrong reason.
+    for (String name : List.of("goods", "items", "order", "price", "stock", "sales", "rates", "store", "carts", "pages")) {
+      Seen.script(made.replace("goods", name)).sends("body", sent.replace("goods", name)).byStranger().isBlocked(Choice.WRITE_CODE);
+    }
+    Seen.script(made).sends("body", "e=f(goods) is what I need").byStranger().isAllowed();
+  }
+
   @Test
   void aScriptMayHaveChangedSinceSomebodySentIt() {
     String script = lines(FIRST);

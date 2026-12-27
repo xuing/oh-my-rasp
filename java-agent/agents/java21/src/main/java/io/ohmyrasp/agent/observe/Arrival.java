@@ -1,7 +1,8 @@
 package io.ohmyrasp.agent.observe;
 
 import io.ohmyrasp.agent.core.Address;
-import io.ohmyrasp.agent.core.Written;
+import io.ohmyrasp.agent.core.Glance;
+import io.ohmyrasp.agent.core.Taker;
 import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.http.Packed;
 import io.ohmyrasp.agent.http.RequestBodySnapshot;
@@ -41,10 +42,13 @@ final class Arrival extends Sent {
   /** How long to wait for the thread that serves this, and for one that does nothing meanwhile. It may wait for us. */
   private static final long PATIENCE = 1_000_000_000L;
   private static final long LITTLE_PATIENCE = 50_000_000L;
-  /** All that can speak for a message being a request that a servlet container names. */
-  static final int FITS = 4;
+  /** All that can speak for a message being a request that a servlet container names, and what has to. Over HTTP/1 it may have come for another page. */
+  static final int FITS = 5;
+  static final int MAY_FIT = 4;
   /** No method has a longer name. */
   private static final int LONGEST_NAME = 16;
+  /** Most heads are not longer than this. */
+  private static final int USUAL_HEAD = 1 << 10;
 
   final Arrivals.Connection connection;
   final SoftReference<Arrival> here = new SoftReference<>(this);
@@ -58,8 +62,11 @@ final class Arrival extends Sent {
   private final byte[] opening;
   private boolean isRequest;
   private boolean isCut;
-  /** The number of what holds all that this says by now, or 0. */
-  private int joined;
+  /** Whether whoever took it out of something else says that there is no more of it. */
+  private boolean isOver;
+  /** The numbers of the parts of what was put together that hold all that this says by now, one with its words and one with its texts, or 0. */
+  private volatile int wordsIn;
+  private volatile int textsIn;
   /** Where the request ends, or null when it does not say, or when the server has to know better. */
   private RequestEnd end;
   /** What the program's login said of the client while the program was at work on this, or null when nobody asked it. */
@@ -108,6 +115,10 @@ final class Arrival extends Sent {
     return isRequest;
   }
 
+  synchronized void finish() {
+    isOver = true;
+  }
+
   synchronized boolean hasLeft() {
     return room.left();
   }
@@ -143,12 +154,13 @@ final class Arrival extends Sent {
    */
   int fits(int port, String address, String page) {
     if (connection.client == null || connection.client.getPort() != port) return 0;
-    return 1 + (Address.plain(address()).equals(address) ? 2 : 0) + (asksFor(page) ? 1 : 0);
+    // A client may send several requests before it reads the first answer.
+    return 1 + (Address.plain(address()).equals(address) ? 2 : 0) + (opening == null ? 1 : 0) + (asksFor(page) ? opening == null ? 1 : 2 : 0);
   }
 
-  /** Whether this may be the request for {@code page}. Over HTTP/2 a client sends many at the same time. */
-  synchronized boolean asksFor(String page) {
-    return opening == null || !(http() instanceof Http request) || request.path.equals(page);
+  /** Whether this is a request for {@code page}. */
+  private synchronized boolean asksFor(String page) {
+    return http() instanceof Http request && request.path.equals(page);
   }
 
   void known(Caller client) {
@@ -186,21 +198,31 @@ final class Arrival extends Sent {
 
   /** Takes what came in next. When something else follows in the same piece after the end of this request, that is left. */
   synchronized void add(ByteBuffer piece) {
-    int from = piece.position();
-    int before = size;
-    if (before == 0 && isRequest(piece)) begin();
-    int more = Math.min(piece.remaining(), makeRoom(piece.remaining()));
-    isCut |= more < piece.remaining();
-    piece.get(bytes, size, more);
-    size += more;
     touched = System.nanoTime();
-    http = nothing();
-    texts = nothing();
-    context = nothing();
-    saysMore();
-    Arrivals.move(piece, piece.limit());
-    if (before > 0 && before < LONGEST_NAME && !isRequest && isRequest(ByteBuffer.wrap(bytes, 0, size))) begin();
-    if (end != null) leaveWhatFollows(piece, from, before);
+    // Of a long file only the beginning is kept, and what comes behind that changes nothing.
+    if (size == 0 || makeRoom(1) > 0) {
+      http = nothing();
+      texts = nothing();
+      context = nothing();
+      saysMore();
+    }
+    if (!isRequest && size < LONGEST_NAME && isRequest(size == 0 ? piece : beginningWith(piece))) begin();
+    // A client may send many requests at once, and none of them is to hold what the others say.
+    while (end != null && piece.hasRemaining()) {
+      if (!end.hasHead()) keepHead(piece);
+      else if (!end.isWhole()) keep(piece, end.readBody(piece) - piece.position());
+      else if (isSomethingElse(piece)) return;
+      // Some servers read whatever comes until the client is silent.
+      else end = null;
+    }
+    keep(piece, piece.remaining());
+  }
+
+  /** What is here and a little of what comes next, which may be the first letters of a request and the others. */
+  private ByteBuffer beginningWith(ByteBuffer piece) {
+    byte[] both = Arrays.copyOf(bytes, size + Math.min(piece.remaining(), 2 * LONGEST_NAME));
+    piece.duplicate().get(both, size, both.length - size);
+    return ByteBuffer.wrap(both);
   }
 
   private void begin() {
@@ -208,23 +230,25 @@ final class Arrival extends Sent {
     if (opening == null) end = new RequestEnd();
   }
 
-  private void leaveWhatFollows(ByteBuffer piece, int from, int before) {
-    int body = from;
-    if (!end.hasHead()) {
-      int head = end.readHead(bytes, size);
-      if (head < 0) return;
-      body += head - before;
-    }
-    Arrivals.move(piece, body);
-    Arrivals.move(piece, end.readBody(piece));
-    if (!piece.hasRemaining()) return;
-    if (isSomethingElse(piece)) {
-      size = Math.min(size, before + piece.position() - from);
-    } else {
-      // Some servers read whatever comes until the client is silent.
-      end = null;
-      Arrivals.move(piece, piece.limit());
-    }
+  /** Where the head ends shows only when it is here. So this takes some of the piece, and gives back what is behind the end. */
+  private void keepHead(ByteBuffer piece) {
+    int from = piece.position() - size;
+    keep(piece, Math.max(size, USUAL_HEAD));
+    int head = end.readHead(bytes, size);
+    if (head < 0) return;
+    size = head;
+    Arrivals.move(piece, from + head);
+  }
+
+  /** Takes the next {@code most} bytes of {@code piece}, and keeps those for which there is room. */
+  private void keep(ByteBuffer piece, int most) {
+    int count = Math.min(most, piece.remaining());
+    int to = piece.position() + count;
+    int kept = Math.min(count, makeRoom(count));
+    isCut |= kept < count;
+    piece.get(bytes, size, kept);
+    size += kept;
+    Arrivals.move(piece, to);
   }
 
   /** Whether what comes after the end of this request is none of it. */
@@ -348,21 +372,15 @@ final class Arrival extends Sent {
   }
 
   @Override
-  synchronized Written read() {
-    var written = new Written();
-    writeInto(written);
-    return written;
-  }
-
-  private void writeInto(Written written) {
+  synchronized void tell(Taker taker) {
     if (http() instanceof Http request) {
-      addParameters(written, context().parameters());
-      addHead(written, context(), request.path, request.query);
-      for (RequestBodySnapshot body : context().bodyPieces()) addBody(written, body, request.headers.get("content-type"));
+      if (!taker.looksInside()) context().parameters().forEach(taker::addParameter);
+      addHead(taker, request.headers, request.path, request.query);
+      if (request.body.length > 0) for (RequestBodySnapshot body : context().bodyPieces()) addBody(taker, body, request.headers.get("content-type"));
     } else {
-      for (String text : Strings.in(bytes, size)) written.addMessage(text);
+      for (String text : Strings.in(bytes, size)) taker.addMessage(text);
     }
-    for (String text : opened) written.add("decrypted", text);
+    for (String text : opened) taker.add("decrypted", text);
   }
 
   /** Only what was decrypted last is kept, because everything is taken apart again each time. */
@@ -375,21 +393,32 @@ final class Arrival extends Sent {
 
   private synchronized void saysMore() {
     changed();
-    if (joined != 0) Arrivals.changed(this);
-    joined = 0;
+    if (wordsIn == 0 && textsIn == 0) return;
+    wordsIn = 0;
+    textsIn = 0;
+    Arrivals.saysMore();
+  }
+
+  boolean isIn(Together.Part part) {
+    return part.number == (part.words != null ? wordsIn : textsIn);
   }
 
   /**
    * Adds what it says to what others said.
    *
-   * @param number what holds all that
-   * @return whether it is in there now. While more is coming in, it would only have to be added again
+   * @return whether it is in there now. While more is coming in, all of its texts would only have to be added again
    */
-  synchronized boolean join(int number, Written others, long now) {
-    if (joined == number) return true;
-    if (!isWhole() && now - touched < PAUSE) return false;
-    writeInto(others);
-    joined = number;
+  synchronized boolean join(Together.Part part, long now) {
+    if (part.words != null) {
+      Glance words = glance(Glance.For.WORDS);
+      // What hides one message from a glance must not hide all the others.
+      part.words.add(words.isHidden() ? Glance.of(index()) : words);
+      wordsIn = part.number;
+      return true;
+    }
+    if (!isOver && !isWhole() && now - touched < PAUSE) return false;
+    tell(part.texts);
+    textsIn = part.number;
     return true;
   }
 
@@ -480,7 +509,7 @@ final class Arrival extends Sent {
     long started = System.nanoTime();
     long worked = started;
     for (long now = started; answered == null && known != Caller.LET_IN && now - started < PATIENCE && now - worked < LITTLE_PATIENCE; now = System.nanoTime()) {
-      Thread serving = ServedRequest.awaited(connection.client.getPort(), this::asksFor);
+      Thread serving = ServedRequest.awaited(connection.client.getPort(), page -> opening == null || asksFor(page));
       if (serving == null || serving == Thread.currentThread()) return;
       if (serving.getState() == Thread.State.RUNNABLE) worked = now;
       try {
@@ -546,7 +575,8 @@ final class Arrival extends Sent {
     static Http read(byte[] bytes, int size) {
       int end = 0;
       while (end < size && !(bytes[end] == '\n' && (end + 1 == size || bytes[end + 1] == '\n' || bytes[end + 1] == '\r'))) end++;
-      String[] lines = LINES.split(new String(bytes, 0, end, StandardCharsets.ISO_8859_1));
+      String[] lines = new String(bytes, 0, end, StandardCharsets.ISO_8859_1).split("\n");
+      if (lines[0].endsWith("\r")) lines[0] = lines[0].substring(0, lines[0].length() - 1);
       String[] first = lines[0].split(" ");
       if (first.length < 2 || first.length > 2 && !first[first.length - 1].startsWith("HTTP/1.")) return null;
 

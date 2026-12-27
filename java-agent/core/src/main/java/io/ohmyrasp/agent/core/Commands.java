@@ -20,8 +20,9 @@ final class Commands {
    */
   private static final Pattern PLACE = Pattern.compile("(?:(?:\\{\\{(?![#/^!>])[^{}\n]{1,200}}|[$#%@]\\{[^{}\n]{1,200})}|\\$\\[[^\\[\\]\n]{1,200}]|@[\\w.:-]{1,200}@)++");
   private static final Pattern LAST_WORD = Pattern.compile("\\S+\\s*\\z");
-  /** Nobody writes the same piece of a command more often, or runs more files at once. */
+  /** Nobody writes the same piece of a command more often, and nobody runs more files at once. */
   private static final int MOST = 1 << 6;
+  private static final int MOST_FILES = 1 << 6;
   /** Nobody writes more into the places that he leaves open in one command. */
   private static final int LONGEST = 1 << 10;
 
@@ -91,7 +92,7 @@ final class Commands {
       if (words.size() == 2 && words.get(0).equals("cd")) directory = in(directory, words.get(1)) + '/';
       if (words.size() == 3 && List.of("cp", "mv").contains(words.get(0))) copies.put(in(directory, words.get(2)), in(directory, words.get(1)));
       for (Script file : files(each)) {
-        if (files.size() == MOST) return files;
+        if (files.size() == MOST_FILES) return files;
         String path = in(directory, file.path);
         files.add(new Script(copies.getOrDefault(path, path), file.language));
       }
@@ -114,7 +115,7 @@ final class Commands {
     String before = index == first ? "" : line.script(first, index) + ' ';
     String behind = index == line.lastScript() ? "" : ' ' + line.script(index + 1, line.lastScript() + 1);
     String script = before + text.substring(from, to) + behind;
-    if (part.covers(from, to) && (part.known() == null || part.inKnown(script, 0) >= 0)) {
+    if (part.covers(from, to) && (part.known() == null || part.inKnown(script, 0) != -1)) {
       // Whoever wrote the option as well did not hand in a script. He made one of what the program took for something else.
       // Unless he wrote the whole command.
       List<String> words = line.words();

@@ -24,9 +24,10 @@ final class Keeping {
   static Kept at(String file) {
     Path path = path(file);
     if (path == null) return Kept.NOT_KNOWN;
-    if (Settings.hasRead(path)) return Kept.FOR_ITSELF;
+    // Nobody keeps settings where everything may be gone tomorrow.
     Path temporary = path(System.getProperty("java.io.tmpdir"));
     if (temporary != null && path.startsWith(temporary)) return Kept.FOR_CLIENTS;
+    if (Settings.hasRead(path)) return Kept.FOR_ITSELF;
     boolean isTheirs = named(path) instanceof Path directory && FOR_CLIENTS.contains(directory)
         || named(path.getParent()) instanceof Path parent && FOR_CLIENTS.contains(parent);
     return isTheirs ? Kept.FOR_CLIENTS : Kept.NOT_KNOWN;

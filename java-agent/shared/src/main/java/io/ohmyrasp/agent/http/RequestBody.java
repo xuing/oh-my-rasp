@@ -262,7 +262,8 @@ public final class RequestBody {
       if (take <= 0) return cap();
       // A cut part takes less room than was asked for.
       if (parts != null) take = Math.min(take, FIRST_CAPACITY);
-      if (!ensureBytes(take)) return cap();
+      take = makeRoomForBytes(take);
+      if (take == 0) return cap();
       if (parts != null) {
         byteCount = parts.read(source, at, take, bytes, byteCount);
       } else {
@@ -298,7 +299,7 @@ public final class RequestBody {
     if (value < 0) return ended();
     if (!own() || !admit(true)) return false;
     closeLine();
-    if (charCount >= MAX_UNITS || !ensureChars(1)) return cap();
+    if (charCount >= MAX_UNITS || makeRoomForChars(1) == 0) return cap();
     chars[charCount++] = (char) value;
     countCharBytes(chars, charCount - 1, 1);
     version++;
@@ -310,9 +311,8 @@ public final class RequestBody {
     if (count == 0 || source == null || offset < 0 || offset > source.length - count) return false;
     if (!own() || !admit(true)) return false;
     closeLine();
-    int take = Math.min(count, MAX_UNITS - charCount);
+    int take = makeRoomForChars(Math.min(count, MAX_UNITS - charCount));
     if (take > 0) {
-      if (!ensureChars(take)) return cap();
       System.arraycopy(source, offset, chars, charCount, take);
       countCharBytes(chars, charCount, take);
       charCount += take;
@@ -330,9 +330,8 @@ public final class RequestBody {
     if (count == 0 || buffer == null || start < 0 || start > buffer.capacity() - count) return false;
     if (!own() || !admit(true)) return false;
     closeLine();
-    int take = Math.min(count, MAX_UNITS - charCount);
+    int take = makeRoomForChars(Math.min(count, MAX_UNITS - charCount));
     if (take > 0) {
-      if (!ensureChars(take)) return cap();
       CharBuffer view = buffer.duplicate();
       view.limit(view.capacity());
       view.position(start);
@@ -355,9 +354,8 @@ public final class RequestBody {
     if (!own() || !admit(true)) return false;
     closeLine();
     int count = line.length();
-    int take = Math.min(count, MAX_UNITS - charCount);
+    int take = makeRoomForChars(Math.min(count, MAX_UNITS - charCount));
     if (take > 0) {
-      if (!ensureChars(take)) return cap();
       line.getChars(0, take, chars, charCount);
       countCharBytes(chars, charCount, take);
       charCount += take;
@@ -372,7 +370,7 @@ public final class RequestBody {
   private void closeLine() {
     if (!lineOpen) return;
     lineOpen = false;
-    if (charCount >= MAX_UNITS || !ensureChars(1)) return;
+    if (charCount >= MAX_UNITS || makeRoomForChars(1) == 0) return;
     chars[charCount++] = '\n';
     countCharBytes(chars, charCount - 1, 1);
     version++;
@@ -508,19 +506,29 @@ public final class RequestBody {
     }
   }
 
-  /** Makes room for {@code more} bytes. False when the requests together have taken all they may. */
-  private boolean ensureBytes(int more) {
-    int needed = byteCount + more;
-    if (bytes != null && bytes.length >= needed) return true;
-    int size = Math.min(MAX_UNITS, Math.max(needed, bytes == null ? FIRST_CAPACITY : bytes.length * 2));
-    if (!takeOfBudget(size)) return false;
-    byte[] grown = new byte[size];
-    if (bytes != null) {
-      System.arraycopy(bytes, 0, grown, 0, byteCount);
-      java.util.Arrays.fill(bytes, 0, byteCount, (byte) 0); // the old copy is garbage now: leave nothing in it
+  /** Makes room for {@code more} bytes. @return for how many there is some, for the requests together may have taken all there is */
+  private int makeRoomForBytes(int more) {
+    int size = bytes == null ? 0 : bytes.length;
+    if (size - byteCount >= more) return more;
+    int larger = grown(size, byteCount + more, 1);
+    if (larger > size) {
+      byte[] grown = new byte[larger];
+      if (bytes != null) {
+        System.arraycopy(bytes, 0, grown, 0, byteCount);
+        java.util.Arrays.fill(bytes, 0, byteCount, (byte) 0); // the old copy is garbage now: leave nothing in it
+      }
+      bytes = grown;
     }
-    bytes = grown;
-    return true;
+    return Math.min(more, bytes.length - byteCount);
+  }
+
+  /** How large a buffer of {@code size} units gets that has to hold {@code needed} of them. So much is free that every request has some. */
+  private int grown(int size, int needed, int bytesOfUnit) {
+    int larger = Math.min(MAX_UNITS, Math.max(needed, size == 0 ? FIRST_CAPACITY : size * 2));
+    // Where not so much is left it takes half of that, and so on. With just enough each time, a program that reads letter by letter
+    // would have all of it copied for each.
+    for (int more = larger - needed; more > 0; more /= 2) if (takeOfBudget((long) bytesOfUnit * (needed + more))) return needed + more;
+    return takeOfBudget((long) bytesOfUnit * needed) ? needed : FREE / bytesOfUnit;
   }
 
   private boolean takeOfBudget(long size) {
@@ -534,18 +542,19 @@ public final class RequestBody {
     return true;
   }
 
-  private boolean ensureChars(int more) {
-    int needed = charCount + more;
-    if (chars != null && chars.length >= needed) return true;
-    int size = Math.min(MAX_UNITS, Math.max(needed, chars == null ? FIRST_CAPACITY : chars.length * 2));
-    if (!takeOfBudget(2L * size)) return false;
-    char[] grown = new char[size];
-    if (chars != null) {
-      System.arraycopy(chars, 0, grown, 0, charCount);
-      java.util.Arrays.fill(chars, 0, charCount, '\0');
+  private int makeRoomForChars(int more) {
+    int size = chars == null ? 0 : chars.length;
+    if (size - charCount >= more) return more;
+    int larger = grown(size, charCount + more, 2);
+    if (larger > size) {
+      char[] grown = new char[larger];
+      if (chars != null) {
+        System.arraycopy(chars, 0, grown, 0, charCount);
+        java.util.Arrays.fill(chars, 0, charCount, '\0');
+      }
+      chars = grown;
     }
-    chars = grown;
-    return true;
+    return Math.min(more, chars.length - charCount);
   }
 
   /** Content type, encoding, length and content coding of the request, through its public servlet methods. */

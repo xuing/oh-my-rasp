@@ -5,6 +5,7 @@ import io.ohmyrasp.agent.hook.HookActivation;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.util.WeakOwners;
 import java.lang.ref.WeakReference;
 import java.net.InetSocketAddress;
 import java.util.List;
@@ -26,7 +27,7 @@ public final class Login {
   private static final Keeper CLOJURE_NAME = new Keeper("clojure.lang.Symbol");
   private static final Keeper CLOJURE_VARIABLE = new Keeper("clojure.lang.Var");
   private static final Keeper METABASE = new Keeper("metabase.api.common__init");
-  private static final List<Keeper> KEEPERS = List.of(SPRING_SECURITY, SHIRO, SURENESS, SA_TOKEN, KEYCLOAK, SONARQUBE, DATAEASE, DATAEASE_LICENSE, CLOJURE_NAME, CLOJURE_VARIABLE, METABASE);
+  static final List<Keeper> KEEPERS = List.of(SPRING_SECURITY, SHIRO, SURENESS, SA_TOKEN, KEYCLOAK, SONARQUBE, DATAEASE, DATAEASE_LICENSE, CLOJURE_NAME, CLOJURE_VARIABLE, METABASE);
 
   // Products with a login of their own keep whom they let in under a name of their own. One belongs here when the product sets
   // it only after it has checked who the client is, and never for a guest.
@@ -54,8 +55,8 @@ public final class Login {
   /** How Elasticsearch calls it when somebody showed a password, a key or a token. It has other words for a guest and for its own work. */
   private static final List<String> PROVED_TO_ELASTICSEARCH = List.of("REALM", "API_KEY", "TOKEN");
 
-  /** Whether Spring Security has let anybody in since the start. */
-  private static volatile boolean isUsed;
+  /** The loaders of the programs where Spring Security has let somebody in since the start. A server may run several. */
+  static final WeakOwners<Boolean> USED = new WeakOwners<>();
 
   private Login() {}
 
@@ -64,11 +65,12 @@ public final class Login {
    * passwords or against forged forms, and let people in by themselves. Then it knows nobody.
    */
   static boolean isInDoubt() {
-    return !isUsed && !SPRING_SECURITY.loaders.isEmpty();
+    Class<?> login = SPRING_SECURITY.type();
+    return login != null && USED.get(login.getClassLoader()) == null;
   }
 
   /** A class that many programs bring along. It knows whom the current thread works for. */
-  private static final class Keeper {
+  static final class Keeper {
     final String name;
     /** The same as class files write it. */
     final String path;
@@ -290,7 +292,7 @@ public final class Login {
   private static Caller whoHas(Object token) {
     if (token == null) return Caller.NOT_KNOWN;
     if (isAnonymous(token) || !Boolean.TRUE.equals(Ask.of(token, "isAuthenticated"))) return Caller.STRANGER;
-    if (!isUsed) isUsed = true;
+    if (isInDoubt()) USED.put(SPRING_SECURITY.type().getClassLoader(), true);
     return Caller.LET_IN;
   }
 

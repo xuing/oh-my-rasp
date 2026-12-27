@@ -9,12 +9,12 @@ import java.util.List;
  * runs nothing of a script that is broken. People who look for a line of a script send code, too: they look for
  * {@code window.print();} and {@code var self = this;}, and the page may say that itself.
  */
-record PageScript(Tokens tokens, Part part) {
+record PageScript(Tokens tokens, Part part, boolean isAll) {
   private static final List<String> DECLARATIONS = List.of("var", "let", "const");
 
   /** Whether {@code part} makes a browser do something that reads {@code text} as a script. */
   static boolean runs(String text, Part part) {
-    return new PageScript(Tokens.of(text, Language.PAGE), part).runs();
+    return new PageScript(Tokens.of(text, Language.PAGE), part, part.isAllOf(text)).runs();
   }
 
   private boolean runs() {
@@ -22,7 +22,8 @@ record PageScript(Tokens tokens, Part part) {
     // A slash divides or begins a pattern, and it takes a browser to tell. What looks like a text or a comment behind one may
     // be code. So whoever writes a slash, or a comment, answers for every sign of code behind it.
     String text = tokens.text();
-    int last = Math.max(text.lastIndexOf('`', part.to() - 1), Math.max(text.lastIndexOf('(', part.to() - 1), text.lastIndexOf('=', part.to() - 1)));
+    int last = part.to() - 1;
+    while (last >= part.from() && "`(=".indexOf(text.charAt(last)) < 0) last--;
     for (int i : tokens.in(part)) {
       int from = token(i).from();
       boolean hides = text.charAt(from) == '/' || text.startsWith("<!--", from) || text.startsWith("-->", from);
@@ -56,14 +57,26 @@ record PageScript(Tokens tokens, Part part) {
         && (before.kind() == Kind.WORD || ")]}.".indexOf(sign(before)) >= 0) && !(isSearch && sign == '(' && sign(after) == ')');
     if (token.kind() == Kind.WORD) return (tokens.is(token, "new") && !isSearch || tokens.isOneOf(i, List.of("import", "export"))) && part.covers(token.from(), after.to());
     // There may be code in a text between backquotes.
-    if (token.kind() != Kind.SYMBOL) return isCall || sign == '`' && tokens.text().substring(Math.max(token.from(), part.from()), Math.min(token.to(), part.to())).contains("${");
+    if (token.kind() != Kind.SYMBOL) return isCall || sign == '`' && hasCode(Math.max(token.from(), part.from()), Math.min(token.to(), part.to()));
     return switch (sign) {
       case '(' -> isCall;
       case '@', '#', ';' -> part.covers(token.from(), after.to());
-      case '=' -> i > 0 && !tokens.isComparison(token.from()) && part.covers(before.from(), token.to()) && (part.covers(0, tokens.text().length()) || !tokens.isName(i - 1)
+      case '=' -> i > 0 && !tokens.isComparison(token.from()) && part.covers(before.from(), token.to()) && (isAll || !tokens.isName(i - 1)
           || part.covers(token.from(), after.from() + 1) && !(isSearch && isLookedFor(i, first, after)));
       default -> false;
     };
+  }
+
+  /** Whether code begins in that stretch of a text between backquotes. A backslash takes away what the sign behind it means. */
+  private boolean hasCode(int from, int to) {
+    String text = tokens.text();
+    for (int at = from; at + 1 < to; at++) {
+      if (!text.startsWith("${", at)) continue;
+      int before = at;
+      while (text.charAt(before - 1) == '\\') before--;
+      if ((at - before) % 2 == 0) return true;
+    }
+    return false;
   }
 
   /** In a query a name stands before the value. A page that is asked for with {@code sort=name} may say the same in its script. */

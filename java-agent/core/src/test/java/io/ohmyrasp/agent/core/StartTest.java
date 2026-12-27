@@ -121,6 +121,14 @@ class StartTest {
     }
   }
 
+  /** A sign that a shell reads as itself is a letter like any other. */
+  @Test
+  void aPriceMayHaveACurrency() {
+    for (String price : new String[] {"US$", "5$", "a$,b", "C$/kg"}) start("sh", "-c", "printf %s " + price + " | tee a.txt").sends("query unit", price).writes("sh", "-c", "printf %s ", " | tee a.txt").isAllowed();
+    for (String more : new String[] {"$HOME", "$(id)", "a$b", "$1", "${a}", "$'a'", "$$"}) start("sh", "-c", "printf %s " + more + " | tee a.txt").sends("query unit", more).writes("sh", "-c", "printf %s ", " | tee a.txt").isBlocked(Choice.COMMAND_GRAMMAR);
+    start("sh", "-c", "printf %s US$HOME").sends("query unit", "US$").writes("sh", "-c", "printf %s ", "HOME").isBlocked(Choice.COMMAND_GRAMMAR);
+  }
+
   @Test
   void aNameBehindADollarIsNoProgram() {
     start("sh", "-c", "echo $HOME").sends("query name", "HOME").writes("sh", "-c", "echo $").isAllowed();
@@ -393,10 +401,12 @@ class StartTest {
   void whoeverWroteTheBeginningOfAScriptMayNotAnswerForAnother() {
     for (String header : List.of("#!/bin/bash\n", "#!/usr/bin/env bash\n")) {
       write("/tmp/3-4.sh", header + "echo one; ls").sends("form script", header + "echo two; ls").isAllowed();
-      write("/tmp/3-4.sh", header + "echo \"hello from the shop, one\"\n").sends("form script", header + "echo \"hello from the shop, $1 & $2\"").byUser().isRecorded(Choice.WRITE_CODE);
+      write("/tmp/3-4.sh", header + "echo \"hello from the shop, one\"\n").sends("form script", header + "echo \"hello from the shop, $1 & $2\"").byUser().isAllowed();
+      write("/tmp/3-4.sh", header + "echo \"hello from the shop, one\"\nls /srv\n").sends("form script", header + "echo \"hello from the shop, $1 & $2\"").byUser().isRecorded(Choice.WRITE_CODE);
     }
     // It is his script in which the program filled something in.
-    write("/tmp/3-4.sh", "echo 9 pots\nls -la | sort\n").sends("form script", "echo @option.size@ pots\nls -la | sort").byUser().isRecorded(Choice.WRITE_CODE);
+    write("/tmp/3-4.sh", "echo 9 pots\nls -la | sort\n").sends("form script", "echo @option.size@ pots\nls -la | sort").byUser().isAllowed();
+    write("/tmp/3-4.sh", "cd /srv\necho 9 pots\nls -la | sort\n").sends("form script", "echo @option.size@ pots\nls -la | sort").byUser().isRecorded(Choice.WRITE_CODE);
     write("/tmp/3-4.sh", "echo 9 pots\nls -la | sort\n").sends("form size", " pots\nls -la | sort").byUser().isBlocked(Choice.WRITE_CODE);
   }
 
@@ -666,6 +676,18 @@ class StartTest {
     }
     // Beside another value it is one by itself.
     start("echo", "Hello").sends("form", "note=echo&name=Hello").byStranger().isBlocked(Choice.START_PROGRAM);
+  }
+
+  /** A long text may mention a program as often as it likes. Whoever hands over its name by itself as well has named it. */
+  @Test
+  void aProgramMayBeMentionedThousandsOfTimes() {
+    String text = "an id tag, ".repeat(2_000);
+    start("id").sends("form text", text).byUser().isAllowed();
+    start("id").sends("form text", text + "id").byUser().isBlocked(Choice.START_PROGRAM);
+    // With each of them another word may stand there.
+    var words = new StringBuilder();
+    for (int i = 0; i < 100_000; i++) words.append("an id tag").append(i).append(' ');
+    IndexTest.assertQuick("100,000 words", () -> start("sh", "-c", "id; ".repeat(5_000)).sends("form text", words + "and so on").serving().writes("sh", "-c", "id; ".repeat(5_000)).isAllowed());
   }
 
   /** Many programs have a name of one letter. The program's own code names it, or the client does. */

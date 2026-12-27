@@ -52,7 +52,8 @@ final class Draft {
   private int behindPlace(int at) {
     int depth = 0;
     int behind = at;
-    while (behind < size && behind - at < MOST && (depth > 0 || isMarked(sent.list().get(behind)) || behind > at && isNameBeside(behind))) {
+    int last = Math.min(size, at + MOST);
+    while (behind < last && (depth > 0 || isMarked(sent.list().get(behind)) || behind > at && isNameBeside(behind))) {
       char c = sent.text().charAt(sent.list().get(behind++).from());
       if ("[{".indexOf(c) >= 0) depth++;
       else if ("]}".indexOf(c) >= 0) depth--;
@@ -75,7 +76,7 @@ final class Draft {
   static final class Comparison {
     private final Tokens query;
     /** So many words are looked at, however often. Whoever sends more only wants to keep us busy. */
-    private long left = 1 << 20;
+    private final Budget words = new Budget(1 << 20);
 
     Comparison(Tokens query) {
       this.query = query;
@@ -133,13 +134,14 @@ final class Draft {
      */
     private int filled(Draft draft, int here, int begin, int behind) {
       int next = behind;
-      while (next < draft.size && next - behind < MOST && draft.behindPlace(next) == next) next++;
+      int last = Math.min(draft.size, behind + MOST);
+      while (next < last && draft.behindPlace(next) == next) next++;
       int depth = 0;
       for (int i = here; ; i++) {
         // All that he wrote up to his next place has to stand there.
         if (depth == 0 && next > behind && run(draft, i, behind, next - behind) == next - behind) return i - here;
         // What fills a place at the end goes as far as the query does.
-        if (left-- <= 0 || i == query.list().size() || query.is(i, ';') || query.is(i, ')') && --depth < 0) return behind < draft.size ? -1 : i - here;
+        if (!words.spend(1) || i == query.list().size() || query.is(i, ';') || query.is(i, ')') && --depth < 0) return behind < draft.size ? -1 : i - here;
         if (query.is(i, '(')) depth++;
         if (depth == 0 && query.isOneOf(i, CLAUSES) && !isWithin(draft, i, begin, behind)) return -1;
       }
@@ -151,7 +153,7 @@ final class Draft {
     }
 
     private boolean isSame(Draft draft, int here, int there) {
-      if (here < 0 || there < 0 || here >= query.list().size() || there >= draft.size || left-- <= 0) return false;
+      if (here < 0 || there < 0 || here >= query.list().size() || there >= draft.size || !words.spend(1)) return false;
       Token one = query.list().get(here);
       Token other = draft.sent.list().get(there);
       if (one.kind() != other.kind() || one.to() - one.from() != other.to() - other.from()) return false;

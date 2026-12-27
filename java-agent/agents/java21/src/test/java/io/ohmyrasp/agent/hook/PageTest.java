@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.ohmyrasp.agent.fake.FakeRequest;
@@ -12,6 +13,7 @@ import io.ohmyrasp.agent.runtime.Installation;
 import java.net.URLEncoder;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -142,6 +144,18 @@ class PageTest extends ProgramTest {
     for (String code : new String[] {"show('boots', 7);document.title=1", "show('boots', document.title=1)", "show('//example.org/x', 7)"}) {
       refused(() -> show(search("\" onclick=\"" + code), page + "<a href=\"\" onclick=\"" + code + "\">x</a>"));
     }
+  }
+
+  /** A form with many fields is shown in a long table, and each row of that has a button. */
+  @Test
+  void aLongPageForALongFormTakesNoTime() {
+    var form = FakeRequest.form("/list").with("q", "boots (red)");
+    for (int i = 0; i < 3_000; i++) form.with("field" + i, "value " + i);
+    String rows = "<tr><td><a onclick=\"pick('boots (red)', 7)\">x</a></td></tr>".repeat(30_000);
+    assertTimeout(Duration.ofSeconds(10), () -> serve(form, () -> {
+      form.getParameterMap();
+      response.write("<table>" + rows + "</table>");
+    }));
   }
 
   @Test

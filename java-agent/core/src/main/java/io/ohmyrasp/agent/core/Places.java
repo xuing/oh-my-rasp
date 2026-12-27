@@ -29,6 +29,9 @@ final class Places {
   private static final List<String> MACHINES = List.of(
       "/etc/", "/proc/", "/sys/", "/dev/", "/root/", "/boot/", "/var/spool/", "/var/run/secrets/", "/windows/", "/winnt/", "/users/administrator/");
   private static final List<String> KEYS = List.of("**/.ssh/", "**/.aws/", "**/.kube/", "**/.docker/");
+  /** Those of them that Windows has. A path that begins with the letter of a disk leads to no other. */
+  private static final List<String> OF_WINDOWS = List.of("/windows/", "/winnt/", "/users/administrator/");
+  private static final Pattern DISK = Pattern.compile("(?i)(?:file:)?[/\\\\]*+[a-z]:");
 
   /** Those of them where a program may live itself, and where it reads how its machine is doing. */
   private static final List<String> COMMON = List.of("/proc/", "/sys/", "/dev/", "/root/", "/users/administrator/");
@@ -41,6 +44,9 @@ final class Places {
    * one goes on, and behind a protocol of the web stands no path of a disk. A name may have a blank in it, and none in front.
    */
   private static final Pattern FROM_ROOT = Pattern.compile("/(?:(?<![\\p{L}\\p{Nd}_.~)}/:-]/)|(?<=\\p{L}:/)(?<!(?:https?|wss?):/))/*+(?! )[^<>|:/]++/");
+
+  /** Whether a path is an address on another machine. A long one is asked for each of its pieces. */
+  private static final Recent<String, Boolean> HAS_HOST = new Recent<>(path -> !Address.host(path).isEmpty());
 
   private Places() {}
 
@@ -99,7 +105,8 @@ final class Places {
       case ".bat", ".cmd" -> Language.WINDOWS_SHELL;
       case ".ps1" -> Language.POWERSHELL;
       case ".py", ".pl", ".rb", ".r", ".gnuplot", ".gp", ".plt", ".plot" -> Language.SCRIPT_HASH;
-      case ".php", ".js", ".lua" -> Language.SCRIPT;
+      case ".php", ".lua" -> Language.SCRIPT;
+      case ".js" -> Language.JAVASCRIPT;
       default -> null;
     };
   }
@@ -144,7 +151,7 @@ final class Places {
   /** Whether a stretch of a path only leads from the root to a directory above the file or into the middle of a name, or only climbs. */
   static boolean isAbove(String path, int from, int to) {
     boolean goesOn = isDirectory(path, to) || to < path.length() && Part.isWordCharacter(path.charAt(to));
-    return goesOn && (isAbsolute(path.substring(from, to)) || Written.countWords(path, from, to) == 0) && Address.host(path).isEmpty();
+    return goesOn && (isAbsolute(path.substring(from, to)) || Written.countWords(path, from, to) == 0) && !HAS_HOST.of(path);
   }
 
   /** Whether a stretch of a path goes above the place it starts from. Two dots may be the end of a longer name. */
@@ -187,7 +194,10 @@ final class Places {
 
   private static boolean isIn(List<String> places, String path) {
     String here = resolve(path) + '/';
-    for (String place : places) if (place.startsWith("**") ? here.contains(place.substring(2)) : here.startsWith(place)) return true;
+    boolean isOfWindows = DISK.matcher(path).lookingAt();
+    for (String place : places) {
+      if (place.startsWith("**") ? here.contains(place.substring(2)) : here.startsWith(place) && (!isOfWindows || OF_WINDOWS.contains(place))) return true;
+    }
     return false;
   }
 
@@ -208,8 +218,11 @@ final class Places {
 
   /** The path without its detours: {@code /a//b/./c/../d} is {@code /a/b/d}. Steps up at its beginning stay. */
   static String straight(String path) {
+    String folded = Index.fold(path);
+    // Most have none.
+    if (!folded.contains("/.") && !folded.contains("//") && !folded.startsWith(".") && !folded.endsWith("/")) return folded;
     var names = new ArrayList<String>();
-    String[] all = Index.fold(path).split("/");
+    String[] all = folded.split("/");
     for (int i = 0; i < all.length; i++) {
       if (all[i].equals(".") || all[i].isEmpty() && i > 0) continue;
       String last = names.isEmpty() ? ".." : names.get(names.size() - 1);

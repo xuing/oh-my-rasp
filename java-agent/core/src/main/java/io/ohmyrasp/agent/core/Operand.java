@@ -33,7 +33,7 @@ final class Operand {
   /** Counted in the upper half. */
   private long round;
   /** So many characters may still be looked through for stretches that stand in the text more than once. */
-  private long left = AGAIN;
+  private final Budget again = new Budget(AGAIN);
 
   Operand(String text) {
     this(text, null);
@@ -42,13 +42,29 @@ final class Operand {
   Operand(String text, boolean[] known) {
     this.text = text;
     this.known = known;
-    // Every program says "echo '" and "message=" somewhere, and a text that is four times as long has two such words more in
-    // common with others. How much somebody sent does not count here, or they could hide a short stretch behind a long text.
-    this.least = STRETCH + 2 + Math.max(0, 26 - Integer.numberOfLeadingZeros(text.length())) / 2;
+    this.least = least(text);
     for (int i = 0; i + 1 < text.length(); i++) {
       int pair = pair(text, i);
       pairs[pair >> 6] |= 1L << pair;
     }
+  }
+
+  /**
+   * How long a stretch has to be. Every program says "echo '" and "message=" somewhere, and a text that is four times as long has
+   * two such words more in common with others. How much somebody sent does not count here, or they could hide a short stretch
+   * behind a long text.
+   */
+  static int least(String text) {
+    return STRETCH + 2 + Math.max(0, 26 - Integer.numberOfLeadingZeros(text.length())) / 2;
+  }
+
+  /** Whether {@code some} of {@code all} characters are so many that the rest says little. */
+  static boolean isNearlyAll(int some, int all) {
+    return 4 * some > 3 * all;
+  }
+
+  static boolean isMost(int some, int all) {
+    return 2 * some > all;
   }
 
   /**
@@ -106,8 +122,7 @@ final class Operand {
       if (size < least || ends[from] >= (round | from + size)) continue;
       ends[from] = round | from + size;
       found.at(from, at, size);
-      if (left < 0) continue;
-      left -= text.length() - from;
+      if (!again.spend(text.length() - from)) continue;
       String stretch = text.substring(from, from + size);
       for (int here = text.indexOf(stretch, from + size); here != -1; here = text.indexOf(stretch, here + size)) found.at(here, at, size);
     }
@@ -209,21 +224,21 @@ final class Operand {
     return false;
   }
 
+  /** Whether {@code text} occurs in {@code source} as something of its own, not as a piece of a longer word or path. */
   static boolean standsIn(String source, String text) {
-    return standsIn(source, text, 0);
+    return text.isEmpty() || placeOf(source, text, 0) >= 0;
   }
 
-  /** Whether {@code text} occurs in {@code source} from {@code from} on as something of its own, not as a piece of a longer word or path. */
-  static boolean standsIn(String source, String text, int from) {
-    if (text.isEmpty()) return true;
+  /** Where it does so for the first time from {@code from} on, or -1. */
+  static int placeOf(String source, String text, int from) {
     // A server takes a.jsp/ for a.jsp, so a suffix may stand before a slash.
     boolean suffix = text.charAt(0) == '.';
     for (int at = source.indexOf(text, from); at >= 0; at = source.indexOf(text, at + 1)) {
       int end = at + text.length();
       if ((!Part.isWordCharacter(text.charAt(0)) || separate(source, at - 1))
-          && (!Part.isWordCharacter(text.charAt(text.length() - 1)) || separate(source, end) || suffix && source.charAt(end) == '/')) return true;
+          && (!Part.isWordCharacter(text.charAt(text.length() - 1)) || separate(source, end) || suffix && source.charAt(end) == '/')) return at;
     }
-    return false;
+    return -1;
   }
 
   static boolean separate(String source, int at) {

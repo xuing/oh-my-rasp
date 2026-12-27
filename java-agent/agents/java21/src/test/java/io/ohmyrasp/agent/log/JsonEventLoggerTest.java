@@ -10,6 +10,7 @@ import io.ohmyrasp.agent.model.RequestContext;
 import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -18,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -73,12 +75,45 @@ final class JsonEventLoggerTest {
   }
 
   /**
-   * The writer stalls inside a console print while it holds the write lock. Shutdown waits for it
-   * only up to its bound and then gives up on the lock: it returns, and the event still queued is
+   * A program may put a stream of its own in the place of the console. A thread that prints there holds the lock of that stream, and what
+   * the stream does with the line may be something of which the agent tells. Another thread tells of something meanwhile.
+   */
+  @Test
+  void noLockIsHeldWhileTheConsolePrints() throws Exception {
+    var logger = new AtomicReference<JsonEventLogger>();
+    var other = new Thread(() -> logger.get().log(detection("other")));
+    other.setDaemon(true);
+    var printed = new ByteArrayOutputStream();
+    var console = new PrintStream(new OutputStream() {
+      @Override
+      public void write(int b) {
+        printed.write(b);
+      }
+
+      @Override
+      public void write(byte[] bytes, int offset, int length) {
+        printed.write(bytes, offset, length);
+        if (!new String(bytes, offset, length, StandardCharsets.UTF_8).contains("of the program")) return;
+        other.start();
+        while (other.getState() == Thread.State.NEW || other.getState() == Thread.State.RUNNABLE) Thread.onSpinWait();
+        logger.get().log(detection("of the stream"));
+      }
+    });
+    logger.set(JsonEventLogger.newForTesting(null, "stderr", 0, false, quiet(), console));
+    Thread first = daemon("ohmyrasp-test-printer", () -> console.println("of the program"));
+    first.join(TimeUnit.SECONDS.toMillis(BOUND_SECONDS));
+    assertFalse(first.isAlive(), "two threads wait for each other");
+    other.join(TimeUnit.SECONDS.toMillis(BOUND_SECONDS));
+    String all = printed.toString(StandardCharsets.UTF_8);
+    assertTrue(all.contains("\"of the stream\"") && all.contains("\"other\""), all);
+  }
+
+  /**
+   * The writer stalls inside a console print. Shutdown waits for it only up to its bound: it returns, and the event still queued is
    * the one loss it allows.
    */
   @Test
-  void shutdownReturnsInBoundedTimeWhenTheWriterStallsHoldingTheLock(@TempDir Path dir) throws Exception {
+  void shutdownReturnsInBoundedTimeWhenTheWriterStalls(@TempDir Path dir) throws Exception {
     Path log = dir.resolve("events.jsonl");
     StalledOutput console = new StalledOutput();
     JsonEventLogger logger =
@@ -89,7 +124,7 @@ final class JsonEventLoggerTest {
       logger.log(detection("spool-second"));
       Thread stopper = daemon("ohmyrasp-test-stopper", () -> logger.shutdown(200));
       stopper.join(TimeUnit.SECONDS.toMillis(BOUND_SECONDS));
-      assertFalse(stopper.isAlive(), "shutdown waited without bound for the lock a stalled writer holds");
+      assertFalse(stopper.isAlive(), "shutdown waited without bound for a writer that is stalled");
       assertEquals(List.of("spool-first"), messages(log));
     } finally {
       // Only the test ends the stall, after its assertions, so no timing can change the outcome.
@@ -100,8 +135,8 @@ final class JsonEventLoggerTest {
 
   /**
    * A start that fails cancels the logger it started. The writer is stuck mirroring an event to a console that
-   * never returns, holding the write lock, and ignores interrupts, as a write to a full pipe does: cancel returns
-   * in bounded time anyway, without the lock, and nothing queued or submitted from then on is written.
+   * never returns, and ignores interrupts, as a write to a full pipe does: cancel returns in bounded time anyway, and
+   * nothing queued or submitted from then on is written.
    */
   @Test
   void cancelReturnsInBoundedTimeAndWritesNothingMoreWhileTheSinkIsStuck(@TempDir Path dir) throws Exception {

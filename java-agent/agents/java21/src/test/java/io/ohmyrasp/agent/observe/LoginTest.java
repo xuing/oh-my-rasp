@@ -55,6 +55,7 @@ class LoginTest {
   @AfterEach
   void restore() {
     Thread.currentThread().setContextClassLoader(before);
+    Forgotten.logins();
   }
 
   private static Caller callerIn(ClassLoader program) {

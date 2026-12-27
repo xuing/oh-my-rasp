@@ -64,6 +64,8 @@ final class CorpusTest {
           Observation.Known seen = line.seen();
           Verdict judged = Judge.judge(seen);
           String verdict = Recording.verdict(judged);
+          String closely = Recording.verdict(Judge.judge(Seen.looksClosely(seen)));
+          if (!verdict.equals(closely)) changed.add(name + " line " + count[0] + ": at a glance " + verdict + ", and " + closely + " when everything is taken apart\n    " + seen.operation());
           if (!verdict.equals(line.verdict())) changed.add(name + " line " + count[0] + ": was " + line.verdict() + ", is " + verdict + "\n    " + seen.operation());
           if (verdict.startsWith("BLOCK")) count[1]++;
           if (attack) {

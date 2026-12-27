@@ -84,8 +84,8 @@ public final class JsonEventLogger {
   private final AtomicLong dropped = new AtomicLong();
   private final AtomicLong diagnosticsDropped = new AtomicLong();
   private final AtomicLong sampleCounter = new AtomicLong();
-  // Serialises detection output to the file and the console, so concurrent writers never interleave a line. A
-  // diagnostic never takes it (see recordDiagnostic).
+  // Serialises detection output to the file, so concurrent writers never interleave a line. A diagnostic never takes it (see
+  // recordDiagnostic), and nobody holds it while the console prints.
   final ReentrantLock writeLock = new ReentrantLock();
   // How a diagnostic line reaches the spool file: one append, on the hook-miss worker's thread. Tests replace it.
   volatile DiagnosticOutput diagnosticOutput = FileAppend.INSTANCE;
@@ -654,30 +654,9 @@ public final class JsonEventLogger {
     for (String line : lines) {
       fileBuffer.append(line).append(separator);
     }
-    byte[] bytes = fileBuffer.toString().getBytes(StandardCharsets.UTF_8);
     ThreadMark ownIo = AgentOwnIo.enter();
     try {
-      if (lockWrites()) {
-        try {
-          if (cancelled) {
-            return false;
-          }
-          Path parent = logPath.getParent();
-          if (parent != null) {
-            Files.createDirectories(parent);
-          }
-          appendBytes(logPath, bytes);
-          return true;
-        } catch (IOException e) {
-          if (!cancelled) {
-            errStream().println("[OHMYRASP] failed to write event log: " + e);
-          }
-          return false;
-        } finally {
-          writeLock.unlock();
-        }
-      }
-      return false;
+      return append(fileBuffer);
     } finally {
       AgentOwnIo.exit(ownIo);
     }
@@ -715,37 +694,31 @@ public final class JsonEventLogger {
     }
     boolean fileOutput = target == LogTarget.FILE && fileBuffer != null && fileBuffer.length() > 0;
     boolean consoleOutput = consoleBuffer != null && consoleBuffer.length() > 0;
-    // One lock for both outputs, so concurrent writers never interleave a line.
-    if ((fileOutput || consoleOutput) && lockWrites()) {
-      try {
-        if (cancelled) {
-          return false; // cancelled while this batch waited for the lock: a failed start writes nothing
-        }
-        boolean appended = false;
-        if (fileOutput) {
-          try {
-            Path parent = logPath.getParent();
-            if (parent != null) {
-              Files.createDirectories(parent);
-            }
-            appendBytes(logPath, fileBuffer.toString().getBytes(StandardCharsets.UTF_8));
-            appended = true;
-          } catch (IOException e) {
-            if (!cancelled) {
-              errStream().println("[OHMYRASP] failed to write event log: " + e);
-            }
-          }
-        }
-        if (consoleOutput) {
-          PrintStream console = target == LogTarget.STDERR ? errStream() : outStream();
-          console.print(consoleBuffer);
-          if (!fileOutput) return !console.checkError();
-        }
-        return appended;
-      } finally {
-        writeLock.unlock();
-      }
+    boolean appended = fileOutput && append(fileBuffer);
+    if (!consoleOutput || cancelled) return appended;
+    // One call, so that a stream does not mix the lines of two threads. The program may have put a stream of its own there, with
+    // locks that another thread holds while it waits for us. So we hold none.
+    PrintStream console = target == LogTarget.STDERR ? errStream() : outStream();
+    console.print(consoleBuffer);
+    return fileOutput ? appended : !console.checkError();
+  }
+
+  /** Appends whole lines to the file. */
+  private boolean append(CharSequence lines) {
+    if (!lockWrites()) return false;
+    IOException failure;
+    try {
+      if (cancelled) return false; // cancelled while this waited for the lock: a failed start writes nothing
+      Path parent = logPath.getParent();
+      if (parent != null) Files.createDirectories(parent);
+      appendBytes(logPath, lines.toString().getBytes(StandardCharsets.UTF_8));
+      return true;
+    } catch (IOException e) {
+      failure = e;
+    } finally {
+      writeLock.unlock();
     }
+    if (!cancelled) errStream().println("[OHMYRASP] failed to write event log: " + failure);
     return false;
   }
 

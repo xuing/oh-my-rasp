@@ -64,8 +64,9 @@ final class RequestHooks {
   static void exit(Object entered) {
     if (entered == HANDED_ON && RequestScope.current() instanceof RequestScope current) current.answered();
     if (!(entered instanceof RequestScope scope)) return;
-    scope.answered();
+    // Whatever is found at the end, the thread goes on with the next request.
     try {
+      scope.answered();
       ResponseHooks.inspect();
     } finally {
       scope.end();

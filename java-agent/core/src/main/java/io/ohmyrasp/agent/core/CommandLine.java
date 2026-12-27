@@ -64,7 +64,7 @@ record CommandLine(List<String> words, int program, int option, int script, int 
       perl SCRIPT_HASH =-e =-E -I -M
       ruby SCRIPT_HASH =-e -I -r -C
       gnuplot,rscript,r SCRIPT_HASH =-e
-      node SCRIPT =-e =--eval =-p =--print -r --require --import
+      node JAVASCRIPT =-e =--eval =-p =--print -r --require --import
       php SCRIPT =-r -d -c
       lua,osascript SCRIPT =-e -l
       groovy SCRIPT =-e -cp -classpath
@@ -101,6 +101,9 @@ record CommandLine(List<String> words, int program, int option, int script, int 
       chromium --gpu-launcher --renderer-cmd-prefix --utility-cmd-prefix --browser-subprocess-path
       """);
 
+  /** What find looks for stands behind one of these, whatever that looks like. */
+  private static final List<String> TESTS = List.of("-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex", "-lname", "-ilname", "-user", "-group", "-newer");
+
   static CommandLine of(List<String> words) {
     int program = 0;
     for (int next = 0; next < words.size(); ) {
@@ -111,7 +114,7 @@ record CommandLine(List<String> words, int program, int option, int script, int 
       next = known != null && known.language == null ? known.behind(words, program).word : words.size();
     }
     int last = words.size() - 1;
-    for (int at = program; at < Math.min(last, program + SEARCHED); at++) {
+    for (int at = program; at < Math.min(words.size(), program + SEARCHED); at++) {
       Runner known = runner(words.get(at));
       if (known == null || at > program && !isInstalled(words.get(at))) continue;
       Behind behind = known.behind(words, at);
@@ -182,10 +185,20 @@ record CommandLine(List<String> words, int program, int option, int script, int 
     String word = words.get(index);
     for (Map.Entry<String, Integer> each : known.entrySet()) {
       Option option = each.getValue() < index ? new Runner(null, OPTIONS.get(each.getKey())).option(word) : null;
-      // What somebody sends may begin with a dash and say something else.
-      if (option != null && (option.name.length() > 2 || word.substring(1, option.value).chars().allMatch(Character::isLetter))) return true;
+      // What somebody sends may begin with a dash and say something else. A setting of Git has a value.
+      boolean isAnother = option == null || option.name.length() == 2 && !word.substring(1, option.value).chars().allMatch(Character::isLetter)
+          || each.getKey().equals("git") && option.name.equals("-c") && word.length() > 2 && !word.contains("=");
+      if (!isAnother && !isName(each.getKey(), words.subList(each.getValue() + 1, index))) return true;
     }
     return false;
+  }
+
+  /** Whether {@code program} takes the word behind {@code before} for a name, because that stands behind two dashes or one of the tests of find. */
+  private static boolean isName(String program, List<String> before) {
+    if (!program.equals("find")) return before.contains("--");
+    boolean isName = false;
+    for (String word : before) isName = !isName && TESTS.contains(word);
+    return isName;
   }
 
   /** @param value where its value begins in the word that it stands in, which is the end when that is the next word */
@@ -242,6 +255,7 @@ record CommandLine(List<String> words, int program, int option, int script, int 
 
     /** The option that the word is, as the table has it, or null. */
     Option option(String word) {
+      if (word.isEmpty()) return null;
       boolean isPowershell = language == Language.POWERSHELL;
       String written = isPowershell || language == Language.WINDOWS_SHELL ? Index.fold(word) : word;
       boolean isLong = written.startsWith("--");

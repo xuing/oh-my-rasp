@@ -20,6 +20,8 @@ public enum Language {
   EXPRESSION_DOUBLED(Use.VALUES, "'\"", List.of(""), -1, List.of(), "$"),
   /** Programming languages. Running code is what their engines are for. Code may stand between backquotes, or in double quotes as in Groovy. */
   SCRIPT(Use.LINES, "'\"`", List.of("`", "\"/"), '\\', List.of("//", "/*"), "$"),
+  /** JavaScript, which has code only between backquotes. */
+  JAVASCRIPT(Use.LINES, "'\"`", List.of("`"), '\\', List.of("//", "/*"), "$"),
   /** Those in which a hash sign begins a comment, as in Python, which has no code in texts, and Ruby, which has. */
   SCRIPT_HASH(Use.LINES, "'\"`", List.of("", "\"`/"), '\\', List.of("#"), "$"),
   /** What a browser runs. A text in quotes ends with its line. */
@@ -77,7 +79,12 @@ public enum Language {
 
   /** Whether running code is what an engine for the language is there for. Whoever wrote a text in it may have asked for that. */
   public boolean isScript() {
-    return this == SCRIPT || this == SCRIPT_HASH;
+    return this == SCRIPT || this == JAVASCRIPT || this == SCRIPT_HASH;
+  }
+
+  /** Whether a database is asked in it, for which a value is only a value. */
+  public boolean isSql() {
+    return this == SQL || this == SQL_BACKSLASH;
   }
 
   /** Whether a doubled quote stands for the quote itself. In an expression it does not matter whether that is one text or two. */

@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.core;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -15,6 +16,7 @@ import org.junit.platform.engine.discovery.DiscoverySelectors;
 import org.junit.platform.engine.discovery.UniqueIdSelector;
 import org.junit.platform.launcher.Launcher;
 import org.junit.platform.launcher.TestExecutionListener;
+import org.junit.platform.launcher.TagFilter;
 import org.junit.platform.launcher.TestIdentifier;
 import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
 import org.junit.platform.launcher.core.LauncherFactory;
@@ -118,6 +120,7 @@ public final class Trial {
    */
   private static void forget() {
     for (Recent<?, ?> recent : List.of(Tokens.RECENT, Commands.RECENT, Start.RECENT)) recent.kept.remove();
+    Arrays.fill(Glance.HEADERS, null);
   }
 
   /** All unit tests, and what each takes when nothing is broken, as {@link #start} found it. */
@@ -210,11 +213,11 @@ public final class Trial {
     return classes;
   }
 
-  /** Runs tests and returns the names of those that fail. */
+  /** Runs tests, without those that take long or depend on a clock, and returns the names of those that fail. */
   private static List<String> run(List<? extends DiscoverySelector> selected, boolean noting) {
     if (launcher == null) launcher = LauncherFactory.create();
     var failed = new ArrayList<String>();
-    launcher.execute(LauncherDiscoveryRequestBuilder.request().selectors(selected).build(), new TestExecutionListener() {
+    launcher.execute(LauncherDiscoveryRequestBuilder.request().selectors(selected).filters(TagFilter.excludeTags("thorough")).build(), new TestExecutionListener() {
       @Override
       public void executionStarted(TestIdentifier test) {
         if (!test.isTest()) return;

@@ -13,6 +13,7 @@ public record Evaluate(String text, Language language) implements Operation {
       "starts-with", "contains", "substring", "substring-before", "substring-after", "string-length", "normalize-space", "translate", "boolean", "not",
       "true", "false", "lang", "number", "sum", "floor", "ceiling", "round", "text", "node", "comment", "processing-instruction");
 
+  private static final List<String> OPERATORS = List.of("and", "or", "div", "mod");
   private static final Pattern IMPORT = Pattern.compile("import\\b[\\w.* ]*+");
 
   /** What an engine reads that undoes {@code \}{@code u0027} before anything else, so that this ends a text in quotes. */
@@ -46,13 +47,19 @@ public record Evaluate(String text, Language language) implements Operation {
     return language.use != Use.VALUES;
   }
 
+  /** Whoever sends it has to answer for it, whether the program runs the same by itself or not. */
+  @Override
+  public boolean mayBeRepeatedBy(Request request) {
+    return request.glance(Glance.For.WORDS).mayHold(text);
+  }
+
   /**
    * Whether the part is lines of a program. A product puts imports before what somebody typed, or a call behind it. What an
    * import names runs nothing, so it does not matter who wrote it, and neither does it when only brackets are left to close.
    */
   @Override
   public boolean isAll(String text, Part part) {
-    if (part.covers(0, text.length())) return true;
+    if (part.isAllOf(text)) return true;
     int line = text.lastIndexOf('\n', part.from() - 1) + 1;
     boolean isImport = IMPORT.matcher(text).region(line, part.from()).matches();
     if (language.use != Use.LINES || !(isImport ? new Part(part.author(), line, part.to(), null, null) : part).isLinesOf(text)) return false;
@@ -62,14 +69,20 @@ public record Evaluate(String text, Language language) implements Operation {
 
   /**
    * Whether the part is all of a statement or an expression, where the program has a place for one: {@code run() {…}} or
-   * {@code name = …;}. A product lets people type those, and puts them into a script of its own. It may go on with what comes out.
+   * {@code name = …;}. A product lets people type those, and puts them into a script of its own. It may go on with what comes out. In
+   * an expression of the program people may only work something out.
    */
   boolean isPlaced(Part part) {
-    if (!language.isScript()) return false;
     for (Tokens tokens : Tokens.readings(text, language)) {
-      if (tokens.areClosed(part) && (stands(part, "\n;}{", "\n;}") || stands(part, "\n;}=(,:[{?&|+-*/%<>!~^n", "\n;}),:].[?&|+-*/%<>=!^") && !tokens.isDivided(part))) return true;
+      if ((language.isScript() || onlyReads(tokens, part)) && tokens.areClosed(part) && (stands(part, "\n;}{", "\n;}") || stands(part, "\n;}=(,:[{?&|+-*/%<>!~^n", "\n;}),:].[?&|+-*/%<>=!^") && !tokens.isDivided(part))) return true;
     }
     return false;
+  }
+
+  /** Whether the part calls nobody and sets nothing, and only names variables of the program, as in {@code #price * #quantity}. */
+  private boolean onlyReads(Tokens tokens, Part part) {
+    for (int i : tokens.in(part)) if (!tokens.is(i, '#') && makesCode(tokens, i, part, true)) return false;
+    return true;
   }
 
   /** Whether one of the signs stands in front of the part, and one of the others behind it. The text begins and ends with a line. */
@@ -107,21 +120,24 @@ public record Evaluate(String text, Language language) implements Operation {
 
   private boolean makesCode(Tokens tokens, Part part) {
     if (tokens.insideOne(part.from(), part.to())) return false;
-    for (int i : tokens.in(part)) if (makesCode(tokens, i, part)) return true;
+    boolean isAll = part.isAllOf(text);
+    for (int i : tokens.in(part)) if (makesCode(tokens, i, part, isAll)) return true;
     return false;
   }
 
   /**
    * Whether token number {@code i} makes the text a program and the part wrote it, together with the word it goes with. A
    * browser that calls itself {@code (build 129390)} did not write the call {@code start(build)}.
+   *
+   * @param isAll whether the part is all of the text
    */
-  private boolean makesCode(Tokens tokens, int i, Part part) {
+  private boolean makesCode(Tokens tokens, int i, Part part, boolean isAll) {
     Token token = tokens.list().get(i);
     Token before = i == 0 ? token : tokens.list().get(i - 1);
     Token after = i + 1 == tokens.list().size() ? token : tokens.list().get(i + 1);
     boolean isCall = token.kind() == Kind.SYMBOL && text.charAt(token.from()) == '(' && before.kind() == Kind.WORD && part.covers(before.from(), token.to());
-    // A path compares with one equals sign, and an at sign stands before an attribute.
-    if (language == Language.XPATH) return isCall && !(tokens.isOneOf(i - 1, FUNCTIONS) && isPlain(tokens, i - 1));
+    // A path compares with one equals sign, and an at sign stands before an attribute. Parentheses may also only hold a condition together.
+    if (language == Language.XPATH) return isCall && !(tokens.isOneOf(i - 1, FUNCTIONS) && isPlain(tokens, i - 1)) && !tokens.isOneOf(i - 1, OPERATORS);
     if (token.kind() == Kind.WORD) return tokens.is(token, "new") && after.kind() == Kind.WORD && part.covers(token.from(), after.to());
     // In Perl, Ruby and gnuplot such quotes stand around a command.
     if (language == Language.SCRIPT_HASH && token.kind() == Kind.LITERAL && text.charAt(token.from()) == '`') return part.covers(token.from(), token.from() + 1);
@@ -129,11 +145,12 @@ public record Evaluate(String text, Language language) implements Operation {
     if (token.kind() != Kind.SYMBOL) return false;
     return switch (text.charAt(token.from())) {
       case '(' -> isCall;
-      case '@', '#' -> part.covers(token.from(), after.to());
+      // Between two braces these begin the number of a row, and a part that is there only sometimes.
+      case '@', '#' -> language != Language.TEMPLATE_BRACES && part.covers(token.from(), after.to());
       // Many programs begin with the same imports, and these run nothing.
       case ';' -> part.covers(token.from(), after.to()) && !tokens.is(after, "import");
       // A page that is asked for with size=20 did not write the size=20 of a script.
-      case '=' -> !tokens.isComparison(token.from()) && part.covers(before.from(), token.to()) && (part.covers(0, text.length()) || !isPlain(tokens, i - 1));
+      case '=' -> !tokens.isComparison(token.from()) && part.covers(before.from(), token.to()) && (isAll || !isPlain(tokens, i - 1));
       default -> false;
     };
   }

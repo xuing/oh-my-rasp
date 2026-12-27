@@ -1,10 +1,13 @@
 package io.ohmyrasp.agent.observe;
 
+import io.ohmyrasp.agent.core.Glance;
 import io.ohmyrasp.agent.core.Index;
+import io.ohmyrasp.agent.core.Taker;
 import io.ohmyrasp.agent.core.Written;
 import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.http.RequestBodySnapshot;
 import io.ohmyrasp.agent.model.RequestContext;
+import java.lang.ref.SoftReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -12,6 +15,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * The request this thread serves, each fact worked out when somebody asks for it. A program reads it bit by bit, and may work
@@ -24,16 +28,40 @@ final class Inputs extends Sent {
   private final RequestContext context;
   /** What the program found when it decrypted something in the request. */
   private final List<String> opened = new ArrayList<>();
-  // What was taken apart by now.
-  private Map<String, List<String>> parameters;
-  private RequestBodySnapshot body;
-  private int answers;
-  private int openedBefore;
-  /** Set while something is added to what is there. When that fails, everything is taken apart again. */
-  private boolean isBroken;
+  /** Those who take in what the program has read by now: those who only look at it, and last one who takes it apart. */
+  private final SoftReference<?>[] listeners = new SoftReference<?>[Glance.For.values().length + 1];
 
   private Inputs(RequestContext context) {
     this.context = context;
+  }
+
+  /** Tells {@code taker} each thing once, however often the program comes back for more. */
+  private final class Listener {
+    final SoftReference<Listener> here = new SoftReference<>(this);
+    private final Taker taker;
+    private Map<String, List<String>> parameters = Map.of();
+    private boolean hasBegun;
+    private RequestBodySnapshot body;
+    private int heard;
+    private int openedBefore;
+
+    Listener(Taker taker) {
+      this.taker = taker;
+    }
+
+    void goOn() {
+      Map<String, List<String>> before = parameters;
+      parameters = context.parameters();
+      for (Map.Entry<String, List<String>> each : (parameters == before ? Map.<String, List<String>>of() : parameters).entrySet()) {
+        if (before.get(each.getKey()) != each.getValue()) taker.addParameter(each.getKey(), each.getValue());
+      }
+      if (!hasBegun) addHead(taker, context.headers(), asked("request_uri", context.uri()), asked("query_string", context.query()));
+      hasBegun = true;
+      List<RequestBodySnapshot> pieces = context.bodyPieces();
+      for (int i = body == null ? 0 : pieces.lastIndexOf(body) + 1; i < pieces.size(); i++) addBody(taker, body = pieces.get(i), context.headers().get("content-type"));
+      for (List<Answers.Piece> said = Answers.pieces(context); heard < said.size(); heard++) taker.add("answer of " + said.get(heard).host(), said.get(heard).text());
+      while (openedBefore < opened.size()) taker.add("decrypted", opened.get(openedBefore++));
+    }
   }
 
   static Inputs of(RequestContext context) {
@@ -68,33 +96,29 @@ final class Inputs extends Sent {
 
   /** Everything a client can write in a request, each text in every form in which the program may take it up. The most telling place comes first. */
   @Override
-  Written read() {
-    var written = new Written();
-    parameters = context.parameters();
-    body = null;
-    answers = 0;
-    openedBefore = 0;
-    addParameters(written, parameters);
-    addHead(written, context, asked("request_uri", context.uri()), asked("query_string", context.query()));
-    return written;
+  void tell(Taker taker) {
+    new Listener(taker).goOn();
   }
 
   @Override
   public Index index() {
-    if (isBroken) changed();
-    isBroken = true;
-    Written written = written();
-    Map<String, List<String>> before = parameters;
-    parameters = context.parameters();
-    for (Map.Entry<String, List<String>> each : parameters.entrySet()) if (before.get(each.getKey()) != each.getValue()) written.addParameter(each.getKey(), each.getValue());
-    List<RequestBodySnapshot> pieces = context.bodyPieces();
-    for (int i = body == null ? 0 : pieces.indexOf(body) + 1; i < pieces.size(); i++) addBody(written, body = pieces.get(i), context.headers().get("content-type"));
-    if (answers != Answers.size()) Answers.addTo(written, context);
-    answers = Answers.size();
-    while (openedBefore < opened.size()) written.add("decrypted", opened.get(openedBefore++));
-    Index index = written.all();
-    isBroken = false;
-    return index;
+    return ((Written) upToDate(Glance.For.values().length, Written::new)).all();
+  }
+
+  @Override
+  public Glance glance(Glance.For sought) {
+    return (Glance) upToDate(sought.ordinal(), () -> new Glance(sought));
+  }
+
+  /** What listener number {@code number} made of all that the program has read by now, or a new one when there is none any more. */
+  private Taker upToDate(int number, Supplier<Taker> another) {
+    SoftReference<?> kept = listeners[number];
+    Listener listener = kept != null && kept.get() instanceof Listener known ? known : new Listener(another.get());
+    // When this fails, a new one hears everything again.
+    listeners[number] = null;
+    listener.goOn();
+    listeners[number] = listener.here;
+    return listener.taker;
   }
 
   @Override

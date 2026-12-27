@@ -6,6 +6,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Stands between an asynchronous channel and the program. The bytes come when nobody waits for them, and belong to the
@@ -33,7 +34,7 @@ final class AsynchronousRead {
     private final Object channel;
     private final ByteBuffer buffer;
     private final Future<Integer> own;
-    private boolean isNoted;
+    private final AtomicBoolean isNoted = new AtomicBoolean();
 
     Answer(Object channel, ByteBuffer buffer, Future<Integer> own) {
       this.channel = channel;
@@ -41,9 +42,9 @@ final class AsynchronousRead {
       this.own = own;
     }
 
-    private synchronized Integer note(Integer count) {
-      if (!isNoted) Operations.received(channel, buffer, count);
-      isNoted = true;
+    /** This may ask sockets of the program, so nobody waits here for another thread that does. */
+    private Integer note(Integer count) {
+      if (isNoted.compareAndSet(false, true)) Operations.received(channel, buffer, count);
       return count;
     }
 

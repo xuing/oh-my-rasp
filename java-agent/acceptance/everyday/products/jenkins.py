@@ -5,6 +5,7 @@ import re
 import subprocess
 import tarfile
 import tempfile
+import time
 import urllib.request
 from pathlib import Path
 
@@ -85,9 +86,13 @@ def login(product, name, password):
     user = product.user()
     hidden = re.search('name="Jenkins-Crumb" type="hidden" value="([^"]+)"', user.get("/login").text)[1]
     user.post("/j_spring_security_check", form={"j_username": name, "j_password": password, "from": "/", "Jenkins-Crumb": hidden, "Submit": ""}, expect=302)
-    # Jenkins wants to see this with everything that changes something.
-    user.headers["Jenkins-Crumb"] = re.search('data-crumb-value="([^"]+)"', user.get("/", expect=(200, 403)).text)[1]
-    return user
+    # Jenkins wants to see this with everything that changes something. Right after a start its pages come without one.
+    for _ in range(60):
+        if crumb := re.search('data-crumb-value="([^"]+)"', user.get("/", expect=(200, 403)).text):
+            user.headers["Jenkins-Crumb"] = crumb[1]
+            return user
+        time.sleep(1)
+    raise AssertionError("no page of Jenkins says what it wants to see")
 
 
 def submit(user, path, form, expect=302, says=""):
@@ -183,7 +188,8 @@ def use(product):
     directory = product.machine("ldap", "rroemhild/test-openldap:2.1")
     product.start(IMAGE, 8080, java="JAVA_OPTS", ready="/login", options=("--restart=on-failure",))
 
-    product.does("is set up with its wizard")
+    # It fetches nearly a hundred plugins, and how long that takes is up to the Internet.
+    product.does("is set up with its wizard", seconds=900)
     admin = login(product, "admin", product.within("", "cat", "/var/jenkins_home/secrets/initialAdminPassword").strip())
     admin.get("/updateCenter/connectionStatus?siteId=default", says="ok")
     admin.get("/setupWizard/platformPluginList", says="workflow-aggregator")

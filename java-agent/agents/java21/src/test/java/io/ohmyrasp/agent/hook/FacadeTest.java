@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import example.Engine;
 import io.ohmyrasp.agent.core.Connect;
@@ -24,9 +26,12 @@ import java.net.SocketAddress;
 import java.net.URI;
 import java.net.URL;
 import java.net.URLConnection;
+import java.net.URLStreamHandler;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
+import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -39,6 +44,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -207,10 +213,10 @@ class FacadeTest extends ProgramTest {
     if (type == boolean.class) return List.of(true, false);
     var values = new ArrayList<Object>();
     values.add(null);
-    if (type == Object.class) values.addAll(List.of(new Broken(), new Object[] {null, new Broken()}, new Object[0]));
+    if (type == Object.class) values.addAll(List.of(new Broken(), new Object[] {null, new Broken()}, new Object[0], inItself()));
     if (type == CharSequence.class) values.add(new Broken());
     if (type == Map.class) values.add(Collections.singletonMap(null, null));
-    if (type == Object[].class) values.add(new Object[] {null, new Broken(), new Object[] {null}});
+    if (type == Object[].class) values.addAll(List.of(new Object[] {null, new Broken(), new Object[] {null}}, inItself()));
     if (type == String.class) values.addAll(List.of("", "\0", "://", "jdbc:", "a:/\ud800", "%"));
     if (type == byte[].class) values.addAll(List.of(new byte[0], new byte[3]));
     if (type == char[].class) values.addAll(List.of(new char[0], new char[3]));
@@ -225,6 +231,12 @@ class FacadeTest extends ProgramTest {
     if (type == Properties.class) values.add(new Properties());
     if (type == URLConnection.class) values.add(new BrokenConnection());
     return values;
+  }
+
+  private static Object[] inItself() {
+    var list = new Object[1000];
+    Arrays.fill(list, list);
+    return list;
   }
 
   private static List<Method> injected() {
@@ -274,6 +286,52 @@ class FacadeTest extends ProgramTest {
     thread.start();
     thread.join();
     assertEquals("", String.join("\n", failures.stream().distinct().toList()));
+  }
+
+  /** A program may have a protocol of its own. How that writes an address is its own affair, and it may even open the address for it. */
+  @Test
+  void anAddressIsReadWithoutTheProgram() throws Exception {
+    asked = 0;
+    @SuppressWarnings("deprecation")
+    var address = new URL(null, "shop://stock.example:81/a?b=c#d", new URLStreamHandler() {
+      @Override
+      protected URLConnection openConnection(URL url) {
+        throw ofTheProgram();
+      }
+
+      @Override
+      protected String toExternalForm(URL url) {
+        throw ofTheProgram();
+      }
+    });
+    allowed(() -> OhMyRaspHooks.beforeUrlOpen(address));
+    assertEquals(List.of("Connect shop://stock.example:81/a?b=c#d"), judged());
+    for (String each : List.of("http://a.example/b?c#d", "file:/srv/a.txt", "file:///srv/a.txt", "jar:http://a.example/b.jar!/c", "http://kim:word@[::1]:8080/", "mailto:kim@a.example")) {
+      operations.clear();
+      allowed(() -> OhMyRaspHooks.beforeUrlOpen(url(each)));
+      assertEquals(List.of("Connect " + url(each)), judged());
+    }
+    assertEquals(0, asked);
+  }
+
+  /** What a program writes at once need not fit into the memory that Java has for objects. */
+  @Test
+  void ofVeryLongCodeTheBeginningIsLookedAt() {
+    ByteBuffer code = ByteBuffer.allocateDirect(1 << 24);
+    while (code.hasRemaining()) code.put((byte) '#');
+    code.flip();
+    allowed(() -> OhMyRaspHooks.beforeContent("/srv/jobs/a.sh", code));
+    allowed(() -> OhMyRaspHooks.beforeContent("/srv/jobs/b.sh", new ByteBuffer[] {ByteBuffer.wrap(new byte[] {'i', 'd', '\n'}), code, code}, 0, 3));
+    assertEquals(List.of(1 << 22, 1 << 22), operations.stream().map(seen -> ((UseFile) seen.operation()).content().length()).toList());
+    assertEquals(1 << 24, code.remaining());
+  }
+
+  /** A shell may read its script from a pipe, into which the program writes once the shell runs. */
+  @Test
+  void aProgramThatStartsIsNotKeptWaitingForItsScript(@TempDir Path directory) throws Exception {
+    Path pipe = directory.resolve("script.sh");
+    assumeTrue(new ProcessBuilder("mkfifo", pipe.toString()).start().waitFor() == 0);
+    assertTimeoutPreemptively(Duration.ofSeconds(20), () -> OhMyRaspHooks.beforeStart(new String[] {"/bin/sh", pipe.toString()}));
   }
 
   @Test

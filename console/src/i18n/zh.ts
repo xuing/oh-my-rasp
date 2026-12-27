@@ -1013,7 +1013,7 @@ export const zh: Catalog = {
     entryInvalid: (line) => `第 ${line} 行过长或包含控制字符。`,
     tooMany: (max) => `最多 ${max} 行。`,
     decision: "决策模型",
-    decisionHint: "由外部模型判定规则拿不准的检测。API 密钥只保存在各主机的守护进程上。",
+    decisionHint: "由外部模型判定规则拿不准的检测。拦截模式下，调用会等它回答，最多等到超时。API 密钥只保存在各主机的守护进程上。",
     decisionUnset: "未配置：各主机的守护进程使用自己的配置。",
     decisionInherited: (scope, model) => (model ? `在 ${scope} 设置：${model}。` : `在 ${scope} 关闭。`),
     configureHere: "在此配置",

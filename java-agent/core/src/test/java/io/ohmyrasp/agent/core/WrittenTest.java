@@ -210,9 +210,30 @@ class WrittenTest {
         + encoder.encodeToString("{\"sub\":\"x' or 1=1 --\"}".getBytes(StandardCharsets.UTF_8)) + ".c2lnbmF0dXJl";
     assertTrue(parameter(token).containsAll(Set.of("../../dev/null", "x' or 1=1 --")));
     assertTrue(body("{\"id_token\":\"" + token + "\"}").contains("x' or 1=1 --"));
+    // The name of a machine or a file is none, whatever its pieces would say.
+    assertFalse(parameter("shop." + encoder.encodeToString("x' or 1=1 --".getBytes(StandardCharsets.UTF_8))).contains("x' or 1=1 --"));
     var written = new Written();
     written.addHeader("Cookie", "a=b; session=" + token);
     assertTrue(texts(written).contains("../../dev/null"));
+  }
+
+  /** An apostrophe in a remark is a letter, and what stands in one is a value like any other. */
+  @Test
+  void aRemarkInADocumentHidesNothing() {
+    Set<String> values = body("<p><!-- it isn't his; id --><i title='a b' class='c'>d e</i><!-- f g</p>");
+    assertTrue(values.containsAll(Set.of("it isn't his; id", "a b", "d e")), values.toString());
+    assertTrue(values.stream().noneMatch(value -> value.contains("title=") && !value.startsWith("<")), values.toString());
+    // One word is in many texts, so it counts only as a value of its own.
+    sql("select name from goods where id = sleep()").sends("body", "<p><!-- sleep() --></p>").isBlocked(Choice.QUERY_GRAMMAR);
+    sql("select name from goods where id = sleep()").sends("body", "How long does sleep() take?").isAllowed();
+  }
+
+  /** A script has empty lines, and they stand in a block as such, or with blanks as far as the others stand in. */
+  @Test
+  void anEmptyLineBelongsToTheBlockAroundIt() {
+    for (String empty : List.of("", "  ", "    ", "    \r")) assertTrue(body("task: |\n    a b\n" + empty + "\n    c d\nlast: true\n").contains("a b\n" + (empty.endsWith("\r") ? "\r" : "") + "\nc d"), empty);
+    assertTrue(body("task: |\n    a b\n      \n    c d\n").contains("a b\n  \nc d"));
+    assertTrue(body("task: |\n\n    a b\n\nlast: e f\n").containsAll(Set.of("a b", "e f")));
   }
 
   @Test
@@ -321,6 +342,7 @@ class WrittenTest {
     // Whoever speaks the protocol of a database may ask for all of it, and what he changes another statement with is his all the same.
     sql(statement).sends("message", statement).byPeer().isAllowed();
     for (String before : List.of("", "\"", "*\"")) sql(statement).sends("message", statement).sends("message", before + sent).byPeer().isBlocked(Choice.QUERY_GRAMMAR);
+    for (String before : List.of("", "A", "AB")) sql("select name from goods where id = sleep()").sends("message", before + "sleep()").isBlocked(Choice.QUERY_GRAMMAR);
   }
 
   private static Set<String> withName(String value) {
@@ -369,7 +391,7 @@ class WrittenTest {
   @Test
   void nobodyCanMakeUsReadTheSameOverAndOver() {
     int size = 1 << 20;
-    for (String text : List.of("'" + "\\'".repeat(size / 2), "\n".repeat(size) + "=", "[" + "\"<![CDATA[=\",".repeat(size / 20) + "x".repeat(size / 2), "'\"".repeat(size / 2),
+    for (String text : List.of("'" + "\\'".repeat(size / 2), "\n".repeat(size) + "=", "[" + "\"<![CDATA[=\",".repeat(size / 20) + "x".repeat(size / 2), "'\"".repeat(size / 2), "<!--a>".repeat(size / 6),
         "\"" + "\\\"".repeat(size / 2),
         "%25".repeat(size / 3), "<".repeat(size), "a=\n".repeat(size / 3), "\"\"".repeat(size / 2), "../".repeat(size / 3), "&#39;".repeat(size / 5))) {
       IndexTest.assertQuick(text.substring(0, 12), () -> body(text));

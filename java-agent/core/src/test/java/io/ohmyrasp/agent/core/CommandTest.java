@@ -90,6 +90,21 @@ class CommandTest {
     command("sort a.txt", "--o=/tmp/x", "--o=/tmp/x").isBlocked(Choice.COMMAND_GRAMMAR);
   }
 
+  /** Behind two dashes there are only names, and some words want another one behind them, whatever that looks like. */
+  @Test
+  void aNameMayBeginWithADash() {
+    for (String[] words : new String[][] {{"git log --", "-changelog.md"}, {"git log --", "--output=a"}, {"git grep -e", "-cache"}, {"git log --grep", "-cleanup"}, {"grep -F -e git -e", "-cache"}, {"sort --", "-o"},
+        {"find /srv/files -name", "-delete"}, {"find /srv/files -type f -iname", "-exec"}, {"find /srv/files -path", "-ok"}}) {
+      start((words[0] + ' ' + words[1]).split(" ")).sends("form name", words[1]).writes(words[0].split(" ")).isAllowed();
+    }
+    for (String[] words : new String[][] {{"git", "-c core.pager=id"}, {"git clone", "-ccore.pager=id"}, {"git", "-c"}, {"git log", "--output=a"}, {"find /srv/files -name", "-name -delete"}, {"find --", "-delete"}, {"find -- /srv -name a", "-delete"},
+        {"find /srv/files -name a", "-delete"}, {"find", "-delete"}, {"sudo -- git", "-c core.pager=id"}}) {
+      Seen started = start((words[0] + ' ' + words[1]).split(" "));
+      for (String each : words[1].split(" ")) started.sends("form name", each);
+      started.writes(words[0].split(" ")).isBlocked(Choice.COMMAND_GRAMMAR);
+    }
+  }
+
   /** What people write may begin with a dash as well, or have the letters of an option in it. */
   @Test
   void notEveryWordWithADashIsAnOption() {
@@ -171,6 +186,7 @@ class CommandTest {
 
   @Test
   void aVariableInFrontOfAProgramIsSetForIt() {
+    for (String sign : List.of("{x}", "(x)", "@", "*", "#", "?", "$", "!", "-", "'x'", "\"x\"")) start("sh", "-c", "echo tea$" + sign + " 5").sends("query name", "tea$" + sign).writes("sh", "-c", "echo ", " 5").isBlocked(Choice.COMMAND_GRAMMAR);
     for (String sent : List.of("LD_PRELOAD=/tmp/a.so", "PATH=/tmp/x:$PATH", "GIT_SSH_COMMAND='sh -c id'")) start("sh", "-c", sent + " git pull").sends("query name", sent).writes("sh", "-c", " git pull").isBlocked(Choice.COMMAND_GRAMMAR);
     start("env", "LD_PRELOAD=/tmp/a.so", "ls").sends("query name", "/tmp/a.so").writes("env", "LD_PRELOAD=", "ls").isBlocked(Choice.COMMAND_GRAMMAR);
     start("sh", "-c", "PATH=\"/tmp/x\" ls").sends("query name", "/tmp/x").writes("sh", "-c", "PATH=\"", "\" ls").isBlocked(Choice.COMMAND_GRAMMAR);

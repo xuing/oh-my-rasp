@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.core;
 
 import static io.ohmyrasp.agent.core.IndexTest.assertQuick;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -30,6 +31,33 @@ class AnyTextTest {
     }
   }
 
+  /** People leave a field empty, and Git gets an empty message. When the judgement fails for that, nobody looks at the rest of the command. */
+  @Test
+  void anyArgumentMayBeEmptyOrASign() {
+    for (String program : List.of("git", "hg", "ssh", "tar", "find", "rsync", "curl", "java", "psql", "sh", "bash", "cmd", "cmd.exe", "powershell", "pwsh", "python3", "perl", "ruby", "node", "awk", "sed", "env", "sudo", "xargs", "nohup", "timeout", "docker", "report")) {
+      for (String odd : List.of("", " ", "-", "--", "=", "-=", "--=", "/", "<", "'", "\"", "\\", "\n", "+", ":", "-:", "@", "é", "\ud83d")) {
+        for (List<String> command : List.of(List.of(program, odd), List.of(program, odd, "-c", "id"), List.of(program, "-c", odd), List.of(program, "-c", odd, "id"), List.of(program, "--exec", odd), List.of(odd, program, odd), List.of(program, odd, odd, odd))) {
+          assertNotNull(Seen.start(command.toArray(String[]::new)).sends("query a", odd).sends("query b", "id").judged(), command.toString());
+          assertNotNull(Seen.startScript("id " + odd, command.toArray(String[]::new)).sends("query a", odd).judged(), command.toString());
+        }
+      }
+    }
+  }
+
+  /** Of a very long text only the beginning is kept, and everything that is cut out of it has to end there, too. */
+  @Test
+  void aTextMayBeLongerThanWhatIsKeptOfIt() {
+    for (int more : new int[] {-1, 0, 1, 2, 1000}) {
+      int length = (1 << 22) - 1 + more;
+      for (String text : new String[] {" " + "7;".repeat(length / 2) + "3", "{\"a\":\"" + "b c ".repeat(length / 4) + "\"}", "x=" + "%41".repeat(length / 3) + "9"}) {
+        var written = new Written();
+        written.add("body", text);
+        written.add("parameter file", "../../etc/passwd");
+        assertTrue(written.all().goesUp());
+      }
+    }
+  }
+
   /** What takes minutes helps an attacker as much as what fails. */
   @Test
   void aSignMayBeRepeatedAsOftenAsSomebodyLikes() {
@@ -38,6 +66,19 @@ class AnyTextTest {
       assertQuick("Only " + unit, () -> {
         for (Seen seen : operations("id " + text + " id")) assertNotNull(seen.sends("query text", text).judged());
       });
+    }
+  }
+
+  /** So may a word that is made of signs, such as the directory above, and a script may set as many things as it likes. */
+  @Test
+  void aWordOfSignsMayBeRepeatedAsOftenAsSomebodyLikes() {
+    for (String unit : List.of(".. ", "// ", "- - ", "..|")) {
+      String text = unit.repeat((1 << 15) / unit.length());
+      assertQuick("words such as " + unit, () -> assertNotNull(Seen.start("sh", "-c", "cat " + text).sends("query name", text).judged()));
+    }
+    String sent = "x=1,".repeat(200_000);
+    for (Seen seen : List.of(Seen.script(" ".repeat(400_000) + sent + "z=0"), Seen.show("<script>" + " ".repeat(400_000) + sent + "z=0</script>"))) {
+      assertQuick("200,000 settings", () -> assertNotNull(seen.sends("query name", sent).judged()));
     }
   }
 

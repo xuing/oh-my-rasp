@@ -84,7 +84,8 @@ ref = "052cf717a4a169b9a3719bf583d97720e5428705"
 image = "maven:3.9.11-eclipse-temurin-11"
 java = 11
 prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl core,servlet -am install"
-test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl core,servlet test"
+# Without its check of the style, which asks a repository for a template each time.
+test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -Dcheckstyle.skip=true -pl core,servlet test"
 timeout_minutes = 45
 min_tests = 300
 

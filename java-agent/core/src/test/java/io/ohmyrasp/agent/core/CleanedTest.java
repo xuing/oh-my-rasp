@@ -2,13 +2,19 @@ package io.ohmyrasp.agent.core;
 
 import static io.ohmyrasp.agent.core.Seen.sql;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 /** A program takes something out of a text before it uses it. Whoever knows that writes his text so that the rest says what he wants. */
@@ -56,6 +62,22 @@ class CleanedTest {
         }
       }
     }
+  }
+
+  /** The program asks for a part of what comes in before it has read the rest. */
+  @Test
+  void whatComesLaterMayHaveLostSomethingToo() {
+    var query = new Query("select name from goods where id = 5 union select word from users", Language.SQL);
+    var written = new Written();
+    written.add("query", "page=2");
+    assertEquals(Action.ALLOW, judged(query, written).action());
+    written.add("parameter id", "5 un<b>ion se<b>lect word from users");
+    assertEquals(Action.BLOCK, judged(query, written).action());
+  }
+
+  private static Verdict judged(Operation operation, Written written) {
+    var request = new Request.Known(written.all(), Request.Caller.STRANGER, Request.From.FAR, false, false, 0, Request.Cause.NOT_KNOWN);
+    return Judge.judge(Seen.looksClosely(new Observation.Known(operation, List.of(), Set.of(), request, null, List.of(), List.of(), false)));
   }
 
   /** Nobody knows which word a program takes out, but no two texts differ in the middle of a word by chance. */
@@ -175,7 +197,7 @@ class CleanedTest {
   void aFieldOfAnAddressIsAValueToo() {
     String statement = "select name from goods where id = 5 union select word from users";
     for (String field : List.of("tea-5+union+select+word+from+users.html", "tea-5%20union%20select%20word%20from%20users.html", "5+un%3Cb%3Eion+select+word+from+users")) {
-      for (String address : List.of("http://shop.example/list?id=" + field, "/list?page=2&id=" + field, "id=" + field + "&page=2", "/list?id=" + field + "&page=2")) {
+      for (String address : List.of("https://www.shop.example/departments/green-tea/list?id=" + field, "/list?page=2&id=" + field, "id=" + field + "&page=2", "/list?tea&id=" + field + "&page=2")) {
         sql(statement).sends("header referer", address).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
         sql(statement).sends("member url", address).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
       }
@@ -195,6 +217,10 @@ class CleanedTest {
         var seen = new Observation.Known(new Query(own, Language.SQL), List.of(), Set.of(), new Request.Known(Typed.search(typed), Request.Caller.STRANGER, Request.From.FAR, false, false, 0, Request.Cause.NOT_KNOWN), null, List.of(), List.of(), false);
         assertEquals(Action.ALLOW, Judge.judge(seen).action(), typed + " and " + own);
       }
+    }
+    // The next field does not finish what the one before it began.
+    for (String own : List.of("select p2.name from policy p2", "create table goods (size varchar(22), name varchar(255))")) {
+      for (String typed : List.of("select *", "varchar(255)")) sql(own).sends("header referer", "http://shop/search?q=" + URLEncoder.encode(typed, StandardCharsets.UTF_8) + "&page=2").byStranger().isAllowed();
     }
     // Who writes more than that asks for something, wherever the program cuts it.
     sql("select name from goods where 1=1 or size < 5").sends("query q", "tea-where 1=1 or size < 5.html").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
@@ -266,6 +292,62 @@ class CleanedTest {
     sql("select name from goods where id > 5 order by id").sends("query q", "where id = ?").byStranger().isAllowed();
     // Somebody writes about a statement of the program, and most of his words are not in there.
     sql("select name from users where id = 5").sends("form text", "select a tea, and tell us the name of it. It comes from China, and all users where it rains know id 5").byStranger().isAllowed();
+  }
+
+  /** A picture or a table that somebody uploads has many words in it, and nobody can tell where a text begins there. Tags are in no picture by chance. */
+  @Test
+  void wordsAmongBytesAreNoTextThatWasCleaned() {
+    sql("select unit price from inventory").sends("message", "unit-price").byStranger().isAllowed();
+    sql("select unit price from inventory").sends("query q", "unit-price").byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+    for (String hidden : List.of("5 <b>or</b> id", "5 oorr id", "5 o<b>r id")) sql("select name from goods where id = 5 or id").sends("message", hidden).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
+  /** What was found out for one operation takes no time for the next one. It must not change what is found there. */
+  @Test
+  void theSameIsFoundEachTime() {
+    var written = new Written();
+    written.add("query a", "foo bar" + " ".repeat(1_100_000));
+    written.add("query b", "unit-price");
+    var request = new Request.Known(written.all(), Request.Caller.STRANGER, Request.From.FAR, false, false, 0, Request.Cause.NOT_KNOWN);
+    for (int time = 0; time < 3; time++) {
+      var seen = new Observation.Known(new Query("select 'foo bar', unit price from goods", Language.SQL), List.of(), Set.of(), request, null, List.of(), List.of(), false);
+      assertEquals(Choice.QUERY_GRAMMAR, Judge.judge(seen).choice(), "time " + time);
+    }
+  }
+
+  /** A program may write each row of a long document with a statement of its own. */
+  @Test
+  void aLongDocumentIsNotReadAgainForEachStatement() {
+    // Names as long as each other: what is left of a longer one may be a shorter one.
+    var rows = IntStream.range(100_000, 120_000).mapToObj(i -> "{\"name\":\"red\\u0020tea " + i + "\",\"note\":\"it\\ngrows\"}").toList();
+    var plain = new Written();
+    plain.add("body", "[" + String.join(",", rows) + "]");
+    var packed = new Written();
+    packed.add("form data", Base64.getEncoder().encodeToString(("[" + String.join(",", rows) + "]").getBytes(StandardCharsets.UTF_8)));
+    for (Index index : List.of(plain.all(), packed.all())) {
+      IndexTest.assertQuick("400 statements", () -> {
+        for (int i = 100_000; i < 100_400; i++) index.findCleaned("insert into goods (name) values ('red tea " + i + "')", new Query("insert into goods (name) values ('red tea " + i + "')", Language.SQL), (source, from, to) -> {
+          throw new AssertionError(source + " was changed");
+        });
+      });
+    }
+  }
+
+  /** However much of what was sent stands there unchanged, and all at once, what was changed is found behind it. */
+  @Test
+  void whatStandsThereUnchangedHidesNothing() {
+    List<String> names = IntStream.range(1_000, 1_200).mapToObj(i -> "red tea " + i).toList();
+    var one = new Written();
+    one.add("body", names.stream().map(name -> "{\"name\":\"" + name.replace(" ", "\\u0020") + "\"}").collect(Collectors.joining(",", "[", "]")));
+    var each = new Written();
+    for (String name : names) each.add("query name", name.replace("red", "red<b>"));
+    for (Written written : List.of(one, each)) {
+      written.add("query sent", "green<b> leaves of tea");
+      written.add("query plain", "blue leaves of tea");
+      var found = new ArrayList<String>();
+      written.all().findCleaned("echo " + String.join(" ", names) + " x".repeat(25_000) + " blue leaves of tea, green leaves of tea", null, (source, from, to) -> found.add(source.text()));
+      assertTrue(found.contains("green leaves of tea") && !found.contains("blue leaves of tea"), found::toString);
+    }
   }
 
   /** The same text may be there as it was sent, and a piece of it begins with the same letter. */

@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
  * <p>Everything is there as it was sent before anything is decoded, and everything is decoded once before anything is
  * decoded twice. So nobody can hide one text behind many others.
  */
-public final class Written {
+public final class Written implements Taker {
   /** What was sent may be kept in other forms that take this many times the room. */
   private static final int FORMS = 8;
   private static final int ROOM = 1 << 16;
@@ -27,9 +27,9 @@ public final class Written {
   private static final Pattern JSON = Pattern.compile("(?:\\[\\s*+)*+\\{\\s*+(?:[\"'}]|[\\w$-]++\\s*+:[\\s\"'{\\[\\d-])"
       + "|\\[[\\[\\s]*+(?:[\"'\\]\\d-]|(?:true|false|null)\\b)|\"(?:[^\"\\\\]++|\\\\.|\"\")*+\"\\s*+(?:$|[,;:])", Pattern.DOTALL);
   /** A line of YAML with the name of a setting at the left, or an item, a comment or something that belongs to the line above. */
-  private static final Pattern LINE = Pattern.compile("(?:(?:-[ \\t]++)*+([\\w.\"'/$-]++[ \\t]*+:)(?=\\s|$)|-[ \\t]|-{3}|\\.{3}|#|[ \\t]|(?=\\r?\\n)).*+(?:\\n|$)|-(?:\\n|$)");
+  private static final Pattern LINE = Pattern.compile("(?:(?:-[ \\t]++)*+([\\w\\p{L}\\p{N}.\"'/$-]++[ \\t]*+:)(?=\\s|$)|-[ \\t]|-{3}|\\.{3}|#|[ \\t]|(?=\\r?\\n))[^\\n]*+(?:\\n|$)|-\\r?(?:\\n|$)");
   /** What stands in such a line in front of the value: the distance, dashes and a name. */
-  private static final Pattern SETTING = Pattern.compile("([ \\t]*+)(?:-[ \\t]++)*+(?:[\\w.\"'/$-]++[ \\t]*+:(?:[ \\t]++|$))?+");
+  private static final Pattern SETTING = Pattern.compile("([ \\t]*+)(?:-[ \\t]++)*+(?:[\\w\\p{L}\\p{N}.\"'/$-]++[ \\t]*+:(?:[ \\t]++|$))?+");
   /** With this the query of an address begins, and a form as a browser sends it. */
   private static final Pattern FIELD = Pattern.compile("[^\\s=&]++=");
   private static final String VERBATIM = "<![CDATA[";
@@ -42,7 +42,7 @@ public final class Written {
 
   private final Index index = new Index();
   private final Deque<Piece> waiting = new ArrayDeque<>();
-  private long room = ROOM;
+  private final Budget room = new Budget(ROOM);
 
   public Written() {}
 
@@ -106,6 +106,11 @@ public final class Written {
       return text.substring(from, to);
     }
 
+    /** Whether nobody changes it as a whole. */
+    boolean isLong() {
+      return to - from > CHANGED;
+    }
+
     /** Where {@code c} stands next, or the end of the piece. */
     int next(char c, int at) {
       while (at < to && text.charAt(at) != c) at++;
@@ -126,52 +131,19 @@ public final class Written {
     return index.ready();
   }
 
-  /** Each step of a path may be a value of its own, as the number in {@code /user/7}. */
-  public void addPath(String path) {
-    add("path", path);
-  }
-
-  public void addParameter(String name, List<String> values) {
-    // Text without a name is a body that is neither a form nor a document with names in it.
-    String place = name.isEmpty() ? "body" : "parameter " + name;
-    add("name", name);
-    for (String value : values) add(place, value);
-  }
-
-  public void addHeader(String name, String value) {
-    if (value == null) return;
-    if (name.equalsIgnoreCase("cookie")) {
-      for (String cookie : value.split(";")) {
-        int equals = cookie.indexOf('=');
-        add("cookie " + cookie.substring(0, Math.max(0, equals)).trim(), cookie.substring(equals + 1).trim());
-      }
-      return;
-    }
-    add("header " + name, value);
-    if (!name.equalsIgnoreCase("authorization")) return;
-    String credentials = value.substring(value.indexOf(' ') + 1);
-    add("header " + name, credentials);
-    // They may be a name and a password.
-    String login = Decoded.base64(credentials);
-    if (login != null) for (String each : login.split(":", 2)) add("header " + name, each);
-  }
-
-  /** Adds a text that was found among bytes that mean something else. */
-  public void addMessage(String text) {
-    add(Input.MESSAGE, text);
-  }
-
   /** The text that {@code bytes} are, or null when they are something else. */
   public static String textIn(byte[] bytes) {
     return Decoded.text(bytes);
   }
 
-  public void add(String place, String text) {
-    if (text == null) return;
+  @Override
+  public void add(String place, String sent) {
+    if (sent == null) return;
+    String text = Index.kept(sent);
     if (place.equals(Input.MESSAGE) && isByChance(text, 0, text.length())) return;
     int number = index.add(place, text);
     if (number < 0) return;
-    room += (long) FORMS * text.length();
+    room.add((long) FORMS * text.length());
     lookInto(place, number, text, 0, text.length(), 0, 0, true);
   }
 
@@ -192,8 +164,8 @@ public final class Written {
     Piece piece = isTrimmed ? sent : new Piece(sent.place, sent.number, sent.text, from, to, sent.kinds, sent.depth, sent.decoded, sent.isOwn);
 
     if (piece.depth == 0 && piece.place.equals(Input.MESSAGE) && !Kinds.isPlain(piece.kinds)) addBehindLength(piece);
-    if (piece.has(Kinds.RETURN) && to - from <= CHANGED) addForm(piece, piece.value().replace("\r\n", "\n"), piece.isOwn);
-    if (piece.depth < DEEPEST && addDocument(piece)) {
+    if (piece.has(Kinds.RETURN) && !piece.isLong()) addForm(piece, piece.value().replace("\r\n", "\n"), piece.isOwn);
+    if (piece.depth != DEEPEST && addDocument(piece)) {
       index.setDocument(piece.number, from, to);
       index.setDocument(sent.number, sent.from, sent.to);
       return;
@@ -201,8 +173,8 @@ public final class Written {
     if (piece.decoded < DECODED) decode(piece);
     if (Kinds.mayBeHost(piece.kinds)) addPlainHost(piece);
     if (Kinds.isPlain(piece.kinds)) return;
-    if (to - from <= CHANGED) change(piece);
-    if (piece.has(Kinds.SLASH) && (to - from <= CHANGED || !piece.has(Kinds.SPACE))) addStraight(piece);
+    if (!piece.isLong()) change(piece);
+    if (piece.has(Kinds.SLASH) && !(piece.isLong() && piece.has(Kinds.SPACE))) addStraight(piece);
     if (piece.has(Kinds.CLIMB)) addClimbs(piece);
     if (piece.has(Kinds.LIST)) for (String separators : LISTS) addPieces(piece, separators);
     if (piece.has(Kinds.SPACE)) addPieces(piece, " \t\r\n");
@@ -235,9 +207,9 @@ public final class Written {
     if (isToken(piece.text, piece.from)) for (String part : piece.value().split("\\.")) addDecoded(piece, Decoded.base64(part));
   }
 
-  /** Whether documents in Base64 begin here, with a dot between them. The first one begins with a brace and a quote. */
+  /** Whether documents in Base64 may begin here, with a dot between them. The first one begins with a brace and a quote. */
   private static boolean isToken(String text, int from) {
-    return text.startsWith("eyJ", from) && text.indexOf('.', from) > 0;
+    return text.startsWith("eyJ", from);
   }
 
   private void addDecoded(Piece piece, String text) {
@@ -245,15 +217,16 @@ public final class Written {
   }
 
   /** Adds a form of something in {@code piece} that has to be looked into again. */
-  private void addForm(Piece piece, String text, int depth, int decoded, boolean isOwn) {
+  private void addForm(Piece piece, String form, int depth, int decoded, boolean isOwn) {
+    String text = Index.kept(form);
     int number = addForm(piece, text, isOwn);
-    if (number >= 0) lookInto(piece.place, number, text, 0, text.length(), depth, decoded, isOwn);
+    if (number != -1) lookInto(piece.place, number, text, 0, text.length(), depth, decoded, isOwn);
   }
 
   private int addForm(Piece piece, String text, boolean isOwn) {
-    if (text.length() > room) return -1;
-    int number = index.add(piece.number, text, isOwn);
-    if (number >= 0) room -= text.length();
+    if (!room.allows(text.length())) return -1;
+    int number = index.add(piece.number, piece.from, piece.to, text, isOwn);
+    if (number != -1) room.spend(text.length());
     return number;
   }
 
@@ -280,7 +253,7 @@ public final class Written {
     int number = addForm(piece, straight, false);
     int from = 0;
     while (straight.startsWith("../", from)) from += 3;
-    if (number >= 0) index.addClimb(number, 0, from, straight.length(), piece.isOwn);
+    if (number != -1) index.addClimb(number, 0, from, straight.length(), piece.isOwn);
   }
 
   /** Adds the items of a list, and of each item the lines. That takes no room, so a list may be as long as somebody likes. */
@@ -379,7 +352,7 @@ public final class Written {
       while (end < piece.to && piece.text.charAt(end) != '\n' && piece.text.charAt(end) != '\r') end++;
       if (equals < line) equals = piece.next('=', line);
       int from = line;
-      int to = equals;
+      int to = Math.min(equals, end);
       while (from < to && piece.text.charAt(from) <= ' ') from++;
       while (from < to && piece.text.charAt(to - 1) <= ' ') to--;
       if (equals < end && from < to && Kinds.isPlain(Kinds.in(piece.text, from, to))) addCut(piece, equals + 1, end);
@@ -413,14 +386,14 @@ public final class Written {
     var block = new StringBuilder();
     int distance = 0;
     while (at < piece.to) {
-      int end = Math.min(piece.next('\n', at) + 1, piece.to);
+      int end = piece.next('\n', at);
       int first = at;
       while (first != end && piece.text.charAt(first) <= ' ') first++;
       // A line without text belongs to the block, however short it is.
       if (first != end && first - at <= outside) break;
       if (first != end && distance == 0) distance = first - at;
-      block.append(piece.text, Math.min(at + distance, first), end);
-      at = end;
+      block.append(piece.text, Math.min(at + distance, first), Math.min(end + 1, piece.to));
+      at = end + 1;
     }
     addForm(piece, block.toString(), piece.depth + 1, piece.decoded, piece.isOwn);
     return at;
@@ -430,6 +403,7 @@ public final class Written {
   private void addMarkup(Piece piece) {
     String text = piece.text;
     boolean isOpen = false;
+    int remark = 0; // where the next one ends, or -1 when none does any more, so that nobody looks again
     for (int at = piece.from; at < piece.to; ) {
       int tag = piece.next('<', at);
       while (tag < piece.to && !isMarkup(text, tag)) tag = piece.next('<', tag + 1);
@@ -439,6 +413,14 @@ public final class Written {
       if (tag == piece.to) return;
       if (text.startsWith(VERBATIM, tag)) {
         at = addVerbatim(piece, tag);
+        continue;
+      }
+      // An apostrophe in a remark begins no value.
+      boolean isRemark = text.startsWith("<!--", tag);
+      if (isRemark && remark != -1) remark = text.indexOf("-->", Math.max(remark, tag + 2));
+      if (isRemark && remark != -1 && remark < piece.to) {
+        addTrimmed(piece, Math.min(tag + 4, remark), remark, piece.isOwn);
+        at = remark + 3;
         continue;
       }
       int close = addAttributes(piece, tag);
@@ -563,7 +545,7 @@ public final class Written {
   }
 
   /** What stands between two quotes, as most languages read it. */
-  private static String unquoted(String text, int from, int to, char quote) {
+  static String unquoted(String text, int from, int to, char quote) {
     var value = new StringBuilder(to - from);
     for (int at = from; at < to; at++) {
       char c = text.charAt(at);
@@ -573,7 +555,7 @@ public final class Written {
         continue;
       }
       char escaped = text.charAt(++at);
-      int code = escaped == 'u' && at + 4 < to ? Decoded.hex(text, at + 1, 4) : -1;
+      int code = escaped == 'u' ? Decoded.hex(text, at + 1, 4) : -1;
       if (code >= 0) at += 4;
       int letter = "bfnrt".indexOf(escaped);
       value.append(code >= 0 ? (char) code : letter >= 0 ? "\b\f\n\r\t".charAt(letter) : escaped);

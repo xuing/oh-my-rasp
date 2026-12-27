@@ -25,6 +25,11 @@ final class Hash {
     return hashes;
   }
 
+  /** The hash of a text that goes on with {@code c}. */
+  static long next(long hash, char c) {
+    return hash * BASE + c + 1;
+  }
+
   /** The hash of what stands between {@code from} and {@code to}. */
   static long of(String text, int from, int to) {
     long hash = 0;

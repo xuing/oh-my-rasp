@@ -61,10 +61,10 @@ public final class Arrivals {
   private static final AtomicReferenceArray<Room> LATELY = new AtomicReferenceArray<>(KEPT);
   /** How many there were so far. Each is in its place before it is counted. */
   private static volatile long count;
+  /** How often one said more after somebody had looked at it together with the others. */
+  private static final AtomicLong MORE = new AtomicLong();
   private static final AtomicLong TAKEN = new AtomicLong();
   private static final WeakOwners<Connection> CONNECTIONS = new WeakOwners<>();
-  /** All of them in one index. */
-  private static volatile SoftReference<Together> together = new SoftReference<>(null);
   /** Whether there was ever one with code in an archive. Few programs take any. */
   private static volatile boolean haveCode;
   /** What this thread read last. A server has many threads, and most of them wait, so memory comes first. */
@@ -139,6 +139,11 @@ public final class Arrivals {
       return known;
     }
 
+    /** There is no more of it. */
+    void finish() {
+      if (message.get() instanceof Arrival known) known.finish();
+    }
+
     /** The head of a request for the messages that follow it, without what it says of its own body. */
     static byte[] opening(byte[] head) {
       var kept = new StringBuilder();
@@ -171,8 +176,8 @@ public final class Arrivals {
     private long received;
     /** What comes in is encrypted. It comes a second time when it was decrypted. */
     private boolean secret;
-    /** This program is the client too. When it passes on what others told it, we heard that from them. */
-    private boolean own;
+    /** Whether this program is the client too, or null before anything came. When it passes on what others told it, we heard that from them. */
+    private volatile Boolean own;
     /** What the messages are packed in, or null while they come as they are. */
     private Envelope envelope;
     /** How much of the preface of HTTP/2 the client has said. */
@@ -204,11 +209,16 @@ public final class Arrivals {
       return new Connection(client, isHere, port, isOfNetty);
     }
 
-    synchronized void receive(ByteBuffer piece) {
+    void receive(ByteBuffer piece) {
+      // This asks sockets of the program, which may have locks. So we have none ourselves yet.
+      if (own == null) own = OwnConnections.has(client, port);
+      takeApart(piece);
+    }
+
+    private synchronized void takeApart(ByteBuffer piece) {
       if (received == 0) {
         int at = piece.position();
         secret = piece.remaining() > 2 && piece.get(at) == 0x16 && piece.get(at + 1) == 3;
-        own = OwnConnections.has(client, port);
       }
       if (own || secret) {
         received++;
@@ -432,6 +442,14 @@ public final class Arrivals {
     return count;
   }
 
+  static long more() {
+    return MORE.get();
+  }
+
+  static void saysMore() {
+    MORE.incrementAndGet();
+  }
+
   /** The number of the first message that is still kept. */
   static long oldest() {
     return Math.max(count - KEPT, 0);
@@ -511,7 +529,7 @@ public final class Arrivals {
     if (!any() || client.getAddress() == null) return;
     String address = Address.plain(client.getAddress().getHostAddress());
     // It says that of one message, and another one may come from the same port.
-    if (sent(client.getPort(), address, page) instanceof Arrival message && message.fits(client.getPort(), address, page) == Arrival.FITS) {
+    if (sent(client.getPort(), address, page) instanceof Arrival message && message.fits(client.getPort(), address, page) >= Arrival.MAY_FIT) {
       if (caller == Caller.NOT_KNOWN) message.unknown();
       else message.known(caller);
     }
@@ -588,12 +606,6 @@ public final class Arrivals {
     return null;
   }
 
-  /** {@code message} said more after it had been added to the others. */
-  static void changed(Arrival message) {
-    Together all = together.get();
-    if (all != null) all.changed(message);
-  }
-
   /**
    * The message that asked for an operation, other than the one with what this thread serves, or null when none did. Of
    * several it is the one that asked for the most, so that nobody hides one behind another. But what the program does for
@@ -603,10 +615,8 @@ public final class Arrivals {
     if (!any()) return null;
     Operation operation = seen.operation();
     boolean isProgram = operation instanceof Evaluate;
-    Together all = together.get();
-    if (all == null || all.isOver()) together = new SoftReference<>(all = new Together());
     // A program does thousands of things of which nobody outside knows, and this is much less work than to ask each message.
-    boolean isNamed = all.names(operation);
+    boolean isNamed = Together.names(operation);
     if (!isNamed && !isProgram) return null;
     Arrival served = served(ServedRequest.object());
     Sent first = null;

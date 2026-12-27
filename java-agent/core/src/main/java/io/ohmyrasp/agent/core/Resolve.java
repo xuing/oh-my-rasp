@@ -17,7 +17,7 @@ public record Resolve(String host) implements Operation {
 
   @Override
   public boolean isKnownAttack() {
-    return KnownAttack.isCallback(host);
+    return KnownAttack.namesCallback(host);
   }
 
   @Override

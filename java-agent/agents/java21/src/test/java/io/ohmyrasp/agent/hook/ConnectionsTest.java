@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.hook;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -1104,6 +1105,22 @@ class ConnectionsTest extends ProgramTest {
         else allowed(() -> OhMyRaspHooks.beforeRead("/etc/passwd"));
       });
     }
+  }
+
+  /** A program may leave a body without asking what is in it. What we find there when it is done must not keep the thread busy with it. */
+  @Test
+  void whatIsFoundAtTheEndDoesNotStayWithTheThread() {
+    byte[] body = ("id=17&class.module.classLoader.resources.context.parent.pipeline.first.pattern=x&note=" + "a".repeat(5000)).getBytes(StandardCharsets.UTF_8);
+    arrivesFrom(new InetSocketAddress("192.0.2.1", 1), "POST /save HTTP/1.1\r\nHost: shop\r\nContent-Length: " + body.length + "\r\n\r\n");
+    var request = FakeRequest.post("/save", "application/x-www-form-urlencoded", body);
+    Object entered = OhMyRaspHooks.enterRequest(request, response);
+    OhMyRaspHooks.exitBodyRead(200, OhMyRaspHooks.enterBodyRead(request), body, 0);
+    refused(() -> OhMyRaspHooks.exitRequest(entered));
+    assertFalse(OhMyRaspHooks.currentRequest().active());
+    serve(FakeRequest.get("/next"), () -> {
+      assertEquals("/next", OhMyRaspHooks.currentRequest().uri());
+      allowed(() -> OhMyRaspHooks.beforeRead("/srv/a.txt"));
+    });
   }
 
   @Test

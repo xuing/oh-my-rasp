@@ -225,7 +225,9 @@ class NamedRulesTest extends ProgramTest {
     refused(() -> answers(new FakeResponse("application/problem+xml"), "<id>       11010519491231002X</id>"));
     assertEquals(3, events().size());
     for (String kind : List.of("Bank Card", "Mobile Number", "Identity Card")) assertTrue(log().contains("\"kind\":\"" + kind + "\""), log());
-    assertFalse(log().contains("4111") || log().contains("13800138000") || log().contains("110105"), log());
+    // The time and how long it took have as many digits as a card.
+    String told = log().replaceAll("\"timestamp\":\"[^\"]*\"|\"latency_us\":\\d+", "");
+    assertFalse(told.contains("4111") || told.contains("13800138000") || told.contains("110105"), told);
 
     // The program does not send an answer off by itself. The server does when the request is over.
     Object entered = OhMyRaspHooks.enterRequest(FakeRequest.get("/me"), new FakeResponse("application/json"));
@@ -238,6 +240,12 @@ class NamedRulesTest extends ProgramTest {
     allowed(() -> answers(new FakeResponse("application/json"), CARD.replace("1111 1111\"", "1111 1112\"")));
     allowed(() -> answers(new FakeResponse("text/csv"), CARD));
     allowed(() -> answers(new FakeResponse("image/png"), CARD));
+    // Of a long answer only the beginning is looked at, and what is left of a time there looks like the number of a phone.
+    String long_ = "{\"rows\":\"" + "a,".repeat(32_757) + "\",\"at\":";
+    for (int i = 0; i < 14; i++) {
+      String before = long_.substring(i);
+      allowed(() -> answers(new FakeResponse("application/json"), before + "1700000000000}"));
+    }
     assertEquals(4, events().size());
   }
 }

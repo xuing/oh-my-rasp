@@ -215,6 +215,19 @@ class FileTest {
     read("/").sends("query next", "/").byStranger().isAllowed();
   }
 
+  /** On Windows a directory may be called like one that belongs to the machine elsewhere. */
+  @Test
+  void aDiskOfWindowsHasPlacesOfItsOwn() {
+    for (String path : new String[] {"D:\\dev\\projects\\reports\\may.csv", "d:/etc/shop/list.txt", "E:/root/plan.txt", "D:\\boot\\shoes.csv"}) {
+      read(path).sends("form file", path).byUser().isAllowed();
+      list(path).sends("form file", path).isRecorded(Choice.READ_ELSEWHERE);
+      write(path).sends("form file", path).byUser().isAllowed();
+    }
+    for (String path : new String[] {"C:\\Windows\\win.ini", "c:/windows/system32/config/sam", "C:/Users/Administrator/a.txt", "file:/C:/WinNT/a.txt", "\\windows\\win.ini", "D:\\Users\\kim\\.ssh\\id_rsa"}) {
+      read(path).sends("form file", path).byUser().isBlocked(Choice.READ_PRIVATE);
+    }
+  }
+
   /** Gnuplot runs a command wherever a value may stand. OpenTSDB, CVE-2020-35476. */
   @Test
   void whoeverAsksForAChartStartsNoProgramInIt() {
@@ -255,7 +268,7 @@ class FileTest {
         "/a%25252520b"}) {
       serve(path).isBlocked(Choice.MISLEAD_CHECK);
     }
-    for (String path : new String[] {"/a%252520b", "/sale/50%up", "/sale/50%up/a"}) serve(path).isAllowed();
+    for (String path : new String[] {"/a%252520b", "/a%80b", "/sale/50%up", "/sale/50%up/a"}) serve(path).isAllowed();
   }
 
   /** The program adds what the client sent to an address of its own. */
@@ -266,6 +279,18 @@ class FileTest {
     forward("/app/rest/users;.jsp").sends("query suffix", ";.jsp").writes("/app/rest/users").isBlocked(Choice.MISLEAD_CHECK);
     // Whoever says the directory only has not said which page it is.
     forward("/WEB-INF/home.jsp").sends("query part", "/WEB-INF/").writes("home.jsp").isAllowed();
+  }
+
+  @Test
+  void aPathHasOneStraightForm() {
+    for (String[] pair : new String[][] {{"/a//b", "/a/b"}, {"./a", "a"}, {"/a/", "/a"}, {"/a/./b/../c", "/a/c"}, {"../a", "../a"}, {"/A\\b", "/a/b"}, {"/a/b.c", "/a/b.c"}, {"/a/.b", "/a/.b"}}) assertEquals(pair[1], Places.straight(pair[0]));
+  }
+
+  @Test
+  void aLongAddressTakesNoTime() {
+    IndexTest.assertQuick("a million steps", () -> serve("/a".repeat(1_000_000)).isAllowed());
+    serve("/a".repeat(1000) + ";x=1/..;/b").isBlocked(Choice.MISLEAD_CHECK);
+    serve("/a;x=1/b;y=2/..;z=3").isBlocked(Choice.MISLEAD_CHECK);
   }
 
   /** java.io.File and java.nio.file.Path make one slash out of two before anybody opens the file, and most programs take out "/./" and "/x/..". */

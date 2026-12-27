@@ -150,6 +150,13 @@ final class ResponseHooks {
   private static String personalDataIn(String text, Object response) {
     if (HookEmission.detectionDisabled() || !HookEmission.policy().selectsAlgorithm("response_dataLeak")) return null;
     String type = Ask.text(response, "getContentType").split(";", 2)[0].trim();
-    return STRUCTURED.matcher(type).matches() ? PersonalData.kindIn(text) : null;
+    return STRUCTURED.matcher(type).matches() ? PersonalData.kindIn(text.length() < MOST ? text : withoutEnd(text)) : null;
+  }
+
+  /** The text up to its last sign. Behind that it was cut, and what is left of a long number may look like another one. */
+  private static String withoutEnd(String text) {
+    int end = text.length();
+    while (end > 0 && (Character.isLetterOrDigit(text.charAt(end - 1)) || " -+_".indexOf(text.charAt(end - 1)) >= 0)) end--;
+    return text.substring(0, end);
   }
 }

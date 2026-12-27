@@ -38,6 +38,8 @@ final class Http2 implements Envelope {
   /** A request that is not at its end. */
   private static final class Stream {
     final Growing message;
+    /** Whether the client says that nothing follows, except for more of its headers. */
+    boolean isLast;
     /** Where another header belongs, or 0 before the first ones were read, and where those begin that are still packed. */
     int head;
     int packed;
@@ -118,7 +120,9 @@ final class Http2 implements Envelope {
       asking = stream;
       asking.packed = asking.message.now().size();
     }
-    if (kind == RESET || (kind == DATA || kind == HEADERS) && (flags & ENDS_REQUEST) != 0) open.remove(number);
+    boolean isLast = (kind == DATA || kind == HEADERS) && (flags & ENDS_REQUEST) != 0;
+    if (isLast && stream != null) stream.isLast = true;
+    if (isLast || kind == RESET) open.remove(number);
   }
 
   private void read(ByteBuffer part) {
@@ -140,9 +144,10 @@ final class Http2 implements Envelope {
 
   private void end() {
     known = 0;
-    if (kind != HEADERS && kind != CONTINUATION || (flags & ENDS_HEADERS) == 0 || asking == null) return;
-    write(asking);
-    asking = null;
+    boolean endsHeaders = (kind == HEADERS || kind == CONTINUATION) && (flags & ENDS_HEADERS) != 0 && asking != null;
+    if (endsHeaders) write(asking);
+    if (endsHeaders) asking = null;
+    if ((endsHeaders || kind == DATA) && stream != null && stream.isLast) stream.message.finish();
   }
 
   /** Writes down what a block of headers says, as lines of HTTP/1. What comes after the body is a header too. */

@@ -54,7 +54,9 @@ import javax.tools.ToolProvider;
  * says the opposite, a comparison moves by one, a method returns nothing, a table loses an entry, a constant becomes its
  * neighbour. All of it is compiled once; {@link Mutation} then asks which tests notice each breakage.
  *
- * <p>Numbers are left alone: a wrong number shows as a condition that says the wrong thing.
+ * <p>Numbers are left alone: a wrong number shows as a condition that says the wrong thing. So a comparison does not move by one
+ * where it asks for a number with a name that no other place reads, because that would only be another number. Where several
+ * places read the same one they have to agree, and there it does.
  */
 final class Breakages {
   /**
@@ -83,6 +85,8 @@ final class Breakages {
    * last. The rows of an enumeration are taken together and stand under the enumeration.
    */
   private final Map<Element, int[]> filledAtStart = new HashMap<>();
+  /** In how many places the judgement reads each field. */
+  private final Map<Element, Integer> readers = new HashMap<>();
 
   /**
    * Writes the sources below {@code main} to {@code changed} with the switches in them, and compiles them to {@code classes}.
@@ -102,6 +106,7 @@ final class Breakages {
       var units = new ArrayList<CompilationUnitTree>();
       task.parse().forEach(units::add);
       task.analyze();
+      for (CompilationUnitTree unit : units) breakages.countReaders(Trees.instance(task), unit);
       var marked = new ArrayList<Marks>();
       for (CompilationUnitTree unit : units) {
         var marks = breakages.new Marks(Trees.instance(task), unit, unit.getSourceFile().getCharContent(true).toString());
@@ -127,6 +132,26 @@ final class Breakages {
       if (!compiled) throw new IllegalStateException("the changed sources in " + changed + " do not compile");
     }
     return breakages.found;
+  }
+
+  private void countReaders(Trees trees, CompilationUnitTree unit) {
+    new TreePathScanner<Void, Void>() {
+      @Override
+      public Void visitIdentifier(IdentifierTree name, Void nothing) {
+        return count(super.visitIdentifier(name, nothing));
+      }
+
+      @Override
+      public Void visitMemberSelect(MemberSelectTree name, Void nothing) {
+        return count(super.visitMemberSelect(name, nothing));
+      }
+
+      private Void count(Void nothing) {
+        Element named = trees.getElement(getCurrentPath());
+        if (named != null && named.getKind() == ElementKind.FIELD) readers.merge(named, 1, Integer::sum);
+        return nothing;
+      }
+    }.scan(unit, null);
   }
 
   /** Looks at one source file and notes what to add where. */
@@ -361,7 +386,9 @@ final class Breakages {
         }
         case LESS_THAN, LESS_THAN_EQUAL, GREATER_THAN, GREATER_THAN_EQUAL -> {
           var compared = (BinaryTree) expression;
-          if (!isWhole(new TreePath(path, compared.getLeftOperand())) || !isWhole(new TreePath(path, compared.getRightOperand()))) break;
+          var left = new TreePath(path, compared.getLeftOperand());
+          var right = new TreePath(path, compared.getRightOperand());
+          if (!isWhole(left) || !isWhole(right) || isNumberOfItsOwn(left) || isNumberOfItsOwn(right)) break;
           String order = switch (expression.getKind()) {
             case LESS_THAN -> "'<'";
             case LESS_THAN_EQUAL -> "'l'";
@@ -390,6 +417,12 @@ final class Breakages {
     private boolean isWhole(TreePath number) {
       TypeKind kind = trees.getTypeMirror(number).getKind();
       return kind == TypeKind.INT || kind == TypeKind.LONG || kind == TypeKind.CHAR || kind == TypeKind.SHORT || kind == TypeKind.BYTE;
+    }
+
+    /** Whether it is a number with a name that no other place reads. */
+    private boolean isNumberOfItsOwn(TreePath operand) {
+      Element named = trees.getElement(operand);
+      return named != null && named.getKind() == ElementKind.FIELD && named.getModifiers().containsAll(Set.of(Modifier.STATIC, Modifier.FINAL)) && readers.get(named) == 1;
     }
 
     /** A text that the code looks for, or looks into. Without it, or without one of its characters or alternatives. */
