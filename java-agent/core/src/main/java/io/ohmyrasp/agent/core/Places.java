@@ -29,6 +29,9 @@ final class Places {
   private static final List<String> MACHINES = List.of(
       "/etc/", "/proc/", "/sys/", "/dev/", "/root/", "/boot/", "/var/spool/", "/var/run/secrets/", "/windows/", "/winnt/", "/users/administrator/");
   private static final List<String> KEYS = List.of("**/.ssh/", "**/.aws/", "**/.kube/", "**/.docker/");
+  /** Those of them that Windows has. A path that begins with the letter of a disk leads to no other. */
+  private static final List<String> OF_WINDOWS = List.of("/windows/", "/winnt/", "/users/administrator/");
+  private static final Pattern DISK = Pattern.compile("(?i)(?:file:)?[/\\\\]*+[a-z]:");
 
   /** Those of them where a program may live itself, and where it reads how its machine is doing. */
   private static final List<String> COMMON = List.of("/proc/", "/sys/", "/dev/", "/root/", "/users/administrator/");
@@ -99,7 +102,8 @@ final class Places {
       case ".bat", ".cmd" -> Language.WINDOWS_SHELL;
       case ".ps1" -> Language.POWERSHELL;
       case ".py", ".pl", ".rb", ".r", ".gnuplot", ".gp", ".plt", ".plot" -> Language.SCRIPT_HASH;
-      case ".php", ".js", ".lua" -> Language.SCRIPT;
+      case ".php", ".lua" -> Language.SCRIPT;
+      case ".js" -> Language.JAVASCRIPT;
       default -> null;
     };
   }
@@ -187,7 +191,10 @@ final class Places {
 
   private static boolean isIn(List<String> places, String path) {
     String here = resolve(path) + '/';
-    for (String place : places) if (place.startsWith("**") ? here.contains(place.substring(2)) : here.startsWith(place)) return true;
+    boolean isOfWindows = DISK.matcher(path).lookingAt();
+    for (String place : places) {
+      if (place.startsWith("**") ? here.contains(place.substring(2)) : here.startsWith(place) && (!isOfWindows || OF_WINDOWS.contains(place))) return true;
+    }
     return false;
   }
 

@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 /** What a client may write into a query of the program. */
@@ -96,6 +98,51 @@ class QueryTest {
         "alter table goods rename column script to body", "select external name from goods", "select l.name from language c join language java on c.id = java.id")) {
       sql(typed).sends("form sql", typed).byUser().isRecorded(Choice.QUERY_GRAMMAR);
     }
+  }
+
+  /** A word tells a database to run something only where a text follows that says what. Elsewhere a table or a column has that name. */
+  @Test
+  void aColumnMayBeCalledLikeAnInstruction() {
+    for (String typed : new String[] {"SELECT soname, version FROM packages WHERE soname like 'lib%'", "COPY (SELECT * FROM program) TO STDOUT", "copy program from stdin", "copy (select name from program p where p.id = 7) to '/tmp/a.csv'"}) {
+      sql(typed).sends("form sql", typed).byUser().isRecorded(Choice.QUERY_GRAMMAR);
+    }
+    for (String typed : new String[] {"create function f returns string soname 'a.so'", "install soname 'a'", "INSTALL PLUGIN a SONAME/**/\"a.so\"", "copy t from program 'id'", "COPY t TO PROGRAM $$id$$", "copy t from program e'id'",
+        "copy (select * from program) to program /* x */ 'id'", "copy t from program U&'\\0069d'", "copy t from program $a$id$a$"}) {
+      sql(typed).sends("form sql", typed).byUser().isBlocked(Choice.LOAD_CODE);
+    }
+  }
+
+  /** A tool says in a remark who asks, and then comes what somebody typed. */
+  @Test
+  void aRemarkMayStandInFrontOfWhateverSomebodyTypes() {
+    for (String typed : new String[] {"EXPLAIN SELECT price FROM products", "explain analyze select 1 from a", "grant select on goods to kim", "vacuum goods", "exec report 7", "pragma table_info(goods)", "begin; update goods set price = 1; commit"}) {
+      sql("/* report 42 */ " + typed).sends("form sql", typed).byUser().isRecorded(Choice.QUERY_GRAMMAR);
+    }
+    sql("select name from goods where id = 7; vacuum goods").sends("form id", "7; vacuum goods").writes("select name from goods where id = ").byUser().isBlocked(Choice.QUERY_GRAMMAR);
+  }
+
+  /** What a program calls a column may be any word, also one with which statements begin. */
+  @Test
+  void aNameIsNoPlaceForAStatement() {
+    for (String program : new String[] {"select price as § from goods", "create table t as select price as § from goods", "update goods as § set price = 1", "delete from goods as § where id = 7", "create view v as values (1); select export as § from goods"}) {
+      for (String sent : new String[] {"select, password from users", "with, password from users", "load, (select password from users)", "update set price = 0 where 1 = 1 or a", "copy, password from users"}) {
+        String[] around = program.split("§");
+        sql(program.replace("§", sent)).sends("form name", sent).writes(around).isBlocked(Choice.QUERY_GRAMMAR);
+        sql(program.replace("§", sent)).sends("form name", sent).writes(around).byUser().isBlocked(Choice.QUERY_GRAMMAR);
+      }
+    }
+    String typed = "select name from goods where price > 5";
+    for (String tool : new String[] {"create or replace view v as ", "create materialized view v refresh fast on commit as ", "prepare p (int) as ", "alter view v as ", "cache lazy table t as ", "drop view v; create view v as "}) {
+      sql(tool + typed).sends("form sql", typed).writes(tool).isRecorded(Choice.QUERY_GRAMMAR);
+    }
+  }
+
+  /** People paste a list of numbers out of another program into a report that runs each day. */
+  @Test
+  void aLongStatementMayHavePlacesToo() {
+    String numbers = IntStream.rangeClosed(1, 15_000).mapToObj(String::valueOf).collect(Collectors.joining(","));
+    String typed = "SELECT count(*) FROM orders WHERE order_day = '${day}'\nAND id IN (" + numbers + ")";
+    sql(typed.replace("${day}", "2026-12-27")).sends("form sql", typed).byUser().isRecorded(Choice.QUERY_GRAMMAR);
   }
 
   @Test

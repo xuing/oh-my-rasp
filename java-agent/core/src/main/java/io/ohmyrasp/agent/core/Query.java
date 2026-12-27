@@ -10,32 +10,38 @@ import java.util.regex.Pattern;
 
 /** Sends text to something that parses it as a query: a database, a directory, a document. */
 public record Query(String text, Language language) implements Operation {
-  /** What makes a database run code, load it, or write a file with it. The words stand next to each other. */
+  /**
+   * What makes a database run code, load it, or write a file with it. The words stand next to each other. A quote stands for a text that
+   * says what: without one, the word in front of it is the name of a table or a column.
+   */
   private static final List<List<String>> CODE = List.of(
       List.of("create", "alias"), List.of("create", "aggregate"), List.of("runscript"), List.of("link_schema"), List.of("file_write"), List.of("csvwrite"),
-      List.of("install_jar"), List.of("replace_jar"), List.of("lo_export"), List.of("into", "outfile"), List.of("into", "dumpfile"), List.of("soname"),
+      List.of("install_jar"), List.of("replace_jar"), List.of("lo_export"), List.of("into", "outfile"), List.of("into", "dumpfile"), List.of("soname", "'"),
       List.of("load_extension"), List.of("xp_cmdshell"), List.of("sp_oacreate"), List.of("sp_execute_external_script"), List.of("dbms_scheduler"),
       List.of("dbms_java"));
-  /** The same in a statement that begins with the first word. In others a table may be called {@code program}, and a column {@code script}. */
+  /** The same in a statement that begins with the first word. In others a column may be called {@code script}. */
   private static final Map<String, List<List<String>>> CODE_OF = Map.of(
-      "copy", List.of(List.of("from", "program"), List.of("to", "program")),
+      "copy", List.of(List.of("from", "program", "'"), List.of("to", "program", "'")),
       "script", List.of(List.of("to")),
       "create", List.of(List.of("external", "name"), List.of("language", "java"), List.of("language", "c"), List.of("language", "plpythonu"),
           List.of("language", "plpython3u"), List.of("java", "source")),
       "do", List.of(List.of("language", "plpythonu"), List.of("language", "plpython3u")));
 
   private static final List<String> STATEMENTS = List.of("select", "with", "insert", "update", "delete", "merge", "replace", "create", "alter", "drop",
-      "truncate", "show", "describe", "desc", "values", "call", "use", "set");
+      "truncate", "show", "describe", "desc", "values", "call", "use", "set", "explain", "analyze", "vacuum", "optimize", "refresh", "grant", "revoke",
+      "exec", "execute", "declare", "begin", "copy", "load", "pragma", "comment", "rename", "lock", "kill");
   /** How a statement begins, in one case. */
   private static final Pattern FIRST_WORD = Pattern.compile("(?>[\\s(]+|--[^\\n]*\\n|/\\*.*?\\*/)*+(\\w+)", Pattern.DOTALL);
   private static final Pattern STATEMENT = Pattern.compile("(?>\\s+|--[^\\n]*\\n|/\\*.*?\\*/)*+(?:" + String.join("|", STATEMENTS) + ")\\b", Pattern.DOTALL);
-  /** Nobody fills in places in a longer one. */
-  private static final int LONGEST = 1 << 16;
-  private static final List<String> BEFORE_A_STATEMENT = List.of("as");
+  /** Nobody fills in places in a longer one. People paste lists of many thousand numbers into theirs. */
+  private static final int LONGEST = 1 << 18;
+  /** Statements that give an answer, and those that make something of one, which stands behind {@code as} then. */
+  private static final List<String> ASKS = List.of("select", "with", "values");
+  private static final List<String> MAKES = List.of("create", "alter", "prepare", "cache", "export");
   private static final List<String> EXPLAIN = List.of("explain", "analyze");
   private static final Pattern END = Pattern.compile("\\s*+;\\s*+");
   private static final List<String> BEFORE_A_TABLE = List.of("from", "join", "as");
-  private static final String NAME = "[\\p{L}_$][\\w$]*+(?: \\. [\\p{L}_$][\\w$]*+)*+";
+  private static final String NAME = "[\\p{L}_$][\\w\\p{L}\\p{M}\\p{N}$]*+(?: \\. [\\p{L}_$][\\w\\p{L}\\p{M}\\p{N}$]*+)*+";
   private static final String COUNT = "(?:count|sum|min|max|avg) \\( (?:\\*|\\?|" + NAME + ") \\)";
   /**
    * Words that only say how a statement is built. As long as no name and no value stands beside them, they ask for nothing, and
@@ -189,13 +195,21 @@ public record Query(String text, Language language) implements Operation {
     int before = first - 1;
     boolean isInside = before >= 0 && tokens.is(before, '(');
     if (isInside) before--;
-    return before < 0 || tokens.is(before, ';') || tokens.isOneOf(before, isInside ? BEFORE_A_TABLE : BEFORE_A_STATEMENT) || !isInside && isExplained(tokens, before);
+    return before < 0 || tokens.is(before, ';') || (isInside ? tokens.isOneOf(before, BEFORE_A_TABLE) : isMade(tokens, first) || isExplained(tokens, before));
+  }
+
+  /** Whether something is made of the answer to what begins there, as in {@code create view v as select}. Elsewhere a name stands behind {@code as}, and any word can be one. */
+  private static boolean isMade(Tokens tokens, int first) {
+    if (!tokens.isOneOf(first, ASKS) || !tokens.is(tokens.list().get(first - 1), "as")) return false;
+    int begin = first - 1;
+    while (begin > 0 && !tokens.is(begin - 1, ';') && !tokens.isOneOf(begin, ASKS)) begin--;
+    return tokens.isOneOf(begin, MAKES);
   }
 
   /** Whether the database shall say how it does what follows. Each has options of its own for that, as in {@code explain (analyze, format json) select}. */
   private static boolean isExplained(Tokens tokens, int at) {
-    for (; at >= 0 && !tokens.isOneOf(at, STATEMENTS) && !tokens.is(at, ';'); at--) if (tokens.isOneOf(at, EXPLAIN)) return true;
-    return false;
+    while (at >= 0 && !tokens.isOneOf(at, STATEMENTS) && !tokens.is(at, ';')) at--;
+    return at >= 0 && tokens.isOneOf(at, EXPLAIN);
   }
 
   /** Whether {@code part} contains an instruction to the database to run code. */

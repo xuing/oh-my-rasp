@@ -27,9 +27,9 @@ public final class Written implements Taker {
   private static final Pattern JSON = Pattern.compile("(?:\\[\\s*+)*+\\{\\s*+(?:[\"'}]|[\\w$-]++\\s*+:[\\s\"'{\\[\\d-])"
       + "|\\[[\\[\\s]*+(?:[\"'\\]\\d-]|(?:true|false|null)\\b)|\"(?:[^\"\\\\]++|\\\\.|\"\")*+\"\\s*+(?:$|[,;:])", Pattern.DOTALL);
   /** A line of YAML with the name of a setting at the left, or an item, a comment or something that belongs to the line above. */
-  private static final Pattern LINE = Pattern.compile("(?:(?:-[ \\t]++)*+([\\w.\"'/$-]++[ \\t]*+:)(?=\\s|$)|-[ \\t]|-{3}|\\.{3}|#|[ \\t]|(?=\\r?\\n)).*+(?:\\n|$)|-(?:\\n|$)");
+  private static final Pattern LINE = Pattern.compile("(?:(?:-[ \\t]++)*+([\\w\\p{L}\\p{N}.\"'/$-]++[ \\t]*+:)(?=\\s|$)|-[ \\t]|-{3}|\\.{3}|#|[ \\t]|(?=\\r?\\n)).*+(?:\\n|$)|-(?:\\n|$)");
   /** What stands in such a line in front of the value: the distance, dashes and a name. */
-  private static final Pattern SETTING = Pattern.compile("([ \\t]*+)(?:-[ \\t]++)*+(?:[\\w.\"'/$-]++[ \\t]*+:(?:[ \\t]++|$))?+");
+  private static final Pattern SETTING = Pattern.compile("([ \\t]*+)(?:-[ \\t]++)*+(?:[\\w\\p{L}\\p{N}.\"'/$-]++[ \\t]*+:(?:[ \\t]++|$))?+");
   /** With this the query of an address begins, and a form as a browser sends it. */
   private static final Pattern FIELD = Pattern.compile("[^\\s=&]++=");
   private static final String VERBATIM = "<![CDATA[";
@@ -132,8 +132,9 @@ public final class Written implements Taker {
   }
 
   @Override
-  public void add(String place, String text) {
-    if (text == null) return;
+  public void add(String place, String sent) {
+    if (sent == null) return;
+    String text = Index.kept(sent);
     if (place.equals(Input.MESSAGE) && isByChance(text, 0, text.length())) return;
     int number = index.add(place, text);
     if (number < 0) return;
@@ -211,7 +212,8 @@ public final class Written implements Taker {
   }
 
   /** Adds a form of something in {@code piece} that has to be looked into again. */
-  private void addForm(Piece piece, String text, int depth, int decoded, boolean isOwn) {
+  private void addForm(Piece piece, String form, int depth, int decoded, boolean isOwn) {
+    String text = Index.kept(form);
     int number = addForm(piece, text, isOwn);
     if (number >= 0) lookInto(piece.place, number, text, 0, text.length(), depth, decoded, isOwn);
   }

@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.core;
 
 import static io.ohmyrasp.agent.core.IndexTest.assertQuick;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -39,6 +40,20 @@ class AnyTextTest {
           assertNotNull(Seen.start(command.toArray(String[]::new)).sends("query a", odd).sends("query b", "id").judged(), command.toString());
           assertNotNull(Seen.startScript("id " + odd, command.toArray(String[]::new)).sends("query a", odd).judged(), command.toString());
         }
+      }
+    }
+  }
+
+  /** Of a very long text only the beginning is kept, and everything that is cut out of it has to end there, too. */
+  @Test
+  void aTextMayBeLongerThanWhatIsKeptOfIt() {
+    for (int more : new int[] {-1, 0, 1, 2, 1000}) {
+      int length = (1 << 22) - 1 + more;
+      for (String text : new String[] {" " + "7;".repeat(length / 2) + "3", "{\"a\":\"" + "b c ".repeat(length / 4) + "\"}", "x=" + "%41".repeat(length / 3) + "9"}) {
+        var written = new Written();
+        written.add("body", text);
+        written.add("parameter file", "../../etc/passwd");
+        assertTrue(written.all().goesUp());
       }
     }
   }

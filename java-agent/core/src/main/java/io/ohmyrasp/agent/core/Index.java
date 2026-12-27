@@ -166,10 +166,15 @@ public final class Index {
     return add(texts.get(number).place(), form, isOwn);
   }
 
+  /** As much of a text as there is room for. */
+  static String kept(String text) {
+    return text.length() > LONGEST ? text.substring(0, LONGEST) : text;
+  }
+
   private int add(String place, String text, boolean isOwn) {
     int number = texts.size();
     if (number == MOST) return -1;
-    var input = new Input(place, fold(text.length() > LONGEST ? text.substring(0, LONGEST) : text));
+    var input = new Input(place, fold(kept(text)));
     texts.add(input);
     if (add(number, 0, input.text().length(), isOwn)) {
       characters += input.text().length();

@@ -217,6 +217,8 @@ class TablesTest {
     for (String column : examples("column")) isNobodys("create table tea (name text, §)", "id int " + column);
     for (String words : examples("prepared")) isNobodys("select name from tea where id = 5 § limit 7", words);
     for (String words : examples("sort")) isNobodys("select name from tea where id = 5 § for update", words);
+    // People call their columns what they like, in any language.
+    for (String words : examples("prepared", "sort")) isNobodys("select name from tea where id = 5 § for update", words.replaceAll("\\b[abt]\\b", "\u9867\u5ba2\u756a\u53f7"));
   }
 
   private static void isNobodys(String statement, String words) {

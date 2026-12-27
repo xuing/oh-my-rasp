@@ -90,6 +90,21 @@ class CommandTest {
     command("sort a.txt", "--o=/tmp/x", "--o=/tmp/x").isBlocked(Choice.COMMAND_GRAMMAR);
   }
 
+  /** Behind two dashes there are only names, and some words want another one behind them, whatever that looks like. */
+  @Test
+  void aNameMayBeginWithADash() {
+    for (String[] words : new String[][] {{"git log --", "-changelog.md"}, {"git log --", "--output=a"}, {"git grep -e", "-cache"}, {"git log --grep", "-cleanup"}, {"grep -F -e git -e", "-cache"}, {"sort --", "-o"},
+        {"find /srv/files -name", "-delete"}, {"find /srv/files -type f -iname", "-exec"}, {"find /srv/files -path", "-ok"}}) {
+      start((words[0] + ' ' + words[1]).split(" ")).sends("form name", words[1]).writes(words[0].split(" ")).isAllowed();
+    }
+    for (String[] words : new String[][] {{"git", "-c core.pager=id"}, {"git clone", "-ccore.pager=id"}, {"git", "-c"}, {"git log", "--output=a"}, {"find /srv/files -name", "-name -delete"}, {"find --", "-delete"}, {"find -- /srv -name a", "-delete"},
+        {"find /srv/files -name a", "-delete"}, {"sudo -- git", "-c core.pager=id"}}) {
+      Seen started = start((words[0] + ' ' + words[1]).split(" "));
+      for (String each : words[1].split(" ")) started.sends("form name", each);
+      started.writes(words[0].split(" ")).isBlocked(Choice.COMMAND_GRAMMAR);
+    }
+  }
+
   /** What people write may begin with a dash as well, or have the letters of an option in it. */
   @Test
   void notEveryWordWithADashIsAnOption() {

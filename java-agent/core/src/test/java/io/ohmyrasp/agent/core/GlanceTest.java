@@ -111,7 +111,56 @@ class GlanceTest {
   @Test
   void everyWordIsSeenHoweverItIsWritten() {
     for (String said : SAID) WAYS.forEach((way, inner) -> assertEquals(List.of(), missed(said, "parameter url", inner.apply(said)), way));
-    for (String around : AROUND) for (String place : PLACES) assertEquals(List.of(), missed("stock.internal", place, around.replace("§", "stock.internal")), around + " in " + place);
+    for (String said : List.of("http://stock.internal:8080/a", "../../conf/shop.xml", "<img src=x onerror=alert(1)>", "10.0.0.7")) {
+      WAYS.forEach((way, inner) -> {
+        for (String place : PLACES) assertEquals(List.of(), missed(said, place, "/jobs/" + inner.apply(said) + "/start"), way + " in " + place);
+        for (String around : AROUND) assertEquals(List.of(), missed(said, "body", around.replace("§", inner.apply(said))), way + " in " + around);
+        for (UnaryOperator<String> outer : WAYS.values()) assertEquals(List.of(), missed(said, "query", outer.apply("a " + inner.apply(said))), way + " in another");
+      });
+    }
+  }
+
+  /** What a client shows to log in stands behind a word that says how, and may be a text in Base64. */
+  @Test
+  void aHeaderIsSeenAsItIs() {
+    String said = "stock.internal";
+    var headers = Map.of("Authorization", "Basic " + Base64.getEncoder().encodeToString(bytes(said + ":a")), "cookie", "a=1; b=" + said, "X-Shop", said, "Host", said, "x-long", "a".repeat(2000) + ' ' + said, "X-Forwarded-Host", said);
+    headers.forEach((name, value) -> {
+      for (int again = 0; again < 2; again++) {
+        var glance = new Glance(Glance.For.WORDS);
+        glance.addHeader(name, value);
+        assertTrue(glance.mayName(said), name);
+        assertFalse(glance.mayName("goods.internal"), name);
+        assertEquals(!Request.Input.isOfReturn(name), glance.mayChoose(said), name);
+      }
+    });
+    var paths = new Glance(Glance.For.PATHS);
+    paths.addHeader("x-file", "../a");
+    paths.addHeader("x-file", null);
+    assertTrue(paths.mayGoUp());
+    var scripts = new Glance(Glance.For.SCRIPTS);
+    scripts.addHeader("x-page", "<script>alert(1)</script>");
+    assertFalse(scripts.mayRun());
+  }
+
+  /** For which places it is enough to know the words of a request. */
+  @Test
+  void aPlaceIsNobodysWhenNobodyNamesIt() {
+    var written = new Written();
+    written.addHeader("host", "shop.example.org");
+    written.add("parameter from", "goods.internal");
+    Request typed = new Request.Known(written.all(), Request.Caller.STRANGER, Request.From.FAR, false, false, 0, Request.Cause.NOT_KNOWN);
+    for (String named : List.of("http://goods.internal/a", "gopher://goods.internal/a", "gopher://shop.example.org/a", "goods.internal:7")) assertTrue(new Connect(named, null, false).mayBeDecidedBy(typed), named);
+    for (String other : List.of("http://shop.example.org/a", "tcp://shop.example.org:80", "https://stock.internal/goods", "gopher://stock.internal/a")) assertFalse(new Connect(other, null, false).mayBeDecidedBy(typed), other);
+    assertTrue(new Load("ldap://goods.internal/a", false).mayBeDecidedBy(typed));
+    assertFalse(new Load("ldap://stock.internal/a", false).mayBeDecidedBy(typed));
+    // Only of a place can a glance tell that.
+    assertTrue(new Connect("http://a", null, false).showsAtAGlance() && new Load("ldap://a/b", false).showsAtAGlance());
+    for (Operation other : List.of(new Load("/srv/a.jar", false), new Load("http:///a.jar", false), new Load("http://a/b.so", true), new UseFile("/srv/a", UseFile.Use.READ, UseFile.Kept.NOT_KNOWN), new Query("select 1", Language.SQL))) {
+      assertFalse(other.showsAtAGlance(), other.toString());
+      assertTrue(other.mayBeDecidedBy(typed), other.toString());
+    }
+    assertTrue(new Create("a.B").mayBeRepeatedBy(typed));
   }
 
   /** The mutation check leaves out what takes this long. */

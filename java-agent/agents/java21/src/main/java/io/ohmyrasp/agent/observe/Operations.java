@@ -643,7 +643,8 @@ public final class Operations {
   /** What an engine reads: a program, a text with expressions in it, or only an expression. */
   private static Language languageOf(String engine) {
     return switch (engine) {
-      case "script", "groovy", "javascript", "beanshell", "jshell", "jiffle" -> Language.SCRIPT;
+      case "script", "groovy", "beanshell", "jshell", "jiffle" -> Language.SCRIPT;
+      case "javascript" -> Language.JAVASCRIPT;
       case "python", "ruby" -> Language.SCRIPT_HASH;
       case "template", "el" -> Language.TEMPLATE;
       case "velocity" -> Language.TEMPLATE_DOUBLED;

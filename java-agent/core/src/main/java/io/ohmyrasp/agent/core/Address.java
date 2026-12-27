@@ -28,6 +28,9 @@ public final class Address {
   /** What may be an address, with digits of any language. The name of a network may stand behind it. */
   private static final Pattern NUMBERS = Pattern.compile("(?s)[0-9a-fA-FxX.:\\[\\]\\x80-\\uffff]*+(?:%.*)?");
 
+  /** Where hosters answer besides 169.254.169 and 169.254.170. A printer that nobody told its address has one that begins like that, too. */
+  private static final List<String> HOSTERS = List.of("169.254.0.23", "169.254.42.42", "100.100.100.200", "168.63.129.16", "192.0.0.192");
+
   private Address() {}
 
   /**
@@ -215,7 +218,7 @@ public final class Address {
   static boolean isHosters(String host) {
     String name = plain(host);
     long number = number(name);
-    return number >>> 16 == 0xA9FE || number == 0x646464C8L || name.equals("metadata.google.internal") || name.startsWith("fd00:ec2:");
+    return number >= 0 && HOSTERS.contains(name) || number >>> 8 == 0xA9FEA9 || number >>> 8 == 0xA9FEAA || name.equals("metadata.google.internal") || name.startsWith("fd00:ec2:");
   }
 
   /** Whether the address belongs to a private network. */
@@ -224,7 +227,7 @@ public final class Address {
     int[] groups = groups(name);
     if (groups != null) return groups[0] >>> 9 == 0xFC00 >>> 9;
     long number = number(name);
-    return number >>> 24 == 10 || number >>> 20 == 0xAC1 || number >>> 16 == 0xC0A8 || number >>> 22 == 0x191;
+    return number >>> 24 == 10 || number >>> 20 == 0xAC1 || number >>> 16 == 0xC0A8 || number >>> 22 == 0x191 || number >>> 16 == 0xA9FE;
   }
 
   /**

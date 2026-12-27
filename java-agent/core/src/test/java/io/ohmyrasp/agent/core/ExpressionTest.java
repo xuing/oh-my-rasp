@@ -225,6 +225,42 @@ class ExpressionTest {
     }
   }
 
+  /** People who set up a report work something out of what the program calls by a name, and the program puts that into a formula of its own. */
+  @Test
+  void whoeverWorksSomethingOutOfVariablesCallsNobody() {
+    for (String sent : new String[] {"#price * #quantity", "#order.price", "#price > 5 ? #price : 5"}) {
+      evaluate(Language.EXPRESSION_DOUBLED, "(" + sent + ") * 1.2").sends("form formula", sent).writes("(", ") * 1.2").byUser().isRecorded(Choice.WRITE_CODE);
+      evaluate(Language.EXPRESSION_DOUBLED, "(" + sent + ") * 1.2").sends("form formula", sent).writes("(", ") * 1.2").byStranger().isBlocked(Choice.WRITE_CODE);
+    }
+    for (String sent : new String[] {"#price.getClass()", "#price = 5", "T(java.lang.System).exit(1)", "@shop.name", "new int[9]", "#price) * (#quantity"}) {
+      evaluate(Language.EXPRESSION_DOUBLED, "(" + sent + ") * 1.2").sends("form formula", sent).writes("(", ") * 1.2").byUser().isBlocked(Choice.WRITE_CODE);
+    }
+  }
+
+  /** In a text for a reader the engine numbers the rows, and gives the number a name with a sign. */
+  @Test
+  void aRowOfATableHasANumber() {
+    String sent = "{{@index}}. {{name}} {{#if @first}}new{{/if}}";
+    evaluate(Language.TEMPLATE_BRACES, "{{#each items}}" + sent + "{{/each}}").sends("form line", sent).writes("{{#each items}}", "{{/each}}").byStranger().isAllowed();
+    evaluate(Language.TEMPLATE_BRACES, "<p>{{run(1)}}</p>").sends("form line", "{{run(1)}}").writes("<p>", "</p>").byStranger().isBlocked(Choice.WRITE_CODE);
+  }
+
+  /** In JavaScript a text in double quotes says what it says. */
+  @Test
+  void onlyBetweenBackquotesHasJavaScriptCodeInATextOfItsOwn() {
+    evaluate(Language.JAVASCRIPT, "const a = \"${round(total)}\";").sends("query q", "${round(total)}").writes("const a = \"", "\";").isAllowed();
+    evaluate(Language.JAVASCRIPT, "const a = `${round(total)}`;").sends("query q", "${round(total)}").writes("const a = `", "`;").byStranger().isBlocked(Choice.WRITE_CODE);
+    evaluate(Language.SCRIPT, "const a = \"${round(total)}\";").sends("query q", "${round(total)}").writes("const a = \"", "\";").byStranger().isBlocked(Choice.WRITE_CODE);
+  }
+
+  /** Parentheses hold a condition together, and only behind a name they are a call. */
+  @Test
+  void aConditionMayStandInParentheses() {
+    String sent = "@stock > 0 and (@lang = 'ja' or (@lang = 'en')) or (@pages mod (2) = 1)";
+    path("//book[" + sent + "]").sends("query filter", sent).writes("//book[", "]").byStranger().isAllowed();
+    path("//book[@stock > 0 and run(1)]").sends("query filter", "@stock > 0 and run(1)").writes("//book[", "]").byStranger().isBlocked(Choice.WRITE_CODE);
+  }
+
   /** JEXL compares the beginning and the end of a text like that. */
   @Test
   void aComparisonIsNoAssignment() {

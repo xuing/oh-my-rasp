@@ -121,6 +121,14 @@ class StartTest {
     }
   }
 
+  /** A sign that a shell reads as itself is a letter like any other. */
+  @Test
+  void aPriceMayHaveACurrency() {
+    for (String price : new String[] {"US$", "5$", "a$,b", "C$/kg"}) start("sh", "-c", "printf %s " + price + " | tee a.txt").sends("query unit", price).writes("sh", "-c", "printf %s ", " | tee a.txt").isAllowed();
+    for (String more : new String[] {"$HOME", "$(id)", "a$b", "$1", "${a}", "$'a'", "$$"}) start("sh", "-c", "printf %s " + more + " | tee a.txt").sends("query unit", more).writes("sh", "-c", "printf %s ", " | tee a.txt").isBlocked(Choice.COMMAND_GRAMMAR);
+    start("sh", "-c", "printf %s US$HOME").sends("query unit", "US$").writes("sh", "-c", "printf %s ", "HOME").isBlocked(Choice.COMMAND_GRAMMAR);
+  }
+
   @Test
   void aNameBehindADollarIsNoProgram() {
     start("sh", "-c", "echo $HOME").sends("query name", "HOME").writes("sh", "-c", "echo $").isAllowed();

@@ -120,7 +120,7 @@ public final class Markup {
     while (from < to && held.charAt(from) <= ' ') from++;
     String says = Decoded.entities(held.substring(from, to));
     if (name.equals("type")) type = says.toLowerCase(Locale.ROOT);
-    boolean isHandler = name.startsWith("on") && name.length() > 4;
+    boolean isHandler = name.startsWith("on") && name.length() > 4 && !name.equals("online");
     if (from == to || !isHandler && !ADDRESSES.contains(name.substring(name.indexOf(':') + 1))) return;
 
     Matcher code = CODE.matcher(says);

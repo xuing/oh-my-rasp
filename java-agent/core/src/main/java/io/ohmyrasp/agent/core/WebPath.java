@@ -48,10 +48,11 @@ final class WebPath {
   /** Whether there is a step up or down, or one that some take for the name behind two dots and others do not. */
   private static boolean hasSegmentOfDots(String path) {
     int from = 0;
+    int parameter = path.indexOf(';');
     for (int at = 0; at <= path.length(); at++) {
       if (at < path.length() && path.charAt(at) != '/' && path.charAt(at) != '\\') continue;
-      int end = path.indexOf(';', from);
-      if (end < 0 || end > at) end = at;
+      if (parameter >= 0 && parameter < from) parameter = path.indexOf(';', from);
+      int end = parameter < 0 || parameter > at ? at : parameter;
       if (end - from == 1 && path.charAt(from) == '.' || path.startsWith("..", from) && (end - from == 2 || path.charAt(from + 2) != '.')) return true;
       from = at + 1;
     }

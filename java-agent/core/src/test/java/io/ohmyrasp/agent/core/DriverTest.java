@@ -24,7 +24,8 @@ class DriverTest {
   /** A type has a package and a name. A file or a product may have a dot and a capital letter too. */
   @Test
   void aValueWithADotIsNotAlwaysAType() {
-    for (String option : new String[] {"sslrootcert=/srv/keys/Shop.Root", "trustStore=file:/srv/keys/Shop.Keys", "ApplicationName=.Net", "user=kim.Lee@example", "currentSchema=shop.newOrders"}) {
+    for (String option : new String[] {"sslrootcert=/srv/keys/Shop.Root", "trustStore=file:/srv/keys/Shop.Keys", "ApplicationName=.Net", "user=kim.Lee@example", "currentSchema=shop.newOrders",
+        "user=Jane.Doe", "user=jane.Doe", "password=a.Bc", "ApplicationName=com.example.Shop", "currentSchema=shop.Orders"}) {
       database("jdbc:postgresql://db/shop?" + option).sends("form url", "jdbc:postgresql://db/shop?" + option).isAllowed();
     }
     for (String type : new String[] {"com.example.Page", "com.example.Page5", "com.example.File_Page_", "com.example.Outer$Factory", "com.$example.Page$1", "com.example.XmlPage$Factory"}) {

@@ -33,7 +33,14 @@ public record Include(String location, String base, boolean definition) implemen
   /** Whether the reference stays beside the document, as the parts of a document do that was split into files. */
   private boolean isBeside() {
     if (base == null) return false;
-    int end = Math.max(base.lastIndexOf('/'), base.lastIndexOf('\\')) + 1;
-    return end > 0 && location.startsWith(base.substring(0, end)) && !Places.climbs(location.substring(end));
+    String from = plain(base);
+    String to = plain(location);
+    int end = Math.max(from.lastIndexOf('/'), from.lastIndexOf('\\')) + 1;
+    return end > 0 && to.startsWith(from.substring(0, end)) && !Places.climbs(to.substring(end));
+  }
+
+  /** One part of a program writes {@code file:///srv/a.xml}, and another {@code file:/srv/a.xml}. */
+  private static String plain(String location) {
+    return location.startsWith("file:///") && !location.startsWith("/", 8) ? "file:" + location.substring(7) : location;
   }
 }

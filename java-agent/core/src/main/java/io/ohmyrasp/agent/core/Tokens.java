@@ -162,13 +162,20 @@ record Tokens(String text, Language language, List<Token> list) {
     return text.substring(token.from, token.to);
   }
 
-  /** Whether {@code words} stand next to each other from token number {@code at} on. */
+  /** Whether {@code words} stand next to each other from token number {@code at} on. A quote among them stands for any text. */
   boolean has(List<String> words, int at) {
     if (at + words.size() > list.size()) return false;
     for (int i = 0; i < words.size(); i++) {
-      if (list.get(at + i).kind != Kind.WORD || !is(list.get(at + i), words.get(i))) return false;
+      Token token = list.get(at + i);
+      if (words.get(i).equals("'") ? !isText(at + i) : token.kind != Kind.WORD || !is(token, words.get(i))) return false;
     }
     return true;
+  }
+
+  /** Whether a text begins with token number {@code at}. One that names letters by their numbers has a sign in front, as in {@code U&'\0441'}. */
+  private boolean isText(int at) {
+    boolean isByNumbers = at + 2 < list.size() && is(list.get(at), "u") && is(at + 1, '&');
+    return list.get(isByNumbers ? at + 2 : at).kind == Kind.LITERAL;
   }
 
   /** Whether token number {@code at} is the character {@code symbol}. */

@@ -49,6 +49,30 @@ class AddressTest {
     }
   }
 
+  /** What nobody told its address gives itself one of these. Hosters answer only at a few of them. */
+  @Test
+  void aPrinterMayHaveGivenItselfItsAddress() {
+    connect("http://169.254.42.17/status").sends("form printer", "169.254.42.17").fromNearby().isAllowed();
+    connect("http://169.254.42.17/status").sends("form printer", "169.254.42.17").byUser().isRecorded(Choice.CONNECT_PRIVATE);
+    connect("http://169.254.42.17/status").sends("form printer", "169.254.42.17").byStranger().isBlocked(Choice.CONNECT_PRIVATE);
+    for (String hoster : new String[] {"169.254.169.254", "169.254.170.2", "169.254.0.23", "169.254.42.42", "100.100.100.200", "168.63.129.16", "192.0.0.192", "0xa9fea9fe", "[::ffff:169.254.42.42]"}) {
+      connect("http://" + hoster + "/latest").sends("form printer", hoster).byUser().isBlocked(Choice.CONNECT_INSIDE);
+    }
+  }
+
+  /** A document in several files stays one, however the program writes where they are. */
+  @Test
+  void aPartOfADocumentLiesBesideIt() {
+    for (String base : new String[] {"file:///srv/books/book.xml", "file:/srv/books/book.xml"}) {
+      for (String part : new String[] {"file:///srv/books/chapter.xml", "file:/srv/books/parts/chapter.xml"}) {
+        include(part, base).sends("body", "<book><include href='" + part + "'/><include href='chapter.xml'/></book>").byStranger().isAllowed();
+      }
+      for (String other : new String[] {"file:///srv/keys/a.xml", "file:/srv/books/../keys/a.xml", "file:////srv/books/a.xml"}) {
+        include(other, base).sends("body", "<include href='" + other + "'/>").byStranger().isBlocked(Choice.READ_ELSEWHERE);
+      }
+    }
+  }
+
   @Test
   void aPageMayBeAskedForInEveryUsualWay() {
     for (String scheme : List.of("http", "HTTPS", "ws", "wss")) opens(scheme + "://example.com/news").isAllowed();

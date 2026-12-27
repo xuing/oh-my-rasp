@@ -523,6 +523,27 @@ class JudgeTest {
       fill("<script type=\"text/x-template\"><p>It's ", "f(x);y", "</p></script>").isAllowed();
     }
 
+    /** A program that writes what somebody looks for between backquotes takes the meaning of its signs away. */
+    @Test
+    void aSignThatIsEscapedRunsNothing() {
+      show("<script>const q = `\\${format(price)}`;</script>").sends("parameter q", "${format(price)}").isAllowed();
+      for (String before : new String[] {"", "\\\\", "\\${a} "}) show("<script>const q = `" + before + "${format(price)}`;</script>").sends("parameter q", "${format(price)}").isBlocked(Choice.PAGE_GRAMMAR);
+    }
+
+    /** Not every attribute that begins like the names of events is one. */
+    @Test
+    void aWordMayBeginLikeAnEvent() {
+      show("<p><span online='yes(1)'>Kim</span></p>").sends("parameter q", "<span online='yes(1)'>Kim</span>").isAllowed();
+      show("<p><span ononline='yes(1)'>Kim</span></p>").sends("parameter q", "<span ononline='yes(1)'>Kim</span>").isBlocked(Choice.PAGE_GRAMMAR);
+    }
+
+    /** A page with a list may say what somebody looks for in each row. */
+    @Test
+    void aLongListOfWhatSomebodyLooksForTakesNoTime() {
+      String page = "<script>const rows = [" + "{ name: 'Acme (UK)', size: 7 },\n".repeat(50_000) + "];</script>";
+      IndexTest.assertQuick("50,000 rows", () -> show(page).sends("parameter q", "Acme (UK)").isAllowed());
+    }
+
     @Test
     void theClientMayNotLeaveTheValueInAHandler() {
       // A browser undoes the entities before it runs a handler, and the percent signs before it runs an address.

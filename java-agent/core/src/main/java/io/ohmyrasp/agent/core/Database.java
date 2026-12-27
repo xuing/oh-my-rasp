@@ -15,8 +15,13 @@ public record Database(String url) implements Operation {
   private static final List<String> SCRIPTS = List.of("init", "model", "browser", "openbrowsercommand", "krbjaasfile", "initfile", "derby.database.classpath");
 
   private static final Pattern ELSEWHERE = Pattern.compile("(?:https?|ftp)://");
-  /** The full name of a class, and the last word of it. A class within another one belongs to that. */
-  private static final Pattern TYPE = Pattern.compile("[\\w$.]+\\.(?=[A-Z])\\w*([A-Z][a-z\\d_]*)(?:\\$.*)?");
+  /**
+   * The full name of a class, and the last word of it. A class within another one belongs to that. People have a dot in their names too, as
+   * in {@code Jane.Doe}, but no two packages in front.
+   */
+  private static final Pattern TYPE = Pattern.compile("[a-z_$][\\w$]*+\\.[\\w$.]+\\.(?=[A-Z])\\w*([A-Z][a-z\\d_]*)(?:\\$.*)?");
+  /** In these a program says how it is called itself. */
+  private static final List<String> NAMES = List.of("applicationname", "clientprogramname");
 
   /** The URL, and what a driver makes of it that takes {@code %61} for a letter and leaves out a backslash. */
   @Override
@@ -101,7 +106,7 @@ public record Database(String url) implements Operation {
    */
   private static boolean namesAnUnexpectedType(String option, String value) {
     Matcher type = TYPE.matcher(value);
-    return type.matches() && !option.contains(type.group(1).toLowerCase(Locale.ROOT));
+    return !NAMES.contains(option) && type.matches() && !option.contains(type.group(1).toLowerCase(Locale.ROOT));
   }
 
   private static boolean isName(char c) {

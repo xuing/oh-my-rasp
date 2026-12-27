@@ -122,7 +122,7 @@ public final class Glance implements Taker {
     return words;
   }
 
-  /** Takes over what the other one has seen. */
+  /** Takes over the words that the other one has seen. */
   public void add(Glance other) {
     add(other, 0);
   }
@@ -130,9 +130,6 @@ public final class Glance implements Taker {
   private void add(Glance other, long mark) {
     for (long word : other.words) if (word != 0) add(word ^ mark);
     isHidden |= other.isHidden;
-    goesUp |= other.goesUp;
-    namesFiles |= other.namesFiles;
-    mayRun |= other.mayRun;
     hasGroups |= other.hasGroups;
   }
 

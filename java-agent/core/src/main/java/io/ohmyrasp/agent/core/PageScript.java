@@ -22,7 +22,8 @@ record PageScript(Tokens tokens, Part part) {
     // A slash divides or begins a pattern, and it takes a browser to tell. What looks like a text or a comment behind one may
     // be code. So whoever writes a slash, or a comment, answers for every sign of code behind it.
     String text = tokens.text();
-    int last = Math.max(text.lastIndexOf('`', part.to() - 1), Math.max(text.lastIndexOf('(', part.to() - 1), text.lastIndexOf('=', part.to() - 1)));
+    int last = part.to() - 1;
+    while (last >= part.from() && "`(=".indexOf(text.charAt(last)) < 0) last--;
     for (int i : tokens.in(part)) {
       int from = token(i).from();
       boolean hides = text.charAt(from) == '/' || text.startsWith("<!--", from) || text.startsWith("-->", from);
@@ -56,7 +57,7 @@ record PageScript(Tokens tokens, Part part) {
         && (before.kind() == Kind.WORD || ")]}.".indexOf(sign(before)) >= 0) && !(isSearch && sign == '(' && sign(after) == ')');
     if (token.kind() == Kind.WORD) return (tokens.is(token, "new") && !isSearch || tokens.isOneOf(i, List.of("import", "export"))) && part.covers(token.from(), after.to());
     // There may be code in a text between backquotes.
-    if (token.kind() != Kind.SYMBOL) return isCall || sign == '`' && tokens.text().substring(Math.max(token.from(), part.from()), Math.min(token.to(), part.to())).contains("${");
+    if (token.kind() != Kind.SYMBOL) return isCall || sign == '`' && hasCode(token, Math.max(token.from(), part.from()), Math.min(token.to(), part.to()));
     return switch (sign) {
       case '(' -> isCall;
       case '@', '#', ';' -> part.covers(token.from(), after.to());
@@ -64,6 +65,17 @@ record PageScript(Tokens tokens, Part part) {
           || part.covers(token.from(), after.from() + 1) && !(isSearch && isLookedFor(i, first, after)));
       default -> false;
     };
+  }
+
+  /** Whether code begins in that stretch of a text between backquotes. A backslash takes away what the sign behind it means. */
+  private boolean hasCode(Token literal, int from, int to) {
+    String text = tokens.text();
+    for (int at = text.indexOf("${", from); at >= 0 && at + 1 < to; at = text.indexOf("${", at + 1)) {
+      int before = at;
+      while (before > literal.from() && text.charAt(before - 1) == '\\') before--;
+      if ((at - before) % 2 == 0) return true;
+    }
+    return false;
   }
 
   /** In a query a name stands before the value. A page that is asked for with {@code sort=name} may say the same in its script. */

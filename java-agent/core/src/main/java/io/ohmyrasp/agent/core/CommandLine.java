@@ -64,7 +64,7 @@ record CommandLine(List<String> words, int program, int option, int script, int 
       perl SCRIPT_HASH =-e =-E -I -M
       ruby SCRIPT_HASH =-e -I -r -C
       gnuplot,rscript,r SCRIPT_HASH =-e
-      node SCRIPT =-e =--eval =-p =--print -r --require --import
+      node JAVASCRIPT =-e =--eval =-p =--print -r --require --import
       php SCRIPT =-r -d -c
       lua,osascript SCRIPT =-e -l
       groovy SCRIPT =-e -cp -classpath
@@ -100,6 +100,9 @@ record CommandLine(List<String> words, int program, int option, int script, int 
       chrome --gpu-launcher --renderer-cmd-prefix --utility-cmd-prefix --browser-subprocess-path
       chromium --gpu-launcher --renderer-cmd-prefix --utility-cmd-prefix --browser-subprocess-path
       """);
+
+  /** What find looks for stands behind one of these, whatever that looks like. */
+  private static final List<String> TESTS = List.of("-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex", "-lname", "-ilname", "-user", "-group", "-newer");
 
   static CommandLine of(List<String> words) {
     int program = 0;
@@ -182,10 +185,20 @@ record CommandLine(List<String> words, int program, int option, int script, int 
     String word = words.get(index);
     for (Map.Entry<String, Integer> each : known.entrySet()) {
       Option option = each.getValue() < index ? new Runner(null, OPTIONS.get(each.getKey())).option(word) : null;
-      // What somebody sends may begin with a dash and say something else.
-      if (option != null && (option.name.length() > 2 || word.substring(1, option.value).chars().allMatch(Character::isLetter))) return true;
+      // What somebody sends may begin with a dash and say something else. A setting of Git has a value.
+      boolean isAnother = option == null || option.name.length() == 2 && !word.substring(1, option.value).chars().allMatch(Character::isLetter)
+          || each.getKey().equals("git") && option.name.equals("-c") && word.length() > 2 && word.indexOf('=') < 0;
+      if (!isAnother && !isName(each.getKey(), words.subList(each.getValue() + 1, index))) return true;
     }
     return false;
+  }
+
+  /** Whether {@code program} takes the word behind {@code before} for a name, because that stands behind two dashes or one of the tests of find. */
+  private static boolean isName(String program, List<String> before) {
+    if (!program.equals("find")) return before.contains("--");
+    boolean isName = false;
+    for (String word : before) isName = !isName && TESTS.contains(word);
+    return isName;
   }
 
   /** @param value where its value begins in the word that it stands in, which is the end when that is the next word */

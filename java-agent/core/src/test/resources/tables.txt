@@ -324,7 +324,7 @@ EDITOR
 .plt SCRIPT_HASH
 .plot SCRIPT_HASH
 .php SCRIPT
-.js SCRIPT
+.js JAVASCRIPT
 .lua SCRIPT
 
 == code: a file of this kind is code
@@ -416,6 +416,24 @@ values (1, 2)
 call f(1)
 use shop
 set a = 1
+explain select a from t
+analyze t
+vacuum t
+optimize table t
+refresh table t
+grant select on t to a
+revoke select on t from a
+exec f 1
+execute f
+declare a int
+begin; delete from t
+copy t from stdin
+load data into table t
+pragma f(1)
+comment on table t is 'a'
+rename table t to a
+lock table t
+kill 7
 
 == before: the program writes this in front of a statement that somebody typed
 explain
@@ -439,8 +457,8 @@ create external name
 create language java
 install_jar
 replace_jar
-copy t from program
-copy t to program
+copy t from program 'id'
+copy t to program 'id'
 create language c
 create language plpythonu
 do language plpythonu
@@ -449,7 +467,7 @@ do language plpython3u
 lo_export
 into outfile
 into dumpfile
-soname
+soname 'a'
 load_extension
 xp_cmdshell
 sp_oacreate
@@ -824,6 +842,8 @@ set a = ?
 when a = ?
 a = ?, b = ?
 a = ? and b = ?
+顧客番号 = ?
+and 注文.顧客_番号 in (?, ?)
 = ?
 a < ?
 a > ?
