@@ -142,9 +142,10 @@ def share_of(spec: str, names: list[str], complete: bool = False) -> list[str]:
 
 def runner(name: str, options: argparse.Namespace, *more: str) -> list[str]:
     """The command that runs one application. What an earlier run got ready is unpacked here."""
-    ready = options.skip_prepare or (options.fetch and prepared.fetch(run.load_apps()[name]))
+    fetched = not options.skip_prepare and options.fetch and prepared.fetch(run.load_apps()[name])
+    # That holds every library, so Maven has nothing to ask a repository for. One that takes the connection and says nothing holds it up for half an hour.
     return [sys.executable, str(HERE / "corpus" / "run.py"), "--no-archive", "--app", name, "--agent", str(options.agent.resolve()),
-            *more, *(["--skip-prepare"] if ready else [])]
+            *more, *(["--skip-prepare"] if options.skip_prepare or fetched else []), *(["--offline"] if fetched else [])]
 
 
 def purge(name: str) -> None:
@@ -194,7 +195,7 @@ def run_anew(name: str, command: list[str], arm: str) -> int:
 
 
 # What Maven and Gradle say when a repository does not hand out a file.
-NO_ANSWER = re.compile(r"status code[: ]+(?:429|5\d\d)|Too Many Requests|Could not (?:transfer artifact|GET )|Failed to collect dependencies")
+NO_ANSWER = re.compile(r"status code[: ]+(?:429|5\d\d)|Too Many Requests|Could not (?:transfer artifact|GET )|Failed to collect dependencies|in offline mode")
 
 
 def is_without_libraries(arm: Path) -> bool:
@@ -273,10 +274,10 @@ def application(unit: str, options: argparse.Namespace) -> dict:
     block = RESULTS / name / "block"
     exit_code = run_anew(name, command, "block")
     if is_without_libraries(block):
-        print(f"{unit}: a repository did not answer, once more in a minute", flush=True)
+        print(f"{unit}: a library is missing, once more in a minute", flush=True)
         prepared.forget_failures(name)
         time.sleep(60)
-        exit_code = run_anew(name, command, "block")
+        exit_code = run_anew(name, [each for each in command if each != "--offline"], "block")
     row = {"name": unit, "seconds": took(name, time.time() - started, "block", "baseline", "again"), "problems": []}
     if exit_code != 0 or not (block / "summary.json").is_file():
         row["problems"].append(f"did not run (run.py exit {exit_code})")

@@ -1,5 +1,6 @@
 """What the live check reads from a run on GitHub, how it cuts the shares, and what it runs again."""
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -26,6 +27,7 @@ class LiveTest(unittest.TestCase):
     def test_an_application_without_its_libraries_is_not_a_finding(self):
         for said, total, expected in (("Received status code 429 from server: Too Many Requests", 0, True),
                                       ("Failed to collect dependencies at org.apache.maven.surefire", 0, True),
+                                      ("Cannot access central in offline mode and the artifact a:b has not been downloaded from it before", 0, True),
                                       ("Received status code 429 from server", 12, False), ("There were failing tests", 0, False)):
             with self.subTest(said=said, total=total), tempfile.TemporaryDirectory() as work:
                 (Path(work) / "summary.json").write_text(json.dumps({"tests": {"total": total}}))
@@ -77,6 +79,17 @@ class LiveTest(unittest.TestCase):
             self.assertIn("-Dtest=org.shop.CartTest,org.shop.PayTest,!*#waits,!org.shop.CartTest#huge ", env["MAVEN_OPTS"])
             self.assertEqual("-Dtest.name=org/shop/CartTest.java,org/shop/PayTest.java", env["ANT_ARGS"])
             self.assertFalse(script.exists())
+
+    def test_a_prepared_application_asks_no_repository(self):
+        """Every command of apps.toml that calls Maven is told so, once for each call."""
+        calls = 0
+        for app in live.run.load_apps().values():
+            for step in [app["test"]] if isinstance(app["test"], str) else app["test"]:
+                told = live.run.offline(step)
+                calls += told.count(" -o ")
+                self.assertEqual(len(re.findall(r"\bmvnw? ", step)), told.count(" -o "), app["name"])
+                self.assertEqual(step, told.replace(" -o ", " "))
+        self.assertGreater(calls, 30)
 
     def test_only_what_failed_for_no_known_reason_runs_again(self):
         tests = {"org.shop.CartTest#adds": "failed", "org.shop.CartTest$Empty#adds()": "failed",  # the class may fail
