@@ -45,6 +45,7 @@
   .pill { display:inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-family: var(--mono); font-weight: 700; }
   .pill.ok { background: rgba(63,185,80,.16); color: var(--ok); }
   .pill.bad { background: rgba(248,81,73,.16); color: var(--bad); }
+  .pill.warn { background: rgba(210,153,34,.16); color: var(--warn); }
   .pill.muted { background:#1b2230; color: var(--muted); }
   .algos { display:flex; flex-direction:column; gap:6px; max-height: 320px; overflow:auto; }
   .algo { display:flex; align-items:center; gap:10px; padding:6px 8px; border-radius: 8px; }
@@ -140,6 +141,22 @@
     <div class="card span4">
       <h3>Cloud uplink</h3>
       <div id="cloud-kv"></div>
+    </div>
+  </div>
+
+  <div class="row" style="margin-top:14px;">
+    <div class="card span12">
+      <h3>JVMs on this host <span id="jvmCounts"></span></h3>
+      <div class="hint" id="jvmNote" style="display:none; color:var(--warn); margin:0 0 10px;"></div>
+      <div style="max-height: 320px; overflow:auto; border:1px solid var(--line); border-radius:10px;">
+        <table>
+          <thead><tr>
+            <th>Agent</th><th>Program</th><th>Process</th><th>User</th><th>Started</th><th>What it means</th>
+          </tr></thead>
+          <tbody id="jvmRows"><tr><td colspan="6" class="empty">The daemon has not looked yet.</td></tr></tbody>
+        </table>
+      </div>
+      <div class="hint" id="jvmHint"></div>
     </div>
   </div>
 
@@ -534,9 +551,62 @@ function renderRuleTimings(ruleTimings){
   }
 }
 
+const PROTECTION = {protected: ['ok', 'protected'], not_protected: ['bad', 'not protected'], unknown: ['warn', 'cannot tell']};
+function pill(protection, text){
+  const [color, word] = PROTECTION[protection] || PROTECTION.unknown;
+  const span = document.createElement('span');
+  span.className = 'pill nowrap ' + color;
+  span.textContent = text === undefined ? word : text + ' ' + word;
+  return span;
+}
+function renderJvms(r){
+  const counts = $('jvmCounts');
+  counts.textContent = '';
+  for(const protection of ['not_protected', 'unknown', 'protected']){
+    if(r.counts[protection]) counts.append(pill(protection, fmt(r.counts[protection])), ' ');
+  }
+  $('jvmNote').style.display = r.note ? '' : 'none';
+  $('jvmNote').textContent = r.note;
+  $('jvmHint').textContent = (r.looked_at ? 'Looked at ' + r.looked_at.replace('T',' ').replace('Z',' UTC') + ', again every 30 seconds. ' : '')
+    + 'Protected means that the agent runs in the JVM and its mode is not off. An agent that follows this daemon has the mode above.';
+  const tb = $('jvmRows');
+  tb.textContent = '';
+  if(r.jvms.length === 0){
+    const td = document.createElement('td');
+    td.colSpan = 6;
+    td.className = 'empty';
+    td.textContent = r.looked_at ? 'The daemon sees no JVM.' : 'The daemon has not looked yet.';
+    tb.appendChild(document.createElement('tr')).appendChild(td);
+  }
+  for(const jvm of r.jvms){
+    const user = jvm.user || (jvm.uid == null ? '' : 'uid ' + jvm.uid);
+    const container = (jvm.container_pid ? ' (' + jvm.container_pid + ' in its container)' : '') + (jvm.container ? ' container ' + jvm.container : '');
+    const tr = document.createElement('tr');
+    const cells = [null, jvm.program, jvm.pid + container, user, (jvm.started_at || '').replace('T',' ').replace(/(\.\d+)?Z$/,' UTC'), jvm.message + ' ' + jvm.advice];
+    cells.forEach((text, column) => {
+      const td = document.createElement('td');
+      if(column === 0) td.appendChild(pill(jvm.protection));
+      else td.textContent = text;
+      if(column > 0 && column < 5) td.className = 'mono';
+      if(column === 1) td.style.overflowWrap = 'anywhere';
+      tr.appendChild(td);
+    });
+    tb.appendChild(tr);
+  }
+}
+let jvmsAt = 0;
+async function refreshJvms(force){
+  if(!force && Date.now() - jvmsAt < 10000) return;
+  const r = await apiFetch('/api/jvms');
+  if(!r.ok) return;
+  renderJvms(await r.json());
+  jvmsAt = Date.now();
+}
+
 async function tick(force){
   if(paused && !force) return;
   try {
+    await refreshJvms(force);
     const sr = await apiFetch('/api/stats');
     if(!sr.ok) return;
     const s = await sr.json();

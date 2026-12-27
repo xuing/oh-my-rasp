@@ -40,7 +40,7 @@ import java.util.zip.ZipEntry;
  * <p>{@link #load} reads the table from the agent JAR that holds this class and publishes it only when it is the
  * table asked for by name, no larger than {@link #MAX_BYTES}, complete (the digest and the row count match)
  * and well formed: complete descriptors, no pair twice. Anything else is an
- * {@link IOException} or {@link IllegalArgumentException}, and the agent starts with the report off.
+ * {@link IOException} or {@link IllegalArgumentException}, and the agent starts without one.
  */
 public final class HookExpectations {
   /** The resource directory; the table named {@code primary} is {@code primary.txt} in it. */

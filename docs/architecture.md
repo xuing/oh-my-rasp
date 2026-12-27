@@ -31,6 +31,7 @@ Detection combines taint inference via [`InputCorrelation`](../java-agent/shared
 
 - Tails the agent's NDJSON spool (`tailer.rs`) with polling so rotation, truncation, and split multibyte lines are handled without platform watch quirks.
 - Keeps a bounded in-memory event ring and latency reservoir (`store.rs`) backing the single-page embedded console (`console.rs` and `dashboard.html`, bound to `127.0.0.1:7070` by default), plus sanitized offline regression-case export (`GET /api/events/export-cases` in `case_export.rs`).
+- Lists the JVMs of the host and says for each whether the agent protects it (`jvms.rs`). It only reads `/proc`.
 - Owns `control.json` (`control.rs`, `declarative.rs`) for mode (`off`, `monitor`, `block`), per-algorithm toggles, hot-updatable `custom_rules`, and cloud-assigned policy distribution.
 - Optionally registers with `/api/v1`, sends heartbeats, pulls policies, and uploads enriched detections via `CloudClient` and `Uploader` (`cloud.rs`, `uploader.rs`).
 
@@ -64,7 +65,7 @@ In the shirudo daemonless topology, `shirudoUpatchJar` and `verifyAgentAllJars` 
 
 ## Agent-to-Daemon Local File Contract
 
-When the agent and host daemon run together, they communicate solely through two host-local files with no RPC or socket dependency between them:
+When the agent and host daemon run together, they communicate solely through two host-local files with no RPC or socket dependency between them. The daemon also reads in `/proc` which JVMs have [the thread that a running agent has](../java-agent/contracts/agent-daemon/README.md#how-the-daemon-sees-that-the-agent-runs).
 
 1. **Event spool (`events.jsonl`, default `/tmp/ohmyrasp-events.jsonl`)**:
    - Written asynchronously (append-only NDJSON) by `JsonEventLogger`.

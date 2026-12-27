@@ -6,6 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.ohmyrasp.agent.hookmiss.HookExpectations;
+import io.ohmyrasp.agent.hookmiss.HookMisses;
+import io.ohmyrasp.agent.log.HookMissLines;
+import io.ohmyrasp.agent.log.JsonEventLogger;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.policy.AgentPolicy;
@@ -46,6 +50,32 @@ final class AgentRuntimeTest {
     assertEquals(DetectionMode.OFF, runtime.mode());
     assertFalse(runtime.detectionEnabled());
     assertFalse(runtime.blockingAllowed());
+  }
+
+  /** The daemon lists a JVM as not protected while the agent's own mode is off, wherever that mode comes from. */
+  @Test
+  void theHostSeesWhetherTheAgentChecksAnything() throws Exception {
+    AgentRuntime runtime = AgentRuntime.newForTesting();
+    HookMisses.startHeld(HookExpectations.parse(""), new HookMissLines(JsonEventLogger.discarding()));
+    try {
+      runtime.apply("{\"mode\":\"off\"}");
+      HookMisses.release();
+      assertShown(HookMisses.SWITCHED_OFF);
+      runtime.apply("{\"mode\":\"monitor\"}");
+      assertShown(HookMisses.RUNNING);
+    } finally {
+      HookMisses.stop();
+    }
+  }
+
+  private static void assertShown(String name) throws Exception {
+    long deadline = System.nanoTime() + 5_000_000_000L;
+    while (threads(name) == 0 && System.nanoTime() < deadline) Thread.sleep(10);
+    assertEquals(1, threads(name), name);
+  }
+
+  private static long threads(String name) {
+    return Thread.getAllStackTraces().keySet().stream().filter(thread -> thread.getName().equals(name)).count();
   }
 
   @Test

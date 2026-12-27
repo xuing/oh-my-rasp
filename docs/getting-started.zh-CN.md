@@ -223,6 +223,8 @@ java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar \
 | 控制文件路径 | `--control` / `OHMYRASP_DAEMON_CONTROL_PATH` | `-Dohmyrasp.control` / `OHMYRASP_CONTROL` |
 | 初始运行模式 | `--default-mode` / `OHMYRASP_DAEMON_DEFAULT_MODE` | `-Dohmyrasp.mode` / `OHMYRASP_MODE` |
 
+然后检查有没有漏掉的 JVM。打开守护进程的控制台（默认 `http://127.0.0.1:7070`），查看 **JVMs on this host**。它列出守护进程能看到的每个 JVM，说明 Agent 是否在其中运行；如果没有，还会说明该怎么做。在添加选项之前就已运行的 JVM 需要重启。详见 [Which JVMs the agent protects](../daemon/README.md#which-jvms-the-agent-protects)（英文）。
+
 ## 4. 体验一次实时拦截
 
 ### 方式 A：Daemon 演示栈
@@ -262,7 +264,7 @@ curl -s "http://localhost:${OHMYRASP_DAEMON_CONSOLE_PORT:-7070}/api/events?limit
 
 如果请求返回 `200 rows=2`，说明卷里仍保留着之前运行或在控制台切换时写入的 `monitor` 模式。执行 `docker compose -f docker-compose.daemon.yml down -v` 重置卷即可。
 
-在浏览器中打开 `http://localhost:7070`。daemon 控制台显示攻击日志、运行模式开关，以及触发次数最多的那些检测算法的开关。**Business latency impact** 面板显示单次 hook 调用耗时的分位数，样本来自实时流量（包括演示自带的健康检查）。
+在浏览器中打开 `http://localhost:7070`。daemon 控制台显示它能看到的 JVM 及其是否受 Agent 保护、攻击日志、运行模式开关，以及触发次数最多的那些检测算法的开关。**Business latency impact** 面板显示单次 hook 调用耗时的分位数，样本来自实时流量（包括演示自带的健康检查）。在这个演示中，daemon 运行在自己的容器里，因此看不到任何 JVM，并会说明这一点。
 
 ![一轮攻击和正常请求之后的 daemon 控制台](images/daemon-console.png)
 
