@@ -45,7 +45,8 @@ final class Readers {
       org.mozilla.javascript.Scriptable scope = context.initStandardObjects();
       scope.put("shelf", scope, org.mozilla.javascript.Context.javaToJS(shelf(), scope));
       same(SAYS, org.mozilla.javascript.Context.toString(context.evaluateReader(scope, new StringReader("shelf.getNote()"), "shop.js", 1, null)));
-      script("shelf.getNote()");
+      evaluates("JAVASCRIPT", "shelf.getNote()");
+      reads("SCRIPT", "shelf.getNote()");
     }
   }
 

@@ -65,13 +65,16 @@ class GlanceTest {
     WAYS.put("packed without a head", text -> Base64.getEncoder().encodeToString(packed(text, 1)));
     WAYS.put("packed in another way", text -> Base64.getEncoder().encodeToString(packed(text, 2)));
     WAYS.put("quotes in the middle", text -> each(text, c -> c == 'o' || c == '0' ? c + "\"\"" : String.valueOf(c)));
+    WAYS.put("one quote in the middle", text -> text.replaceFirst("o", "o'"));
     WAYS.put("large", text -> text.toUpperCase());
+    WAYS.put("with letters that become ordinary ones", text -> text.replace('k', '\u212A').replace('s', '\u017F'));
     WAYS.put("wide", text -> each(text, c -> c > ' ' && c < 127 ? String.valueOf((char) (c + 0xFEE0)) : String.valueOf(c)));
     WAYS.put("other digits and dots", text -> each(text, c -> c >= '1' && c <= '9' ? String.valueOf((char) ('①' + c - '1')) : c == '.' ? "。" : String.valueOf(c)));
     WAYS.put("in two parts", text -> "<![CDATA[" + text.substring(0, text.length() / 2) + "]]><![CDATA[" + text.substring(text.length() / 2) + "]]>");
     WAYS.put("one number", text -> text.replace("10.0.0.7", "167772167"));
     WAYS.put("another number", text -> text.replace("10.0.0.7", "0x0A.7"));
     WAYS.put("in groups", text -> text.replace("10.0.0.7", "[::ffff:a00:7]"));
+    WAYS.put("in all eight groups", text -> text.replace("10.0.0.7", "[0:0:0:0:0:ffff:a00:7]"));
   }
 
   private static String each(String text, Function<Character, String> way) {
@@ -108,23 +111,50 @@ class GlanceTest {
     return missed;
   }
 
+  /** Goes through each way to write each text in each place, and looks at one in {@code step} of them. */
+  private static void lookAtEachWay(int step) {
+    int at = 0;
+    for (String said : SAID) {
+      for (Map.Entry<String, UnaryOperator<String>> way : WAYS.entrySet()) {
+        String text = way.getValue().apply(said);
+        for (String around : AROUND) {
+          for (String place : PLACES) if (at++ % step == 0) assertEquals(List.of(), missed(said, place, around.replace("§", text)), way.getKey() + " in " + place + ": " + around.replace("§", text));
+        }
+      }
+    }
+    for (String said : List.of("http://stock.internal:8080/a", "10.0.0.7", "../../conf/shop.xml", "select name from goods")) {
+      for (UnaryOperator<String> inner : WAYS.values()) {
+        for (UnaryOperator<String> outer : WAYS.values()) {
+          for (String around : AROUND.subList(0, 5)) {
+            for (String text : List.of(around.replace("§", outer.apply(inner.apply(said))), outer.apply(around.replace("§", inner.apply(said))))) {
+              for (String place : List.of("parameter url", "body")) if (at++ % step == 0) assertEquals(List.of(), missed(said, place, text), text);
+            }
+          }
+        }
+      }
+    }
+  }
+
   @Test
   void everyWordIsSeenHoweverItIsWritten() {
     for (String said : SAID) WAYS.forEach((way, inner) -> assertEquals(List.of(), missed(said, "parameter url", inner.apply(said)), way));
-    for (String said : List.of("http://stock.internal:8080/a", "../../conf/shop.xml", "<img src=x onerror=alert(1)>", "10.0.0.7")) {
-      WAYS.forEach((way, inner) -> {
-        for (String place : PLACES) assertEquals(List.of(), missed(said, place, "/jobs/" + inner.apply(said) + "/start"), way + " in " + place);
-        for (String around : AROUND) assertEquals(List.of(), missed(said, "body", around.replace("§", inner.apply(said))), way + " in " + around);
-        for (UnaryOperator<String> outer : WAYS.values()) assertEquals(List.of(), missed(said, "query", outer.apply("a " + inner.apply(said))), way + " in another");
-      });
-    }
+    lookAtEachWay(23);
+    // The first letter or two of a text between programs may say how long it is.
+    for (String length : List.of("", "\u000e", "x", "xy")) assertEquals(List.of(), missed("stock.internal", "message", length + "stock.internal"), length);
+  }
+
+  /** The mutation check leaves out what takes this long. */
+  @Test
+  @Tag("thorough")
+  void everyWordIsSeenHoweverItIsWrittenAndWherever() {
+    lookAtEachWay(1);
   }
 
   /** What a client shows to log in stands behind a word that says how, and may be a text in Base64. */
   @Test
   void aHeaderIsSeenAsItIs() {
     String said = "stock.internal";
-    var headers = Map.of("Authorization", "Basic " + Base64.getEncoder().encodeToString(bytes(said + ":a")), "cookie", "a=1; b=" + said, "X-Shop", said, "Host", said, "x-long", "a".repeat(2000) + ' ' + said, "X-Forwarded-Host", said);
+    var headers = Map.of("Authorization", "Basic " + Base64.getEncoder().encodeToString(bytes(said + ":a")), "cookie", "a=1; b=" + said, "X-Shop", said, "Host", said, "x-long", "a".repeat(2000) + ' ' + said, "X-Forwarded-Host", said, "Referer", "http://" + said + '/' + "a".repeat(2000));
     headers.forEach((name, value) -> {
       for (int again = 0; again < 2; again++) {
         var glance = new Glance(Glance.For.WORDS);
@@ -161,37 +191,63 @@ class GlanceTest {
       assertTrue(other.mayBeDecidedBy(typed), other.toString());
     }
     assertTrue(new Create("a.B").mayBeRepeatedBy(typed));
+    assertTrue(new UseFile("/srv/a", UseFile.Use.READ, UseFile.Kept.NOT_KNOWN).isHarmless(null));
+    // It is a glance that looks into a text, and nobody has to take the values out of it first.
+    assertTrue(new Glance(Glance.For.WORDS).looksInside());
+    assertFalse(new Written().looksInside());
   }
 
-  /** The mutation check leaves out what takes this long. */
+  /** So the judge need not ask about both before he passes over a place that nobody names. */
   @Test
-  @Tag("thorough")
-  void everyWordIsSeenHoweverItIsWrittenAndWherever() {
-    for (String said : SAID) {
-      WAYS.forEach((way, inner) -> {
-        String text = inner.apply(said);
-        for (String around : AROUND) {
-          for (String place : PLACES) assertEquals(List.of(), missed(said, place, around.replace("§", text)), way + " in " + place + ": " + around.replace("§", text));
-        }
-      });
-    }
+  void whatDataMayDecideNobodyHasToExplain() {
+    for (Choice choice : Choice.values()) if (choice.when(Author.CONTENT) == Action.ALLOW) assertEquals(Action.ALLOW, choice.when(Author.UNKNOWN), choice.name());
   }
 
+  /** What an engine runs is made of words, and signs between them. The first and the last word may be pieces of longer ones. */
   @Test
-  @Tag("thorough")
-  void twoWaysInOneAnotherHideNothingEither() {
-    for (String said : List.of("http://stock.internal:8080/a", "10.0.0.7", "../../conf/shop.xml", "select name from goods")) {
-      for (UnaryOperator<String> inner : WAYS.values()) {
-        for (UnaryOperator<String> outer : WAYS.values()) {
-          for (String around : AROUND.subList(0, 5)) {
-            for (String text : List.of(around.replace("§", outer.apply(inner.apply(said))), outer.apply(around.replace("§", inner.apply(said))))) {
-              assertEquals(List.of(), missed(said, "parameter url", text), text);
-              assertEquals(List.of(), missed(said, "body", text), text);
-            }
-          }
-        }
-      }
+  void aTextIsThereWhenAllOfItsWordsAre() {
+    var glance = new Glance(Glance.For.WORDS);
+    glance.add("body", "Do shop.open(7) or close(it) now!");
+    for (String there : List.of("", "x", "xyz", "op.open(7) or clo", "open(7)", "7)", "(it", "...", "(7", " or close(")) assertTrue(glance.mayHold(there), there);
+    for (String other : List.of("shop.open(8)", "a b open(7)", "x closed(it)", "(open) sesame (7)")) assertFalse(glance.mayHold(other), other);
+  }
+
+  /** An address in numbers may be written in many ways, and each is one of the words. */
+  @Test
+  void anAddressInNumbersIsAWord() {
+    var ways = Map.of("9.1", "9.0.0.1", "0x7f000001", "127.0.0.1", "16777217", "1.0.0.1", "0", "0.0.0.0", "0177.1", "127.0.0.1", "9.9.9.9", "9.9.9.9");
+    ways.forEach((written, plain) -> {
+      var glance = new Glance(Glance.For.WORDS);
+      glance.add("query", "to=" + written + "&n=1");
+      assertTrue(glance.mayName(plain) && !glance.mayName("10.0.0.7"), written);
+      assertEquals(plain, Address.inNumbers(written));
+    });
+    for (String other : List.of("stock.internal", "1.2.3.4.5", ".1", "a.1", "")) assertEquals(null, Address.inNumbers(other), other);
+  }
+
+  /** What was asked before more came in says nothing about that. */
+  @Test
+  void whatWasReadLaterIsSeenToo() {
+    var written = new Written();
+    written.add("query", "a=1");
+    Index index = written.all();
+    assertFalse(index.glance(Glance.For.WORDS).mayName("stock.internal"));
+    written.add("body", "stock.internal");
+    assertTrue(written.all().glance(Glance.For.WORDS).mayName("stock.internal"));
+  }
+
+  /** The bytes of a letter follow each other in every language, and a few strange ones do not make another thing of a text. */
+  @Test
+  void aTextInBase64MayBeInAnyLanguage() {
+    for (String word : List.of("stock.internal", "\u00e9t\u00e9 stock.internal", "\u0905\u0906\u0907\u0908\u0909\u090a stock.internal", "\u9867\u5ba2\u756a\u53f7 stock.internal", "\ud83d\ude00\ud83d\ude01\ud83d\ude02 stock.internal", "\1abcdefg stock.internal", "\1abcdef stock.internal")) {
+      for (Base64.Encoder encoder : List.of(Base64.getEncoder(), Base64.getEncoder().withoutPadding())) assertEquals(List.of(), missed("stock.internal", "query", encoder.encodeToString(bytes(word))), word);
     }
+    // Two letters are a text when a sign shows that it ends there, and six are one without that.
+    for (String[] pair : new String[][] {{"ab", "YWI="}, {"abc.de", "YWJjLmRl"}, {"goods7", "Z29vZHM3"}}) assertEquals(List.of(), missed(pair[0], "query", pair[1]), pair[1]);
+    var glance = new Glance(Glance.For.WORDS);
+    glance.add("query", "Z29vZHM3 c3RvY2s1x");
+    assertTrue(glance.mayName("goods7"));
+    assertFalse(glance.mayName("stock5"));
   }
 
   /** What a browser and a program send with every request. */
@@ -216,6 +272,8 @@ class GlanceTest {
     for (String other : List.of("stock.internal", "stock", "10.0.0.7", "192.168.3.4", "localhost", "select", "insert", "example.com", "169.254.169.254")) assertFalse(glance.mayName(other), other);
     assertFalse(ordinary(Glance.For.PATHS).mayGoUp());
     for (String said : List.of("shop.example.org", "example.org", "kim", "gift")) assertTrue(glance.mayName(said), said);
+    // Another machine may have a longer name that begins like this one.
+    assertFalse(glance.mayName("shop.example"));
     // Without the apostrophe there is nothing in it that a browser could run.
     var search = new Glance(Glance.For.SCRIPTS);
     search.add("query", "page=7&sort=price&q=red+shoes%2C+large");
@@ -336,6 +394,7 @@ class GlanceTest {
   @Test
   void theWordsTakeNoMoreRoomThanSomeMegabytes() {
     var all = Glance.ofAll();
+    assertFalse(all.mayName("stock.internal"));
     for (int i = 0; i < 8; i++) {
       var one = new Glance(Glance.For.WORDS);
       int from = i * 100_000;

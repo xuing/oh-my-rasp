@@ -40,8 +40,9 @@ public final class Judge {
     if (operation.isHarmless(request)) return true;
     if (operation.isKnownAttack()) return false;
     if (seen.isRoutine()) return request == null || !operation.mayBeRepeatedBy(request);
-    // Where nobody can explain something grave, a person should look at it. And what is being interpreted may be the client's word as well.
-    boolean isOpen = operation.whole() instanceof Choice whole && whole.when(Author.UNKNOWN) == Action.ALLOW && whole.when(Author.CONTENT) == Action.ALLOW;
+    // Where nobody can explain something grave, a person should look at it. Data may not decide that either. And what is being interpreted
+    // may be the client's word as well.
+    boolean isOpen = operation.whole() instanceof Choice whole && whole.when(Author.CONTENT) == Action.ALLOW;
     return request != null && isOpen && !operation.mayBeDecidedBy(request) && !(seen.content() instanceof Content content && content.outside());
   }
 

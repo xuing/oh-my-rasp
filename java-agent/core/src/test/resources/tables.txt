@@ -245,6 +245,21 @@ chromium --renderer-cmd-prefix
 chromium --utility-cmd-prefix
 chromium --browser-subprocess-path
 
+== test of find: a name stands behind it, whatever that looks like
+-name
+-iname
+-path
+-ipath
+-wholename
+-iwholename
+-regex
+-iregex
+-lname
+-ilname
+-user
+-group
+-newer
+
 == variable: a program that is started with it runs code that the value names
 LD_PRELOAD
 LD_LIBRARY_PATH

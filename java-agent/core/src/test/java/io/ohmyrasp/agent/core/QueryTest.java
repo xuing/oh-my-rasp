@@ -103,7 +103,7 @@ class QueryTest {
   /** A word tells a database to run something only where a text follows that says what. Elsewhere a table or a column has that name. */
   @Test
   void aColumnMayBeCalledLikeAnInstruction() {
-    for (String typed : new String[] {"SELECT soname, version FROM packages WHERE soname like 'lib%'", "COPY (SELECT * FROM program) TO STDOUT", "copy program from stdin", "copy (select name from program p where p.id = 7) to '/tmp/a.csv'"}) {
+    for (String typed : new String[] {"SELECT soname, version FROM packages WHERE soname like 'lib%'", "COPY (SELECT * FROM program) TO STDOUT", "copy program from stdin", "copy (select name from program p where p.id = 7) to '/tmp/a.csv'", "select a.soname u&", "select soname"}) {
       sql(typed).sends("form sql", typed).byUser().isRecorded(Choice.QUERY_GRAMMAR);
     }
     for (String typed : new String[] {"create function f returns string soname 'a.so'", "install soname 'a'", "INSTALL PLUGIN a SONAME/**/\"a.so\"", "copy t from program 'id'", "COPY t TO PROGRAM $$id$$", "copy t from program e'id'",
@@ -131,8 +131,7 @@ class QueryTest {
         sql(program.replace("§", sent)).sends("form name", sent).writes(around).byUser().isBlocked(Choice.QUERY_GRAMMAR);
       }
     }
-    String typed = "select name from goods where price > 5";
-    for (String tool : new String[] {"create or replace view v as ", "create materialized view v refresh fast on commit as ", "prepare p (int) as ", "alter view v as ", "cache lazy table t as ", "drop view v; create view v as "}) {
+    for (String typed : new String[] {"select name from goods where price > 5", "with a as (select 1) select * from a", "values (1, 'a'), (2, 'b')"}) for (String tool : new String[] {"create or replace view v as ", "create materialized view v refresh fast on commit as ", "prepare p (int) as ", "alter view v as ", "cache lazy table t as ", "export data options (a = 1) as ", "drop view v; create view v as "}) {
       sql(tool + typed).sends("form sql", typed).writes(tool).isRecorded(Choice.QUERY_GRAMMAR);
     }
   }

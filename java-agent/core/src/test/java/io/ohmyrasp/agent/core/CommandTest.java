@@ -98,7 +98,7 @@ class CommandTest {
       start((words[0] + ' ' + words[1]).split(" ")).sends("form name", words[1]).writes(words[0].split(" ")).isAllowed();
     }
     for (String[] words : new String[][] {{"git", "-c core.pager=id"}, {"git clone", "-ccore.pager=id"}, {"git", "-c"}, {"git log", "--output=a"}, {"find /srv/files -name", "-name -delete"}, {"find --", "-delete"}, {"find -- /srv -name a", "-delete"},
-        {"find /srv/files -name a", "-delete"}, {"sudo -- git", "-c core.pager=id"}}) {
+        {"find /srv/files -name a", "-delete"}, {"find", "-delete"}, {"sudo -- git", "-c core.pager=id"}}) {
       Seen started = start((words[0] + ' ' + words[1]).split(" "));
       for (String each : words[1].split(" ")) started.sends("form name", each);
       started.writes(words[0].split(" ")).isBlocked(Choice.COMMAND_GRAMMAR);

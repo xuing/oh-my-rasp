@@ -8,6 +8,7 @@ import static io.ohmyrasp.agent.core.Seen.show;
 import static io.ohmyrasp.agent.core.Seen.sql;
 import static io.ohmyrasp.agent.core.Seen.start;
 import static io.ohmyrasp.agent.core.Seen.write;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.List;
 import java.util.Map;
@@ -53,6 +54,11 @@ class LanguageTest {
   }
 
   /** One of the shells of Windows has a sign of its own for that, except between single quotes. */
+  @Test
+  void aDatabaseIsAskedInTwoOfThem() {
+    for (Language language : Language.values()) assertEquals(language.name().startsWith("SQL"), language.isSql(), language.name());
+  }
+
   @Test
   void aBackquoteEscapesInOneShell() {
     start("powershell", "-Command", "Get-Item \"D:\\5`\" pipe & more\"").sends("form name", "5\" pipe & more").writes("powershell", "-Command", "Get-Item \"D:\\", "\"").isAllowed();

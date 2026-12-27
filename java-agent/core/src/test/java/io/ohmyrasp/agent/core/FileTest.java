@@ -282,6 +282,11 @@ class FileTest {
   }
 
   @Test
+  void aPathHasOneStraightForm() {
+    for (String[] pair : new String[][] {{"/a//b", "/a/b"}, {"./a", "a"}, {"/a/", "/a"}, {"/a/./b/../c", "/a/c"}, {"../a", "../a"}, {"/A\\b", "/a/b"}, {"/a/b.c", "/a/b.c"}, {"/a/.b", "/a/.b"}}) assertEquals(pair[1], Places.straight(pair[0]));
+  }
+
+  @Test
   void aLongAddressTakesNoTime() {
     IndexTest.assertQuick("a million steps", () -> serve("/a".repeat(1_000_000)).isAllowed());
     serve("/a".repeat(1000) + ";x=1/..;/b").isBlocked(Choice.MISLEAD_CHECK);

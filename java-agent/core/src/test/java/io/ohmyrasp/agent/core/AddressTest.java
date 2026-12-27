@@ -49,6 +49,13 @@ class AddressTest {
     }
   }
 
+  /** The name of another machine may begin like that of this one. */
+  @Test
+  void aLongerNameIsAnotherOne() {
+    connect("http://localhost:9200/a").sends("form text", "localhost.example.com").byStranger().isAllowed();
+    connect("http://localhost:9200/a").sends("form text", "localhost.").byStranger().isBlocked(Choice.CONNECT_INSIDE);
+  }
+
   /** What nobody told its address gives itself one of these. Hosters answer only at a few of them. */
   @Test
   void aPrinterMayHaveGivenItselfItsAddress() {

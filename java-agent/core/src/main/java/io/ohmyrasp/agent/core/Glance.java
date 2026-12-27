@@ -40,10 +40,10 @@ public final class Glance implements Taker {
   private static final long RETURN = 0x5555555555555555L;
 
   /** What is in a header with this hash. Many hold secrets, so the text itself is not kept. */
-  private record Header(long hash, Glance words) {}
+  record Header(long hash, Glance words) {}
 
   /** A browser sends most of its headers again with every request, and there may be two who look at each. */
-  private static final Header[] HEADERS = new Header[1 << 10];
+  static final Header[] HEADERS = new Header[1 << 10];
   private static final int LONGEST_HEADER = 1 << 10;
 
   private final For sought;

@@ -81,6 +81,11 @@ class TablesTest {
   }
 
   @Test
+  void whatFindLooksForIsAName() {
+    for (String test : examples("test of find")) start("find", "/srv", test, "-delete").sends("query name", "-delete").writes("find", "/srv", test).isAllowed();
+  }
+
+  @Test
   void theCaptureKnowsTheVariablesThatRunCode() {
     for (String variable : examples("variable", "command variable")) assertTrue(Start.runsCode(variable), variable);
     assertFalse(Start.runsCode("HOME"));

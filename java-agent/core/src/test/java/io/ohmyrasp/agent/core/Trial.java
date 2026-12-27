@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.core;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -119,6 +120,7 @@ public final class Trial {
    */
   private static void forget() {
     for (Recent<?, ?> recent : List.of(Tokens.RECENT, Commands.RECENT, Start.RECENT)) recent.kept.remove();
+    Arrays.fill(Glance.HEADERS, null);
   }
 
   /** All unit tests, and what each takes when nothing is broken, as {@link #start} found it. */

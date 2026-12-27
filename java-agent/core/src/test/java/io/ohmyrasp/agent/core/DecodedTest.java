@@ -151,4 +151,11 @@ class DecodedTest {
     }
     assertEquals(64, shortest);
   }
+
+  /** A semicolon alone names no letter, and others may follow it. */
+  @Test
+  void aSignMayStandInFrontOfALetterInNumbers() {
+    assertEquals(";s;", Decoded.entities(";&#115;;"));
+    assertEquals("&amp", Decoded.entities("&amp"));
+  }
 }
