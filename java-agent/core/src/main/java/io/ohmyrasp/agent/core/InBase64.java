@@ -27,6 +27,7 @@ final class InBase64 {
 
   private final String text;
   private final int from;
+  private final int end;
   private int at;
   private int letters;
   private int bits;
@@ -36,20 +37,23 @@ final class InBase64 {
   private int missing;
   private byte last;
 
-  InBase64(String text, int from) {
+  /** @param end where the letters {@link #end} */
+  InBase64(String text, int from, int end) {
     this.text = text;
     this.from = from;
+    this.end = end;
     at = from;
+  }
+
+  /** Where the letters end that begin at {@code from} or go on there. An equals sign stands only behind the last one. */
+  static int end(String text, int from) {
+    int end = from;
+    while (end < text.length() && (text.charAt(end) <= ' ' || text.charAt(end) < 128 && VALUES[text.charAt(end)] >= 0)) end++;
+    return end;
   }
 
   static boolean isLetter(char c) {
     return c < 128 && VALUES[c] >= 0 && VALUES[c] < 62;
-  }
-
-  /** Whether it goes on there. An equals sign stands only behind the last letter. */
-  private boolean hasMore() {
-    char c = at < text.length() ? text.charAt(at) : '=';
-    return c <= ' ' || c < 128 && VALUES[c] >= 0;
   }
 
   /** Takes the next character. @return whether it was the last letter of a byte */
@@ -73,15 +77,28 @@ final class InBase64 {
     return 8 * strange <= count && count > 1 && !isLetter(then) && (letters >= LEAST || then == '=');
   }
 
-  /** Reads on until it may be a text. Nearly all words never are. */
+  /** Whether a text may begin there, because a letter stands behind a sign. A blank is none. */
+  static boolean begins(String text, int at) {
+    if (!isLetter(text.charAt(at))) return false;
+    for (int before = at - 1; before >= 0; before--) if (text.charAt(before) > ' ') return !isLetter(text.charAt(before));
+    return true;
+  }
+
+  /** Whether the letters from there on say nothing whatever they are, as most words do, because they are few and no sign stands behind them. */
+  static boolean isTooShort(String text, int from, int end) {
+    return end == from || end - from < LEAST && (end == text.length() || text.charAt(end) != '=');
+  }
+
+  /** Reads on until it may be a text, or never can be. Nearly all words never are. */
   boolean mayBeText() {
     int first = 0;
-    while (hasMore()) {
+    int most = 3 * (end - from) / 4;
+    while (at < end && 8 * strange <= most) {
       if (!read()) continue;
       if (count <= 2) first = first << 8 | last & 0xFF;
       if (mayEnd()) return true;
     }
-    return Decoded.mayBePacked(first >> 8, first & 0xFF, count);
+    return Decoded.mayBePacked(first >> 8, first & 0xFF, most);
   }
 
   /** How many characters were read so far. */
@@ -91,10 +108,10 @@ final class InBase64 {
 
   /** The texts that it may be: the longest one, the last letters of those that end before, and what is packed in it. Null when nobody can tell. */
   List<String> texts() {
-    var all = new InBase64(text, from);
+    var all = new InBase64(text, from, end);
     byte[] bytes = new byte[1 << 5];
     var ends = new ArrayList<Integer>();
-    while (all.hasMore()) {
+    while (all.at < end) {
       if (!all.read()) continue;
       if (all.count > bytes.length) bytes = Arrays.copyOf(bytes, 2 * bytes.length);
       bytes[all.count - 1] = all.last;

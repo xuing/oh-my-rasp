@@ -38,6 +38,7 @@ CommandLine.runsCode: edge of index < program
 == Nothing is left there to look at.
 Draft.Comparison.translation: edge of there < draft.size
 Glance.take: edge of from < word.length()
+Glance.unpack: edge of from < text.length()
 Index.explains: edge of line < to
 Index.findCleaned: edge of value < count
 Lexer.template: edge of at < text.length()
@@ -103,9 +104,6 @@ Index.search: edge of open < 0
 Glance.joins: not false
 Glance.look: not (kind & Sign.WORD) != 0
 Glance.look: not true (2)
-
-== The words of a header are kept although it is long, or worked out again although it is short.
-Glance.addHeader: not value.length() < LONGEST_HEADER
 
 == A table begins with more room or less, and grows sooner or later.
 Glance.<init>: another For.WORDS

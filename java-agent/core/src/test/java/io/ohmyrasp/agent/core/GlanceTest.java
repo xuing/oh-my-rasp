@@ -11,6 +11,7 @@ import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -104,7 +105,12 @@ class GlanceTest {
     glance.add(place, text);
     Index index = written.all();
     var found = index.inputs().stream().flatMap(input -> NAME.matcher(input.text()).results()).map(MatchResult::group).collect(Collectors.toSet());
-    var missed = NAME.matcher(Index.fold(said)).results().map(MatchResult::group).filter(name -> found.contains(name) && !glance.mayName(name)).collect(Collectors.toCollection(ArrayList::new));
+    var missed = new ArrayList<String>();
+    // A quick look at the text gives the first answers, and all of its words the others.
+    for (boolean isRead : new boolean[] {false, true}) {
+      if (isRead) glance.isHidden();
+      NAME.matcher(Index.fold(said)).results().map(MatchResult::group).filter(name -> found.contains(name) && !glance.mayName(name)).forEach(missed::add);
+    }
     // An address in numbers is a name, and may be written in another way there.
     if (!said.contains("10.0.0.") && index.inputs().stream().anyMatch(input -> input.text().contains(Index.fold(said))) && !glance.mayHold(said)) missed.add("all of it");
     if (index.goesUp() && !index.glance(Glance.For.PATHS).mayGoUp()) missed.add("a step up");
@@ -143,6 +149,15 @@ class GlanceTest {
     lookAtEachWay(23);
   }
 
+  /** A glance that was asked one question, and then for all of its words. */
+  private static Glance read(Glance.For sought, String place, String text) {
+    var glance = new Glance(sought);
+    glance.add(place, text);
+    glance.mayName("merge");
+    glance.isHidden();
+    return glance;
+  }
+
   private static void isSeenByBoth(String name, String place, String text) {
     var written = new Written();
     written.add(place, text);
@@ -175,7 +190,7 @@ class GlanceTest {
   void noCharacterIsTooMuchForIt() {
     for (char c = 0; c < 0x300; c++) {
       for (String text : List.of("" + c, "ab" + c, c + "ab", "YWJj" + c + "YWJj", "a'" + c + "b", "http://a" + c + "b/")) {
-        for (Glance.For sought : Glance.For.values()) new Glance(sought).add("body", text);
+        for (Glance.For sought : Glance.For.values()) assertFalse(read(sought, "body", text).isHidden());
         for (String place : List.of("parameter q", "path", "message")) assertEquals(List.of(), missed("ab", place, text), (int) c + " in " + place);
       }
     }
@@ -210,6 +225,14 @@ class GlanceTest {
       glance.addHeader("x-shop", value);
       for (String asked : List.of(first, second)) assertEquals(asked.equals(value), glance.mayName(asked), asked);
     }
+    // One that comes again is not read again, and what it says is known at once.
+    for (int again = 0; again < 3; again++) {
+      var glance = new Glance(Glance.For.WORDS);
+      glance.addHeader("x-again", "red shoes for the shop");
+      assertEquals(again == 0, !glance.unread.isEmpty());
+      assertTrue(glance.mayName("shoes"));
+      assertFalse(glance.mayName("10.0.0.7") || glance.mayName("goods"));
+    }
     var paths = new Glance(Glance.For.PATHS);
     paths.addHeader("x-file", "../a");
     paths.addHeader("x-file", null);
@@ -220,7 +243,7 @@ class GlanceTest {
   }
 
   private static int place(String value) {
-    return Hash.mark(Hash.of(value, 0, value.length())) & Glance.HEADERS.length - 1;
+    return Hash.mark(Hash.certain(value)) & Glance.HEADERS.length - 1;
   }
 
   /** For which places it is enough to know the words of a request. */
@@ -245,6 +268,7 @@ class GlanceTest {
     // It is a glance that looks into a text, and nobody has to take the values out of it first.
     assertTrue(new Glance(Glance.For.WORDS).looksInside());
     assertFalse(new Written().looksInside());
+    assertTrue(new Written().takes("body") && new Glance(Glance.For.PATHS).takes("body") && !new Glance(Glance.For.SCRIPTS).takes("body"));
   }
 
   /** So the judge need not ask about both before he passes over a place that nobody names. */
@@ -309,8 +333,8 @@ class GlanceTest {
   /** To unpack every word would take much longer than to look at it. */
   @Test
   void anOrdinaryWordSaysNothingInBase64() {
-    for (String word : List.of("goods", "session", "Mozilla", "81231", "6f1c2b1e", "2026", "description", "AppleWebKit")) assertFalse(new InBase64(word + " and", 0).mayBeText(), word);
-    var packed = new InBase64("to c3RvY2s= and", 3);
+    for (String word : List.of("goods", "session", "Mozilla", "81231", "6f1c2b1e", "2026", "description", "AppleWebKit")) assertFalse(new InBase64(word + " and", 0, word.length() + 4).mayBeText(), word);
+    var packed = new InBase64("to c3RvY2s= and", 3, InBase64.end("to c3RvY2s= and", 3));
     assertTrue(packed.mayBeText());
     assertEquals("c3RvY2s".length(), packed.size());
     assertEquals(List.of("stock"), packed.texts());
@@ -337,7 +361,12 @@ class GlanceTest {
     Glance glance = ordinary(Glance.For.WORDS);
     for (String other : List.of("stock.internal", "stock", "10.0.0.7", "192.168.3.4", "localhost", "select", "insert", "example.com", "169.254.169.254")) assertFalse(glance.mayName(other), other);
     assertFalse(ordinary(Glance.For.PATHS).mayGoUp());
-    for (String said : List.of("shop.example.org", "example.org", "kim", "gift")) assertTrue(glance.mayName(said), said);
+    Glance all = Glance.ofAll();
+    all.add(glance);
+    for (String said : List.of("shop.example.org", "example.org", "kim", "gift")) assertTrue(glance.mayName(said) && all.mayName(said), said);
+    // The page from which a request came says nothing about where it goes.
+    assertFalse(glance.mayChoose("7711") || all.mayChoose("7711"));
+    assertTrue(glance.mayName("7711") && all.mayName("7711"));
     // Another machine may have a longer name that begins like this one.
     assertFalse(glance.mayName("shop.example"));
     // Without the apostrophe there is nothing in it that a browser could run.
@@ -476,15 +505,82 @@ class GlanceTest {
     assertTrue(most.isHidden() && most.mayName("stock.internal"));
   }
 
+  /** What people write says at a quick look that a name is not there, and each other way to write the name says that it may be. */
+  @Test
+  void mostQuestionsNeedNoWords() {
+    for (String text : List.of("page=7&sort=price&q=red+shoes%2C+large&note=it%27s+a+gift", "50% off, 100%", "Please don't write the price on it, and call +81 761 51 1111 (Kim) <3",
+        "{\"customer\":\"Kim O'Hara\",\"items\":[{\"id\":81231,\"name\":\"shoes & socks (large)\",\"picture\":\"/img/goods/red-shoes.jpg\"}],\"note\":\"two\\nlines\\r\\n\\tand\\bmore\\f\",\"back\":\"https:\\/\\/example.org\\/a?b=1&\"}",
+        "\u9867\u5ba2\u756a\u53f7 caf\u00e9 \u041f\u0440\u0438\u0432\u0435\u0442")) {
+      for (String name : List.of("select", "merge", "stock.internal")) assertFalse(quickly(text, name), name + " in " + text);
+    }
+    for (String text : List.of("a merge b", "MERGE", "m'er\"\"ge", "m\\\"erge", "mer\\u0067e", "\\merge", "bWVyZ2U=", "x-bWVyZ2UgYQ==", "%6derge", "%256derge", "%25256derge", "\\\\u006derge", "bWVy%5A2U=", "&#109;erge", "mer&amp;ge", "\uFF4Derge", "mer<![CDATA[ge", "a-".repeat(10_000) + "bWVyZ2U=")) assertTrue(quickly(text, "merge"), text);
+  }
+
+  private static boolean quickly(String text, String name) {
+    return Glance.mayHave(text, name, new Budget(8L * text.length()));
+  }
+
+  /** The first questions get their answer from the texts. Whoever asks more gets it from the words. */
+  @Test
+  void textsAreReadWhenMuchIsAsked() {
+    Glance glance = ordinary(Glance.For.WORDS);
+    for (String other : List.of("select", "merge")) assertFalse(glance.mayName(other) || glance.unread.isEmpty(), other);
+    assertFalse(glance.mayName("delete"));
+    assertTrue(glance.unread.isEmpty());
+    // Where the text may say so, it is read at once. So it is for an address in numbers.
+    for (String asked : List.of("shoes", "10.0.0.7")) {
+      var one = new Glance(Glance.For.WORDS);
+      one.add("body", "{\"name\":\"red shoes\"}");
+      assertEquals(asked.equals("shoes"), one.mayName(asked));
+      assertTrue(one.unread.isEmpty());
+    }
+  }
+
+  /** In Base64 a text begins behind a sign, and a blank is none. */
+  @Test
+  void aTextInBase64BeginsBehindASign() {
+    for (String[] each : new String[][] {{"ab", "0"}, {"a b", "0"}, {" ab", "1"}, {"a-b", "02"}, {"a- b", "03"}, {"-", ""}}) {
+      for (int at = 0; at < each[0].length(); at++) assertEquals(each[1].indexOf('0' + at) >= 0, InBase64.begins(each[0], at), each[0] + at);
+    }
+  }
+
+  /** Of other alphabets only some signs may mean one of our letters. */
+  @Test
+  void aQuickLookKnowsWhichSignsMayMeanAnother() {
+    for (int c = 128; c < 0x10000; c++) {
+      String plain = Normalizer.normalize(String.valueOf((char) c), Normalizer.Form.NFKC);
+      assertFalse(Glance.mayBeLetter((char) c) && "\u00C0\u00FF\u0386\u1CFF\u3041\u318F\u3400\u9FFF\uAC00\uD7A3".indexOf(c) >= 0);
+      if (!Glance.mayBeLetter((char) c)) assertTrue(Index.fold((char) c) >= 128 && plain.chars().allMatch(each -> each >= 128 || each == ' '), Integer.toHexString(c));
+    }
+  }
+
   /** Nobody can keep the program waiting with a text that is long or strange. */
   @Test
   @Tag("thorough")
   void itTakesNoLongerThanTheTextIsLong() {
-    for (String again : List.of("a/", "a-", "%25", "\\\\", "&#38;", "'a", "YWJj", "YWJj-", "ax=1", "x=1or", "eyJ.", "1.", "::", "\uFF0E\u3002", "a b", "<a>", "http://a.b/", "{\"a\":")) {
+    for (String again : List.of("a/", "a-", "%25", "\\\\", "&#38;", "'a", "YWJj", "YWJj-", "ax=1", "x=1or", "eyJ.", "1.", "::", "\uFF0E\u3002", "a b", "<a>", "http://a.b/", "{\"a\":", "eyJ- ", "fn5-", "Zv-a")) {
       String text = again.repeat(1_000_000 / again.length());
       for (String place : List.of("body", "query", "message", "path")) {
-        for (Glance.For sought : Glance.For.values()) assertTimeoutPreemptively(Duration.ofSeconds(4), () -> new Glance(sought).add(place, text), again + " in " + place + " for " + sought);
+        for (Glance.For sought : Glance.For.values()) assertTimeoutPreemptively(Duration.ofSeconds(4), () -> read(sought, place, text), again + " in " + place + " for " + sought);
       }
     }
+  }
+
+  /** Of two long texts the sums can be the same whatever the base is, as with this sequence and its mirror image. The headers are not taken for each other. */
+  @Test
+  void aHeaderIsNotTakenForAnotherOne() {
+    String one = "i" + sequence("\u2064", "d");
+    String other = "i" + sequence("d", "\u2064");
+    assertEquals(Hash.of(one, 0, one.length()), Hash.of(other, 0, other.length()));
+    for (String header : List.of(one, other)) {
+      var glance = new Glance(Glance.For.WORDS);
+      glance.addHeader("x-note", header);
+      assertEquals(header.equals(other), glance.mayHold("(id)"));
+    }
+  }
+
+  /** The sequence of Thue and Morse: what stands there so far, and then the same with the two letters changed over. */
+  private static String sequence(String first, String second) {
+    return IntStream.range(0, 512).mapToObj(i -> Integer.bitCount(i) % 2 == 0 ? first : second).collect(Collectors.joining());
   }
 }

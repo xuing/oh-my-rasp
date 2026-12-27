@@ -231,13 +231,12 @@ public final class BodyValues {
   private static int readString(String text, int quote, StringBuilder out) {
     out.setLength(0);
     int length = text.length();
-    for (int i = quote + 1; i < length; i++) {
+    int from = quote + 1; // what is not kept yet begins here
+    for (int i = from; i < length; i++) {
       char ch = text.charAt(i);
+      if (ch != '"' && ch != '\\') continue;
+      out.append(text, from, Math.min(i, from + MAX_VALUE_CHARS + 1 - out.length()));
       if (ch == '"') return i + 1;
-      if (ch != '\\') {
-        if (out.length() <= MAX_VALUE_CHARS) out.append(ch);
-        continue;
-      }
       if (++i >= length) return MALFORMED;
       char escaped = text.charAt(i);
       char decoded;
@@ -262,6 +261,7 @@ public final class BodyValues {
         default: decoded = escaped; // \" \\ \/ and, leniently, any other character
       }
       if (out.length() <= MAX_VALUE_CHARS) out.append(decoded);
+      from = i + 1;
     }
     return MALFORMED;
   }

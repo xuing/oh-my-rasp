@@ -13,6 +13,11 @@ public interface Taker {
     return false;
   }
 
+  /** Whether a text from there tells it anything. */
+  default boolean takes(String place) {
+    return true;
+  }
+
   /** Each step of a path may be a value of its own, as the number in {@code /user/7}. */
   default void addPath(String path) {
     add("path", path);

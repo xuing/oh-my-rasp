@@ -8,12 +8,15 @@ import java.nio.charset.StandardCharsets;
  * Immutable: a rule that reads it on another thread sees one consistent state.
  */
 public final class RequestBodySnapshot {
+  private static final byte[] NO_BYTES = new byte[0];
   private final String text;
   private final int kind;
   private final int version;
   private final boolean truncated;
   private final boolean goesOn;
   private volatile BodyValues values;
+  /** Whether somebody has looked and found nothing but text. */
+  private volatile boolean isOnlyText;
 
   RequestBodySnapshot(String text, int kind, int version, boolean truncated, boolean goesOn) {
     this.text = text == null ? "" : text;
@@ -63,13 +66,15 @@ public final class RequestBodySnapshot {
    * otherwise. We leave files that somebody uploads to others.
    */
   public byte[] bytes() {
+    if (isOnlyText || kind == RequestBody.MULTIPART) return NO_BYTES;
     boolean isText = true;
     boolean isWide = false;
     for (int i = 0; i < text.length(); i++) {
       isText &= text.charAt(i) >= '\t';
       isWide |= text.charAt(i) > 0xFF;
     }
-    if (isText || kind == RequestBody.MULTIPART) return new byte[0];
+    isOnlyText = isText;
+    if (isText) return NO_BYTES;
     // What is no UTF-8 was read with a letter for each byte: see BodyText.
     return text.getBytes(isWide ? StandardCharsets.UTF_8 : StandardCharsets.ISO_8859_1);
   }
