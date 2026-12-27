@@ -26,7 +26,7 @@ public final class AgentOwnIo {
    */
   public static ThreadMark enter() {
     boolean[] isOurs = {false};
-    Platform.get().callerNames(caller -> {
+    Platform.get().callers((type, caller, call) -> {
       if (caller.equals(SELF)) return true;
       isOurs[0] = caller.startsWith("io.ohmyrasp.agent.");
       return false;
