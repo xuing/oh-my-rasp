@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
+import org.junit.platform.engine.CancellationToken;
 import org.junit.platform.engine.DiscoverySelector;
 import org.junit.platform.engine.TestExecutionResult;
 import org.junit.platform.engine.discovery.DiscoverySelectors;
@@ -19,6 +20,7 @@ import org.junit.platform.launcher.TestExecutionListener;
 import org.junit.platform.launcher.TagFilter;
 import org.junit.platform.launcher.TestIdentifier;
 import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
+import org.junit.platform.launcher.core.LauncherExecutionRequestBuilder;
 import org.junit.platform.launcher.core.LauncherFactory;
 
 /**
@@ -51,7 +53,7 @@ public final class Trial {
    * @return the verdict of every line, then the names of the tests that fail as they are
    */
   public static List<String> start(List<Map<String, Object>> lines, List<String> testClasses, int places) throws ClassNotFoundException {
-    seen = lines.stream().map(Recording::observation).toList();
+    seen = Recording.observations(lines);
     verdicts = new String[seen.size()];
     askedByLine = new long[seen.size()];
     var reached = new ArrayList<List<Integer>>();
@@ -217,7 +219,11 @@ public final class Trial {
   private static List<String> run(List<? extends DiscoverySelector> selected, boolean noting) {
     if (launcher == null) launcher = LauncherFactory.create();
     var failed = new ArrayList<String>();
-    launcher.execute(LauncherDiscoveryRequestBuilder.request().selectors(selected).filters(TagFilter.excludeTags("thorough")).build(), new TestExecutionListener() {
+    // Only the first test that notices a mutation is reported. All unbroken runs must finish.
+    var stop = CancellationToken.create();
+    boolean firstOnly = !noting && Broken.on >= 0;
+    var request = LauncherDiscoveryRequestBuilder.request().selectors(selected).filters(TagFilter.excludeTags("thorough")).build();
+    var listener = new TestExecutionListener() {
       @Override
       public void executionStarted(TestIdentifier test) {
         if (!test.isTest()) return;
@@ -238,9 +244,13 @@ public final class Trial {
           tests.put(test.getUniqueId(), Broken.reached);
           takenByTest.put(test.getUniqueId(), Broken.taken());
         }
-        if (result.getStatus() != TestExecutionResult.Status.SUCCESSFUL) failed.add(test.getLegacyReportingName());
+        if (result.getStatus() != TestExecutionResult.Status.SUCCESSFUL) {
+          failed.add(test.getLegacyReportingName());
+          if (firstOnly) stop.cancel();
+        }
       }
-    });
+    };
+    launcher.execute(LauncherExecutionRequestBuilder.request(request).listeners(listener).cancellationToken(stop).build());
     return failed;
   }
 }
