@@ -115,7 +115,7 @@ public final class Index {
   private volatile Cleaned cleaned;
   /** The same at a glance, once somebody wanted to know. */
   private final Glance[] glances = new Glance[Glance.For.values().length];
-  /** The values that are new since this was ready, or that the client sent as such since then. */
+  /** The values that are new since this was ready, or of which more was learnt since then. */
   private final BitSet fresh = new BitSet();
   /** The place of each value: the number of its text, where it begins, and its length. */
   private long[] values = new long[32];
@@ -198,6 +198,7 @@ public final class Index {
       boolean isNews = isOwn && setOwn(known, source);
       if (source.weight() <= sourceOf(known).weight()) return isNews;
       values[known] = place;
+      fresh.set(known);
       return true;
     }
     if (count == values.length) grow();
@@ -329,9 +330,9 @@ public final class Index {
     return sent;
   }
 
-  /** Every value, the texts themselves among them. */
+  /** Every value, the texts themselves among them, and the letters. */
   public List<Input> inputs() {
-    var inputs = new ArrayList<Input>(count);
+    var inputs = new ArrayList<Input>(letters.values());
     for (int value = 0; value < count; value++) inputs.add(input(value));
     return inputs;
   }

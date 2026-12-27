@@ -28,6 +28,7 @@ import java.util.stream.IntStream;
 import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
 import java.util.zip.GZIPOutputStream;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /** A glance may see too much, but never less than the whole reading does. */
@@ -109,6 +110,14 @@ class GlanceTest {
 
   @Test
   void everyWordIsSeenHoweverItIsWritten() {
+    for (String said : SAID) WAYS.forEach((way, inner) -> assertEquals(List.of(), missed(said, "parameter url", inner.apply(said)), way));
+    for (String around : AROUND) for (String place : PLACES) assertEquals(List.of(), missed("stock.internal", place, around.replace("§", "stock.internal")), around + " in " + place);
+  }
+
+  /** The mutation check leaves out what takes this long. */
+  @Test
+  @Tag("thorough")
+  void everyWordIsSeenHoweverItIsWrittenAndWherever() {
     for (String said : SAID) {
       WAYS.forEach((way, inner) -> {
         String text = inner.apply(said);
@@ -120,6 +129,7 @@ class GlanceTest {
   }
 
   @Test
+  @Tag("thorough")
   void twoWaysInOneAnotherHideNothingEither() {
     for (String said : List.of("http://stock.internal:8080/a", "10.0.0.7", "../../conf/shop.xml", "select name from goods")) {
       for (UnaryOperator<String> inner : WAYS.values()) {
@@ -254,6 +264,23 @@ class GlanceTest {
     assertFalse(new Query("insert into users values (?)", Language.SQL).mayBeRepeatedBy(typed));
     assertEquals(Choice.KNOWN_ATTACK, Judge.judge(new Repeated(new Query("RUNSCRIPT FROM 'http://192.0.2.9/a.sql'", Language.SQL), typed)).choice());
     assertTrue(new Query("copy goods from program 'id'", Language.SQL).runsCode());
+    Request script = new Request.Known(new Written("System.exit(2)").all(), Request.Caller.STRANGER, Request.From.FAR, false, false, 0, Request.Cause.NOT_KNOWN);
+    assertEquals(Choice.WRITE_CODE, Judge.judge(new Repeated(new Evaluate("System.exit(2)", Language.SCRIPT), script)).choice());
+    assertEquals(Verdict.NOTHING, Judge.judge(new Repeated(new Evaluate("System.exit(3)", Language.SCRIPT), script)));
+  }
+
+  /** Where a glance at the request itself is not enough, its words are taken from what was read. */
+  @Test
+  void whatWasTakenApartHasTheSameWords() {
+    var written = new Written();
+    written.add("parameter host", "I");
+    written.add("query", "http://stock.internal/a");
+    written.addHeader("host", "shop.example.org");
+    Glance words = Glance.of(written.all());
+    for (String said : List.of("i", "stock.internal", "shop.example.org")) assertTrue(words.mayName(said), said);
+    assertTrue(words.mayChoose("stock.internal"));
+    assertFalse(words.mayChoose("shop.example.org"));
+    assertFalse(words.mayName("j"));
   }
 
   /** Somebody may send nothing but words, and no two of them the same. */
@@ -277,6 +304,7 @@ class GlanceTest {
 
   /** Nobody can keep the program waiting with a text that is long or strange. */
   @Test
+  @Tag("thorough")
   void itTakesNoLongerThanTheTextIsLong() {
     for (String again : List.of("a/", "a-", "%25", "\\\\", "&#38;", "'a", "YWJj", "eyJ.", "1.", "::", "\uFF0E\u3002", "a b", "<a>", "http://a.b/", "{\"a\":")) {
       String text = again.repeat(1_000_000 / again.length());

@@ -232,7 +232,9 @@ final class Settings {
     return file.lastModified() >= STARTED - 1000;
   }
 
+  /** What is no ordinary file may keep us waiting for somebody who writes there after the program has gone on. */
   private static String contentOf(File file) {
+    if (!file.isFile()) return "";
     ThreadMark entered = AgentOwnIo.enter();
     try {
       return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);

@@ -108,11 +108,12 @@ public final class Warmup {
 
   /**
    * What the warm-up's thread runs. The thread is a daemon that inherits no thread-local of the thread that starts
-   * it (the application's own, when an agent attaches late), and its logger is the one that writes nothing. The
-   * worker is also the thread's uncaught-exception handler: that is how a hook tells that it runs on the warm-up's
-   * thread ({@link #current}), a mark the JVM keeps per thread and no thread the warm-up might start inherits.
+   * it (the application's own, when an agent attaches late), and its logger is the one that writes nothing.
    */
   static final class Worker implements Runnable, Thread.UncaughtExceptionHandler {
+    /** The one that is at work, or null. Every hook asks for it, and must not have to ask a thread of the program. */
+    private static volatile Worker working;
+
     private final Steps steps;
     private final JsonEventLogger sink = JsonEventLogger.discarding();
     final Thread thread;
@@ -124,11 +125,13 @@ public final class Warmup {
       thread = Platform.get().isolatedThread(this, "ohmyrasp-warmup");
       thread.setDaemon(true);
       thread.setUncaughtExceptionHandler(this);
+      working = this;
     }
 
     /** The worker whose thread is running this code, or null on every other thread. */
     static Worker current() {
-      return Thread.currentThread().getUncaughtExceptionHandler() instanceof Worker worker ? worker : null;
+      Worker worker = working;
+      return worker != null && worker.thread == Thread.currentThread() ? worker : null;
     }
 
     /** Nothing reaches it ({@link #run} lets nothing out), and the warm-up reports nowhere. */
@@ -165,6 +168,7 @@ public final class Warmup {
         if (!cancelled) {
           HookActivation.endWarmUp();
         }
+        if (working == this) working = null;
       }
     }
   }

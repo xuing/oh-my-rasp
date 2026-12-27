@@ -58,9 +58,6 @@ final class Cleaned {
   private final Map<Integer, List<Value>> values = new HashMap<>();
   /** One bit for each of these letters. Most words begin with another one, and that has to take no time. */
   private long letters;
-  /** The steps that are left for the text that somebody asks about now. */
-  private long left;
-
   /**
    * Adds what stands in the text of {@code source} from {@code first} to {@code last}, as it is and without tags.
    *
@@ -118,29 +115,92 @@ final class Cleaned {
    * @param query what the text is, or null. Of a command no value is cut, and all that is left of one counts
    */
   void find(String text, Query query, Found found) {
-    left = MOST_STEPS;
+    var search = new Search(text, query, found);
     for (int from = 0; from + STRETCH <= text.length(); from++) {
       if ((letters & 1L << text.charAt(from)) == 0 || !edge(text, from - 1)) continue;
       char second = text.charAt(from + 1);
-      findAt(text, from, values.getOrDefault(text.charAt(from) << 16 | second, List.of()), query, found);
-      if (second != ' ') findAt(text, from, values.getOrDefault(text.charAt(from) << 16 | ' ', List.of()), query, found);
+      search.at(from, values.getOrDefault(text.charAt(from) << 16 | second, List.of()));
+      if (second != ' ') search.at(from, values.getOrDefault(text.charAt(from) << 16 | ' ', List.of()));
     }
   }
 
-  private void findAt(String text, int from, List<Value> values, Query query, Found found) {
-    for (Value value : values) {
-      if ((left -= VALUE) < 0) return;
-      if (query != null && !asks(query, value)) continue;
-      // The signs around it are his as well, as far as they are still there.
+  /** One search for what is left of the values in {@code text}. Several threads may search at the same time. */
+  private static final class Search {
+    private final String text;
+    private final Query query;
+    private final Found found;
+    /** The steps that are left. */
+    private long left = MOST_STEPS;
+
+    Search(String text, Query query, Found found) {
+      this.text = text;
+      this.query = query;
+      this.found = found;
+    }
+
+    void at(int from, List<Value> values) {
+      for (Value value : values) {
+        if ((left -= VALUE) < 0) return;
+        if (query != null && !asks(value)) continue;
+        // The signs around it are his as well, as far as they are still there.
+        String sent = value.source.text();
+        int begin = from;
+        for (int before = value.from; begin > 0 && --before >= value.first; left--) if (text.charAt(begin - 1) == sent.charAt(before)) begin--;
+        if (value.isCut && isWhole(text, begin, value)) continue;
+        End end = end(from, value);
+        if (end == null || query != null && !asks(value, end.there)) continue;
+        int to = end.here;
+        for (int behind = value.to; to < text.length() && behind < value.last; behind++) if (text.charAt(to) == sent.charAt(behind)) to++;
+        found.at(new Input(value.source.place(), text.substring(begin, to)), begin, to);
+      }
+    }
+
+    /**
+     * Whether a rest of the value that ends at {@code there} asks for anything. What is left of a text that asks for nothing does not
+     * either, and that text may be a rest itself, as {@code where 1=1} is of {@code tea?where 1=1&more}.
+     */
+    private boolean asks(Value value, int there) {
+      boolean asks = true;
+      for (int end = there; asks && end <= value.to; end++) asks = !edge(value.source.text(), end) || query.asks(rest(value, end));
+      return asks;
+    }
+
+    /** The same for all of the value. Most texts ask for nothing, and many statements are compared with each. */
+    private boolean asks(Value value) {
+      long known = value.asks[0] >> 2 * query.language().ordinal();
+      if ((known & 1) != 0) return (known & 2) != 0;
+      boolean asks = query.asks(rest(value, value.last));
+      value.asks[0] |= (asks ? 3L : 1L) << 2 * query.language().ordinal();
+      return asks;
+    }
+
+    /** Such a rest as the program reads it, which decodes what stands in an address. */
+    private String rest(Value value, int end) {
+      left -= VALUE * (end - value.first);
+      return Decoded.percent(value.source.text().substring(value.first, end).replace(value.blank, ' '));
+    }
+
+    /** Where the rest of the value ends that begins at {@code from}, or null. */
+    private End end(int from, Value value) {
       String sent = value.source.text();
-      int begin = from;
-      for (int before = value.from; begin > 0 && --before >= value.first; left--) if (text.charAt(begin - 1) == sent.charAt(before)) begin--;
-      if (value.isCut && isWhole(text, begin, value)) continue;
-      End end = end(text, from, value, query != null);
-      if (end == null || query != null && !asks(query, value, end.there)) continue;
-      int to = end.here;
-      for (int behind = value.to; to < text.length() && behind < value.last; behind++) if (text.charAt(to) == sent.charAt(behind)) to++;
-      found.at(new Input(value.source.place(), text.substring(begin, to)), begin, to);
+      int here = from;
+      End cut = null;
+      for (int there = value.from; there < value.to; left--) {
+        boolean isSame = here != text.length() && text.charAt(here) == sent.charAt(there);
+        if (!isSame && query != null && there >= value.tail && edge(sent, there) && isRest(text, from, here)) cut = new End(here, there);
+        if (here == text.length()) return cut;
+        if (isSame || text.charAt(here) == ' ' && edge(sent, there)) {
+          here++;
+          there++;
+          continue;
+        }
+        String taken = taken(text, here, value, there);
+        left -= MOST_TAKEN;
+        boolean isWord = Operand.has(taken, 0, taken.length(), true) && !isHidden(text, here, taken);
+        if (taken.isEmpty() || isWord && !splitsWord(text, here, taken)) return cut;
+        there += taken.length();
+      }
+      return isRest(text, from, here) ? new End(here, value.to) : cut;
     }
   }
 
@@ -155,54 +215,6 @@ final class Cleaned {
     while (!edge(sent, word - 1)) word--;
     boolean isBlank = word != sign && text.startsWith(sent.substring(word, sign) + ' ', begin - value.first + word);
     return isBlank || text.startsWith(sent.substring(sign - 1, value.first), begin - 2);
-  }
-
-  /**
-   * Whether a rest of the value that ends at {@code there} asks for anything. What is left of a text that asks for nothing does not
-   * either, and that text may be a rest itself, as {@code where 1=1} is of {@code tea?where 1=1&more}.
-   */
-  private boolean asks(Query query, Value value, int there) {
-    boolean asks = true;
-    for (int end = there; asks && end <= value.to; end++) asks = !edge(value.source.text(), end) || query.asks(rest(value, end));
-    return asks;
-  }
-
-  /** The same for all of the value. Most texts ask for nothing, and many statements are compared with each. */
-  private boolean asks(Query query, Value value) {
-    long known = value.asks[0] >> 2 * query.language().ordinal();
-    if ((known & 1) != 0) return (known & 2) != 0;
-    boolean asks = query.asks(rest(value, value.last));
-    value.asks[0] |= (asks ? 3L : 1L) << 2 * query.language().ordinal();
-    return asks;
-  }
-
-  /** Such a rest as the program reads it, which decodes what stands in an address. */
-  private String rest(Value value, int end) {
-    left -= VALUE * (end - value.first);
-    return Decoded.percent(value.source.text().substring(value.first, end).replace(value.blank, ' '));
-  }
-
-  /** Where the rest of the value ends that begins at {@code from}, or null. */
-  private End end(String text, int from, Value value, boolean mayBeCut) {
-    String sent = value.source.text();
-    int here = from;
-    End cut = null;
-    for (int there = value.from; there < value.to; left--) {
-      boolean isSame = here != text.length() && text.charAt(here) == sent.charAt(there);
-      if (!isSame && mayBeCut && there >= value.tail && edge(sent, there) && isRest(text, from, here)) cut = new End(here, there);
-      if (here == text.length()) return cut;
-      if (isSame || text.charAt(here) == ' ' && edge(sent, there)) {
-        here++;
-        there++;
-        continue;
-      }
-      String taken = taken(text, here, value, there);
-      left -= MOST_TAKEN;
-      boolean isWord = Operand.has(taken, 0, taken.length(), true) && !isHidden(text, here, taken);
-      if (taken.isEmpty() || isWord && !splitsWord(text, here, taken)) return cut;
-      there += taken.length();
-    }
-    return isRest(text, from, here) ? new End(here, value.to) : cut;
   }
 
   /** Whether that is long enough, and no word goes on behind it. */

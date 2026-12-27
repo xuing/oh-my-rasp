@@ -67,6 +67,9 @@ public final class Operations {
   private static final ThreadLocal<Page> PAGE = new ThreadLocal<>();
   private static final Pattern BLANKS = Pattern.compile("\\s+");
   private static final Pattern BETWEEN_WORDS = Pattern.compile("[\\s,]+");
+  /** So much is looked at of what is written at once, and of what the management interface is given. */
+  private static final int LONGEST_CODE = 1 << 22;
+  private static final int MOST_ARGUMENTS = 1 << 10;
   private static final int DEEPEST = 4;
   /** The rights to a file as Windows numbers them. */
   private static final int FILE_READ_DATA = 0x1;
@@ -296,7 +299,13 @@ public final class Operations {
   }
 
   public static void connect(URL url) {
-    if (!off() && url != null) connect(url, null, OhMyRaspHooks.currentRequest());
+    if (!off() && url != null) connect(textOf(url), null, OhMyRaspHooks.currentRequest());
+  }
+
+  /** As the platform writes an address. A protocol of the program may write it in another way, and open a connection to do so. */
+  private static String textOf(URL url) {
+    String server = url.getAuthority() == null || url.getAuthority().isEmpty() ? "" : "//" + url.getAuthority();
+    return url.getProtocol() + ':' + server + url.getFile() + (url.getRef() == null ? "" : '#' + url.getRef());
   }
 
   /**
@@ -685,20 +694,17 @@ public final class Operations {
   }
 
   public static void fill(String path, ByteBuffer buffer) {
-    if (isPlain(path) || off() || buffer == null || !buffer.hasRemaining()) return;
-    byte[] bytes = new byte[buffer.remaining()];
-    buffer.duplicate().get(bytes);
-    fill(path, bytes, 0, bytes.length);
+    if (!isPlain(path) && buffer != null) fill(path, new ByteBuffer[] {buffer}, 0, 1);
   }
 
   /** @param buffers one text, which may be cut anywhere */
   public static void fill(String path, ByteBuffer[] buffers, int from, int count) {
     if (isPlain(path) || off() || buffers == null || from < 0 || count > buffers.length - from) return;
-    int size = 0;
+    long size = 0;
     for (int i = from; i < from + count; i++) size += buffers[i].remaining();
-    ByteBuffer text = ByteBuffer.allocate(size);
-    for (int i = from; i < from + count; i++) text.put(buffers[i].duplicate());
-    fill(path, text.array(), 0, size);
+    ByteBuffer text = ByteBuffer.allocate((int) Math.min(size, LONGEST_CODE));
+    for (int i = from; i < from + count; i++) text.put(Arrivals.cut(buffers[i].duplicate(), text.remaining()));
+    fill(path, text.array(), 0, text.position());
   }
 
   /** @param text a RandomAccessFile writes the lower half of each letter */
@@ -746,20 +752,28 @@ public final class Operations {
 
   /** Arguments given to the management interface: the address of a configuration, or the file to write a report to. */
   public static void manage(Object[] arguments) {
-    if (!off() && arguments != null) manage(arguments, DEEPEST);
+    if (!off() && arguments != null) manage(arguments, DEEPEST, MOST_ARGUMENTS);
   }
 
-  /** @param deep how many lists may still stand in one another. One may stand in itself */
-  private static void manage(Object[] arguments, int deep) {
+  /**
+   * @param deep how many lists may still stand in one another. One may stand in itself, even a thousand times
+   * @param most how many arguments and words of them may still be looked at
+   * @return what is left of that
+   */
+  private static int manage(Object[] arguments, int deep, int most) {
+    int left = most;
     for (Object argument : arguments) {
-      if (argument instanceof Object[] more && deep > 0) manage(more, deep - 1);
+      if (--left < 0) break;
+      if (argument instanceof Object[] more && deep > 0) left = manage(more, deep - 1, left);
       if (!(argument instanceof String text)) continue;
-      for (String word : BETWEEN_WORDS.split(text)) {
+      for (String word : BETWEEN_WORDS.split(text, MOST_ARGUMENTS)) {
+        if (--left < 0) break;
         String value = word.substring(word.indexOf('=') + 1);
         if (value.startsWith("http://") || value.startsWith("https://") || value.startsWith("ldap") || value.startsWith("rmi://")) judge(new Load(value, false));
         else if (value.indexOf('/') >= 0 || value.indexOf('\\') >= 0) judge(new UseFile(value, UseFile.Use.WRITE, UseFile.Kept.TO_RUN));
       }
     }
+    return left;
   }
 
   /**

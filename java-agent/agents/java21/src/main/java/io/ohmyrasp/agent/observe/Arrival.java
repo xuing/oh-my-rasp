@@ -3,7 +3,6 @@ package io.ohmyrasp.agent.observe;
 import io.ohmyrasp.agent.core.Address;
 import io.ohmyrasp.agent.core.Glance;
 import io.ohmyrasp.agent.core.Taker;
-import io.ohmyrasp.agent.core.Written;
 import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.http.Packed;
 import io.ohmyrasp.agent.http.RequestBodySnapshot;
@@ -62,10 +61,9 @@ final class Arrival extends Sent {
   private final byte[] opening;
   private boolean isRequest;
   private boolean isCut;
-  /** The number of what holds all that this says by now, or 0. */
-  private int joined;
-  /** Whether somebody has looked at all that it says by now. */
-  private boolean isGlancedAt;
+  /** The numbers of the parts of what was put together that hold all that this says by now, one with its words and one with its texts, or 0. */
+  private volatile int wordsIn;
+  private volatile int textsIn;
   /** Where the request ends, or null when it does not say, or when the server has to know better. */
   private RequestEnd end;
   /** What the program's login said of the client while the program was at work on this, or null when nobody asked it. */
@@ -200,11 +198,7 @@ final class Arrival extends Sent {
       context = nothing();
       saysMore();
     }
-    if (size == 0 && isRequest(piece)) begin();
-    if (size > 0 && size < LONGEST_NAME && !isRequest) {
-      keep(piece, 2 * LONGEST_NAME);
-      if (isRequest(ByteBuffer.wrap(bytes, 0, size))) begin();
-    }
+    if (!isRequest && size < LONGEST_NAME && isRequest(size == 0 ? piece : beginningWith(piece))) begin();
     // A client may send many requests at once, and none of them is to hold what the others say.
     while (end != null && piece.hasRemaining()) {
       if (!end.hasHead()) keepHead(piece);
@@ -214,6 +208,13 @@ final class Arrival extends Sent {
       else end = null;
     }
     keep(piece, piece.remaining());
+  }
+
+  /** What is here and a little of what comes next, which may be the first letters of a request and the others. */
+  private ByteBuffer beginningWith(ByteBuffer piece) {
+    byte[] both = Arrays.copyOf(bytes, size + Math.min(piece.remaining(), 2 * LONGEST_NAME));
+    piece.duplicate().get(both, size, both.length - size);
+    return ByteBuffer.wrap(both);
   }
 
   private void begin() {
@@ -374,12 +375,6 @@ final class Arrival extends Sent {
     for (String text : opened) taker.add("decrypted", text);
   }
 
-  @Override
-  public synchronized Glance glance(Glance.For sought) {
-    isGlancedAt = true;
-    return super.glance(sought);
-  }
-
   /** Only what was decrypted last is kept, because everything is taken apart again each time. */
   @Override
   void opened(String text) {
@@ -390,23 +385,32 @@ final class Arrival extends Sent {
 
   private synchronized void saysMore() {
     changed();
-    if (joined != 0) Together.changed(this);
-    if (isGlancedAt) Together.saysMore(this);
-    joined = 0;
-    isGlancedAt = false;
+    if (wordsIn == 0 && textsIn == 0) return;
+    wordsIn = 0;
+    textsIn = 0;
+    Arrivals.saysMore();
+  }
+
+  boolean isIn(Together.Part part) {
+    return part.number == (part.words != null ? wordsIn : textsIn);
   }
 
   /**
    * Adds what it says to what others said.
    *
-   * @param number what holds all that
-   * @return whether it is in there now. While more is coming in, it would only have to be added again
+   * @return whether it is in there now. While more is coming in, all of its texts would only have to be added again
    */
-  synchronized boolean join(int number, Written others, long now) {
-    if (joined == number) return true;
+  synchronized boolean join(Together.Part part, long now) {
+    if (part.words != null) {
+      Glance words = glance(Glance.For.WORDS);
+      // What hides one message from a glance must not hide all the others.
+      part.words.add(words.isHidden() ? Glance.of(index()) : words);
+      wordsIn = part.number;
+      return true;
+    }
     if (!isWhole() && now - touched < PAUSE) return false;
-    tell(others);
-    joined = number;
+    tell(part.texts);
+    textsIn = part.number;
     return true;
   }
 

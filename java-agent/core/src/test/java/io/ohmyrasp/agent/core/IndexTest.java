@@ -170,6 +170,16 @@ class IndexTest {
     assertEquals(List.of("n: value 999"), found("(value 999)", Look.PIECES));
   }
 
+  /** Every request names the page from which it comes, and that tells less than a parameter that says the same. Somebody may have searched in between. */
+  @Test
+  void theMostTellingPlaceCountsWheneverItIsSeen() {
+    String sent = "red shoes and blue shoes";
+    index.add("header referer", sent);
+    assertEquals(List.of("header referer:  blue shoes"), found("the blue shoes!", Look.STRETCHES));
+    index.add("parameter q", sent);
+    assertEquals("parameter q:  blue shoes", found("the blue shoes!", Look.STRETCHES).get(0));
+  }
+
   /** A recording keeps this, so that somebody can judge again what happened. */
   @Test
   void whatWasSentIsKeptLetterByLetter() {

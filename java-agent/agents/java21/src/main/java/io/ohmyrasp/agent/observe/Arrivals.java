@@ -61,6 +61,8 @@ public final class Arrivals {
   private static final AtomicReferenceArray<Room> LATELY = new AtomicReferenceArray<>(KEPT);
   /** How many there were so far. Each is in its place before it is counted. */
   private static volatile long count;
+  /** How often one said more after somebody had looked at it together with the others. */
+  private static final AtomicLong MORE = new AtomicLong();
   private static final AtomicLong TAKEN = new AtomicLong();
   private static final WeakOwners<Connection> CONNECTIONS = new WeakOwners<>();
   /** Whether there was ever one with code in an archive. Few programs take any. */
@@ -435,6 +437,14 @@ public final class Arrivals {
     return count;
   }
 
+  static long more() {
+    return MORE.get();
+  }
+
+  static void saysMore() {
+    MORE.incrementAndGet();
+  }
+
   /** The number of the first message that is still kept. */
   static long oldest() {
     return Math.max(count - KEPT, 0);
@@ -601,7 +611,7 @@ public final class Arrivals {
     Operation operation = seen.operation();
     boolean isProgram = operation instanceof Evaluate;
     // A program does thousands of things of which nobody outside knows, and this is much less work than to ask each message.
-    boolean isNamed = Together.inUse().names(operation);
+    boolean isNamed = Together.names(operation);
     if (!isNamed && !isProgram) return null;
     Arrival served = served(ServedRequest.object());
     Sent first = null;

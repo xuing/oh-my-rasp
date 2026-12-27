@@ -525,7 +525,9 @@ public final class RequestBody {
   /** How large a buffer of {@code size} units gets that has to hold {@code needed} of them. So much is free that every request has some. */
   private int grown(int size, int needed, int bytesOfUnit) {
     int larger = Math.min(MAX_UNITS, Math.max(needed, size == 0 ? FIRST_CAPACITY : size * 2));
-    if (takeOfBudget((long) bytesOfUnit * larger)) return larger;
+    // Where not so much is left it takes half of that, and so on. With just enough each time, a program that reads letter by letter
+    // would have all of it copied for each.
+    for (int more = larger - needed; more > 0; more /= 2) if (takeOfBudget((long) bytesOfUnit * (needed + more))) return needed + more;
     return takeOfBudget((long) bytesOfUnit * needed) ? needed : FREE / bytesOfUnit;
   }
 

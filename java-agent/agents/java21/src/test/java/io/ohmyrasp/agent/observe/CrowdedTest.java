@@ -19,11 +19,15 @@ import java.net.SocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 /** Many clients and many threads at once: that nothing gets lost between them, and what the recorder of messages takes for it. */
@@ -92,7 +96,7 @@ class CrowdedTest {
 
   @Test
   void threadsThatAskAtTheSameTimeShareOneIndex() throws Exception {
-    int before = Together.inUse().number;
+    int before = Together.made();
     String news = "text=" + "a new day in the shop ".repeat(400);
     atOnce(8, thread -> {
       var client = new Accepted("192.0.2.7", 5000 + thread);
@@ -101,7 +105,7 @@ class CrowdedTest {
         assertNull(behind(new Start(List.of("/opt/of-the-program-" + i), List.of(), null)));
       }
     });
-    int made = Together.inUse().number - before;
+    int made = Together.made() - before;
     assertTrue(made <= 1, made + " were made");
   }
 
@@ -126,6 +130,119 @@ class CrowdedTest {
         isOver.set(true);
       }
     });
+  }
+
+  /** What somebody says last counts as much, also when the messages that are kept change over just then. */
+  @Test
+  void whatComesLaterIsSeenAllTheTime() throws Exception {
+    var isOver = new AtomicBoolean();
+    atOnce(6, thread -> {
+      try {
+        var client = new Accepted("192.0.2." + (10 + thread), 5000);
+        for (int i = 0; i < 500 && !isOver.get(); i++) {
+          Operation asked = asked(10_000_000 + 2 * (500 * thread + i) + i % 8 / 7);
+          String rest = "&what=" + asked.texts().get(0);
+          client.receives("POST /do?id=" + i + " HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: " + (4 + rest.length()) + "\r\n\r\nid=1");
+          assertNull(behind(asked), asked + " before anybody named it");
+          client.receives(rest);
+          assertTrue(behind(asked) != null, asked + " when somebody had named it");
+        }
+      } finally {
+        isOver.set(true);
+      }
+    });
+  }
+
+  /** Somebody says more just when so many others have come that a new part of what they all say begins. */
+  @Test
+  void nothingIsLostWhereOnePartEndsAndTheNextBegins() throws Exception {
+    var client = new Accepted("192.0.2.20", 5000);
+    var others = new Accepted("192.0.2.21", 5000);
+    String crowd = "GET /a HTTP/1.1\r\n\r\n".repeat(600);
+    var together = new CyclicBarrier(2);
+    var random = new Random(7);
+    atOnce(2, thread -> {
+      for (int i = 0; i < 300; i++) {
+        Operation asked = asked(20_000_000 + 2 * i);
+        String rest = "&what=" + asked.texts().get(0);
+        if (thread == 0) {
+          client.receives("POST /do?id=" + i + " HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: " + (4 + rest.length()) + "\r\n\r\nid=1");
+          assertNull(behind(asked));
+        } else {
+          others.receives(crowd);
+        }
+        together.await(10, TimeUnit.SECONDS);
+        if (thread == 0) {
+          for (long from = System.nanoTime(), pause = random.nextInt(300_000); System.nanoTime() - from < pause; ) Thread.onSpinWait();
+          client.receives(rest);
+        } else {
+          behind(asked);
+        }
+        together.await(10, TimeUnit.SECONDS);
+        if (thread == 0) assertTrue(behind(asked) != null, asked.toString());
+        together.await(10, TimeUnit.SECONDS);
+      }
+    });
+  }
+
+  private static int below(int calls, Runnable work) {
+    if (calls == 0) work.run();
+    return calls == 0 ? 0 : 1 + below(calls - 1, work);
+  }
+
+  /** How many calls there is room for. */
+  private static int most() {
+    int calls = 0;
+    try {
+      while (calls < 1 << 20) below(calls += 100, () -> {});
+    } catch (StackOverflowError end) {
+      return calls;
+    }
+    throw new AssertionError("the stack never ends");
+  }
+
+  /** Whoever leaves so little of the stack that a message is added only in part has not hidden it from those who ask later. */
+  @Test
+  void whatWasAddedInPartIsAddedAgain() throws Exception {
+    var failure = new AtomicReference<Throwable>();
+    var ended = new AtomicInteger();
+    var thread = new Thread(null, () -> {
+      try {
+        var client = new Accepted("192.0.2.30", 5000);
+        int most = most();
+        for (int step = 0; step < 500; step++) {
+          int calls = most + most / 4 - step * most / 500;
+          Operation asked = asked(30_000_000 + step);
+          client.receives("GET /do?what=" + asked.texts().get(0) + " HTTP/1.1\r\n\r\n");
+          try {
+            below(calls, () -> Together.names(asked));
+          } catch (StackOverflowError end) {
+            ended.incrementAndGet();
+          }
+          assertTrue(behind(asked) != null, asked + " below " + calls + " calls");
+        }
+      } catch (Throwable thrown) {
+        failure.set(thrown);
+      }
+    }, "little room", 256 << 10);
+    thread.start();
+    thread.join(60_000);
+    if (failure.get() != null) throw new AssertionError(failure.get());
+    assertTrue(ended.get() > 50 && ended.get() < 450, ended + " times the stack ended");
+  }
+
+  /** The first letters may come alone, and with the others a whole request that is shorter than any other, and the beginning of the next one. */
+  @Test
+  void aRequestMayBeCutAnywhere() {
+    String both = "GET / HTTP/1.0\r\n\r\nPOST /lookup?name=ldap://directory.example/a HTTP/1.1\r\nContent-Length: 2\r\n\r\nab";
+    for (int first = 1; first < both.length(); first++) {
+      for (int second = first + 1; second <= both.length(); second++) {
+        var client = new Accepted("192.0.2.7", 5000);
+        for (String piece : List.of(both.substring(0, first), both.substring(first, second), both.substring(second))) if (!piece.isEmpty()) client.receives(piece);
+        assertEquals("/lookup", Arrivals.here().context().uri(), first + ", " + second);
+        assertTrue(Arrivals.here().isWhole());
+      }
+    }
   }
 
   /** A client may send many requests without waiting for the answers, and then a server reads them all at once. */

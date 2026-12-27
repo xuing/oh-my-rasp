@@ -12,4 +12,8 @@ public final class Forgotten {
     Settings.READ.clear();
     Settings.last = null;
   }
+
+  static void logins() {
+    for (Login.Keeper each : Login.KEEPERS) each.loaders.clear();
+  }
 }

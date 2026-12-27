@@ -92,7 +92,7 @@ public final class RequestContext {
     String text = orEmpty(body);
     if (text.length() > RequestBody.MAX_UNITS) text = text.substring(0, RequestBody.MAX_UNITS);
     read = new Read(union(Map.of(), parameters == null ? Map.of() : parameters), false,
-        text.isEmpty() ? List.of() : List.of(RequestBodySnapshot.of(text, this.headers.get("content-type"))));
+        text.isEmpty() ? List.of() : Pieces.NONE.and(RequestBodySnapshot.of(text, this.headers.get("content-type"))));
   }
 
   private RequestContext(String method, String uri, String query, Map<String, String> headers, Client client,
@@ -220,12 +220,14 @@ public final class RequestContext {
   /** The program has read {@code piece} of the body, or all of it from the beginning. */
   public void observeBody(RequestBodySnapshot piece) {
     Read before = read;
-    Pieces known = piece.goesOn() && before.body instanceof Pieces pieces ? pieces : new Pieces(new RequestBodySnapshot[1], 0);
+    Pieces known = piece.goesOn() && before.body instanceof Pieces pieces ? pieces : Pieces.NONE;
     read = new Read(before.parameters, before.isForm, known.and(piece));
   }
 
   /** Pieces one after the other. One that comes behind them goes into the same room, so thousands of small ones take no longer than a large one. */
   private static final class Pieces extends AbstractList<RequestBodySnapshot> {
+    private static final Pieces NONE = new Pieces(new RequestBodySnapshot[0], 0);
+
     private final RequestBodySnapshot[] room;
     private final int size;
 
@@ -235,7 +237,8 @@ public final class RequestContext {
     }
 
     Pieces and(RequestBodySnapshot piece) {
-      RequestBodySnapshot[] larger = size < room.length && room[size] == null ? room : Arrays.copyOf(room, 2 * size + 1);
+      boolean isFree = size < room.length && room[size] == null;
+      RequestBodySnapshot[] larger = isFree ? room : Arrays.copyOf(Arrays.copyOf(room, size), 2 * size + 1);
       larger[size] = piece;
       return new Pieces(larger, size + 1);
     }

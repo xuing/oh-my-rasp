@@ -18,6 +18,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.GZIPOutputStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -653,6 +654,30 @@ class RequestBodyTest {
       assertEquals(1 << 13, body.next().text().length());
     } finally {
       isOver.countDown();
+    }
+  }
+
+  /** The others have left too little to double the room for this one, and the program reads it byte by byte. */
+  @Test
+  void whereLittleIsLeftABodyIsNotCopiedForEachByte() throws Exception {
+    AtomicLong taken = (AtomicLong) field(null, "TAKEN");
+    byte[] text = new byte[1 << 16];
+    Arrays.fill(text, (byte) 'a');
+    RequestBody body = request("text/plain", null, -1);
+    read(text, 0, text.length);
+    long others = (Long) field(null, "BUDGET") - taken.get() - 40_000;
+    taken.addAndGet(others);
+    try {
+      int copies = 0;
+      for (int i = 0; i < 30_000; i++) {
+        Object before = field(body, "bytes");
+        read(text, 0, 1);
+        if (field(body, "bytes") != before) copies++;
+      }
+      assertEquals(text.length + 30_000, body.next().text().length());
+      assertTrue(copies < 20, copies + " times all of it was copied");
+    } finally {
+      taken.addAndGet(-others);
     }
   }
 

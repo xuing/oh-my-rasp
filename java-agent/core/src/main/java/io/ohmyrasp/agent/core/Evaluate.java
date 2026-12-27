@@ -46,10 +46,10 @@ public record Evaluate(String text, Language language) implements Operation {
     return language.use != Use.VALUES;
   }
 
-  /** Whoever has the program run what it runs anyway has gained nothing. */
+  /** Whoever sends it has to answer for it, whether the program runs the same by itself or not. */
   @Override
   public boolean mayBeRepeatedBy(Request request) {
-    return false;
+    return request.glance(Glance.For.WORDS).mayHold(text);
   }
 
   /**

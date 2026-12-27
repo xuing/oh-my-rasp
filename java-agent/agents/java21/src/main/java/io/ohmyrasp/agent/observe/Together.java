@@ -8,193 +8,167 @@ import io.ohmyrasp.agent.core.Request;
 import io.ohmyrasp.agent.core.Written;
 import io.ohmyrasp.agent.hook.NotOurs;
 import java.lang.ref.SoftReference;
-import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Queue;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
- * What all messages say that came in lately, in one index. It is made when somebody asks, and grows with them. When as many have
- * come as are kept, the next one begins. This one stays beside it until that has as many. So each message is read once.
+ * What all messages say that came in lately, put together. It is made when somebody asks, and grows with them. When as many have
+ * come as are kept, a new part begins, and the last one stays beside it until that has as many. So each message is read once.
+ *
+ * <p>A message that says more tells nobody what. It only forgets in which part it is, and whoever asks next finds that out. So nothing is
+ * lost for good, whatever fails in here and however many ask at the same time.
  *
  * <p>Whoever holds the lock of a message must not wait for the one in here.
  */
-final class Together implements Request {
+final class Together {
+  /** For whoever only wants to know whether somebody said a word. That takes much less work, and few ask for more. */
+  private static final Together WORDS = new Together(true);
+  private static final Together TEXTS = new Together(false);
   private static final AtomicInteger NUMBERS = new AtomicInteger();
   private static final long SOON = TimeUnit.MILLISECONDS.toNanos(100);
   /** Some messages say more again and again, and then they are in here more than once. */
   private static final int MOST = 4 * Arrivals.KEPT;
-  private static volatile SoftReference<Together> last = new SoftReference<>(null);
 
-  /** A message remembers by this number that it was added. */
-  final int number = NUMBERS.incrementAndGet();
-  /** How many messages had come when this one began. */
-  private final long begun = Arrivals.count();
-  /** The one with those that came before, or null. */
-  private volatile Together before;
+  private final boolean isOfWords;
   private final ReadWriteLock lock = new ReentrantReadWriteLock();
-  private final Written written = new Written();
-  private final Index index = written.all();
-  private volatile int added;
-  /** The messages before this one have been taken apart. */
-  private volatile long next;
-  /** The words of all of them, for whoever only wants to know whether somebody said one. That takes much less work, and few ask for more. */
-  private final Glance glance = Glance.ofAll();
-  private long nextToGlanceAt;
-  private final Queue<SoftReference<Arrival>> glancedAt = new ConcurrentLinkedQueue<>();
-  /** Those that said more after they had been added. */
-  private final Queue<Arrival> changed = new ConcurrentLinkedQueue<>();
-  /** Those to which more may come. To read them again and again would be a waste, so they are asked one by one. */
-  private volatile List<Arrival> growing;
-  private volatile long updated;
-  /** Set when something could not be added. Then nobody can rely on what is in here. */
-  private volatile boolean isBroken;
+  private volatile SoftReference<Part> last = new SoftReference<>(null);
 
-  private Together(Together before) {
-    this.before = before;
-    next = before == null ? Arrivals.oldest() : before.next;
-    growing = before == null ? List.of() : before.growing;
-    if (before != null) changed.addAll(before.changed);
-    nextToGlanceAt = before == null ? Arrivals.oldest() : before.lookedUpTo();
-    if (before != null) glancedAt.addAll(before.glancedAt);
+  private Together(boolean isOfWords) {
+    this.isOfWords = isOfWords;
   }
 
-  private long lookedUpTo() {
-    synchronized (glance) {
-      return nextToGlanceAt;
+  /** Messages that came one after the other. Only who holds the lock for writing changes anything. */
+  static final class Part implements Request {
+    /** A message remembers by this number that it was added. */
+    final int number = NUMBERS.incrementAndGet();
+    /** How many messages had come when this one began. */
+    private final long begun = Arrivals.count();
+    /** The one with those that came before, or null. */
+    private Part before;
+    /** What they said: only the words, or all of it. The other one is null. */
+    final Glance words;
+    final Written texts;
+    private final Index index;
+    private int added;
+    /** The messages before this one were read, and all that others had said more by then. */
+    private volatile long next = Arrivals.oldest();
+    private volatile long more = Arrivals.more();
+    /** Those to which more may come. To read them again and again would be a waste, so they are asked one by one. */
+    private volatile List<Arrival> growing = List.of();
+    private volatile long updated;
+    /** Set while something is added. When that fails, nobody can rely on what is in here. */
+    private volatile boolean isBroken;
+
+    private Part(boolean isOfWords, Part before) {
+      words = isOfWords ? Glance.ofAll() : null;
+      texts = isOfWords ? null : new Written();
+      index = isOfWords ? null : texts.all();
+      this.before = before;
+      if (before == null) return;
+      before.before = null;
+      next = before.next;
+      more = before.more;
+      growing = before.growing;
     }
-  }
 
-  /** The one that everybody asks. Many threads may find at the same time that it is over, and one of them begins the next. */
-  static Together inUse() {
-    Together known = last.get();
-    return known == null || known.isOver() ? next() : known;
-  }
-
-  private static synchronized Together next() {
-    Together known = last.get();
-    if (known != null && !known.isOver()) return known;
-    Together next = known == null || known.isBroken || known.added > MOST ? new Together(null) : known.followed();
-    last = new SoftReference<>(next);
-    return next;
-  }
-
-  private Together followed() {
-    NotOurs.needRoom();
-    // Nobody may be adding something meanwhile, or it would get lost between the two.
-    lock.writeLock().lock();
-    try {
-      before = null;
-      return new Together(this);
-    } finally {
-      lock.writeLock().unlock();
+    private boolean isBehind(long now) {
+      return isBroken || next < Arrivals.count() || more != Arrivals.more() || !growing.isEmpty() && now - updated > SOON;
     }
-  }
 
-  private boolean isOver() {
-    return isBroken || Arrivals.count() - begun >= Arrivals.KEPT || added > MOST;
-  }
+    private void update(long now) {
+      isBroken = true;
+      // Whoever says more forgets first where he is, and counts it then. So all that was counted by now is found here.
+      long moreByNow = Arrivals.more();
+      long count = Arrivals.count();
+      var open = new LinkedHashSet<>(growing);
+      for (long at = Math.max(more == moreByNow ? next : 0, Arrivals.oldest()); at < count; at++) {
+        Arrival message = Arrivals.kept(at);
+        if (!message.isIn(this) && !(before != null && message.isIn(before))) open.add(message);
+      }
+      int size = open.size();
+      open.removeIf(message -> message.join(this, now));
+      added += size - open.size();
+      if (texts != null) texts.all();
+      growing = List.copyOf(open);
+      next = count;
+      more = moreByNow;
+      updated = now;
+      isBroken = false;
+    }
 
-  /** {@code message} said more after it had been added. */
-  static void changed(Arrival message) {
-    if (last.get() instanceof Together known) known.changed.add(message);
-  }
+    private boolean names(Operation operation) {
+      return isBroken || (words != null ? operation.mayBeDecidedBy(this) : Judge.asked(this, operation, false).choice() != null);
+    }
 
-  /** {@code message} said more after somebody had looked at it. */
-  static void saysMore(Arrival message) {
-    if (last.get() instanceof Together known) known.glancedAt.add(message.here);
+    @Override
+    public Index index() {
+      return index;
+    }
+
+    @Override
+    public Glance glance(Glance.For sought) {
+      return words != null ? words : Request.super.glance(sought);
+    }
+
+    @Override
+    public Caller caller() {
+      return Caller.STRANGER;
+    }
+
+    @Override
+    public From from() {
+      return From.FAR;
+    }
+
+    @Override
+    public Cause cause() {
+      return Cause.NOT_KNOWN;
+    }
   }
 
   /** Whether one of the messages says something that matters for {@code operation}. */
-  boolean names(Operation operation) {
+  static boolean names(Operation operation) {
+    return (operation.showsAtAGlance() ? WORDS : TEXTS).isNamed(operation);
+  }
+
+  private boolean isNamed(Operation operation) {
     NotOurs.needRoom();
-    if (operation.showsAtAGlance()) return mayDecide(operation) || before instanceof Together known && known.mayDecide(operation);
     long now = System.nanoTime();
-    if (next < Arrivals.count() || !changed.isEmpty() || !growing.isEmpty() && now - updated > SOON) update(now);
-    // A message leaves these when it is added to the others. So they come first, or it might be in neither place.
-    List<Arrival> beside = growing;
-    if (holds(operation) || before instanceof Together known && known.holds(operation)) return true;
+    Part part = last.get();
+    if (part == null || part.isBehind(now)) part = update(now);
+    List<Arrival> beside;
+    lock.readLock().lock();
+    try {
+      if (part.names(operation) || part.before != null && part.before.names(operation)) return true;
+      beside = part.growing;
+    } finally {
+      lock.readLock().unlock();
+    }
     for (Arrival message : beside) if (Judge.asked(message, operation, false).choice() != null) return true;
     return false;
   }
 
-  private boolean mayDecide(Operation operation) {
-    synchronized (glance) {
-      if (last.get() == this) lookAtMore();
-      return operation.mayBeDecidedBy(this);
-    }
-  }
-
-  private void lookAtMore() {
-    long count = Arrivals.count();
-    for (long at = Math.max(nextToGlanceAt, Arrivals.oldest()); at < count; at++) lookAt(Arrivals.kept(at));
-    nextToGlanceAt = count;
-    for (SoftReference<Arrival> each = glancedAt.poll(); each != null; each = glancedAt.poll()) if (each.get() instanceof Arrival message) lookAt(message);
-  }
-
-  /** What hides one message from a glance must not hide all the others. */
-  private void lookAt(Arrival message) {
-    Glance words = message.glance(Glance.For.WORDS);
-    glance.add(words.isHidden() ? Glance.of(message.index()) : words);
-  }
-
-  private boolean holds(Operation operation) {
-    lock.readLock().lock();
-    try {
-      return isBroken || Judge.asked(this, operation, false).choice() != null;
-    } finally {
-      lock.readLock().unlock();
-    }
-  }
-
-  private void update(long now) {
-    boolean isDone = false;
+  /** Adds what is new. Many threads may find at the same time that there is something, and one of them does it for all. */
+  private Part update(long now) {
     lock.writeLock().lock();
     try {
-      var open = new ArrayList<Arrival>(growing);
-      for (Arrival message = changed.poll(); message != null; message = changed.poll()) open.add(message);
-      long count = Arrivals.count();
-      for (long at = Math.max(next, Arrivals.oldest()); at < count; at++) open.add(Arrivals.kept(at));
-      int size = open.size();
-      open.removeIf(message -> message.join(number, written, now));
-      added += size - open.size();
-      written.all();
-      growing = open;
-      next = count;
-      updated = now;
-      isDone = true;
+      Part part = last.get();
+      if (part != null && !part.isBehind(now)) return part;
+      boolean isUsable = part != null && !part.isBroken && part.added <= MOST;
+      if (!isUsable || Arrivals.count() - part.begun >= Arrivals.KEPT) last = new SoftReference<>(part = new Part(isOfWords, isUsable ? part : null));
+      part.update(now);
+      return part;
     } finally {
-      isBroken |= !isDone;
       lock.writeLock().unlock();
     }
   }
 
-  @Override
-  public Index index() {
-    return index;
-  }
-
-  @Override
-  public Glance glance(Glance.For sought) {
-    return glance;
-  }
-
-  @Override
-  public Caller caller() {
-    return Caller.STRANGER;
-  }
-
-  @Override
-  public From from() {
-    return From.FAR;
-  }
-
-  @Override
-  public Cause cause() {
-    return Cause.NOT_KNOWN;
+  /** How many parts there were so far. */
+  static int made() {
+    return NUMBERS.get();
   }
 }

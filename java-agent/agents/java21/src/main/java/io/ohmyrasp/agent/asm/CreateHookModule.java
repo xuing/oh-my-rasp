@@ -69,12 +69,18 @@ final class CreateHookModule extends HookTable {
           dup();
           invokeHook("beforeClassFile(Ljava/lang/String;)V");
         }
-        if (reads && opcode == Opcodes.INVOKESTATIC && name.equals("forName") && descriptor.startsWith("(Ljava/lang/String;")) {
-          if (Type.getArgumentTypes(descriptor).length == 1) {
+        int more = Type.getArgumentTypes(descriptor).length - 1;
+        if (reads && opcode == Opcodes.INVOKESTATIC && name.equals("forName") && descriptor.startsWith("(Ljava/lang/String;") && more <= 2) {
+          // On the name may lie the loader to ask, and whether to set the class up.
+          if (more == 0) {
             dup();
-          } else {
+          } else if (more == 1) {
             dup2();
             pop();
+          } else {
+            dup2X1();
+            pop2();
+            dupX2();
           }
           invokeHook("beforeCreate(Ljava/lang/String;)V");
         }

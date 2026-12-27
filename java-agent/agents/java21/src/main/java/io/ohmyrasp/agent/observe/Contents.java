@@ -6,6 +6,7 @@ import io.ohmyrasp.agent.platform.Platform;
 import io.ohmyrasp.agent.util.WeakOwners;
 import java.io.InputStream;
 import java.io.Reader;
+import java.lang.ref.SoftReference;
 import java.util.List;
 import java.util.Set;
 import org.objectweb.asm.ClassReader;
@@ -18,12 +19,14 @@ import org.objectweb.asm.ClassReader;
 public final class Contents {
   private static final Content OBJECTS = new Content(Content.Kind.OBJECTS, null, false);
   private static final Content SCRIPT = new Content(Content.Kind.SCRIPT, null, false);
-  private static final ThreadLocal<Contents> BEGUN = new ThreadLocal<>();
+  /** What a thread began to interpret last. It holds objects of the program, and a thread may outlive that program. */
+  private static final ThreadLocal<SoftReference<Contents>> BEGUN = new ThreadLocal<>();
   /** The scripts that somebody outside sent, by the class loader that holds their classes. */
   private static final WeakOwners<Content> COMPILED = new WeakOwners<>();
   /** The texts of expressions and templates, by what their engines made of them. */
   private static final WeakOwners<String> READ = new WeakOwners<>();
 
+  private final SoftReference<Contents> here = new SoftReference<>(this);
   private final Content.Kind kind;
   private final Object source;
   /** The interpreter, and what led to it. */
@@ -49,7 +52,7 @@ public final class Contents {
     List<Frame> stack = CallStack.walk().frames();
     int caller = callerOn(stack);
     // What this method worked on before is over, although it is on the stack again.
-    Contents outer = BEGUN.get();
+    Contents outer = begun();
     if (outer != null) outer = until(outer, stack, caller + 1);
     if (outer != null && (source == outer.source || source instanceof String text && outer.source instanceof String given && isSame(text, given))) return null;
     return new Contents(kind, source, stack.subList(caller, stack.size()), outer);
@@ -62,15 +65,20 @@ public final class Contents {
     return handed.startsWith(asked) && (handed.length() == asked.length() || handed.length() == asked.length() + 1 && handed.endsWith(";"));
   }
 
+  private static Contents begun() {
+    SoftReference<Contents> last = BEGUN.get();
+    return last == null ? null : last.get();
+  }
+
   void begin(Sent request) {
     if (calls.isEmpty()) return;
     this.request = request;
-    BEGUN.set(this);
+    BEGUN.set(here);
   }
 
   /** The request that this thread served is answered. What was interpreted for it is over. */
   static void forget() {
-    Contents begun = BEGUN.get();
+    Contents begun = begun();
     if (begun == null) return;
     until(begun, CallStack.walk().frames(), 0);
   }
@@ -80,7 +88,7 @@ public final class Contents {
     Contents innermost = begun;
     while (begun != null && begun.positionOn(stack, from) < 0) begun = begun.outer;
     if (begun == null) BEGUN.remove();
-    else if (begun != innermost) BEGUN.set(begun);
+    else if (begun != innermost) BEGUN.set(begun.here);
     return begun;
   }
 
@@ -98,7 +106,7 @@ public final class Contents {
    */
   static Content on(CallStack stack, Sent request) {
     List<Frame> frames = stack.frames();
-    Contents begun = BEGUN.get();
+    Contents begun = begun();
     while (begun != null && begun.positionOn(frames, 0) < 0) begun = begun.outer;
     int end = begun == null ? frames.size() : begun.positionOn(frames, 0);
     boolean script = false;
@@ -128,7 +136,7 @@ public final class Contents {
 
   /** A class is being defined in this thread. This runs inside its loader, so it only looks at names. */
   public static void defined(ClassLoader loader, byte[] file) {
-    Contents innermost = BEGUN.get();
+    Contents innermost = begun();
     if (loader == null || innermost == null || COMPILED.get(loader) != null || !isScript(file)) return;
     Platform.get().callers((type, name, call) -> {
       for (Contents begun = innermost; begun != null; begun = begun.outer) {
@@ -163,7 +171,7 @@ public final class Contents {
   /** The interpreter whose method calls this has read what it was given, and made {@code made} of it. */
   static void readAs(Object made) {
     List<Frame> stack = CallStack.walk().frames();
-    if (BEGUN.get() instanceof Contents begun && begun.isAt(stack, callerOn(stack))) READ.putIfAbsent(made, textOf(begun.source));
+    if (begun() instanceof Contents begun && begun.isAt(stack, callerOn(stack))) READ.putIfAbsent(made, textOf(begun.source));
   }
 
   /** The text of {@code made}, or nothing when it is not known. */

@@ -7,6 +7,7 @@ import io.ohmyrasp.agent.core.Written;
 import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.http.RequestBodySnapshot;
 import io.ohmyrasp.agent.model.RequestContext;
+import java.lang.ref.SoftReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -14,6 +15,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * The request this thread serves, each fact worked out when somebody asks for it. A program reads it bit by bit, and may work
@@ -26,11 +28,8 @@ final class Inputs extends Sent {
   private final RequestContext context;
   /** What the program found when it decrypted something in the request. */
   private final List<String> opened = new ArrayList<>();
-  /** Those who take in what the program has read by now: one who takes it apart, and those who only look at it. */
-  private Listener reading;
-  private final Listener[] glancing = new Listener[Glance.For.values().length];
-  /** Set while something is added to what is there. When that fails, everything is taken apart again. */
-  private boolean isBroken;
+  /** Those who take in what the program has read by now: those who only look at it, and last one who takes it apart. */
+  private final SoftReference<?>[] listeners = new SoftReference<?>[Glance.For.values().length + 1];
 
   private Inputs(RequestContext context) {
     this.context = context;
@@ -38,6 +37,7 @@ final class Inputs extends Sent {
 
   /** Tells {@code taker} each thing once, however often the program comes back for more. */
   private final class Listener {
+    final SoftReference<Listener> here = new SoftReference<>(this);
     private final Taker taker;
     private Map<String, List<String>> parameters = Map.of();
     private boolean hasBegun;
@@ -96,30 +96,28 @@ final class Inputs extends Sent {
   /** Everything a client can write in a request, each text in every form in which the program may take it up. The most telling place comes first. */
   @Override
   void tell(Taker taker) {
-    reading = new Listener(taker);
-    reading.goOn();
+    new Listener(taker).goOn();
   }
 
   @Override
   public Index index() {
-    if (isBroken) changed();
-    isBroken = true;
-    Written written = written();
-    reading.goOn();
-    Index index = written.all();
-    isBroken = false;
-    return index;
+    return ((Written) upToDate(Glance.For.values().length, Written::new)).all();
   }
 
   @Override
   public Glance glance(Glance.For sought) {
-    Listener known = glancing[sought.ordinal()];
-    if (known == null) known = new Listener(new Glance(sought));
-    // When this fails, everything is looked at again.
-    glancing[sought.ordinal()] = null;
-    known.goOn();
-    glancing[sought.ordinal()] = known;
-    return (Glance) known.taker;
+    return (Glance) upToDate(sought.ordinal(), () -> new Glance(sought));
+  }
+
+  /** What listener number {@code number} made of all that the program has read by now, or a new one when there is none any more. */
+  private Taker upToDate(int number, Supplier<Taker> another) {
+    SoftReference<?> kept = listeners[number];
+    Listener listener = kept != null && kept.get() instanceof Listener known ? known : new Listener(another.get());
+    // When this fails, a new one hears everything again.
+    listeners[number] = null;
+    listener.goOn();
+    listeners[number] = listener.here;
+    return listener.taker;
   }
 
   @Override

@@ -81,6 +81,50 @@ class TypeNamesTest {
     assertTrue(Told.NAMES.contains(Order.class.getName()), () -> "told " + Told.NAMES);
   }
 
+  /** Looks up a class in each way that there is. */
+  public static final class Finder {
+    private Finder() {}
+
+    public static Class<?> alone(String name) throws ClassNotFoundException {
+      return Class.forName(name);
+    }
+
+    public static Class<?> withItsLoader(String name) throws ClassNotFoundException {
+      return forName(name, Finder.class.getClassLoader());
+    }
+
+    public static Class<?> withAll(String name) throws ClassNotFoundException {
+      return Class.forName(name, false, Finder.class.getClassLoader());
+    }
+
+    private static Class<?> forName(String name, ClassLoader loader) throws ClassNotFoundException {
+      return loader.loadClass(name);
+    }
+  }
+
+  @Test
+  void howeverAClassIsLookedUpItsNameIsTold() throws Exception {
+    String library = "com/cedarsoftware/io/JsonParser";
+    var renamed = new ClassWriter(0);
+    new ClassReader(ClassFiles.read(Finder.class.getName().replace('.', '/'))).accept(new ClassRemapper(renamed, new Remapper(org.objectweb.asm.Opcodes.ASM9) {
+      @Override
+      public String map(String name) {
+        return name.equals(Finder.class.getName().replace('.', '/')) ? library : name;
+      }
+    }), 0);
+    byte[] file = telling(ClassFiles.changed(ClassFiles.PROGRAM, library, renamed.toByteArray()));
+    Class<?> finder = new ClassLoader(getClass().getClassLoader()) {
+      Class<?> define() {
+        return defineClass(library.replace('/', '.'), file, 0, file.length);
+      }
+    }.define();
+    for (String way : List.of("alone", "withItsLoader", "withAll")) {
+      Told.NAMES.clear();
+      assertEquals(Order.class, finder.getMethod(way, String.class).invoke(null, Order.class.getName()));
+      assertEquals(List.of(Order.class.getName()), Told.NAMES, way);
+    }
+  }
+
   /** It works only when the platform is opened for it, so this looks at the method that is given the name. */
   @Test
   void fstTellsTheNameAsWell() throws Exception {

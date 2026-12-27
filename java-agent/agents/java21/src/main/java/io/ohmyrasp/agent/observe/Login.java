@@ -26,7 +26,7 @@ public final class Login {
   private static final Keeper CLOJURE_NAME = new Keeper("clojure.lang.Symbol");
   private static final Keeper CLOJURE_VARIABLE = new Keeper("clojure.lang.Var");
   private static final Keeper METABASE = new Keeper("metabase.api.common__init");
-  private static final List<Keeper> KEEPERS = List.of(SPRING_SECURITY, SHIRO, SURENESS, SA_TOKEN, KEYCLOAK, SONARQUBE, DATAEASE, DATAEASE_LICENSE, CLOJURE_NAME, CLOJURE_VARIABLE, METABASE);
+  static final List<Keeper> KEEPERS = List.of(SPRING_SECURITY, SHIRO, SURENESS, SA_TOKEN, KEYCLOAK, SONARQUBE, DATAEASE, DATAEASE_LICENSE, CLOJURE_NAME, CLOJURE_VARIABLE, METABASE);
 
   // Products with a login of their own keep whom they let in under a name of their own. One belongs here when the product sets
   // it only after it has checked who the client is, and never for a guest.
@@ -68,7 +68,7 @@ public final class Login {
   }
 
   /** A class that many programs bring along. It knows whom the current thread works for. */
-  private static final class Keeper {
+  static final class Keeper {
     final String name;
     /** The same as class files write it. */
     final String path;

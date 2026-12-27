@@ -34,11 +34,11 @@ abstract class Sent implements Request {
   /** As much is kept of a message in a language that we do not know. */
   static final int MOST_UNKNOWN = 1 << 16;
   private static final Set<String> FORM = Set.of("application/x-www-form-urlencoded", "multipart/form-data", "text/plain");
-  private static final SoftReference<Written> NOTHING = new SoftReference<>(null);
+  private static final SoftReference<Index> NOTHING = new SoftReference<>(null);
 
   /** Where the applications are unpacked that came with this. */
   private volatile Set<Path> applications = Set.of();
-  private volatile SoftReference<Written> written = NOTHING;
+  private volatile SoftReference<Index> index = NOTHING;
   private final SoftReference<?>[] glances = new SoftReference<?>[Glance.For.values().length];
   private volatile int changes;
 
@@ -107,13 +107,6 @@ abstract class Sent implements Request {
   /** Tells {@code taker} what the message says, as far as it has come in. */
   abstract void tell(Taker taker);
 
-  /** Takes the message apart. */
-  Written read() {
-    var written = new Written();
-    tell(written);
-    return written;
-  }
-
   @Override
   public Glance glance(Glance.For sought) {
     int before;
@@ -130,28 +123,25 @@ abstract class Sent implements Request {
   }
 
   /** The message taken apart, as it was when somebody asked first. */
-  final Written written() {
-    Written known = written.get();
+  @Override
+  public Index index() {
+    Index known = index.get();
     if (known != null) return known;
     // The program may have to answer questions for this. No lock of ours may be held meanwhile, because it has its own.
     int before = changes;
-    known = read();
-    known.all();
+    var written = new Written();
+    tell(written);
+    known = written.all();
     synchronized (this) {
-      if (before == changes) written = new SoftReference<>(known);
+      if (before == changes) index = new SoftReference<>(known);
     }
     return known;
-  }
-
-  @Override
-  public Index index() {
-    return written().all();
   }
 
   /** More came in. */
   final synchronized void changed() {
     changes++;
-    written = NOTHING;
+    index = NOTHING;
     Arrays.fill(glances, null);
   }
 
