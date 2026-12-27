@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-27
+
+### Highlights
+
+- **One agent for every Java version.** One JAR, `ohmyrasp-agent-all.jar`, protects Java 8 and every later version in the same way.
+- **The agent asks who decided something, and not what it looks like.** For each query, process, file or connection it finds out who wrote each part, and whether that one may decide it. So it can stop attacks that nobody has described yet, and it leaves alone what a program does by itself.
+- **Every change to the agent is tried on real programs first.** Each pull request runs 126 published attacks, does ordinary work in 52 products, and runs chosen tests of 53 applications, in about twenty minutes. In the last run in block mode the agent stopped all of these attacks and refused none of this work ([how this is checked](docs/detection.md#how-this-is-checked)).
+- **If you run version 0.5.0 on Java 8, upgrade soon.** Its agent can crash the JVM or bring it to a standstill ([Fixed](#fixed)).
+
+Rule names, JAR names and some settings have changed. Read [Changed](#changed) before you upgrade, and run the new agent in monitor mode first.
+
+Known limits:
+
+- For a while after a start, a server with the agent takes much longer for each request, above all in a container with few processors ([what a request costs](docs/agent.md#what-a-request-costs)).
+- The agent does not stop every kind of vulnerability. A page that forgets to ask for a login, a stored script or a password that lies open often looks like ordinary work from inside the JVM. [The list of known vulnerabilities](java-agent/docs/VULNERABILITIES.md) says for each kind what is stopped, what is not, and why.
+
 ### Changed
 
 - **One Java agent for every Java version.** The separate agents for Java 8, 11, 17 and 21 are now one agent in one JAR, for Java 8 and every later version. It protects the same way on each of them ([Agent](docs/agent.md)). What to change:
@@ -24,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **See which JVMs the agent does not protect.** The daemon lists the JVMs of the host on its page and in `GET /api/jvms`, and says for each whether the agent runs in it. If not, it says why and what to do: the JVM started without the agent, for example, or the agent's start failed. The metric `ohmyrasp_jvms` counts them. The daemon only reads `/proc` and needs no root rights ([Which JVMs the agent protects](daemon/README.md#which-jvms-the-agent-protects)).
 - **The agent says when it fails itself.** A failure inside a hook never reaches the program, but the call goes on without a check. The agent now writes one line for each place where that happens (`"diagnostic":"hook_failure"`). Please report such a line ([When the agent itself fails](docs/agent.md#when-the-agent-itself-fails)).
+
+### Fixed
+
+- **A crash or a standstill of the JVM on Java 8.** The agent changes methods of the platform, and some of them then claimed less room on the stack than they need. When the JVM collected garbage while such a method ran, it crashed, or never came back. In a test Nexus stood still like that at about one start in 170. The agent of version 0.5.0 changes these methods in the same way.
+
+- **Servers on Tomcat 7.0.54 start with the agent.** This Tomcat loses its place in a class file that names the parameters of its methods, and some classes of the agent did. It then ran out of memory before the application was up. ColdFusion 11 has this Tomcat inside.
 
 ### No longer blocked
 
