@@ -24,6 +24,8 @@ final class Cleaned {
   private static final int GOES_ON = 1 << 3;
   /** To take up a value costs as much as so many steps through its letters, and to ask what a letter of it says as well. */
   private static final long VALUE = 1 << 4;
+  /** To read something again costs no more than that, because much is read only once for all operations. */
+  private static final long READ_AGAIN = 1 << 16;
   /** So many steps it may take for one text, which is some tenths of a second. */
   private static final long MOST_STEPS = 1 << 25;
   /** What many programs take out when they want no markup in a text. One that does not end is the last, so nobody looks twice. */
@@ -46,11 +48,12 @@ final class Cleaned {
    * @param second its second letter, or a blank when nobody knows which one is left there: a sign stands there, or a word begins inside of
    *     itself, as in {@code sselectelect}
    * @param isCut whether a program divides the text in front of it, at the sign before {@code first}
+   * @param isSure whether it is a text for certain. Otherwise it counts only when it hides something, which nothing does by chance
    * @param blank what stands between its words. An address and a form have no blanks as they are sent, and a plus sign for each
    * @param asks for each language whether the whole of it asks for anything, once somebody wanted to know: one bit for that and one for
    *     the answer. Several threads may write there, and then the worst that happens is that it is worked out twice
    */
-  private record Value(Input source, int[] origin, int first, int from, int tail, int to, int last, char second, boolean isCut, char blank, long[] asks) {}
+  private record Value(Input source, int[] origin, int first, int from, int tail, int to, int last, char second, boolean isCut, boolean isSure, char blank, long[] asks) {}
 
   /** Where the rest of a value ends in the text of the operation, and where it did in the value. */
   private record End(int here, int there) {}
@@ -69,28 +72,29 @@ final class Cleaned {
    * Adds what stands in the text of {@code source} from {@code first} to {@code last}, as it is and without tags.
    *
    * @param isDocument whether what is in there also stands there by itself, so that nobody has to cut it
+   * @param isSure whether somebody wrote it. Among the bytes of a picture or a table stand many words
    * @param number the number of the text
    */
-  void add(Input source, int first, int last, boolean isDocument, int number) {
+  void add(Input source, int first, int last, boolean isDocument, boolean isSure, int number) {
     var origin = new int[] {number, first, last};
-    addFields(source, origin, first, last, isDocument);
+    addFields(source, origin, first, last, isDocument, isSure);
     String text = source.text().substring(first, last);
     // What begins behind the last end of one is no tag.
     int end = text.lastIndexOf('>') + 1;
     if (end == 0) return;
     // Some leave a blank there, and any sign may be gone as well.
     String rest = TAG.matcher(text.substring(0, end)).replaceAll(" ") + text.substring(end);
-    addFields(new Input(source.place(), rest), origin, 0, rest.length(), isDocument);
+    addFields(new Input(source.place(), rest), origin, 0, rest.length(), isDocument, true);
   }
 
   /** Whoever reads an address takes the values out of it first. */
-  private void addFields(Input source, int[] origin, int first, int last, boolean isDocument) {
+  private void addFields(Input source, int[] origin, int first, int last, boolean isDocument, boolean isSure) {
     Matcher field = FIELD.matcher(source.text()).region(first, last);
-    if (!field.lookingAt()) addWords(source, origin, first, last, isDocument);
-    else do addWords(source, origin, field.start(1), field.end(1), isDocument); while (field.find());
+    if (!field.lookingAt()) addWords(source, origin, first, last, isDocument, isSure);
+    else do addWords(source, origin, field.start(1), field.end(1), isDocument, isSure); while (field.find());
   }
 
-  private void addWords(Input source, int[] origin, int first, int last, boolean isDocument) {
+  private void addWords(Input source, int[] origin, int first, int last, boolean isDocument, boolean isSure) {
     String text = source.text();
     int from = first;
     int to = last;
@@ -103,10 +107,10 @@ final class Cleaned {
     int least = Math.max(from, to - MOST_TAKEN);
     int tail = to;
     while (tail != least && text.charAt(tail - 1) != blank) tail--;
-    add(new Value(source, origin, first, from, tail, to, last, second(text, from), false, blank, new long[1]));
+    add(new Value(source, origin, first, from, tail, to, last, second(text, from), false, isSure, blank, new long[1]));
     if (isDocument || Written.countWords(words.replace(blank, ' '), 0, to - from) < 2) return;
     Matcher sign = DIVIDES.matcher(text).region(from, from + Math.min((words + blank).indexOf(blank), MOST_TAKEN));
-    while (sign.find()) add(new Value(source, origin, sign.start(1), sign.end(), tail, to, last, second(text, sign.end()), true, blank, new long[1]));
+    while (sign.find()) add(new Value(source, origin, sign.start(1), sign.end(), tail, to, last, second(text, sign.end()), true, isSure, blank, new long[1]));
   }
 
   private void add(Value value) {
@@ -140,8 +144,10 @@ final class Cleaned {
     private final Query query;
     private final Found found;
     private final Budget steps = new Budget(MOST_STEPS);
-    /** How far what stands in the text as it was sent reaches there, by where it was sent. */
-    private final Map<List<Integer>, int[]> unchanged = new HashMap<>();
+    /** What was sent, read again by itself, by where it was sent. */
+    private final Map<List<Integer>, Index> readAgain = new HashMap<>();
+    /** How far that reaches in all of the text. */
+    private final Map<Index, int[]> reach = new HashMap<>();
 
     Search(String text, Query query, Found found) {
       this.text = text;
@@ -162,7 +168,7 @@ final class Cleaned {
         if (end == null || query != null && !asks(value, end.there)) continue;
         int to = end.here;
         for (int behind = value.to; to < text.length() && behind < value.last; behind++) if (text.charAt(to) == sent.charAt(behind)) to++;
-        steps.spend(text.length());
+        steps.spend(to - begin);
         if (!isUnchanged(begin, to, value.origin)) found.at(new Input(value.source.place(), text.substring(begin, to)), begin, to);
       }
     }
@@ -172,15 +178,25 @@ final class Cleaned {
      * {@code 20} in {@code like '%20%'} is no blank.
      */
     private boolean isUnchanged(int begin, int end, int[] origin) {
-      int[] root = sent.root(origin);
-      int[] reach = unchanged.computeIfAbsent(List.of(root[0], root[1], root[2]), key -> {
-        steps.spend(VALUE * (text.length() + root[2] - root[1]));
-        return sent.reach(text, root);
+      Index alone = readAgain.computeIfAbsent(sent.root(origin), root -> {
+        steps.spend(Math.min(VALUE * (root.get(2) - root.get(1)), READ_AGAIN));
+        return sent.readAgain(root);
       });
       // Blanks at the ends are nobody's.
       String rest = text.substring(begin, end).trim();
       int from = text.indexOf(rest, begin);
-      return reach[from] >= from + rest.length();
+      int to = from + rest.length();
+      // What covers it is no longer than the longest text there, and the letters beside that tell whether it ends there. So nobody goes
+      // through a long statement for each short value in it.
+      int first = Math.max(0, to - alone.longest() - 1);
+      int last = Math.min(text.length(), from + alone.longest() + 1);
+      if (Operand.isMost(last - first, text.length())) return reach.computeIfAbsent(alone, each -> reach(each, text))[from] >= to;
+      return reach(alone, text.substring(first, last))[from - first] >= to - first;
+    }
+
+    private int[] reach(Index alone, String text) {
+      steps.spend(VALUE * text.length());
+      return alone.reach(text);
     }
 
     /**
@@ -189,7 +205,11 @@ final class Cleaned {
      */
     private boolean asks(Value value, int there) {
       boolean asks = true;
-      for (int end = there; asks && end <= value.to; end++) asks = !edge(value.source.text(), end) || query.asks(rest(value, end));
+      for (int end = there; asks && end <= value.to; end++) {
+        if (!edge(value.source.text(), end)) continue;
+        steps.spend(VALUE * (end - value.first));
+        asks = query.asks(rest(value, end));
+      }
       return asks;
     }
 
@@ -197,6 +217,7 @@ final class Cleaned {
     private boolean asks(Value value) {
       long known = value.asks[0] >> 2 * query.language().ordinal();
       if ((known & 1) != 0) return (known & 2) != 0;
+      // It is found out once for each value. What that takes does not count, or the next search would find more than this one.
       boolean asks = query.asks(rest(value, value.last));
       value.asks[0] |= (asks ? 3L : 1L) << 2 * query.language().ordinal();
       return asks;
@@ -204,18 +225,18 @@ final class Cleaned {
 
     /** Such a rest as the program reads it, which decodes what stands in an address. */
     private String rest(Value value, int end) {
-      steps.spend(VALUE * (end - value.first));
       return Decoded.percent(value.source.text().substring(value.first, end).replace(value.blank, ' '));
     }
 
     /** Where the rest of the value ends that begins at {@code from}, or null. */
     private End end(int from, Value value) {
       String sent = value.source.text();
+      boolean isHis = value.isSure;
       int here = from;
       End cut = null;
       for (int there = value.from; there < value.to; steps.spend(1)) {
         boolean isSame = here != text.length() && text.charAt(here) == sent.charAt(there);
-        if (!isSame && query != null && there >= value.tail && edge(sent, there) && isRest(text, from, here)) cut = new End(here, there);
+        if (!isSame && isHis && query != null && there >= value.tail && edge(sent, there) && isRest(text, from, here)) cut = new End(here, there);
         if (here == text.length()) return cut;
         if (isSame || text.charAt(here) == ' ' && edge(sent, there)) {
           here++;
@@ -224,11 +245,13 @@ final class Cleaned {
         }
         String taken = taken(text, here, value, there);
         steps.spend(MOST_TAKEN);
-        boolean isWord = Operand.has(taken, 0, taken.length(), true) && !isHidden(text, here, taken);
-        if (taken.isEmpty() || isWord && !splitsWord(text, here, taken)) return cut;
+        if (taken.isEmpty()) return cut;
+        boolean isHidden = isHidden(text, here, taken);
+        isHis |= isHidden;
+        if (!isHidden && Operand.has(taken, 0, taken.length(), true) && !splitsWord(text, here, taken)) return cut;
         there += taken.length();
       }
-      return isRest(text, from, here) ? new End(here, value.to) : cut;
+      return isHis && isRest(text, from, here) ? new End(here, value.to) : cut;
     }
   }
 

@@ -233,7 +233,7 @@ class ExpressionTest {
       evaluate(Language.EXPRESSION_DOUBLED, "(" + sent + ") * 1.2").sends("form formula", sent).writes("(", ") * 1.2").byUser().isRecorded(Choice.WRITE_CODE);
       evaluate(Language.EXPRESSION_DOUBLED, "(" + sent + ") * 1.2").sends("form formula", sent).writes("(", ") * 1.2").byStranger().isBlocked(Choice.WRITE_CODE);
     }
-    for (String sent : new String[] {"#price.getClass()", "#price = 5", "T(java.lang.System).exit(1)", "@shop.name", "new int[9]", "#price) * (#quantity"}) {
+    for (String sent : new String[] {"#price.getClass()", "#price = 5", "total = #price", "T(java.lang.System).exit(1)", "@shop.name", "new int[9]", "#price) * (#quantity"}) {
       evaluate(Language.EXPRESSION_DOUBLED, "(" + sent + ") * 1.2").sends("form formula", sent).writes("(", ") * 1.2").byUser().isBlocked(Choice.WRITE_CODE);
     }
   }

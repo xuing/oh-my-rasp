@@ -224,21 +224,21 @@ final class Operand {
     return false;
   }
 
+  /** Whether {@code text} occurs in {@code source} as something of its own, not as a piece of a longer word or path. */
   static boolean standsIn(String source, String text) {
-    return standsIn(source, text, 0);
+    return text.isEmpty() || placeOf(source, text, 0) >= 0;
   }
 
-  /** Whether {@code text} occurs in {@code source} from {@code from} on as something of its own, not as a piece of a longer word or path. */
-  static boolean standsIn(String source, String text, int from) {
-    if (text.isEmpty()) return true;
+  /** Where it does so for the first time from {@code from} on, or -1. */
+  static int placeOf(String source, String text, int from) {
     // A server takes a.jsp/ for a.jsp, so a suffix may stand before a slash.
     boolean suffix = text.charAt(0) == '.';
     for (int at = source.indexOf(text, from); at >= 0; at = source.indexOf(text, at + 1)) {
       int end = at + text.length();
       if ((!Part.isWordCharacter(text.charAt(0)) || separate(source, at - 1))
-          && (!Part.isWordCharacter(text.charAt(text.length() - 1)) || separate(source, end) || suffix && source.charAt(end) == '/')) return true;
+          && (!Part.isWordCharacter(text.charAt(text.length() - 1)) || separate(source, end) || suffix && source.charAt(end) == '/')) return at;
     }
-    return false;
+    return -1;
   }
 
   static boolean separate(String source, int at) {

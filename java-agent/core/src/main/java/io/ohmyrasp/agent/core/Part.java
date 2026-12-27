@@ -17,14 +17,10 @@ import java.util.regex.Pattern;
 public record Part(Author author, int from, int to, String known, String place) {
   /** So many letters do not stand in a row by chance. */
   private static final int SURE = 1 << 4;
-  /** Words, paths and options without a value. */
-  private static final Pattern WORDS = Pattern.compile("[\\w./+:-]++(?: [\\w./+:-]++)*+");
   /** The name of a program, or its path from the directory on where the one that starts it works. */
   private static final Pattern PROGRAM = Pattern.compile("[\\w.][\\w./\\\\-]*+");
   /** What stands between the words of a command, or of a list of them. */
   private static final Pattern BETWEEN_WORDS = Pattern.compile("[\\s'\",\\[]+");
-  /** What stands at the beginning of a script in front of the program that shall read it. */
-  private static final Pattern READ_BY = Pattern.compile("#! ?(?:/[\\w./-]*/env (?:-s )?)?$");
 
   /**
    * Splits {@code text}, which is text number {@code index} of the operation, by author. Every character belongs to the
@@ -71,9 +67,11 @@ public record Part(Author author, int from, int to, String known, String place) 
   }
 
   private static Index.Picks picks(Operation operation, int index) {
+    Mentions mentions = operation.goesOnWith(index) instanceof String next ? new Mentions(next) : null;
     return (text, source, from, to) -> {
       var part = new Part(Author.OUTSIDE, from, to, source.text(), source.place());
-      return !(source.isMessage() && part.isNoise(text)) && operation.mayBePicked(index, text, part);
+      if (source.isMessage() && part.isNoise(text) || mentions != null && mentions.hold(text, part)) return false;
+      return operation.mayBePicked(index, text, part);
     };
   }
 
@@ -219,29 +217,6 @@ public record Part(Author author, int from, int to, String known, String place) 
   }
 
   /**
-   * Whether the author only mentions these words of the command {@code text}, as people do in a sentence, between two others, or
-   * as a script does that says in its first line who shall read it. A command of his may also begin like that one.
-   * Whoever hands over a list of words hands over the one behind them too, with which the command goes on then, there or in its
-   * argument {@code next}, and a program that takes one out of the list takes the first.
-   */
-  boolean isMentioned(String text, String next) {
-    String words = text.substring(from, to).trim();
-    if (!WORDS.matcher(words).matches()) return false;
-    char blank = blank();
-    for (int at = known.indexOf(words), end; at >= 0; at = known.indexOf(words, at + 1)) {
-      if (!Operand.isApart(known, at, words.length()) || READ_BY.matcher(known).region(Math.max(0, at - 64), at).find()) continue;
-      end = at + words.length();
-      boolean isBehindAWord = at > 1 && isWordCharacter(known.charAt(at - 2)) && known.charAt(at - 1) == blank;
-      if (!isBehindAWord && (at > 0 || !words.contains(" ")) || end + 1 >= known.length() || known.charAt(end) != blank) return false;
-      int behind = end + 1;
-      while (behind < known.length() && known.charAt(behind) > ' ' && known.charAt(behind) != blank && "\"<&".indexOf(known.charAt(behind)) < 0) behind++;
-      String word = known.substring(end + 1, behind);
-      if (Operand.standsIn(text, word, to) || Operand.standsIn(Index.fold(next), word, 0)) return false;
-    }
-    return true;
-  }
-
-  /**
    * Whether this is the name of a program in {@code text} by chance. Who chose the program brought its arguments too, and
    * {@code next} is the first one. In a sentence it stands right beside the name. When the name is a value by itself, the argument
    * is another one, wherever that stands.
@@ -257,7 +232,7 @@ public record Part(Author author, int from, int to, String known, String place) 
   }
 
   /** What stands between the words of the author. An address and a form have no blanks as they are sent, and a plus sign for each. */
-  private char blank() {
+  char blank() {
     return known.indexOf(' ') < 0 ? '+' : ' ';
   }
 
@@ -282,7 +257,11 @@ public record Part(Author author, int from, int to, String known, String place) 
 
   /** Whether nothing but space stands beside this in {@code text}. */
   boolean isAllOf(String text) {
-    return text.substring(0, from).isBlank() && text.substring(to).isBlank();
+    int first = from;
+    int last = to;
+    while (first > 0 && Character.isWhitespace(text.charAt(first - 1))) first--;
+    while (last < text.length() && Character.isWhitespace(text.charAt(last))) last++;
+    return first == 0 && last == text.length();
   }
 
   /** Whether nothing but space stands beside this on its lines of {@code text}. */

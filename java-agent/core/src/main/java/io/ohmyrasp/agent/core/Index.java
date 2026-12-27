@@ -97,6 +97,8 @@ public final class Index {
   private static final int PLACES = 1 << 5;
   /** Whoever sends a script with more lines answers for all of it. */
   private static final int LINES = 1 << 10;
+  /** To read so much again takes longer than to keep what was read. */
+  private static final int MUCH = 1 << 12;
   /** Two dots may also stand in a name, or at the end of a sentence. */
   private static final Pattern STEP_UP = Pattern.compile("(?<![\\w.])\\.\\.(?![\\w.])");
   /** Without one of these a text only says something, wherever in a page it ends up. */
@@ -143,6 +145,7 @@ public final class Index {
   private long[] stretches = new long[16];
   private int read;
   private long characters;
+  private int longest;
   /** The values that the client sent as such and that begin like a statement. */
   private final List<Draft> statements = new ArrayList<>();
   /** For each value that stands behind the steps of a path that goes up, that path. */
@@ -152,6 +155,8 @@ public final class Index {
   private final BitSet holders = new BitSet();
   private boolean goesUp;
   private boolean namesFiles;
+  /** What {@link #readAgain} has read, by where that stands. */
+  private final Map<List<Integer>, Index> readAgain = new ConcurrentHashMap<>();
 
   // What was sent.
 
@@ -184,6 +189,7 @@ public final class Index {
     origins.add(origin);
     if (add(number, 0, input.text().length(), isOwn)) {
       characters += input.text().length();
+      longest = Math.max(longest, input.text().length());
       return number;
     }
     texts.remove(number);
@@ -519,30 +525,40 @@ public final class Index {
   }
 
   private void addTo(Cleaned all, int value) {
-    all.add(sourceOf(value), begin(value), begin(value) + length(value), documents.get(value), (int) (values[value] >>> 44));
+    all.add(sourceOf(value), begin(value), begin(value) + length(value), documents.get(value), own.get(value), (int) (values[value] >>> 44));
   }
 
   /** From where in what was sent it comes in the end: the number of a text, and where in it. */
-  int[] root(int[] origin) {
+  List<Integer> root(int[] origin) {
     int[] root = origin;
     while (origins.get(root[0]) instanceof int[] made) root = made;
-    return root;
+    return List.of(root[0], root[1], root[2]);
   }
 
-  /**
-   * How far a value reaches in {@code text} that begins at each place or before it, when a program reads what was sent at {@code root} and
-   * changes nothing of it.
-   */
-  int[] reach(String text, int[] root) {
-    Input source = sent.get(root[0]);
+  /** What a program finds that reads by itself what was sent at {@code root}. Much is read once, because many operations may ask for the same. */
+  Index readAgain(List<Integer> root) {
+    return root.get(2) - root.get(1) < MUCH ? alone(root) : readAgain.computeIfAbsent(root, this::alone);
+  }
+
+  private Index alone(List<Integer> root) {
+    Input source = sent.get(root.get(0));
     var written = new Written();
-    written.add(source.place(), source.text().substring(root[1], root[2]));
-    Index alone = written.all();
+    written.add(source.place(), source.text().substring(root.get(1), root.get(2)));
+    return written.all();
+  }
+
+  /** How long the longest text is. */
+  int longest() {
+    return longest;
+  }
+
+  /** How far something reaches in {@code text} that was sent as such and begins at each place or before it. */
+  int[] reach(String text) {
     var reach = new int[text.length()];
     // At each place the longest one comes first.
-    alone.search(text, (value, from, length) -> {
-      if (alone.isSent(value)) reach[from] = from + length;
-      return alone.isSent(value);
+    search(text, (value, from, length) -> {
+      if (isSent(value)) reach[from] = from + length;
+      return isSent(value);
     });
     for (int i = 1; i < reach.length; i++) reach[i] = Math.max(reach[i], reach[i - 1]);
     return reach;

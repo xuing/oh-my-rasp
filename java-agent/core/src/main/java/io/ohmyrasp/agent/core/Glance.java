@@ -236,11 +236,8 @@ public final class Glance implements Taker {
       isInside = InBase64.isLetter(c);
       if (!begins) continue;
       var packed = new InBase64(text, at);
-      boolean mayBeText = packed.mayBeText();
-      if (!room.spend(packed.size())) hide();
-      if (!mayBeText || isHidden) continue;
-      List<String> texts = packed.texts();
-      if (texts == null) hide();
+      List<String> texts = packed.mayBeText() ? packed.texts() : List.of();
+      if (!room.spend(packed.size()) || texts == null) hide();
       else for (String plain : texts) decode(place, text, plain, decoded);
     }
   }

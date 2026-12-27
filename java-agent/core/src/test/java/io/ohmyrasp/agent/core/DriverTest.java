@@ -48,11 +48,20 @@ class DriverTest {
     }
   }
 
+  /** Who writes the whole value of such an option decides as much as who writes its name, however many blanks he puts in front. */
+  @Test
+  void theValueAloneSaysWhatRuns() {
+    for (String value : new String[] {"RUNSCRIPT FROM 'a.sql'", " ".repeat(2_000) + "RUNSCRIPT FROM 'a.sql'"}) {
+      database("jdbc:h2:mem:shop;INIT=" + value + ";MODE=MySQL").sends("form script", value).isBlocked(Choice.LOAD_CODE);
+    }
+    database("jdbc:h2:mem:shop;INIT=SET SCHEMA \"red tea\";MODE=MySQL").sends("form shop", "red tea").isAllowed();
+  }
+
   /** Each of these signs may end a name, and what stands behind it is a value up to the very end. */
   @Test
   void aThousandSettingsInOneAnotherTakeNoTime() {
-    String url = "a=".repeat(16_000);
-    IndexTest.assertQuick("16,000 settings", () -> database(url).sends("form url", url).isAllowed());
+    String url = "a=".repeat(300_000);
+    IndexTest.assertQuick("300,000 settings", () -> database(url).sends("form url", url).isAllowed());
   }
 
   /** Some letters are two when they are written small. What stands behind them is still found where it is. */

@@ -391,7 +391,7 @@ class WrittenTest {
   @Test
   void nobodyCanMakeUsReadTheSameOverAndOver() {
     int size = 1 << 20;
-    for (String text : List.of("'" + "\\'".repeat(size / 2), "\n".repeat(size) + "=", "[" + "\"<![CDATA[=\",".repeat(size / 20) + "x".repeat(size / 2), "'\"".repeat(size / 2),
+    for (String text : List.of("'" + "\\'".repeat(size / 2), "\n".repeat(size) + "=", "[" + "\"<![CDATA[=\",".repeat(size / 20) + "x".repeat(size / 2), "'\"".repeat(size / 2), "<!--a>".repeat(size / 6),
         "\"" + "\\\"".repeat(size / 2),
         "%25".repeat(size / 3), "<".repeat(size), "a=\n".repeat(size / 3), "\"\"".repeat(size / 2), "../".repeat(size / 3), "&#39;".repeat(size / 5))) {
       IndexTest.assertQuick(text.substring(0, 12), () -> body(text));

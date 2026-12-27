@@ -45,6 +45,9 @@ final class Places {
    */
   private static final Pattern FROM_ROOT = Pattern.compile("/(?:(?<![\\p{L}\\p{Nd}_.~)}/:-]/)|(?<=\\p{L}:/)(?<!(?:https?|wss?):/))/*+(?! )[^<>|:/]++/");
 
+  /** Whether a path is an address on another machine. A long one is asked for each of its pieces. */
+  private static final Recent<String, Boolean> HAS_HOST = new Recent<>(path -> !Address.host(path).isEmpty());
+
   private Places() {}
 
   static boolean isPrivate(String path) {
@@ -148,7 +151,7 @@ final class Places {
   /** Whether a stretch of a path only leads from the root to a directory above the file or into the middle of a name, or only climbs. */
   static boolean isAbove(String path, int from, int to) {
     boolean goesOn = isDirectory(path, to) || to < path.length() && Part.isWordCharacter(path.charAt(to));
-    return goesOn && (isAbsolute(path.substring(from, to)) || Written.countWords(path, from, to) == 0) && Address.host(path).isEmpty();
+    return goesOn && (isAbsolute(path.substring(from, to)) || Written.countWords(path, from, to) == 0) && !HAS_HOST.of(path);
   }
 
   /** Whether a stretch of a path goes above the place it starts from. Two dots may be the end of a longer name. */

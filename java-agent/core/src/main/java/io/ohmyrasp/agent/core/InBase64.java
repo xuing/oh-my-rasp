@@ -46,15 +46,16 @@ final class InBase64 {
     return c < 128 && VALUES[c] >= 0 && VALUES[c] < 62;
   }
 
+  /** Whether it goes on there. An equals sign stands only behind the last letter. */
   private boolean hasMore() {
-    char c = at < text.length() ? text.charAt(at) : '~';
-    return c <= ' ' || c == '=' || c < 128 && VALUES[c] >= 0;
+    char c = at < text.length() ? text.charAt(at) : '=';
+    return c <= ' ' || c < 128 && VALUES[c] >= 0;
   }
 
   /** Takes the next character. @return whether it was the last letter of a byte */
   private boolean read() {
     char c = text.charAt(at++);
-    if (c <= ' ' || c == '=') return false;
+    if (c <= ' ') return false;
     bits = bits << 6 | VALUES[c];
     int place = letters++ % 4;
     if (place == 0) return false;
@@ -83,7 +84,7 @@ final class InBase64 {
     return Decoded.mayBePacked(first >> 8, first & 0xFF, count);
   }
 
-  /** How many characters were read. */
+  /** How many characters were read so far. */
   int size() {
     return at - from;
   }
@@ -99,6 +100,7 @@ final class InBase64 {
       bytes[all.count - 1] = all.last;
       if (all.mayEnd()) ends.add(all.count);
     }
+    at = all.at;
     var texts = new ArrayList<String>();
     int others = 0;
     for (int i = ends.size() - 1; i >= 0; i--) {

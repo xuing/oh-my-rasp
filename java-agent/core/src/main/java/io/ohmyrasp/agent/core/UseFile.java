@@ -222,8 +222,8 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
 
   /** Who writes about a script in a sentence did not write it. */
   @Override
-  public boolean mayBePicked(int index, String text, Part part) {
-    return !(isCode(index) && part.isMentioned(text, "")) && Operation.super.mayBePicked(index, text, part);
+  public String goesOnWith(int index) {
+    return isCode(index) ? "" : null;
   }
 
   @Override

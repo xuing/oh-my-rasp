@@ -9,12 +9,12 @@ import java.util.List;
  * runs nothing of a script that is broken. People who look for a line of a script send code, too: they look for
  * {@code window.print();} and {@code var self = this;}, and the page may say that itself.
  */
-record PageScript(Tokens tokens, Part part) {
+record PageScript(Tokens tokens, Part part, boolean isAll) {
   private static final List<String> DECLARATIONS = List.of("var", "let", "const");
 
   /** Whether {@code part} makes a browser do something that reads {@code text} as a script. */
   static boolean runs(String text, Part part) {
-    return new PageScript(Tokens.of(text, Language.PAGE), part).runs();
+    return new PageScript(Tokens.of(text, Language.PAGE), part, part.isAllOf(text)).runs();
   }
 
   private boolean runs() {
@@ -61,7 +61,7 @@ record PageScript(Tokens tokens, Part part) {
     return switch (sign) {
       case '(' -> isCall;
       case '@', '#', ';' -> part.covers(token.from(), after.to());
-      case '=' -> i > 0 && !tokens.isComparison(token.from()) && part.covers(before.from(), token.to()) && (part.isAllOf(tokens.text()) || !tokens.isName(i - 1)
+      case '=' -> i > 0 && !tokens.isComparison(token.from()) && part.covers(before.from(), token.to()) && (isAll || !tokens.isName(i - 1)
           || part.covers(token.from(), after.from() + 1) && !(isSearch && isLookedFor(i, first, after)));
       default -> false;
     };

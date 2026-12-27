@@ -678,6 +678,18 @@ class StartTest {
     start("echo", "Hello").sends("form", "note=echo&name=Hello").byStranger().isBlocked(Choice.START_PROGRAM);
   }
 
+  /** A long text may mention a program as often as it likes. Whoever hands over its name by itself as well has named it. */
+  @Test
+  void aProgramMayBeMentionedThousandsOfTimes() {
+    String text = "an id tag, ".repeat(2_000);
+    start("id").sends("form text", text).byUser().isAllowed();
+    start("id").sends("form text", text + "id").byUser().isBlocked(Choice.START_PROGRAM);
+    // With each of them another word may stand there.
+    var words = new StringBuilder();
+    for (int i = 0; i < 100_000; i++) words.append("an id tag").append(i).append(' ');
+    IndexTest.assertQuick("100,000 words", () -> start("sh", "-c", "id; ".repeat(5_000)).sends("form text", words + "and so on").serving().writes("sh", "-c", "id; ".repeat(5_000)).isAllowed());
+  }
+
   /** Many programs have a name of one letter. The program's own code names it, or the client does. */
   @Test
   void aProgramMayHaveANameOfOneLetter() {

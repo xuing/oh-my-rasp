@@ -69,6 +69,19 @@ class AnyTextTest {
     }
   }
 
+  /** So may a word that is made of signs, such as the directory above, and a script may set as many things as it likes. */
+  @Test
+  void aWordOfSignsMayBeRepeatedAsOftenAsSomebodyLikes() {
+    for (String unit : List.of(".. ", "// ", "- - ", "..|")) {
+      String text = unit.repeat((1 << 15) / unit.length());
+      assertQuick("words such as " + unit, () -> assertNotNull(Seen.start("sh", "-c", "cat " + text).sends("query name", text).judged()));
+    }
+    String sent = "x=1,".repeat(200_000);
+    for (Seen seen : List.of(Seen.script(" ".repeat(400_000) + sent + "z=0"), Seen.show("<script>" + " ".repeat(400_000) + sent + "z=0</script>"))) {
+      assertQuick("200,000 settings", () -> assertNotNull(seen.sends("query name", sent).judged()));
+    }
+  }
+
   /** A shell makes one word of all that touches, however many quotes there are. */
   @Test
   void aWordMayHaveManyPieces() {

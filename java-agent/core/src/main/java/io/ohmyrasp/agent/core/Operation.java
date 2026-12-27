@@ -79,6 +79,11 @@ public sealed interface Operation permits Start, Query, Evaluate, UseFile, Conne
     return line >= 0 && Written.countWords(text, line, part.to()) > 1;
   }
 
+  /** What the command goes on with behind text number {@code index}, or null when that is none and no sentence mentions it. */
+  default String goesOnWith(int index) {
+    return null;
+  }
+
   /**
    * Whether text number {@code index} is one word that says by itself what happens. A word such as {@code id} is in the code
    * of most programs, so it counts as the program's own only when a method that is running holds it.

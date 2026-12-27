@@ -72,7 +72,7 @@ Lexer.inWord: without '(' in "{(@*#?$!-'\""
 Index.findEach: edge of text.length() < 2
 
 == Nothing stands behind it in his text, and nothing is found everywhere.
-Part.isMentioned: edge of end + 1 >= known.length()
+Mentions.reach: edge of end + 1 >= known.length()
 
 == No word goes on in front of the part, so the loop stops there either way.
 Part.sent: edge of to > from
@@ -84,7 +84,7 @@ Part.touches: edge of this.from < to
 Commands.decidedBy: edge of read.length() > 1
 
 == They are equal for a blank, and then the next question is whether it is one.
-Part.isMentioned: edge of known.charAt(behind) > ' '
+Mentions.reach: edge of known.charAt(to) > ' '
 
 == Without its ending a path counts only where the file's own ends, and nobody asks there whether that is a directory.
 Index.addClimb: not isSent (2)

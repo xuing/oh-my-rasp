@@ -403,6 +403,7 @@ public final class Written implements Taker {
   private void addMarkup(Piece piece) {
     String text = piece.text;
     boolean isOpen = false;
+    int remark = 0; // where the next one ends, or -1 when none does any more, so that nobody looks again
     for (int at = piece.from; at < piece.to; ) {
       int tag = piece.next('<', at);
       while (tag < piece.to && !isMarkup(text, tag)) tag = piece.next('<', tag + 1);
@@ -415,8 +416,9 @@ public final class Written implements Taker {
         continue;
       }
       // An apostrophe in a remark begins no value.
-      int remark = text.startsWith("<!--", tag) ? text.indexOf("-->", tag + 2) : -1;
-      if (remark != -1 && remark < piece.to) {
+      boolean isRemark = text.startsWith("<!--", tag);
+      if (isRemark && remark != -1) remark = text.indexOf("-->", Math.max(remark, tag + 2));
+      if (isRemark && remark != -1 && remark < piece.to) {
         addTrimmed(piece, Math.min(tag + 4, remark), remark, piece.isOwn);
         at = remark + 3;
         continue;

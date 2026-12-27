@@ -1380,6 +1380,8 @@ class JudgeTest {
       all.get().forEach(each -> each.byStranger().isNotBlamedOn(text));
       all.get().forEach(each -> each.byUser().isNotBlamedOn(text));
       start("hostname").byStranger().isNotBlamedOn("My hostname is not in the list");
+      start("sh", "-c", "touch report.txt 'kim'").byStranger().isNotBlamedOn("now touch report.txt and then");
+      write("/srv/shop/a.sh", UseFile.Kept.TO_RUN, "cd /srv\njava -jar app.jar\n").sends("form text", "Please use cd /srv and java -jar app.jar in a shell").byStranger().isAllowed();
       start("id").byStranger().isNotBlamedOn("The video gives me an idea, and its id is 7");
     }
 
@@ -1393,6 +1395,8 @@ class JudgeTest {
       for (String sent : List.of("hostname", "hostname and more", "run hostname", "<c>hostname</c>", "c: hostname now", "{\"c\": \"hostname\"}", "{c: hostname, d: 1}", "- hostname\n- a")) {
         start("hostname").sends("body", sent).byStranger().isBlocked(Choice.START_PROGRAM);
       }
+      // Here the command goes on as his text does, only with quotes.
+      start("sh", "-c", "touch report.txt 'kim'").sends("form job", "now touch report.txt kim then").byStranger().isBlocked(Choice.RUN_SCRIPT);
       // A program that is talked to picks out what it is about. Signs of a shell are no words, nor is an option with what it runs.
       start("sh", "-c", "ping -c 1 192.0.2.7;id").writes("sh", "-c", "ping -c 1 ").sends("form text", "please ping 192.0.2.7;id now").isBlocked(Choice.COMMAND_GRAMMAR);
       start("git", "clone", "--upload-pack=/tmp/x").writes("git", "clone").sends("form text", "please clone --upload-pack=/tmp/x now").isBlocked(Choice.COMMAND_GRAMMAR);

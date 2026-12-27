@@ -81,7 +81,7 @@ public record Evaluate(String text, Language language) implements Operation {
 
   /** Whether the part calls nobody and sets nothing, and only names variables of the program, as in {@code #price * #quantity}. */
   private boolean onlyReads(Tokens tokens, Part part) {
-    for (int i : tokens.in(part)) if (!tokens.is(i, '#') && makesCode(tokens, i, part)) return false;
+    for (int i : tokens.in(part)) if (!tokens.is(i, '#') && makesCode(tokens, i, part, true)) return false;
     return true;
   }
 
@@ -120,15 +120,18 @@ public record Evaluate(String text, Language language) implements Operation {
 
   private boolean makesCode(Tokens tokens, Part part) {
     if (tokens.insideOne(part.from(), part.to())) return false;
-    for (int i : tokens.in(part)) if (makesCode(tokens, i, part)) return true;
+    boolean isAll = part.isAllOf(text);
+    for (int i : tokens.in(part)) if (makesCode(tokens, i, part, isAll)) return true;
     return false;
   }
 
   /**
    * Whether token number {@code i} makes the text a program and the part wrote it, together with the word it goes with. A
    * browser that calls itself {@code (build 129390)} did not write the call {@code start(build)}.
+   *
+   * @param isAll whether the part is all of the text
    */
-  private boolean makesCode(Tokens tokens, int i, Part part) {
+  private boolean makesCode(Tokens tokens, int i, Part part, boolean isAll) {
     Token token = tokens.list().get(i);
     Token before = i == 0 ? token : tokens.list().get(i - 1);
     Token after = i + 1 == tokens.list().size() ? token : tokens.list().get(i + 1);
@@ -147,7 +150,7 @@ public record Evaluate(String text, Language language) implements Operation {
       // Many programs begin with the same imports, and these run nothing.
       case ';' -> part.covers(token.from(), after.to()) && !tokens.is(after, "import");
       // A page that is asked for with size=20 did not write the size=20 of a script.
-      case '=' -> !tokens.isComparison(token.from()) && part.covers(before.from(), token.to()) && (part.isAllOf(text) || !isPlain(tokens, i - 1));
+      case '=' -> !tokens.isComparison(token.from()) && part.covers(before.from(), token.to()) && (isAll || !isPlain(tokens, i - 1));
       default -> false;
     };
   }

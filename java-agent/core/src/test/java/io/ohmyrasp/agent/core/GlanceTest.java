@@ -480,7 +480,7 @@ class GlanceTest {
   @Test
   @Tag("thorough")
   void itTakesNoLongerThanTheTextIsLong() {
-    for (String again : List.of("a/", "a-", "%25", "\\\\", "&#38;", "'a", "YWJj", "eyJ.", "1.", "::", "\uFF0E\u3002", "a b", "<a>", "http://a.b/", "{\"a\":")) {
+    for (String again : List.of("a/", "a-", "%25", "\\\\", "&#38;", "'a", "YWJj", "YWJj-", "ax=1", "x=1or", "eyJ.", "1.", "::", "\uFF0E\u3002", "a b", "<a>", "http://a.b/", "{\"a\":")) {
       String text = again.repeat(1_000_000 / again.length());
       for (String place : List.of("body", "query", "message", "path")) {
         for (Glance.For sought : Glance.For.values()) assertTimeoutPreemptively(Duration.ofSeconds(4), () -> new Glance(sought).add(place, text), again + " in " + place + " for " + sought);
