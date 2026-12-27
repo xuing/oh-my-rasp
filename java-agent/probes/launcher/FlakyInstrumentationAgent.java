@@ -1,3 +1,4 @@
+import java.io.PrintStream;
 import java.lang.instrument.Instrumentation;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
@@ -8,25 +9,31 @@ import java.util.IdentityHashMap;
 import java.util.Set;
 
 /**
- * A probe agent that starts the agent JAR on the class path through its entry class, with an Instrumentation that
- * works until the agent has registered its transformer and rewritten a loaded class, and then throws. The start
- * must undo itself. It prints how many transformers were added and how many of them are still registered, how many
- * classes were rewritten and how many of them were given back their own bytecode, the agent threads left, and
- * whether the hooks are on.
+ * A probe agent that starts the agent JAR on the class path through its entry class, with a standard error that throws
+ * when the agent says that it has started. By then it has registered its transformer and rewritten the loaded classes.
+ * The start must undo itself. It prints how many transformers were added and how many of them are still registered,
+ * whether some classes were rewritten and the same ones got their own bytecode back, the agent threads left, and whether
+ * the hooks are on.
  */
 public class FlakyInstrumentationAgent {
   public static void premain(String agentArgs, final Instrumentation real) throws Exception {
     final int[] added = new int[1];
     final Set<Object> registered = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
-    final int[] rewritten = new int[1];
-    final int[] restored = new int[1];
+    final Set<Object> rewritten = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
+    final Set<Object> restored = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
+    System.setErr(new PrintStream(System.err, true) {
+      @Override public void println(String line) {
+        if (line.startsWith("[OHMYRASP] agent started")) {
+          System.setErr(new PrintStream(out, true));
+          throw new IllegalStateException("the probe stops the start after it rewrote classes");
+        }
+        super.println(line);
+      }
+    });
     Instrumentation flaky = (Instrumentation) Proxy.newProxyInstance(FlakyInstrumentationAgent.class.getClassLoader(),
         new Class<?>[] {Instrumentation.class}, new InvocationHandler() {
           public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
             String name = method.getName();
-            if (name.equals("isModifiableClass") && rewritten[0] == 1) {
-              throw new IllegalStateException("the probe stops the start after one rewritten class");
-            }
             Object result;
             try {
               result = method.invoke(real, args);
@@ -39,7 +46,7 @@ public class FlakyInstrumentationAgent {
             } else if (name.equals("removeTransformer")) {
               registered.remove(args[0]);
             } else if (name.equals("retransformClasses")) {
-              (registered.isEmpty() ? restored : rewritten)[0]++;
+              Collections.addAll(registered.isEmpty() ? restored : rewritten, (Object[]) args[0]);
             }
             return result;
           }
@@ -49,7 +56,7 @@ public class FlakyInstrumentationAgent {
         .getMethod("premain", String.class, Instrumentation.class).invoke(null, "", flaky);
     Object active = Class.forName("io.ohmyrasp.agent.hook.HookActivation", false, null).getMethod("active").invoke(null);
     System.out.println("flaky: transformers added=" + added[0] + " left=" + registered.size() + ", classes rewritten="
-        + rewritten[0] + " restored=" + restored[0] + ", threads left=" + threadsLeft() + ", hooks active=" + active);
+        + !rewritten.isEmpty() + " restored=" + rewritten.equals(restored) + ", threads left=" + threadsLeft() + ", hooks active=" + active);
   }
 
   /** The agent threads still alive two seconds after the start failed: a stopped worker needs a moment to end. */
