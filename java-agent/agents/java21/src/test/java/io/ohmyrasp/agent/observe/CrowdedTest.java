@@ -12,6 +12,7 @@ import io.ohmyrasp.agent.core.Load;
 import io.ohmyrasp.agent.core.Operation;
 import io.ohmyrasp.agent.core.Request.Caller;
 import io.ohmyrasp.agent.core.Start;
+import io.ohmyrasp.agent.fake.FakeRequest;
 import io.ohmyrasp.agent.model.RequestContext;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -298,6 +299,33 @@ class CrowdedTest {
     Arrivals.goOn(null);
     Arrivals.known(client.client, "/jobs", Caller.LET_IN);
     assertEquals(Caller.LET_IN, jobs.caller());
+  }
+
+  /** A client may send two requests at once, and the program finds out who sent the first one when both are here. */
+  @Test
+  void ofTwoRequestsThatComeAtOnceEachHasALoginOfItsOwn() {
+    new Accepted("192.0.2.77", 4711).receives("GET /first?name=tea HTTP/1.1\r\nHost: shop\r\n\r\nGET /second?name=tea HTTP/1.1\r\nHost: shop\r\n\r\n");
+    for (String page : List.of("/first", "/second")) assertEquals(page, Arrivals.served(FakeRequest.get(page + "?name=tea").from("192.0.2.77", 4711)).context().uri());
+    // The program may have handed it on to another page.
+    assertEquals("/second", Arrivals.served(FakeRequest.get("/third").from("192.0.2.77", 4711)).context().uri());
+  }
+
+  /** A client may send very many short messages through one socket. Each is read once, and not again and again because more of it might come. */
+  @Test
+  void aMessageThatIsOverIsReadOnce() {
+    var client = new Accepted("192.0.2.78", 4712);
+    client.receives("GET /chat HTTP/1.1\r\nHost: shop\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n");
+    for (int i = 0; i < 200; i++) {
+      byte[] text = ("message " + i).getBytes(StandardCharsets.UTF_8);
+      byte[] frame = new byte[2 + text.length];
+      frame[0] = (byte) 0x81;
+      frame[1] = (byte) text.length;
+      System.arraycopy(text, 0, frame, 2, text.length);
+      client.receives(frame);
+      Arrival message = Arrivals.here();
+      assertNull(behind(new Start(List.of("/opt/of-the-program-" + i), List.of(), null)));
+      assertTrue(Together.isRead(message), "message " + i);
+    }
   }
 
   /** What a program puts around its sockets may have locks, and whoever holds one may be about to read from the same connection. */

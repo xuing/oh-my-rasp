@@ -42,7 +42,7 @@ final class Inputs extends Sent {
     private Map<String, List<String>> parameters = Map.of();
     private boolean hasBegun;
     private RequestBodySnapshot body;
-    private int answers;
+    private int heard;
     private int openedBefore;
 
     Listener(Taker taker) {
@@ -52,13 +52,14 @@ final class Inputs extends Sent {
     void goOn() {
       Map<String, List<String>> before = parameters;
       parameters = context.parameters();
-      for (Map.Entry<String, List<String>> each : parameters.entrySet()) if (before.get(each.getKey()) != each.getValue()) taker.addParameter(each.getKey(), each.getValue());
+      for (Map.Entry<String, List<String>> each : (parameters == before ? Map.<String, List<String>>of() : parameters).entrySet()) {
+        if (before.get(each.getKey()) != each.getValue()) taker.addParameter(each.getKey(), each.getValue());
+      }
       if (!hasBegun) addHead(taker, context.headers(), asked("request_uri", context.uri()), asked("query_string", context.query()));
       hasBegun = true;
       List<RequestBodySnapshot> pieces = context.bodyPieces();
       for (int i = body == null ? 0 : pieces.lastIndexOf(body) + 1; i < pieces.size(); i++) addBody(taker, body = pieces.get(i), context.headers().get("content-type"));
-      if (answers != Answers.size()) Answers.addTo(taker, context);
-      answers = Answers.size();
+      for (List<Answers.Piece> said = Answers.pieces(context); heard < said.size(); heard++) taker.add("answer of " + said.get(heard).host(), said.get(heard).text());
       while (openedBefore < opened.size()) taker.add("decrypted", opened.get(openedBefore++));
     }
   }

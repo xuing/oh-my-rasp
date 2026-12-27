@@ -144,7 +144,7 @@ public final class Written implements Taker {
 
   private void lookInto(String place, int number, String text, int from, int to, int depth, int decoded, boolean isOwn) {
     int kinds = Kinds.in(text, from, to);
-    if (!Kinds.isPlain(kinds) || Kinds.mayBeBase64(kinds) || Kinds.mayBeHost(kinds) || isToken(text, from)) waiting.add(new Piece(place, number, text, from, to, kinds, depth, decoded, isOwn));
+    if (!Kinds.isPlain(kinds) || Kinds.mayBeBase64(kinds) || Kinds.mayBeHost(kinds) || isToken(text, from, to)) waiting.add(new Piece(place, number, text, from, to, kinds, depth, decoded, isOwn));
   }
 
   // Taking it apart.
@@ -199,12 +199,14 @@ public final class Written implements Taker {
     if (piece.has(Kinds.BACKSLASH)) addDecoded(piece, Decoded.unicode(piece.value()));
     if (piece.has(Kinds.AMPERSAND)) addDecoded(piece, Decoded.entities(piece.value()));
     if (Kinds.mayBeBase64(piece.kinds)) addDecoded(piece, Decoded.base64(piece.value()));
-    if (isToken(piece.text, piece.from)) for (String part : piece.value().split("\\.")) addDecoded(piece, Decoded.base64(part));
+    if (isToken(piece.text, piece.from, piece.to)) for (String part : piece.value().split("\\.")) addDecoded(piece, Decoded.base64(part));
   }
 
   /** Whether documents in Base64 begin here, with a dot between them. The first one begins with a brace and a quote. */
-  private static boolean isToken(String text, int from) {
-    return text.startsWith("eyJ", from) && text.indexOf('.', from) > 0;
+  private static boolean isToken(String text, int from, int to) {
+    int dot = text.startsWith("eyJ", from) ? from : to;
+    while (dot < to && text.charAt(dot) != '.') dot++;
+    return dot < to;
   }
 
   private void addDecoded(Piece piece, String text) {
@@ -347,7 +349,7 @@ public final class Written implements Taker {
       while (end < piece.to && piece.text.charAt(end) != '\n' && piece.text.charAt(end) != '\r') end++;
       if (equals < line) equals = piece.next('=', line);
       int from = line;
-      int to = equals;
+      int to = Math.min(equals, end);
       while (from < to && piece.text.charAt(from) <= ' ') from++;
       while (from < to && piece.text.charAt(to - 1) <= ' ') to--;
       if (equals < end && from < to && Kinds.isPlain(Kinds.in(piece.text, from, to))) addCut(piece, equals + 1, end);

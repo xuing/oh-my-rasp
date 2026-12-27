@@ -39,6 +39,7 @@ final class Grpc implements Envelope {
         ByteBuffer part = Arrivals.cut(piece, left);
         left -= part.remaining();
         message.now().add(part);
+        if (left == 0) message.finish();
         continue;
       }
       start[known++] = piece.get();

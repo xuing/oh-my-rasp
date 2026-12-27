@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import example.Tools;
+import io.ohmyrasp.agent.core.Index;
 import io.ohmyrasp.agent.fake.FakeApplication;
 import io.ohmyrasp.agent.fake.FakeRequest;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
@@ -11,6 +12,7 @@ import io.ohmyrasp.agent.hook.ProgramTest;
 import java.lang.ref.Reference;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -59,6 +61,34 @@ class SurroundingsTest extends ProgramTest {
         refused(() -> OhMyRaspHooks.beforeRead(Path.of("/etc/passwd")));
       });
     }
+  }
+
+  /** A program may read an answer bit by bit and do something for each. We keep some times as much as the server said, and not all of it again for each bit. */
+  @Test
+  void aLongAnswerTakesNoMoreRoomThanSomeTimesItsLength() throws Exception {
+    var connection = new URLConnection(URI.create("http://192.0.2.9/jobs").toURL()) {
+      @Override
+      public void connect() {}
+    };
+    var answer = new StringBuilder();
+    for (int i = 0; answer.length() < 250_000; i++) answer.append("line ").append(i).append(" of the plan\n");
+    String script = "import os\n" + "os.remove('/srv/a')\n".repeat(150);
+    answer.append(script);
+    byte[] bytes = answer.toString().getBytes(StandardCharsets.UTF_8);
+    serve(FakeRequest.get("/fetch?from=http://192.0.2.9/jobs"), () -> {
+      var stream = new Object();
+      OhMyRaspHooks.afterAnswer(stream, connection);
+      for (int at = 0; at < bytes.length; at += 64) {
+        OhMyRaspHooks.afterAnswerRead(Math.min(64, bytes.length - at), stream, bytes, at);
+        allowed(() -> OhMyRaspHooks.beforeRead("/srv/plans/a.txt"));
+      }
+      Index kept = Inputs.of(OhMyRaspHooks.currentRequest()).index();
+      long size = kept.sent().stream().mapToLong(input -> input.text().length()).sum();
+      assertTrue(size < 40L * bytes.length, size + " letters for " + bytes.length);
+      assertTrue(kept.holds("line 7 of the plan", false) && kept.holds("os.remove('/srv/a')", false));
+      OhMyRaspHooks.afterAnswerRead(-1, stream, bytes, 0);
+      assertTrue(Inputs.of(OhMyRaspHooks.currentRequest()).index().holds(script, false), "all of it is there at the end");
+    });
   }
 
   // ---- Its files ----

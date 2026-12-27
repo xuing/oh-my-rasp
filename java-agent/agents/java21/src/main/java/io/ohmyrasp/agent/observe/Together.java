@@ -167,6 +167,11 @@ final class Together {
     }
   }
 
+  /** Whether all that {@code message} says is with what the others say. */
+  static boolean isRead(Arrival message) {
+    return TEXTS.last.get() instanceof Part part && message.isIn(part);
+  }
+
   /** How many parts there were so far. */
   static int made() {
     return NUMBERS.get();

@@ -139,9 +139,11 @@ final class WebSocket implements Envelope {
     known = 0;
     needed = 2;
     int kind = start[0] & 15;
+    if (word != null) word.finish();
     if (kind == CLOSE) close();
     if (kind >= CLOSE || start[0] >= 0) return;
     if (isPacked) unpack(END);
+    message.finish();
     message = null;
   }
 

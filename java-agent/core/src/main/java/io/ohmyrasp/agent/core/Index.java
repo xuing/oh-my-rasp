@@ -284,7 +284,7 @@ public final class Index {
     }
     if (!fresh.isEmpty()) Arrays.fill(glances, null);
     fresh.clear();
-    if (characters / 16 > stretches.length) {
+    if (characters / 16 > stretches.length && stretches.length <= 1 << 20) {
       stretches = new long[Integer.highestOneBit((int) Math.min(characters / 16, 1 << 20)) << 1];
       read = 0;
     }

@@ -70,7 +70,8 @@ record PageScript(Tokens tokens, Part part) {
   /** Whether code begins in that stretch of a text between backquotes. A backslash takes away what the sign behind it means. */
   private boolean hasCode(Token literal, int from, int to) {
     String text = tokens.text();
-    for (int at = text.indexOf("${", from); at >= 0 && at + 1 < to; at = text.indexOf("${", at + 1)) {
+    for (int at = from; at + 1 < to; at++) {
+      if (!text.startsWith("${", at)) continue;
       int before = at;
       while (before > literal.from() && text.charAt(before - 1) == '\\') before--;
       if ((at - before) % 2 == 0) return true;

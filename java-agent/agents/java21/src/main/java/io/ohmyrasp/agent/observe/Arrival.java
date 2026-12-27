@@ -42,8 +42,9 @@ final class Arrival extends Sent {
   /** How long to wait for the thread that serves this, and for one that does nothing meanwhile. It may wait for us. */
   private static final long PATIENCE = 1_000_000_000L;
   private static final long LITTLE_PATIENCE = 50_000_000L;
-  /** All that can speak for a message being a request that a servlet container names. */
-  static final int FITS = 4;
+  /** All that can speak for a message being a request that a servlet container names, and what has to. Over HTTP/1 it may have come for another page. */
+  static final int FITS = 5;
+  static final int MAY_FIT = 4;
   /** No method has a longer name. */
   private static final int LONGEST_NAME = 16;
   /** Most heads are not longer than this. */
@@ -61,6 +62,8 @@ final class Arrival extends Sent {
   private final byte[] opening;
   private boolean isRequest;
   private boolean isCut;
+  /** Whether whoever took it out of something else says that there is no more of it. */
+  private boolean isOver;
   /** The numbers of the parts of what was put together that hold all that this says by now, one with its words and one with its texts, or 0. */
   private volatile int wordsIn;
   private volatile int textsIn;
@@ -112,6 +115,10 @@ final class Arrival extends Sent {
     return isRequest;
   }
 
+  synchronized void finish() {
+    isOver = true;
+  }
+
   synchronized boolean hasLeft() {
     return room.left();
   }
@@ -147,12 +154,13 @@ final class Arrival extends Sent {
    */
   int fits(int port, String address, String page) {
     if (connection.client == null || connection.client.getPort() != port) return 0;
-    return 1 + (Address.plain(address()).equals(address) ? 2 : 0) + (asksFor(page) ? 1 : 0);
+    // A client may send several requests before it reads the first answer.
+    return 1 + (Address.plain(address()).equals(address) ? 2 : 0) + (opening == null ? 1 : 0) + (asksFor(page) ? opening == null ? 1 : 2 : 0);
   }
 
-  /** Whether this may be the request for {@code page}. Over HTTP/2 a client sends many at the same time. */
-  synchronized boolean asksFor(String page) {
-    return opening == null || http() instanceof Http request && request.path.equals(page);
+  /** Whether this is a request for {@code page}. */
+  private synchronized boolean asksFor(String page) {
+    return http() instanceof Http request && request.path.equals(page);
   }
 
   void known(Caller client) {
@@ -408,7 +416,7 @@ final class Arrival extends Sent {
       wordsIn = part.number;
       return true;
     }
-    if (!isWhole() && now - touched < PAUSE) return false;
+    if (!isOver && !isWhole() && now - touched < PAUSE) return false;
     tell(part.texts);
     textsIn = part.number;
     return true;
@@ -501,7 +509,7 @@ final class Arrival extends Sent {
     long started = System.nanoTime();
     long worked = started;
     for (long now = started; answered == null && known != Caller.LET_IN && now - started < PATIENCE && now - worked < LITTLE_PATIENCE; now = System.nanoTime()) {
-      Thread serving = ServedRequest.awaited(connection.client.getPort(), this::asksFor);
+      Thread serving = ServedRequest.awaited(connection.client.getPort(), page -> opening == null || asksFor(page));
       if (serving == null || serving == Thread.currentThread()) return;
       if (serving.getState() == Thread.State.RUNNABLE) worked = now;
       try {

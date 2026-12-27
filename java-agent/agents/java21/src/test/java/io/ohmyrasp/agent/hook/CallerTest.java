@@ -13,8 +13,8 @@ import io.ohmyrasp.agent.core.Request;
 import io.ohmyrasp.agent.core.Request.Caller;
 import io.ohmyrasp.agent.core.Request.From;
 import io.ohmyrasp.agent.fake.FakeRequest;
+import io.ohmyrasp.agent.observe.Forgotten;
 import io.ohmyrasp.agent.observe.Login;
-import java.lang.reflect.Field;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -342,9 +342,7 @@ class CallerTest extends ProgramTest {
 
   /** As after a start. */
   static void nobodyCameYet() throws ReflectiveOperationException {
-    Field isUsed = Login.class.getDeclaredField("isUsed");
-    isUsed.setAccessible(true);
-    isUsed.set(null, false);
+    Forgotten.whoCameIn();
   }
 
   /** Many programs have it only for their passwords or against forged forms, and let people in by themselves. It knows none of those. */

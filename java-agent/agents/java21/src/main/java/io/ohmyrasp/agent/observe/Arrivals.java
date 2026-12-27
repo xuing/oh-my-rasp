@@ -139,6 +139,11 @@ public final class Arrivals {
       return known;
     }
 
+    /** There is no more of it. */
+    void finish() {
+      if (message.get() instanceof Arrival known) known.finish();
+    }
+
     /** The head of a request for the messages that follow it, without what it says of its own body. */
     static byte[] opening(byte[] head) {
       var kept = new StringBuilder();
@@ -524,7 +529,7 @@ public final class Arrivals {
     if (!any() || client.getAddress() == null) return;
     String address = Address.plain(client.getAddress().getHostAddress());
     // It says that of one message, and another one may come from the same port.
-    if (sent(client.getPort(), address, page) instanceof Arrival message && message.fits(client.getPort(), address, page) == Arrival.FITS) {
+    if (sent(client.getPort(), address, page) instanceof Arrival message && message.fits(client.getPort(), address, page) >= Arrival.MAY_FIT) {
       if (caller == Caller.NOT_KNOWN) message.unknown();
       else message.known(caller);
     }
