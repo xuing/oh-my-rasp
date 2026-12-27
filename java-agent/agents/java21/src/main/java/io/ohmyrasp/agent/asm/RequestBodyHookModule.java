@@ -7,6 +7,11 @@ import org.objectweb.asm.Type;
 /** The program reads the body of a request: the stream that a server or a filter gives it, or the reader of Tomcat. */
 final class RequestBodyHookModule implements HookModule {
   @Override
+  public boolean names(String className) {
+    return RequestBodyVisitor.isReader(className);
+  }
+
+  @Override
   public boolean concerns(ClassShape type) {
     return RequestBodyVisitor.matches(type.name(), type.parent());
   }

@@ -5,6 +5,7 @@ import io.ohmyrasp.agent.hookmiss.HookMissSink;
 import io.ohmyrasp.agent.hookmiss.HookMisses;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import io.ohmyrasp.agent.util.ThreadMark;
+import java.io.File;
 
 /**
  * The agent's hook-miss writer: each diagnostic is one {@code "kind":"diagnostic"} line through
@@ -24,11 +25,12 @@ public final class HookMissLines implements HookMissSink {
    * has committed ({@link HookMisses#stop} drops it when the start fails). A table that cannot be read leaves the
    * report off and the agent starts as before: the diagnostic must not cost the protection.
    *
+   * @param agentJar holds the table
    * @return whether the report is on
    */
-  public static boolean start() {
+  public static boolean start(File agentJar) {
     try {
-      HookMisses.startHeld(HookExpectations.load("primary"), new HookMissLines(JsonEventLogger.get()));
+      HookMisses.startHeld(HookExpectations.load("primary", agentJar), new HookMissLines(JsonEventLogger.get()));
       return true;
     } catch (Throwable unavailable) {
       // One status line, whatever the debug flag: the agent still starts and protects, only this report is off.

@@ -67,11 +67,18 @@ public final class BootstrapAgentFailureMain {
     final boolean enumerationFailsOnce = scenario.equals("again-after-begin-failure");
     final AtomicInteger enumerationCalls = new AtomicInteger();
     final boolean loadsAMiss = scenario.startsWith("miss-");
-    // The start fails after it retransformed one class, so that its undo retransforms it again: the undo's call is
+    // The start fails after it retransformed classes, so that its undo retransforms them again: the undo's call is
     // held until the threads of ours are gone, or 3 s have passed, and what was still alive is recorded.
     final boolean retransformThenFails = scenario.equals("fails-after-retransform");
     final AtomicInteger retransforms = new AtomicInteger();
-    final AtomicInteger modifiableAsked = new AtomicInteger();
+    if (retransformThenFails) {
+      System.setErr(new java.io.PrintStream(new java.io.ByteArrayOutputStream()) {
+        @Override
+        public void println(String line) {
+          if (line.startsWith("[OHMYRASP] agent started")) throw new IllegalStateException("the application's standard error refuses the banner");
+        }
+      });
+    }
     final String[] aliveDuringUndoRetransform = {""};
     final ClassLoader application = new ClassLoader(null) {};
     Instrumentation instrumentation =
@@ -104,9 +111,6 @@ public final class BootstrapAgentFailureMain {
                         : new Class<?>[0];
                   }
                   case "isModifiableClass" -> {
-                    if (retransformThenFails && modifiableAsked.incrementAndGet() > 1) {
-                      throw new UnsupportedOperationException("modifiability cannot be read");
-                    }
                     return Boolean.valueOf(retransformThenFails);
                   }
                   case "retransformClasses" -> {

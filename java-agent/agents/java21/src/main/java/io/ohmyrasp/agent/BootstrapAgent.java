@@ -11,25 +11,29 @@ import io.ohmyrasp.agent.hookmiss.HookMisses;
 import io.ohmyrasp.agent.log.JsonEventLogger;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.observe.Login;
+import io.ohmyrasp.agent.observe.Operations;
 import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
 import io.ohmyrasp.agent.runtime.DetectionMode;
+import io.ohmyrasp.agent.runtime.OwnRights;
 import io.ohmyrasp.agent.telemetry.RuleTimer;
 import io.ohmyrasp.agent.util.Preload;
-import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
+import java.security.PrivilegedAction;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.function.BiConsumer;
 
 public final class BootstrapAgent {
   /** Names the agent's preload list (META-INF/ohmyrasp/preload/java21.txt, written by the build) and its start event. */
   static final String MODULE = "java21";
 
-  // The one committed start this JVM makes, whichever entry calls start: NONE until one claims it,
-  // then STARTING, then STARTED permanently once committed. If a start fails and fully rolls back
-  // before committing, the claim returns to NONE so a subsequent healthy load can proceed. Guarded
-  // by LIFECYCLE. This class is defined once, by the bootstrap loader, so the claim holds for every
-  // entry, the launcher's and one that bypasses it.
+  // The one start at a time, whichever entry calls start: NONE until one claims it, then STARTING,
+  // then STARTED once committed. It returns to NONE when a start fails and has fully rolled back, and
+  // when whoever made it ends it. Guarded by LIFECYCLE. This class is defined once, by the bootstrap
+  // loader, so the claim holds for every entry, the launcher's and one that bypasses it.
   private static final Object LIFECYCLE = new Object();
   private static final int NONE = 0;
   private static final int STARTING = 1;
@@ -41,7 +45,7 @@ public final class BootstrapAgent {
   /**
    * Starts the agent. {@code agentJar} is the JAR the entry class appended to the bootstrap search.
    *
-   * <p>One start per JVM: a second call, concurrent or later, from any entry, throws and touches nothing.
+   * <p>One start at a time: a second call, concurrent or later, from any entry, throws and touches nothing.
    *
    * <p>Every class of ours its preload list names is loaded and initialised before the transformer is registered,
    * so no hook or transformer loads one for the first time inside an instrumented call, where loading can re-enter
@@ -53,18 +57,52 @@ public final class BootstrapAgent {
    * started (the control-file poller, the event writer and its shutdown hook) is stopped without writing anything,
    * so the launcher's start-failed report holds and the JVM goes on with no active hook and no thread of ours.
    * Code the transformer already injected stays in the classes it rewrote; it does nothing.
+   *
+   * @return ends the start when it is closed ({@link Started#end}). It is the only way to do that, and only the caller
+   *     gets it: no method of ours gives it out, so code of the program cannot end a start by calling what it finds.
    */
-  public static void start(String agentArgs, Instrumentation instrumentation, java.io.File agentJar) {
-    io.ohmyrasp.agent.runtime.OwnRights.run(new java.security.PrivilegedAction<Void>() {
+  public static AutoCloseable start(String agentArgs, Instrumentation instrumentation, java.io.File agentJar) {
+    return OwnRights.run(new PrivilegedAction<AutoCloseable>() {
       @Override
-      public Void run() {
-        startWithOwnRights(agentArgs, instrumentation, agentJar);
-        return null;
+      public AutoCloseable run() {
+        return startWithOwnRights(agentArgs, instrumentation, agentJar);
       }
     });
   }
 
-  private static void startWithOwnRights(String agentArgs, Instrumentation instrumentation, java.io.File agentJar) {
+  /** A start that committed, in the hands of whoever made it. */
+  private static final class Running implements AutoCloseable {
+    private final Instrumentation instrumentation;
+    /** Null once it is ended. */
+    private Started started;
+
+    Running(Instrumentation instrumentation, Started started) {
+      this.instrumentation = instrumentation;
+      this.started = started;
+    }
+
+    @Override
+    public synchronized void close() {
+      Started ending = started;
+      started = null;
+      if (ending == null) return;
+      try {
+        OwnRights.run(new PrivilegedAction<Void>() {
+          @Override
+          public Void run() {
+            ending.end(instrumentation);
+            return null;
+          }
+        });
+      } finally {
+        synchronized (LIFECYCLE) {
+          state = NONE;
+        }
+      }
+    }
+  }
+
+  private static AutoCloseable startWithOwnRights(String agentArgs, Instrumentation instrumentation, java.io.File agentJar) {
     claim();
     boolean committed = false;
     try {
@@ -88,6 +126,7 @@ public final class BootstrapAgent {
       }
       committed = true;
       started.commit();
+      return new Running(instrumentation, started);
     } finally {
       synchronized (LIFECYCLE) {
         state = committed ? STARTED : NONE;
@@ -123,16 +162,25 @@ public final class BootstrapAgent {
     AgentRuntime runtime;
     JsonEventLogger logger;
     boolean hookMisses;
-    ClassFileTransformer transformer;
+    OhMyRaspTransformer transformer;
     final List<Class<?>> retransformed = new ArrayList<>();
+    /** Whether the start says on standard error that it is one, and the end that it is over. */
+    boolean saysSo;
+    /** What the hooks were turned on with. */
+    private final Object key = new Object();
+
+    /** The last step that can fail. The hooks act from now on. */
+    void activate() {
+      if (!HookActivation.activate(key)) {
+        throw new IllegalStateException("somebody else has turned the hooks on: the agent does not start");
+      }
+    }
 
     /**
-     * The start committed: the hooks act from now on. Then, unable to fail the start, the hook-miss worker starts.
+     * The start committed, and the hooks are on: nothing here may throw out of start, which the launcher would report as
+     * a failed start with hooks active. The hook-miss worker starts.
      */
     void commit() {
-      HookActivation.activate();
-      // The hooks are on: nothing below may throw out of start, which the launcher would report as a failed start
-      // with hooks active.
       try {
         if (logger != null && runtime != null) {
           logger.recordLifecycleStart(
@@ -194,16 +242,75 @@ public final class BootstrapAgent {
       // transformer. A class first loaded during the start, and a method running when it was rewritten, keep the
       // inert calls.
       if (transformer != null) {
-        for (Class<?> rewritten : retransformed) {
-          try {
-            instrumentation.retransformClasses(rewritten);
-          } catch (Throwable ignored) {
-            // The calls it holds stay inert.
-          }
-        }
+        retransform(instrumentation, retransformed, (rewritten, refused) -> {
+          // The calls it holds stay inert.
+        });
       }
     }
+
+    /**
+     * Takes the agent out while the program goes on. The hooks do nothing from the first step on, so all that follows is
+     * tidying up: the transformer goes, the classes that it changed get the bytes back that they have without it, what was
+     * found so far is written, and our threads end. What a call of the program began with us it can still finish. A method
+     * that runs in its changed form keeps that form until it returns, and what it calls does nothing.
+     *
+     * <p>Every step runs, whatever became of the one before.
+     *
+     * @throws IllegalStateException when something is left, with the reasons as suppressed exceptions
+     */
+    void end(Instrumentation instrumentation) {
+      HookActivation.deactivate(key);
+      List<Throwable> failures = new ArrayList<>();
+      attempt(failures, () -> instrumentation.removeTransformer(transformer));
+      Set<String> left = new TreeSet<>();
+      attempt(failures, () -> left.addAll(restore(instrumentation, transformer.rewritten())));
+      if (hookMisses) {
+        attempt(failures, () -> HookMisses.awaitIdle(LAST_LINES_MILLIS));
+        attempt(failures, HookMisses::stop);
+      }
+      attempt(failures, logger::stop);
+      attempt(failures, runtime::stop);
+      attempt(failures, Operations::forgetAll);
+      if (saysSo) {
+        System.err.println("[OHMYRASP] agent taken out" + (left.isEmpty() ? "" : ". These classes keep calls to it that do nothing, because the JVM cannot restore them: " + left));
+      }
+      if (failures.isEmpty()) return;
+      var failed = new IllegalStateException("OhMyRASP does nothing any more, but not all of it is gone: " + failures);
+      for (Throwable failure : failures) failed.addSuppressed(failure);
+      throw failed;
+    }
+
+    private static void attempt(List<Throwable> failures, Runnable step) {
+      try {
+        step.run();
+      } catch (Throwable failure) {
+        failures.add(failure);
+      }
+    }
+
+    /**
+     * Has the JVM make the classes with these names anew, now that our transformer is gone.
+     *
+     * @return the names of those that keep our calls, which do nothing. The JVM cannot make a class anew whose loader is
+     *     closed and does not find what the class needs. Such a class may have been loaded and never used.
+     */
+    private static Set<String> restore(Instrumentation instrumentation, Set<String> rewritten) {
+      List<Class<?>> loaders = new ArrayList<>();
+      List<Class<?>> others = new ArrayList<>();
+      for (Class<?> loaded : instrumentation.getAllLoadedClasses()) {
+        if (!rewritten.contains(loaded.getName().replace('.', '/')) || !instrumentation.isModifiableClass(loaded)) continue;
+        (ClassLoader.class.isAssignableFrom(loaded) ? loaders : others).add(loaded);
+      }
+      // The loaders come last. Some find our classes for others only as long as they are changed themselves.
+      others.addAll(loaders);
+      Set<String> left = new TreeSet<>();
+      retransform(instrumentation, others, (each, refused) -> left.add(each.getName()));
+      return left;
+    }
   }
+
+  /** How long the hook-miss report may take for the line that it is writing when the agent is taken out. */
+  private static final long LAST_LINES_MILLIS = 500;
 
   private static void begin(
       String agentArgs, Instrumentation instrumentation, java.io.File agentJar, List<String> preload, Started started) {
@@ -212,19 +319,19 @@ public final class BootstrapAgent {
     // Local runtime control: detection mode, algorithm switches and the cloud policy the daemon
     // distributes, hot-reloaded from the daemon/operator control file. This is the only
     // coordination the agent needs to run standalone.
-    AgentRuntime runtime = AgentRuntime.get();
-    if (!runtime.start(agentArgs)) {
+    AgentRuntime runtime = AgentRuntime.forStart();
+    if (!runtime.start(agentArgs, agentJar)) {
       throw new IllegalStateException("the agent runtime was started before this start: nothing is installed");
     }
     started.runtime = runtime;
 
     // The agent reports events asynchronously to its local spool (tailed by the daemon). Its writer thread and
     // shutdown hook start here; when the JVM is already shutting down this throws and nothing of it started.
-    JsonEventLogger logger = JsonEventLogger.get();
+    JsonEventLogger logger = JsonEventLogger.forStart();
     started.logger = logger;
     logger.start();
 
-    started.hookMisses = io.ohmyrasp.agent.log.HookMissLines.start();
+    started.hookMisses = io.ohmyrasp.agent.log.HookMissLines.start(agentJar);
     // Hooks run, on any thread, once the start commits. Initialise what they use first, so that no hook does: the
     // hooks' static state (DetectorEngine and the request scopes, whose initial value is an empty RequestContext)
     // and the DetectionMode every hook compares against. AgentRuntime and the logger were started above.
@@ -241,16 +348,18 @@ public final class BootstrapAgent {
     // And one pass of the hooks every request runs, so what only running code does (linking lambdas, the JDK's
     // stream classes) happens here and not on the first request's thread.
     Warmup.run();
-    ClassFileTransformer transformer = new OhMyRaspTransformer(hookRegistry);
+    OhMyRaspTransformer transformer = new OhMyRaspTransformer(hookRegistry);
     started.transformer = transformer;
     instrumentation.addTransformer(transformer, true);
     loadPlatformClasses(hookRegistry);
     retransformAlreadyLoadedTargets(instrumentation, hookRegistry, started.retransformed);
-    if (!"none".equals(logger.logTarget())
-        && bannerEnabled(agentArgs, System.getProperty("ohmyrasp.banner"), System.getenv("OHMYRASP_BANNER"))) {
+    started.saysSo = !"none".equals(logger.logTarget())
+        && bannerEnabled(agentArgs, System.getProperty("ohmyrasp.banner"), System.getenv("OHMYRASP_BANNER"));
+    if (started.saysSo) {
       System.err.println("[OHMYRASP] agent started with ASM transformer, standalone="
           + runtime.isStandalone() + ", mode=" + describeMode());
     }
+    started.activate();
   }
 
   /** Only the informational line on stderr. A committed start always records its file event. */
@@ -301,28 +410,54 @@ public final class BootstrapAgent {
     }
     Class<?>[] classes = instrumentation.getAllLoadedClasses();
     // The loaders come first. The classes of some can only be rewritten when their loader finds the agent.
+    List<Class<?>> loaders = new ArrayList<>();
     for (Class<?> loaded : classes) {
       if (ClassLoader.class.isAssignableFrom(loaded) && loaded.getClassLoader() != null && instrumentation.isModifiableClass(loaded)) {
-        retransform(instrumentation, loaded, retransformed);
+        loaders.add(loaded);
       }
     }
+    List<Class<?>> targets = new ArrayList<>();
     for (Class<?> loaded : classes) {
       String name = loaded.getName().replace('.', '/');
       Login.defined(loaded.getClassLoader(), name);
       KnownVulnerabilities.defined(name);
-      if (hookRegistry.mayConcern(loaded) && instrumentation.isModifiableClass(loaded)) retransform(instrumentation, loaded, retransformed);
+      if (hookRegistry.mayConcern(loaded) && instrumentation.isModifiableClass(loaded)) targets.add(loaded);
     }
+    // Recorded first: a retransformation that fails half-way may still have rewritten the class.
+    retransformed.addAll(loaders);
+    retransformed.addAll(targets);
+    BiConsumer<Class<?>, Throwable> refused = (loaded, failure) -> {
+      if (Boolean.getBoolean("ohmyrasp.debug")) {
+        System.err.println("[OHMYRASP] unable to retransform " + loaded.getName() + ": " + failure);
+      }
+    };
+    retransform(instrumentation, loaders, refused);
+    retransform(instrumentation, targets, refused);
   }
 
-  private static void retransform(Instrumentation instrumentation, Class<?> loaded, List<Class<?>> retransformed) {
-    // Recorded first: a retransformation that fails half-way may still have rewritten the class.
-    retransformed.add(loaded);
-    try {
-      instrumentation.retransformClasses(loaded);
-    } catch (Throwable throwable) {
-      if (Boolean.getBoolean("ohmyrasp.debug")) {
-        System.err.println("[OHMYRASP] unable to retransform " + loaded.getName() + ": " + throwable);
+  /**
+   * Has the JVM make classes anew, some at a time. The program stands still each time, and on Java 8 the longer the more
+   * classes there are. But one by one takes ten times as long in all.
+   *
+   * @param refused gets each class that the JVM leaves as it is, and why
+   */
+  private static void retransform(Instrumentation instrumentation, List<Class<?>> classes, BiConsumer<Class<?>, Throwable> refused) {
+    for (int from = 0; from < classes.size(); from += AT_ONCE) {
+      List<Class<?>> some = classes.subList(from, Math.min(from + AT_ONCE, classes.size()));
+      try {
+        instrumentation.retransformClasses(some.toArray(new Class<?>[0]));
+      } catch (Throwable one) {
+        // The JVM took none of them because of one.
+        for (Class<?> each : some) {
+          try {
+            instrumentation.retransformClasses(each);
+          } catch (Throwable failure) {
+            refused.accept(each, failure);
+          }
+        }
       }
     }
   }
+
+  private static final int AT_ONCE = 16;
 }

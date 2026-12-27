@@ -53,7 +53,7 @@ final class ResponseHooks {
   /** The answer that this thread is writing, or null when nobody has to look at more of it. */
   private static Answer open() {
     RequestScope scope = RequestScope.current();
-    if (scope == null || scope.response == null) return null;
+    if (scope == null || scope.response == null || !scope.isWhole()) return null;
     try {
       if (scope.answer == null) scope.answer = OwnRights.run((PrivilegedAction<Answer>) () -> new Answer(scope.response));
     } catch (OhMyRaspBlockException refused) {

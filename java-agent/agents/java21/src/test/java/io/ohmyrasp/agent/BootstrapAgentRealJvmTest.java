@@ -26,6 +26,8 @@ import org.junit.jupiter.api.io.TempDir;
 final class BootstrapAgentRealJvmTest {
   private static final String LISTED = "io.ohmyrasp.agent.hook.HookActivation";
 
+  private static final String TABLE = "META-INF/ohmyrasp/hook-expectations/primary.txt";
+
   @TempDir Path work;
 
   @Test
@@ -86,6 +88,20 @@ final class BootstrapAgentRealJvmTest {
     assertEquals("false", result.hooksOn);
     assertEquals("", result.threads, "threads of ours are still alive after the failed start");
     assertEquals(0, result.transformers, "a transformer is still registered after the failed start");
+  }
+
+  /**
+   * Whoever made the start ends it: the hooks do nothing, the transformer and the threads are gone, and what was found is in
+   * the file. Then the JVM takes a start again.
+   */
+  @Test
+  void aStartThatIsEndedLeavesNothingAndCanBeMadeAgain() throws Exception {
+    Result result = run("ends");
+    String in = "blocked 1 true [ohmyrasp-control-poller, ohmyrasp-event-writer, ohmyrasp-hook-miss]";
+    String out = "naming javax.naming.CommunicationException 0 false []";
+    assertEquals(String.join(" | ", in, out, in, out), result.lookup);
+    String events = Files.readString(work.resolve("ends-events.jsonl"));
+    assertEquals(2, events.lines().filter(line -> line.contains("\"kind\":\"detection\"")).count(), "a finding was lost: " + events);
   }
 
   /** A start from a shutdown hook fails before it starts anything, and the event logger stays usable. */
@@ -166,6 +182,11 @@ final class BootstrapAgentRealJvmTest {
     File jar = work.resolve("agent-" + listed.size() + ".jar").toFile();
     if (!jar.isFile()) {
       try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar.toPath()))) {
+        out.putNextEntry(new JarEntry(TABLE));
+        try (InputStream in = BootstrapAgentRealJvmTest.class.getClassLoader().getResourceAsStream(TABLE)) {
+          out.write(in.readAllBytes());
+        }
+        out.closeEntry();
         out.putNextEntry(new JarEntry("META-INF/ohmyrasp/preload/" + BootstrapAgent.MODULE + ".txt"));
         out.write((String.join("\n", listed) + "\n").getBytes(StandardCharsets.UTF_8));
         out.closeEntry();

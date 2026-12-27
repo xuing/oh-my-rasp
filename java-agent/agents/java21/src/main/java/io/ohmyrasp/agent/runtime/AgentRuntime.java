@@ -11,6 +11,7 @@ import io.ohmyrasp.agent.semantic.SemanticConfig;
 import io.ohmyrasp.agent.semantic.SemanticDecisionEngine;
 import io.ohmyrasp.agent.util.ThreadMark;
 import io.ohmyrasp.agent.util.TrustedControlFiles;
+import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
@@ -47,6 +48,14 @@ public final class AgentRuntime {
     if (INSTANCE == undone && !HookActivation.active()) {
       INSTANCE = new AgentRuntime(ShirudoDefaults.load());
     }
+  }
+
+  /** The runtime that a start uses: a new one when the last start was ended. One that works stays. */
+  public static AgentRuntime forStart() {
+    if (INSTANCE.stopped && !HookActivation.active()) {
+      INSTANCE = new AgentRuntime(ShirudoDefaults.absent());
+    }
+    return INSTANCE;
   }
 
   /** A control file larger than this many bytes is unparseable; only this many + 1 are read. */
@@ -344,6 +353,11 @@ public final class AgentRuntime {
     return start(agentArgs, this.defaults);
   }
 
+  /** As {@link #start(String)}, with the settings that are baked into {@code agentJar}. */
+  public boolean start(String agentArgs, File agentJar) {
+    return start(agentArgs, ShirudoDefaults.of(agentJar));
+  }
+
   /** Initialise from configuration and explicit {@link ShirudoDefaults} (idempotent). */
   boolean start(String agentArgs, ShirudoDefaults defaults) {
     if (!started.compareAndSet(false, true)) {
@@ -517,8 +531,8 @@ public final class AgentRuntime {
   }
 
   /**
-   * Stops the control-file poller this runtime started, if any, for a start that fails after the runtime started:
-   * the JVM goes on without a thread of ours. From the moment it returns no poll changes the control state (a poll
+   * Stops the control-file poller this runtime started, if any, for a start that fails after the runtime started
+   * or that is ended: the JVM goes on without a thread of ours. From the moment it returns no poll changes the control state (a poll
    * in progress finishes without publishing), a poller that start had not yet started never starts, and the poller
    * has ended or, stuck in file-system I/O, is waited for at most {@value #STOP_JOIN_MILLIS} ms. The mode and the
    * policy stay as the last read left them.

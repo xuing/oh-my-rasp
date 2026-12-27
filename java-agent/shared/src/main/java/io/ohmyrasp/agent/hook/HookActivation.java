@@ -11,42 +11,60 @@ package io.ohmyrasp.agent.hook;
  * nothing, as it does while the hooks are off) and undoes exactly that, whatever the flag says by then.
  * {@code FacadeTest} calls them all while the flag is off.
  *
- * <p>The flag is off until {@code BootstrapAgent} commits the start (the last step, after which nothing of the start
- * can fail), and then stays on: whatever code runs in this JVM finds no method that turns it off. It is one static
+ * <p>The hooks are off until {@code BootstrapAgent} commits the start, its last step. They stay on until somebody hands in
+ * the object that they were turned on with ({@link #deactivate}). Only the one who made the start has it, and no method
+ * gives it out: whatever code calls the methods it finds in this JVM does not turn them off. It is one static
  * volatile field of a class on the bootstrap search, so the injected calls of every loader see the same value: one
- * volatile read per hook entry once the agent runs. The warm-up calls the hooks before the flag is on, on its own thread only
+ * volatile read per hook entry once the agent runs. The warm-up calls the hooks before they are on, on its own thread only
  * ({@link #warmingUp}); no other thread sees them act before the commit.
  */
 public final class HookActivation {
-  private static volatile boolean active;
-  private static volatile Object lifetime = new Object();
-
-  /** Identity of the installation which captured an asynchronous request. */
-  public static Object lifetime() { return lifetime; }
+  private static final Object LOCK = new Object();
+  /** What the hooks were turned on with, or null while they are off. */
+  private static volatile Object key;
+  /** How often they were turned off. */
+  private static volatile int endings;
   // The thread running the agent's Warmup, while it runs: the hooks act for it alone before the start commits.
   private static volatile Thread warmingUp;
 
   private HookActivation() {}
 
-  /** True when a hook entry must do nothing: the start has not committed, or it failed. */
+  /** True when a hook entry must do nothing: no start has committed, or it was ended. */
   public static boolean inactive() {
-    return !active && warmingUp != Thread.currentThread();
+    return key == null && warmingUp != Thread.currentThread();
   }
 
-  /** Whether a start committed. */
+  /** Whether a start committed that nobody has ended. */
   public static boolean active() {
-    return active;
+    return key != null;
   }
 
-  /** Turns the hooks on. Only the start calls it, once it has committed. */
-  public static void activate() {
-    active = true;
+  /** How often the hooks were turned off. When that differs from before, they missed something in between. */
+  public static int endings() {
+    return endings;
   }
 
-  /** Turns the hooks off for a test. */
-  static void deactivate() {
-    active = false;
-    lifetime = new Object();
+  /**
+   * Turns the hooks on. Only the start calls it, as its last step.
+   *
+   * @param own turns them off again
+   * @return false when they are on already, with an object of somebody else
+   */
+  public static boolean activate(Object own) {
+    synchronized (LOCK) {
+      if (own == null || key != null) return false;
+      key = own;
+      return true;
+    }
+  }
+
+  /** Turns the hooks off for whoever has the object that they were turned on with, and does nothing for others. */
+  public static void deactivate(Object own) {
+    synchronized (LOCK) {
+      if (own == null || key != own) return;
+      endings++;
+      key = null;
+    }
   }
 
   /** Lets the hooks act on the current thread only, until {@link #endWarmUp}; the warm-up runs between the two. */

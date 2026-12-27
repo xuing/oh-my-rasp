@@ -29,6 +29,7 @@ import org.junit.jupiter.api.io.TempDir;
  */
 final class BootstrapAgentFailureTest {
   private static final String LIST = "META-INF/ohmyrasp/preload/" + BootstrapAgent.MODULE + ".txt";
+  private static final String TABLE = "META-INF/ohmyrasp/hook-expectations/primary.txt";
   private static final String EXPLODING = BootstrapAgentFailureMain.ExplodingInit.class.getName();
   // A class every list holds; an empty list fails the start.
   private static final String LISTED = io.ohmyrasp.agent.runtime.DetectionMode.class.getName();
@@ -78,8 +79,8 @@ final class BootstrapAgentFailureTest {
   @Test
   void theUndoStopsItsThreadsBeforeItRetransforms() throws Exception {
     Result result = run("fails-after-retransform", jarWith(List.of(LISTED)));
-    assertFails(result, "modifiability cannot be read");
-    assertEquals(2, result.retransforms, "the start and its undo each retransform the class once");
+    assertFails(result, "refuses the banner");
+    assertEquals(2, result.retransforms, "the start and its undo each retransform the classes once");
     assertEquals("", result.aliveDuringUndoRetransform,
         "threads of ours were still running while the undo retransformed");
   }
@@ -162,6 +163,9 @@ final class BootstrapAgentFailureTest {
   private File jarWith(List<String> list) throws IOException {
     File jar = Files.createTempFile(work, "agent", ".jar").toFile();
     try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar.toPath()))) {
+      try (InputStream in = BootstrapAgentFailureTest.class.getClassLoader().getResourceAsStream(TABLE)) {
+        put(out, TABLE, in.readAllBytes());
+      }
       if (list != null) {
         put(out, LIST, String.join("\n", list).concat(list.isEmpty() ? "" : "\n").getBytes(StandardCharsets.UTF_8));
         for (String name : list) {

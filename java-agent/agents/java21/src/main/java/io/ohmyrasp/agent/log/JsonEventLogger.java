@@ -53,6 +53,17 @@ public final class JsonEventLogger {
       }
     }
   }
+
+  /** The logger that a start uses: a new one, with the settings of {@link AgentRuntime}, when the last start was ended. One that works stays. */
+  public static JsonEventLogger forStart() {
+    synchronized (INSTANCE_LOCK) {
+      if (instance != null && instance.cancelled && !HookActivation.active()) {
+        instance = null;
+      }
+      return get();
+    }
+  }
+
   // At JVM exit, how long the shutdown hook lets the writer drain what was queued before the hook returns. The hook
   // does no output itself: what the writer has not taken by then is dropped and counted.
   private static final long SHUTDOWN_JOIN_MILLIS = 2000;
@@ -119,7 +130,7 @@ public final class JsonEventLogger {
   // (a sync-mode or console write still happens on the caller's thread), no diagnostic is written, and writes wait
   // only a bounded time for the write lock.
   private volatile boolean closed;
-  // Set by cancel, for a start that failed: every event from then on is dropped, and nothing is written.
+  // Set by cancel, for a start that failed or was ended: every event from then on is dropped, and nothing is written.
   private volatile boolean cancelled;
   // Set by start, for every target (a console or none target has no writer to show it): a diagnostic is written
   // only by a logger that started and was not cancelled. Written under lifecycle.
@@ -127,7 +138,7 @@ public final class JsonEventLogger {
 
   private JsonEventLogger() {
     this(
-        ShirudoDefaults.load(),
+        AgentRuntime.get().shirudoDefaults(),
         AgentRuntime.get(),
         null,
         null,
@@ -817,6 +828,15 @@ public final class JsonEventLogger {
     if (queue != null) {
       queue.clear();
     }
+  }
+
+  /**
+   * Ends a logger that worked while the program goes on: what is queued is still written, within
+   * {@value #SHUTDOWN_JOIN_MILLIS} ms, and then the writer and the shutdown hook go.
+   */
+  public void stop() {
+    shutdown(SHUTDOWN_JOIN_MILLIS);
+    cancel();
   }
 
   /** The writer thread once started, else null. Tests only. */

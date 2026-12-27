@@ -30,6 +30,8 @@ import java.util.TreeSet;
  *   <li>{@code fails-after-rewrite}: the same, and the application's standard error then refuses the banner, so the
  *       start fails after those classes were rewritten. The lookup after it reaches the rewritten code and must do
  *       what it does without the agent: the JDK's own naming failure (nothing listens on the port).
+ *   <li>{@code ends}: the start commits, and whoever made it ends it. The lookup then does what it does without the
+ *       agent, and nothing of ours is left. A second start works like the first, and a second end as well.
  *   <li>{@code during-shutdown}: the start runs from a shutdown hook, while the JVM exits. It must fail and leave
  *       nothing running, and the event logger must still be usable.
  *   <li>{@code hosts-file-after-start}: after a start that preloaded what deals with addresses, the application points
@@ -92,6 +94,19 @@ public final class RealJvmStartMain {
         resolved = "unresolved " + unresolved.getClass().getSimpleName();
       }
       report(ended, resolved, registered, "-");
+      OUT.flush();
+      Runtime.getRuntime().halt(0);
+    }
+    if (scenario.equals("ends")) {
+      List<String> steps = new ArrayList<>();
+      for (int turn = 0; turn < 2; turn++) {
+        AutoCloseable running = BootstrapAgent.start("", counted, jar);
+        steps.add(lookup() + " " + registered.size() + " " + HookActivation.active() + " " + ourThreads());
+        running.close();
+        steps.add(lookup() + " " + registered.size() + " " + HookActivation.active() + " " + ourThreads());
+        running.close();
+      }
+      report("started", String.join(" | ", steps), registered, "-");
       OUT.flush();
       Runtime.getRuntime().halt(0);
     }

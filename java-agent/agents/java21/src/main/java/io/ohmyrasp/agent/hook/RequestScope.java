@@ -28,6 +28,7 @@ final class RequestScope {
   final Object request;
   final Object response;
   final RequestContext context;
+  private final int endings = HookActivation.endings();
   /** The answer as far as it is written, or null while the program has written nothing. */
   ResponseHooks.Answer answer;
   /** What a model was told about this request, or null. */
@@ -54,6 +55,11 @@ final class RequestScope {
     this.context = context;
     handedOn = request;
     same.add(request);
+  }
+
+  /** Whether the agent saw all of it. It may have been taken out and put in again meanwhile, and missed a piece of the body or of the answer. */
+  boolean isWhole() {
+    return endings == HookActivation.endings();
   }
 
   /** The request that this thread serves, or null. */

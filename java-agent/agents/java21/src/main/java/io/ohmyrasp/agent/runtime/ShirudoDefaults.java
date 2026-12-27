@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.runtime;
 
 import io.ohmyrasp.agent.config.StartupSettings;
+import java.io.File;
 import java.util.Locale;
 import java.util.Properties;
 
@@ -57,6 +58,12 @@ public final class ShirudoDefaults {
    */
   public static ShirudoDefaults load() {
     Properties props = io.ohmyrasp.agent.util.BakedProperties.read(ShirudoDefaults.class, AGENT_ENTRY_CLASS);
+    return props == null ? ABSENT : fromProperties(props);
+  }
+
+  /** The baked settings of {@code agentJar}, from which the agent starts: as {@link #load}. */
+  static ShirudoDefaults of(File agentJar) {
+    Properties props = io.ohmyrasp.agent.util.BakedProperties.read(agentJar);
     return props == null ? ABSENT : fromProperties(props);
   }
 
