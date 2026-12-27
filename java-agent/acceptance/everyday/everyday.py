@@ -303,6 +303,19 @@ class Product:
                 raise Refused(f"{command[0]} in {name}: {said if len(said) < 1500 else said[:300] + ' ... ' + said[-1200:]}")
             time.sleep(1)
 
+    @staticmethod
+    def download(address: str) -> bytes:
+        """A file from the Internet, which a server there may refuse for a moment."""
+        for wait in (5, 20, 60, 0):
+            try:
+                with urllib.request.urlopen(address, timeout=60) as reply:
+                    return reply.read()
+            except OSError:
+                if not wait:
+                    raise
+                time.sleep(wait)
+        raise AssertionError("not reached")
+
     def fetch(self, path: str) -> bytes:
         """The content of a file on the product's own machine."""
         return subprocess.run(["docker", "exec", self.container, "cat", path], capture_output=True, check=True).stdout

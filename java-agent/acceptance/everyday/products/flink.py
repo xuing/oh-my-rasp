@@ -122,7 +122,8 @@ FROM goods WHERE name LIKE '%O''Brien%' OR size BETWEEN 5 AND 9 ORDER BY price D
     # Most people start their programs like this. The client works out the plan and sends it as a serialized object, together with the program.
     product.does("runs programs from the command line on somebody's own machine")
     server = product.base.split("//")[1]
-    product.machine("home", IMAGE, "sleep", "infinity", options=("--network", "ohmyrasp-everyday-outside"))
+    # The script that the image starts with writes the settings anew, and a client that reads them meanwhile finds none.
+    product.machine("home", IMAGE, "infinity", options=("--network", "ohmyrasp-everyday-outside", "--entrypoint", "sleep"))
     def types(*command, says="", stdin=b""):
         said = product.within("home", *command, stdin=stdin, seconds=1)
         assert says in said, (command, said[-1500:])

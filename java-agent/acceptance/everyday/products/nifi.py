@@ -1,7 +1,6 @@
 """NiFi: moves data from machine to machine and changes it on the way, as its people draw it in the browser."""
 import json
 import urllib.parse
-import urllib.request
 
 NEW = {"version": 0}
 PLACE = {"x": 0, "y": 0}
@@ -33,8 +32,7 @@ def use(product):
     database = product.machine("database", "postgres:18-alpine", env={"POSTGRES_USER": "flows", "POSTGRES_PASSWORD": "company-1", "POSTGRES_DB": "shop"})
     shop = product.site("shop", {"/orders": '{"status": "ok"}'})
     mail = product.mail("mail")
-    with urllib.request.urlopen("https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.8/postgresql-42.7.8.jar", timeout=60) as reply:
-        driver = reply.read()
+    driver = product.download("https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.8/postgresql-42.7.8.jar")
     product.within("database", "psql", "-U", "flows", "-d", "shop", "-c", "CREATE TABLE IF NOT EXISTS goods (name text, size int); INSERT INTO goods VALUES ('O''Brien', 5), ('pots', 2)")
     # It wants to be called by its name.
     product.start("apache/nifi:2.13.0", 8443, scheme="https", ready="/nifi/", status=400,

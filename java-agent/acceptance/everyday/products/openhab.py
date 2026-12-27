@@ -82,7 +82,8 @@ def use(product):
         """Waits until something in the house has this state."""
         end = time.time() + seconds
         while says not in (now := user.get(f"/rest/items/{name}/state").text):
-            assert time.time() < end, f"{name} is {now}, not {says}"
+            if time.time() > end:
+                raise AssertionError(f"{name} is {now}, not {says}. Its log ends with:\n" + product.within("", "tail", "-n", "40", "/openhab/userdata/logs/openhab.log"))
             product.pause(1)
 
     product.does("lets people in")

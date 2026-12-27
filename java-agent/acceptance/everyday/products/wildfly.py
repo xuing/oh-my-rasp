@@ -4,7 +4,6 @@ import hashlib
 import json
 import re
 import struct
-import urllib.request
 from urllib.parse import urlencode
 
 DRIVER = "https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.8/postgresql-42.7.8.jar"
@@ -121,8 +120,7 @@ class Console:
 
 
 def use(product):
-    with urllib.request.urlopen(DRIVER, timeout=60) as reply:
-        driver = reply.read()
+    driver = product.download(DRIVER)
     database = product.machine("database", "postgres:18-alpine", env={"POSTGRES_USER": "shop", "POSTGRES_PASSWORD": "company-1"})
     product.within("database", "psql", "-h", "127.0.0.1", "-U", "shop", "-c", "create table goods (name text); insert into goods values ('O''Brien''s tea'), ('a < b')")
 
