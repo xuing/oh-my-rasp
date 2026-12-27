@@ -163,6 +163,17 @@ What an attach does to a running application:
 - `agentmain` runs on the JVM's `Attach Listener` thread, never on an application thread, and the preload, the warm-up and the retransformation all run there.
 - The application's own threads are paused only while the JVM retransforms an already-loaded class the hooks target: each retransformation is a safepoint operation that stops every application thread, one class at a time. That is the longest pause an application thread sees, and it exists with or without the preload.
 
+### What a request costs
+
+The agent looks at an operation on the application's own thread, before the operation happens. So the price is processor time. What it adds depends on how much was sent and on how many queries, files and connections a page makes, and not on how long the page computes. These programs do next to nothing else, so the agent's share is as large as it gets (Tomcat 10.1 on Java 21, two processors, 32 clients, after a few minutes of work):
+
+| Program | Without the agent | With it |
+|---|---|---|
+| A page: two queries to a database in memory, and a request to another server | 1.1 ms | 1.6 ms |
+| An order: a JSON document of a kilobyte, stored with six statements | 0.7 ms | 1.1 ms |
+
+**After a start it takes much longer for a while.** A JVM first runs code that it has hardly optimised, and the agent, which reads what was sent letter by letter, suffers more from that than most programs. In a container with two processors that gets all its clients at once, an order took 21 ms in the first half minute, against 1.7 ms without the agent, and it was three minutes until the numbers of the table were reached, against half a minute. More processors shorten this: with eight it was over after about ten seconds. If your server gets its full load at once after a restart, let it take the load step by step, or restart one instance after the other.
+
 ### Hooks that read application objects
 
 A few hooks ask an object of the application for text through reflection: the expression inside an expression object, a request for its path, headers and parameters, a container for its web directories. The call is made on the hook's thread, on a public type of the object's hierarchy, so it runs application code. Source that is compiled is read once, by the compiler: the agent looks at what the compiler got (`JavaCompiler.readSource`, and `Cookable.cook` of Janino), so a source that can be read only once still compiles.
