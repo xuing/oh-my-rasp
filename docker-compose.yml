@@ -113,7 +113,7 @@ services:
 
   grafana:
     logging: *default-logging
-    image: grafana/grafana:13.4.0
+    image: grafana/grafana:13.4.1
     environment:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
