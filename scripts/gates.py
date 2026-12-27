@@ -134,6 +134,20 @@ def git(*args: str) -> list[str]:
     return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, check=True).stdout.split("\n")
 
 
+def mutation_needed(base: str, head: str = "HEAD") -> bool:
+    """Only a proven match of the test, corpus and build inputs can skip the CI mutation workers."""
+    if not base:
+        return True
+    inputs = (*BY_ID["judgement"].paths, "java-agent/build.gradle*", "java-agent/settings.gradle*",
+              "java-agent/gradle*", "java-agent/buildSrc/", "java-agent/Dockerfile",
+              "java-agent/acceptance/lib/agent-build.sh", ".github/workflows/agent.yml",
+              ".github/workflows/pr-compatibility.yml", "scripts/gates.py")
+    # Check the actual merge tree. A shallow checkout can lack a push's previous commit.
+    diff = subprocess.run(["git", "-C", str(ROOT), "diff", "--quiet", "--no-renames",
+                           "--end-of-options", base, head, "--", *inputs], check=False)
+    return diff.returncode != 0
+
+
 def changed_paths(base: str | None) -> list[str]:
     candidates = [base] if base else ["origin/main", "main"]
     for ref in candidates:
