@@ -66,8 +66,9 @@ public final class OhMyRaspShield implements Shield {
       if (cause instanceof Error) throw (Error) cause;
       throw cause instanceof Exception ? (Exception) cause : failure;
     } finally {
-      Files.deleteIfExists(jar.toPath());
-      Files.deleteIfExists(directory.toPath());
+      // Nobody else can get at what may stay there.
+      jar.delete();
+      directory.delete();
     }
   }
 
