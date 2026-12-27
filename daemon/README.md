@@ -6,6 +6,7 @@
 - **Forwards** detections to the control plane, owning registration, heartbeats, policy pulls, and cloud event enrichment.
 - **Buffers offline**: appends pending detections into a crash-safe, pure-Rust `0600` segmented WAL (`outbox/` in the state directory of the deployment that received them) with atomic `outbox.ack.json` checkpoints and bounded `deadletter.ndjson` isolation.
 - **Serves a local console** (single embedded HTML page) showing the live attack log, per-algorithm switches, detection mode, and in-hook latency percentiles.
+- **Lists the JVMs of the host** and says for each [whether the agent protects it](#which-jvms-the-agent-protects), and if not, why and what to do.
 - **Controls the agent** by atomically writing `control.json`, which the agent polls without restarting the JVM.
 - **Brokers optional semantic decision models** (default OFF): runs a dedicated loopback-only evaluate endpoint (`POST /api/decision/evaluate`, authenticated with a scoped `decision_token`) so the Java agent never talks directly to external LLM/model APIs or handles upstream API keys.
 
@@ -108,9 +109,10 @@ The stack runs the daemon with `--default-mode=block`, so a fresh volume starts 
 |---|---|
 | `GET /` | Embedded single-page local console |
 | `GET /healthz` | Returns `ok` |
-| `GET /metrics` | Prometheus text exposition (`ohmyrasp_cloud_*`, `ohmyrasp_control_write_refused`, `ohmyrasp_events_*`, and `ohmyrasp_daemon_decision_model_*`) |
+| `GET /metrics` | Prometheus text exposition (`ohmyrasp_cloud_*`, `ohmyrasp_control_write_refused`, `ohmyrasp_events_*`, `ohmyrasp_jvms` and `ohmyrasp_daemon_decision_model_*`) |
 | `GET /api/events?limit=&hook=&action=` | Recent retained detections, newest first (`limit` clamped to `1..2000`, default `200`), preserving raw JSON in `raw` |
 | `GET /api/stats` | Event counters (bounded to 512 distinct keys per map; `ignored_kinds` counts lines of an unknown kind), the agent's latest start line (`agent`) plus up to 32 recent JVM start entries (`agents`), the hooks an agent reported as not applied (`diagnostics` counts every diagnostic line; `hook_misses` lists the distinct unit, class and code source pairs with the library's version, what the hook looked for and what the class has instead, when first read and how many lines named it, bounded; `hook_misses_dropped` counts pairs past that bound; `hook_misses_suppressed` is true once an agent stopped writing them), latency percentiles (`p50_us`, `p95_us`, `p99_us`, `max_us`, `avg_us` over up to 2000 samples), cumulative per-rule timing telemetry (`rule_timings`, capped at 512 `(hook, algorithm)` keys with `executions`, `blocked`, `total_ns`, `max_ns`, and `avg_us`), cloud status, control state (secret-free `decision_model` policy projection), `control_status` (`policy_refused`: the cloud policy the daemon refused, named `<id>@<version>` in `policy`, because the control file would be larger than the agents read or because its decision-model configuration is rejected; `write_refused`: a console change refused for size; `oversized_file_replaced`: the file found at start-up was larger than the agents read), paths, and daemon version. The control state and `control_status` come from one snapshot taken under the controller's lock |
+| `GET /api/jvms` | The JVMs of the host as the last look found them, those that are [not protected](#which-jvms-the-agent-protects) first: `looked_at`, `sees` (`host`, `container`, `own_user` or `nothing`) with a `note` when some JVMs are out of sight, `counts` of all, `jvms` (at most 500, `omitted` counts the rest). Each has `pid`, `program`, `uid`, `user`, `started_at`, `container`, `container_pid`, `protection`, `reason`, `message` and `advice` |
 | `GET /api/control` | Current `ControlState` (`mode`, the host's `outside_request` when it set one, `algorithms`, `policy`, optional secret-free `decision_model` policy projection, `revision`, `updated_at`) |
 | `POST /api/control` | Update `mode` (`off`, `monitor`, `block`), the host's `outside_request` (`block`, `log`, or `null` to clear it) and/or `algorithms` toggles (`{ "mode": "block", "outside_request": "log", "algorithms": { "sqli": false } }`); an absent member is left as it is; `400` for a value it does not accept, a non-string included, `409` when the resulting document would be larger than the agents read |
 | `GET /api/decision/config` | Masked semantic decision-model configuration (`api_key_configured` boolean, never raw key), active evaluate loopback URL / Unix socket path, and broker metrics |
@@ -123,6 +125,33 @@ The stack runs the daemon with `--default-mode=block`, so a fresh volume starts 
 - Whenever TCP is enabled, all `/api/*` endpoints (and `/metrics` on non-loopback binds) require a constant-time `Authorization: Bearer <token>` header; `GET /healthz` and the `GET /` HTML shell stay open. Set `OHMYRASP_DAEMON_CONSOLE_TOKEN` or `[console] auth_token_file`; on loopback binds with neither set, the daemon auto-generates a 32-byte CSPRNG hex token into `<buffer.dir>/console.token` (`0600`). `dashboard.html` prompts for the token and stores it in `sessionStorage`.
 - Non-loopback TCP binds fail closed at startup unless explicit auth is configured or `--insecure-no-auth` is passed (logged as a warning; used only in the local Compose demo).
 - All non-`/healthz` TCP requests must carry an allowlisted `Host` header (`localhost`, `127.0.0.1`, `[::1]`, plus `[console] allowed_hosts`) to block DNS rebinding, and mutating requests (`POST /api/control`) require `Content-Type: application/json` and reject cross-site `Sec-Fetch-Site` or mismatched `Origin` headers with `403`.
+
+## Which JVMs the agent protects
+
+A JVM that was started before the agent was installed, that has other options, or in which the agent failed to start has no protection. So the daemon looks at the processes of the host every 30 seconds and lists each JVM under **JVMs on this host** on its page, in `GET /api/jvms` and as the metric `ohmyrasp_jvms{protection="protected|not_protected|unknown"}`. It writes one warning to its log for a JVM that turns out not to be protected.
+
+The daemon only reads `/proc`. It never attaches to a JVM, sends it a signal or starts a program in it. The agent runs in a JVM when that JVM has [a thread called `ohmyrasp-on`](../java-agent/contracts/agent-daemon/README.md#how-the-daemon-sees-that-the-agent-runs). Every user can read the names of threads, so the daemon needs no root rights for this, and it sees the JVMs in the containers of the host too.
+
+| `protection` | `reason` | What it means |
+|---|---|---|
+| `protected` | `running` | The agent runs. Whether it blocks an attack or only records it is the mode |
+| `not_protected` | `no_agent` | The JVM runs without the agent |
+| `not_protected` | `agent_failed` | The JVM loaded the agent, but the start failed. The JVM's standard error has a line `ohmyrasp-agent-start-failed` with the reason |
+| `not_protected` | `mode_off` | The agent runs, but the mode of this daemon is `off` |
+| `unknown` | `starting` | The JVM is younger than a minute, or loaded the agent since the last look. So a JVM that ends within a minute is never called unprotected |
+| `unknown` | `stopping` | The agent ran and has ended, as it does when the JVM exits |
+| `unknown` | `unclear` | The agent has other threads in the JVM. It comes from before 0.6.0, or its start hangs |
+| `unknown` | `unreadable` | The system does not give the daemon the names of the threads |
+
+What the daemon cannot see:
+
+- **A daemon in a container** sees only the JVMs in it, and says so. Start it with the process numbers of the host (`docker run --pid=host`).
+- **A host that hides processes** (`/proc` mounted with `hidepid`) shows a daemon that is not root only its own. The list says so.
+- **The files of other users.** A daemon that is not root cannot see whether a JVM of another user has the agent's JAR open. It then says `no_agent` also when the start failed, unless the command line names the JAR. It recognises such a JVM by its program `java` or its thread `VM Thread`. One of an older JDK 8 that another program started has neither and is missing.
+- **An older JDK 8**, such as 8u171, on a Linux before 3.17 names no thread. There the answer is `unreadable`, unless no Java agent was ever loaded.
+- **A renamed JAR.** The daemon knows the agent's JAR by `ohmyrasp` in its path. With another name, a failed start is reported as `no_agent`. A running agent is recognised under any name.
+
+The list shows the main class or the name of the JAR, the user, the start time and the container. It never shows the rest of the command line, which may hold passwords.
 
 ## Contract with the Agent and File Permissions
 
@@ -188,6 +217,7 @@ When `cloud.usable()` is true (`enabled = true` with non-empty `backend_url`, `a
 | `src/case_export.rs` | Secret-redacted offline feedback case exporter backing `GET /api/events/export-cases` |
 | `src/cloud.rs` | `reqwest` HTTP client for `/api/v1` with typed `UploadError` classification and `Retry-After` handling |
 | `src/uploader.rs` | Decoupled HTTP Shipper and Control/Heartbeat tasks, jittered backoff, and persisted `agent-identity.json` |
+| `src/jvms.rs` | The JVMs of the host, read from `/proc`, and whether the agent protects each |
 | `src/console.rs` + `src/dashboard.html` | Hardened `axum` router (TCP + UDS, Bearer auth, Host/CSRF guard) and embedded console HTML |
 | `src/decision.rs` | Semantic decision-model broker (`jev`, `openai_decisions`, `generic_http`, `openai_compatible`), loopback evaluate-only listener, TTL cache, circuit breaker, and cloud endpoint SSRF/redirect guards |
 | `src/util.rs` | Timestamps, pure-Rust SHA-256, constant-time compare, CSPRNG, and zero-TOCTOU `atomic_write_file` |

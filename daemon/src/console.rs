@@ -42,6 +42,7 @@ use crate::control::{
     OutsideRequest,
 };
 use crate::decision::{DecisionBroker, DecisionModelPatch};
+use crate::jvms::{Counts, Jvms, Report};
 use crate::store::EventStore;
 use crate::uploader::{CloudStatus, CloudStatusHandle};
 
@@ -338,6 +339,7 @@ pub struct AppState {
     pub controller: Arc<Controller>,
     pub cloud_status: CloudStatusHandle,
     pub decision_broker: Arc<DecisionBroker>,
+    pub jvms: Arc<Jvms>,
     pub spool_path: String,
     pub control_path: String,
     pub version: &'static str,
@@ -354,6 +356,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/events", get(events))
         .route("/api/events/export-cases", get(export_cases))
         .route("/api/stats", get(stats))
+        .route("/api/jvms", get(jvms))
         .route("/api/control", get(control_get).post(control_post))
         .route(
             "/api/decision/config",
@@ -589,6 +592,8 @@ async fn healthz() -> &'static str {
 /// console shows as JSON, in the text exposition format scrapers understand.
 async fn metrics(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let mut body = render_metrics(&state.cloud_status.snapshot(), &state.controller.status());
+    let jvms = state.jvms.report(state.controller.snapshot().mode).counts;
+    render_jvms(&jvms, &mut body);
     state.decision_broker.append_prometheus_metrics(&mut body);
     ([(CONTENT_TYPE, PROMETHEUS_CONTENT_TYPE)], body)
 }
@@ -669,6 +674,22 @@ fn render_metrics(status: &CloudStatus, control: &ControlStatus) -> String {
     out
 }
 
+fn render_jvms(counts: &Counts, out: &mut String) {
+    let name = "ohmyrasp_jvms";
+    let _ = writeln!(
+        out,
+        "# HELP {name} JVMs the daemon sees on this host, by whether the agent protects them. See /api/jvms."
+    );
+    let _ = writeln!(out, "# TYPE {name} gauge");
+    for (protection, count) in [
+        ("protected", counts.protected),
+        ("not_protected", counts.not_protected),
+        ("unknown", counts.unknown),
+    ] {
+        let _ = writeln!(out, "{name}{{protection=\"{protection}\"}} {count}");
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct EventsQuery {
     limit: Option<usize>,
@@ -715,6 +736,11 @@ async fn stats(State(state): State<Arc<AppState>>) -> Json<Value> {
         "control_path": state.control_path,
         "version": state.version,
     }))
+}
+
+/// The JVMs of this host as the last look found them. A request never causes a look.
+async fn jvms(State(state): State<Arc<AppState>>) -> Json<Report> {
+    Json(state.jvms.report(state.controller.snapshot().mode))
 }
 
 async fn control_get(State(state): State<Arc<AppState>>) -> Json<ControlState> {
@@ -954,6 +980,7 @@ mod tests {
             controller: Arc::new(controller),
             cloud_status: CloudStatusHandle::new(true),
             decision_broker: Arc::new(DecisionBroker::disabled()),
+            jvms: Arc::new(Jvms::new()),
             spool_path: "/tmp/spool".into(),
             control_path: "/tmp/control".into(),
             version: "test",
@@ -997,6 +1024,43 @@ mod tests {
             text.contains("ohmyrasp_events_dropped_total"),
             "metrics body missing drop counter: {text}"
         );
+    }
+
+    #[tokio::test]
+    async fn the_jvms_of_the_host_are_listed_for_whoever_has_the_token() {
+        let (_dir, mut state) = test_state();
+        let host = crate::jvms::tests::host_after_a_look();
+        Arc::get_mut(&mut state).unwrap().jvms = Arc::new(host.jvms);
+        let app = router(state.clone());
+
+        let asked = Request::builder()
+            .uri("/api/jvms")
+            .header(HOST, "localhost:7070");
+        let refused = app.clone().oneshot(asked.body(Body::empty()).unwrap());
+        assert_eq!(refused.await.unwrap().status(), StatusCode::UNAUTHORIZED);
+
+        let list = get_json(app.clone(), "/api/jvms").await;
+        assert_eq!(
+            list["counts"],
+            json!({"protected": 1, "not_protected": 1, "unknown": 0})
+        );
+        assert_eq!((&list["sees"], &list["note"]), (&json!("host"), &json!("")));
+        let first = &list["jvms"][0];
+        assert_eq!(first["pid"], 20, "what needs somebody comes first");
+        assert_eq!(first["program"], "shop.jar");
+        assert_eq!(first["protection"], "not_protected");
+        assert_eq!(first["reason"], "no_agent");
+        assert!(first["advice"].as_str().unwrap().contains("-javaagent:"));
+        assert!(!list.to_string().contains("hunter2"), "{list}");
+
+        let mut metrics = String::new();
+        render_jvms(&state.jvms.report(Mode::Off).counts, &mut metrics);
+        assert!(metrics.contains("ohmyrasp_jvms{protection=\"not_protected\"} 2\n"));
+        assert!(metrics.contains("ohmyrasp_jvms{protection=\"protected\"} 0\n"));
+
+        let rows = DASHBOARD_HTML.split_once("function renderJvms(").unwrap().1;
+        let rows = rows.split_once("async function refreshJvms(").unwrap().0;
+        assert!(!rows.contains("innerHTML"), "names of processes are text");
     }
 
     async fn get_json(app: Router, uri: &str) -> Value {
