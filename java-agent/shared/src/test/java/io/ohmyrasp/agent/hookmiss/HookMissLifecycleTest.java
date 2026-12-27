@@ -6,13 +6,20 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.ohmyrasp.agent.util.ThreadMark;
+import java.io.File;
+import java.io.IOException;
 import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.security.CodeSource;
 import java.security.ProtectionDomain;
 import java.security.cert.Certificate;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -60,6 +67,73 @@ final class HookMissLifecycleTest {
     assertSame(worker, HookMisses.workerThread(), "a later miss got a new worker");
     assertTrue(worker.isAlive() && worker.isDaemon());
     assertNull(worker.getContextClassLoader());
+  }
+
+  /**
+   * The host daemon tells by the name of the worker whether the agent runs in a JVM and checks anything. An older
+   * JDK 8 gives the system no thread names, so the worker writes its own.
+   */
+  @Test
+  void theWorkerHasTheNameThatTheDaemonLooksFor() throws Exception {
+    final Path name = Paths.get("/proc/thread-self/comm");
+    assumeTrue(Files.exists(name), "only Linux has it");
+    final List<String> read = new ArrayList<String>();
+    Thread nameless = new Thread("java") {
+      @Override public void run() {
+        try {
+          HookMisses.showName(HookMisses.RUNNING, new Recorder());
+          read.addAll(Files.readAllLines(name));
+        } catch (IOException failure) {
+          read.add(failure.toString());
+        }
+      }
+    };
+    nameless.start();
+    nameless.join(5000);
+    assertEquals(Collections.singletonList(HookMisses.RUNNING), read);
+
+    Recorder recorder = new Recorder();
+    HookMisses.startHeld(TABLE, recorder);
+    assertEquals(Collections.emptyList(), marks(), "shown before the start committed");
+    HookMisses.release();
+    assertShown(HookMisses.RUNNING);
+    HookMisses.show(false);
+    assertShown(HookMisses.SWITCHED_OFF);
+    HookMisses.show(true);
+    assertShown(HookMisses.RUNNING);
+    miss("a/B", null);
+    assertTrue(HookMisses.awaitIdle(5000));
+    assertEquals(1, recorder.lines.size());
+    HookMisses.close();
+    assertShown();
+  }
+
+  /** Waits until the agent's marks among the threads of this JVM are these. */
+  private static void assertShown(String... names) throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (!marks().equals(Arrays.asList(names)) && System.nanoTime() < deadline) {
+      Thread.sleep(10);
+    }
+    assertEquals(Arrays.asList(names), marks());
+  }
+
+  private static List<String> marks() throws IOException {
+    List<String> names = shown();
+    names.retainAll(Arrays.asList(HookMisses.RUNNING, HookMisses.SWITCHED_OFF));
+    return names;
+  }
+
+  /** The names of this JVM's threads as another process sees them. */
+  private static List<String> shown() throws IOException {
+    List<String> names = new ArrayList<String>();
+    for (File task : new File("/proc/self/task").listFiles()) {
+      try {
+        names.addAll(Files.readAllLines(new File(task, "comm").toPath()));
+      } catch (IOException ended) {
+        // The thread is gone.
+      }
+    }
+    return names;
   }
 
   /** The worker does not run an application's childValue, nor keep the value it would have inherited (JDK 9+). */
@@ -264,7 +338,7 @@ final class HookMissLifecycleTest {
   private static int workerThreads() {
     int count = 0;
     for (Thread thread : Thread.getAllStackTraces().keySet()) {
-      if (thread.isAlive() && thread.getName().equals("ohmyrasp-hook-miss")) {
+      if (thread.isAlive() && thread.getName().equals(HookMisses.RUNNING)) {
         count++;
       }
     }

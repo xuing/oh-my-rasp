@@ -70,7 +70,7 @@ public final class HookRegistry {
   }
 
   /** @param className with slashes */
-  boolean names(String className) {
+  public boolean names(String className) {
     for (HookModule module : modules) if (module.names(className)) return true;
     return false;
   }

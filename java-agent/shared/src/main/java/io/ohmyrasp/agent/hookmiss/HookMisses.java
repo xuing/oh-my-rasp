@@ -5,6 +5,7 @@ import io.ohmyrasp.agent.util.ThreadMark;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
@@ -64,6 +65,15 @@ public final class HookMisses {
   /** The longest text member, in characters, before it is cut. */
   static final int MAX_TEXT = 512;
 
+  /**
+   * The name of the worker, which says to the host that the agent runs in this JVM. The worker starts when the start
+   * has committed and ends when the JVM exits, whatever the settings are. The host daemon reads the names of the
+   * threads in {@code /proc}. It has both names from {@code contracts/agent-daemon/running.properties}.
+   */
+  public static final String RUNNING = "ohmyrasp-on";
+  /** Its name while the mode is off: the agent runs and checks nothing. */
+  public static final String SWITCHED_OFF = "ohmyrasp-off";
+
   /** The unit ran and none of the class's methods gained a call into the agent. */
   public static final String NO_AGENT_CALL = "no_agent_call";
   /** The transformer threw while it rewrote the class. */
@@ -99,6 +109,8 @@ public final class HookMisses {
     boolean busy;
     // False once the generation has ended; written under LOCK, read without it as the last check before the writer.
     volatile boolean open = true;
+    // Guarded by LOCK: the name the worker should have.
+    String name = RUNNING;
 
     Generation(HookMissSink sink, boolean inline, boolean held) {
       this.sink = sink;
@@ -233,6 +245,16 @@ public final class HookMisses {
     generation.held = false;
     generation.pending.clear();
     LOCK.notifyAll();
+  }
+
+  /** Says to the host whether the agent checks anything now: names the worker {@link #RUNNING} or {@link #SWITCHED_OFF}. */
+  public static void show(boolean checks) {
+    synchronized (LOCK) {
+      if (current != null) {
+        current.name = checks ? RUNNING : SWITCHED_OFF;
+        LOCK.notifyAll();
+      }
+    }
   }
 
   /** How long {@link #stop} waits for the worker to end. */
@@ -406,7 +428,7 @@ public final class HookMisses {
     }
     Thread created;
     try {
-      created = Platform.get().isolatedThread(new Drain(generation), "ohmyrasp-hook-miss");
+      created = Platform.get().isolatedThread(new Drain(generation), generation.name);
       created.setDaemon(true);
       created.setContextClassLoader(null);
       created.start();
@@ -419,6 +441,30 @@ public final class HookMisses {
     generation.worker = created;
   }
 
+  /**
+   * Gives the calling thread this name, also for the system. Most JVMs tell the system themselves, but an older JDK 8,
+   * such as 8u171, does not. Only the thread itself can change what the system knows.
+   */
+  static void showName(String text, HookMissSink sink) {
+    Thread self = Thread.currentThread();
+    if (!self.getName().equals(text)) {
+      self.setName(text);
+    }
+    ThreadMark ownIo = sink.enterOwnIo();
+    try {
+      FileOutputStream name = new FileOutputStream("/proc/thread-self/comm");
+      try {
+        name.write(text.getBytes(StandardCharsets.US_ASCII));
+      } finally {
+        name.close();
+      }
+    } catch (IOException notHere) {
+      // Another system than Linux, or a Linux before 3.17.
+    } finally {
+      sink.exitOwnIo(ownIo);
+    }
+  }
+
   /** The worker of one generation: waits for its misses and writes them, until the generation ends. */
   private static final class Drain implements Runnable {
     private final Generation served;
@@ -429,10 +475,12 @@ public final class HookMisses {
 
     @Override
     public void run() {
+      String shown = "";
       while (true) {
-        Candidate next;
+        String name;
+        Candidate next = null;
         synchronized (LOCK) {
-          while (served.open && served.pending.isEmpty()) {
+          while (served.open && served.pending.isEmpty() && shown.equals(served.name)) {
             try {
               LOCK.wait();
             } catch (InterruptedException interrupted) {
@@ -445,8 +493,20 @@ public final class HookMisses {
           if (!served.open) {
             return;
           }
-          next = served.pending.remove(0);
-          served.busy = true;
+          name = served.name;
+          if (shown.equals(name)) {
+            next = served.pending.remove(0);
+            served.busy = true;
+          }
+        }
+        if (next == null) {
+          shown = name;
+          try {
+            showName(name, served.sink);
+          } catch (Throwable unseen) {
+            // Only the daemon's list of JVMs suffers.
+          }
+          continue;
         }
         try {
           process(next, new Served(served));

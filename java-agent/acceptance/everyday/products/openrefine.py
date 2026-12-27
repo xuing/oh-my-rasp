@@ -1,4 +1,5 @@
 """OpenRefine for a whole department, as its publisher packs it: people clean tables with it, in three languages, and take more from machines inside. It has no login."""
+import contextlib
 import html
 import io
 import json
@@ -51,10 +52,13 @@ def use(product):
         """Waits as the page does, which asks again and again."""
         end = time.time() + 60
         while True:
-            now = ann.post(f"/command/core/get-importing-job-status?jobID={number}", form={}).json()
-            assert now.get("code") == "ok" and now["job"]["config"].get("state") != "error", now
-            if done(now["job"]["config"]):
-                return now["job"]["config"]
+            now = ann.post(f"/command/core/get-importing-job-status?jobID={number}", form={}).text
+            # It writes the answer while it goes on with the job, and breaks off when that changes something.
+            with contextlib.suppress(json.JSONDecodeError):
+                now = json.loads(now)
+                assert now.get("code") == "ok" and now["job"]["config"].get("state") != "error", now
+                if done(now["job"]["config"]):
+                    return now["job"]["config"]
             assert time.time() < end, now
             time.sleep(0.5)
 

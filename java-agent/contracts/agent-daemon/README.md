@@ -1,6 +1,6 @@
 # Agent-daemon contract fixtures
 
-The Java agent and the Rust daemon share two local files and no code: the agent appends **events** to an NDJSON spool, and the daemon writes a **control** document the agent polls. [Architecture](../../../docs/architecture.md#agent-to-daemon-local-file-contract) explains the exchange. The files here are the examples both sides are tested against, and they are the reference for which fields exist and what they look like. A format change on one side fails a test on the other until the example is regenerated and the diff reviewed.
+The Java agent and the Rust daemon share two local files and no code: the agent appends **events** to an NDJSON spool, and the daemon writes a **control** document the agent polls. The daemon also knows [one thread of the agent](#how-the-daemon-sees-that-the-agent-runs) by its name. [Architecture](../../../docs/architecture.md#agent-to-daemon-local-file-contract) explains the exchange. The files here are the examples both sides are tested against, and they are the reference for which fields exist and what they look like. A format change on one side fails a test on the other until the example is regenerated and the diff reviewed.
 
 The directory is under `java-agent/` because the Gradle container the project uses mounts only `java-agent/` (see `scripts/check-agent.sh` and `.github/workflows/agent.yml`). The daemon tests read it as `../java-agent/contracts/agent-daemon`. There is one copy.
 
@@ -28,6 +28,7 @@ Daemon and API take both forms, so upgrade in any order. For the events that onl
 | `control/expected.properties` | By hand | Both control tests, the daemon's and the agent's: what each control document means |
 | `control/hand-edited/*.json`, `control/hand-edited/expected.properties` | By hand | `ControlContractTest` (the agent applies the mode the manifest says); `daemon/src/contract_tests.rs` (the daemon keeps the document and rewrites the canonical mode) |
 | `control/limits.properties` | By hand | The size limit of a control document, which `daemon/src/control.rs` and the agent's control test compare their own constant with; and the room the control plane keeps for what the daemon writes around a policy, which `daemon/src/contract_tests.rs` measures and `api/internal/control` is tested against |
+| `running.properties` | By hand | `HookMissContractTest` in `agents/java21` and `daemon/src/jvms.rs`, each against its own constants: the names of the thread by which the daemon sees that [the agent runs](#how-the-daemon-sees-that-the-agent-runs) |
 | `control/rejected/*.json` | By hand | `ControlContractTest`: each must leave the agent's state unchanged |
 
 Each event file is one line. The control documents are the daemon's pretty-printed output.
@@ -54,6 +55,14 @@ The daemon classifies each line by `kind` when it has one, and by its other memb
 | Any other `kind` (a `kind` of `diagnostic` is read above), including a `kind` that is present and not a string (counted as `(non-string)`, never inferred from the other members); or no `kind` and nothing above matches | ignored | Counted under `ignored_kinds` in `/api/stats` (a label is cut to 64 characters, at most 32 distinct labels are kept and the kinds after them are counted under `(other)`) and logged at debug level; never a detection, never uploaded |
 
 `timestamp` is an RFC 3339 string, kept as written, or a number of epoch milliseconds, which the daemon converts to RFC 3339 UTC. A line with neither, or with a number it cannot convert (negative, or past year 9999), has no time of its own and the upload carries the time the daemon read it as `occurred_at`.
+
+## How the daemon sees that the agent runs
+
+One thread of the agent is called `ohmyrasp-on`. It starts when the hooks are on and ends when the JVM exits, with every setting of the log and the control file. While the mode of the agent is off, wherever that mode comes from, the thread is called `ohmyrasp-off`. A start that fails leaves no such thread. Every user of the host can read the names of threads in `/proc/<pid>/task/<tid>/comm`, so the daemon needs no rights over the JVM and does nothing to it.
+
+An older JDK 8, such as 8u171, gives the system no names of its threads. So the thread also writes its name itself, to `/proc/thread-self/comm`, which Linux has since 3.17.
+
+Nothing else in `/proc` says that the agent runs. After a start that failed, the JVM has the agent's JAR open just the same, and its command line names it.
 
 ## Spellings of the mode
 

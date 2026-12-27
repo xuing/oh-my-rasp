@@ -265,7 +265,9 @@ final class Cleaned {
     int word = sign;
     while (!edge(sent, word - 1)) word--;
     boolean isBlank = word != sign && text.startsWith(sent.substring(word, sign) + ' ', begin - value.first + word);
-    return isBlank || text.startsWith(sent.substring(sign - 1, value.first), begin - 2);
+    // The letter in front of the sign tells as well, where there is one.
+    int before = Math.max(0, sign - 1);
+    return isBlank || text.startsWith(sent.substring(before, value.first), begin - value.first + before);
   }
 
   /** Whether that is long enough, and no word goes on behind it. */

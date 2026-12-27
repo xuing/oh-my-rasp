@@ -6,7 +6,6 @@ import subprocess
 import tarfile
 import tempfile
 import time
-import urllib.request
 from pathlib import Path
 
 IMAGE = "jenkins/jenkins:2.580.3-lts-jdk21"
@@ -178,7 +177,7 @@ def key():
 
 
 def use(product):
-    plugin = urllib.request.urlopen(UPLOADED, timeout=60).read()
+    plugin = product.download(UPLOADED)
     private, public = key()
     source = product.machine("git", "nginx:1.31.11-alpine-slim")
     states = list(repository())

@@ -31,6 +31,7 @@ Agent 只有一个，同一个 JAR 可在 Java 8 及之后的所有版本上运�
 
 - 通过轮询跟踪 agent 的 NDJSON spool（`tailer.rs`），规避不同平台文件监听的怪异行为，稳妥处理日志轮转、截断和跨块多字节字符。
 - 维护有界内存事件环形缓冲区与延迟样本池（`store.rs`），支撑内置单页控制台（`console.rs` 和 `dashboard.html`，默认绑定 `127.0.0.1:7070`），并支持导出脱敏后的离线回归用例（`case_export.rs` 中的 `GET /api/events/export-cases`）。
+- 列出主机上的 JVM，并说明每一个是否受 Agent 保护（`jvms.rs`）。它只读取 `/proc`。
 - 持有并管理 `control.json`（`control.rs`、`declarative.rs`），下发运行模式（`off`、`monitor`、`block`）、单算法开关、热更新 `custom_rules` 以及云端分配的策略。
 - 可选地通过 `CloudClient` 和 `Uploader`（`cloud.rs`、`uploader.rs`）向 `/api/v1` 注册实例、发送心跳、拉取策略并上报富化后的检测事件。
 
@@ -64,7 +65,7 @@ Go 后端（`cmd/ohmyrasp-api`）基于 `net/http`、`chi`、结构化 `slog` JS
 
 ## Agent 与守护进程的本地文件契约
 
-Agent 与宿主机守护进程协同运行时，仅通过宿主机本地的两个文件通信，两者之间没有 RPC 或 socket 依赖：
+Agent 与宿主机守护进程协同运行时，仅通过宿主机本地的两个文件通信，两者之间没有 RPC 或 socket 依赖。守护进程还会从 `/proc` 中读取哪些 JVM 带有[运行中的 Agent 才有的线程](../java-agent/contracts/agent-daemon/README.md#how-the-daemon-sees-that-the-agent-runs)（英文）。
 
 1. **事件 spool（`events.jsonl`，默认 `/tmp/ohmyrasp-events.jsonl`）**：
    - 由 `JsonEventLogger` 异步追加写入（NDJSON 格式）。

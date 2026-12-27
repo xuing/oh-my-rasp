@@ -122,7 +122,6 @@ public final class BootstrapAgent {
   static final class Started {
     AgentRuntime runtime;
     JsonEventLogger logger;
-    boolean hookMisses;
     ClassFileTransformer transformer;
     final List<Class<?>> retransformed = new ArrayList<>();
 
@@ -142,9 +141,10 @@ public final class BootstrapAgent {
         // An additive lifecycle record never fails a committed start.
       }
       try {
-        if (hookMisses) {
-          HookMisses.release();
+        if (runtime != null) {
+          runtime.showWhetherItChecks();
         }
+        HookMisses.release();
       } catch (Throwable ignored) {
         // Whatever failed here is not the start's.
       }
@@ -157,12 +157,10 @@ public final class BootstrapAgent {
      * output.
      */
     void undo(Instrumentation instrumentation, Throwable failure) {
-      if (hookMisses) {
-        try {
-          HookMisses.stop();
-        } catch (RuntimeException | Error other) {
-          failure.addSuppressed(other);
-        }
+      try {
+        HookMisses.stop();
+      } catch (RuntimeException | Error other) {
+        failure.addSuppressed(other);
       }
       if (transformer != null) {
         try {
@@ -224,7 +222,7 @@ public final class BootstrapAgent {
     started.logger = logger;
     logger.start();
 
-    started.hookMisses = io.ohmyrasp.agent.log.HookMissLines.start();
+    io.ohmyrasp.agent.log.HookMissLines.start();
     // Hooks run, on any thread, once the start commits. Initialise what they use first, so that no hook does: the
     // hooks' static state (DetectorEngine and the request scopes, whose initial value is an empty RequestContext)
     // and the DetectionMode every hook compares against. AgentRuntime and the logger were started above.

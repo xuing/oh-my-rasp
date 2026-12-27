@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **See which JVMs the agent does not protect.** The daemon lists the JVMs of the host on its page and in `GET /api/jvms`, and says for each whether the agent runs in it. If not, it says why and what to do: the JVM started without the agent, for example, or the agent's start failed. The metric `ohmyrasp_jvms` counts them. The daemon only reads `/proc` and needs no root rights ([Which JVMs the agent protects](daemon/README.md#which-jvms-the-agent-protects)).
 - **The agent says when it fails itself.** A failure inside a hook never reaches the program, but the call goes on without a check. The agent now writes one line for each place where that happens (`"diagnostic":"hook_failure"`). Please report such a line ([When the agent itself fails](docs/agent.md#when-the-agent-itself-fails)).
 
 ### No longer blocked

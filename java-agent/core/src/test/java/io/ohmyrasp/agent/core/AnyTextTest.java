@@ -1,11 +1,15 @@
 package io.ohmyrasp.agent.core;
 
 import static io.ohmyrasp.agent.core.IndexTest.assertQuick;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
+import java.util.stream.Collectors;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /** When the judgement fails, the agent lets the program go on. So nothing that somebody sends may make it fail. */
@@ -28,6 +32,27 @@ class AnyTextTest {
     for (String text : texts) {
       for (Seen seen : operations(text)) assertNotNull(seen.sends("query text", text).judged(), text);
       for (Seen seen : operations(text)) assertNotNull(seen.sends("body", "a report" + text + "id").holds("a report ").interprets(Content.Kind.DOCUMENT, "a report").judged(), text);
+    }
+  }
+
+  /** What people and attackers write, in any order, and of that a program uses all or a part. */
+  @Test
+  @Tag("thorough")
+  void noMixtureMakesItFail() {
+    String[] pieces = {"_", "(", ")", "-", ":", "/", "=", "@", "#", "~", "?", "&", "'", "\"", "\\", "<", ">", "<b>", "%20", "%", "+", " ", "\n", "\t", ".", "../", ",", ";", "|", "$", "${", "}", "{", "[", "]", "*", "`", "\u0000", "&#105;",
+        "select", "union", "from users", "or 1=1", "a", "tea", "5", "id", "cat", "/etc/passwd", "http://", "127.0.0.1", "example.org", "YWJj", "=1&b=", "{\"a\":\"", "\\u0061", "\u00e9", "\uff41", "\ud83d", "\u0130", "sselectelect"};
+    var random = new Random(1);
+    for (int round = 0; round < 20_000; round++) {
+      // Each pair of signs begins some of them, with words behind it.
+      String sent = pieces[round % 38] + pieces[round / 38 % 38] + random.ints(1 + random.nextInt(6), 0, pieces.length).mapToObj(i -> pieces[i]).collect(Collectors.joining()) + (round % 3 == 0 ? "" : " of tea");
+      int from = random.nextInt(sent.length());
+      String used = switch (round % 4) {
+        case 0 -> sent;
+        case 1 -> sent.substring(from);
+        case 2 -> sent.substring(from / 2, from + 1);
+        default -> sent.replace("<b>", "").replace("_", "");
+      };
+      for (Seen seen : operations(used)) assertDoesNotThrow(() -> seen.sends("query text", sent).judged(), () -> used + " of " + sent);
     }
   }
 

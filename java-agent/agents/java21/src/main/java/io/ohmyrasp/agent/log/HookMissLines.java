@@ -21,20 +21,23 @@ public final class HookMissLines implements HookMissSink {
   /**
    * Turns the report on with the shipped table, before the transformer is added, held: what a class loaded during
    * the start reports is queued and written only after {@link HookMisses#release}, which the start calls once it
-   * has committed ({@link HookMisses#stop} drops it when the start fails). A table that cannot be read leaves the
-   * report off and the agent starts as before: the diagnostic must not cost the protection.
-   *
-   * @return whether the report is on
+   * has committed ({@link HookMisses#stop} drops it when the start fails). Without a table that can be read no miss
+   * is found, and the rest goes on: the agent protects, its own failures are written, and the host sees that it runs.
    */
-  public static boolean start() {
+  public static void start() {
+    start("primary");
+  }
+
+  static void start(String family) {
+    HookExpectations expected;
     try {
-      HookMisses.startHeld(HookExpectations.load("primary"), new HookMissLines(JsonEventLogger.get()));
-      return true;
+      expected = HookExpectations.load(family);
     } catch (Throwable unavailable) {
-      // One status line, whatever the debug flag: the agent still starts and protects, only this report is off.
+      // One status line, whatever the debug flag.
       System.err.println("[OHMYRASP] hook-miss report unavailable (protection is not affected): " + unavailable);
-      return false;
+      expected = HookExpectations.parse("");
     }
+    HookMisses.startHeld(expected, new HookMissLines(JsonEventLogger.get()));
   }
 
   @Override

@@ -5,6 +5,7 @@ import io.ohmyrasp.agent.decision.ControlDocument;
 import io.ohmyrasp.agent.decision.ControlSnapshot;
 import io.ohmyrasp.agent.decision.DeclarativeRuleEngine;
 import io.ohmyrasp.agent.hook.HookActivation;
+import io.ohmyrasp.agent.hookmiss.HookMisses;
 import io.ohmyrasp.agent.policy.AgentPolicy;
 import io.ohmyrasp.agent.rules.OutsideRequest;
 import io.ohmyrasp.agent.semantic.SemanticConfig;
@@ -473,6 +474,13 @@ public final class AgentRuntime {
     return state.detectionEnabled();
   }
 
+  /** Says to the host whether the agent checks anything now, once the start has committed. */
+  public void showWhetherItChecks() {
+    synchronized (stateLock) {
+      HookMisses.show(state.detectionEnabled());
+    }
+  }
+
   /** Whether blocking is permitted. Unset (legacy) and BLOCK permit it; MONITOR/OFF do not. */
   public boolean blockingAllowed() {
     return state.blockingAllowed();
@@ -697,6 +705,7 @@ public final class AgentRuntime {
               startUpDecisionModel,
               restored,
               nextGen);
+      showWhetherItChecks();
       if (transportChanged) {
         SemanticDecisionEngine.sharedClient().resetCircuitBreaker();
       }
@@ -811,6 +820,7 @@ public final class AgentRuntime {
               nextDecision,
               nextDeclarative,
               nextGen);
+      showWhetherItChecks();
       if (transportChanged) {
         SemanticDecisionEngine.sharedClient().resetCircuitBreaker();
       }

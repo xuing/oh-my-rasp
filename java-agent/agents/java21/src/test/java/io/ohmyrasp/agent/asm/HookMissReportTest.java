@@ -297,8 +297,8 @@ final class HookMissReportTest {
     while (threads.isEmpty() && System.nanoTime() < deadline) {
       Thread.sleep(10);
     }
-    assertEquals(List.of("ohmyrasp-hook-miss"), threads);
-    assertNotEquals("ohmyrasp-hook-miss", Thread.currentThread().getName());
+    assertEquals(List.of(HookMisses.RUNNING), threads);
+    assertNotEquals(HookMisses.RUNNING, Thread.currentThread().getName());
   }
 
   // ---- helpers ------------------------------------------------------------------------------------------

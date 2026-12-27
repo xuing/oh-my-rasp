@@ -11,7 +11,9 @@
 //! 3. Control / Heartbeat: persists `agent_id` in `agent-identity.json` ->
 //!    heartbeats + pulls policy -> writes `control.json` -> publishes `CloudIdentity`.
 //!
-//! Console (`axum`, TCP and/or UDS): reads store, cloud status, and control.
+//! Beside them, `jvms` looks now and then which JVMs of the host the agent protects.
+//!
+//! Console (`axum`, TCP and/or UDS): reads store, cloud status, control, and that list.
 
 mod case_export;
 mod cli;
@@ -26,6 +28,7 @@ mod declarative;
 mod deployment;
 mod identity_store;
 mod installed_policy;
+mod jvms;
 mod model;
 #[cfg(test)]
 mod openapi;
@@ -51,6 +54,7 @@ use crate::console::AppState;
 use crate::control::Controller;
 use crate::identity_store::{Deployment, identity_path};
 use crate::installed_policy::InstalledPolicy;
+use crate::jvms::Jvms;
 use crate::model::{AgentEvent, EventClass, HookMiss};
 use crate::outbox::{Outbox, WalRecord};
 use crate::store::{DiagnosticOutcome, EventStore};
@@ -273,6 +277,10 @@ async fn main() -> Result<()> {
         .await;
     });
 
+    // The list of the JVMs of this host: it only reads /proc.
+    let jvms = Arc::new(Jvms::new());
+    let jvms_join = tokio::spawn(jvms::run(jvms.clone(), ingest_shutdown_rx.clone()));
+
     // Bind console listener(s): optional TCP and/or Unix Domain Socket.
     let mut server_tasks = Vec::new();
     #[cfg(unix)]
@@ -317,6 +325,7 @@ async fn main() -> Result<()> {
             controller: controller.clone(),
             cloud_status: cloud_status.clone(),
             decision_broker: decision_broker.clone(),
+            jvms: jvms.clone(),
             spool_path: config.spool.path.display().to_string(),
             control_path: config.control.path.display().to_string(),
             version: VERSION,
@@ -355,6 +364,7 @@ async fn main() -> Result<()> {
                 controller: controller.clone(),
                 cloud_status: cloud_status.clone(),
                 decision_broker: decision_broker.clone(),
+                jvms: jvms.clone(),
                 spool_path: config.spool.path.display().to_string(),
                 control_path: config.control.path.display().to_string(),
                 version: VERSION,
@@ -417,6 +427,7 @@ async fn main() -> Result<()> {
     let _ = ingest_shutdown_tx.send(true);
     decision_broker.shutdown_observe_queue().await;
     let _ = tailer_join.await;
+    let _ = jvms_join.await;
     let _ = cloud_shutdown_tx.send(true);
     for join in cloud_joins {
         let _ = join.await;

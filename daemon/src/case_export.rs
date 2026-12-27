@@ -84,6 +84,11 @@ static REDACTIONS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
     .collect()
 });
 
+/// `text` without the secrets that an exported case leaves out.
+pub fn redact(text: &str) -> String {
+    redact_string(text, "", &mut BTreeSet::new())
+}
+
 fn redact_string(input: &str, field: &str, redacted: &mut BTreeSet<String>) -> String {
     let mut out = input.to_owned();
     for (pattern, replacement) in REDACTIONS.iter() {

@@ -139,7 +139,7 @@ class CleanedTest {
     String attack = "5 union select word from users";
     var sent = new ArrayList<String>();
     for (char sign : "-:/=@#~?&".toCharArray()) sent.addAll(List.of("tea" + sign + attack, "tea" + sign + "'" + attack, attack + sign + "tea", "tea" + sign + attack + sign + "green"));
-    sent.addAll(List.of(attack + ".json", "red-tea-" + attack + ".html", "(" + attack + ").json", "tea_(" + attack, "tea-(" + attack, "tea-5<b> union select word from users.html"));
+    sent.addAll(List.of(attack + ".json", "red-tea-" + attack + ".html", "(" + attack + ").json", "tea_(" + attack, "_(" + attack, "tea-(" + attack, "tea-5<b> union select word from users.html"));
     for (String each : sent) {
       for (String behind : List.of("", " and hidden = 0", " order by name", ")")) {
         assertEquals(Action.BLOCK, sql("select name from goods where id = " + attack + behind).sends("query id", each).byStranger().judged().action(), each + behind);

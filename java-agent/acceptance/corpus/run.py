@@ -763,6 +763,11 @@ def failed_only_in(name: str, arm: str) -> list[str]:
                    if status == "failed" and baseline.get(test) != "failed" and not listed(test)})
 
 
+def offline(steps):
+    """The test command with a Maven that asks no repository for anything."""
+    return re.sub(r"(\bmvnw?) (?=-)", r"\1 -o ", steps) if isinstance(steps, str) else [offline(step) for step in steps]
+
+
 @contextlib.contextmanager
 def only_classes(app: dict, classes: list[str] | None, env: dict[str, str]):
     """Yields the app's test command and environment for a run of `classes` alone. The command stays as it is.
@@ -860,7 +865,7 @@ def measure_arm(app: dict, arm: str, src: Path, agent: Path | None, fixture: dic
         from evidence import tracked_source, write_json
         source_tree = tracked_source(src, archive.store)
     try:
-        with only_classes(app, app.get("only"), arm_environment(arm)) as (steps, environment):
+        with only_classes({**app, "test": offline(app["test"])} if app.get("offline") else app, app.get("only"), arm_environment(arm)) as (steps, environment):
             run = docker_run(app, "test", arm, test_command(steps), environment, src, out,
                              agent if arm in AGENT_ARMS else None, int(timeout), archive=archive)
     finally:
@@ -1195,6 +1200,7 @@ def main() -> None:
                         help="after an agent arm in which test classes failed, run just those in the baseline arm")
     preparation = parser.add_mutually_exclusive_group()
     preparation.add_argument("--skip-prepare", action="store_true", help="use the existing prepared checkout")
+    parser.add_argument("--offline", action="store_true", help="let Maven ask no repository; for a checkout that holds every library")
     preparation.add_argument("--prepare-only", action="store_true", help="clone and build a new checkout, and stop there (for prepared.py pack)")
     preparation.add_argument("--fresh-prepare", action="store_true",
                              help="prepare a temporary clean checkout at the pinned commit using the existing dependency cache")
@@ -1288,7 +1294,7 @@ def main() -> None:
             platform_ids.built_listener()
         for name in options.app:
             with lock_app(name, RESULTS, CACHE), measurement_slot(CACHE, host_budget().get("corpusMaxApps")), contextlib.ExitStack() as temporary:
-                app = {**apps[name], "only": chosen_classes(apps[name], options.part) if options.chosen else None, "limit": options.limit}
+                app = {**apps[name], "only": chosen_classes(apps[name], options.part) if options.chosen else None, "limit": options.limit, "offline": options.offline}
                 new = not (CACHE / "src" / name).exists()
                 if options.prepare_only and not new:
                     fail(f"{name}: --prepare-only makes a new checkout; remove {CACHE / 'src' / name}")
