@@ -65,8 +65,17 @@ done
 """
 
 
+# What Docker says when a registry of images, or the way to it, failed.
+REGISTRY_FAILED = re.compile(r"unexpected status from \w+ request to https://\S+: 5\d\d|received unexpected HTTP status: 5\d\d|TLS handshake timeout|Client\.Timeout exceeded")
+
+
 def docker(*command: str, check: bool = True) -> str:
     done = subprocess.run(["docker", *command], capture_output=True, text=True, check=False)
+    for wait in (30, 90):
+        if done.returncode == 0 or not REGISTRY_FAILED.search(done.stderr):
+            break
+        time.sleep(wait)
+        done = subprocess.run(["docker", *command], capture_output=True, text=True, check=False)
     if check and done.returncode != 0:
         raise RuntimeError(f"docker {' '.join(command[:3])}: {done.stderr.strip()}")
     return done.stdout.strip()

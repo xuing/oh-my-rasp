@@ -41,6 +41,8 @@ else:
     from report_observations import attach
 
 ROOT = Path(__file__).resolve().parent.parent
+# What Docker says when a registry, or the way to it, failed.
+REGISTRY_FAILED = re.compile(r"unexpected status from \w+ request to https://\S+: 5\d\d|received unexpected HTTP status: 5\d\d|TLS handshake timeout|Client\.Timeout exceeded")
 VULHUB_SCRIPTS_DIR = ROOT / "java-agent" / "acceptance" / "vulhub"
 
 # Curated 5-target smoke suite (~3-5 min): Java 8/11/17 across RCE, Deser/JNDI, SQLi, FileWrite, PathTraversal.
@@ -580,6 +582,11 @@ def prebuild_agent_jar(gradle_home: Path) -> None:
     subprocess.run(["bash", "-c", cmd], cwd=ROOT, env=env, check=True)
 
 
+def registry_failed(log_file: Path) -> bool:
+    """Whether the script ended because a registry of images had a failure of its own. Then nothing was attacked yet."""
+    return bool(REGISTRY_FAILED.search(log_file.read_text(encoding="utf-8", errors="replace")[-6000:]))
+
+
 def _terminate_process_group(proc: subprocess.Popen) -> None:
     """Signal the target's process group cleanly so `trap cleanup EXIT` can tear down containers."""
     if proc.poll() is not None:
@@ -718,25 +725,30 @@ def run_single_target(
             if vulhub_clone.is_dir():
                 env.setdefault("OHMYRASP_VULHUB_ROOT", str(vulhub_clone))
 
-            with log_file.open("w", encoding="utf-8") as lf:
-                proc = subprocess.Popen(
-                    ["bash", str(script_path)],
-                    cwd=ROOT / "java-agent",
-                    env=env,
-                    stdout=lf,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                    umask=0,  # An application writes into the directories of the script, as the user of its image.
-                )
-                try:
-                    rc = proc.wait(timeout=timeout_sec)
-                    status = "passed" if rc == 0 else "failed"
-                    err = "" if rc == 0 else f"exit code {rc}"
-                except subprocess.TimeoutExpired:
-                    _terminate_process_group(proc)
-                    rc = 124
-                    status = "timeout"
-                    err = f"timed out after {timeout_sec}s"
+            for wait in (30, 90, None):
+                with log_file.open("w", encoding="utf-8") as lf:
+                    proc = subprocess.Popen(
+                        ["bash", str(script_path)],
+                        cwd=ROOT / "java-agent",
+                        env=env,
+                        stdout=lf,
+                        stderr=subprocess.STDOUT,
+                        start_new_session=True,
+                        umask=0,  # An application writes into the directories of the script, as the user of its image.
+                    )
+                    try:
+                        rc = proc.wait(timeout=timeout_sec)
+                        status = "passed" if rc == 0 else "failed"
+                        err = "" if rc == 0 else f"exit code {rc}"
+                    except subprocess.TimeoutExpired:
+                        _terminate_process_group(proc)
+                        rc = 124
+                        status = "timeout"
+                        err = f"timed out after {timeout_sec}s"
+                if status != "failed" or wait is None or not registry_failed(log_file):
+                    break
+                print(f"[vulhub] a registry did not hand out an image; {rel_script} runs again in {wait} s", file=sys.stderr)
+                time.sleep(wait)
     except KeyboardInterrupt:
         interrupted = True
         if proc is not None:
