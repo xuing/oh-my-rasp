@@ -12,6 +12,8 @@ The pre-built JAR and the `deploy/shirudo/` bundle
 [GitHub Releases](https://github.com/xuing/oh-my-rasp/releases), ready to sign
 with `shirudo bpm build`.
 
+**The present shirudo does not take this package yet.** Since 18 December 2026 its own `java-agent` package is the only agent that it loads into a JVM, and every other Java upatch is a shield that this agent runs. This package still is an agent of its own. `shirudo bpm build` has refused it since 30 November 2026, because its manifest names no `Shirudo-Agent-Version`. Until it is a shield, give the JAR to the JVMs yourself: put it on the host and add `Environment=JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp.jar` to the unit of each service, or name it on the command line. It needs neither a daemon nor a control plane. What follows is about a shirudo from before that.
+
 ## Quick start
 
 Install the `ohmyrasp` package. It protects every JVM on the host from Java 8 on:
