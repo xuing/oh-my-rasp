@@ -317,6 +317,7 @@ public final class Arrivals {
   /** Lets go of every message and every connection. Blank messages take the places, because some thread may still go through them. */
   static void forgetAll() {
     CONNECTIONS.clear();
+    WebSocket.forgetAll();
     for (int at = 0; at < KEPT; at++) {
       Room before = LATELY.get(at);
       if (before != null && LATELY.compareAndSet(at, before, new Room(LEFT_OUT, null))) before.leave();

@@ -31,7 +31,7 @@ final class WebSocket implements Envelope {
    * Those that unpack, the oldest of which makes room for the next. One takes forty kilobytes that are not Java's, and a
    * server may have many thousand sockets open. All together take as much as the messages may.
    */
-  private static final AtomicReferenceArray<Inflater> INFLATERS = new AtomicReferenceArray<>((int) Math.min(Arrivals.BUDGET / 40_000, 1 << 16));
+  static final AtomicReferenceArray<Inflater> INFLATERS = new AtomicReferenceArray<>((int) Math.min(Arrivals.BUDGET / 40_000, 1 << 16));
   private static final AtomicInteger NEXT = new AtomicInteger();
   /** A client leaves this out at the end of a packed message. */
   private static final byte[] END = {0, 0, -1, -1};
@@ -164,8 +164,8 @@ final class WebSocket implements Envelope {
         if (rest == 0) return;
         inflater.setInput(packed, packed.length - rest, rest);
       }
-    } catch (DataFormatException | NullPointerException broken) {
-      // Or it had to make room just now.
+    } catch (DataFormatException | NullPointerException | IllegalStateException broken) {
+      // Or it had to make room just now. What Java throws then depends on its version.
       allowed = -1;
     }
     // A client that packs each message by itself can still be read afterwards.
@@ -177,6 +177,14 @@ final class WebSocket implements Envelope {
     place = Math.floorMod(NEXT.getAndIncrement(), INFLATERS.length());
     Inflater oldest = INFLATERS.getAndSet(place, inflater);
     if (oldest != null) oldest.end();
+  }
+
+  /** The agent was taken out, and its classes stay. Whoever unpacks something at this moment finds that closed, as when it had to make room. */
+  static void forgetAll() {
+    for (int at = 0; at < INFLATERS.length(); at++) {
+      Inflater open = INFLATERS.getAndSet(at, null);
+      if (open != null) open.end();
+    }
   }
 
   private void close() {

@@ -368,6 +368,19 @@ class RequestTest extends ProgramTest {
     serve(request.type("ASYNC").later(false), () -> allowed(() -> read(FILE)));
   }
 
+  /** The same, but the program has only put it off when the agent is gone already. */
+  @Test
+  void aRequestThatIsPutOffAfterTheAgentWasTakenOutIsForgottenToo() {
+    var request = FakeRequest.form("/later").with("file", FILE).later(true);
+    Object entered = OhMyRaspHooks.enterRequest(request, null);
+    request.getParameter("file");
+    HooksActiveListener.turnOff();
+    Operations.forgetAll();
+    OhMyRaspHooks.exitRequest(entered);
+    HooksActiveListener.turnOn();
+    serve(request.type("ASYNC").later(false), () -> allowed(() -> read(FILE)));
+  }
+
   @Test
   void oneThreadServesManyRequestsAndTheyKnowNothingOfEachOther() {
     serve(FakeRequest.get("/show?file=/etc/passwd"), () -> refused(() -> read(FILE)));

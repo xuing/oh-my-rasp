@@ -77,7 +77,7 @@ final class RequestScope {
   void end() {
     CURRENT.remove();
     ServedRequest.SCOPES.remove(Thread.currentThread());
-    if (Boolean.TRUE.equals(Ask.of(request, "isAsyncStarted"))) LATER.put(request, context);
+    if (isWhole() && Boolean.TRUE.equals(Ask.of(request, "isAsyncStarted"))) LATER.put(request, context);
   }
 
   private static RequestContext contextOf(Object request) {
