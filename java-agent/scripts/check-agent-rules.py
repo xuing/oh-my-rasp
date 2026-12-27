@@ -414,7 +414,7 @@ def check_patterns(root: Path) -> list[Violation]:
     return found
 
 
-# Methods newer than Java 8 for which agents/all allows no stand-in. Collectors.toList() is old.
+# Methods newer than Java 8 for which agents/all/src/standins has nothing. Collectors.toList() is old.
 NOT_IN_JAVA_8 = re.compile(r"(?<!Collectors)\.(toList|mapMulti|takeWhile|dropWhile|formatted|stripIndent|translateEscapes|readAllBytes|readNBytes|transferTo|toArray\((?=\w+\[\]::new))\b")
 
 
@@ -425,7 +425,7 @@ def check_library(root: Path) -> list[Violation]:
         for path in sorted((root / start).rglob("*.java")):
             masked = mask_java(path.read_text(encoding="utf-8"))
             for match in NOT_IN_JAVA_8.finditer(masked):
-                found.append(Violation(path.relative_to(root), line_of(masked, match.start()), f"Java 8 has no {match.group(1)}(), and the build allows no stand-in for it"))
+                found.append(Violation(path.relative_to(root), line_of(masked, match.start()), f"Java 8 has no {match.group(1)}(), and agents/all/src/standins has nothing in its place"))
     return found
 
 

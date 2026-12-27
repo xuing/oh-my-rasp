@@ -16,10 +16,10 @@ Agent 只有一个，可在 Java 8 及之后的所有版本上运行。源码由
 构建依次分为三步：
 
 1. **编译。** 全部代码都用 JDK 25 工具链编译：`core` 和 `agents/java21` 的 `options.release` 为 `21`，`shared` 为 `8`。`shared` 中只有 `shared/src/jdk9` 会调用更新的 JDK 类，它面向 Java 9 编译，也只在 Java 9 及更高版本上加载。
-2. **降级。** `downgradeAgent` 用 [JvmDowngrader](https://github.com/unimined/JvmDowngrader) 把 `core` 和 `agents/java21` 的类转成 Java 8 字节码；对 Java 8 所没有的库方法的调用，会改为调用该工具加入的替身类（位于 `io/ohmyrasp/agent/lowered/`）。构建只接受 [`agents/all/build.gradle.kts`](../java-agent/agents/all/build.gradle.kts) 中 `allowedStandIns` 列出的替身。随后 `lowerAgent` 把每个 lambda 和方法引用改写成普通类，因此 JAR 中没有 `invokedynamic` 调用点。
+2. **降级。** `downgradeAgent` 用 [JvmDowngrader](https://github.com/unimined/JvmDowngrader) 把 `core` 和 `agents/java21` 的类转成 Java 8 字节码。随后 `lowerAgent` 把对 Java 8 所没有的库方法的调用，改为调用我们自己写的、行为相同的类（[`agents/all/src/standins`](../java-agent/agents/all/src/standins/java/io/ohmyrasp/agent/lowered)）；遇到没有写过的方法，构建失败。它还把每个 lambda 和方法引用改写成普通类，因此 JAR 中没有 `invokedynamic` 调用点。
 3. **打包。** ShadowJar 加入 `shared` 的类与 ASM（`asm` 与 `asm-commons`），并把 ASM 重定位到 `io.ohmyrasp.agent.shaded.asm` 下，避免与业务应用自带的 ASM 副本（如 Spring CGLIB、Hibernate 或 Struts2）冲突。
 
-替身类属于 JvmDowngrader，沿用 LGPL-2.1 许可。两种 JAR 都带有 `META-INF/NOTICE` 与许可证全文，再分发时请一并保留（见 [`NOTICE`](../NOTICE)）。
+两种 JAR 都带有 `META-INF/NOTICE`，其中有 ASM 的许可证，再分发时请保留（见 [`NOTICE`](../NOTICE)）。JvmDowngrader 采用 LGPL-2.1 许可，但只是构建工具：JAR 中没有它的任何类。
 
 所有 Agent JAR 均不声明 `Boot-Class-Path`：Agent 会把启动它的那个 JAR 追加到引导类搜索路径，从而使 OpenJDK 8 引导搜索在 1024 字节的 `JAVA_TOOL_OPTIONS` 限制下也能直接使用封装路径 `/run/shirudo-java/ohmyrasp.jar`。每个 JAR 还包含由 [`gradle/preload-index.gradle.kts`](../java-agent/gradle/preload-index.gradle.kts) 生成的 `META-INF/ohmyrasp/preload/java21.txt`，列出 Agent 的类、替身类、它们可达的 `shared` 类，以及这些类用到的 ASM 类；Agent 会在安装任何 hook 之前加载清单中的类。
 
@@ -39,7 +39,7 @@ docker run --rm -v "$PWD/java-agent":/workspace -w /workspace "$GRADLE_IMAGE" \
 
 `shirudoUpatchJar` 接受可选 Gradle 属性：`-PshirudoMode=block|monitor`（默认 `block`）、`-PshirudoOutsideRequest=block|log`（默认 `block`，烘焙为 `outside_request`，见[请求之外](detection.zh-CN.md#请求之外)）与 `-PshirudoLockConfig=true|false`（默认 `true`）。
 
-`check` 会执行 `verifyAgentAllJars`，对两种 JAR 做以下校验：`Premain-Class` 与 `Agent-Class` 均为入口类；不含 `Boot-Class-Path`；除供 Java 9 及更高版本使用的平台类外，类文件版本都不超出 Java 8 可加载的范围；`io.ohmyrasp.agent` 之外没有任何类；没有构建清单之外的替身；预加载清单中的类都在 JAR 内；带有生成的[预期表](#未生效的-hook)，以及声明与许可证文件。对 `ohmyrasp.jar` 还会校验 `< 16 MiB` 体积上限、`OhMyRasp-Shirudo-Upatch: true` 清单头和烘焙的 `META-INF/ohmyrasp-shirudo.properties`。
+`check` 会执行 `verifyAgentAllJars`，对两种 JAR 做以下校验：`Premain-Class` 与 `Agent-Class` 均为入口类；不含 `Boot-Class-Path`；除供 Java 9 及更高版本使用的平台类外，类文件版本都不超出 Java 8 可加载的范围；`io.ohmyrasp.agent` 之外没有任何类；没有 JvmDowngrader 的类；预加载清单中的类都在 JAR 内；带有生成的[预期表](#未生效的-hook)，以及声明文件。对 `ohmyrasp.jar` 还会校验 `< 16 MiB` 体积上限、`OhMyRasp-Shirudo-Upatch: true` 清单头和烘焙的 `META-INF/ohmyrasp-shirudo.properties`。
 
 ### 选择要挂载的 JAR
 

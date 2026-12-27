@@ -10,8 +10,9 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 /**
- * Build step: {@code Lowering IN-DIRECTORY OUT-DIRECTORY [plain]} writes every file of IN into OUT, class files changed as the classes
- * beside this one say. With {@code plain} they are Java 8 source already, and only {@link Parameters} changes them.
+ * Build step: {@code Lowering IN-DIRECTORY OUT-DIRECTORY STAND-INS} writes every file of IN into OUT, class files changed as the classes
+ * beside this one say, and the classes in the directory STAND-INS with them. With {@code plain} in place of that directory they are Java 8
+ * source already, and only {@link Parameters} changes them.
  */
 public final class Lowering {
   private static final String FACADE = "io/ohmyrasp/agent/hook/OhMyRaspHooks";
@@ -20,25 +21,13 @@ public final class Lowering {
   private Lowering() {}
 
   public static void main(String[] args) throws IOException {
-    boolean isPlain = args.length == 3 && args[2].equals("plain");
-    if (args.length != 2 && !isPlain) {
-      throw new IllegalArgumentException("usage: Lowering IN-DIRECTORY OUT-DIRECTORY [plain]");
-    }
+    if (args.length != 3) throw new IllegalArgumentException("usage: Lowering IN-DIRECTORY OUT-DIRECTORY plain|STAND-INS-DIRECTORY");
+    boolean isPlain = args[2].equals("plain");
     Path in = Path.of(args[0]);
     Path out = Path.of(args[1]);
-    Map<String, byte[]> classes = new LinkedHashMap<>();
     List<Path> others = new ArrayList<>();
-    try (Stream<Path> files = Files.walk(in)) {
-      for (Path file : (Iterable<Path>) files.filter(Files::isRegularFile).sorted()::iterator) {
-        String name = in.relativize(file).toString().replace('\\', '/');
-        if (name.endsWith(".class")) {
-          classes.put(name.substring(0, name.length() - ".class".length()), Files.readAllBytes(file));
-        } else {
-          others.add(file);
-        }
-      }
-    }
-    Map<String, byte[]> lowered = isPlain ? classes : LambdaLowering.lower(classes);
+    Map<String, byte[]> classes = read(in, others);
+    Map<String, byte[]> lowered = isPlain ? classes : LambdaLowering.lower(StandIns.use(classes, read(Path.of(args[2]), new ArrayList<>())));
     if (!isPlain) lowered.put(FACADE, FacadeGuard.guard(lowered.get(FACADE), FINDINGS));
     for (Map.Entry<String, byte[]> each : lowered.entrySet()) {
       Path target = out.resolve(each.getKey() + ".class");
@@ -50,5 +39,21 @@ public final class Lowering {
       Files.createDirectories(target.getParent());
       Files.copy(file, target);
     }
+  }
+
+  /** @param others gets the files that are no classes */
+  private static Map<String, byte[]> read(Path in, List<Path> others) throws IOException {
+    Map<String, byte[]> classes = new LinkedHashMap<>();
+    try (Stream<Path> files = Files.walk(in)) {
+      for (Path file : (Iterable<Path>) files.filter(Files::isRegularFile).sorted()::iterator) {
+        String name = in.relativize(file).toString().replace('\\', '/');
+        if (name.endsWith(".class")) {
+          classes.put(name.substring(0, name.length() - ".class".length()), Files.readAllBytes(file));
+        } else {
+          others.add(file);
+        }
+      }
+    }
+    return classes;
   }
 }
