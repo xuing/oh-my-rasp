@@ -1,6 +1,8 @@
 package io.ohmyrasp.agent.observe;
 
+import io.ohmyrasp.agent.core.Glance;
 import io.ohmyrasp.agent.core.Index;
+import io.ohmyrasp.agent.core.Taker;
 import io.ohmyrasp.agent.core.Written;
 import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.http.RequestBodySnapshot;
@@ -24,16 +26,41 @@ final class Inputs extends Sent {
   private final RequestContext context;
   /** What the program found when it decrypted something in the request. */
   private final List<String> opened = new ArrayList<>();
-  // What was taken apart by now.
-  private Map<String, List<String>> parameters;
-  private RequestBodySnapshot body;
-  private int answers;
-  private int openedBefore;
+  /** Those who take in what the program has read by now: one who takes it apart, and those who only look at it. */
+  private Listener reading;
+  private final Listener[] glancing = new Listener[Glance.For.values().length];
   /** Set while something is added to what is there. When that fails, everything is taken apart again. */
   private boolean isBroken;
 
   private Inputs(RequestContext context) {
     this.context = context;
+  }
+
+  /** Tells {@code taker} each thing once, however often the program comes back for more. */
+  private final class Listener {
+    private final Taker taker;
+    private Map<String, List<String>> parameters = Map.of();
+    private boolean hasBegun;
+    private RequestBodySnapshot body;
+    private int answers;
+    private int openedBefore;
+
+    Listener(Taker taker) {
+      this.taker = taker;
+    }
+
+    void goOn() {
+      Map<String, List<String>> before = parameters;
+      parameters = context.parameters();
+      for (Map.Entry<String, List<String>> each : parameters.entrySet()) if (before.get(each.getKey()) != each.getValue()) taker.addParameter(each.getKey(), each.getValue());
+      if (!hasBegun) addHead(taker, context.headers(), asked("request_uri", context.uri()), asked("query_string", context.query()));
+      hasBegun = true;
+      List<RequestBodySnapshot> pieces = context.bodyPieces();
+      for (int i = body == null ? 0 : pieces.lastIndexOf(body) + 1; i < pieces.size(); i++) addBody(taker, body = pieces.get(i), context.headers().get("content-type"));
+      if (answers != Answers.size()) Answers.addTo(taker, context);
+      answers = Answers.size();
+      while (openedBefore < opened.size()) taker.add("decrypted", opened.get(openedBefore++));
+    }
   }
 
   static Inputs of(RequestContext context) {
@@ -68,15 +95,9 @@ final class Inputs extends Sent {
 
   /** Everything a client can write in a request, each text in every form in which the program may take it up. The most telling place comes first. */
   @Override
-  Written read() {
-    var written = new Written();
-    parameters = context.parameters();
-    body = null;
-    answers = 0;
-    openedBefore = 0;
-    addParameters(written, parameters);
-    addHead(written, context, asked("request_uri", context.uri()), asked("query_string", context.query()));
-    return written;
+  void tell(Taker taker) {
+    reading = new Listener(taker);
+    reading.goOn();
   }
 
   @Override
@@ -84,17 +105,21 @@ final class Inputs extends Sent {
     if (isBroken) changed();
     isBroken = true;
     Written written = written();
-    Map<String, List<String>> before = parameters;
-    parameters = context.parameters();
-    for (Map.Entry<String, List<String>> each : parameters.entrySet()) if (before.get(each.getKey()) != each.getValue()) written.addParameter(each.getKey(), each.getValue());
-    List<RequestBodySnapshot> pieces = context.bodyPieces();
-    for (int i = body == null ? 0 : pieces.indexOf(body) + 1; i < pieces.size(); i++) addBody(written, body = pieces.get(i), context.headers().get("content-type"));
-    if (answers != Answers.size()) Answers.addTo(written, context);
-    answers = Answers.size();
-    while (openedBefore < opened.size()) written.add("decrypted", opened.get(openedBefore++));
+    reading.goOn();
     Index index = written.all();
     isBroken = false;
     return index;
+  }
+
+  @Override
+  public Glance glance(Glance.For sought) {
+    Listener known = glancing[sought.ordinal()];
+    if (known == null) known = new Listener(new Glance(sought));
+    // When this fails, everything is looked at again.
+    glancing[sought.ordinal()] = null;
+    known.goOn();
+    glancing[sought.ordinal()] = known;
+    return (Glance) known.taker;
   }
 
   @Override

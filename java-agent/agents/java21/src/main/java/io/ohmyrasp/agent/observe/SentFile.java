@@ -1,6 +1,6 @@
 package io.ohmyrasp.agent.observe;
 
-import io.ohmyrasp.agent.core.Written;
+import io.ohmyrasp.agent.core.Taker;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import io.ohmyrasp.agent.runtime.OwnRights;
 import io.ohmyrasp.agent.util.ThreadMark;
@@ -113,10 +113,8 @@ final class SentFile extends Sent {
   }
 
   @Override
-  Written read() {
-    var written = new Written();
-    for (String text : said) written.add("body", text);
-    return written;
+  void tell(Taker taker) {
+    for (String text : said) taker.add("body", text);
   }
 
   @Override

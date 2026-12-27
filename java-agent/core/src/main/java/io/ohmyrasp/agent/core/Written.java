@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
  * <p>Everything is there as it was sent before anything is decoded, and everything is decoded once before anything is
  * decoded twice. So nobody can hide one text behind many others.
  */
-public final class Written {
+public final class Written implements Taker {
   /** What was sent may be kept in other forms that take this many times the room. */
   private static final int FORMS = 8;
   private static final int ROOM = 1 << 16;
@@ -126,46 +126,12 @@ public final class Written {
     return index.ready();
   }
 
-  /** Each step of a path may be a value of its own, as the number in {@code /user/7}. */
-  public void addPath(String path) {
-    add("path", path);
-  }
-
-  public void addParameter(String name, List<String> values) {
-    // Text without a name is a body that is neither a form nor a document with names in it.
-    String place = name.isEmpty() ? "body" : "parameter " + name;
-    add("name", name);
-    for (String value : values) add(place, value);
-  }
-
-  public void addHeader(String name, String value) {
-    if (value == null) return;
-    if (name.equalsIgnoreCase("cookie")) {
-      for (String cookie : value.split(";")) {
-        int equals = cookie.indexOf('=');
-        add("cookie " + cookie.substring(0, Math.max(0, equals)).trim(), cookie.substring(equals + 1).trim());
-      }
-      return;
-    }
-    add("header " + name, value);
-    if (!name.equalsIgnoreCase("authorization")) return;
-    String credentials = value.substring(value.indexOf(' ') + 1);
-    add("header " + name, credentials);
-    // They may be a name and a password.
-    String login = Decoded.base64(credentials);
-    if (login != null) for (String each : login.split(":", 2)) add("header " + name, each);
-  }
-
-  /** Adds a text that was found among bytes that mean something else. */
-  public void addMessage(String text) {
-    add(Input.MESSAGE, text);
-  }
-
   /** The text that {@code bytes} are, or null when they are something else. */
   public static String textIn(byte[] bytes) {
     return Decoded.text(bytes);
   }
 
+  @Override
   public void add(String place, String text) {
     if (text == null) return;
     if (place.equals(Input.MESSAGE) && isByChance(text, 0, text.length())) return;
@@ -563,7 +529,7 @@ public final class Written {
   }
 
   /** What stands between two quotes, as most languages read it. */
-  private static String unquoted(String text, int from, int to, char quote) {
+  static String unquoted(String text, int from, int to, char quote) {
     var value = new StringBuilder(to - from);
     for (int at = from; at < to; at++) {
       char c = text.charAt(at);

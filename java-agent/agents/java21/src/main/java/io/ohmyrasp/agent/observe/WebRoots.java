@@ -21,6 +21,8 @@ final class WebRoots {
   /** The first of them alone. */
   static final List<Path> APPLICATIONS = new CopyOnWriteArrayList<>();
 
+  private static final int MOST = 1 << 8;
+
   private WebRoots() {}
 
   /**
@@ -91,6 +93,9 @@ final class WebRoots {
   }
 
   private static void add(List<Path> known, Path root) {
-    if (root != null && root.getNameCount() > 0 && !known.contains(root)) known.add(root);
+    if (root == null || root.getNameCount() == 0 || known.contains(root)) return;
+    // Some servers unpack an application into a new directory each time.
+    if (known.size() >= MOST) known.remove(0);
+    known.add(root);
   }
 }

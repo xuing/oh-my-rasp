@@ -16,7 +16,6 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
-import java.util.stream.IntStream;
 
 /**
  * Finds what was sent in the texts of operations. A program may do a thousand things for one request, and a request may
@@ -110,10 +109,14 @@ public final class Index {
   private final List<Input> sent = new ArrayList<>();
   /** The texts in one case. */
   private final List<Input> texts = new ArrayList<>();
-  /** The numbers of the values that the client wrote, for each way to look at them. They are collected when somebody asks. */
-  private Map<Look, int[]> sources = Map.of();
-  /** The values that he sent as such, for whoever asks what a program left of them. */
+  /** What the client wrote, for each way to look at it that somebody asked for: first what tells most about him, and last the return addresses. */
+  private final Map<Look, List<List<Input>>> sources = new ConcurrentHashMap<>();
+  /** The values that he sent as such, for whoever asks what a program left of them, or null while nobody did. */
   private volatile Cleaned cleaned;
+  /** The same at a glance, once somebody wanted to know. */
+  private final Glance[] glances = new Glance[Glance.For.values().length];
+  /** The values that are new since this was ready, or that the client sent as such since then. */
+  private final BitSet fresh = new BitSet();
   /** The place of each value: the number of its text, where it begins, and its length. */
   private long[] values = new long[32];
   /** The values that the client sent as such. We only cut the others out of longer ones. */
@@ -201,6 +204,7 @@ public final class Index {
     values[count] = place;
     if (isOwn) setOwn(count, source);
     marks[count] = Hash.mark(hash);
+    fresh.set(count);
     enter(count++);
     if (length >= LONG) {
       beginnings.add(Hash.of(source.text(), from, from + LONG));
@@ -244,6 +248,7 @@ public final class Index {
     BitSet sure = source.isMessage() ? guessed : own;
     boolean isNews = !sure.get(value) && !own.get(value);
     sure.set(value);
+    if (isNews) fresh.set(value);
     if (isNews && sure == own && statements.size() < STATEMENTS && Query.isStatement(sourceOf(value).text(), begin(value), begin(value) + length(value))) {
       statements.add(new Draft(input(value)));
     }
@@ -267,8 +272,12 @@ public final class Index {
 
   /** What was added can be found from now on. While somebody searches, nothing may be added. */
   public Index ready() {
-    sources = new ConcurrentHashMap<>();
-    cleaned = null;
+    for (int value = fresh.nextSetBit(0); value >= 0; value = fresh.nextSetBit(value + 1)) {
+      if (cleaned != null && own.get(value)) addTo(cleaned, value);
+      for (Map.Entry<Look, List<List<Input>>> each : sources.entrySet()) addTo(each.getValue(), each.getKey(), value);
+    }
+    if (!fresh.isEmpty()) Arrays.fill(glances, null);
+    fresh.clear();
     if (characters / 16 > stretches.length) {
       stretches = new long[Integer.highestOneBit((int) Math.min(characters / 16, 1 << 20)) << 1];
       read = 0;
@@ -307,6 +316,14 @@ public final class Index {
     return new Input(source.place(), source.text().substring(begin(value), begin(value) + length(value)));
   }
 
+  synchronized Glance glance(Glance.For sought) {
+    Glance known = glances[sought.ordinal()];
+    if (known != null) return known;
+    known = new Glance(sought);
+    for (Input input : sent) known.add(input.place(), input.text());
+    return glances[sought.ordinal()] = known;
+  }
+
   /** What was sent, letter by letter, so that all of this can be made again. */
   public List<Input> sent() {
     return sent;
@@ -336,7 +353,11 @@ public final class Index {
    * and values of a form have equals signs between them, and those run nothing.
    */
   public boolean mayRun() {
-    return texts.stream().anyMatch(input -> Input.isFromLink(input.place()) && RUNS.matcher(input.text()).find());
+    return texts.stream().anyMatch(input -> Input.isFromLink(input.place()) && runs(input.text()));
+  }
+
+  static boolean runs(String text) {
+    return RUNS.matcher(text).find();
   }
 
   /** Whether {@code text} may have a stretch in common with something that was sent. */
@@ -432,30 +453,44 @@ public final class Index {
     Found picked = picked(folded, mayPick, found);
     // A command of one line has values in it, and one of more lines may be a script of his.
     Copy copy = look == Look.VALUES || look == Look.STRETCHES && folded.contains("\n") ? new Copy(folded) : null;
+    if (copy == null && !mayShare(folded, known)) return;
     var operand = new Operand(folded, known);
-    for (int value : sources.computeIfAbsent(look, this::collect)) {
-      Input input = input(value);
-      if (copy != null) copy.find(input, mayPick, found);
-      if (look != Look.VALUES) operand.findShared(input, picked);
+    for (List<Input> some : sources(look)) {
+      for (Input input : some) {
+        if (copy != null) copy.find(input, mayPick, found);
+        if (look != Look.VALUES) operand.findShared(input, picked);
+      }
     }
   }
 
-  /**
-   * What the client wrote, first what tells most about him: every text, and of a document the values in it. A page may show the
-   * document itself, and a program may look like one.
-   */
-  private int[] collect(Look look) {
-    var sources = IntStream.builder();
-    for (int weight = Input.HEAVIEST; weight >= 0; weight--) {
-      for (int value = 0; value < count; value++) {
-        Input text = sourceOf(value);
-        boolean isWhole = length(value) == text.text().length();
-        boolean isInDocument = length(value) >= STRETCH && own.get(value) && holders.get((int) (values[value] >>> 44));
-        boolean isSource = look == Look.WHOLE ? isWhole : look == Look.VALUES ? isWhole || isInDocument : !documents.get(value) && (isWhole || isInDocument);
-        if (isSource && text.weight() == weight) sources.add(value);
-      }
+  private List<List<Input>> sources(Look look) {
+    List<List<Input>> all = sources.get(look);
+    if (all == null) {
+      all = List.of(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+      for (int value = 0; value < count; value++) addTo(all, look, value);
+      sources.put(look, all);
     }
-    return sources.build().toArray();
+    return all;
+  }
+
+  /**
+   * Adds the value if it is something to look through: every text, and of a document the values in it. A page may show the document
+   * itself, and a program may look like one.
+   */
+  private void addTo(List<List<Input>> all, Look look, int value) {
+    Input text = sourceOf(value);
+    boolean isWhole = length(value) == text.text().length();
+    boolean isInDocument = length(value) >= STRETCH && own.get(value) && holders.get((int) (values[value] >>> 44));
+    boolean isSource = (isWhole || isInDocument && look != Look.WHOLE) && (look == Look.WHOLE || look == Look.VALUES || !documents.get(value));
+    if (isSource) all.get(Input.HEAVIEST - text.weight()).add(input(value));
+  }
+
+  /** Whether a stretch that somebody sent may be in the text, as long as it has to be. */
+  private static boolean mayShare(String text, boolean[] known) {
+    int least = Operand.least(text) - STRETCH + 1;
+    int row = 0;
+    for (int at = 0; at < known.length && row < least; at++) row = known[at] ? row + 1 : 0;
+    return row >= least;
   }
 
   /** Finds what the client sent as such in {@code text}, which is in one case, after the program took something out of it. */
@@ -463,10 +498,14 @@ public final class Index {
     Cleaned all = cleaned;
     if (all == null) {
       all = new Cleaned();
-      for (int value = own.nextSetBit(0); value >= 0; value = own.nextSetBit(value + 1)) all.add(sourceOf(value), begin(value), begin(value) + length(value), documents.get(value));
+      for (int value = own.nextSetBit(0); value >= 0; value = own.nextSetBit(value + 1)) addTo(all, value);
       cleaned = all;
     }
     all.find(text, query, found);
+  }
+
+  private void addTo(Cleaned all, int value) {
+    all.add(sourceOf(value), begin(value), begin(value) + length(value), documents.get(value));
   }
 
   /** Leaves out what says nothing by itself. */
@@ -503,12 +542,14 @@ public final class Index {
     if (common >= text.length() - STRETCH + 1) {
       for (Input input : texts) if (Operand.standsIn(input.text(), text) && mayPick.test(text, input, 0, text.length())) found.at(input, 0, text.length());
     }
-    if (shared && common != 0) {
+    if (shared && common != 0 && mayShare(text, known)) {
       var operand = new Operand(text, known);
       Found picked = picked(text, mayPick, found);
-      for (int value : sources.computeIfAbsent(look, this::collect)) {
-        operand.findShared(input(value), picked);
-        operand.forget();
+      for (List<Input> some : sources(look)) {
+        for (Input input : some) {
+          operand.findShared(input, picked);
+          operand.forget();
+        }
       }
     }
     Index inside = Written.isDocument(text) ? new Written(text).all() : null;
@@ -619,9 +660,8 @@ public final class Index {
 
   /** A text that holds {@code text} as something of its own, or null. */
   private Input whole(String text, Picks mayPick) {
-    for (int value : sources.computeIfAbsent(Look.WHOLE, this::collect)) {
-      Input input = input(value);
-      if (Operand.standsIn(input.text(), text) && mayPick.test(text, input, 0, text.length())) return input;
+    for (List<Input> some : sources(Look.WHOLE)) {
+      for (Input input : some) if (Operand.standsIn(input.text(), text) && mayPick.test(text, input, 0, text.length())) return input;
     }
     return null;
   }

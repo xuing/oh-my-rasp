@@ -1,8 +1,8 @@
 name: live
 
 # The part of the regression that needs running programs, on the one agent JAR in block mode: every attack scenario
-# of java-agent/acceptance/vulhub, the chosen test classes of every application of acceptance/corpus/apps.toml, and
-# every product of acceptance/everyday as people use it.
+# of java-agent/acceptance/vulhub, the chosen test classes of every application of acceptance/corpus/apps.toml, every
+# product of acceptance/everyday as people use it, and two servers under load.
 # What the judgement says of the operations they do is tested without them, on every build (CorpusTest in core).
 # Each job ends with a short table in its summary: what ran, what the agent blocked in ordinary work, which attacks
 # got through, and how long it took. docs/development/regression.md says what this can and cannot prove.
@@ -263,6 +263,28 @@ jobs:
             java-agent/logs/everyday/**
           if-no-files-found: ignore
           retention-days: 7
+
+  # Two busy servers, each without the agent and with it.
+  load:
+    if: ${{ !inputs.recording }}
+    needs: build-agent-jar
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download the pre-built agent JAR
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vulhub-agent-jar
+          path: java-agent/agents/all/build/libs
+      - name: See what the agent costs a server
+        run: |
+          set -euo pipefail
+          python3 java-agent/acceptance/load/load.py --agent java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar | tee load.txt
+      - name: Say what it costs
+        if: always()
+        run: |
+          { echo '```'; cat load.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   # Not on a pull request: it tests three servers on one JDK, which the probes of agent.yml do for every JDK.
   tomcat-java25-runtime:

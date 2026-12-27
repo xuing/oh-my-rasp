@@ -80,7 +80,9 @@ final class OwnConnections {
   /** Our end of {@code socket}, or null when it is not open. */
   private static InetSocketAddress endOf(Object socket) {
     if (socket instanceof Socket plain) {
-      return plain.isConnected() && !plain.isClosed() ? new InetSocketAddress(plain.getLocalAddress(), plain.getLocalPort()) : null;
+      // Somebody may close it meanwhile, and then it has none.
+      int port = plain.isConnected() && !plain.isClosed() ? plain.getLocalPort() : -1;
+      return port < 0 ? null : new InetSocketAddress(plain.getLocalAddress(), port);
     }
     try {
       // Netty has channels of its own, which still say where they were when they are closed.

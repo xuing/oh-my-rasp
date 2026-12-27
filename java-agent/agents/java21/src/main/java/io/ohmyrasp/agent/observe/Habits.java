@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.observe;
 
 import io.ohmyrasp.agent.core.Connect;
+import io.ohmyrasp.agent.core.Observation;
 import io.ohmyrasp.agent.core.Operation;
 import io.ohmyrasp.agent.core.Query;
 import io.ohmyrasp.agent.core.Verdict;
@@ -34,6 +35,15 @@ public final class Habits {
     known.put(shape, true);
     // Where it goes, it may ask about anything.
     if (operation instanceof Connect to) known.put(to.place().shape(), true);
+  }
+
+  /** The program did it, and nobody from outside had decided anything. */
+  static void addRoutine(Operation operation) {
+    if (shape(operation) instanceof Object shape) of(Observation.class).put(shape, true);
+  }
+
+  static boolean isRoutine(Operation operation) {
+    return shape(operation) instanceof Object shape && of(Observation.class).get(shape) != null;
   }
 
   /** Whether nobody was told of {@code what} before. */

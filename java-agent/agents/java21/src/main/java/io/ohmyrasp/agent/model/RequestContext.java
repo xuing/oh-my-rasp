@@ -3,7 +3,9 @@ package io.ohmyrasp.agent.model;
 import io.ohmyrasp.agent.core.Request.Caller;
 import io.ohmyrasp.agent.http.RequestBody;
 import io.ohmyrasp.agent.http.RequestBodySnapshot;
+import java.util.AbstractList;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -218,10 +220,36 @@ public final class RequestContext {
   /** The program has read {@code piece} of the body, or all of it from the beginning. */
   public void observeBody(RequestBodySnapshot piece) {
     Read before = read;
-    var pieces = new ArrayList<RequestBodySnapshot>();
-    if (piece.goesOn()) pieces.addAll(before.body);
-    pieces.add(piece);
-    read = new Read(before.parameters, before.isForm, Collections.unmodifiableList(pieces));
+    Pieces known = piece.goesOn() && before.body instanceof Pieces pieces ? pieces : new Pieces(new RequestBodySnapshot[1], 0);
+    read = new Read(before.parameters, before.isForm, known.and(piece));
+  }
+
+  /** Pieces one after the other. One that comes behind them goes into the same room, so thousands of small ones take no longer than a large one. */
+  private static final class Pieces extends AbstractList<RequestBodySnapshot> {
+    private final RequestBodySnapshot[] room;
+    private final int size;
+
+    private Pieces(RequestBodySnapshot[] room, int size) {
+      this.room = room;
+      this.size = size;
+    }
+
+    Pieces and(RequestBodySnapshot piece) {
+      RequestBodySnapshot[] larger = size < room.length && room[size] == null ? room : Arrays.copyOf(room, 2 * size + 1);
+      larger[size] = piece;
+      return new Pieces(larger, size + 1);
+    }
+
+    @Override
+    public RequestBodySnapshot get(int index) {
+      if (index < 0 || index >= size) throw new IndexOutOfBoundsException(index + " of " + size);
+      return room[index];
+    }
+
+    @Override
+    public int size() {
+      return size;
+    }
   }
 
   /** Whether {@code something} comes up for the first time in this request. Without a request everything is new. */

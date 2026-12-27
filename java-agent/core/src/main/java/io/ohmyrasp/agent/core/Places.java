@@ -208,8 +208,11 @@ final class Places {
 
   /** The path without its detours: {@code /a//b/./c/../d} is {@code /a/b/d}. Steps up at its beginning stay. */
   static String straight(String path) {
+    String folded = Index.fold(path);
+    // Most have none.
+    if (!folded.contains("/.") && !folded.contains("//") && !folded.startsWith(".") && !folded.endsWith("/")) return folded;
     var names = new ArrayList<String>();
-    String[] all = Index.fold(path).split("/");
+    String[] all = folded.split("/");
     for (int i = 0; i < all.length; i++) {
       if (all[i].equals(".") || all[i].isEmpty() && i > 0) continue;
       String last = names.isEmpty() ? ".." : names.get(names.size() - 1);

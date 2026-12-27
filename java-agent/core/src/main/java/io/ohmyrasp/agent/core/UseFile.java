@@ -214,7 +214,10 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
   @Override
   public boolean isHarmless(Request request) {
     if (changes() || Places.isPrivate(path) || Places.climbs(path)) return false;
-    return request == null || !request.index().goesUp() && !request.index().namesFiles();
+    if (request == null) return true;
+    Glance paths = request.glance(Glance.For.PATHS);
+    if (!paths.mayGoUp() && !paths.mayNameFiles()) return true;
+    return !request.index().goesUp() && !request.index().namesFiles();
   }
 
   /** Who writes about a script in a sentence did not write it. */

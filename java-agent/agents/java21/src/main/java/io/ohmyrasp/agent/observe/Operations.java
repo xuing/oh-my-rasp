@@ -9,6 +9,7 @@ import io.ohmyrasp.agent.core.Content;
 import io.ohmyrasp.agent.core.Create;
 import io.ohmyrasp.agent.core.Database;
 import io.ohmyrasp.agent.core.Evaluate;
+import io.ohmyrasp.agent.core.Glance;
 import io.ohmyrasp.agent.core.Include;
 import io.ohmyrasp.agent.core.Judge;
 import io.ohmyrasp.agent.core.Language;
@@ -66,6 +67,7 @@ public final class Operations {
   private static final ThreadLocal<Page> PAGE = new ThreadLocal<>();
   private static final Pattern BLANKS = Pattern.compile("\\s+");
   private static final Pattern BETWEEN_WORDS = Pattern.compile("[\\s,]+");
+  private static final int DEEPEST = 4;
   /** The rights to a file as Windows numbers them. */
   private static final int FILE_READ_DATA = 0x1;
   private static final int FILE_WRITE_DATA = 0x2;
@@ -119,6 +121,9 @@ public final class Operations {
           return seen.request();
         } catch (Throwable failure) {
           Findings.failed(seen.operation().getClass().getSimpleName(), failure);
+        } finally {
+          // A thread of an HTTP client works for many, and nobody tells it when one of them has got the answer.
+          if (request.active() && !ServedRequest.is(request)) Inputs.forget();
         }
         return null;
       }
@@ -277,7 +282,7 @@ public final class Operations {
   private static UseFile.Kept kept(String file, UseFile.Use use, Sent request) {
     try {
       if (isRun(file, use)) return UseFile.Kept.TO_RUN;
-      if (request != null && request.index().namesFiles()) return OwnRights.run((PrivilegedAction<UseFile.Kept>) () -> Keeping.at(file));
+      if (request != null && request.glance(Glance.For.PATHS).mayNameFiles() && request.index().namesFiles()) return OwnRights.run((PrivilegedAction<UseFile.Kept>) () -> Keeping.at(file));
     } catch (RuntimeException | Error failure) {
       Findings.failed("UseFile", failure);
     }
@@ -741,9 +746,13 @@ public final class Operations {
 
   /** Arguments given to the management interface: the address of a configuration, or the file to write a report to. */
   public static void manage(Object[] arguments) {
-    if (off() || arguments == null) return;
+    if (!off() && arguments != null) manage(arguments, DEEPEST);
+  }
+
+  /** @param deep how many lists may still stand in one another. One may stand in itself */
+  private static void manage(Object[] arguments, int deep) {
     for (Object argument : arguments) {
-      if (argument instanceof Object[] more) manage(more);
+      if (argument instanceof Object[] more && deep > 0) manage(more, deep - 1);
       if (!(argument instanceof String text)) continue;
       for (String word : BETWEEN_WORDS.split(text)) {
         String value = word.substring(word.indexOf('=') + 1);

@@ -1,8 +1,10 @@
 package io.ohmyrasp.agent.observe;
 
 import io.ohmyrasp.agent.core.Address;
+import io.ohmyrasp.agent.core.Glance;
 import io.ohmyrasp.agent.core.Index;
 import io.ohmyrasp.agent.core.Request;
+import io.ohmyrasp.agent.core.Taker;
 import io.ohmyrasp.agent.core.Written;
 import io.ohmyrasp.agent.http.RequestBodySnapshot;
 import io.ohmyrasp.agent.model.RequestContext;
@@ -10,6 +12,7 @@ import java.lang.ref.SoftReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -36,6 +39,7 @@ abstract class Sent implements Request {
   /** Where the applications are unpacked that came with this. */
   private volatile Set<Path> applications = Set.of();
   private volatile SoftReference<Written> written = NOTHING;
+  private final SoftReference<?>[] glances = new SoftReference<?>[Glance.For.values().length];
   private volatile int changes;
 
   /**
@@ -43,39 +47,37 @@ abstract class Sent implements Request {
    *
    * @param path the path and the query as the client wrote them, which may not be those that the request has by now
    */
-  static void addHead(Written written, RequestContext request, String path, String query) {
-    written.addHeader("cookie", request.headers().get("cookie"));
-    written.addPath(path);
-    written.add("query", query);
-    for (Map.Entry<String, String> header : request.headers().entrySet()) if (!header.getKey().equals("cookie")) written.addHeader(header.getKey(), header.getValue());
-  }
-
-  static void addParameters(Written written, Map<String, List<String>> parameters) {
-    for (Map.Entry<String, List<String>> each : parameters.entrySet()) written.addParameter(each.getKey(), each.getValue());
+  static void addHead(Taker taker, Map<String, String> headers, String path, String query) {
+    taker.addHeader("cookie", headers.get("cookie"));
+    taker.addPath(path);
+    taker.add("query", query);
+    for (Map.Entry<String, String> header : headers.entrySet()) if (!header.getKey().equals("cookie")) taker.addHeader(header.getKey(), header.getValue());
   }
 
   /** @param type the type that the request names, by which a form can be told from a document that only a program sends */
-  static void addBody(Written written, RequestBodySnapshot body, String type) {
+  static void addBody(Taker taker, RequestBodySnapshot body, String type) {
     boolean isForm = isForm(type);
     String all = isForm ? "form" : "body";
     byte[] bytes = body.bytes();
-    addTexts(written, bytes);
+    addTexts(taker, bytes);
     if (!body.isSaidToBeText() && isNoText(bytes)) return;
-    for (Map.Entry<String, List<String>> each : body.values().parameters().entrySet()) {
+    // The parts of a form with files are no text that anybody could look into.
+    boolean isEnough = body.isText() && taker.looksInside();
+    for (Map.Entry<String, List<String>> each : isEnough ? Set.<Map.Entry<String, List<String>>>of() : body.values().parameters().entrySet()) {
       String name = each.getKey();
-      if (isForm && !name.isEmpty()) written.addParameter(name, body.isText() ? each.getValue() : texts(written, each.getValue()));
-      else addMember(written, name, name.isEmpty() ? all : "member " + name, each.getValue());
+      if (isForm && !name.isEmpty()) taker.addParameter(name, body.isText() ? each.getValue() : texts(taker, each.getValue()));
+      else addMember(taker, name, name.isEmpty() ? all : "member " + name, each.getValue());
     }
-    if (body.isText()) written.add(all, body.text());
+    if (body.isText()) taker.add(all, body.text());
   }
 
   /** Those of {@code values} that are texts. The others are files, and of these it adds the texts in them. */
-  private static List<String> texts(Written written, List<String> values) {
+  private static List<String> texts(Taker taker, List<String> values) {
     var texts = new ArrayList<String>();
     for (String value : values) {
       // This letter stands for bytes that are none.
       byte[] bytes = value.replace('\uFFFD', '\0').getBytes(StandardCharsets.UTF_8);
-      if (isNoText(bytes)) addTexts(written, bytes);
+      if (isNoText(bytes)) addTexts(taker, bytes);
       else texts.add(value);
     }
     return texts;
@@ -87,14 +89,14 @@ abstract class Sent implements Request {
   }
 
   /** The names in an archive stand in it as they are. They count for what is unpacked, and that is looked after where it is unpacked. */
-  private static void addTexts(Written written, byte[] bytes) {
+  private static void addTexts(Taker taker, byte[] bytes) {
     if (Unpacking.isArchive(bytes, 0)) return;
-    for (String text : Strings.in(bytes, Math.min(bytes.length, MOST_UNKNOWN))) written.addMessage(text);
+    for (String text : Strings.in(bytes, Math.min(bytes.length, MOST_UNKNOWN))) taker.addMessage(text);
   }
 
-  private static void addMember(Written written, String name, String place, List<String> values) {
-    written.add("member", name);
-    for (String value : values) written.add(place, value);
+  private static void addMember(Taker taker, String name, String place, List<String> values) {
+    taker.add("member", name);
+    for (String value : values) taker.add(place, value);
   }
 
   /** Whether a page can have a form that sends a body of this type. */
@@ -102,8 +104,30 @@ abstract class Sent implements Request {
     return type != null && FORM.contains(type.split(";", 2)[0].trim().toLowerCase(Locale.ROOT));
   }
 
-  /** Takes the message apart, as far as it has come in. */
-  abstract Written read();
+  /** Tells {@code taker} what the message says, as far as it has come in. */
+  abstract void tell(Taker taker);
+
+  /** Takes the message apart. */
+  Written read() {
+    var written = new Written();
+    tell(written);
+    return written;
+  }
+
+  @Override
+  public Glance glance(Glance.For sought) {
+    int before;
+    synchronized (this) {
+      if (glances[sought.ordinal()] instanceof SoftReference<?> kept && kept.get() instanceof Glance known) return known;
+      before = changes;
+    }
+    var glance = new Glance(sought);
+    tell(glance);
+    synchronized (this) {
+      if (before == changes) glances[sought.ordinal()] = new SoftReference<>(glance);
+    }
+    return glance;
+  }
 
   /** The message taken apart, as it was when somebody asked first. */
   final Written written() {
@@ -128,6 +152,7 @@ abstract class Sent implements Request {
   final synchronized void changed() {
     changes++;
     written = NOTHING;
+    Arrays.fill(glances, null);
   }
 
   /** The program decrypted something that is in here, and it says {@code text}. */
@@ -143,7 +168,7 @@ abstract class Sent implements Request {
 
   /** Whether the client sent {@code text}, alone or inside something longer. */
   final boolean brought(String text) {
-    return index().holds(text, false) || text.length() >= LONG && index().isIn(text, LONG);
+    return glance(Glance.For.WORDS).mayHold(text) && index().holds(text, false) || text.length() >= LONG && index().isIn(text, LONG);
   }
 
   /**
@@ -196,7 +221,7 @@ abstract class Sent implements Request {
 
   /** Whether the client named the server {@code host}, other than as the one it is talking to. */
   final boolean named(String host) {
-    return index().holds("://" + host, true);
+    return glance(Glance.For.WORDS).mayChoose(Address.host("tcp://" + host)) && index().holds("://" + host, true);
   }
 
   /** Where somebody at {@code address} is, or somebody for whom that one asks. */

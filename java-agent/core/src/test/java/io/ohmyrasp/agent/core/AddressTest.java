@@ -67,6 +67,12 @@ class AddressTest {
     connect("http://localhost:9200/_cat").readsWhatItSent().isBlocked(Choice.CONNECT_INSIDE);
   }
 
+  /** A program calls itself where the request was sent to, and that says more than a word that stands somewhere in a document. */
+  @Test
+  void whoeverUsesTheNameInADocumentDidNotSendTheProgramThere() {
+    connect("tcp://localhost:38629").sends("body", "{\"server\": localhost, \"tries\": 3}").sends("header host", "localhost:42931").byStranger().isAllowed();
+  }
+
   /** The program asks the server that it was told, and hands the whole address on to it. */
   @Test
   void anAddressInNumbersIsNoName() {

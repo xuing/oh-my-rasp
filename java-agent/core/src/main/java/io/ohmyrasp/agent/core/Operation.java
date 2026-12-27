@@ -38,6 +38,27 @@ public sealed interface Operation permits Start, Query, Evaluate, UseFile, Conne
     return decidedBy(index, part);
   }
 
+  /**
+   * Whether whoever sent {@code request} can have decided anything here, as far as a glance at it tells. Mostly nobody has, and to take
+   * it apart takes long.
+   */
+  default boolean mayBeDecidedBy(Request request) {
+    return true;
+  }
+
+  /** Whether a glance tells anything about that. */
+  default boolean showsAtAGlance() {
+    return false;
+  }
+
+  /**
+   * The same when the program did this before, and nobody had decided anything then. Somebody may still send all of it himself, and
+   * get to see what only others were to see.
+   */
+  default boolean mayBeRepeatedBy(Request request) {
+    return true;
+  }
+
   /** Whether text number {@code index} may have been taken from {@code literal}, a string in the program's code. */
   default boolean mayComeFrom(int index, String literal) {
     return true;

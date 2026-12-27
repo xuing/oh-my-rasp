@@ -10,7 +10,7 @@ import example.Engine;
 import groovy.lang.Script;
 import io.ohmyrasp.agent.core.Content;
 import io.ohmyrasp.agent.core.Request;
-import io.ohmyrasp.agent.core.Written;
+import io.ohmyrasp.agent.core.Taker;
 import java.util.List;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
@@ -28,10 +28,8 @@ public class ContentsTest {
   private static Sent request(Request.Caller caller, String body) {
     return new Sent() {
       @Override
-      Written read() {
-        var written = new Written();
-        written.add("body", body);
-        return written;
+      void tell(Taker taker) {
+        taker.add("body", body);
       }
 
       @Override

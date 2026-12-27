@@ -5,18 +5,28 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.ohmyrasp.agent.core.Serve;
 import io.ohmyrasp.agent.fake.FakeRequest;
+import io.ohmyrasp.agent.http.RequestBodySnapshot;
+import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.runtime.Installation;
 import java.io.ByteArrayOutputStream;
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Constructor;
+import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.zip.GZIPOutputStream;
 import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
@@ -181,6 +191,51 @@ class RequestTest extends ProgramTest {
   }
 
   /** Most languages between programs write a text as its length and its letters, and what follows may look like a letter. */
+  /** A program imports many lines, and does something for each before it reads the next. */
+  @Test
+  void aBodyThatIsReadLineByLineTakesNoLongerThanItIsLong() throws Exception {
+    Constructor<RequestBodySnapshot> piece = RequestBodySnapshot.class.getDeclaredConstructor(String.class, int.class, int.class, boolean.class, boolean.class);
+    piece.setAccessible(true);
+    var context = new RequestContext("POST", "/import", "", Map.of(), Map.of());
+    assertTimeout(Duration.ofSeconds(5), () -> {
+      for (int i = 0; i < 400_000; i++) context.observeBody(piece.newInstance("tea " + i, 4, i, false, i > 0));
+    });
+    assertEquals(400_000, context.bodyPieces().size());
+    assertEquals("tea 7", context.bodyPieces().get(7).text());
+    context.observeBody(piece.newInstance("all of it", 4, 1, false, false));
+    assertEquals("all of it", context.body());
+    assertEquals(1, context.bodyPieces().size());
+  }
+
+  /** The threads of an HTTP client work for many requests, and live longer than any of them. */
+  @Test
+  void aThreadThatHelpsKeepsNothingOfTheRequest() throws Exception {
+    try (var helper = Executors.newSingleThreadExecutor()) {
+      var context = new WeakReference<>(sendsOver(helper));
+      for (int i = 0; i < 100 && context.get() != null; i++) {
+        System.gc();
+        Thread.sleep(20);
+        // Who asked for a message is forgotten when somebody sends the next one.
+        serve(FakeRequest.get("/show"), () -> OhMyRaspHooks.beforeExchange(new Object(), URI.create("http://192.0.2.9/b")));
+        operations.clear();
+      }
+      assertNull(context.get());
+    }
+  }
+
+  private RequestContext sendsOver(ExecutorService helper) {
+    var context = new RequestContext[1];
+    var address = new InetSocketAddress("192.0.2.9", 80);
+    serve(FakeRequest.get("/show?page=http://192.0.2.9/a"), () -> {
+      context[0] = OhMyRaspHooks.currentRequest();
+      var message = new Object();
+      OhMyRaspHooks.beforeExchange(message, URI.create("http://192.0.2.9/a"));
+      helper.submit(() -> OhMyRaspHooks.beforeExchangeConnect(message, URI.create("http://192.0.2.9/a"), address)).get();
+    });
+    operations.clear();
+    return context[0];
+  }
+
   @Test
   void aTextInBytesEndsWhereItsLengthSays() {
     String call = "c\1\0m\0\5startS\0\6uptimez";

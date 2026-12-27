@@ -1,0 +1,288 @@
+package io.ohmyrasp.agent.core;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
+import java.util.regex.MatchResult;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+import java.util.zip.Deflater;
+import java.util.zip.DeflaterOutputStream;
+import java.util.zip.GZIPOutputStream;
+import org.junit.jupiter.api.Test;
+
+/** A glance may see too much, but never less than the whole reading does. */
+class GlanceTest {
+  private static final Pattern NAME = Pattern.compile("[a-z0-9]+(?:[._-]+[a-z0-9]+)*");
+  /** Where a client writes something. */
+  private static final List<String> PLACES = List.of("parameter url", "query", "form", "path", "body", "header x-shop", "cookie shop", "message", "member url");
+  private static final List<String> SAID = List.of("http://stock.internal:8080/a", "stock.internal", "10.0.0.7", "HTTP://10.0.0.7/x?y=1", "select name from goods", "../../conf/shop.xml",
+      "/srv/shop/conf/a.xml", "<img src=x onerror=alert(1)>", "a 'stock.internal' b", "10.0.0.5-10.0.0.9", "user:word@stock.internal", "javascript:alert(1)", "1;select 1");
+  /** In what else it may stand. */
+  private static final List<String> AROUND = List.of("§", "x=1&url=§&y=2", "{\"id\":7,\"url\":\"§\",\"n\":[1,\"b\"]}", "<job id='3'><url>§</url></job>", "url: §\nid: 3\n", "a, §, b", "the shop at § is open",
+      "{'url': '§'}", "/jobs/§/start", "[\"§\"]", "url = §\nid = 3", "a=b;c=§;d=e", "<a href=\"§\">it's</a>", "- §\n- b\n");
+
+  private static final Map<String, UnaryOperator<String>> WAYS = new LinkedHashMap<>();
+
+  static {
+    WAYS.put("as it is", text -> text);
+    WAYS.put("in an address", text -> URLEncoder.encode(text, StandardCharsets.UTF_8));
+    WAYS.put("each byte in an address", text -> each(text, c -> String.format("%%%02x", (int) c)));
+    WAYS.put("large digits", text -> each(text, c -> String.format("%%%02X", (int) c)));
+    WAYS.put("digits that are none", text -> each(text, c -> ".".indexOf(c) < 0 ? String.valueOf(c) : "%2>"));
+    WAYS.put("for JSON", text -> text.replace("\\", "\\\\").replace("\"", "\\\"").replace("/", "\\/").replace("\n", "\\n"));
+    WAYS.put("each letter for JSON", text -> each(text, c -> String.format("\\u%04x", (int) c)));
+    WAYS.put("as Java allows", text -> each(text, c -> String.format("\\uuu%04X", (int) c)));
+    WAYS.put("with a sign before each letter", text -> each(text, c -> "bfnrtu".indexOf(c) >= 0 ? String.valueOf(c) : "\\" + c));
+    WAYS.put("by numbers", text -> each(text, c -> "&#" + (int) c + ';'));
+    WAYS.put("by numbers without an end", text -> each(text, c -> "&#x" + Integer.toHexString((int) c) + (Character.digit(c, 16) >= 0 ? ";" : "")));
+    WAYS.put("for XML", text -> text.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;").replace("'", "&apos;"));
+    WAYS.put("Base64", text -> Base64.getEncoder().encodeToString(bytes(text)));
+    WAYS.put("Base64 for an address", text -> Base64.getUrlEncoder().withoutPadding().encodeToString(bytes(text + "?>")));
+    WAYS.put("Base64 in lines", text -> Base64.getMimeEncoder(8, new byte[] {'\r', '\n'}).encodeToString(bytes(text)));
+    WAYS.put("Base64 behind bytes that no text has", text -> Base64.getEncoder().encodeToString(bytes("\1" + text + " and more of it")));
+    WAYS.put("packed", text -> Base64.getEncoder().encodeToString(packed(text, 0)));
+    WAYS.put("packed without a head", text -> Base64.getEncoder().encodeToString(packed(text, 1)));
+    WAYS.put("packed in another way", text -> Base64.getEncoder().encodeToString(packed(text, 2)));
+    WAYS.put("quotes in the middle", text -> each(text, c -> c == 'o' || c == '0' ? c + "\"\"" : String.valueOf(c)));
+    WAYS.put("large", text -> text.toUpperCase());
+    WAYS.put("wide", text -> each(text, c -> c > ' ' && c < 127 ? String.valueOf((char) (c + 0xFEE0)) : String.valueOf(c)));
+    WAYS.put("other digits and dots", text -> each(text, c -> c >= '1' && c <= '9' ? String.valueOf((char) ('①' + c - '1')) : c == '.' ? "。" : String.valueOf(c)));
+    WAYS.put("in two parts", text -> "<![CDATA[" + text.substring(0, text.length() / 2) + "]]><![CDATA[" + text.substring(text.length() / 2) + "]]>");
+    WAYS.put("one number", text -> text.replace("10.0.0.7", "167772167"));
+    WAYS.put("another number", text -> text.replace("10.0.0.7", "0x0A.7"));
+    WAYS.put("in groups", text -> text.replace("10.0.0.7", "[::ffff:a00:7]"));
+  }
+
+  private static String each(String text, Function<Character, String> way) {
+    return text.chars().mapToObj(c -> way.apply((char) c)).collect(Collectors.joining());
+  }
+
+  private static byte[] bytes(String text) {
+    return text.getBytes(StandardCharsets.UTF_8);
+  }
+
+  private static byte[] packed(String text, int way) {
+    var packed = new ByteArrayOutputStream();
+    String longer = text + " " + "and so on ".repeat(3) + new Random(3).ints(60, 'a', 'z').mapToObj(c -> String.valueOf((char) c)).collect(Collectors.joining());
+    try (OutputStream out = way == 0 ? new GZIPOutputStream(packed) : new DeflaterOutputStream(packed, new Deflater(9, way == 1))) {
+      out.write(bytes(longer));
+    } catch (IOException impossible) {
+      throw new UncheckedIOException(impossible);
+    }
+    return packed.toByteArray();
+  }
+
+  /** The names in {@code said} that the whole reading finds in {@code text} and the glance does not, and what else it finds. */
+  private static List<String> missed(String said, String place, String text) {
+    var written = new Written();
+    var glance = new Glance(Glance.For.WORDS);
+    written.add(place, text);
+    glance.add(place, text);
+    Index index = written.all();
+    var found = index.inputs().stream().flatMap(input -> NAME.matcher(input.text()).results()).map(MatchResult::group).collect(Collectors.toSet());
+    var missed = NAME.matcher(Index.fold(said)).results().map(MatchResult::group).filter(name -> found.contains(name) && !glance.mayName(name)).collect(Collectors.toCollection(ArrayList::new));
+    if (index.goesUp() && !index.glance(Glance.For.PATHS).mayGoUp()) missed.add("a step up");
+    if (index.namesFiles() && !index.glance(Glance.For.PATHS).mayNameFiles()) missed.add("a path");
+    if (index.mayRun() && !index.glance(Glance.For.SCRIPTS).mayRun()) missed.add("a script");
+    return missed;
+  }
+
+  @Test
+  void everyWordIsSeenHoweverItIsWritten() {
+    for (String said : SAID) {
+      WAYS.forEach((way, inner) -> {
+        String text = inner.apply(said);
+        for (String around : AROUND) {
+          for (String place : PLACES) assertEquals(List.of(), missed(said, place, around.replace("§", text)), way + " in " + place + ": " + around.replace("§", text));
+        }
+      });
+    }
+  }
+
+  @Test
+  void twoWaysInOneAnotherHideNothingEither() {
+    for (String said : List.of("http://stock.internal:8080/a", "10.0.0.7", "../../conf/shop.xml", "select name from goods")) {
+      for (UnaryOperator<String> inner : WAYS.values()) {
+        for (UnaryOperator<String> outer : WAYS.values()) {
+          for (String around : AROUND.subList(0, 5)) {
+            for (String text : List.of(around.replace("§", outer.apply(inner.apply(said))), outer.apply(around.replace("§", inner.apply(said))))) {
+              assertEquals(List.of(), missed(said, "parameter url", text), text);
+              assertEquals(List.of(), missed(said, "body", text), text);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /** What a browser and a program send with every request. */
+  private static Glance ordinary(Glance.For sought) {
+    var glance = new Glance(sought);
+    glance.addPath("/shop/goods/81231");
+    glance.add("query", "page=7&sort=price&q=red+shoes%2C+large&back=%2Fshop%2Flist");
+    for (String[] each : new String[][] {{"page", "7"}, {"sort", "price"}, {"q", "red shoes, large"}, {"mail", "kim@example.org"}, {"note", "It's a gift, please don't write the price"}}) glance.addParameter(each[0], List.of(each[1]));
+    glance.addHeader("host", "shop.example.org");
+    glance.addHeader("user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36");
+    glance.addHeader("accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7");
+    glance.addHeader("referer", "https://shop.example.org/shop/goods/7711?page=3");
+    glance.addHeader("cookie", "session=6f1c2b1e-7d6a-4a3e-9b1e-3f0a2b7c9d11; cart=9ac8e1f2b37a; theme=dark");
+    glance.addHeader("authorization", "Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4MTIiLCJuYW1lIjoiS2ltIiwiaWF0IjoxNzM1Mjc4MzAxfQ.h8Zk3V0qJm2w7Yt5n1RrXc9Lb4Ee6Uu0Aa2Ss8Dd1Ff3Gg5Hh7Jj9Kk1Ll3Zz5Xx7Cc9Vv1Bb3Nn5Mm");
+    glance.add("body", "{\"id\":81231,\"name\":\"red shoes\",\"sizes\":[38,39.5],\"note\":\"two pairs\\nas a gift\",\"time\":\"2026-12-27T08:15:30Z\"}");
+    return glance;
+  }
+
+  @Test
+  void anOrdinaryRequestNamesNothingElse() {
+    Glance glance = ordinary(Glance.For.WORDS);
+    for (String other : List.of("stock.internal", "stock", "10.0.0.7", "192.168.3.4", "localhost", "select", "insert", "example.com", "169.254.169.254")) assertFalse(glance.mayName(other), other);
+    assertFalse(ordinary(Glance.For.PATHS).mayGoUp());
+    for (String said : List.of("shop.example.org", "example.org", "kim", "gift")) assertTrue(glance.mayName(said), said);
+    // Without the apostrophe there is nothing in it that a browser could run.
+    var search = new Glance(Glance.For.SCRIPTS);
+    search.add("query", "page=7&sort=price&q=red+shoes%2C+large");
+    assertFalse(search.mayRun());
+  }
+
+  /**
+   * A program does the same for every request, at most with other values. To take each request apart for that would take longer than
+   * the work itself.
+   */
+  @Test
+  void anOrdinaryRequestIsNotTakenApartForOrdinaryWork() {
+    List<Operation> work = List.of(new Serve("/shop/goods/81231", Serve.By.CLIENT), new Connect("http://stock.internal/api/v1/goods/81231/stock?shop=17", "10.0.0.7", false),
+        new Connect("tcp://db.internal:5432", "10.0.0.8", false), new UseFile("/srv/shop/pages/goods.html", UseFile.Use.READ, UseFile.Kept.NOT_KNOWN));
+    for (Operation each : work) assertEquals(Verdict.NOTHING, Judge.judge(new Observation.Known(each, List.of(), Set.of(), new Closed(), null, List.of(), List.of(), false)), each.toString());
+    for (Operation each : List.of(new Query("select name from goods where id = 81231", Language.SQL), new Evaluate("${goods.name}", Language.TEMPLATE))) assertEquals(Verdict.NOTHING, Judge.judge(new Repeated(each, new Closed())));
+  }
+
+  /** What only looks at a request that nobody may take apart. */
+  private record Closed() implements Request {
+    @Override
+    public Index index() {
+      throw new AssertionError("the request was taken apart");
+    }
+
+    @Override
+    public Glance glance(Glance.For sought) {
+      var glance = new Glance(sought);
+      glance.addPath("/shop/goods/81231");
+      glance.add("query", "page=7&sort=price&q=red+shoes%2C+large");
+      glance.addHeader("referer", "https://shop.example.org/shop/goods/7711?page=3");
+      return glance;
+    }
+
+    @Override
+    public Caller caller() {
+      return Caller.STRANGER;
+    }
+
+    @Override
+    public From from() {
+      return From.FAR;
+    }
+  }
+
+  /** Something that the program did before when nobody had decided anything. */
+  private record Repeated(Operation operation, Request request) implements Observation {
+    @Override
+    public List<Frame> stack() {
+      return List.of();
+    }
+
+    @Override
+    public boolean holdsNameOf(Frame called, Frame caller) {
+      return true;
+    }
+
+    @Override
+    public Content content() {
+      return null;
+    }
+
+    @Override
+    public List<String> literals() {
+      return List.of();
+    }
+
+    @Override
+    public List<String> runningLiterals() {
+      return List.of();
+    }
+
+    @Override
+    public boolean isUsual() {
+      return true;
+    }
+
+    @Override
+    public boolean isRoutine() {
+      return true;
+    }
+
+    @Override
+    public boolean isBrought() {
+      return false;
+    }
+  }
+
+  /** What was routine for the program is no excuse for somebody who sends all of it, or for code that a database runs. */
+  @Test
+  void routineExcusesNobody() {
+    Request typed = new Request.Known(new Written("SELECT * FROM users").all(), Request.Caller.STRANGER, Request.From.FAR, false, false, 0, Request.Cause.NOT_KNOWN);
+    assertTrue(new Query("SELECT * FROM users", Language.SQL).mayBeRepeatedBy(typed));
+    assertTrue(new Query("/* list */ (SELECT * FROM users)", Language.SQL).mayBeRepeatedBy(typed));
+    assertFalse(new Query("insert into users values (?)", Language.SQL).mayBeRepeatedBy(typed));
+    assertEquals(Choice.KNOWN_ATTACK, Judge.judge(new Repeated(new Query("RUNSCRIPT FROM 'http://192.0.2.9/a.sql'", Language.SQL), typed)).choice());
+    assertTrue(new Query("copy goods from program 'id'", Language.SQL).runsCode());
+  }
+
+  /** Somebody may send nothing but words, and no two of them the same. */
+  @Test
+  void theWordsTakeNoMoreRoomThanSomeMegabytes() {
+    var all = Glance.ofAll();
+    for (int i = 0; i < 8; i++) {
+      var one = new Glance(Glance.For.WORDS);
+      int from = i * 100_000;
+      one.add("body", IntStream.range(from, from + 100_000).mapToObj(number -> Integer.toString(number, 36)).collect(Collectors.joining(" ")));
+      assertFalse(one.isHidden());
+      assertTrue(one.mayName(Integer.toString(from + 7, 36)));
+      assertFalse(one.mayName("stock.internal"));
+      all.add(one);
+    }
+    assertTrue(all.isHidden() && all.mayName("stock.internal"));
+    var most = new Glance(Glance.For.WORDS);
+    most.add("body", IntStream.range(0, 600_000).mapToObj(number -> Integer.toString(number, 36)).collect(Collectors.joining(" ")));
+    assertTrue(most.isHidden() && most.mayName("stock.internal"));
+  }
+
+  /** Nobody can keep the program waiting with a text that is long or strange. */
+  @Test
+  void itTakesNoLongerThanTheTextIsLong() {
+    for (String again : List.of("a/", "a-", "%25", "\\\\", "&#38;", "'a", "YWJj", "eyJ.", "1.", "::", "\uFF0E\u3002", "a b", "<a>", "http://a.b/", "{\"a\":")) {
+      String text = again.repeat(1_000_000 / again.length());
+      for (String place : List.of("body", "query", "message", "path")) {
+        for (Glance.For sought : Glance.For.values()) assertTimeoutPreemptively(Duration.ofSeconds(4), () -> new Glance(sought).add(place, text), again + " in " + place + " for " + sought);
+      }
+    }
+  }
+}

@@ -8,15 +8,16 @@ import io.ohmyrasp.agent.core.Connect;
 import io.ohmyrasp.agent.core.Content;
 import io.ohmyrasp.agent.core.Evaluate;
 import io.ohmyrasp.agent.core.Frame;
+import io.ohmyrasp.agent.core.Glance;
 import io.ohmyrasp.agent.core.Judge;
 import io.ohmyrasp.agent.core.Load;
 import io.ohmyrasp.agent.core.Observation;
 import io.ohmyrasp.agent.core.Operation;
 import io.ohmyrasp.agent.core.Query;
-import io.ohmyrasp.agent.core.Request.Caller;
 import io.ohmyrasp.agent.core.Show;
 import io.ohmyrasp.agent.core.UseFile;
 import io.ohmyrasp.agent.core.Verdict;
+import io.ohmyrasp.agent.core.Request.Caller;
 import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.model.RequestContext;
 import java.nio.file.Path;
@@ -45,6 +46,7 @@ final class Live implements Observation {
   /** Somebody whom the program let in had it put an application where the server starts it, and chose no part of its name. */
   private boolean isDeployed;
   private List<String> literals;
+  private Boolean routine;
   /** What became of it, or null while it is not judged. */
   Verdict verdict;
 
@@ -90,7 +92,7 @@ final class Live implements Observation {
     if (!(operation instanceof Connect to) || to.redirected()) return;
     String number = Address.host(to.url());
     Sent here = context.active() ? Inputs.of(context) : Arrivals.here();
-    if (here == null || !Address.isNumeric(number) || !(Lookups.nameOf(Address.plain(number)) instanceof String name) || here.index().holds(number, true)) return;
+    if (here == null || !Address.isNumeric(number) || !(Lookups.nameOf(Address.plain(number)) instanceof String name) || here.glance(Glance.For.WORDS).mayName(number) && here.index().holds(number, true)) return;
     int at = to.url().indexOf(number);
     operation = new Connect(to.url().substring(0, at) + name + to.url().substring(at + number.length()), Address.plain(number), false);
   }
@@ -162,6 +164,13 @@ final class Live implements Observation {
     return operation instanceof Connect to ? Habits.has(to.place()) || Settings.name(to) : Habits.has(operation);
   }
 
+  /** Programs ask the same questions and fill in the same templates all day. */
+  @Override
+  public boolean isRoutine() {
+    if (routine == null) routine = isRepeated() && Habits.isRoutine(operation);
+    return routine;
+  }
+
   @Override
   public boolean isBrought() {
     String file = operation instanceof UseFile used ? used.path() : operation instanceof Load code && code.isSent() ? code.from() : null;
@@ -178,6 +187,7 @@ final class Live implements Observation {
     if (!context.active()) Arrivals.learns();
     else if (ServedRequest.is(context) && (isWrite || operation instanceof Connect to && Address.isInside(Address.host(to.url())))) Arrivals.handsOver(context);
     if (found.action() != Action.BLOCK && request != null) rememberParts(found.author() == Author.OUTSIDE ? found.choice() : null);
+    if (found.choice() == null && !isRoutine() && isLearnt()) Habits.addRoutine(operation);
     if (found.choice() != null && found.author() != Author.UNKNOWN) {
       if (isLate && (found.action() == Action.ALLOW || found.action() == Action.RECORD && request.caller() == Caller.LET_IN)) Habits.add(operation);
     } else if (found.action() != Action.BLOCK) {
@@ -186,6 +196,16 @@ final class Live implements Observation {
       if ((isNew || isLate || operation instanceof Query) && !isNobodys) Habits.add(operation);
       if (request != null && isWrite) Keeping.put(((UseFile) operation).path());
     }
+  }
+
+  /** Whether it may become routine. Behind very much else somebody may have hidden what he wrote. */
+  private boolean isLearnt() {
+    return isRepeated() && !(operation instanceof Query query && query.runsCode()) && (request == null || !request.isCut());
+  }
+
+  /** In a directory a star instead of a value is everybody. */
+  private boolean isRepeated() {
+    return operation instanceof Query query ? query.language().isSql() : operation instanceof Evaluate;
   }
 
   /** @param chosen what the client chose here, and was not refused, or null */

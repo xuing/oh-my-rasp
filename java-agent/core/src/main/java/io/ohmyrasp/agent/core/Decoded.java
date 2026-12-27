@@ -100,6 +100,7 @@ final class Decoded {
 
   /** {@code &#39;} and the like. */
   static String entities(String text) {
+    if (text.indexOf(';') < 0 && !text.contains("&#")) return text;
     var decoded = new StringBuilder(text.length());
     int from = 0;
     for (Matcher entity = ENTITY.matcher(text); entity.find(); ) {
@@ -131,13 +132,11 @@ final class Decoded {
    * What {@code bytes} hold when they are packed, as far as it can be read. A server that lets people in for others is sent
    * what it has to know in an address, packed and without the head that says so.
    */
-  private static byte[] unpacked(byte[] bytes) {
-    boolean isGzip = bytes.length > 1 && bytes[0] == 0x1F && bytes[1] == (byte) 0x8B;
-    boolean isZlib = bytes.length > 1 && bytes[0] == 0x78 && (0x7800 | bytes[1] & 0xFF) % 31 == 0;
-    // The first bits say in which way it was packed, and two of the four ways are for text.
-    boolean isBare = bytes.length >= LEAST_PACKED && (bytes[0] >> 1 & 3) % 3 != 0;
+  static byte[] unpacked(byte[] bytes) {
+    if (bytes.length < 2 || !mayBePacked(bytes[0] & 0xFF, bytes[1] & 0xFF, bytes.length)) return new byte[0];
+    boolean isGzip = isGzip(bytes[0] & 0xFF, bytes[1] & 0xFF);
+    boolean isZlib = isZlib(bytes[0] & 0xFF, bytes[1] & 0xFF);
     var whole = new ByteArrayOutputStream();
-    if (!isGzip && !isZlib && !isBare) return whole.toByteArray();
     // No text gets as much shorter as nothing but zeros does.
     int most = Math.min(64 * Math.min(bytes.length, MOST_UNPACKED), MOST_UNPACKED);
     var packed = new ByteArrayInputStream(bytes);
@@ -153,6 +152,19 @@ final class Decoded {
     return whole.toByteArray();
   }
 
+  private static boolean isGzip(int first, int second) {
+    return first == 0x1F && second == 0x8B;
+  }
+
+  private static boolean isZlib(int first, int second) {
+    return first == 0x78 && (first << 8 | second) % 31 == 0;
+  }
+
+  /** Whether {@code count} bytes that begin like this may be packed. Without a head the first bits say how, and two of the four ways are for text. */
+  static boolean mayBePacked(int first, int second, int count) {
+    return count > 1 && (isGzip(first, second) || isZlib(first, second)) || count >= LEAST_PACKED && (first >> 1 & 3) % 3 != 0;
+  }
+
   /**
    * The text that {@code bytes} are, or null when they are something else. A few characters that no text has are no reason to
    * look away: somebody may have put them there for that.
@@ -160,12 +172,17 @@ final class Decoded {
   static String text(byte[] bytes) {
     // Most of what is no text is an image or a key. Bytes that no text has say so before we make one of it.
     int strange = 0;
-    for (byte b : bytes) if (b >= 0 ? isControl((char) b) : b >= (byte) 0xF5 || b == (byte) 0xC0 || b == (byte) 0xC1) strange++;
+    for (byte b : bytes) if (isStrange(b)) strange++;
     if (bytes.length < 2 || 8 * strange > bytes.length) return null;
     String decoded = new String(bytes, StandardCharsets.UTF_8);
     strange = 0;
     for (int i = 0; i < decoded.length(); i++) if (decoded.charAt(i) == '\uFFFD' || isControl(decoded.charAt(i))) strange++;
     return decoded.length() < 2 || 8 * strange > decoded.length() ? null : decoded;
+  }
+
+  /** Whether no text has the byte. */
+  static boolean isStrange(byte b) {
+    return b >= 0 ? isControl((char) b) : b >= (byte) 0xF5 || b == (byte) 0xC0 || b == (byte) 0xC1;
   }
 
   /** Whether no text has the character. Those from the tabulator to the return are blanks. */

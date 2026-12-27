@@ -5,6 +5,7 @@ import io.ohmyrasp.agent.core.Tokens.Token;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Sends text to something that parses it as a query: a database, a directory, a document. */
@@ -26,6 +27,7 @@ public record Query(String text, Language language) implements Operation {
   private static final List<String> STATEMENTS = List.of("select", "with", "insert", "update", "delete", "merge", "replace", "create", "alter", "drop",
       "truncate", "show", "describe", "desc", "values", "call", "use", "set");
   /** How a statement begins, in one case. */
+  private static final Pattern FIRST_WORD = Pattern.compile("(?>[\\s(]+|--[^\\n]*\\n|/\\*.*?\\*/)*+(\\w+)", Pattern.DOTALL);
   private static final Pattern STATEMENT = Pattern.compile("(?>\\s+|--[^\\n]*\\n|/\\*.*?\\*/)*+(?:" + String.join("|", STATEMENTS) + ")\\b", Pattern.DOTALL);
   /** Nobody fills in places in a longer one. */
   private static final int LONGEST = 1 << 16;
@@ -210,6 +212,19 @@ public record Query(String text, Language language) implements Operation {
       for (List<String> words : CODE_OF.getOrDefault(Index.fold(tokens.text(tokens.list().get(first))), List.of())) if (tokens.has(words, i)) return true;
     }
     return false;
+  }
+
+  /** Whoever sends a whole statement sends its first word. */
+  @Override
+  public boolean mayBeRepeatedBy(Request request) {
+    Matcher first = FIRST_WORD.matcher(text);
+    return !first.lookingAt() || request.glance(Glance.For.WORDS).mayName(first.group(1));
+  }
+
+  /** Whether the database runs code for it, or writes a file. Then the values in it matter as well. */
+  public boolean runsCode() {
+    Tokens tokens = Tokens.of(text, language);
+    return runsCode(tokens, tokens.all());
   }
 
   /** A program asks the same questions about other values all day. */

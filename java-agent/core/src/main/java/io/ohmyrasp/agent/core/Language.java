@@ -80,6 +80,11 @@ public enum Language {
     return this == SCRIPT || this == SCRIPT_HASH;
   }
 
+  /** Whether a database is asked in it, for which a value is only a value. */
+  public boolean isSql() {
+    return this == SQL || this == SQL_BACKSLASH;
+  }
+
   /** Whether a doubled quote stands for the quote itself. In an expression it does not matter whether that is one text or two. */
   boolean doublesQuotes() {
     return this == SQL || this == SQL_BACKSLASH || this == POWERSHELL;

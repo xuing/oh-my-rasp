@@ -19,6 +19,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -38,6 +39,7 @@ final class Settings {
   private static final int LARGEST = 1 << 18;
   private static final int MOST_FILES = 256;
   private static final long FRESH = 60_000;
+  private static final AtomicBoolean LOOKING = new AtomicBoolean();
   private static final long STARTED = System.currentTimeMillis();
 
   /** How a setting is called that is a secret. */
@@ -85,8 +87,14 @@ final class Settings {
 
   private static Settings now() {
     Settings known = last;
-    if (known == null || System.currentTimeMillis() - known.at > FRESH) last = known = new Settings();
-    return known;
+    if (known != null && System.currentTimeMillis() - known.at <= FRESH) return known;
+    // While one thread looks, the others go on with what was known.
+    if (known != null && !LOOKING.compareAndSet(false, true)) return known;
+    try {
+      return last = new Settings();
+    } finally {
+      LOOKING.set(false);
+    }
   }
 
   /** @param told gets everything that the program was told, by its name. A file is one text without a name */

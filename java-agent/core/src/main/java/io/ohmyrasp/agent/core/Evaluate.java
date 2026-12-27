@@ -46,6 +46,12 @@ public record Evaluate(String text, Language language) implements Operation {
     return language.use != Use.VALUES;
   }
 
+  /** Whoever has the program run what it runs anyway has gained nothing. */
+  @Override
+  public boolean mayBeRepeatedBy(Request request) {
+    return false;
+  }
+
   /**
    * Whether the part is lines of a program. A product puts imports before what somebody typed, or a call behind it. What an
    * import names runs nothing, so it does not matter who wrote it, and neither does it when only brackets are left to close.

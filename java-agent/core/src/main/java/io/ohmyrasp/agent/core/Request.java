@@ -12,6 +12,11 @@ public interface Request {
    */
   Index index();
 
+  /** The same, only looked at in passing. */
+  default Glance glance(Glance.For sought) {
+    return index().glance(sought);
+  }
+
   /** The program may have to look that up, so the judgement asks only when something depends on it. */
   Caller caller();
 
@@ -46,6 +51,7 @@ public interface Request {
   record Input(String place, String text) {
     private static final Set<String> RETURN_ADDRESSES = Set.of("host", ":authority", "origin", "referer", "forwarded", "x-forwarded-for",
         "x-forwarded-host", "x-forwarded-server", "x-real-ip", "x-original-host", "x-original-url");
+    private static final Set<String> FROM_LINKS = Set.of("path", "query", "name", "form");
     /** The place of a text in something that is neither a request for a page nor written in a language we know. */
     static final String MESSAGE = "message";
     static final int HEAVIEST = 2;
@@ -78,11 +84,16 @@ public interface Request {
      * nothing else: no header, no cookie, no document.
      */
     static boolean isFromLink(String place) {
-      return place != null && (place.startsWith("parameter ") || Set.of("path", "query", "name", "form").contains(place));
+      return place != null && (place.startsWith("parameter ") || FROM_LINKS.contains(place));
     }
 
     static boolean isReturnAddress(String place) {
-      return place != null && place.startsWith("header ") && RETURN_ADDRESSES.contains(place.substring(7).toLowerCase(Locale.ROOT));
+      return place != null && place.startsWith("header ") && isOfReturn(place.substring(7));
+    }
+
+    /** Whether every request says in this header to whom it was sent, or from where it came. */
+    static boolean isOfReturn(String header) {
+      return RETURN_ADDRESSES.contains(header.toLowerCase(Locale.ROOT));
     }
   }
 

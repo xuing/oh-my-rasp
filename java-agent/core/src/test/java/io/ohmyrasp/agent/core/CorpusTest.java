@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -64,6 +65,8 @@ final class CorpusTest {
           Observation.Known seen = line.seen();
           Verdict judged = Judge.judge(seen);
           String verdict = Recording.verdict(judged);
+          String closely = Recording.verdict(Judge.judge(looksClosely(seen)));
+          if (!verdict.equals(closely)) changed.add(name + " line " + count[0] + ": at a glance " + verdict + ", and " + closely + " when everything is taken apart\n    " + seen.operation());
           if (!verdict.equals(line.verdict())) changed.add(name + " line " + count[0] + ": was " + line.verdict() + ", is " + verdict + "\n    " + seen.operation());
           if (verdict.startsWith("BLOCK")) count[1]++;
           if (attack) {
@@ -87,6 +90,15 @@ final class CorpusTest {
         throw new UncheckedIOException(failure);
       }
       if (attack && count[1] == 0) miss(name, null);
+  }
+
+  /** The same when a glance at the request says nothing, so that it has to be taken apart. */
+  private static Observation.Known looksClosely(Observation.Known seen) {
+    if (!(seen.request() instanceof Request.Known sent)) return seen;
+    var hidden = new Glance(Glance.For.WORDS);
+    hidden.hide();
+    Request request = (Request) Proxy.newProxyInstance(Request.class.getClassLoader(), new Class<?>[] {Request.class}, (proxy, method, arguments) -> method.getName().equals("glance") ? hidden : method.invoke(sent, arguments));
+    return new Observation.Known(seen.operation(), seen.stack(), seen.silent(), request, seen.content(), seen.literals(), seen.runningLiterals(), seen.isUsual(), seen.isBrought());
   }
 
   /**

@@ -42,13 +42,20 @@ final class Operand {
   Operand(String text, boolean[] known) {
     this.text = text;
     this.known = known;
-    // Every program says "echo '" and "message=" somewhere, and a text that is four times as long has two such words more in
-    // common with others. How much somebody sent does not count here, or they could hide a short stretch behind a long text.
-    this.least = STRETCH + 2 + Math.max(0, 26 - Integer.numberOfLeadingZeros(text.length())) / 2;
+    this.least = least(text);
     for (int i = 0; i + 1 < text.length(); i++) {
       int pair = pair(text, i);
       pairs[pair >> 6] |= 1L << pair;
     }
+  }
+
+  /**
+   * How long a stretch has to be. Every program says "echo '" and "message=" somewhere, and a text that is four times as long has
+   * two such words more in common with others. How much somebody sent does not count here, or they could hide a short stretch
+   * behind a long text.
+   */
+  static int least(String text) {
+    return STRETCH + 2 + Math.max(0, 26 - Integer.numberOfLeadingZeros(text.length())) / 2;
   }
 
   /**

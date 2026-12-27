@@ -29,6 +29,11 @@ public interface Observation {
   /** Whether the program does the same without being asked, too: it asked this before, started this, went there or was told to. */
   boolean isUsual();
 
+  /** Whether the program did the same before, but for values nobody can do harm with, and nobody from outside had decided anything. */
+  default boolean isRoutine() {
+    return false;
+  }
+
   /**
    * Whether the file came with the same message as an application or as code that runs here. Its pages and its libraries can do
    * no more than the rest of it, and that was judged when it came.

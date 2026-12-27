@@ -13,6 +13,7 @@ import java.nio.CharBuffer;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.concurrent.CountDownLatch;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -609,6 +610,50 @@ class RequestBodyTest {
     assertFalse(body.next().truncated());
     read(big, 0, 1);
     assertTrue(body.next().truncated());
+  }
+
+  /** Some have taken all the memory there is for bodies, and then somebody else comes. */
+  @Test
+  void theBeginningOfABodyIsKeptWhateverTheOthersTake() throws Exception {
+    byte[] big = new byte[RequestBody.MAX_UNITS];
+    Arrays.fill(big, (byte) 'b');
+    int others = (int) (Math.max(1L << 24, Runtime.getRuntime().maxMemory() >> 5) / big.length) + 2;
+    CountDownLatch taken = new CountDownLatch(others);
+    CountDownLatch isOver = new CountDownLatch(1);
+    for (int i = 0; i < others; i++) {
+      Thread other = new Thread() {
+        @Override public void run() {
+          RequestBody body = request("text/plain", null, -1);
+          while (!body.done()) read(big, 0, 1 << 14);
+          taken.countDown();
+          try {
+            isOver.await();
+          } catch (InterruptedException stop) {
+            interrupt();
+          }
+          RequestBodyCapture.end();
+        }
+      };
+      other.setDaemon(true);
+      other.start();
+    }
+    try {
+      taken.await();
+      for (String type : new String[] {"application/octet-stream", "text/plain"}) {
+        RequestBody body = request(type, null, -1);
+        read(big, 0, 1 << 15);
+        RequestBodySnapshot known = body.next();
+        assertEquals(1 << 14, known.text().length(), type);
+        assertTrue(known.truncated());
+        RequestBodyCapture.end();
+      }
+      RequestBody body = request("text/plain", null, -1);
+      Object[] token = RequestBodyCapture.enter(SOURCE);
+      RequestBodyCapture.exitChars(1 << 15, token, new String(big, 0, 1 << 15, StandardCharsets.US_ASCII).toCharArray(), 0);
+      assertEquals(1 << 13, body.next().text().length());
+    } finally {
+      isOver.countDown();
+    }
   }
 
   private static Object field(RequestBody body, String name) throws Exception {

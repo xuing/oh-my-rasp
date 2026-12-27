@@ -1,6 +1,6 @@
 package io.ohmyrasp.agent.observe;
 
-import io.ohmyrasp.agent.core.Written;
+import io.ohmyrasp.agent.core.Taker;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import io.ohmyrasp.agent.model.RequestContext;
 import java.io.ByteArrayOutputStream;
@@ -76,10 +76,10 @@ final class Answers {
     }
   }
 
-  static void addTo(Written written, RequestContext request) {
+  static void addTo(Taker taker, RequestContext request) {
     Answers own = CURRENT.get();
     if (own == null) return;
     if (own.request != request) CURRENT.remove();
-    else for (Answer answer : own.answers) written.add("answer of " + answer.host, new String(answer.text.toByteArray(), StandardCharsets.UTF_8));
+    else for (Answer answer : own.answers) taker.add("answer of " + answer.host, new String(answer.text.toByteArray(), StandardCharsets.UTF_8));
   }
 }

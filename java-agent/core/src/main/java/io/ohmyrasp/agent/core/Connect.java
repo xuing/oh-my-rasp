@@ -39,6 +39,20 @@ public record Connect(String url, String address, boolean redirected) implements
     return Address.isInside(url.substring(part.from(), part.to())) ? null : decidedBy(index, part);
   }
 
+  @Override
+  public boolean mayBeDecidedBy(Request request) {
+    String host = Address.host(url);
+    if (host.isEmpty()) return true;
+    Glance words = request.glance(Glance.For.WORDS);
+    boolean isOwnToo = Address.isExpected(url) && !Address.isHosters(Address.destination(url, address));
+    return isOwnToo ? words.mayChoose(host) : words.mayName(host);
+  }
+
+  @Override
+  public boolean showsAtAGlance() {
+    return true;
+  }
+
   /** What it means to have the program go there, or null when everybody can, and while nobody knows where that is. */
   private Choice leadsTo() {
     String destination = Address.destination(url, address);

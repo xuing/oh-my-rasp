@@ -29,8 +29,20 @@ public final class Judge {
   }
 
   public static Verdict judge(Observation seen) {
-    Verdict verdict = seen.operation().isHarmless(seen.request()) ? Verdict.NOTHING : new Judge(seen, true, (text, part) -> false).verdict();
+    Verdict verdict = isNobodys(seen) ? Verdict.NOTHING : new Judge(seen, true, (text, part) -> false).verdict();
     return verdict.choice() != null && seen.isBrought() ? Verdict.NOTHING : verdict;
+  }
+
+  /** Whether it can be seen at once that nobody from outside decided anything. That is so for nearly all that a program does. */
+  private static boolean isNobodys(Observation seen) {
+    Operation operation = seen.operation();
+    Request request = seen.request();
+    if (operation.isHarmless(request)) return true;
+    if (operation.isKnownAttack()) return false;
+    if (seen.isRoutine()) return request == null || !operation.mayBeRepeatedBy(request);
+    // Where nobody can explain something grave, a person should look at it. And what is being interpreted may be the client's word as well.
+    boolean isOpen = operation.whole() instanceof Choice whole && whole.when(Author.UNKNOWN) == Action.ALLOW && whole.when(Author.CONTENT) == Action.ALLOW;
+    return request != null && isOpen && !operation.mayBeDecidedBy(request) && !(seen.content() instanceof Content content && content.outside());
   }
 
   private Verdict verdict() {
@@ -86,6 +98,7 @@ public final class Judge {
 
   /** @param isExcused whether somebody who may said that part of a text of the operation, too */
   public static Verdict asked(Request request, Operation operation, boolean isServed, BiPredicate<String, Part> isExcused) {
+    if (!operation.mayBeDecidedBy(request)) return Verdict.NOTHING;
     var seen = new Observation.Known(operation, List.of(), Set.of(), request, null, List.of(), List.of(), false);
     var judge = new Judge(seen, isServed, isExcused);
     return judge.lookAtEach(judge.look(false, (text, i) -> Part.split(text, i, seen, false)));

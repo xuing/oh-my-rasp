@@ -35,6 +35,16 @@ public record Load(String from, boolean library, boolean isSent) implements Oper
   }
 
   @Override
+  public boolean mayBeDecidedBy(Request request) {
+    return !showsAtAGlance() || request.glance(Glance.For.WORDS).mayName(Address.host(from));
+  }
+
+  @Override
+  public boolean showsAtAGlance() {
+    return !isSent && !library && Address.isRemote(from) && !Address.host(from).isEmpty();
+  }
+
+  @Override
   public boolean isKept() {
     return true;
   }

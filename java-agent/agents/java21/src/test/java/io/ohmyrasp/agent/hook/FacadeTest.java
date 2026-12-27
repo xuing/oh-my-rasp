@@ -207,10 +207,10 @@ class FacadeTest extends ProgramTest {
     if (type == boolean.class) return List.of(true, false);
     var values = new ArrayList<Object>();
     values.add(null);
-    if (type == Object.class) values.addAll(List.of(new Broken(), new Object[] {null, new Broken()}, new Object[0]));
+    if (type == Object.class) values.addAll(List.of(new Broken(), new Object[] {null, new Broken()}, new Object[0], inItself()));
     if (type == CharSequence.class) values.add(new Broken());
     if (type == Map.class) values.add(Collections.singletonMap(null, null));
-    if (type == Object[].class) values.add(new Object[] {null, new Broken(), new Object[] {null}});
+    if (type == Object[].class) values.addAll(List.of(new Object[] {null, new Broken(), new Object[] {null}}, inItself()));
     if (type == String.class) values.addAll(List.of("", "\0", "://", "jdbc:", "a:/\ud800", "%"));
     if (type == byte[].class) values.addAll(List.of(new byte[0], new byte[3]));
     if (type == char[].class) values.addAll(List.of(new char[0], new char[3]));
@@ -225,6 +225,12 @@ class FacadeTest extends ProgramTest {
     if (type == Properties.class) values.add(new Properties());
     if (type == URLConnection.class) values.add(new BrokenConnection());
     return values;
+  }
+
+  private static Object[] inItself() {
+    var list = new Object[2];
+    Arrays.fill(list, list);
+    return list;
   }
 
   private static List<Method> injected() {
