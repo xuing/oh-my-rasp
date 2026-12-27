@@ -7,6 +7,8 @@ import static io.ohmyrasp.agent.asm.HookMissReportTest.classWith;
 import static io.ohmyrasp.agent.asm.HookMissReportTest.domain;
 import static io.ohmyrasp.agent.asm.HookMissReportTest.jar;
 import static io.ohmyrasp.agent.asm.HookMissReportTest.transform;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.ohmyrasp.agent.contract.ContractFiles;
 import io.ohmyrasp.agent.hook.Findings;
@@ -18,7 +20,9 @@ import io.ohmyrasp.agent.log.JsonEventLogger;
 import io.ohmyrasp.agent.util.ThreadMark;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
+import java.io.StringReader;
 import java.nio.file.Path;
+import java.util.Properties;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -91,6 +95,16 @@ final class HookMissContractTest {
     Findings.failed("UseFile", failure);
 
     ContractFiles.assertGolden("events/primary/diagnostic-hook-failure.json", ContractFiles.normalizeEvent(ContractFiles.onlyLine(log)));
+  }
+
+  /** The daemon calls a JVM protected when one of its threads has this name. A longer one reaches it shortened. */
+  @Test
+  void theNameThatSaysTheAgentRuns() throws Exception {
+    var contract = new Properties();
+    contract.load(new StringReader(ContractFiles.read("running.properties")));
+
+    assertEquals(contract.getProperty("thread"), HookMisses.RUNNING);
+    assertTrue(HookMisses.RUNNING.length() <= 15, HookMisses.RUNNING);
   }
 
   private static JsonEventLogger logger(Path log) {

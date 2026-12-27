@@ -5,6 +5,7 @@ import io.ohmyrasp.agent.util.ThreadMark;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
@@ -63,6 +64,13 @@ public final class HookMisses {
   static final int MAX_LISTED = 16;
   /** The longest text member, in characters, before it is cut. */
   static final int MAX_TEXT = 512;
+
+  /**
+   * The name of the worker, which says to the host that the agent runs in this JVM. The worker starts when the start
+   * has committed and ends when the JVM exits, whatever the settings are. The host daemon reads the names of the
+   * threads in {@code /proc}. It has the name from {@code contracts/agent-daemon/running.properties}.
+   */
+  public static final String RUNNING = "ohmyrasp-on";
 
   /** The unit ran and none of the class's methods gained a call into the agent. */
   public static final String NO_AGENT_CALL = "no_agent_call";
@@ -406,7 +414,7 @@ public final class HookMisses {
     }
     Thread created;
     try {
-      created = Platform.get().isolatedThread(new Drain(generation), "ohmyrasp-hook-miss");
+      created = Platform.get().isolatedThread(new Drain(generation), RUNNING);
       created.setDaemon(true);
       created.setContextClassLoader(null);
       created.start();
@@ -419,6 +427,26 @@ public final class HookMisses {
     generation.worker = created;
   }
 
+  /**
+   * Gives the calling thread the name {@link #RUNNING} for the system. Most JVMs did so already, but an older JDK 8,
+   * such as 8u171, names no thread. Where the system has no such file, the name stays as it is.
+   */
+  static void showRunning(HookMissSink sink) {
+    ThreadMark ownIo = sink.enterOwnIo();
+    try {
+      FileOutputStream name = new FileOutputStream("/proc/thread-self/comm");
+      try {
+        name.write(RUNNING.getBytes(StandardCharsets.US_ASCII));
+      } finally {
+        name.close();
+      }
+    } catch (IOException notHere) {
+      // Another system than Linux, or a Linux before 3.17.
+    } finally {
+      sink.exitOwnIo(ownIo);
+    }
+  }
+
   /** The worker of one generation: waits for its misses and writes them, until the generation ends. */
   private static final class Drain implements Runnable {
     private final Generation served;
@@ -429,6 +457,11 @@ public final class HookMisses {
 
     @Override
     public void run() {
+      try {
+        showRunning(served.sink);
+      } catch (Throwable unseen) {
+        // Only the daemon's list of JVMs suffers.
+      }
       while (true) {
         Candidate next;
         synchronized (LOCK) {
