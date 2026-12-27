@@ -46,7 +46,7 @@ public record Show(String text, int from, int to) implements Operation {
    * or it begins a text in quotes.
    */
   private boolean isPutIn(Part part) {
-    return 4 * (part.to() - part.from()) > 3 * part.known().length() || part.to() == text.length() && part.inKnown(text.substring(part.from()), 0) == 0
+    return Operand.isNearlyAll(part.size(), part.known().length()) || part.to() == text.length() && part.inKnown(text.substring(part.from()), 0) == 0
         || beginsText(Tokens.of(text, Language.PAGE), part.from())
         || part.isAnywhere(text, end -> (end == part.known().length() || part.known().charAt(end) == '&')
             && (end == part.to() - part.from() || "=&".indexOf(part.known().charAt(end - part.to() + part.from() - 1)) >= 0));

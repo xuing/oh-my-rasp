@@ -223,7 +223,9 @@ class WrittenTest {
     Set<String> values = body("<p><!-- it isn't his; id --><i title='a b' class='c'>d e</i><!-- f g</p>");
     assertTrue(values.containsAll(Set.of("it isn't his; id", "a b", "d e")), values.toString());
     assertTrue(values.stream().noneMatch(value -> value.contains("title=") && !value.startsWith("<")), values.toString());
-    Seen.script("run(1); stop()").sends("body", "<p><!-- run(1); stop() --></p>").byStranger().isBlocked(Choice.WRITE_CODE);
+    // One word is in many texts, so it counts only as a value of its own.
+    sql("select name from goods where id = sleep()").sends("body", "<p><!-- sleep() --></p>").isBlocked(Choice.QUERY_GRAMMAR);
+    sql("select name from goods where id = sleep()").sends("body", "How long does sleep() take?").isAllowed();
   }
 
   /** A script has empty lines, and they stand in a block as such, or with blanks as far as the others stand in. */
@@ -340,7 +342,7 @@ class WrittenTest {
     // Whoever speaks the protocol of a database may ask for all of it, and what he changes another statement with is his all the same.
     sql(statement).sends("message", statement).byPeer().isAllowed();
     for (String before : List.of("", "\"", "*\"")) sql(statement).sends("message", statement).sends("message", before + sent).byPeer().isBlocked(Choice.QUERY_GRAMMAR);
-    for (String before : List.of("", "A", "AB")) Seen.script("run(1); stop()").sends("message", before + "run(1); stop()").byStranger().isBlocked(Choice.WRITE_CODE);
+    for (String before : List.of("", "A", "AB")) sql("select name from goods where id = sleep()").sends("message", before + "sleep()").isBlocked(Choice.QUERY_GRAMMAR);
   }
 
   private static Set<String> withName(String value) {

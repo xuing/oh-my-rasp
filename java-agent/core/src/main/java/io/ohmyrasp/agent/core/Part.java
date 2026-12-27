@@ -60,6 +60,11 @@ public record Part(Author author, int from, int to, String known, String place) 
     return isNobodys ? List.of(new Part(rest, 0, text.length(), null, null)) : parts;
   }
 
+  /** All of {@code text}, for whoever does not ask who wrote it. */
+  static Part all(String text) {
+    return new Part(Author.UNKNOWN, 0, text.length(), null, null);
+  }
+
   /** Java writes a path of Windows with other separators than everybody else. */
   private static String plain(String text, Operation operation) {
     return operation instanceof UseFile ? text.replace('\\', '/') : text;

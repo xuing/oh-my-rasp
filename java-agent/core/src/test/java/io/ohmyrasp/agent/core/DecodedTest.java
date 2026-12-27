@@ -13,6 +13,7 @@ import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.security.MessageDigest;
 import java.util.Base64;
+import java.util.BitSet;
 import java.util.List;
 import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
@@ -49,6 +50,17 @@ class DecodedTest {
       String message = bytes + "%27 or 1=1";
       assertTrue(sent(message).knows(URLDecoder.decode(message, ISO_8859_1)), message);
     }
+  }
+
+  /** So an image or a key is known by its bytes. Of the signs that control something a text has only the blanks. */
+  @Test
+  void aByteIsStrangeWhenNoLetterOfAnyLanguageHasIt() {
+    var known = new BitSet();
+    for (int letter = '\t'; letter <= Character.MAX_CODE_POINT; letter += letter < 0x800 ? 1 : 61) {
+      if (letter > '\r' && letter < ' ' || Character.getType(letter) == Character.SURROGATE) continue;
+      for (byte each : Character.toString(letter).getBytes(UTF_8)) known.set(each & 0xFF);
+    }
+    for (int each = 0; each < 256; each++) assertEquals(!known.get(each), Decoded.isStrange((byte) each), Integer.toHexString(each));
   }
 
   @Test

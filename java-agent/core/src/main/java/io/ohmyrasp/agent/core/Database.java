@@ -36,7 +36,7 @@ public record Database(String url) implements Operation {
 
   @Override
   public Choice whole() {
-    return decides(read(), new Part(Author.CONTENT, 0, read().length(), null, null));
+    return decides(read(), Part.all(read()));
   }
 
   @Override
@@ -97,7 +97,7 @@ public record Database(String url) implements Operation {
     String lower = read().toLowerCase(Locale.ROOT);
     if (lower.contains("autodeserialize=true") && (lower.contains("statusdiffinterceptor") || lower.contains("detectcustomcollations=true"))) return true;
     int script = lower.indexOf("runscript");
-    return script != -1 && ELSEWHERE.matcher(lower).find(script) || KnownAttack.isCallback(Address.host(url));
+    return script != -1 && ELSEWHERE.matcher(lower).find(script) || KnownAttack.namesCallback(Address.host(url));
   }
 
   /**

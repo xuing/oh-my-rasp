@@ -51,7 +51,7 @@ public final class Glance implements Taker {
   /** The words by their hashes, each in its place or in the next one that is free. */
   private long[] words;
   private int count;
-  private long room = ROOM;
+  private final Budget room = new Budget(ROOM);
   /** Tells the words that are looked at now from the same ones elsewhere. */
   private long mark;
   /** Whether something in there was too much for this. Then only taking it apart tells what it says. */
@@ -90,7 +90,7 @@ public final class Glance implements Taker {
   @Override
   public void add(String place, String text) {
     if (text == null || text.isEmpty() || sought == For.SCRIPTS && (mayRun || !Input.isFromLink(place))) return;
-    room += (long) FORMS * text.length();
+    room.add((long) FORMS * text.length());
     mark = Input.isReturnAddress(place) ? RETURN : 0;
     take(place, text, 0);
     // Where a letter is written by its number, nobody can tell whether a semicolon belongs to that or ends a step of the path.
@@ -196,7 +196,7 @@ public final class Glance implements Taker {
   // What was sent, in every way in which a program may read it.
 
   private void take(String place, String text, int decoded) {
-    if ((room -= text.length()) < 0) hide();
+    if (!room.spend(text.length())) hide();
     if (isHidden) return;
     int kinds = look(text);
     if (sought == For.WORDS && place.equals(Input.MESSAGE)) {
@@ -236,9 +236,9 @@ public final class Glance implements Taker {
       isInside = InBase64.isLetter(c);
       if (!begins) continue;
       var packed = new InBase64(text, at);
-      int read = packed.look();
-      if ((room -= Math.abs(read)) < 0) hide();
-      if (read < 0 || isHidden) continue;
+      boolean mayBeText = packed.mayBeText();
+      if (!room.spend(packed.size())) hide();
+      if (!mayBeText || isHidden) continue;
       List<String> texts = packed.texts();
       if (texts == null) hide();
       else for (String plain : texts) decode(place, text, plain, decoded);
@@ -269,7 +269,7 @@ public final class Glance implements Taker {
         if (from >= 0) addName(text, from, at, isWord, hash);
         from = -1;
         kinds |= kind;
-        if (c == ':' && (before == ':' || at >= 4 && text.regionMatches(true, at - 4, "ffff", 0, 4))) hasGroups = true;
+        if (c == ':' && (before == ':' || text.regionMatches(true, at - 4, "ffff", 0, 4))) hasGroups = true;
         if ((kind & Sign.QUOTE) != 0 && joins(text, at, before)) kinds |= Sign.JOINS;
       }
       before = c;
@@ -288,7 +288,7 @@ public final class Glance implements Taker {
   }
 
   private void addAddress(String text, int from, int to) {
-    if (to - from < LONGEST && Address.inNumbers(Index.fold(text.substring(from, to))) instanceof String address) add(hash(address) ^ mark);
+    if (Address.inNumbers(Index.fold(text.substring(from, to))) instanceof String address) add(hash(address) ^ mark);
   }
 
   /** Whether two words become one when nobody writes the quote at {@code at} and those behind it. */
@@ -356,7 +356,7 @@ public final class Glance implements Taker {
     private static final int[] OF = new int[128];
 
     static {
-      for (char c = 0; c < OF.length; c++) if (InBase64.isLetter(c)) OF[c] = WORD | NAME;
+      for (char c = 0; c < OF.length; c++) OF[c] = InBase64.isLetter(c) ? WORD | NAME : 0;
       for (char c : new char[] {'.', '-', '_'}) OF[c] = NAME;
       OF['%'] = PERCENT;
       OF['+'] = PLUS;
@@ -369,7 +369,8 @@ public final class Glance implements Taker {
     }
 
     static int of(char c) {
-      char folded = c < 128 ? c : Index.fold(c);
+      if (c < 128) return OF[c];
+      char folded = Index.fold(c);
       return folded < 128 ? OF[folded] : 0;
     }
   }
@@ -384,7 +385,7 @@ public final class Glance implements Taker {
 
   /** The hash of a name that goes on with {@code c}, in one case. */
   private static long next(long hash, char c) {
-    return Hash.next(hash, c < 128 ? (char) (c | 0x20) : Index.fold(c));
+    return Hash.next(hash, Index.fold(c));
   }
 
   private boolean has(String word, long mark) {

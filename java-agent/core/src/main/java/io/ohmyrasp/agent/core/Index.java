@@ -91,9 +91,10 @@ public final class Index {
   /** The number of texts and the characters in one of them for which there is room in the place of a value. */
   private static final int MOST = 1 << 20;
   private static final int LONGEST = (1 << 22) - 1;
-  /** So many statements are looked at, and so many texts with a piece in them. */
+  /** So many statements are looked at, so many texts with a piece in them, and so many places where a line stands in one. */
   private static final int STATEMENTS = 1 << 10;
   private static final int AROUND = 1 << 5;
+  private static final int PLACES = 1 << 5;
   /** Whoever sends a script with more lines answers for all of it. */
   private static final int LINES = 1 << 10;
   /** Two dots may also stand in a name, or at the end of a sentence. */
@@ -172,7 +173,7 @@ public final class Index {
 
   /** As much of a text as there is room for. */
   static String kept(String text) {
-    return text.length() > LONGEST ? text.substring(0, LONGEST) : text;
+    return text.substring(0, Math.min(text.length(), LONGEST));
   }
 
   private int add(String place, String text, boolean isOwn, int[] origin) {
@@ -290,8 +291,9 @@ public final class Index {
     }
     if (!fresh.isEmpty()) Arrays.fill(glances, null);
     fresh.clear();
-    if (characters / 16 > stretches.length && stretches.length <= 1 << 20) {
-      stretches = new long[Integer.highestOneBit((int) Math.min(characters / 16, 1 << 20)) << 1];
+    int wanted = Integer.highestOneBit((int) Math.min(characters / 16, 1 << 20)) << 1;
+    if (wanted > stretches.length) {
+      stretches = new long[wanted];
       read = 0;
     }
     for (; read < texts.size(); read++) {
@@ -409,7 +411,7 @@ public final class Index {
     int to = from + piece.length();
     for (Input input : texts) {
       String said = input.text();
-      for (int at = said.indexOf(piece), left = AROUND; at >= 0 && left > 0; at = said.indexOf(piece, at + 1), left--) {
+      for (int at = said.indexOf(piece), i = 0; at != -1 && i < PLACES; at = said.indexOf(piece, at + 1), i++) {
         int begin = from - countSame(text, from - 1, said, at - 1, -1);
         int end = to + countSame(text, to, said, at + piece.length(), 1);
         if (Written.countWords(text, begin, from) + Written.countWords(text, to, end) > 0 || new Part(null, begin, end, null, null).isLinesOf(text)) return true;
@@ -614,7 +616,7 @@ public final class Index {
 
   /** Whether the value is only a part of what was sent. */
   private boolean isPiece(int value) {
-    return 4 * length(value) <= 3 * sourceOf(value).text().length();
+    return !Operand.isNearlyAll(length(value), sourceOf(value).text().length());
   }
 
   private static boolean isReadBetter(int[] ends, int from, int end) {

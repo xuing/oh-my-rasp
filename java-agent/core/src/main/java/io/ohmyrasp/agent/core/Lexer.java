@@ -26,7 +26,8 @@ final class Lexer {
    */
   private static final Pattern DIALECT = Pattern.compile("(?s)(\\$\\w*\\$).*?\\1|[qQ]'(?:\\(.*?\\)|\\[.*?\\]|\\{.*?\\}|<.*?>|(.).*?\\2)'|[eE]'(?:[^'\\\\]|''|\\\\.)*+'|(?<!\\w)\\[\\p{L}[^\\]']{0,126}'[^\\]']*\\]|(\\$\\w*\\$|[qQ]')");
   private static final Pattern OPEN_FILE = Pattern.compile("\\d++[<>]");
-  /** Nobody writes texts so deep in the code of others, or so many texts and pieces of code without their ends. */
+  /** Nobody writes texts so deep in the code of others, and nobody leaves so many texts and pieces of code without their ends. */
+  private static final int DEEPEST = 8;
   private static final int MOST = 8;
 
   private final String text;
@@ -38,6 +39,7 @@ final class Lexer {
   private final List<Token> list = new ArrayList<>();
   /** In so many texts stands the code that is being cut. */
   private int within;
+  private boolean isTooDeep;
   /** So many of them had no end. */
   private int misses;
   /** Whether the last sign was the one between a name and its value. */
@@ -64,7 +66,7 @@ final class Lexer {
 
   /** Whether nobody can say any more where a text begins and ends. */
   private boolean isLost() {
-    return misses > MOST;
+    return isTooDeep || misses > MOST;
   }
 
   /** Cuts it all as if there were no quotes, so that nothing hides between them. */
@@ -157,7 +159,6 @@ final class Lexer {
 
   /** Adds the token that begins at {@code from}, or the pieces of a text with code in it, and returns where that ends. */
   private int next(int from) {
-    if (within > MOST) misses = MOST + 1;
     if (isLost()) return text.length();
     char c = text.charAt(from);
     for (String opening : language.comments) {
@@ -247,7 +248,7 @@ final class Lexer {
     if (sign == null) return -1;
     int size = list.size();
     add(Kind.LITERAL, said, at + sign.length());
-    within++;
+    isTooDeep |= ++within > DEEPEST;
     int end = code(at + sign.length(), sign);
     within--;
     if (end != -1) return end - 1;

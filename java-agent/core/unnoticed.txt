@@ -12,20 +12,8 @@
 
 # 1. The two sides are never equal.
 
-== It stands behind something else, so it is never the first character of the text: behind the dash of an option, or behind the signs that open a remark.
-CommandLine.isOption: edge of word.indexOf('=') < 0
-Written.addMarkup: edge of remark > 0
-
-== Base64 begins with a letter, so at least that one was read.
-Glance.unpack: edge of read < 0
-
 == A part has a token of its own, so one stands at its beginning.
 Show.beginsText: edge of at < tokens.list().size()
-
-== A form of a text is added after the text itself, so its number is never 0.
-Written.addForm: edge of number >= 0
-Written.addForm: edge of number >= 0 (2)
-Written.addStraight: edge of number >= 0
 
 == A text is taken apart without the blanks at its ends, so its last line is neither empty nor blank.
 Written.addSettings: edge of from < to
@@ -40,7 +28,6 @@ PageScript.runs: edge of from < last
 
 == One is where a slash stands, and the other where a dot or a semicolon does.
 Index.addClimb: edge of text.lastIndexOf('/', to - 1) < ending
-WebPath.hasSegmentOfDots: edge of parameter > at
 
 == What names the program is asked before, by other rules.
 CommandLine.runsCode: edge of index < program
@@ -62,9 +49,7 @@ Written.addMarkup: edge of at < piece.to
 Written.addSettings: edge of equals < end
 Written.takeApart: edge of from < to (2)
 
-== The breakage does once more what was done: it cuts a text at its own length, moves an end to where it is, finds the same sign again, or adds the whole text as a piece of itself.
-Index.kept: edge of text.length() > LONGEST
-WebPath.hasSegmentOfDots: edge of parameter < from
+== The breakage only finds the same sign again.
 Written.addSettings: edge of equals < line
 
 == The last four letters give the same number one by one as they do together.
@@ -77,43 +62,14 @@ Decoded.isStrange: edge of b >= 0
 Decoded.unpacked: edge of bytes.length < 2
 InBase64.mayEnd: edge of count > 1
 
-== No address begins with a dot, or with the group ffff.
-Address.number: edge of dot < 0
-Address.number: edge of dot < 0 (2)
-Glance.look: edge of at >= 4
-
 == When his first sign is the only one that calls or sets something, nothing stands in front of it.
 PageScript.runs: edge of last >= part.from()
 
 == What a bracket begins behind the sign of a currency is a command of its own either way.
 Lexer.inWord: without '(' in "{(@*#?$!-'\""
 
-== The first word of a statement is asked for either way.
-Query.isExplained: edge of at >= 0
-
-== Character 128 is a control character: no letter, no digit, and no part of an address.
-Glance.Sign: edge of c < OF.length
-Glance.Sign.of: edge of c < 128
-Glance.next: edge of c < 128
-Markup.open: edge of c < 128
-Markup.readVerbatim: edge of c < 128
-WebPath.isAmbiguous: edge of letter < 128
-
-== A segment that begins with a semicolon does not begin with a dot.
-WebPath.hasSegmentOfDots: edge of parameter < 0
-
-== A zero in a path makes it ambiguous whatever follows, and a name with a zero in it is not that of a hidden directory.
-WebPath.decode: edge of octet >= 0 (2)
-WebPath.decode: edge of wide >= 0 (2)
-
-== The last of the four digits would be the quote that ends the text, and that is no digit.
-Written.unquoted: edge of at + 4 < to
-
 == What decides in a text of two letters is the whole of it, and the first look has found who sent that.
 Index.findEach: edge of text.length() < 2
-
-== His text begins with the script, so he also wrote the name of its program, and another rule says that the script is his.
-Commands.inScript: edge of part.inKnown(script, 0) >= 0
 
 == Nothing stands behind it in his text, and nothing is found everywhere.
 Part.isMentioned: edge of end + 1 >= known.length()
@@ -143,22 +99,12 @@ Language.inWord: edge of c > '~'
 Index.find: edge of folded.length() < STRETCH
 Index.search: edge of open < 0
 
-== The second count finds this byte too, as a letter that stands for none, and is at least as strict.
-Decoded.isStrange: edge of b >= (byte) 0xF5
-
 == The glance sees more than there is, or looks at the same in another way. Then the request is taken apart, and that tells.
-Glance.addName: not true
 Glance.joins: not false
 Glance.look: not (kind & Sign.WORD) != 0
 Glance.look: not true (2)
-Glance.mayBeAddress: edge of length > 7
-InBase64.look: not hasMore()
-InBase64.look: not mayEnd()
-InBase64.look: returns 0 for at - from
-InBase64.look: returns 0 for Decoded.mayBePacked(first >> 8, first & 0xFF, count) ? at - from : from - at
 
 == The words of a header are kept although it is long, or worked out again although it is short.
-Glance.addHeader: edge of value.length() < LONGEST_HEADER
 Glance.addHeader: not value.length() < LONGEST_HEADER
 
 == A table begins with more room or less, and grows sooner or later.
@@ -170,13 +116,8 @@ InBase64.texts: edge of all.count > bytes.length
 == The value that is about to come is entered twice, once in a place where every search passes it by.
 Index.grow: edge of value < count
 
-== The size of the table says how often a text is looked at in vain, not what is found in it.
-Index.ready: edge of characters / 16 > stretches.length
-Index.ready: edge of stretches.length <= 1 << 20
-Index.ready: not stretches.length <= 1 << 20
-
-== The shortest of these names has seven characters, so one of six is compared in vain.
-KnownAttack.namesCallback: edge of at - from > 6
+== What a search took is counted wrongly. So there are more of them or fewer, and only a script as long as a request may be needs so many.
+Copy.inOrder: not there == -1
 
 == One word by itself decides nothing, so it only takes room to keep it.
 Cleaned.addWords: not false
@@ -203,10 +144,8 @@ Connect.decidedBy: another UseFile.Use.READ
 Tokens.shape: without "'"
 
 == The question that is asked there does not depend on who wrote the part.
-Database.whole: another Author.CONTENT
+Part.all: another Author.UNKNOWN
 Part.picks: another Author.OUTSIDE
-Serve.isHarmless: another Author.OUTSIDE
-Tokens.all: another Author.UNKNOWN
 
 == A glance tells only of a place, and what data may decide there, nobody has to explain.
 Judge.isNobodys: another Author.CONTENT
@@ -263,10 +202,6 @@ Index.whole: another Look.WHOLE
 
 # 5. The verdict changes only for something that does nothing.
 
-== A shell opens this place only behind < or >, so a script that begins with it opens nothing.
-KnownAttack.isReverseShell: edge of script.indexOf("/dev/tcp/") < 0
-KnownAttack.isReverseShell: edge of script.indexOf("/dev/udp/") < 0
-
 == Who writes the "!/" as well still names only something in the archive that the program chose.
 Include.decidedBy: edge of part.from() > archive
 
@@ -277,50 +212,10 @@ Written.addMarkup: edge of remark < piece.to
 == Two sent texts explain the operand equally well. When the chosen one does not block, each is asked by itself, so it is blocked either way, and only the reason that the report names can be another one.
 Index.addClimb: edge of now.end.weight() > old.end.weight()
 
-== The limit moves by one step, and it only has to be somewhere near: a name in DNS has at most 253 characters, unpacking stops 4 KB later, and a text is decoded once more or takes the last room.
-Address.isMoreThanHost: edge of from > least
-CommandLine.of: edge of at < Math.min(last, program + SEARCHED)
-Commands.isWhole: edge of i < MOST
-Copy.find: edge of 2 * each.size > program.words.length()
-Copy.find: edge of 2 * size <= width
-Copy.find: edge of 4 * each.size > 3 * sent.words.length()
-Copy.find: edge of 4 * size > 3 * sent.words.length()
-Copy.find: edge of last.endThere() - first.there > 2 * width
-Copy.inOrder: edge of left > 0
-Copy.linesOf: edge of to - from < LONG
+== The limit moves by one step, and it only has to be somewhere near: a name in DNS has at most 253 characters, unpacking stops 4 KB later, and two letters go on alike by chance as three do.
 Decoded.unpacked: edge of whole.size() < most
-Draft.Comparison.filled: edge of left-- <= 0
-Draft.Comparison.filled: edge of next - behind < MOST
-Draft.Comparison.isSame: edge of left-- <= 0
-Draft.behindPlace: edge of behind - at < MOST
-Index.around: edge of around.size() < AROUND
-Index.explains: edge of ++lines > LINES
-Index.explains: edge of left > 0
-Cleaned.addWords: edge of to - tail < MOST_TAKEN
-Cleaned.Search.at: edge of (left -= VALUE) < 0
-Glance.addAddress: edge of to - from < LONGEST
-Glance.addNames: edge of ++begun > MOST_WORDS
 Glance.isNamed: edge of name.length() < LONGEST
-Glance.take: edge of (room -= text.length()) < 0
-Glance.unpack: edge of (room -= Math.abs(read)) < 0
-InBase64.texts: edge of ++others > MOST_OTHERS
-Index.isPiece: edge of 4 * length(value) <= 3 * sourceOf(value).text().length()
-Index.setOwn: edge of statements.size() < STATEMENTS
-Lexer.isLost: edge of misses > MOST
-Lexer.next: edge of within > MOST
-Operand.findShared: edge of left < 0
-Cleaned.taken: edge of same < GOES_ON
 Cleaned.taken: edge of same <= most
-Cleaned.splitsWord: edge of here - begin < MOST_TAKEN
-Cleaned.taken: edge of size <= MOST_TAKEN
-Part.isNoise: edge of known.length() < SURE
-Query.isStatement: edge of to - from <= LONGEST
-Show.isPutIn: edge of 4 * (part.to() - part.from()) > 3 * part.known().length()
-Written.addForm: edge of text.length() > room
-Written.takeApart: edge of piece.decoded < DECODED
-Written.takeApart: edge of piece.depth < DEEPEST
-Written.takeApart: edge of to - from <= CHANGED
-Written.takeApart: edge of to - from <= CHANGED (3)
 
 == A browser runs nothing of a script in which a quote follows a text at once.
 Language.PAGE: another Use.VALUES

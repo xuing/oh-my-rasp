@@ -110,11 +110,11 @@ final class Copy {
     TreeMap<Integer, Stretch> row = inOrder(sent, common);
     for (Stretch each : row.values()) {
       size += each.size;
-      Stretch copied = 4 * each.size > 3 * sent.words.length() ? each : linesOf(each, sent);
+      Stretch copied = Operand.isNearlyAll(each.size, sent.words.length()) ? each : linesOf(each, sent);
       if (copied != null) tell(input, copied, copied, false, sent, mayPick, found);
-      isThere |= each.size == sent.words.length() && 2 * each.size > program.words.length();
+      isThere |= each.size == sent.words.length() && Operand.isMost(each.size, program.words.length());
     }
-    boolean isMost = 2 * size > program.words.length();
+    boolean isMost = Operand.isMost(size, program.words.length());
     var together = new ArrayList<Stretch>();
     for (Stretch each : row.values()) {
       if (!together.isEmpty() && isApart(together.get(together.size() - 1), each, sent)) {
@@ -144,23 +144,18 @@ final class Copy {
   private TreeMap<Integer, Stretch> inOrder(Words sent, List<Stretch> common) {
     var row = new TreeMap<Integer, Stretch>();
     common.sort(Comparator.comparingInt(Stretch::size).reversed());
-    long left = Operand.AGAIN;
+    var again = new Budget(Operand.AGAIN);
     for (Stretch each : common) {
       Map.Entry<Integer, Stretch> floor = row.floorEntry(each.here);
       Map.Entry<Integer, Stretch> higher = row.higherEntry(each.here);
       Stretch before = floor == null ? null : floor.getValue();
       Stretch behind = higher == null ? null : higher.getValue();
       Stretch free = each.between(before, behind);
-      if (free == null && before != null && left > 0) {
-        // He may have written the same once more behind that.
-        int from = before.endThere();
-        int there = sent.words.indexOf(program.words.substring(each.here, each.end()), from);
-        if (there == -1) {
-          left -= sent.words.length() - from;
-        } else {
-          left -= there - from;
-          free = new Stretch(each.here, there, each.size).between(before, behind);
-        }
+      // He may have written the same once more behind that.
+      if (free == null && before != null && again.allows(1)) {
+        int there = sent.words.indexOf(program.words.substring(each.here, each.end()), before.endThere());
+        again.spend((there == -1 ? sent.words.length() : there) - before.endThere());
+        if (there != -1) free = new Stretch(each.here, there, each.size).between(before, behind);
       }
       if (free != null) row.put(free.here, free);
     }
@@ -199,8 +194,8 @@ final class Copy {
     for (Stretch each : together) size += each.size;
     int width = last.end() - first.here;
     // A message names many things, and a short script soon holds two of them.
-    if (2 * size <= width || last.endThere() - first.there > 2 * width) return;
-    if (isMost || 4 * size > 3 * sent.words.length()) tell(input, first, last, isMost && !isThere, sent, mayPick, found);
+    if (!Operand.isMost(size, width) || !Operand.isMost(width, last.endThere() - first.there)) return;
+    if (isMost || Operand.isNearlyAll(size, sent.words.length())) tell(input, first, last, isMost && !isThere, sent, mayPick, found);
   }
 
   /** Whether the program's own words stand on both sides of the stretch in its line. */

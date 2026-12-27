@@ -1,7 +1,6 @@
 package io.ohmyrasp.agent.core;
 
 import java.util.List;
-import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
@@ -14,6 +13,10 @@ final class KnownAttack {
   private static final List<String> CALLBACKS = List.of(
       "dnslog.cn", "ceye.io", "exeye.io", "bxss.me", "tu4.org", "2xss.cc", "burpcollaborator.net", "oastify.com", "interact.sh",
       "oast.pro", "oast.live", "oast.site", "oast.online", "oast.fun", "oast.me", "dnslog.link", "eyes.sh", "callback.red");
+  /** The name of such a service with a name in front of it or alone, as a host or inside a longer text. A dot may stand at the end of each name. */
+  private static final Pattern CALLBACK = Pattern.compile("(?i)(?<![\\p{L}\\p{Nd}_-])(?:" + String.join("|", CALLBACKS).replace(".", "\\.") + ")(?!\\.?[\\p{L}\\p{Nd}_-])");
+  private static final Pattern SOCKET = Pattern.compile("/dev/tcp/|/dev/udp/");
+  private static final Pattern INTERACTIVE = Pattern.compile("sh -i(?![\\p{L}\\p{Nd}_])");
 
   /**
    * A script that only puts a command together again: {@code $@|sh}, or {@code {echo,aWQ=}|{base64,-d}|{bash,-i}}. Java
@@ -27,21 +30,8 @@ final class KnownAttack {
     return GLUE.matcher(script).find();
   }
 
-  static boolean isCallback(String host) {
-    String name = host.toLowerCase(Locale.ROOT);
-    for (String service : CALLBACKS) if (name.endsWith(service) && (name.length() == service.length() || name.charAt(name.length() - service.length() - 1) == '.')) return true;
-    return false;
-  }
-
-  /** Whether a word of {@code text} is the name of such a service, alone or inside a URL. */
   static boolean namesCallback(String text) {
-    int from = 0;
-    for (int at = 0; at <= text.length(); at++) {
-      if (at < text.length() && (Part.isWordCharacter(text.charAt(at)) || ".-".indexOf(text.charAt(at)) >= 0)) continue;
-      if (at - from > 6 && isCallback(text.substring(from, at))) return true;
-      from = at + 1;
-    }
-    return false;
+    return CALLBACK.matcher(text).find();
   }
 
   /**
@@ -49,10 +39,6 @@ final class KnownAttack {
    * nobody but an attacker connects an interactive shell to it.
    */
   static boolean isReverseShell(String script) {
-    if (script.indexOf("/dev/tcp/") < 0 && script.indexOf("/dev/udp/") < 0) return false;
-    for (int at = script.indexOf("sh -i"); at >= 0; at = script.indexOf("sh -i", at + 1)) {
-      if (at + 5 == script.length() || !Part.isWordCharacter(script.charAt(at + 5))) return true;
-    }
-    return false;
+    return SOCKET.matcher(script).find() && INTERACTIVE.matcher(script).find();
   }
 }

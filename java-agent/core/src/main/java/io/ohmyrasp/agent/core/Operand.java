@@ -33,7 +33,7 @@ final class Operand {
   /** Counted in the upper half. */
   private long round;
   /** So many characters may still be looked through for stretches that stand in the text more than once. */
-  private long left = AGAIN;
+  private final Budget again = new Budget(AGAIN);
 
   Operand(String text) {
     this(text, null);
@@ -56,6 +56,15 @@ final class Operand {
    */
   static int least(String text) {
     return STRETCH + 2 + Math.max(0, 26 - Integer.numberOfLeadingZeros(text.length())) / 2;
+  }
+
+  /** Whether {@code some} of {@code all} characters are so many that the rest says little. */
+  static boolean isNearlyAll(int some, int all) {
+    return 4 * some > 3 * all;
+  }
+
+  static boolean isMost(int some, int all) {
+    return 2 * some > all;
   }
 
   /**
@@ -113,8 +122,7 @@ final class Operand {
       if (size < least || ends[from] >= (round | from + size)) continue;
       ends[from] = round | from + size;
       found.at(from, at, size);
-      if (left < 0) continue;
-      left -= text.length() - from;
+      if (!again.spend(text.length() - from)) continue;
       String stretch = text.substring(from, from + size);
       for (int here = text.indexOf(stretch, from + size); here != -1; here = text.indexOf(stretch, here + size)) found.at(here, at, size);
     }

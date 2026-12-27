@@ -189,7 +189,7 @@ record Tokens(String text, Language language, List<Token> list) {
   }
 
   Part all() {
-    return new Part(Author.UNKNOWN, 0, text.length(), null, null);
+    return Part.all(text);
   }
 
   /** Whether the part closes what it opens, or only brackets behind it do. Those at its end may be the program's as well. */

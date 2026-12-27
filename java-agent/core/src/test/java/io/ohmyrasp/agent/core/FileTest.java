@@ -268,7 +268,7 @@ class FileTest {
         "/a%25252520b"}) {
       serve(path).isBlocked(Choice.MISLEAD_CHECK);
     }
-    for (String path : new String[] {"/a%252520b", "/sale/50%up", "/sale/50%up/a"}) serve(path).isAllowed();
+    for (String path : new String[] {"/a%252520b", "/a%80b", "/sale/50%up", "/sale/50%up/a"}) serve(path).isAllowed();
   }
 
   /** The program adds what the client sent to an address of its own. */

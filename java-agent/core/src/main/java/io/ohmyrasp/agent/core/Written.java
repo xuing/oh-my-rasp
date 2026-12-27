@@ -42,7 +42,7 @@ public final class Written implements Taker {
 
   private final Index index = new Index();
   private final Deque<Piece> waiting = new ArrayDeque<>();
-  private long room = ROOM;
+  private final Budget room = new Budget(ROOM);
 
   public Written() {}
 
@@ -106,6 +106,11 @@ public final class Written implements Taker {
       return text.substring(from, to);
     }
 
+    /** Whether nobody changes it as a whole. */
+    boolean isLong() {
+      return to - from > CHANGED;
+    }
+
     /** Where {@code c} stands next, or the end of the piece. */
     int next(char c, int at) {
       while (at < to && text.charAt(at) != c) at++;
@@ -138,7 +143,7 @@ public final class Written implements Taker {
     if (place.equals(Input.MESSAGE) && isByChance(text, 0, text.length())) return;
     int number = index.add(place, text);
     if (number < 0) return;
-    room += (long) FORMS * text.length();
+    room.add((long) FORMS * text.length());
     lookInto(place, number, text, 0, text.length(), 0, 0, true);
   }
 
@@ -159,8 +164,8 @@ public final class Written implements Taker {
     Piece piece = isTrimmed ? sent : new Piece(sent.place, sent.number, sent.text, from, to, sent.kinds, sent.depth, sent.decoded, sent.isOwn);
 
     if (piece.depth == 0 && piece.place.equals(Input.MESSAGE) && !Kinds.isPlain(piece.kinds)) addBehindLength(piece);
-    if (piece.has(Kinds.RETURN) && to - from <= CHANGED) addForm(piece, piece.value().replace("\r\n", "\n"), piece.isOwn);
-    if (piece.depth < DEEPEST && addDocument(piece)) {
+    if (piece.has(Kinds.RETURN) && !piece.isLong()) addForm(piece, piece.value().replace("\r\n", "\n"), piece.isOwn);
+    if (piece.depth != DEEPEST && addDocument(piece)) {
       index.setDocument(piece.number, from, to);
       index.setDocument(sent.number, sent.from, sent.to);
       return;
@@ -168,8 +173,8 @@ public final class Written implements Taker {
     if (piece.decoded < DECODED) decode(piece);
     if (Kinds.mayBeHost(piece.kinds)) addPlainHost(piece);
     if (Kinds.isPlain(piece.kinds)) return;
-    if (to - from <= CHANGED) change(piece);
-    if (piece.has(Kinds.SLASH) && (to - from <= CHANGED || !piece.has(Kinds.SPACE))) addStraight(piece);
+    if (!piece.isLong()) change(piece);
+    if (piece.has(Kinds.SLASH) && !(piece.isLong() && piece.has(Kinds.SPACE))) addStraight(piece);
     if (piece.has(Kinds.CLIMB)) addClimbs(piece);
     if (piece.has(Kinds.LIST)) for (String separators : LISTS) addPieces(piece, separators);
     if (piece.has(Kinds.SPACE)) addPieces(piece, " \t\r\n");
@@ -215,13 +220,13 @@ public final class Written implements Taker {
   private void addForm(Piece piece, String form, int depth, int decoded, boolean isOwn) {
     String text = Index.kept(form);
     int number = addForm(piece, text, isOwn);
-    if (number >= 0) lookInto(piece.place, number, text, 0, text.length(), depth, decoded, isOwn);
+    if (number != -1) lookInto(piece.place, number, text, 0, text.length(), depth, decoded, isOwn);
   }
 
   private int addForm(Piece piece, String text, boolean isOwn) {
-    if (text.length() > room) return -1;
+    if (!room.allows(text.length())) return -1;
     int number = index.add(piece.number, piece.from, piece.to, text, isOwn);
-    if (number >= 0) room -= text.length();
+    if (number != -1) room.spend(text.length());
     return number;
   }
 
@@ -248,7 +253,7 @@ public final class Written implements Taker {
     int number = addForm(piece, straight, false);
     int from = 0;
     while (straight.startsWith("../", from)) from += 3;
-    if (number >= 0) index.addClimb(number, 0, from, straight.length(), piece.isOwn);
+    if (number != -1) index.addClimb(number, 0, from, straight.length(), piece.isOwn);
   }
 
   /** Adds the items of a list, and of each item the lines. That takes no room, so a list may be as long as somebody likes. */
@@ -411,7 +416,7 @@ public final class Written implements Taker {
       }
       // An apostrophe in a remark begins no value.
       int remark = text.startsWith("<!--", tag) ? text.indexOf("-->", tag + 2) : -1;
-      if (remark > 0 && remark < piece.to) {
+      if (remark != -1 && remark < piece.to) {
         addTrimmed(piece, Math.min(tag + 4, remark), remark, piece.isOwn);
         at = remark + 3;
         continue;
@@ -548,7 +553,7 @@ public final class Written implements Taker {
         continue;
       }
       char escaped = text.charAt(++at);
-      int code = escaped == 'u' && at + 4 < to ? Decoded.hex(text, at + 1, 4) : -1;
+      int code = escaped == 'u' ? Decoded.hex(text, at + 1, 4) : -1;
       if (code >= 0) at += 4;
       int letter = "bfnrt".indexOf(escaped);
       value.append(code >= 0 ? (char) code : letter >= 0 ? "\b\f\n\r\t".charAt(letter) : escaped);

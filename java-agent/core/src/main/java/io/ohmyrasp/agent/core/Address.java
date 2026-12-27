@@ -146,10 +146,11 @@ public final class Address {
     return part.isAnywhere(url, end -> {
       int from = end + hostStart(url) - part.to();
       int to = behindPort(known, from + host(url).length());
-      if (!isHostOf(url, known, from + host(url).length()) || DATABASE.matcher(known).region(Math.max(0, from - FARTHEST), from).find()) return false;
+      int least = Math.max(0, from - FARTHEST);
+      if (!isHostOf(url, known, from + host(url).length()) || DATABASE.matcher(known).region(least, from).find()) return false;
       if (to + 1 < known.length() && (known.charAt(to) == '/' || known.charAt(to) == '?') && UseFile.inPath(known.charAt(to + 1))) return true;
       // A name and a password may stand between the protocol and the host.
-      for (int least = from - FARTHEST; from > 0 && from > least && UseFile.inPath(known.charAt(from - 1)) && known.charAt(from - 1) != '/'; ) from--;
+      while (from > least && UseFile.inPath(known.charAt(from - 1)) && known.charAt(from - 1) != '/') from--;
       return orProtocol && known.startsWith("://", from - 3) && !CONNECTIONS.contains(known.substring(Math.max(from - 6, 0), from - 3));
     });
   }
@@ -302,9 +303,9 @@ public final class Address {
     int fields = 0;
     for (int from = 0, to; from <= host.length(); from = to + 1) {
       int dot = host.indexOf('.', from);
-      to = dot < 0 ? host.length() : dot;
+      to = dot == -1 ? host.length() : dot;
       long field = ++fields > 4 ? -1 : field(host, from, to);
-      int bits = dot < 0 ? 8 * (5 - fields) : 8;
+      int bits = dot == -1 ? 8 * (5 - fields) : 8;
       if (field < 0 || field >= 1L << bits) return -1;
       number = number << bits | field;
     }

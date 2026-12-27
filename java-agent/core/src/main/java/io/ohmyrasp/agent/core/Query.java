@@ -208,8 +208,8 @@ public record Query(String text, Language language) implements Operation {
 
   /** Whether the database shall say how it does what follows. Each has options of its own for that, as in {@code explain (analyze, format json) select}. */
   private static boolean isExplained(Tokens tokens, int at) {
-    while (at >= 0 && !tokens.isOneOf(at, STATEMENTS) && !tokens.is(at, ';')) at--;
-    return at >= 0 && tokens.isOneOf(at, EXPLAIN);
+    while (at != -1 && !tokens.isOneOf(at, STATEMENTS) && !tokens.is(at, ';')) at--;
+    return at != -1 && tokens.isOneOf(at, EXPLAIN);
   }
 
   /** Whether {@code part} contains an instruction to the database to run code. */

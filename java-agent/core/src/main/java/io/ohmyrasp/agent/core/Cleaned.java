@@ -23,7 +23,7 @@ final class Cleaned {
   /** So far it matters how well a text goes on behind that. */
   private static final int GOES_ON = 1 << 3;
   /** To take up a value costs as much as so many steps through its letters, and to ask what a letter of it says as well. */
-  private static final int VALUE = 1 << 4;
+  private static final long VALUE = 1 << 4;
   /** So many steps it may take for one text, which is some tenths of a second. */
   private static final long MOST_STEPS = 1 << 25;
   /** What many programs take out when they want no markup in a text. One that does not end is the last, so nobody looks twice. */
@@ -100,8 +100,9 @@ final class Cleaned {
     if (to - from < STRETCH || !Operand.has(text, from, to - from, false)) return;
     String words = text.substring(from, to);
     char blank = words.contains(" ") ? ' ' : '+';
+    int least = Math.max(from, to - MOST_TAKEN);
     int tail = to;
-    while (tail != from && to - tail < MOST_TAKEN && text.charAt(tail - 1) != blank) tail--;
+    while (tail != least && text.charAt(tail - 1) != blank) tail--;
     add(new Value(source, origin, first, from, tail, to, last, second(text, from), false, blank, new long[1]));
     if (isDocument || Written.countWords(words.replace(blank, ' '), 0, to - from) < 2) return;
     Matcher sign = DIVIDES.matcher(text).region(from, from + Math.min((words + blank).indexOf(blank), MOST_TAKEN));
@@ -138,8 +139,7 @@ final class Cleaned {
     private final String text;
     private final Query query;
     private final Found found;
-    /** The steps that are left. */
-    private long left = MOST_STEPS;
+    private final Budget steps = new Budget(MOST_STEPS);
     /** How far what stands in the text as it was sent reaches there, by where it was sent. */
     private final Map<List<Integer>, int[]> unchanged = new HashMap<>();
 
@@ -151,18 +151,18 @@ final class Cleaned {
 
     void at(int from, List<Value> values) {
       for (Value value : values) {
-        if ((left -= VALUE) < 0) return;
+        if (!steps.spend(VALUE)) return;
         if (query != null && !asks(value)) continue;
         // The signs around it are his as well, as far as they are still there.
         String sent = value.source.text();
         int begin = from;
-        for (int before = value.from; begin > 0 && --before >= value.first; left--) if (text.charAt(begin - 1) == sent.charAt(before)) begin--;
+        for (int before = value.from; begin > 0 && --before >= value.first; steps.spend(1)) if (text.charAt(begin - 1) == sent.charAt(before)) begin--;
         if (value.isCut && isWhole(text, begin, value)) continue;
         End end = end(from, value);
         if (end == null || query != null && !asks(value, end.there)) continue;
         int to = end.here;
         for (int behind = value.to; to < text.length() && behind < value.last; behind++) if (text.charAt(to) == sent.charAt(behind)) to++;
-        left -= text.length();
+        steps.spend(text.length());
         if (!isUnchanged(begin, to, value.origin)) found.at(new Input(value.source.place(), text.substring(begin, to)), begin, to);
       }
     }
@@ -174,7 +174,7 @@ final class Cleaned {
     private boolean isUnchanged(int begin, int end, int[] origin) {
       int[] root = sent.root(origin);
       int[] reach = unchanged.computeIfAbsent(List.of(root[0], root[1], root[2]), key -> {
-        left -= VALUE * (text.length() + root[2] - root[1]);
+        steps.spend(VALUE * (text.length() + root[2] - root[1]));
         return sent.reach(text, root);
       });
       // Blanks at the ends are nobody's.
@@ -204,7 +204,7 @@ final class Cleaned {
 
     /** Such a rest as the program reads it, which decodes what stands in an address. */
     private String rest(Value value, int end) {
-      left -= VALUE * (end - value.first);
+      steps.spend(VALUE * (end - value.first));
       return Decoded.percent(value.source.text().substring(value.first, end).replace(value.blank, ' '));
     }
 
@@ -213,7 +213,7 @@ final class Cleaned {
       String sent = value.source.text();
       int here = from;
       End cut = null;
-      for (int there = value.from; there < value.to; left--) {
+      for (int there = value.from; there < value.to; steps.spend(1)) {
         boolean isSame = here != text.length() && text.charAt(here) == sent.charAt(there);
         if (!isSame && query != null && there >= value.tail && edge(sent, there) && isRest(text, from, here)) cut = new End(here, there);
         if (here == text.length()) return cut;
@@ -223,7 +223,7 @@ final class Cleaned {
           continue;
         }
         String taken = taken(text, here, value, there);
-        left -= MOST_TAKEN;
+        steps.spend(MOST_TAKEN);
         boolean isWord = Operand.has(taken, 0, taken.length(), true) && !isHidden(text, here, taken);
         if (taken.isEmpty() || isWord && !splitsWord(text, here, taken)) return cut;
         there += taken.length();
@@ -257,8 +257,9 @@ final class Cleaned {
     // A single sign may stand between any two letters.
     int best = edge(sent, there) ? 1 : 0;
     int most = 2;
+    int last = Math.min(MOST_TAKEN, value.to - there - 1);
     // No program looks for several words at once.
-    for (int size = 1; size <= MOST_TAKEN && there + size != value.to && sent.charAt(there + size - 1) != value.blank; size++) {
+    for (int size = 1; size <= last && sent.charAt(there + size - 1) != value.blank; size++) {
       if (sent.charAt(there + size) != next) continue;
       int same = 1;
       while (same < GOES_ON && there + size + same < value.to && here + same < text.length() && sent.charAt(there + size + same) == text.charAt(here + same)) same++;
@@ -279,8 +280,9 @@ final class Cleaned {
 
   /** Whether this stood in a word. Two texts may well differ in a whole word, and that may begin like the next one. */
   private static boolean splitsWord(String text, int here, String taken) {
+    int least = Math.max(0, here - MOST_TAKEN);
     int begin = here;
-    while (here - begin < MOST_TAKEN && !edge(text, begin - 1)) begin--;
+    while (begin != least && !edge(text, begin - 1)) begin--;
     return !edge(text, here) && !taken.endsWith(text.substring(begin, here));
   }
 }

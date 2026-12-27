@@ -41,6 +41,16 @@ class MarkupTest {
     assertFalse(read("<script>f(1)</script>").isEmpty());
   }
 
+  /** A browser finds a tag only where a letter from a to z follows. */
+  @Test
+  void aHeartIsNoTag() {
+    for (String text : List.of("3", " a", "\u00e9", "\u0080", "=")) {
+      assertTrue(read("<" + text + " onclick=f(1)>").isEmpty(), text);
+      assertTrue(read("<svg><style>a <" + text + "> b</style>").isEmpty(), text);
+    }
+    for (String name : List.of("a", "z", "A", "Z", "x-shop")) assertEquals("f(1)>", read("<" + name + " onclick=f(1)>").getLast().text(), name);
+  }
+
   /** Whoever writes much before what matters does not hide it, and nothing fills the memory. */
   @Test
   void nothingIsTooLong() {

@@ -72,15 +72,20 @@ final class InBase64 {
     return 8 * strange <= count && count > 1 && !isLetter(then) && (letters >= LEAST || then == '=');
   }
 
-  /** Reads on until it may be a text. Nearly all words never are. @return how many characters that took, as a negative number when it is none */
-  int look() {
+  /** Reads on until it may be a text. Nearly all words never are. */
+  boolean mayBeText() {
     int first = 0;
     while (hasMore()) {
       if (!read()) continue;
       if (count <= 2) first = first << 8 | last & 0xFF;
-      if (mayEnd()) return at - from;
+      if (mayEnd()) return true;
     }
-    return Decoded.mayBePacked(first >> 8, first & 0xFF, count) ? at - from : from - at;
+    return Decoded.mayBePacked(first >> 8, first & 0xFF, count);
+  }
+
+  /** How many characters were read. */
+  int size() {
+    return at - from;
   }
 
   /** The texts that it may be: the longest one, the last letters of those that end before, and what is packed in it. Null when nobody can tell. */

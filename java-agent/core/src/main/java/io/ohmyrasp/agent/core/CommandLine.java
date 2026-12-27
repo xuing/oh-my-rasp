@@ -114,7 +114,7 @@ record CommandLine(List<String> words, int program, int option, int script, int 
       next = known != null && known.language == null ? known.behind(words, program).word : words.size();
     }
     int last = words.size() - 1;
-    for (int at = program; at < Math.min(last, program + SEARCHED); at++) {
+    for (int at = program; at < Math.min(words.size(), program + SEARCHED); at++) {
       Runner known = runner(words.get(at));
       if (known == null || at > program && !isInstalled(words.get(at))) continue;
       Behind behind = known.behind(words, at);
@@ -187,7 +187,7 @@ record CommandLine(List<String> words, int program, int option, int script, int 
       Option option = each.getValue() < index ? new Runner(null, OPTIONS.get(each.getKey())).option(word) : null;
       // What somebody sends may begin with a dash and say something else. A setting of Git has a value.
       boolean isAnother = option == null || option.name.length() == 2 && !word.substring(1, option.value).chars().allMatch(Character::isLetter)
-          || each.getKey().equals("git") && option.name.equals("-c") && word.length() > 2 && word.indexOf('=') < 0;
+          || each.getKey().equals("git") && option.name.equals("-c") && word.length() > 2 && !word.contains("=");
       if (!isAnother && !isName(each.getKey(), words.subList(each.getValue() + 1, index))) return true;
     }
     return false;

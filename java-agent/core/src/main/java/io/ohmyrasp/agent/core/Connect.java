@@ -128,7 +128,7 @@ public record Connect(String url, String address, boolean redirected) implements
 
   @Override
   public boolean isKnownAttack() {
-    return KnownAttack.isCallback(Address.host(url));
+    return KnownAttack.namesCallback(Address.host(url));
   }
 
   /** Outside a request nobody can send the program to a place that its client could not reach. */

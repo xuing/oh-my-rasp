@@ -174,10 +174,14 @@ class LanguageTest {
     start("cmd", "/c", "copy /*.txt a & whoami").sends("form directory", "a & whoami").isBlocked(Choice.COMMAND_GRAMMAR);
   }
 
-  /** Whoever may write a script may write a line of one. */
+  /** Whoever may write a script may write a line of one. An engine for scripts is there to be asked in them, so nobody is refused only because we cannot read the login. */
   @Test
   void anEngineForTheScriptsOfBrowsersIsOneForScripts() {
-    for (Language language : List.of(Language.SCRIPT, Language.JAVASCRIPT)) evaluate(language, "var a = 1;\nshop.total = run(2);\nshow(a);").sends("form script", "shop.total = run(2);").byUser().isRecorded(Choice.WRITE_CODE);
+    for (Language language : List.of(Language.SCRIPT, Language.JAVASCRIPT, Language.SCRIPT_HASH)) {
+      evaluate(language, "var a = 1;\nshop.total = run(2);\nshow(a);").sends("form script", "shop.total = run(2);").byUser().isRecorded(Choice.WRITE_CODE);
+      evaluate(language, "run(2)").sends("form script", "run(2)").isRecorded(Choice.WRITE_CODE);
+    }
+    evaluate(Language.JAVA, "run(2)").sends("form script", "run(2)").isBlocked(Choice.WRITE_CODE);
   }
 
   @Test

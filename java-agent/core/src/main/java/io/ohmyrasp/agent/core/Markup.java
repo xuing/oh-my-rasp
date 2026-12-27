@@ -79,9 +79,14 @@ public final class Markup {
     done = quote = 0;
   }
 
+  /** Whether the name of a tag may begin with it. */
+  private static boolean beginsName(char c) {
+    return InBase64.isLetter(c) && Character.isLetter(c);
+  }
+
   /** Decides what {@code <} or {@code </} begins. */
   private void open(char c) {
-    if (c < 128 && Character.isLetter(c)) state = State.TAG;
+    if (beginsName(c)) state = State.TAG;
     else if (c == '!' || c == '?' || held.length() == 3 && c != '>') state = State.COMMENT;
     else if (c == '<') held.setLength(1);
     else if (c != '/') begin(State.TEXT);
@@ -149,7 +154,7 @@ public final class Markup {
   private void readVerbatim(char c) {
     int end = held.length() - 3 - tag.length();
     boolean ends = ENDS.indexOf(c) >= 0 && end >= 0 && held.charAt(end) == '<' && held.substring(end + 1).equalsIgnoreCase('/' + tag + c);
-    hidesTag |= draws && c < 128 && Character.isLetter(c) && held.length() > 1 && held.charAt(held.length() - 2) == '<';
+    hidesTag |= draws && beginsName(c) && held.length() > 1 && held.charAt(held.length() - 2) == '<';
     if (opening != null && (ends && isRun || hidesTag && c == '>')) {
       int first = 0;
       while (held.charAt(first) <= ' ') first++;

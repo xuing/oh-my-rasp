@@ -273,6 +273,12 @@ class GlanceTest {
       assertEquals(plain, Address.inNumbers(written));
     });
     for (String other : List.of("stock.internal", "1.2.3.4.5", ".1", "a.1", "")) assertEquals(null, Address.inNumbers(other), other);
+    // The number of an article leads nowhere: up to seven digits are an address that begins with a zero.
+    for (String number : List.of("7", "81231", "9999999")) {
+      var glance = new Glance(Glance.For.WORDS);
+      glance.add("query", "id=" + number);
+      assertTrue(glance.mayName(number) && !glance.mayName(Address.inNumbers(number)), number);
+    }
   }
 
   /** What was asked before more came in says nothing about that. */
@@ -298,6 +304,16 @@ class GlanceTest {
     glance.add("query", "Z29vZHM3 c3RvY2s1x");
     assertTrue(glance.mayName("goods7"));
     assertFalse(glance.mayName("stock5"));
+  }
+
+  /** To unpack every word would take much longer than to look at it. */
+  @Test
+  void anOrdinaryWordSaysNothingInBase64() {
+    for (String word : List.of("goods", "session", "Mozilla", "81231", "6f1c2b1e", "2026", "description", "AppleWebKit")) assertFalse(new InBase64(word + " and", 0).mayBeText(), word);
+    var packed = new InBase64("to c3RvY2s= and", 3);
+    assertTrue(packed.mayBeText());
+    assertEquals("c3RvY2s".length(), packed.size());
+    assertEquals(List.of("stock"), packed.texts());
   }
 
   /** What a browser and a program send with every request. */
