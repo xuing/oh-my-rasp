@@ -197,7 +197,7 @@ val shirudoGeneratedDir = layout.buildDirectory.dir("generated/shirudo")
 
 val generateShirudoDefaults = tasks.register("generateShirudoDefaults") {
     group = "build"
-    description = "Generates META-INF/ohmyrasp-shirudo.properties for the shirudo upatch JAR."
+    description = "Generates META-INF/ohmyrasp-shirudo.properties for the JAR of the package for shirudo."
     val outDir = shirudoGeneratedDir
     // Local copies: a task action that reads the script's own properties cannot be stored in the configuration cache.
     val mode = shirudoMode
@@ -262,16 +262,68 @@ val agentAllJar = tasks.register<ShadowJar>("agentAllJar") {
     agentContent("OhMyRasp Java Agent")
 }
 
-val shirudoUpatchJar = tasks.register<ShadowJar>("shirudoUpatchJar") {
+// The package for shirudo is the same agent with its settings baked in, and with a class that shirudo's own agent loads:
+// a shield (src/shield). The JAR still names our entry as well, so a JVM without shirudo can take it as its -javaagent.
+val shieldClass = "io.ohmyrasp.agent.shirudo.OhMyRaspShield"
+val shieldEntries = "META-INF/ohmyrasp/shield.txt"
+
+// shirudo's agent brings the interfaces of a shield along. We only compile against them.
+val compileShirudoApi = tasks.register<JavaCompile>("compileShirudoApi") {
+    source(rootProject.file("probes/shirudo-shield/shirudo/upatches/java-agent/src/com/shirudo/agent/api"))
+    classpath = files()
+    destinationDirectory.set(layout.buildDirectory.dir("classes/shirudoApi"))
+    options.release.set(8)
+    options.compilerArgs.add("-Xlint:-options")
+}
+val compileShield = tasks.register<JavaCompile>("compileShield") {
+    source("src/shield/java")
+    classpath = files(compileShirudoApi)
+    destinationDirectory.set(layout.buildDirectory.dir("classes/shield"))
+    options.release.set(8)
+    options.compilerArgs.add("-Xlint:-options")
+}
+val listShieldEntries = tasks.register("listShieldEntries") {
     group = "build"
-    description = "Builds the standalone shirudo upatch agent JAR (ohmyrasp.jar)."
-    dependsOn(generateShirudoDefaults)
-    archiveBaseName.set("ohmyrasp")
-    agentContent("OhMyRasp Java Agent (shirudo upatch)")
-    manifest {
-        attributes("OhMyRasp-Shirudo-Upatch" to "true")
+    description = "Lists what the shield puts on the bootstrap search."
+    val packed = agentAllJar.flatMap { it.archiveFile }
+    val output = layout.buildDirectory.dir("generated/shield")
+    val list = shieldEntries
+    val settings = "META-INF/ohmyrasp-shirudo.properties"
+    inputs.file(packed)
+    outputs.dir(output)
+    doLast {
+        val names = JarFile(packed.get().asFile).use { jar ->
+            jar.entries().asSequence().filter { !it.isDirectory && it.name != JarFile.MANIFEST_NAME }.map { it.name }.toList()
+        }
+        val file = output.get().file(list).asFile
+        file.parentFile.mkdirs()
+        file.writeText((names + settings).sorted().joinToString("") { it + "\n" })
     }
-    from(shirudoGeneratedDir)
+}
+
+val shirudoUpatchJar = tasks.register<Jar>("shirudoUpatchJar") {
+    group = "build"
+    description = "Builds the JAR of the package for shirudo (ohmyrasp.jar)."
+    val packed = agentAllJar.flatMap { it.archiveFile }
+    archiveBaseName.set("ohmyrasp")
+    archiveVersion.set("")
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    from(zipTree(packed)) { exclude("META-INF/MANIFEST.MF") }
+    from(generateShirudoDefaults)
+    from(compileShield) { include("**/*.class") }
+    from(listShieldEntries)
+    manifest {
+        attributes(
+            "Premain-Class" to entryClass,
+            "Agent-Class" to entryClass,
+            "Can-Redefine-Classes" to "true",
+            "Can-Retransform-Classes" to "true",
+            "Implementation-Title" to "OhMyRasp Java Agent (shirudo upatch)",
+            "OhMyRasp-Shirudo-Upatch" to "true",
+            "Shirudo-Agent-Version" to "2",
+            "Shirudo-Shield-Class" to shieldClass,
+        )
+    }
 }
 
 // The same agent with a recorder in it, for tests: it writes down every operation, so that the judgement can be
@@ -314,6 +366,8 @@ val verifyAgentAllJars = tasks.register("verifyAgentAllJars") {
     val outsideRequest = shirudoOutsideRequest
     val lockConfig = shirudoLockConfig
     val entry = entryClass
+    val shield = shieldClass
+    val shieldList = shieldEntries
     val propertiesEntry = shirudoProperties
     val standIns = standInPrefix
     val allowed = allowedStandIns
@@ -404,6 +458,18 @@ val verifyAgentAllJars = tasks.register("verifyAgentAllJars") {
                 }
                 require(attributes.getValue("OhMyRasp-Shirudo-Upatch") == "true") {
                     "Missing OhMyRasp-Shirudo-Upatch: true in ${jarFile.name}"
+                }
+                // What shirudo asks of a shield (util/jar.c there): the version, the class, and the manifest in front.
+                require(attributes.getValue("Shirudo-Agent-Version") == "2") { "${jarFile.name} is of another Shirudo-Agent-Version" }
+                require(attributes.getValue("Shirudo-Shield-Class") == shield && shield.replace('.', '/') in classes) { "${jarFile.name} has no shield" }
+                require(attributes.getValue("Shirudo-Shield-Required") == null) { "${jarFile.name} must not keep a JVM from starting" }
+                require(jar.entries().asSequence().take(2).map { it.name }.toList() == listOf("META-INF/", JarFile.MANIFEST_NAME)) {
+                    "${jarFile.name} does not begin with its manifest"
+                }
+                val carried = jar.getInputStream(jar.getJarEntry(shieldList)).bufferedReader(Charsets.UTF_8).readLines()
+                val others = jar.entries().asSequence().filter { !it.isDirectory }.map { it.name }.toSet() - carried.toSet()
+                require(others == setOf(JarFile.MANIFEST_NAME, shieldList, shield.replace('.', '/') + ".class")) {
+                    "$shieldList of ${jarFile.name} leaves out $others"
                 }
                 require(propertiesCount == 1) { "${jarFile.name} carries $propertiesEntry $propertiesCount times" }
                 val props = Properties()

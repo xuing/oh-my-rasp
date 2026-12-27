@@ -1,0 +1,13 @@
+# shirudo/ holds the sources of three packages of shirudo as they are at commit 0cb42984a, under their own licence
+# (BSD-2-Clause): the agent that runs every shield, and two shields to stand beside ours. The build makes their JARs with
+# shirudo's own scripts. To take a newer shirudo, copy the same files again and name the commit here.
+
+[[fixture]]
+flag = "--package"
+path = "agents/all/build/libs/ohmyrasp.jar"
+gradle = ":agents:all:shirudoUpatchJar"
+
+[[fixture]]
+flag = "--shirudo"
+path = "build/shirudo-probe"
+gradle = ":stageShirudoProbe"

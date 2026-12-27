@@ -69,7 +69,7 @@ jobs:
             -v "$PWD/java-agent:/workspace" \
             -w /workspace \
             "$gradle_image" \
-            gradle --no-daemon --no-problems-report clean check :stageYarnProbe :stageServletProbe :stageRuleCasesProbe :stageReactiveContext :stageReplayJdbc :stageElasticLz4Probe :stageHookTargets :stageEntrancesProbe :stageConnectionsProbe :stageLibrariesProbe :stageOwnServersProbe :stageObservedProbe \
+            gradle --no-daemon --no-problems-report clean check :stageYarnProbe :stageServletProbe :stageRuleCasesProbe :stageReactiveContext :stageReplayJdbc :stageElasticLz4Probe :stageHookTargets :stageEntrancesProbe :stageConnectionsProbe :stageLibrariesProbe :stageOwnServersProbe :stageObservedProbe :stageShirudoProbe \
             :agents:all:agentAllJar :agents:all:recordingAgentJar :agents:all:shirudoUpatchJar \
             :playgrounds:jakarta:war \
             :playgrounds:javax:war "${replay_tasks[@]}")
@@ -142,6 +142,7 @@ jobs:
             java-agent/build/netty-probe/**/*.jar
             java-agent/build/own-servers-probe/**
             java-agent/build/observed-probe/**
+            java-agent/build/shirudo-probe/*.jar
             java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar
             java-agent/agents/all/build/libs/ohmyrasp-agent-recording.jar
             java-agent/agents/all/build/libs/ohmyrasp.jar
