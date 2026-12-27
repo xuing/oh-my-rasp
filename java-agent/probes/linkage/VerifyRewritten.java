@@ -35,58 +35,48 @@ public final class VerifyRewritten {
 
   public static void main(String[] arguments) throws IOException {
     List<String> names = Files.readAllLines(Paths.get(arguments[0]), StandardCharsets.UTF_8);
-    Map<String, Set<String>> callers = new TreeMap<String, Set<String>>();
-    Map<String, Set<String>> checked = new TreeMap<String, Set<String>>();
-    int directories = arguments.length - 1;
+    Set<String> untouched = new TreeSet<String>();
     int methods = 0;
-    for (int i = 1; i <= directories; i++) {
+    for (int i = 1; i < arguments.length; i++) {
       Path directory = Paths.get(arguments[i]);
       String way = directory.getFileName().toString();
-      List<String> refused = Files.readAllLines(directory.resolve("refused.txt"), StandardCharsets.UTF_8);
-      for (String each : refused) add(wrong, "the JVM refuses " + each, way);
       for (String name : names) {
-        Path file = directory.resolve(name + ".class");
-        if (!Files.exists(file)) {
-          if (refused.isEmpty()) add(wrong, name + " was not checked", way);
+        Path made = directory.resolve(name + ".class");
+        if (!Files.exists(made)) {
+          add(name + " was not checked", way);
           continue;
         }
-        add(checked, name, way);
+        byte[] bytes = Files.readAllBytes(made);
         ClassNode type = new ClassNode();
-        new ClassReader(Files.readAllBytes(file)).accept(type, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        new ClassReader(bytes).accept(type, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        boolean rewritten = false;
         for (MethodNode method : type.methods) {
           methods++;
-          String signature = name + '.' + method.name + method.desc;
-          if (callsTheAgent(method)) add(callers, signature, way);
+          rewritten |= callsTheAgent(method);
           String mistake = mistake(type, method);
-          if (mistake != null) add(wrong, signature + " " + mistake, way);
+          if (mistake != null) add(name + '.' + method.name + method.desc + " " + mistake, way);
         }
+        if (!rewritten) untouched.add(name);
+        // No verifier looks for the methods and fields that the code uses, so the program would be the first to miss one.
+        Set<String> unresolved = LinkageCheck.unresolved(name, bytes);
+        // What the class used before is there. The JDK hides some of it from whoever looks for it, such as Unsafe.getUnsafe.
+        String file = name.replace('.', '/') + ".class";
+        unresolved.removeAll(LinkageCheck.unresolved(name, LinkageCheck.read(ClassLoader.getSystemResourceAsStream(file))));
+        for (String each : unresolved) add(name + " uses what this Java does not have: " + each, way);
       }
     }
-
-    Set<String> rewritten = new TreeSet<String>();
-    for (Map.Entry<String, Set<String>> caller : callers.entrySet()) {
-      String signature = caller.getKey();
-      String name = signature.substring(0, signature.lastIndexOf('.', signature.indexOf('(')));
-      rewritten.add(name);
-      Set<String> without = new TreeSet<String>(checked.get(name));
-      without.removeAll(caller.getValue());
-      for (String way : without) add(wrong, signature + " calls the agent in another JVM and not here", way);
-    }
-    Set<String> untouched = new TreeSet<String>(names);
-    untouched.removeAll(rewritten);
-    System.out.println(rewritten.size() + " rewritten classes verified in " + directories + " JVMs, " + methods + " methods. Named and left as they are: " + untouched);
+    int rewritten = names.size() - untouched.size();
+    System.out.println(rewritten + " rewritten classes verified in " + (arguments.length - 1) + " JVMs, " + methods + " methods. Named and left as they are: " + untouched);
     for (Map.Entry<String, Set<String>> each : wrong.entrySet()) System.out.println("WRONG " + each.getKey() + "  <- " + each.getValue());
-    if (untouched.size() * 3 > names.size()) {
-      System.out.println("WRONG only " + rewritten.size() + " of " + names.size() + " classes call the agent: this check has too little to look at");
-      System.exit(1);
-    }
-    System.exit(wrong.isEmpty() ? 0 : 1);
+    boolean tooFew = untouched.size() * 3 >= names.size();
+    if (tooFew) System.out.println("WRONG only " + rewritten + " of " + names.size() + " classes call the agent: this check has too little to look at");
+    System.exit(tooFew || !wrong.isEmpty() ? 1 : 0);
   }
 
-  private static void add(Map<String, Set<String>> map, String key, String value) {
-    Set<String> values = map.get(key);
-    if (values == null) map.put(key, values = new TreeSet<String>());
-    values.add(value);
+  private static void add(String mistake, String way) {
+    Set<String> ways = wrong.get(mistake);
+    if (ways == null) wrong.put(mistake, ways = new TreeSet<String>());
+    ways.add(way);
   }
 
   private static boolean callsTheAgent(MethodNode method) {

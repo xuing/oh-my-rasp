@@ -16,7 +16,8 @@ agent writes into one says nothing until the JVM crashes. The agent starts in fo
 or not, and with the JVM's own verification off, as in production, or on. RewrittenClasses.java writes down what it made
 of each class, and VerifyRewritten.java verifies that. Both ways of verifying are needed. Where verification is off, Java
 8 to 17 hand classes to the agent without the frames of the verifier, and what the agent makes of those has no other
-check. Where it is on, the JVM also checks the frames, which VerifyRewritten.java does not read.
+check. Where it is on, the JVM also checks the frames, which VerifyRewritten.java does not read. Neither looks for the
+methods and fields that the code uses, so LinkageCheck.java does that for these classes too.
 """
 from __future__ import annotations
 
@@ -47,31 +48,39 @@ def resolve_names(agent: Path, classes: Path, major: int):
 
 
 def verify_rewritten(agent: Path, asm: str, classes: Path, work: Path):
-    tools = Path(shutil.which("java")).resolve().parent.parent / "lib" / "tools.jar"  # the compiler of JDK 8, which is a module later
-    programs = os.pathsep.join((str(classes), *([str(tools)] if tools.is_file() else [])))
+    # The compiler of JDK 8, which is a module later. `java` may be the one below jre/, `javac` is not.
+    tools = Path(shutil.which("javac")).resolve().parent.parent / "lib" / "tools.jar"
+    programs = os.pathsep.join((str(classes), *([str(tools)] if tools.is_file() else []), str(agent)))
     names = work / "names.txt"
-    subprocess.run(["java", "-cp", os.pathsep.join((programs, str(agent))), "RewrittenClasses", str(names)], check=True, timeout=120)
+    subprocess.run(["java", "-cp", programs, "RewrittenClasses", str(names)], check=True, timeout=120)
     (work / "manifest").write_text("Premain-Class: RewrittenClasses\nCan-Retransform-Classes: true\n")
     second = work / "second.jar"
     subprocess.run(["jar", "cfm", str(second), str(work / "manifest"), "-C", str(classes), "."], check=True)
+    # With -Xverify:all in one of these, no JVM here would be like one in production.
+    environment = {name: value for name, value in os.environ.items() if name not in ("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")}
 
-    def collect(way: tuple[str, bool, bool]) -> str:
+    def collect(way: tuple[str, bool, bool]) -> list[str]:
         name, there_before, verified = way
         run = subprocess.run(["java", *(["-Xverify:all"] if verified else []), *([f"-javaagent:{second}=before={names}"] if there_before else []),
                               f"-javaagent:{agent}", f"-javaagent:{second}=after={names}={work / name}",
                               "-Dohmyrasp.standalone=true", "-Dohmyrasp.control=none", "-Dohmyrasp.log=none", "-Dohmyrasp.debug=true",
-                              "-cp", programs, "-version"], capture_output=True, text=True, timeout=300, cwd=work)
-        return f"WRONG the JVM did not start ({name}), exit {run.returncode}\n{run.stdout}{run.stderr}" if run.returncode else ""
+                              "-cp", programs, "-version"], capture_output=True, text=True, timeout=300, cwd=work, env=environment)
+        if run.returncode:
+            return [f"the JVM did not start, exit {run.returncode}\n{run.stdout}{run.stderr}"]
+        # With debug on, the agent says why it did not start, which class it could not rewrite and which one the JVM refused.
+        # It says nothing when all is well, because its log is off.
+        return [line for line in run.stderr.splitlines() if "ohmyrasp" in line.lower()]
 
     ways = [("there before", True, False), ("loaded later", False, False),
             ("there before and JVM verifies", True, True), ("loaded later and JVM verifies", False, True)]
     with ThreadPoolExecutor() as pool:
-        failures = list(pool.map(collect, ways))
+        said = list(pool.map(collect, ways))
+    for line in dict.fromkeys(line for lines in said for line in lines):
+        print("WRONG", line, f" <- [{', '.join(way[0] for way, lines in zip(ways, said) if line in lines)}]", flush=True)
     # A JVM that needs a wrong class to start does not start. The others still tell which classes are wrong.
-    print("".join(failures), end="", flush=True)
-    started = [str(work / way[0]) for way, failure in zip(ways, failures) if not failure]
-    verified = started and subprocess.run(["java", "-cp", os.pathsep.join((programs, asm)), "VerifyRewritten", str(names), *started], timeout=300)
-    if any(failures) or verified.returncode:
+    written = [str(work / way[0]) for way in ways if (work / way[0]).is_dir()]
+    verified = written and subprocess.run(["java", "-cp", os.pathsep.join((programs, asm)), "VerifyRewritten", str(names), *written], timeout=300)
+    if any(said) or verified.returncode:
         raise SystemExit("what the agent makes of the classes of the platform did not verify (see WRONG above). A JVM in production does not "
                          "say so and may crash. When the JVM refuses a class of which no method is listed, its frames are wrong")
 

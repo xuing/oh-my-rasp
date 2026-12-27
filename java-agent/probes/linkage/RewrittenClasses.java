@@ -26,7 +26,7 @@ import java.util.jar.JarFile;
  *
  * <p>{@code main} writes the names of the classes that this JDK has and the hook tables name. As a second Java agent beside
  * the one under test, {@code before=NAMES} runs ahead of it, so that all of them are there when it comes. {@code
- * after=NAMES=DIRECTORY} runs when it has started, and writes each class as the agent made it, and what the JVM refused.
+ * after=NAMES=DIRECTORY} runs when it has started, and writes each class as the agent made it.
  */
 public final class RewrittenClasses {
   public static void main(String[] arguments) throws IOException {
@@ -87,23 +87,22 @@ public final class RewrittenClasses {
       for (String name : names) linked(name);
       return;
     }
-    Path directory = Files.createDirectory(Paths.get(parts[2]));
     Written written = new Written();
-    List<String> refused = new ArrayList<String>();
-    // The JVM asks the transformers in the order in which they came, so this one gets what the agent under test made.
+    // The JVM asks the agents in the order of the command line, so this one gets what the agent under test made.
     jvm.addTransformer(written, true);
     for (String name : names) {
       try {
-        // BootstrapAgent keeps to itself what the JVM said to its own retransformation. The JVM says the same again here.
+        // For a class that the agent rewrote when it was loaded, the JVM kept the file, and the agent makes the same of it again.
         jvm.retransformClasses(linked(name));
       } catch (Throwable failure) {
-        refused.add(name + ": " + failure.toString().replaceAll("\\s+", " "));
+        // As BootstrapAgent says it for the classes that it retransforms itself.
+        System.err.println("[OHMYRASP] unable to retransform " + name + ": " + failure);
       }
     }
+    Path directory = Files.createDirectory(Paths.get(parts[2]));
     for (Map.Entry<String, byte[]> file : written.files.entrySet()) {
       if (names.contains(file.getKey())) Files.write(directory.resolve(file.getKey() + ".class"), file.getValue());
     }
-    Files.write(directory.resolve("refused.txt"), refused, StandardCharsets.UTF_8);
   }
 
   /** The class after the JVM has verified it, where it does. It cannot list the methods before that. */
