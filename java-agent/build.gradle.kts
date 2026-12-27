@@ -54,10 +54,14 @@ tasks.register<Sync>("stageYarnProbe") {
     into(layout.buildDirectory.dir("yarn-probe"))
 }
 
-// Reuse the servlet APIs already resolved to compile the playgrounds.
+// These are the probe fixtures in probes/common/servlet_fixture.py, independent of the examples.
+val servletProbe = configurations.create("servletProbe") { isTransitive = false }
+dependencies {
+    servletProbe("javax.servlet:javax.servlet-api:3.1.0")
+    servletProbe("jakarta.servlet:jakarta.servlet-api:5.0.0")
+}
 tasks.register<Sync>("stageServletProbe") {
-    from(rootProject.project(":playgrounds:javax").configurations.named("compileClasspath")) { include("javax.servlet-api-*.jar") }
-    from(rootProject.project(":playgrounds:jakarta").configurations.named("compileClasspath")) { include("jakarta.servlet-api-*.jar") }
+    from(servletProbe)
     into(layout.buildDirectory.dir("servlet-probe"))
 }
 
