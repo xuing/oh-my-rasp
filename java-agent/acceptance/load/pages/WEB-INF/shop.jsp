@@ -1,5 +1,7 @@
-<%@ page contentType="text/html;charset=UTF-8" import="java.io.*,java.net.*,java.nio.charset.StandardCharsets,java.sql.*,java.util.concurrent.*" %><%!
+<%@ page contentType="text/html;charset=UTF-8" import="java.io.*,java.net.*,java.nio.charset.StandardCharsets,java.sql.*,java.util.concurrent.*,java.util.regex.*" %><%!
   private static final BlockingQueue<Connection> FREE = new LinkedBlockingQueue<>();
+  private static final Pattern FIELD = Pattern.compile("\"(customer|mail|street|note)\":\"((?:[^\"\\\\]|\\\\.)*)\"");
+  private static final Pattern ITEM = Pattern.compile("\"id\":(\\d+),\"name\":\"((?:[^\"\\\\]|\\\\.)*)\",\"price\":([\\d.]+)");
 
   @Override
   public void jspInit() {
@@ -9,6 +11,8 @@
       try (Statement statement = FREE.peek().createStatement()) {
         statement.execute("create table goods (id int primary key, name varchar, price int)");
         for (int i = 0; i < 1000; i++) statement.execute("insert into goods values (" + i + ", 'goods " + i + "', " + 3 * i + ")");
+        statement.execute("create table orders (id int primary key, customer varchar, mail varchar, street varchar, note varchar)");
+        statement.execute("create table items (id int, place int, goods int, name varchar, price decimal(9, 2), primary key (id, place))");
       }
     } catch (ClassNotFoundException | SQLException broken) {
       throw new IllegalStateException(broken);
@@ -21,6 +25,34 @@
 %><%
   String last = request.getPathInfo().substring(request.getPathInfo().lastIndexOf('/') + 1);
   int id = last.isEmpty() ? 0 : Integer.parseInt(last);
+  if (request.getMethod().equals("POST")) {
+    var fields = new java.util.HashMap<String, String>();
+    String sent = new String(request.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    Matcher field = FIELD.matcher(sent);
+    while (field.find()) fields.put(field.group(1), field.group(2));
+    Connection database = FREE.take();
+    // There is room for a thousand orders, and a new one takes the place of an old one.
+    try (PreparedStatement order = database.prepareStatement("merge into orders (id, customer, mail, street, note) values (?, ?, ?, ?, ?)");
+        PreparedStatement item = database.prepareStatement("merge into items (id, place, goods, name, price) values (?, ?, ?, ?, ?)")) {
+      order.setInt(1, id % 1000);
+      int place = 2;
+      for (String name : new String[] {"customer", "mail", "street", "note"}) order.setString(place++, fields.get(name));
+      order.executeUpdate();
+      Matcher each = ITEM.matcher(sent);
+      for (int i = 0; each.find(); i++) {
+        item.setInt(1, id % 1000);
+        item.setInt(2, i);
+        item.setInt(3, Integer.parseInt(each.group(1)));
+        item.setString(4, each.group(2));
+        item.setBigDecimal(5, new java.math.BigDecimal(each.group(3)));
+        item.executeUpdate();
+      }
+    } finally {
+      FREE.add(database);
+    }
+    out.print("thank you, " + shown(fields.get("customer")));
+    return;
+  }
   String sought = request.getParameter("q");
   String name = "";
   int found = 0;
