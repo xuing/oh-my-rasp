@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.log;
 
 import io.ohmyrasp.agent.config.StartupSettings;
+import io.ohmyrasp.agent.hook.HookActivation;
 import io.ohmyrasp.agent.hook.NotOurs;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
@@ -44,10 +45,10 @@ public final class JsonEventLogger {
   private static final Object INSTANCE_LOCK = new Object();
   private static volatile JsonEventLogger instance;
 
-  /** Clears the shared singleton after a failed startup cancelled it, so a healthy retry starts clean. */
+  /** Clears the shared singleton after a failed startup cancelled it, so a healthy retry starts clean. One that works stays. */
   public static void resetAfterUndo(JsonEventLogger undone) {
     synchronized (INSTANCE_LOCK) {
-      if (instance == undone) {
+      if (instance == undone && !HookActivation.active()) {
         instance = null;
       }
     }

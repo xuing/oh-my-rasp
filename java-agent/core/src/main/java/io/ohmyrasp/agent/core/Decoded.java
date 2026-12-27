@@ -103,7 +103,9 @@ final class Decoded {
     if (text.indexOf(';') < 0 && !text.contains("&#")) return text;
     var decoded = new StringBuilder(text.length());
     int from = 0;
-    for (Matcher entity = ENTITY.matcher(text); entity.find(); ) {
+    Matcher entity = ENTITY.matcher(text);
+    for (int at = text.indexOf('&'); at >= 0; at = text.indexOf('&', at + 1)) {
+      if (!entity.region(at, text.length()).lookingAt()) continue;
       int known = entity.group(1) == null ? -1 : ENTITIES.indexOf(entity.group(1).toLowerCase(Locale.ROOT));
       int point = known >= 0 ? "<>&\"'/\\;:\t\n".charAt(known) : entity.group(2) != null ? Integer.parseInt(entity.group(2), 16) : entity.group(3) != null ? Integer.parseInt(entity.group(3)) : -1;
       if (!Character.isValidCodePoint(point)) continue;

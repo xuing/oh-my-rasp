@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.ohmyrasp.agent.core.Glance;
 import io.ohmyrasp.agent.core.Language;
 import io.ohmyrasp.agent.core.Load;
 import io.ohmyrasp.agent.core.Operation;
@@ -13,17 +14,24 @@ import io.ohmyrasp.agent.core.Query;
 import io.ohmyrasp.agent.core.Request.Input;
 import io.ohmyrasp.agent.core.Request;
 import io.ohmyrasp.agent.core.Start;
+import io.ohmyrasp.agent.core.UseFile;
 import io.ohmyrasp.agent.core.Verdict;
 import io.ohmyrasp.agent.model.RequestContext;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URLEncoder;
 import java.nio.ByteBuffer;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.zip.GZIPOutputStream;
 import javax.net.ssl.SSLContext;
@@ -279,5 +287,66 @@ class ArrivalsTest {
     Arrivals.received(connection, answer, answer.position());
     assertEquals(before, Arrivals.here());
     assertNull(behind(load("ldap://mine.example/a")));
+  }
+
+  /** One of the two readings is told less, because it looks into a body itself. It has to see each name that the other one finds. */
+  @Test
+  void aGlanceSeesWhatTheWholeReadingFinds() throws Exception {
+    int found = 0;
+    for (String said : List.of("stock.internal", "http://stock.internal/a b", "../../conf/shop.xml", "it's stock.internal", "a \"stock.internal\" b", "<b>stock.internal</b>", "a&b=stock.internal", "\u00e9 stock.internal")) {
+      for (UnaryOperator<String> way : List.<UnaryOperator<String>>of(text -> text, text -> URLEncoder.encode(text, StandardCharsets.UTF_8), text -> Base64.getEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8)))) {
+        String text = way.apply(said);
+        for (byte[] request : requests(text)) {
+          new Client().sends(request);
+          Arrival here = Arrivals.here();
+          Glance glance = here.glance(Glance.For.WORDS);
+          for (String name : List.of("stock.internal", "shop.xml")) {
+            if (here.index().inputs().stream().noneMatch(input -> input.text().contains(name))) continue;
+            found++;
+            assertTrue(glance.mayName(name), () -> name + " in " + new String(request, StandardCharsets.UTF_8));
+          }
+          // Of a request that names a file, no read is harmless.
+          boolean goesUp = here.index().inputs().stream().anyMatch(input -> input.text().contains("../../conf/shop.xml"));
+          if (goesUp) assertFalse(new UseFile("/srv/shop/a.txt", UseFile.Use.READ, UseFile.Kept.NOT_KNOWN).isHarmless(here), () -> new String(request, StandardCharsets.UTF_8));
+        }
+      }
+    }
+    assertTrue(found > 500, "only " + found + " were found at all");
+  }
+
+  /** The text in each place of a request where a client can write it, as each kind of body, and packed. */
+  private static List<byte[]> requests(String text) throws IOException {
+    String address = URLEncoder.encode(text, StandardCharsets.UTF_8);
+    String json = text.replace("\"", "\\\"");
+    String xml = text.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;");
+    String part = "--x\r\nContent-Disposition: form-data; name=\"%s\"%s\r\n\r\n%s\r\n--x--\r\n";
+    var requests = new ArrayList<byte[]>();
+    for (String head : List.of("GET /a?q=" + address + " HTTP/1.1\r\n", "GET /" + address.replace("%2F", "/") + "/b HTTP/1.1\r\n", "GET / HTTP/1.1\r\nX-Shop: " + text + "\r\n", "GET / HTTP/1.1\r\nCookie: a=1; b=" + address + "\r\n")) requests.add((head + "Host: shop\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+    for (String[] each : new String[][] {
+        {"application/x-www-form-urlencoded", "a=1&note=" + address + "&b=2"}, {"application/x-www-form-urlencoded", address + "=1"}, {"application/x-www-form-urlencoded", "{\"note\":\"" + json + "\"}"},
+        {"application/json", "{\"id\":7,\"note\":\"" + json + "\",\"n\":[1,\"b\"]}"}, {"application/json", "[\"" + json + "\"]"}, {"application/json", "note=" + address}, {"text/plain", text}, {"application/xml", "<job id='3'><note>" + xml + "</note></job>"},
+        {"application/xml", "<job note=\"" + xml + "\"/>"}, {"application/octet-stream", "\0\1\2\0" + text + "\0\1\2\0"},
+        {"multipart/form-data; boundary=x", part.formatted("note", "", text)}, {"multipart/form-data; boundary=x", part.formatted(text.replace("\"", "%22"), "", "1")},
+        {"multipart/form-data; boundary=x", part.formatted("file", "; filename=\"a.txt\"\r\nContent-Type: text/plain", text)}, {"multipart/form-data; boundary=x", part.formatted("file", "; filename=\"" + text.replace("\"", "%22") + "\"", "1")},
+        {"multipart/form-data; boundary=x", part.formatted("file", "; filename=\"a.bin\"", "\0\1\2\0\ufffd" + text + "\0\1\2\0")}}) {
+      for (Charset charset : each[0].contains("json") ? List.of(StandardCharsets.UTF_8, StandardCharsets.UTF_16LE) : List.of(StandardCharsets.UTF_8)) {
+        for (boolean isPacked : new boolean[] {false, true}) {
+          byte[] body = each[1].getBytes(charset);
+          if (isPacked) {
+            var packed = new ByteArrayOutputStream();
+            try (var out = new GZIPOutputStream(packed)) {
+              out.write(body);
+            }
+            body = packed.toByteArray();
+          }
+          var request = new ByteArrayOutputStream();
+          request.writeBytes(("POST /a HTTP/1.1\r\nHost: shop\r\nContent-Type: " + each[0] + (charset == StandardCharsets.UTF_8 ? "" : "; charset=" + charset) + (isPacked ? "\r\nContent-Encoding: gzip" : "")
+              + "\r\nContent-Length: " + body.length + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+          request.writeBytes(body);
+          requests.add(request.toByteArray());
+        }
+      }
+    }
+    return requests;
   }
 }

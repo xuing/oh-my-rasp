@@ -10,8 +10,6 @@ import io.ohmyrasp.agent.observe.Operations;
 import io.ohmyrasp.agent.observe.ReactorWork;
 import io.ohmyrasp.agent.observe.Signatures;
 import io.ohmyrasp.agent.observe.Unpacking;
-import io.ohmyrasp.agent.policy.AgentPolicy;
-import io.ohmyrasp.agent.runtime.AgentRuntime;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
@@ -195,8 +193,6 @@ public final class OhMyRaspHooks {
 
   public static RequestContext currentRequest() { return RequestHooks.current(); }
   public static boolean blockingEnabled() { return HookEmission.blockingEnabled(); }
-  /** Installs a policy without a control file. */
-  public static void installPolicy(AgentPolicy policy, String key) { AgentRuntime.get().installPolicy(policy, key); }
   static void reportTo(JsonEventLogger logger) { HookEmission.reportTo(logger); }
   static JsonEventLogger reportingTo() { return HookEmission.reportingTo(); }
   static JsonEventLogger events() { return HookEmission.events(); }

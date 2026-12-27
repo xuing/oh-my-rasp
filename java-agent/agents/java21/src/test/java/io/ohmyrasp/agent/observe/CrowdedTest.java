@@ -210,8 +210,10 @@ class CrowdedTest {
     var thread = new Thread(null, () -> {
       try {
         var client = new Accepted("192.0.2.30", 5000);
-        int most = most();
+        int most = 0;
         for (int step = 0; step < 500; step++) {
+          // A call that was compiled in between needs less room.
+          if (step % 20 == 0) most = most();
           int calls = most + most / 4 - step * most / 500;
           Operation asked = asked(30_000_000 + step);
           client.receives("GET /do?what=" + asked.texts().get(0) + " HTTP/1.1\r\n\r\n");

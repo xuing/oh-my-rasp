@@ -4,11 +4,13 @@ import io.ohmyrasp.agent.model.RequestContext;
 import java.io.UnsupportedEncodingException;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -52,15 +54,16 @@ public final class KnownVulnerabilities {
 
   /** Something that the request has. */
   private record Mark(String place, Pattern says) {
-    boolean isIn(RequestScope scope) {
-      for (String value : at(place, scope)) if (says.matcher(value).matches()) return true;
+    boolean isIn(Function<String, List<String>> request) {
+      for (String value : request.apply(place)) if (says.matcher(value).matches()) return true;
       return false;
     }
   }
 
   record Known(String vulnerability, String product, List<Mark> marks) {
-    boolean isIn(RequestScope scope) {
-      for (Mark mark : marks) if (!mark.isIn(scope)) return false;
+    /** @param request what stands at each place of it */
+    boolean isIn(Function<String, List<String>> request) {
+      for (Mark mark : marks) if (!mark.isIn(request)) return false;
       return true;
     }
   }
@@ -93,8 +96,10 @@ public final class KnownVulnerabilities {
   /** Looks at the request when it comes in, and again whenever the program has read more of it. */
   static void look(RequestScope scope) {
     RequestContext request = scope.context;
+    // Many lines ask for the same places.
+    var places = new HashMap<String, List<String>>();
     for (Known known : ALL) {
-      if (!known.isIn(scope) || !request.isNew(known)) continue;
+      if (!known.isIn(place -> places.computeIfAbsent(place, each -> at(each, scope))) || !request.isNew(known)) continue;
       // A login may be what shows the attack, and an event has none in it.
       NamedRules.report("known_vulnerability", 95, "The request has what only an attack on " + known.vulnerability + " in " + known.product + " has", NamedRules.addressOf(request),
           "cve", known.vulnerability, "product", known.product);

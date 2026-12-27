@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.ohmyrasp.agent.log.JsonEventLogger;
 import io.ohmyrasp.agent.policy.AgentPolicy;
+import io.ohmyrasp.agent.runtime.Installation;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -37,7 +38,7 @@ final class WarmupTest {
   @AfterEach
   void reset() throws Exception {
     OhMyRaspHooks.reportTo(null);
-    OhMyRaspHooks.installPolicy(AgentPolicy.absent(), "");
+    Installation.has(AgentPolicy.absent());
     System.clearProperty("ohmyrasp.block");
     System.clearProperty("ohmyrasp.debug");
     restoreStartUpSettings();
@@ -85,10 +86,10 @@ final class WarmupTest {
     Path log = dir.resolve("events.jsonl");
     OhMyRaspHooks.reportTo(logger(log));
     apply("{\"mode\":\"block\"}");
-    OhMyRaspHooks.installPolicy(AgentPolicy.parse("""
+    Installation.has(AgentPolicy.parse("""
         {"rules":[{"algorithm":"page_grammar","action":"block"},{"algorithm":"request_scanner","action":"block"},
                   {"algorithm":"query_grammar","action":"block"},{"algorithm":"sql_regex","action":"block","expression":"query contains 'items'"}]}
-        """), "agent-one");
+        """));
 
     assertEquals(Warmup.STEPS, Warmup.run());
 
