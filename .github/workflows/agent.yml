@@ -152,8 +152,30 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Breaks the judgement in one place after the other and asks whether a test notices. Split by name so a listed exception and its mutation always run together.
+  # Compare the actual test inputs before allocating any of the mutation runners.
+  mutation-inputs:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.compare.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: compare
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import os
+          from scripts.gates import mutation_needed
+          print("changed=" + str(mutation_needed(os.environ["BASE"])).lower())
+          PY
+
+  # Each mutation and its entry in the list of known exceptions go to the same worker.
   mutation-check:
+    needs: mutation-inputs
+    if: needs.mutation-inputs.outputs.changed != 'false'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
