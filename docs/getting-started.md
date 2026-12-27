@@ -224,6 +224,8 @@ java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar \
 | Control file path | `--control` / `OHMYRASP_DAEMON_CONTROL_PATH` | `-Dohmyrasp.control` / `OHMYRASP_CONTROL` |
 | Initial mode | `--default-mode` / `OHMYRASP_DAEMON_DEFAULT_MODE` | `-Dohmyrasp.mode` / `OHMYRASP_MODE` |
 
+Then check that no JVM was left out. Open the daemon's console, `http://127.0.0.1:7070` by default, and look at **JVMs on this host**. It lists every JVM that the daemon sees, says whether the agent runs in it, and if not, what to do. A JVM that ran before you added the option has to restart. See [Which JVMs the agent protects](../daemon/README.md#which-jvms-the-agent-protects).
+
 ## 4. See It Block an Attack
 
 ### Option A: Daemon demo
@@ -263,7 +265,7 @@ curl -s "http://localhost:${OHMYRASP_DAEMON_CONSOLE_PORT:-7070}/api/events?limit
 
 If the request returns `200 rows=2`, the volume still holds `monitor` from an earlier run or a console switch. Reset the volume with `docker compose -f docker-compose.daemon.yml down -v`.
 
-Open `http://localhost:7070` in a browser. The daemon console shows the attack log, a switch for the mode, and switches for the detection algorithms that fired most often. The **Business latency impact** panel shows percentiles of the time that single hook calls took. The samples come from live traffic, including the demo's health check.
+Open `http://localhost:7070` in a browser. The daemon console shows the JVMs it sees and whether the agent protects them, the attack log, a switch for the mode, and switches for the detection algorithms that fired most often. The **Business latency impact** panel shows percentiles of the time that single hook calls took. The samples come from live traffic, including the demo's health check. In this demo the daemon runs in a container of its own, so it sees no JVM and says so.
 
 ![The daemon console after a run of attacks and benign requests](images/daemon-console.png)
 

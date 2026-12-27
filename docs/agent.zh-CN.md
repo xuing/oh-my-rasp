@@ -47,7 +47,7 @@ docker run --rm -v "$PWD/java-agent":/workspace -w /workspace "$GRADLE_IMAGE" \
 
 两种 JAR 的 `Premain-Class` 与 `Agent-Class` 都是入口类 `io.ohmyrasp.agent.launch.AgentEntry`。构建把它生成为 Java 5 字节码（`java-agent/shared/src/entryGenerator`），这样即使 JVM 旧到无法运行 Agent，也能加载入口类并说明 Agent 没有启动的原因。入口类调用启动器 `io.ohmyrasp.agent.launch.AgentLauncher`，由它启动 `io.ohmyrasp.agent.OhMyRaspAgent`。
 
-无论是 `premain` 还是后续的 `agentmain` 动态挂载，每个 JVM 只启动一个 Agent。启动器在静态字段中维护状态：未设置、`starting`，随后变为 `installed`。同一个 JVM 可能多次定义启动器类（Agent 把自己的 JAR 追加到引导搜索路径后，再挂载的 JAR 的入口类会解析到那里的副本），因此启动器在启动 Agent 之前，会持有所有副本共用的一把锁，并通过 `Instrumentation.getAllLoadedClasses()` 读取每个已加载副本的状态。它把状态发布为系统属性 `ohmyrasp.agent.state`（`starting`、`installed` 或 `failed`），供运维和探针读取，但从不回读该属性，因此在命令行上设置它不起任何作用。
+无论是 `premain` 还是后续的 `agentmain` 动态挂载，每个 JVM 只启动一个 Agent。启动器在静态字段中维护状态：未设置、`starting`，随后变为 `installed`。同一个 JVM 可能多次定义启动器类（Agent 把自己的 JAR 追加到引导搜索路径后，再挂载的 JAR 的入口类会解析到那里的副本），因此启动器在启动 Agent 之前，会持有所有副本共用的一把锁，并通过 `Instrumentation.getAllLoadedClasses()` 读取每个已加载副本的状态。它把状态发布为系统属性 `ohmyrasp.agent.state`（`starting`、`installed` 或 `failed`），供运维和探针读取，但从不回读该属性，因此在命令行上设置它不起任何作用。主机不必询问 JVM 也能看到这一点：Agent 正在运行的 JVM 有一个名为 `ohmyrasp-on` 的线程（[守护进程如何看到它](../java-agent/contracts/agent-daemon/README.md#how-the-daemon-sees-that-the-agent-runs)，英文），[宿主机守护进程](../daemon/README.md#which-jvms-the-agent-protects)（英文）会列出所有 JVM，无论有没有它。
 
 启动器绝不中止 JVM。遇到以下任一情况时，它只向标准错误输出一行 JSON，应用照常启动：
 
@@ -215,7 +215,7 @@ Agent 从不把 `X-Forwarded-For` 里的内容当作地址，因为客户端可�
 
 每个列表最多 16 项、每段文本最多 512 字符（在码点边界截断以保证合法 UTF-8）。单个 JVM 最多输出 `HookMisses.LIMIT`（32）条未命中诊断行，随后输出一条带 `"limit":32` 的 `hook_miss_suppressed` 并停止继续上报。
 
-**性能代价。** 不在表中的类仅做一次哈希表查找；在表中的类在首次未命中时复制少量有界字符串并唤醒后台守护线程 `ohmyrasp-hook-miss`，在类加载线程上零 I/O、不持有类或类加载器引用（防止钉住卸载的应用）。工作线程在启动提交后创建，负责读取清单（标记为 Agent 自有 I/O）并写出诊断行；JVM 退出时最多等 500 ms 收尾。
+**性能代价。** 不在表中的类仅做一次哈希表查找；在表中的类在首次未命中时复制少量有界字符串并唤醒后台守护线程 `ohmyrasp-on`，在类加载线程上零 I/O、不持有类或类加载器引用（防止钉住卸载的应用）。工作线程在启动提交后创建，负责读取清单（标记为 Agent 自有 I/O）并写出诊断行；JVM 退出时最多等 500 ms 收尾。
 
 **输出位置。** 诊断与检测事件完全解耦：不占检测队列、不进检测批次、不抢检测写锁，也不发往检测使用的控制台流。文件目标以单次 UTF-8 追加写入 spool；控制台目标（`stderr`，或作为 `stderr` 别名的 `stdout`）与 `none` 会丢弃并计数。诊断不会镜像到控制台，且绝不向外抛异常。
 
