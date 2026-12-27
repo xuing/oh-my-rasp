@@ -47,7 +47,7 @@ docker run --rm -v "$PWD/java-agent":/workspace -w /workspace "$GRADLE_IMAGE" \
 
 两种 JAR 的 `Premain-Class` 与 `Agent-Class` 都是入口类 `io.ohmyrasp.agent.launch.AgentEntry`。构建把它生成为 Java 5 字节码（`java-agent/shared/src/entryGenerator`），这样即使 JVM 旧到无法运行 Agent，也能加载入口类并说明 Agent 没有启动的原因。入口类调用启动器 `io.ohmyrasp.agent.launch.AgentLauncher`，由它启动 `io.ohmyrasp.agent.OhMyRaspAgent`。
 
-无论是 `premain` 还是后续的 `agentmain` 动态挂载，每个 JVM 只启动一个 Agent。启动器在静态字段中维护状态：未设置、`starting`，随后变为 `installed`。同一个 JVM 可能多次定义启动器类（Agent 把自己的 JAR 追加到引导搜索路径后，再挂载的 JAR 的入口类会解析到那里的副本），因此启动器在启动 Agent 之前，会持有所有副本共用的一把锁，并通过 `Instrumentation.getAllLoadedClasses()` 读取每个已加载副本的状态。它把状态发布为系统属性 `ohmyrasp.agent.state`（`starting`、`installed` 或 `failed`），供运维和探针读取，但从不回读该属性，因此在命令行上设置它不起任何作用。主机不必询问 JVM 也能看到这一点：Agent 正在运行的 JVM 有一个名为 `ohmyrasp-on` 的线程（[守护进程如何看到它](../java-agent/contracts/agent-daemon/README.md#how-the-daemon-sees-that-the-agent-runs)，英文），[宿主机守护进程](../daemon/README.md#which-jvms-the-agent-protects)（英文）会列出所有 JVM，无论有没有它。
+无论是 `premain` 还是后续的 `agentmain` 动态挂载，每个 JVM 只启动一个 Agent。启动器在静态字段中维护状态：未设置、`starting`，随后变为 `installed`。同一个 JVM 可能多次定义启动器类（Agent 把自己的 JAR 追加到引导搜索路径后，再挂载的 JAR 的入口类会解析到那里的副本），因此启动器在启动 Agent 之前，会持有所有副本共用的一把锁，并通过 `Instrumentation.getAllLoadedClasses()` 读取每个已加载副本的状态。它把状态发布为系统属性 `ohmyrasp.agent.state`（`starting`、`installed` 或 `failed`），供运维和探针读取，但从不回读该属性，因此在命令行上设置它不起任何作用。主机不必询问 JVM 也能看到这一点：Agent 正在运行的 JVM 有一个名为 `ohmyrasp-on` 的线程，模式为 off 时名为 `ohmyrasp-off`（[守护进程如何看到它](../java-agent/contracts/agent-daemon/README.md#how-the-daemon-sees-that-the-agent-runs)，英文），[宿主机守护进程](../daemon/README.md#which-jvms-the-agent-protects)（英文）会列出所有 JVM，无论有没有它。
 
 启动器绝不中止 JVM。遇到以下任一情况时，它只向标准错误输出一行 JSON，应用照常启动：
 
@@ -183,7 +183,7 @@ Agent 从不把 `X-Forwarded-For` 里的内容当作地址，因为客户端可�
 
 许多 hook 按类名、方法名与描述符定位第三方库。库升级一旦重命名方法或修改描述符，hook 就会静默失效，导致对应防护落空。离线阶段由 [`hook-targets` 探针](../java-agent/docs/HOOK-TARGETS.md)覆盖已登记的库版本；运行期 Agent 也会对实际加载的库版本上报诊断（每个 JVM、每对 hook 单元与类最多一条）。
 
-**Agent 的预期表。** 每个 Agent JAR 内置 `META-INF/ohmyrasp/hook-expectations/primary.txt`（[源码](../java-agent/shared/src/main/resources/META-INF/ohmyrasp/hook-expectations/primary.txt)），由 `java-agent/scripts/gen-hook-targets.py` 根据探针记录生成：对每个 hook 单元（即一个 `HookModule`），列出它在某个已登记版本上插桩的库类、其中被插桩的方法，以及每个方法所调用的 Agent 方法名。Agent 直接从自身 JAR 读取该表并校验行数与 SHA-256 完整性，校验不通过时只关闭诊断报告并向 stderr 打印一条状态提示（`hook-miss report unavailable (protection is not affected)` 及原因），不影响正常防护。构建任务 `verifyAgentAllJars`（属于 `gradle check`）确保包括 `ohmyrasp.jar` 在内的 Agent JAR 携带与生成文件一致的预期表。预期内的版本差异在 [`hook-miss.toml`](../java-agent/probes/hook-targets/hook-miss.toml) 中登记说明，详见 [HOOK-TARGETS.md](../java-agent/docs/HOOK-TARGETS.md#at-run-time)。
+**Agent 的预期表。** 每个 Agent JAR 内置 `META-INF/ohmyrasp/hook-expectations/primary.txt`（[源码](../java-agent/shared/src/main/resources/META-INF/ohmyrasp/hook-expectations/primary.txt)），由 `java-agent/scripts/gen-hook-targets.py` 根据探针记录生成：对每个 hook 单元（即一个 `HookModule`），列出它在某个已登记版本上插桩的库类、其中被插桩的方法，以及每个方法所调用的 Agent 方法名。Agent 直接从自身 JAR 读取该表并校验行数与 SHA-256 完整性，校验不通过时只是不报告 hook 未命中，并向 stderr 打印一条状态提示（`hook-miss report unavailable (protection is not affected)` 及原因），不影响正常防护。构建任务 `verifyAgentAllJars`（属于 `gradle check`）确保包括 `ohmyrasp.jar` 在内的 Agent JAR 携带与生成文件一致的预期表。预期内的版本差异在 [`hook-miss.toml`](../java-agent/probes/hook-targets/hook-miss.toml) 中登记说明，详见 [HOOK-TARGETS.md](../java-agent/docs/HOOK-TARGETS.md#at-run-time)。
 
 **什么算未命中。** 预期表中的类被加载、对应单元计划对它插桩，但转换结束后，预期表中记录的任何一个方法都没有调用对应的 Agent 方法。
 
@@ -215,7 +215,7 @@ Agent 从不把 `X-Forwarded-For` 里的内容当作地址，因为客户端可�
 
 每个列表最多 16 项、每段文本最多 512 字符（在码点边界截断以保证合法 UTF-8）。单个 JVM 最多输出 `HookMisses.LIMIT`（32）条未命中诊断行，随后输出一条带 `"limit":32` 的 `hook_miss_suppressed` 并停止继续上报。
 
-**性能代价。** 不在表中的类仅做一次哈希表查找；在表中的类在首次未命中时复制少量有界字符串并唤醒后台守护线程 `ohmyrasp-on`，在类加载线程上零 I/O、不持有类或类加载器引用（防止钉住卸载的应用）。工作线程在启动提交后创建，负责读取清单（标记为 Agent 自有 I/O）并写出诊断行；JVM 退出时最多等 500 ms 收尾。
+**性能代价。** 不在表中的类仅做一次哈希表查找；在表中的类在首次未命中时复制少量有界字符串并唤醒后台守护线程 `ohmyrasp-on`（模式为 off 时名为 `ohmyrasp-off`），在类加载线程上零 I/O、不持有类或类加载器引用（防止钉住卸载的应用）。工作线程在启动提交后创建，负责读取清单（标记为 Agent 自有 I/O）并写出诊断行；JVM 退出时最多等 500 ms 收尾。
 
 **输出位置。** 诊断与检测事件完全解耦：不占检测队列、不进检测批次、不抢检测写锁，也不发往检测使用的控制台流。文件目标以单次 UTF-8 追加写入 spool；控制台目标（`stderr`，或作为 `stderr` 别名的 `stdout`）与 `none` 会丢弃并计数。诊断不会镜像到控制台，且绝不向外抛异常。
 

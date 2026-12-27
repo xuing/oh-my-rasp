@@ -18,7 +18,6 @@ final class BootstrapAgentCommitTest {
   @Test
   void commitActivatesHooksWithoutThrowingEvenWhenHookMissesWereNotStarted() {
     BootstrapAgent.Started started = new BootstrapAgent.Started();
-    started.hookMisses = true;
     started.logger = JsonEventLogger.discarding();
     assertDoesNotThrow(started::commit);
     assertTrue(HookActivation.active(), "the commit did not turn the hooks on");

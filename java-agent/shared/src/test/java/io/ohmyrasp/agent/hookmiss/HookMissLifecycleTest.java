@@ -19,6 +19,7 @@ import java.security.CodeSource;
 import java.security.ProtectionDomain;
 import java.security.cert.Certificate;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -69,18 +70,18 @@ final class HookMissLifecycleTest {
   }
 
   /**
-   * The host daemon tells by the name of the worker that the agent runs in a JVM. An older JDK 8 gives the
-   * system no thread names, so the worker writes its own.
+   * The host daemon tells by the name of the worker whether the agent runs in a JVM and checks anything. An older
+   * JDK 8 gives the system no thread names, so the worker writes its own.
    */
   @Test
-  void theWorkerWritesTheNameThatTheDaemonLooksFor() throws Exception {
+  void theWorkerHasTheNameThatTheDaemonLooksFor() throws Exception {
     final Path name = Paths.get("/proc/thread-self/comm");
     assumeTrue(Files.exists(name), "only Linux has it");
     final List<String> read = new ArrayList<String>();
     Thread nameless = new Thread("java") {
       @Override public void run() {
         try {
-          HookMisses.showRunning(new Recorder());
+          HookMisses.showName(HookMisses.RUNNING, new Recorder());
           read.addAll(Files.readAllLines(name));
         } catch (IOException failure) {
           read.add(failure.toString());
@@ -91,19 +92,35 @@ final class HookMissLifecycleTest {
     nameless.join(5000);
     assertEquals(Collections.singletonList(HookMisses.RUNNING), read);
 
-    HookMisses.startHeld(TABLE, new Recorder());
-    assertFalse(shown().contains(HookMisses.RUNNING), "shown before the start committed");
+    Recorder recorder = new Recorder();
+    HookMisses.startHeld(TABLE, recorder);
+    assertEquals(Collections.emptyList(), marks(), "shown before the start committed");
     HookMisses.release();
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-    while (!shown().contains(HookMisses.RUNNING) && System.nanoTime() < deadline) {
-      Thread.sleep(10);
-    }
-    assertTrue(shown().contains(HookMisses.RUNNING), shown().toString());
+    assertShown(HookMisses.RUNNING);
+    HookMisses.show(false);
+    assertShown(HookMisses.SWITCHED_OFF);
+    HookMisses.show(true);
+    assertShown(HookMisses.RUNNING);
+    miss("a/B", null);
+    assertTrue(HookMisses.awaitIdle(5000));
+    assertEquals(1, recorder.lines.size());
     HookMisses.close();
-    while (shown().contains(HookMisses.RUNNING) && System.nanoTime() < deadline) {
+    assertShown();
+  }
+
+  /** Waits until the agent's marks among the threads of this JVM are these. */
+  private static void assertShown(String... names) throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (!marks().equals(Arrays.asList(names)) && System.nanoTime() < deadline) {
       Thread.sleep(10);
     }
-    assertFalse(shown().contains(HookMisses.RUNNING), "still shown when the JVM exits");
+    assertEquals(Arrays.asList(names), marks());
+  }
+
+  private static List<String> marks() throws IOException {
+    List<String> names = shown();
+    names.retainAll(Arrays.asList(HookMisses.RUNNING, HookMisses.SWITCHED_OFF));
+    return names;
   }
 
   /** The names of this JVM's threads as another process sees them. */

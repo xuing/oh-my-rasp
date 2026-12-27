@@ -28,7 +28,7 @@ Daemon and API take both forms, so upgrade in any order. For the events that onl
 | `control/expected.properties` | By hand | Both control tests, the daemon's and the agent's: what each control document means |
 | `control/hand-edited/*.json`, `control/hand-edited/expected.properties` | By hand | `ControlContractTest` (the agent applies the mode the manifest says); `daemon/src/contract_tests.rs` (the daemon keeps the document and rewrites the canonical mode) |
 | `control/limits.properties` | By hand | The size limit of a control document, which `daemon/src/control.rs` and the agent's control test compare their own constant with; and the room the control plane keeps for what the daemon writes around a policy, which `daemon/src/contract_tests.rs` measures and `api/internal/control` is tested against |
-| `running.properties` | By hand | `HookMissContractTest` in `agents/java21` and `daemon/src/jvms.rs`, each against its own constant: the name of the thread by which the daemon sees that [the agent runs](#how-the-daemon-sees-that-the-agent-runs) |
+| `running.properties` | By hand | `HookMissContractTest` in `agents/java21` and `daemon/src/jvms.rs`, each against its own constants: the names of the thread by which the daemon sees that [the agent runs](#how-the-daemon-sees-that-the-agent-runs) |
 | `control/rejected/*.json` | By hand | `ControlContractTest`: each must leave the agent's state unchanged |
 
 Each event file is one line. The control documents are the daemon's pretty-printed output.
@@ -58,7 +58,7 @@ The daemon classifies each line by `kind` when it has one, and by its other memb
 
 ## How the daemon sees that the agent runs
 
-One thread of the agent is called `ohmyrasp-on`. It starts when the hooks are on and ends when the JVM exits, with every setting of the log and the control file. A start that fails leaves no such thread. Every user of the host can read the names of threads in `/proc/<pid>/task/<tid>/comm`, so the daemon needs no rights over the JVM and does nothing to it.
+One thread of the agent is called `ohmyrasp-on`. It starts when the hooks are on and ends when the JVM exits, with every setting of the log and the control file. While the mode of the agent is off, wherever that mode comes from, the thread is called `ohmyrasp-off`. A start that fails leaves no such thread. Every user of the host can read the names of threads in `/proc/<pid>/task/<tid>/comm`, so the daemon needs no rights over the JVM and does nothing to it.
 
 An older JDK 8, such as 8u171, gives the system no names of its threads. So the thread also writes its name itself, to `/proc/thread-self/comm`, which Linux has since 3.17.
 

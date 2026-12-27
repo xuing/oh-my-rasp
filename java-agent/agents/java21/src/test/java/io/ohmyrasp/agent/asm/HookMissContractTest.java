@@ -97,14 +97,15 @@ final class HookMissContractTest {
     ContractFiles.assertGolden("events/primary/diagnostic-hook-failure.json", ContractFiles.normalizeEvent(ContractFiles.onlyLine(log)));
   }
 
-  /** The daemon calls a JVM protected when one of its threads has this name. A longer one reaches it shortened. */
+  /** The daemon judges a JVM by the thread with one of these names. A longer one reaches it shortened. */
   @Test
-  void theNameThatSaysTheAgentRuns() throws Exception {
+  void theNamesThatSayWhetherTheAgentRuns() throws Exception {
     var contract = new Properties();
     contract.load(new StringReader(ContractFiles.read("running.properties")));
 
     assertEquals(contract.getProperty("thread"), HookMisses.RUNNING);
-    assertTrue(HookMisses.RUNNING.length() <= 15, HookMisses.RUNNING);
+    assertEquals(contract.getProperty("off"), HookMisses.SWITCHED_OFF);
+    assertTrue(HookMisses.SWITCHED_OFF.length() <= 15, HookMisses.SWITCHED_OFF);
   }
 
   private static JsonEventLogger logger(Path log) {
