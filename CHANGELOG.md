@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **shirudo puts the agent into running JVMs, and takes it out again.** The `ohmyrasp` package is a shield now, which shirudo's own Java agent installs. Loading, upgrading and unloading the package needs no restart, and shirudo says which JVMs it did not reach. A shirudo of 18 December 2026 or later takes the package. If your units name `ohmyrasp.jar` as a `-javaagent`, take that away and name shirudo's agent ([which JVMs get it](deploy/shirudo/README.md#which-jvms-get-it)).
-- **The agent says when it fails itself.** A failure inside a hook never reaches the program, but the call goes on without a check. The agent now writes one line for each place where that happens (`"diagnostic":"hook_failure"`). Please report such a line ([When the agent itself fails](docs/agent.md#when-the-agent-itself-fails)).
+- **The agent says when it fails itself.** A failure inside a hook never reaches the program, but the call goes on without a check. The agent now writes one line for each place where that happens (`"diagnostic":"hook_failure"`). Please report such a line ([When the agent itself fails](docs/agent.md#when-the-agent-itself-fails)). At its start it also names the classes that it could not change and so does not watch.
 
 ### No longer blocked
 

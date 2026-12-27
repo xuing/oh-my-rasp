@@ -105,6 +105,10 @@ def render_active_section(w) -> None:
       "the JVM has our agent from a `-javaagent` option as well. It is protected, but shirudo cannot manage it. Take the "
       "option away and restart the JVM.")
     w("")
+    w("When it is `OhMyRASP cannot watch these classes of this Java`, the Java is mostly newer than this release of "
+      "OhMyRASP knows. Install a newer release. A line that says `These classes are not watched` names classes of the "
+      "application that the JVM did not let the agent change. The rest is protected.")
+    w("")
     w("Detections are JSON objects on the JVM's standard error, one per line after the prefix `[OHMYRASP]` "
       "(`\"kind\":\"detection\"`, with the hook, the rule in `algorithm`, and `action`: `block`, or `log` when the "
       "operation ran). Nothing is written to a file. Read them where the JVM's stderr goes: `journalctl -u <unit>` for "

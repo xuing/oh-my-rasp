@@ -132,7 +132,7 @@ final class ResponseHooks {
   /** The answer is about to go out. */
   static void inspect() {
     RequestScope scope = RequestScope.current();
-    if (scope == null || scope.answer == null || scope.answer.text == null || scope.answer.text.length() == 0) return;
+    if (scope == null || !scope.isWhole() || scope.answer == null || scope.answer.text == null || scope.answer.text.length() == 0) return;
     Answer answer = scope.answer;
     try {
       String kind = personalDataIn(answer.text.toString(), scope.response);

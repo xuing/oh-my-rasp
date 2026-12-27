@@ -20,7 +20,7 @@ import java.util.Set;
 final class RequestScope {
   private static final ThreadLocal<RequestScope> CURRENT = new ThreadLocal<>();
   /** What is known of requests that the program answers later, in another thread. */
-  private static final WeakOwners<RequestContext> LATER = new WeakOwners<>();
+  static final WeakOwners<RequestContext> LATER = new WeakOwners<>();
   /** No program wraps a request as often as this. */
   private static final int DEEPEST = 32;
 

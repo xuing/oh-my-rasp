@@ -309,9 +309,13 @@ class Check:
         target = self.target("attach", ohmyrasp=self.package)
         with self.jvm("attach") as jvm:
             self.equal("an attack before", jvm.ask("attack"), "went through")
+            jvm.ask("unused")
             jvm.ask("busy")
             self.lap(jvm, stopped=False)
             self.equal("the attach", self.attach(jvm, target), 0)
+            self.true("the classes that the agent could not change",
+                      "could not be changed: [Program$Servlet, com.sun.enterprise.admin.util.GenericAdminAuthenticator]" in jvm.said())
+            self.equal("an application that goes while the agent is in", jvm.ask("undeploy"), "gone")
             for _ in range(4):
                 self.lap(jvm, stopped=True)
                 self.applied(jvm, target.index())
@@ -390,9 +394,14 @@ class Check:
         """A package that cannot start leaves the JVM as it was, says so, and a good one can follow."""
         with zipfile.ZipFile(self.package) as jar:
             preload = next(name for name in jar.namelist() if name.startswith("META-INF/ohmyrasp/preload/") and name.endswith(".txt"))
+        # Its launcher starts the agent and then lacks the class that would take it out again.
+        handle = "io/ohmyrasp/agent/launch/AgentLauncher$Shield.class"
+        reader = "io/ohmyrasp/agent/shaded/asm/ClassReader.class"
         broken = {
             "list": self.changed("broken-list.jar", lambda name, data: data + b"no/such/Class.class\n" if name == ENTRIES else data),
             "start": self.changed("broken-start.jar", lambda name, data: data + b"no.such.Class\n" if name == preload else data),
+            "handle": self.changed("broken-handle.jar", lambda name, data: None if name == handle else data.replace(handle.encode() + b"\n", b"") if name == ENTRIES else data),
+            "reader": self.changed("broken-reader.jar", lambda name, data: self.of_an_older_java(data) if name == reader else data),
         }
         for name, jar in broken.items():
             target = self.target(f"fails-{name}", ohmyrasp=jar)
@@ -402,6 +411,14 @@ class Check:
                 self.unprotected(jvm, state="null" if name == "list" else "failed")
                 self.applied(jvm, target.index(ohmyrasp=self.package))
                 self.protected(jvm, target)
+
+    @staticmethod
+    def of_an_older_java(reader):
+        """What reads class files, as if every Java since were unknown to it. The next Java is that for this release."""
+        changed, count = re.subn(rb"\x10[\x40-\x50]\xa3", b"\x10\x20\xa3", reader)  # bipush <the newest version it takes>, if_icmpgt
+        if count != 1:
+            raise Failed(f"the class reader compares versions in {count} places")
+        return changed
 
     def by_hand(self):
         """The same JAR as a plain agent, for a machine without shirudo."""

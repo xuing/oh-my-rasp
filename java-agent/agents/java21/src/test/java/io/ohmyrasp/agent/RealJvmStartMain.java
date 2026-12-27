@@ -2,6 +2,7 @@ package io.ohmyrasp.agent;
 
 import io.ohmyrasp.agent.hook.HookActivation;
 import io.ohmyrasp.agent.log.JsonEventLogger;
+import io.ohmyrasp.agent.runtime.AgentRuntime;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.PrintStream;
@@ -31,7 +32,7 @@ import java.util.TreeSet;
  *       start fails after those classes were rewritten. The lookup after it reaches the rewritten code and must do
  *       what it does without the agent: the JDK's own naming failure (nothing listens on the port).
  *   <li>{@code ends}: the start commits, and whoever made it ends it. The lookup then does what it does without the
- *       agent, and nothing of ours is left. A second start works like the first, and a second end as well.
+ *       agent, and nothing of ours is left. Before that, code of the program tries to stop our threads, in vain. A second start works like the first, and a second end as well.
  *   <li>{@code during-shutdown}: the start runs from a shutdown hook, while the JVM exits. It must fail and leave
  *       nothing running, and the event logger must still be usable.
  *   <li>{@code hosts-file-after-start}: after a start that preloaded what deals with addresses, the application points
@@ -100,7 +101,11 @@ public final class RealJvmStartMain {
     if (scenario.equals("ends")) {
       List<String> steps = new ArrayList<>();
       for (int turn = 0; turn < 2; turn++) {
-        AutoCloseable running = BootstrapAgent.start("", counted, jar);
+        AutoCloseable running = BootstrapAgent.start("", counted, jar, false);
+        // Code of the program finds these, and gets nowhere with them.
+        JsonEventLogger.get().stop();
+        JsonEventLogger.get().cancel();
+        AgentRuntime.get().stop();
         steps.add(lookup() + " " + registered.size() + " " + HookActivation.active() + " " + ourThreads());
         running.close();
         steps.add(lookup() + " " + registered.size() + " " + HookActivation.active() + " " + ourThreads());
@@ -138,7 +143,7 @@ public final class RealJvmStartMain {
 
   private static String start(Instrumentation instrumentation, File jar) {
     try {
-      BootstrapAgent.start("", instrumentation, jar);
+      BootstrapAgent.start("", instrumentation, jar, false);
       return "started";
     } catch (Throwable failure) {
       return "threw " + failure.getClass().getSimpleName() + ": " + failure.getMessage();

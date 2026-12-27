@@ -27,6 +27,8 @@ public final class OhMyRaspTransformer implements ClassFileTransformer {
   private final HookRegistry registry;
   /** The names of the classes that got calls from us, with slashes. Taking the agent out has to give these their bytes back. */
   private final Set<String> rewritten = ConcurrentHashMap.newKeySet();
+  /** The names of the classes that it could not read or change, as Java writes them. */
+  private final Set<String> failed = ConcurrentHashMap.newKeySet();
   /** Loads the classes of the platform that the bootstrap loader does not. */
   private final ClassLoader platform = ClassLoader.getSystemClassLoader().getParent();
 
@@ -47,6 +49,11 @@ public final class OhMyRaspTransformer implements ClassFileTransformer {
     return rewritten;
   }
 
+  /** The names of the classes that go on without our calls because this transformer failed, as Java writes them. */
+  public Set<String> failed() {
+    return failed;
+  }
+
   @Override
   public byte[] transform(ClassLoader loader, String className, Class<?> loaded, ProtectionDomain domain, byte[] file) {
     if (className == null || file == null || className.startsWith("io/ohmyrasp/agent/")) return null;
@@ -64,6 +71,7 @@ public final class OhMyRaspTransformer implements ClassFileTransformer {
       if (loader != null && changed != null && !AgentReach.reaches(loader, EntryAdvice.HOOKS.replace('/', '.'))) changed = null;
       if (changed != null) rewritten.add(className);
     } catch (Throwable failure) {
+      failed.add(className.replace('/', '.'));
       if (probe != null) probe.failed(file, domain, failure);
       if (Boolean.getBoolean("ohmyrasp.debug")) System.err.println("[OHMYRASP] transform failed for " + className + ": " + failure);
       return null;

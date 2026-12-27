@@ -829,6 +829,7 @@ public final class Operations {
     if (HookActivation.active()) return;
     Arrivals.forgetAll();
     Redirects.forgetAll();
+    ServedRequest.forgetAll();
   }
 
   /** The request is answered. This thread will serve others. */

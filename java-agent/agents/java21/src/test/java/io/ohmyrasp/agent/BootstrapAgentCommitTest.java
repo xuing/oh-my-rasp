@@ -36,8 +36,6 @@ final class BootstrapAgentCommitTest {
   @Test
   void nothingTurnsTheAgentOffOnceItRuns() {
     AgentRuntime runtime = AgentRuntime.get();
-    AgentRuntime.resetAfterUndo(runtime);
-    assertSame(runtime, AgentRuntime.get());
     for (Class<?> ours : List.of(OhMyRaspHooks.class, AgentRuntime.class)) {
       for (Method method : ours.getMethods()) assertFalse(method.getName().matches("deactivate|install.*"), method.toString());
     }

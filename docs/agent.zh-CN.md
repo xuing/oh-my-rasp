@@ -67,7 +67,7 @@ shirudo 在一个 JVM 里只运行它自己的一个 Java agent，它的其他 J
 - **装入。** JVM 的引导搜索路径只接受 JAR 文件。shield 把自己以外的全部内容写到 `java.io.tmpdir` 下的一个目录，只有运行 JVM 的用户能进入。JVM 打开这个文件后，shield 就把它删掉，之后谁也换不了它。接着 Agent 按 `-javaagent` 的方式启动。
 - **取出。** 从第一刻起 hook 就不再做任何事。随后移除转换器，把改过的类恢复成原来的字节码，写完还在排队的发现，并结束线程。正在处理的请求会继续完成，但不再受检查。`ohmyrasp.agent.state` 变为 `removed`。
 - **换成另一个版本。** 引导搜索路径上的类会一直留到 JVM 结束，JVM 也不接受同名的另一个类。所以 shield 会把类里的 `io.ohmyrasp` 改成由内容算出的名字，例如 `io.r1a2b3c4`。新版本的名字没有被占用，换回旧版本时旧的类还在。每个版本约占 5 MB 内存，直到 JVM 结束。
-- **失败时。** `install()` 抛出异常，已做的改动会撤销。程序照常启动，shirudo 会得到原因，并且不把这个 JVM 算作已覆盖。
+- **失败时。** `install()` 抛出异常，已做的改动会撤销。程序照常启动，shirudo 会得到原因，并且不把这个 JVM 算作已覆盖。Agent 要监视的 Java 自带类只要有一个改不了，也算失败，例如这个 Java 的类文件版本太新，Agent 读不了。因为在 shirudo 看来，一个 JVM 要么受保护，要么没有。用 `-javaagent` 自行挂载时，Agent 会继续监视其余的类。
 
 `BootstrapAgent.start` 把唯一能结束这次启动的对象交给调用者。shield 会留着它，普通的 `-javaagent` 则直接丢弃。没有任何方法会交出它，所以程序里的代码无法靠调用找到的方法把 Agent 取出。
 
@@ -80,7 +80,7 @@ shirudo 在一个 JVM 里只运行它自己的一个 Java agent，它的其他 J
 源码位于 `java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/`：
 
 - **`OhMyRaspAgent`：** `premain` / `agentmain` 入口。将 Agent JAR 追加到引导类加载器搜索路径（`Instrumentation.appendToBootstrapClassLoaderSearch`），再在引导加载器（`ClassLoader == null`）上反射调用 `BootstrapAgent.start` 并传入该 JAR，使 `ProcessBuilder`、`Base64$Decoder` 等 JDK 类可直接解析 hook 类。调用前会检查注入代码所调用的类（`OhMyRaspHooks`、`HookActivation`、`Platform` 等，见 `INJECTED_TARGETS`）通过自身加载器是否解析为引导定义；若 Agent JAR 同时位于应用类路径且应用在挂载前已使用其中某个类，启动会在任何初始化前直接失败并指出类名和加载器。启动失败会原样传回启动器，而不包装为反射异常。JVM 无法把已追加的 JAR 从引导搜索路径移除。
-- **`BootstrapAgent`：** 同一时间只允许一次启动，首次调用获得启动权，在它结束之前，其余并发或后续调用（含绕过启动器的直接调用）直接失败而不改动任何状态；启动失败，或者调用者结束了这次启动，都会归还启动权，后续启动仍可成功；在 JVM 退出阶段的 shutdown hook 中启动也会立即失败。启动过程读取 JAR 内的预加载清单并确认清单中每个类都在 JAR 内，随后依次启动 `AgentRuntime`、启动 `JsonEventLogger`（先注册 shutdown hook 再启动写线程）、以暂挂模式开启[未生效 hook 报告](#未生效的-hook)、初始化 hook 静态状态、加载并初始化清单上其余全部类（`Preload`）、运行 `Warmup`，最后才注册 `OhMyRaspTransformer` 并重转换已加载的目标类，每次 16 个，因为每次重转换时程序都会停顿。没有任何 hook 会在请求线程上启动写线程、注册 shutdown hook 或首次加载我们的类。
+- **`BootstrapAgent`：** 同一时间只允许一次启动，首次调用获得启动权，在它结束之前，其余并发或后续调用（含绕过启动器的直接调用）直接失败而不改动任何状态；启动失败，或者调用者结束了这次启动，都会归还启动权，后续启动仍可成功；在 JVM 退出阶段的 shutdown hook 中启动也会立即失败。启动过程读取 JAR 内的预加载清单并确认清单中每个类都在 JAR 内，随后依次启动 `AgentRuntime`、启动 `JsonEventLogger`（先注册 shutdown hook 再启动写线程）、以暂挂模式开启[未生效 hook 报告](#未生效的-hook)、初始化 hook 静态状态、加载并初始化清单上其余全部类（`Preload`）、运行 `Warmup`，最后才注册 `OhMyRaspTransformer` 并重转换已加载的目标类，每次 16 个，因为每次重转换时程序都会停顿。改不了的类不受监视，标准错误里会有一行列出它们。没有任何 hook 会在请求线程上启动写线程、注册 shutdown hook 或首次加载我们的类。
 
   注入代码调用的每个入口（`OhMyRaspHooks`、`DeserializationGuard`）第一条指令就是读取一个 volatile 标志 `HookActivation`：关闭时立即返回与未插桩代码等价的结果。该标志仅在启动提交的最后一步（打印启动行之后）才打开，因此在启动过程中被转换的类在提交前不会触发任何行为。提交之后才会创建 hook-miss 报告的工作线程。
 

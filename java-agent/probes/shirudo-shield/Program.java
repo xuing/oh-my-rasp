@@ -9,6 +9,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.lang.ref.WeakReference;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -47,7 +48,7 @@ public final class Program {
   private static final AtomicInteger WORKED = new AtomicInteger();
   private static final Map<String, String> BROKEN = new ConcurrentHashMap<>();
   private static final AtomicInteger TURNS = new AtomicInteger();
-  private static final List<Class<?>> LEFT = new ArrayList<>();
+  private static final List<ClassLoader> LEFT = new ArrayList<>();
   private static final Map<String, Held> HELD = new ConcurrentHashMap<>();
 
   private Program() {}
@@ -89,6 +90,7 @@ public final class Program {
       case "go": return HELD.remove(value).end();
       case "meddle": return meddle();
       case "unused": return unused();
+      case "undeploy": return undeploy();
       default: return "no such command";
     }
   }
@@ -237,13 +239,25 @@ public final class Program {
     return started + ", then " + attack();
   }
 
-  /** Loads a class and never uses it. Its loader is closed then, so nothing that it needs can be found any more. */
+  /** Loads classes and never uses them. Their loader is closed then, so nothing that they need can be found any more. */
   private static String unused() throws Exception {
     URL here = Program.class.getProtectionDomain().getCodeSource().getLocation();
     URLClassLoader loader = new URLClassLoader(new URL[] {here}, ClassLoader.getSystemClassLoader().getParent());
-    LEFT.add(loader.loadClass("Program$Servlet"));
+    loader.loadClass("Program$Servlet");
+    loader.loadClass("com.sun.enterprise.admin.util.GenericAdminAuthenticator");
+    LEFT.add(loader);
     loader.close();
     return "ok";
+  }
+
+  /** Lets go of the classes of {@link #unused}, as a server does with an application that it no longer runs. */
+  private static String undeploy() throws InterruptedException {
+    WeakReference<ClassLoader> last = new WeakReference<>(LEFT.remove(0));
+    for (int i = 0; i < 50 && last.get() != null; i++) {
+      System.gc();
+      Thread.sleep(20);
+    }
+    return last.get() == null ? "gone" : "still there";
   }
 
   /** A request that stands still in the middle until somebody lets it go on. */

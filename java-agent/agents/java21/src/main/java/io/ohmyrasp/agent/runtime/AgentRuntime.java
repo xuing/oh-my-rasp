@@ -43,14 +43,7 @@ public final class AgentRuntime {
 
   private static volatile AgentRuntime INSTANCE = new AgentRuntime(ShirudoDefaults.load());
 
-  /** Replaces the shared singleton after a failed startup rolled it back, so a healthy retry starts clean. One that works stays. */
-  public static void resetAfterUndo(AgentRuntime undone) {
-    if (INSTANCE == undone && !HookActivation.active()) {
-      INSTANCE = new AgentRuntime(ShirudoDefaults.load());
-    }
-  }
-
-  /** The runtime that a start uses: a new one when the last start was ended. One that works stays. */
+  /** The runtime that a start uses: a new one when the last start failed or was ended. One that works stays. */
   public static AgentRuntime forStart() {
     if (INSTANCE.stopped && !HookActivation.active()) {
       INSTANCE = new AgentRuntime(ShirudoDefaults.absent());
@@ -535,9 +528,11 @@ public final class AgentRuntime {
    * or that is ended: the JVM goes on without a thread of ours. From the moment it returns no poll changes the control state (a poll
    * in progress finishes without publishing), a poller that start had not yet started never starts, and the poller
    * has ended or, stuck in file-system I/O, is waited for at most {@value #STOP_JOIN_MILLIS} ms. The mode and the
-   * policy stay as the last read left them.
+   * policy stay as the last read left them. The runtime of an agent that runs goes on, whoever calls this: the hooks are
+   * turned off first.
    */
   public void stop() {
+    if (this == INSTANCE && HookActivation.active()) return;
     Thread running;
     synchronized (lifecycle) {
       synchronized (stateLock) {

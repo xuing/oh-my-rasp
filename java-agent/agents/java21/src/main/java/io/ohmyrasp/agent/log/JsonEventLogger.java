@@ -45,16 +45,7 @@ public final class JsonEventLogger {
   private static final Object INSTANCE_LOCK = new Object();
   private static volatile JsonEventLogger instance;
 
-  /** Clears the shared singleton after a failed startup cancelled it, so a healthy retry starts clean. One that works stays. */
-  public static void resetAfterUndo(JsonEventLogger undone) {
-    synchronized (INSTANCE_LOCK) {
-      if (instance == undone && !HookActivation.active()) {
-        instance = null;
-      }
-    }
-  }
-
-  /** The logger that a start uses: a new one, with the settings of {@link AgentRuntime}, when the last start was ended. One that works stays. */
+  /** The logger that a start uses: a new one, with the settings of {@link AgentRuntime}, when the last start failed or was ended. One that works stays. */
   public static JsonEventLogger forStart() {
     synchronized (INSTANCE_LOCK) {
       if (instance != null && instance.cancelled && !HookActivation.active()) {
@@ -792,8 +783,10 @@ public final class JsonEventLogger {
    * now on is dropped, the shutdown hook is removed, and the writer is told to stop and waited for at most
    * {@value #CANCEL_JOIN_MILLIS} ms. It never takes the write lock and never waits on a file or the console: a
    * writer stuck in an output call (a full pipe) is left to finish it on its own and then ends, dropping the rest.
+   * The logger of an agent that runs goes on, whoever calls this.
    */
   public void cancel() {
+    if (isInUse()) return;
     Thread current;
     Thread hook;
     synchronized (lifecycle) {
@@ -833,10 +826,16 @@ public final class JsonEventLogger {
   /**
    * Ends a logger that worked while the program goes on: what is queued is still written, within
    * {@value #SHUTDOWN_JOIN_MILLIS} ms, and then the writer and the shutdown hook go.
+   * That of an agent that runs goes on, whoever calls this: the hooks are turned off first.
    */
   public void stop() {
+    if (isInUse()) return;
     shutdown(SHUTDOWN_JOIN_MILLIS);
     cancel();
+  }
+
+  private boolean isInUse() {
+    return this == instance && HookActivation.active();
   }
 
   /** The writer thread once started, else null. Tests only. */

@@ -119,6 +119,13 @@ final class BootstrapAgentFailureTest {
   }
 
   @Test
+  void aHealthyStartAfterTheSettingsCouldNotBeReadSucceeds() throws Exception {
+    Result result = run("again-after-runtime-failure", jarWith(List.of(LISTED)));
+    assertEquals("started", result.ended);
+    assertTrue(result.threads.contains("ohmyrasp-control-poller"), result.threads);
+  }
+
+  @Test
   void anUnreadableJarFailsBeforeAnythingStarts() throws Exception {
     Path notAJar = Files.writeString(work.resolve("broken.jar"), "this is not a ZIP file");
     Result result = run("unreadable", notAJar.toFile());
