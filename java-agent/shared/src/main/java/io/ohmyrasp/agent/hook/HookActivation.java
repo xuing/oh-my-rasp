@@ -20,8 +20,9 @@ package io.ohmyrasp.agent.hook;
  */
 public final class HookActivation {
   private static final Object LOCK = new Object();
-  /** What the hooks were turned on with, or null while they are off. */
-  private static volatile Object key;
+  /** What the hooks were turned on with first. Nothing else ever turns them on or off. */
+  private static Object key;
+  private static volatile boolean on;
   /** How often they were turned off. */
   private static volatile int endings;
   // The thread running the agent's Warmup, while it runs: the hooks act for it alone before the start commits.
@@ -31,12 +32,12 @@ public final class HookActivation {
 
   /** True when a hook entry must do nothing: no start has committed, or it was ended. */
   public static boolean inactive() {
-    return key == null && warmingUp != Thread.currentThread();
+    return !on && warmingUp != Thread.currentThread();
   }
 
   /** Whether a start committed that nobody has ended. */
   public static boolean active() {
-    return key != null;
+    return on;
   }
 
   /** How often the hooks were turned off. When that differs from before, they missed something in between. */
@@ -47,13 +48,14 @@ public final class HookActivation {
   /**
    * Turns the hooks on. Only the start calls it, as its last step.
    *
-   * @param own turns them off again
-   * @return false when they are on already, with an object of somebody else
+   * @param own turns them off again. Whoever brings another object than the first one gets nowhere, also while they are off
+   * @return whether that turned them on
    */
   public static boolean activate(Object own) {
     synchronized (LOCK) {
-      if (own == null || key != null) return false;
+      if (own == null || on || key != null && key != own) return false;
       key = own;
+      on = true;
       return true;
     }
   }
@@ -61,9 +63,9 @@ public final class HookActivation {
   /** Turns the hooks off for whoever has the object that they were turned on with, and does nothing for others. */
   public static void deactivate(Object own) {
     synchronized (LOCK) {
-      if (own == null || key != own) return;
+      if (!on || key != own) return;
       endings++;
-      key = null;
+      on = false;
     }
   }
 

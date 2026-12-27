@@ -42,6 +42,9 @@ public final class BootstrapAgent {
   private static final int STARTED = 2;
   private static int state = NONE;
 
+  /** What turns the hooks on and off. No method gives it out. */
+  private static final Object KEY = new Object();
+
   private BootstrapAgent() {}
 
   /**
@@ -171,12 +174,10 @@ public final class BootstrapAgent {
     OhMyRaspTransformer transformer;
     /** Whether the start says on standard error that it is one, and the end that it is over. */
     boolean saysSo;
-    /** What the hooks were turned on with. */
-    private final Object key = new Object();
 
     /** The last step that can fail. The hooks act from now on. */
     void activate() {
-      if (!HookActivation.activate(key)) {
+      if (!HookActivation.activate(KEY)) {
         throw new IllegalStateException("somebody else has turned the hooks on: the agent does not start");
       }
     }
@@ -233,7 +234,7 @@ public final class BootstrapAgent {
      * @throws IllegalStateException when something is left, with the reasons as suppressed exceptions
      */
     void end(Instrumentation instrumentation) {
-      HookActivation.deactivate(key);
+      HookActivation.deactivate(KEY);
       List<Throwable> failures = new ArrayList<>();
       attempt(failures, () -> instrumentation.removeTransformer(transformer));
       Set<String> left = new TreeSet<>();

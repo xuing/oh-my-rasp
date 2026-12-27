@@ -88,7 +88,7 @@ public final class Program {
       case "idle": return idle();
       case "hold": return hold(value);
       case "go": return HELD.remove(value).end();
-      case "meddle": return meddle();
+      case "meddle": return meddle(value);
       case "unused": return unused();
       case "undeploy": return undeploy();
       default: return "no such command";
@@ -216,27 +216,27 @@ public final class Program {
     return names.toString();
   }
 
-  /** Code of the program calls what it finds of the agent, as an expression that a client sent could. */
-  private static String meddle() throws Exception {
-    // The refusal comes from the agent, and so its name says where the rest is.
-    String ours = null;
+  /** Does {@code work} while it answers a request. */
+  static void serves(Runnable work) {
+    new Servlet() {
+      @Override void waits() {
+        work.run();
+      }
+    }.answer("report.txt");
+  }
+
+  static boolean isStopped() {
+    return attack().equals("stopped") && new Servlet().answer(outside).equals("stopped");
+  }
+
+  /** The refusal comes from the agent, and so its name says where the rest is. */
+  private static String meddle(String jar) throws Exception {
     try {
       new InitialContext().lookup("ldap://127.0.0.1:1/a1.dnslog.cn");
+      return "nobody refused it";
     } catch (RuntimeException refused) {
-      ours = refused.getClass().getName().replace("hook.OhMyRaspBlockException", "");
+      return Meddler.calls(jar, refused.getClass().getName().replace("hook.OhMyRaspBlockException", ""));
     }
-    Class<?> activation = Class.forName(ours + "hook.HookActivation");
-    for (Object key : new Object[] {null, "key", activation}) {
-      activation.getMethod("deactivate", Object.class).invoke(null, key);
-    }
-    Class<?> launcher = Class.forName(ours + "launch.AgentLauncher");
-    String started = "started";
-    try {
-      launcher.getMethod("startShield", java.lang.instrument.Instrumentation.class, File.class).invoke(null, null, null);
-    } catch (java.lang.reflect.InvocationTargetException refused) {
-      started = refused.getCause().getMessage().split("\\.")[0];
-    }
-    return started + ", then " + attack();
   }
 
   /** Loads classes and never uses them. Their loader is closed then, so nothing that they need can be found any more. */

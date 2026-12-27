@@ -15,6 +15,7 @@ import io.ohmyrasp.agent.hookmiss.HookMissSink;
 import io.ohmyrasp.agent.hookmiss.HookMisses;
 import io.ohmyrasp.agent.log.HookMissLines;
 import io.ohmyrasp.agent.log.JsonEventLogger;
+import io.ohmyrasp.agent.log.OwnLines;
 import io.ohmyrasp.agent.util.ThreadMark;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -37,7 +38,7 @@ final class HookMissContractTest {
   @Test
   void aHookThatDidNotApply(@TempDir Path dir) throws Exception {
     Path log = dir.resolve("events.jsonl");
-    HookMisses.start(HookExpectations.parse(TABLE), new HookMissLines(logger(log)), true);
+    HookMisses.start(HookExpectations.parse(TABLE), OwnLines.to(logger(log)), true);
     Path jar = jar(dir.resolve("struts2-core-9.9.9.jar"), "9.9.9");
 
     transform(HANDLER, classWith(HANDLER, CHANGED), domain(jar.toUri().toURL()));
@@ -48,7 +49,7 @@ final class HookMissContractTest {
   @Test
   void theLineAfterTheLimit(@TempDir Path dir) throws Exception {
     Path log = dir.resolve("events.jsonl");
-    HookMissLines real = new HookMissLines(logger(log));
+    HookMissLines real = OwnLines.to(logger(log));
     StringBuilder table = new StringBuilder();
     for (int i = 0; i <= HookMisses.LIMIT; i++) {
       table.append("EvaluateHookModule org/h2/jdbc/Missing").append(i).append(" report execute(Ljava/lang/String;)Z\n");
@@ -82,7 +83,7 @@ final class HookMissContractTest {
   @Test
   void aFailureOfTheAgent(@TempDir Path dir) {
     Path log = dir.resolve("events.jsonl");
-    HookMisses.start(HookExpectations.parse(""), new HookMissLines(logger(log)), true);
+    HookMisses.start(HookExpectations.parse(""), OwnLines.to(logger(log)), true);
     var failure = new IllegalStateException("password=hunter2");
     failure.setStackTrace(new StackTraceElement[] {
         new StackTraceElement("java.util.HashMap", "hash", "HashMap.java", 338),

@@ -45,12 +45,10 @@ public final class JsonEventLogger {
   private static final Object INSTANCE_LOCK = new Object();
   private static volatile JsonEventLogger instance;
 
-  /** The logger that a start uses: a new one, with the settings of {@link AgentRuntime}, when the last start failed or was ended. One that works stays. */
+  /** A new logger for a start, with the settings of {@link AgentRuntime}. That of an agent that runs stays. */
   public static JsonEventLogger forStart() {
     synchronized (INSTANCE_LOCK) {
-      if (instance != null && instance.cancelled && !HookActivation.active()) {
-        instance = null;
-      }
+      if (!HookActivation.active()) instance = null;
       return get();
     }
   }

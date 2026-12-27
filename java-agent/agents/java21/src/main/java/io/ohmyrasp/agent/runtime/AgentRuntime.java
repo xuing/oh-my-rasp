@@ -43,11 +43,9 @@ public final class AgentRuntime {
 
   private static volatile AgentRuntime INSTANCE = new AgentRuntime(ShirudoDefaults.load());
 
-  /** The runtime that a start uses: a new one when the last start failed or was ended. One that works stays. */
+  /** A new runtime for a start, whatever became of the one before. That of an agent that runs stays. */
   public static AgentRuntime forStart() {
-    if (INSTANCE.stopped && !HookActivation.active()) {
-      INSTANCE = new AgentRuntime(ShirudoDefaults.absent());
-    }
+    if (!HookActivation.active()) INSTANCE = new AgentRuntime(ShirudoDefaults.absent());
     return INSTANCE;
   }
 

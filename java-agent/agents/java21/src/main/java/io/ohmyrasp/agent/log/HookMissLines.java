@@ -15,7 +15,7 @@ import java.io.File;
 public final class HookMissLines implements HookMissSink {
   private final JsonEventLogger logger;
 
-  public HookMissLines(JsonEventLogger logger) {
+  HookMissLines(JsonEventLogger logger) {
     this.logger = logger;
   }
 

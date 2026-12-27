@@ -34,7 +34,8 @@ import java.util.TreeSet;
  *       start fails after those classes were rewritten. The lookup after it reaches the rewritten code and must do
  *       what it does without the agent: the JDK's own naming failure (nothing listens on the port).
  *   <li>{@code ends}: the start commits, and whoever made it ends it. The lookup then does what it does without the
- *       agent, and nothing of ours is left. Before that, code of the program tries to stop our threads, in vain. A second start works like the first, and a second end as well.
+ *       agent, and nothing of ours is left. Before that, code of the program tries to stop our threads, in vain. A second
+ *       start works like the first, whatever the program did meanwhile, and a second end as well.
  *   <li>{@code comes-and-goes}: the hooks are turned on and off without a pause, while the application reads objects.
  *   <li>{@code during-shutdown}: the start runs from a shutdown hook, while the JVM exits. It must fail and leave
  *       nothing running, and the event logger must still be usable.
@@ -113,6 +114,9 @@ public final class RealJvmStartMain {
         running.close();
         steps.add(lookup() + " " + registered.size() + " " + HookActivation.active() + " " + ourThreads());
         running.close();
+        // Nor do these keep the agent from coming back, or have it come back as they like it.
+        HookActivation.activate("of the program");
+        AgentRuntime.forStart().start("mode=off,control=none");
       }
       report("started", String.join(" | ", steps), registered, "-");
       OUT.flush();

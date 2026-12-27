@@ -132,7 +132,7 @@ class Check:
         self.tools.mkdir()
         compiler = Path(shutil.which("javac")).resolve().parent.parent / "lib" / "tools.jar"  # the attach API on JDK 8
         self.attach_path = f"{self.tools}:{compiler}"
-        self.javac(self.classes, "", HERE / "Program.java", *sorted((HERE / "servlet").rglob("*.java")))
+        self.javac(self.classes, "", HERE / "Program.java", HERE / "Meddler.java", *sorted((HERE / "servlet").rglob("*.java")))
         self.javac(self.tools, self.attach_path, HERE / "Attach.java")
         self.witness = self.shield_of("Witness")
         self.other = self.another_release()
@@ -257,7 +257,6 @@ class Check:
         with self.jvm("start", self.started_with(target)) as jvm:
             self.protected(jvm, target)
             self.equal("releases that classes call", len(self.called(jvm)), 1)
-            self.equal("what code of the program can do", jvm.ask("meddle"), "OhMyRASP runs in this JVM already, from a -javaagent option or an attach of its own, then stopped")
             self.applied(jvm, target.index(witness=self.witness))
             self.unprotected(jvm)
             self.equal("releases that classes still call", self.called(jvm), [])
@@ -272,6 +271,15 @@ class Check:
             self.until("the state without java-agent", lambda: jvm.property("ohmyrasp.agent.state"), "removed")
             self.unprotected(jvm)
             self.quiet(jvm)
+
+    def among_strangers(self):
+        """No code of the program turns the agent off with a method that it finds. One of them ends the hook-miss report, so nothing asks the log."""
+        target = self.target("strangers", ohmyrasp=self.package)
+        with self.jvm("strangers", self.started_with(target)) as jvm:
+            self.equal("what code of the program can do", jvm.ask(f"meddle {self.package}"), "many calls, open after []")
+            self.protected(jvm, target)
+            self.applied(jvm, target.index())
+            self.equal("an attack without the agent", jvm.ask("attack"), "went through")
 
     def exchanged(self):
         """For another release and back, without a restart. The JVM keeps the classes of both, and one of them works."""
@@ -429,7 +437,7 @@ class Check:
             self.quiet(jvm)
 
     def run(self, only):
-        cases = [self.from_the_start, self.exchanged, self.attached_at_work, self.requests_on_their_way, self.beside_others,
+        cases = [self.from_the_start, self.among_strangers, self.exchanged, self.attached_at_work, self.requests_on_their_way, self.beside_others,
                  self.beside_a_plain_agent, self.that_fails, self.by_hand]
         failed = []
         for case in cases:
