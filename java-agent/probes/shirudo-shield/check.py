@@ -333,7 +333,7 @@ class Check:
     def lap(self, jvm, stopped):
         """While nothing changes, every attack ends the same way, and all work succeeds."""
         time.sleep(0.5)  # an attack that began before the change may still end after it
-        self.true("nothing broke meanwhile", jvm.ask("lap").endswith("broken={}"))
+        self.equal("work that broke meanwhile", jvm.ask("lap").split(" broken=")[1], "{}")
         time.sleep(1)
         said = jvm.ask("lap")
         counts = dict(part.split("=", 1) for part in said.split(" ", 3))

@@ -104,6 +104,12 @@ final class BootstrapAgentRealJvmTest {
     assertEquals(2, events.lines().filter(line -> line.contains("\"kind\":\"detection\"")).count(), "a finding was lost: " + events);
   }
 
+  /** Java asks for the filter of a stream several times during one check, and has to get the same answer each time. */
+  @Test
+  void theProgramReadsItsObjectsWhileTheAgentComesAndGoes() throws Exception {
+    assertEquals("every object was read", run("comes-and-goes").lookup);
+  }
+
   /** A start from a shutdown hook fails before it starts anything, and the event logger stays usable. */
   @Test
   void aStartDuringJvmShutdownFailsAndLeavesNothing() throws Exception {
