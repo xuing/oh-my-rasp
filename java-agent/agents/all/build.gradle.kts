@@ -13,7 +13,8 @@ import java.util.jar.JarFile
 // JAR holds no invokedynamic call site: one would be linked on its first use, inside a hook. It also puts a handler
 // around every method that hooks call, so that no failure of the agent gets into the program.
 // :shared is Java 8 source without lambdas already, and its classes for Java 9 and later (shared/src/jdk9, loaded
-// only there) must stay as they are, so only the agent's own classes go through the lowering.
+// only there) must stay as they are, so only the agent's own classes go through the lowering. Of all classes one
+// attribute is taken away that old releases of Tomcat 7 trip over (src/lowering, Parameters).
 plugins {
     java
     id("com.gradleup.shadow")
@@ -27,6 +28,10 @@ val jvmDowngrader = configurations.create("jvmDowngrader") {
 }
 val agentClasses = configurations.create("agentClasses") { isCanBeConsumed = false }
 val agentRuntime = configurations.create("agentRuntime") { isCanBeConsumed = false }
+val sharedJar = configurations.create("sharedJar") {
+    isCanBeConsumed = false
+    isTransitive = false
+}
 dependencies {
     // A build tool whose stand-in classes end up in our JAR (LGPL-2.1, see NOTICE). The version and the checksum
     // below change together.
@@ -34,6 +39,7 @@ dependencies {
     agentClasses(project(":agents:java21", "agentClasses"))
     agentClasses(project(":core", "agentClasses"))
     agentRuntime(project(":shared"))
+    sharedJar(project(":shared"))
 }
 // The second lowering step, ours (src/lowering).
 val lowering = sourceSets.create("lowering")
@@ -147,6 +153,27 @@ val lowerAgent = tasks.register<JavaExec>("lowerAgent") {
     doFirst { output.get().asFile.deleteRecursively() }
 }
 
+val unpackShared = tasks.register<Sync>("unpackShared") {
+    group = "build"
+    description = "Puts the classes of :shared into a directory."
+    dependsOn(sharedJar)
+    from({ sharedJar.map { zipTree(it) } }) { exclude("META-INF/MANIFEST.MF") }
+    into(layout.buildDirectory.dir("lowered/shared-input"))
+}
+val plainShared = tasks.register<JavaExec>("plainShared") {
+    group = "build"
+    description = "Takes the attribute MethodParameters out of the classes of :shared."
+    val input: FileCollection = files(unpackShared)
+    val output = layout.buildDirectory.dir("lowered/shared")
+    inputs.files(input).withPropertyName("shared")
+    inputs.files(lowering.runtimeClasspath).withPropertyName("tool")
+    outputs.dir(output)
+    classpath = lowering.runtimeClasspath
+    mainClass.set("io.ohmyrasp.lowering.Lowering")
+    argumentProviders.add(CommandLineArgumentProvider { listOf(input.singleFile.absolutePath, output.get().asFile.absolutePath, "plain") })
+    doFirst { output.get().asFile.deleteRecursively() }
+}
+
 extra["preloadLoweredClasses"] = loweredDir
 extra["preloadLoweredBy"] = lowerAgent.name
 apply(from = rootProject.file("gradle/preload-index.gradle.kts"))
@@ -205,6 +232,7 @@ fun ShadowJar.agentContent(title: String) {
     // Every class has one source: a second one would mean two inputs disagree about it.
     duplicatesStrategy = DuplicatesStrategy.FAIL
     configurations = listOf(agentRuntime)
+    dependencies { exclude(project(":shared")) }
     manifest {
         attributes(
             "Premain-Class" to entryClass,
@@ -215,6 +243,7 @@ fun ShadowJar.agentContent(title: String) {
         )
     }
     from(lowerAgent)
+    from(plainShared)
     from(tasks.named("generatePreloadIndex"))
     // What the JAR embeds from others, and the licence text the stand-ins require to travel with them.
     from(rootProject.file("licenses/NOTICE.txt")) { into("META-INF"); rename { "NOTICE" } }
@@ -307,6 +336,7 @@ val verifyAgentAllJars = tasks.register("verifyAgentAllJars") {
                     "${jarFile.name} must not carry Boot-Class-Path: the agent appends its own JAR"
                 }
                 val tooNew = mutableListOf<String>()
+                val withParameters = mutableListOf<String>()
                 val foreign = mutableListOf<String>()
                 val heldStandIns = sortedSetOf<String>()
                 val classes = HashSet<String>()
@@ -319,8 +349,10 @@ val verifyAgentAllJars = tasks.register("verifyAgentAllJars") {
                     classes += name
                     if (!name.startsWith("io/ohmyrasp/agent/")) foreign += name
                     if (name.startsWith("$standIns/")) heldStandIns += name.removePrefix("$standIns/").substringBefore('$')
-                    val header = jar.getInputStream(item).use { it.readNBytes(8) }
-                    val major = ((header[6].toInt() and 0xFF) shl 8) or (header[7].toInt() and 0xFF)
+                    val type = jar.getInputStream(item).use { it.readBytes() }
+                    val major = ((type[6].toInt() and 0xFF) shl 8) or (type[7].toInt() and 0xFF)
+                    // The shaded ASM has the name in its code.
+                    if (!name.startsWith("io/ohmyrasp/agent/shaded/") && "MethodParameters" in String(type, Charsets.ISO_8859_1)) withParameters += name
                     // Java 8 loads everything but the platform classes for Java 9 and later, and the entry class is
                     // Java 5 bytecode so that a Java 6 or 7 JVM can load it and say why the agent does not start.
                     val limit = when {
@@ -333,6 +365,9 @@ val verifyAgentAllJars = tasks.register("verifyAgentAllJars") {
                 require(entryPath.removeSuffix(".class") in classes) { "${jarFile.name} has no $entryPath" }
                 require(foreign.isEmpty()) { "Classes outside io/ohmyrasp/agent in ${jarFile.name}: ${foreign.take(10)}" }
                 require(tooNew.isEmpty()) { "Class files too new in ${jarFile.name}:\n  " + tooNew.joinToString("\n  ") }
+                require(withParameters.isEmpty()) {
+                    "Classes in ${jarFile.name} with the attribute MethodParameters, which keeps applications on Tomcat 7.0.54 from starting: ${withParameters.take(10)}"
+                }
                 val unlisted = heldStandIns - allowed
                 require(unlisted.isEmpty()) {
                     "${jarFile.name} holds stand-ins of the lowering tool that agents/all/build.gradle.kts does not allow: " +

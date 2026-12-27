@@ -9,7 +9,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
-/** Build step: {@code Lowering IN-DIRECTORY OUT-DIRECTORY} writes every file of IN into OUT, class files changed as the classes beside this one say. */
+/**
+ * Build step: {@code Lowering IN-DIRECTORY OUT-DIRECTORY [plain]} writes every file of IN into OUT, class files changed as the classes
+ * beside this one say. With {@code plain} they are Java 8 source already, and only {@link Parameters} changes them.
+ */
 public final class Lowering {
   private static final String FACADE = "io/ohmyrasp/agent/hook/OhMyRaspHooks";
   private static final String FINDINGS = "io/ohmyrasp/agent/hook/Findings";
@@ -17,8 +20,9 @@ public final class Lowering {
   private Lowering() {}
 
   public static void main(String[] args) throws IOException {
-    if (args.length != 2) {
-      throw new IllegalArgumentException("usage: Lowering IN-DIRECTORY OUT-DIRECTORY");
+    boolean isPlain = args.length == 3 && args[2].equals("plain");
+    if (args.length != 2 && !isPlain) {
+      throw new IllegalArgumentException("usage: Lowering IN-DIRECTORY OUT-DIRECTORY [plain]");
     }
     Path in = Path.of(args[0]);
     Path out = Path.of(args[1]);
@@ -34,12 +38,12 @@ public final class Lowering {
         }
       }
     }
-    Map<String, byte[]> lowered = LambdaLowering.lower(classes);
-    lowered.put(FACADE, FacadeGuard.guard(lowered.get(FACADE), FINDINGS));
+    Map<String, byte[]> lowered = isPlain ? classes : LambdaLowering.lower(classes);
+    if (!isPlain) lowered.put(FACADE, FacadeGuard.guard(lowered.get(FACADE), FINDINGS));
     for (Map.Entry<String, byte[]> each : lowered.entrySet()) {
       Path target = out.resolve(each.getKey() + ".class");
       Files.createDirectories(target.getParent());
-      Files.write(target, each.getValue());
+      Files.write(target, Parameters.without(each.getValue()));
     }
     for (Path file : others) {
       Path target = out.resolve(in.relativize(file).toString());
