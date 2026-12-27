@@ -592,7 +592,7 @@ async fn healthz() -> &'static str {
 /// console shows as JSON, in the text exposition format scrapers understand.
 async fn metrics(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let mut body = render_metrics(&state.cloud_status.snapshot(), &state.controller.status());
-    let jvms = state.jvms.report(state.controller.snapshot().mode).counts;
+    let jvms = state.jvms.report().counts;
     render_jvms(&jvms, &mut body);
     state.decision_broker.append_prometheus_metrics(&mut body);
     ([(CONTENT_TYPE, PROMETHEUS_CONTENT_TYPE)], body)
@@ -740,7 +740,7 @@ async fn stats(State(state): State<Arc<AppState>>) -> Json<Value> {
 
 /// The JVMs of this host as the last look found them. A request never causes a look.
 async fn jvms(State(state): State<Arc<AppState>>) -> Json<Report> {
-    Json(state.jvms.report(state.controller.snapshot().mode))
+    Json(state.jvms.report())
 }
 
 async fn control_get(State(state): State<Arc<AppState>>) -> Json<ControlState> {
@@ -1054,9 +1054,9 @@ mod tests {
         assert!(!list.to_string().contains("hunter2"), "{list}");
 
         let mut metrics = String::new();
-        render_jvms(&state.jvms.report(Mode::Off).counts, &mut metrics);
-        assert!(metrics.contains("ohmyrasp_jvms{protection=\"not_protected\"} 2\n"));
-        assert!(metrics.contains("ohmyrasp_jvms{protection=\"protected\"} 0\n"));
+        render_jvms(&state.jvms.report().counts, &mut metrics);
+        assert!(metrics.contains("ohmyrasp_jvms{protection=\"not_protected\"} 1\n"));
+        assert!(metrics.contains("ohmyrasp_jvms{protection=\"protected\"} 1\n"));
 
         let rows = DASHBOARD_HTML.split_once("function renderJvms(").unwrap().1;
         let rows = rows.split_once("async function refreshJvms(").unwrap().0;

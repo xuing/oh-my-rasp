@@ -4,12 +4,14 @@
 //! program in it.
 //!
 //! What proves that the agent runs is one of its threads, [`RUNNING`]. It exists from the moment
-//! the hooks are on until the JVM exits. The agent's JAR proves nothing: a JVM in which the agent
+//! the hooks are on until the JVM exits, and is called [`SWITCHED_OFF`] while the agent's mode is
+//! off. The agent's JAR proves nothing: a JVM in which the agent
 //! failed to start has it open too. Thread names are open to every user, so a daemon that is not
 //! root judges the JVMs of other users as well. What it cannot read there is which files they have
 //! open, so for those it knows less about why the agent does not run.
 
 use std::collections::HashMap;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -18,12 +20,13 @@ use serde::Serialize;
 use tokio::sync::watch;
 
 use crate::case_export::redact;
-use crate::control::Mode;
 use crate::util::epoch_millis_rfc3339;
 
 /// The agent's thread that says its hooks are on, as
 /// `java-agent/contracts/agent-daemon/running.properties` has it.
 const RUNNING: &str = "ohmyrasp-on";
+/// Its name while the agent's mode is off, from the same file.
+const SWITCHED_OFF: &str = "ohmyrasp-off";
 /// How every thread of the agent begins, also where a JDK shortened the name in the middle.
 const OURS: &str = "ohmyras";
 /// The thread every HotSpot JVM has, where it names its threads.
@@ -31,10 +34,10 @@ const VM_THREAD: &str = "VM Thread";
 const LOOK_EVERY: Duration = Duration::from_secs(30);
 /// A JVM is judged once it is this old, in seconds. One that ends sooner is no alarm.
 const SETTLED: i64 = 60;
+/// After so many seconds a process that was no JVM is examined again: it may have loaded one.
+const EXAMINE_AGAIN: i64 = 300;
 /// The smallest JVMs have about eight threads, so a process with fewer than this needs no second look.
 const FEWEST_THREADS: u64 = 5;
-/// The most JVMs one answer lists. The counts are of all.
-const MAX_LISTED: usize = 500;
 /// The most JVMs one look names in the log.
 const MAX_LOGGED: usize = 5;
 /// Ticks of `/proc/<pid>/stat` in a second, the same on every architecture the daemon is built for.
@@ -80,9 +83,9 @@ impl Reason {
         match self {
             Self::Running => ("The agent runs in this JVM.", ""),
             Self::ModeOff => (
-                "The agent runs in this JVM, but the mode is off. An agent that follows this daemon \
-                 checks nothing now.",
-                "Set the mode to monitor or block.",
+                "The agent runs in this JVM, but its mode is off, so it checks nothing.",
+                "Set the mode to monitor or block: in this daemon, or in the options of the JVM if its \
+                 agent does not follow the daemon.",
             ),
             Self::NoAgent => (
                 "The agent does not run in this JVM.",
@@ -104,9 +107,10 @@ impl Reason {
                 "If the JVM stays, it hangs while it exits: restart it.",
             ),
             Self::Unclear => (
-                "The agent has threads in this JVM, but not the one that says its hooks are on.",
-                "Look again in a minute. If it stays like this, the agent is from before 0.6.0, or \
-                 its start hangs: update the agent and restart the JVM.",
+                "This JVM loaded the agent, but nothing says whether its hooks are on.",
+                "Look for ohmyrasp-agent-start-failed in what the JVM wrote to standard error. The \
+                 line gives the reason. Without it, the agent is from before 0.6.0 or its start \
+                 hangs: update the agent and restart the JVM.",
             ),
             Self::Unreadable => (
                 "The system does not tell the daemon the names of this JVM's threads, so it cannot \
@@ -174,7 +178,7 @@ pub struct Counts {
     pub unknown: usize,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct Report {
     /// When the daemon last looked; absent until it did.
     pub looked_at: Option<String>,
@@ -183,8 +187,6 @@ pub struct Report {
     pub counts: Counts,
     /// Those that are not protected first.
     pub jvms: Vec<Entry>,
-    /// How many more there are than `jvms` holds.
-    pub omitted: usize,
 }
 
 pub struct Jvms {
@@ -193,15 +195,7 @@ pub struct Jvms {
     /// What earlier looks learnt, by process number. A process with few threads is not kept.
     /// Locked for as long as a look takes, so nobody else asks for it.
     known: Mutex<HashMap<u32, Known>>,
-    found: Mutex<Found>,
-}
-
-/// What the last look found.
-#[derive(Default)]
-struct Found {
-    looked_at: Option<String>,
-    sees: Option<Sees>,
-    jvms: Vec<Entry>,
+    found: Mutex<Report>,
 }
 
 /// A process that had enough threads to be a JVM.
@@ -210,13 +204,15 @@ struct Known {
     /// process that starts another program in its place in the second.
     start: i64,
     comm: String,
-    /// The fewest threads it had since the daemon last looked for a JVM in it.
-    threads: u64,
+    /// When the daemon looked for a JVM in it.
+    examined: i64,
     jvm: Option<Jvm>,
 }
 
 struct Jvm {
-    first_seen: i64,
+    /// When it started. The process may be older than the JVM in it, so this is when the daemon
+    /// found the JVM, but for those that were there before the daemon.
+    since: i64,
     /// The thread that says that the agent runs, once one did.
     mark: Option<u32>,
     /// The agent was loaded at an earlier look.
@@ -243,14 +239,19 @@ impl Jvms {
 
     /// Looks at every process once and returns the JVMs that turned out not to be protected.
     ///
-    /// Most processes cost one small file. One with enough threads to be a JVM is examined once,
-    /// and again only when it grew by as many threads as a JVM has.
+    /// Most processes cost one small file. One with enough threads to be a JVM is examined, and
+    /// examined again only now and then.
     fn look(&self, now: i64) -> Vec<Entry> {
-        let sees = self.sees();
+        let mut report = Report {
+            looked_at: epoch_millis_rfc3339(now * 1000),
+            sees: Some(self.sees()),
+            ..Report::default()
+        };
+        report.note = report.sees.map_or("", Sees::note);
         let boot = self.boot();
+        let first_look = self.report().looked_at.is_none();
         let mut known = self.known.lock().expect("jvms mutex");
         let mut before = std::mem::take(&mut *known);
-        let mut jvms = Vec::new();
         let mut alarms = Vec::new();
         for pid in self.numbers("") {
             let Some(stat) = self.stat(pid) else {
@@ -259,140 +260,105 @@ impl Jvms {
             if stat.threads < FEWEST_THREADS {
                 continue;
             }
-            let process = match before.remove(&pid) {
-                Some(old) if old.start == stat.start && old.comm == stat.comm => {
-                    if old.jvm.is_some() || stat.threads < old.threads + FEWEST_THREADS {
-                        Known {
-                            threads: old.threads.min(stat.threads),
-                            ..old
-                        }
-                    } else {
-                        self.examine(pid, stat, now, boot)
-                    }
+            let start = stat.start;
+            let mut process = match before.remove(&pid) {
+                Some(old)
+                    if old.start == start
+                        && old.comm == stat.comm
+                        && (old.jvm.is_some() || now - old.examined < EXAMINE_AGAIN) =>
+                {
+                    old
                 }
-                _ => self.examine(pid, stat, now, boot),
+                _ => {
+                    let started = boot.filter(|_| first_look);
+                    let since = started.map_or(now, |boot| boot + start / TICKS);
+                    self.examine(pid, stat, now, since, boot)
+                }
             };
-            known.insert(pid, process);
-            let process = known.get_mut(&pid).expect("just inserted");
-            let Some(jvm) = &mut process.jvm else {
-                continue;
-            };
-            let age = now - boot.map_or(now, |boot| boot + process.start / TICKS);
-            let settled = age.max(now - jvm.first_seen) >= SETTLED;
-            let Some(reason) = self.judge(pid, jvm, settled) else {
-                known.remove(&pid);
-                continue;
-            };
-            jvm.entry.reason = reason;
-            let alarm = reason.protection() == Protection::NotProtected;
-            if alarm && !jvm.logged {
-                alarms.push(jvm.entry.clone());
+            if let Some(jvm) = &mut process.jvm {
+                let reason = self.judge(pid, jvm, now - jvm.since >= SETTLED);
+                if self.stat(pid).is_none_or(|stat| stat.start != start) {
+                    continue; // It ended meanwhile, and its number may be another process already.
+                }
+                jvm.entry.reason = reason;
+                jvm.entry.protection = reason.protection();
+                (jvm.entry.message, jvm.entry.advice) = reason.words();
+                match jvm.entry.protection {
+                    Protection::Protected => report.counts.protected += 1,
+                    Protection::NotProtected => report.counts.not_protected += 1,
+                    Protection::Unknown => report.counts.unknown += 1,
+                }
+                let alarm = jvm.entry.protection == Protection::NotProtected;
+                if alarm && !jvm.logged {
+                    alarms.push(jvm.entry.clone());
+                }
+                jvm.logged = alarm;
+                report.jvms.push(jvm.entry.clone());
             }
-            jvm.logged = alarm;
-            jvms.push(jvm.entry.clone());
+            known.insert(pid, process);
         }
-        *self.found.lock().expect("jvms mutex") = Found {
-            looked_at: epoch_millis_rfc3339(now * 1000),
-            sees: Some(sees),
-            jvms,
-        };
+        report.jvms.sort_by_key(|jvm| (jvm.protection, jvm.pid));
+        *self.found.lock().expect("jvms mutex") = report;
         alarms
     }
 
-    /// What the last look found. With the mode off, an agent that runs protects nothing.
-    pub fn report(&self, mode: Mode) -> Report {
-        let found = self.found.lock().expect("jvms mutex");
-        let mut counts = Counts::default();
-        let mut jvms: Vec<Entry> = found
-            .jvms
-            .iter()
-            .map(|jvm| {
-                let reason = match jvm.reason {
-                    Reason::Running if mode == Mode::Off => Reason::ModeOff,
-                    reason => reason,
-                };
-                let (message, advice) = reason.words();
-                Entry {
-                    protection: reason.protection(),
-                    reason,
-                    message,
-                    advice,
-                    ..jvm.clone()
-                }
-            })
-            .collect();
-        for jvm in &jvms {
-            match jvm.protection {
-                Protection::Protected => counts.protected += 1,
-                Protection::NotProtected => counts.not_protected += 1,
-                Protection::Unknown => counts.unknown += 1,
-            }
-        }
-        jvms.sort_by_key(|jvm| (jvm.protection, jvm.pid));
-        let omitted = jvms.len().saturating_sub(MAX_LISTED);
-        jvms.truncate(MAX_LISTED);
-        Report {
-            looked_at: found.looked_at.clone(),
-            sees: found.sees,
-            note: found.sees.map_or("", Sees::note),
-            counts,
-            jvms,
-            omitted,
-        }
+    /// What the last look found.
+    pub fn report(&self) -> Report {
+        self.found.lock().expect("jvms mutex").clone()
     }
 
-    /// Whether the agent runs in this JVM. `None` when the JVM ended meanwhile.
-    fn judge(&self, pid: u32, jvm: &mut Jvm, settled: bool) -> Option<Reason> {
-        if let Some(tid) = jvm.mark
-            && self.thread(pid, tid).is_some_and(|name| name == RUNNING)
-        {
-            return Some(Reason::Running);
+    /// Whether the agent runs in this JVM.
+    fn judge(&self, pid: u32, jvm: &mut Jvm, settled: bool) -> Reason {
+        let said = |name: &str| match name {
+            RUNNING => Some(Reason::Running),
+            SWITCHED_OFF => Some(Reason::ModeOff),
+            _ => None,
+        };
+        let marked = jvm.mark.and_then(|tid| self.thread(pid, tid));
+        if let Some(reason) = marked.and_then(|name| said(&name)) {
+            return reason;
         }
         let threads = self.threads(pid);
-        self.stat(pid)?;
-        if let Some((tid, _)) = threads.iter().find(|(_, name)| name == RUNNING) {
-            jvm.mark = Some(*tid);
-            return Some(Reason::Running);
+        for (tid, name) in &threads {
+            if let Some(reason) = said(name) {
+                jvm.mark = Some(*tid);
+                return reason;
+            }
         }
         if jvm.mark.is_some() {
-            return Some(Reason::Stopping);
+            return Reason::Stopping;
         }
-        if settled && threads.iter().any(|(_, name)| name.starts_with(OURS)) {
-            return Some(Reason::Unclear);
-        }
-        let maps = self.read(pid, "maps");
-        let loaded = jvm.names_agent
+        let maps = self.maps(pid);
+        let ours = threads.iter().any(|(_, name)| name.starts_with(OURS));
+        let loaded = ours
+            || jvm.names_agent
             || maps
-                .as_deref()
-                .is_some_and(|maps| files_in(maps).any(|(_, file)| is_agent(file)));
+                .as_ref()
+                .is_some_and(|maps| maps.java_agent && maps.our_jar);
         let since_earlier = std::mem::replace(&mut jvm.loaded, loaded);
         if !settled || (loaded && !since_earlier) {
-            return Some(Reason::Starting);
+            return Reason::Starting;
         }
-        // An agent leaves its mark where the JVM names its threads or Linux lets a thread do so.
-        // Elsewhere only a JVM that never loaded what every Java agent needs is sure to have none.
-        let mark_possible = threads.iter().any(|(_, name)| name == VM_THREAD)
-            || (!threads.is_empty() && self.proc.join("thread-self").exists());
-        let no_java_agent = || {
-            maps.as_deref().is_some_and(|maps| {
-                !files_in(maps)
-                    .any(|(_, file)| without_deleted(file).ends_with("/libinstrument.so"))
-            })
-        };
-        Some(if !mark_possible && !no_java_agent() {
-            Reason::Unreadable
+        // Where the JVM names its threads, a start that succeeded shows, and one that failed left no
+        // thread. Elsewhere the agent names its thread itself, if it is new enough and Linux lets it.
+        let named = threads.iter().any(|(_, name)| name == VM_THREAD);
+        if ours || (loaded && !named) {
+            Reason::Unclear
         } else if loaded {
             Reason::AgentFailed
-        } else {
+        } else if named
+            || maps.is_some_and(|maps| !maps.java_agent)
+            || (!threads.is_empty() && self.proc.join("thread-self").exists())
+        {
             Reason::NoAgent
-        })
+        } else {
+            Reason::Unreadable
+        }
     }
 
-    fn examine(&self, pid: u32, stat: Stat, now: i64, boot: Option<i64>) -> Known {
-        let is_jvm = match self.read(pid, "maps") {
-            Some(maps) => files_in(&maps).any(|(rights, file)| {
-                rights.contains('x') && without_deleted(file).ends_with("/libjvm.so")
-            }),
+    fn examine(&self, pid: u32, stat: Stat, now: i64, since: i64, boot: Option<i64>) -> Known {
+        let is_jvm = match self.maps(pid) {
+            Some(maps) => maps.jvm,
             // The process of another user.
             None => {
                 stat.comm == "java" || self.threads(pid).iter().any(|(_, name)| name == VM_THREAD)
@@ -415,7 +381,7 @@ impl Jvms {
             let on_the_host = container.is_none() && container_pid.is_none();
             let started = boot.map(|boot| boot * 1000 + stat.start * 1000 / TICKS);
             Jvm {
-                first_seen: now,
+                since,
                 mark: None,
                 loaded: false,
                 logged: false,
@@ -441,7 +407,7 @@ impl Jvms {
         Known {
             start: stat.start,
             comm: stat.comm,
-            threads: stat.threads,
+            examined: now,
             jvm,
         }
     }
@@ -491,6 +457,16 @@ impl Jvms {
         Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
+    /// `None` when the daemon may not read them.
+    fn maps(&self, pid: u32) -> Option<Maps> {
+        let file = std::fs::File::open(self.proc.join(format!("{pid}/maps"))).ok()?;
+        let mut maps = Maps::default();
+        for line in BufReader::new(file).split(b'\n') {
+            maps.add(&String::from_utf8_lossy(&line.ok()?));
+        }
+        Some(maps)
+    }
+
     fn stat(&self, pid: u32) -> Option<Stat> {
         Stat::parse(&self.read(pid, "stat")?)
     }
@@ -516,21 +492,20 @@ pub async fn run(jvms: Arc<Jvms>, mut shutdown: watch::Receiver<bool>) {
         let looking = jvms.clone();
         let look = tokio::task::spawn_blocking(move || looking.look(unix_seconds()));
         let alarms = look.await.unwrap_or_default();
-        let sees = jvms.found.lock().expect("jvms mutex").sees;
-        if sees != told {
-            told = sees;
-            if let Some(note) = sees.map(Sees::note).filter(|note| !note.is_empty()) {
-                tracing::warn!("the list of JVMs is not complete: {note}");
-            }
+        let report = jvms.report();
+        if report.sees != told && !report.note.is_empty() {
+            tracing::warn!("the list of JVMs is not complete: {}", report.note);
         }
+        told = report.sees;
         for jvm in alarms.iter().take(MAX_LOGGED) {
-            let (message, advice) = jvm.reason.words();
             tracing::warn!(
                 pid = jvm.pid,
                 program = ?jvm.program,
                 uid = jvm.uid,
                 container = jvm.container,
-                "a JVM is not protected: {message} {advice}"
+                "a JVM is not protected: {} {}",
+                jvm.message,
+                jvm.advice
             );
         }
         if alarms.len() > MAX_LOGGED {
@@ -573,21 +548,34 @@ impl Stat {
     }
 }
 
-/// The files in `/proc/<pid>/maps`, each with the rights of its lines.
-fn files_in(maps: &str) -> impl Iterator<Item = (&str, &str)> {
-    maps.lines().filter_map(|line| {
-        let rights = line.split(' ').nth(1)?;
-        Some((rights, &line[line.find('/')?..]))
-    })
+/// What the daemon needs of `/proc/<pid>/maps`.
+#[derive(Default)]
+struct Maps {
+    jvm: bool,
+    /// The JVM loaded what every Java agent needs, ours or another.
+    java_agent: bool,
+    our_jar: bool,
 }
 
-fn without_deleted(file: &str) -> &str {
-    file.strip_suffix(" (deleted)").unwrap_or(file)
+impl Maps {
+    fn add(&mut self, line: &str) {
+        let Some(path) = line.find('/') else {
+            return;
+        };
+        let file = line[path..].trim_end_matches(" (deleted)");
+        let executable = line
+            .split(' ')
+            .nth(1)
+            .is_some_and(|rights| rights.contains('x'));
+        self.jvm |= executable && file.ends_with("/libjvm.so");
+        self.java_agent |= file.ends_with("/libinstrument.so");
+        self.our_jar |= is_agent(file);
+    }
 }
 
 /// The agent's JAR, by its name or the directory it is in.
 fn is_agent(file: &str) -> bool {
-    let file = without_deleted(file).to_ascii_lowercase();
+    let file = file.to_ascii_lowercase();
     file.ends_with(".jar") && file.contains("ohmyrasp")
 }
 
@@ -626,24 +614,30 @@ fn read_command_line(line: &str) -> (Option<String>, bool) {
     if launcher.rsplit('/').next() != Some("java") {
         return (None, names_agent);
     }
+    // `java` puts the content of a file in the place of @file, also where a value belongs. What
+    // follows may then be an argument of the program.
+    let mut args = args.take_while(|arg| !arg.starts_with('@'));
     while let Some(arg) = args.next() {
-        if let Some(agent) = arg.strip_prefix("-javaagent:") {
+        let program = if let Some(agent) = arg.strip_prefix("-javaagent:") {
             names_agent |= is_agent(agent.split('=').next().unwrap_or_default());
+            continue;
         } else if arg == "-jar" {
             let jar = args.next().and_then(|jar| jar.rsplit('/').next());
-            return (jar.map(str::to_string), names_agent);
+            jar.map(str::to_string)
         } else if arg == "-m" || arg == "--module" {
-            return (args.next().and_then(class_name), names_agent);
+            args.next().and_then(class_name)
         } else if let Some(module) = arg.strip_prefix("--module=") {
-            return (class_name(module), names_agent);
+            class_name(module)
         } else if WITH_VALUE.contains(&arg) {
             args.next();
-        } else if arg.starts_with('@') {
-            break; // A file with more arguments, perhaps with the class among them.
-        } else if !arg.starts_with('-') {
+            continue;
+        } else if arg.starts_with('-') {
+            continue;
+        } else {
             let source = arg.ends_with(".java").then(|| arg.rsplit('/').next());
-            return (class_name(source.flatten().unwrap_or(arg)), names_agent);
-        }
+            class_name(source.flatten().unwrap_or(arg))
+        };
+        return (program, names_agent);
     }
     (None, names_agent)
 }

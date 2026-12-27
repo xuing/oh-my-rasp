@@ -127,7 +127,7 @@ impl Host {
     }
 
     fn said(&self) -> Vec<(u32, Protection, Reason)> {
-        let report = self.jvms.report(Mode::Block);
+        let report = self.jvms.report();
         let said = report.jvms.iter();
         said.map(|jvm| (jvm.pid, jvm.protection, jvm.reason))
             .collect()
@@ -135,7 +135,7 @@ impl Host {
 
     fn only(&self, now: i64) -> Entry {
         self.jvms.look(now);
-        let mut jvms = self.jvms.report(Mode::Block).jvms;
+        let mut jvms = self.jvms.report().jvms;
         assert_eq!(jvms.len(), 1, "{jvms:?}");
         jvms.remove(0)
     }
@@ -166,7 +166,9 @@ fn the_name_of_the_thread_is_the_one_of_the_contract() {
     let text = fs::read_to_string(file).unwrap();
     let named = text.lines().find_map(|line| line.strip_prefix("thread="));
     assert_eq!(named, Some(RUNNING));
-    assert!(RUNNING.starts_with(OURS));
+    let named = text.lines().find_map(|line| line.strip_prefix("off="));
+    assert_eq!(named, Some(SWITCHED_OFF));
+    assert!(RUNNING.starts_with(OURS) && SWITCHED_OFF.starts_with(OURS));
 }
 
 #[test]
@@ -184,7 +186,7 @@ fn a_jvm_is_protected_when_the_thread_of_the_agent_runs() {
             (20, Protection::Protected, Reason::Running),
         ]
     );
-    let counts = host.jvms.report(Mode::Block).counts;
+    let counts = host.jvms.report().counts;
     assert_eq!((counts.protected, counts.not_protected), (2, 1));
 }
 
@@ -193,7 +195,7 @@ fn a_jvm_is_protected_when_the_thread_of_the_agent_runs() {
 fn a_jvm_whose_agent_failed_to_start_is_not_protected() {
     let host = Host::new();
     host.jvm(10, &JVM);
-    host.file(10, "maps", &format!("{LIBJVM}{AGENT_JAR}"));
+    host.file(10, "maps", &format!("{LIBJVM}{LIBINSTRUMENT}{AGENT_JAR}"));
     host.jvm(20, &JVM);
     host.forbid(20, "maps");
     host.file(
@@ -219,7 +221,7 @@ fn an_agent_attached_late_protects_from_then_on() {
     let host = Host::new();
     host.jvm(10, &JVM);
     assert_eq!(host.only(NOW).reason, Reason::NoAgent);
-    host.file(10, "maps", &format!("{LIBJVM}{AGENT_JAR}"));
+    host.file(10, "maps", &format!("{LIBJVM}{LIBINSTRUMENT}{AGENT_JAR}"));
     assert_eq!(host.only(NOW + 30).reason, Reason::Starting);
     host.threads(10, "java", &with(&JVM, &["ohmyrasp-event-"]), 0);
     assert_eq!(host.only(NOW + 60).reason, Reason::Unclear);
@@ -227,12 +229,39 @@ fn an_agent_attached_late_protects_from_then_on() {
     assert_eq!(host.only(NOW + 90).reason, Reason::Running);
 }
 
+/// An application's JAR may lie in a directory of ours, and JDK 8 maps every JAR it reads.
+#[test]
+fn a_jar_that_no_java_agent_came_from_is_no_failed_agent() {
+    let host = Host::new();
+    host.jvm(10, &JVM);
+    let shop = AGENT_JAR.replace("ohmyrasp-agent-all", "ohmyrasp/demo/shop");
+    host.file(10, "maps", &format!("{LIBJVM}{shop}"));
+    host.at(NOW);
+    assert_eq!(host.only(NOW + 30).reason, Reason::NoAgent);
+}
+
+/// An agent from before 0.6.0 has no mark, nor has one that may not write to its own `/proc`.
+/// Where the JDK names no thread, nothing tells those from a start that failed.
+#[test]
+fn an_old_jdk_that_loaded_the_agent_is_not_called_unprotected() {
+    let host = Host::new();
+    host.jvm(10, &OLD_JVM);
+    host.file(10, "maps", &format!("{LIBJVM}{LIBINSTRUMENT}{AGENT_JAR}"));
+    host.at(NOW);
+    let jvm = host.only(NOW + 30);
+    assert_eq!(
+        (jvm.protection, jvm.reason),
+        (Protection::Unknown, Reason::Unclear)
+    );
+}
+
 /// JDK 26 shortens a long name in the middle.
 #[test]
 fn threads_of_an_agent_without_the_mark_prove_nothing() {
     let host = Host::new();
     host.jvm(10, &with(&JVM, &["ohmyras..poller"]));
-    let jvm = host.only(NOW);
+    host.at(NOW);
+    let jvm = host.only(NOW + 30);
     assert_eq!(
         (jvm.protection, jvm.reason),
         (Protection::Unknown, Reason::Unclear)
@@ -260,6 +289,17 @@ fn a_jvm_that_only_just_started_or_soon_ends_is_no_alarm() {
     assert_eq!(host.at(NOW + 120), []);
 }
 
+/// The process is old, the JVM in it is not.
+#[test]
+fn a_jvm_that_starts_in_an_old_process_is_no_alarm_at_once() {
+    let host = Host::new();
+    host.process(10, "sh", &["sh"]);
+    host.at(NOW);
+    host.jvm(10, &JVM);
+    assert_eq!(host.at(NOW + 30)[0].2, Reason::Starting);
+    assert_eq!(host.at(NOW + 90)[0].2, Reason::NoAgent);
+}
+
 #[test]
 fn a_jvm_is_logged_once() {
     let host = Host::new();
@@ -276,7 +316,7 @@ fn the_list_stays_complete_while_the_daemon_looks_again() {
     std::thread::scope(|threads| {
         let looks = threads.spawn(|| (0..300).for_each(|_| drop(host.jvms.look(NOW))));
         while !looks.is_finished() {
-            assert_eq!(host.jvms.report(Mode::Block).jvms.len(), 1);
+            assert_eq!(host.jvms.report().jvms.len(), 1);
         }
     });
 }
@@ -305,11 +345,33 @@ fn a_process_number_used_again_is_another_jvm() {
     host.jvm(10, &JVM);
     host.file(10, "cmdline", "java\0org.example.Other\0");
     host.stat(10, "java", JVM.len(), 100);
-    let jvm = host.only(NOW + 30);
-    assert_eq!(
-        (jvm.reason, jvm.program.as_str()),
-        (Reason::NoAgent, "org.example.Other")
-    );
+    for (later, reason) in [(30, Reason::Starting), (90, Reason::NoAgent)] {
+        let jvm = host.only(NOW + later);
+        assert_eq!(
+            (jvm.reason, jvm.program.as_str()),
+            (reason, "org.example.Other")
+        );
+    }
+}
+
+/// The process ends while the daemon looks at it, and another one gets its number.
+#[test]
+fn two_processes_are_never_taken_for_one() {
+    let host = Host::new();
+    host.jvm(10, &JVM);
+    let line = host.path("10/cmdline");
+    fs::remove_file(&line).unwrap();
+    let made = std::process::Command::new("mkfifo").arg(&line).status();
+    assert!(made.unwrap().success());
+    std::thread::scope(|threads| {
+        let look = threads.spawn(|| host.at(NOW));
+        // Opens once the daemon reads the command line, which is after it read the start.
+        let mut pipe = fs::OpenOptions::new().write(true).open(&line).unwrap();
+        host.stat(10, "java", JVM.len(), 8_000_000);
+        std::io::Write::write_all(&mut pipe, b"java\0Gone\0").unwrap();
+        drop(pipe);
+        assert_eq!(look.join().unwrap(), []);
+    });
 }
 
 /// The daemon is not root: `maps` is closed to it, the names of the threads are not.
@@ -339,7 +401,7 @@ fn the_jvm_of_another_user_is_judged_by_its_threads() {
 #[test]
 fn what_the_daemon_cannot_know_is_not_called_unprotected() {
     let host = Host::new();
-    // A Linux before 3.17 with a JDK that names no thread: the mark cannot be there.
+    // A Linux before 3.17 with a JDK that names no thread.
     fs::remove_dir(host.path("thread-self")).unwrap();
     host.jvm(10, &OLD_JVM);
     host.file(10, "maps", &format!("{LIBJVM}{LIBINSTRUMENT}{AGENT_JAR}"));
@@ -358,7 +420,7 @@ fn what_the_daemon_cannot_know_is_not_called_unprotected() {
         host.at(NOW + 30),
         [
             (30, Protection::NotProtected, Reason::NoAgent),
-            (10, Protection::Unknown, Reason::Unreadable),
+            (10, Protection::Unknown, Reason::Unclear),
             (20, Protection::Unknown, Reason::Unreadable),
             (40, Protection::Unknown, Reason::Unreadable),
             (50, Protection::Unknown, Reason::Unreadable),
@@ -369,15 +431,24 @@ fn what_the_daemon_cannot_know_is_not_called_unprotected() {
 #[test]
 fn a_process_that_becomes_a_jvm_is_found() {
     let host = Host::new();
-    host.process(10, "launcher", &["launcher"; 5]);
+    host.process(10, "launcher", &["launcher"; 20]);
     host.process(20, "sh", &["sh"; 9]);
     assert_eq!(host.at(NOW), []);
-    // One loads the JVM into itself, the other starts java in its place.
-    host.threads(10, "launcher", &with(&["launcher"; 5], &JVM), 0);
-    host.file(10, "maps", LIBJVM);
+    // One starts java in its place, the other loads the JVM into itself and has no more threads
+    // than before.
     host.jvm(20, &JVM);
-    let found: Vec<u32> = host.at(NOW + 30).iter().map(|jvm| jvm.0).collect();
-    assert_eq!(found, [10, 20]);
+    host.threads(10, "launcher", &with(&["launcher"; 14], &JVM), 0);
+    host.file(10, "maps", LIBJVM);
+    let found = |now| -> Vec<u32> { host.at(now).iter().map(|jvm| jvm.0).collect() };
+    assert_eq!(found(NOW + 30), [20]);
+    assert_eq!(found(NOW + EXAMINE_AGAIN), [20, 10]);
+}
+
+#[test]
+fn every_jvm_is_listed() {
+    let host = Host::new();
+    (1000..1600).for_each(|pid| host.jvm(pid, &JVM));
+    assert_eq!(host.at(NOW).len(), 600);
 }
 
 #[test]
@@ -440,6 +511,8 @@ fn a_jvm_is_named_without_what_its_command_line_may_hide() {
         ("java --source 21 /srv/Tool.java hunter2", "Tool.java"),
         // The class may be in the file, and then what follows is an argument of the program.
         ("java @/srv/options hunter2", "java"),
+        ("java -cp @/srv/options hunter2", "java"),
+        ("java -jar @/srv/options hunter2", "java"),
         // No name of a class: something went wrong while reading, so nothing of it is shown.
         ("java -cp /a user:hunter2@db", "java"),
         ("java", "java"),
@@ -455,7 +528,7 @@ fn the_daemon_says_which_processes_it_does_not_see() {
     let host = Host::new();
     let sees = |host: &Host| {
         host.jvms.look(NOW);
-        let report = host.jvms.report(Mode::Block);
+        let report = host.jvms.report();
         let sees = report.sees.unwrap();
         assert_eq!(report.note.is_empty(), sees == Sees::Host);
         sees
@@ -469,20 +542,15 @@ fn the_daemon_says_which_processes_it_does_not_see() {
     assert_eq!(sees(&host), Sees::Nothing);
 }
 
+/// The agent says so itself: its mode need not be the one that this daemon has.
 #[test]
 fn an_agent_that_is_switched_off_protects_nothing() {
     let host = Host::new();
-    host.jvm(10, &with(&JVM, &[RUNNING]));
-    host.jvms.look(NOW);
-    let report = host.jvms.report(Mode::Off);
-    assert_eq!(report.jvms[0].reason, Reason::ModeOff);
-    assert_eq!(
-        report.counts,
-        Counts {
-            not_protected: 1,
-            ..Counts::default()
-        }
-    );
-    let report = host.jvms.report(Mode::Monitor);
-    assert_eq!(report.jvms[0].reason, Reason::Running);
+    host.jvm(10, &with(&JVM, &[SWITCHED_OFF]));
+    let off = (10, Protection::NotProtected, Reason::ModeOff);
+    assert_eq!(host.at(NOW), [off]);
+    host.threads(10, "java", &with(&JVM, &[RUNNING]), 0);
+    assert_eq!(host.only(NOW + 30).reason, Reason::Running);
+    host.threads(10, "java", &with(&JVM, &[SWITCHED_OFF]), 0);
+    assert_eq!(host.at(NOW + 60), [off]);
 }

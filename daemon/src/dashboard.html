@@ -568,8 +568,7 @@ function renderJvms(r){
   $('jvmNote').style.display = r.note ? '' : 'none';
   $('jvmNote').textContent = r.note;
   $('jvmHint').textContent = (r.looked_at ? 'Looked at ' + r.looked_at.replace('T',' ').replace('Z',' UTC') + ', again every 30 seconds. ' : '')
-    + (r.omitted ? fmt(r.omitted) + ' more are not listed. ' : '')
-    + 'Protected means that the agent runs in the JVM. Whether it blocks an attack or only records it is the mode above.';
+    + 'Protected means that the agent runs in the JVM and its mode is not off. An agent that follows this daemon has the mode above.';
   const tb = $('jvmRows');
   tb.textContent = '';
   if(r.jvms.length === 0){
