@@ -296,7 +296,7 @@ public final class Glance implements Taker {
     if (!isInName(before)) return false;
     int end = at + 1;
     while (end < text.length() && (text.charAt(end) == '"' || text.charAt(end) == '\'')) end++;
-    return end < text.length() && (text.charAt(end) >= 128 || isInName(text.charAt(end)));
+    return end < text.length() && isInName(text.charAt(end));
   }
 
   /**

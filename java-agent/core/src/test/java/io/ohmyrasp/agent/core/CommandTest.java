@@ -186,6 +186,7 @@ class CommandTest {
 
   @Test
   void aVariableInFrontOfAProgramIsSetForIt() {
+    for (String sign : List.of("{x}", "(x)", "@", "*", "#", "?", "$", "!", "-", "'x'", "\"x\"")) start("sh", "-c", "echo tea$" + sign + " 5").sends("query name", "tea$" + sign).writes("sh", "-c", "echo ", " 5").isBlocked(Choice.COMMAND_GRAMMAR);
     for (String sent : List.of("LD_PRELOAD=/tmp/a.so", "PATH=/tmp/x:$PATH", "GIT_SSH_COMMAND='sh -c id'")) start("sh", "-c", sent + " git pull").sends("query name", sent).writes("sh", "-c", " git pull").isBlocked(Choice.COMMAND_GRAMMAR);
     start("env", "LD_PRELOAD=/tmp/a.so", "ls").sends("query name", "/tmp/a.so").writes("env", "LD_PRELOAD=", "ls").isBlocked(Choice.COMMAND_GRAMMAR);
     start("sh", "-c", "PATH=\"/tmp/x\" ls").sends("query name", "/tmp/x").writes("sh", "-c", "PATH=\"", "\" ls").isBlocked(Choice.COMMAND_GRAMMAR);

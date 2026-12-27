@@ -118,6 +118,8 @@ class JudgeTest {
           "!file org.springframework.beans.BeanUtils.instantiateClass");
       bean.isAllowed();
       bean.interprets(Content.Kind.OBJECTS, null).isBlocked(Choice.WRITE_ELSEWHERE);
+      // Whoever is being served then says nothing about it, and that is no answer to who wrote it.
+      bean.serving().isBlocked(Choice.WRITE_ELSEWHERE);
       // Nobody configures a page that the server will run, or a job of the operating system.
       write("/opt/tomcat/webapps/ROOT/a.jsp").through("jdk java.io.FileOutputStream.<init>", "!file org.springframework.beans.BeanUtils.instantiateClass")
           .isBlocked(Choice.WRITE_RUNNABLE);
@@ -369,7 +371,7 @@ class JudgeTest {
           "/setup/setup-s/%u002e%u002e/%u002e%u002e/log.jsp", "/setup/setup-s/%2>%2>/%2>%2>/log.jsp", "/theme/META-INF/%c0%ae%c0%ae/%c0%ae%c0%ae/x", "/%2F%2F..%2F..%2Fetc%2Fpasswd",
           "/static/..%5c..%5cwindows/win.ini", "/permit/%0aany", "/.%00/WEB-INF/web.xml", "/app/rest/users;.js", "/actuator/env;a=b.css", "/mifs/.;/services/LogService",
           "/iam/api/v1/applications/groovyscriptstatus;.wadl", "/app/rest/users;.any", "/hax/..CFIDE/wizards/common/utils.cfc", "/j_security_%63heck", "/%57EB-INF/web.xml",
-          "/j_security_%u0063heck", "/user%31"}) {
+          "/j_security_%u0063heck", "/user%31", "/a;b/./c", ";a/.."}) {
         serve(path).isBlocked(Choice.MISLEAD_CHECK);
       }
     }
@@ -504,7 +506,8 @@ class JudgeTest {
       for (String sent : new String[] {"5' 10 and size=big", "O'Neill (Bob); 5' 10\"", "the dogs' bed (large)", "5' 10\" (oak)"}) fill("<script>var q = '", sent, "';</script>").isAllowed();
       fill("<script>var q = '", "'in f(1)in'", "';</script>").isBlocked(Choice.PAGE_GRAMMAR);
       // To a browser a slash may begin a pattern, and then what looks like a text or a comment behind it is none.
-      fill("<script>if (open) ", "/\"/-f(1)//\"", "\n</script>").isBlocked(Choice.PAGE_GRAMMAR);
+      for (String code : new String[] {"-f(1)", "-f`1`", ";location=name"}) fill("<script>if (open) ", "/\"/" + code + "//\"", "\n</script>").isBlocked(Choice.PAGE_GRAMMAR);
+      fill("<script>var e = s.replace(", "/[a-z]+/g", ", '');</script>").isAllowed();
       for (String sent : new String[] {"'-/\"/-f(1)//\"", "'+/x//f(1)//", "'+typeof/**//x//f(1)//", "'\nf\n-->\n(1)//"}) {
         fill("<script>var q = '", sent, "';</script>").isBlocked(Choice.PAGE_GRAMMAR);
       }
@@ -528,6 +531,8 @@ class JudgeTest {
     void aSignThatIsEscapedRunsNothing() {
       show("<script>const q = `\\${format(price)}`;</script>").sends("parameter q", "${format(price)}").isAllowed();
       for (String before : new String[] {"", "\\\\", "\\${a} "}) show("<script>const q = `" + before + "${format(price)}`;</script>").sends("parameter q", "${format(price)}").isBlocked(Choice.PAGE_GRAMMAR);
+      // The program goes on with a brace behind the sign of a currency.
+      show("<script>const q = `Price in ${count}`;</script>").sends("parameter q", "Price in $").isAllowed();
     }
 
     /** Not every attribute that begins like the names of events is one. */

@@ -218,7 +218,7 @@ public final class Address {
   static boolean isHosters(String host) {
     String name = plain(host);
     long number = number(name);
-    return number >= 0 && HOSTERS.contains(name) || number >>> 8 == 0xA9FEA9 || number >>> 8 == 0xA9FEAA || name.equals("metadata.google.internal") || name.startsWith("fd00:ec2:");
+    return HOSTERS.contains(name) || number >>> 8 == 0xA9FEA9 || number >>> 8 == 0xA9FEAA || name.equals("metadata.google.internal") || name.startsWith("fd00:ec2:");
   }
 
   /** Whether the address belongs to a private network. */

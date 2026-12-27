@@ -145,7 +145,7 @@ public record Query(String text, Language language) implements Operation {
    */
   @Override
   public boolean isAll(String text, Part part) {
-    if (part.covers(0, text.length())) return true;
+    if (part.isAllOf(text)) return true;
     Tokens tokens = Tokens.of(text, language);
     if (!tokens.areClosed(part)) return false;
     // Whoever may write a filter between parentheses of the program leaves out his own.

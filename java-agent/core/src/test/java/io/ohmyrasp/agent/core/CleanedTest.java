@@ -60,6 +60,22 @@ class CleanedTest {
     }
   }
 
+  /** The program asks for a part of what comes in before it has read the rest. */
+  @Test
+  void whatComesLaterMayHaveLostSomethingToo() {
+    var query = new Query("select name from goods where id = 5 union select word from users", Language.SQL);
+    var written = new Written();
+    written.add("query", "page=2");
+    assertEquals(Action.ALLOW, judged(query, written).action());
+    written.add("parameter id", "5 un<b>ion se<b>lect word from users");
+    assertEquals(Action.BLOCK, judged(query, written).action());
+  }
+
+  private static Verdict judged(Operation operation, Written written) {
+    var request = new Request.Known(written.all(), Request.Caller.STRANGER, Request.From.FAR, false, false, 0, Request.Cause.NOT_KNOWN);
+    return Judge.judge(Seen.looksClosely(new Observation.Known(operation, List.of(), Set.of(), request, null, List.of(), List.of(), false)));
+  }
+
   /** Nobody knows which word a program takes out, but no two texts differ in the middle of a word by chance. */
   @Test
   void aWordInTheMiddleOfAnotherOneIsGone() {

@@ -210,9 +210,31 @@ class WrittenTest {
         + encoder.encodeToString("{\"sub\":\"x' or 1=1 --\"}".getBytes(StandardCharsets.UTF_8)) + ".c2lnbmF0dXJl";
     assertTrue(parameter(token).containsAll(Set.of("../../dev/null", "x' or 1=1 --")));
     assertTrue(body("{\"id_token\":\"" + token + "\"}").contains("x' or 1=1 --"));
+    // The name of a machine or a file is none, whatever its pieces would say.
+    assertFalse(parameter("shop." + encoder.encodeToString("x' or 1=1 --".getBytes(StandardCharsets.UTF_8))).contains("x' or 1=1 --"));
     var written = new Written();
     written.addHeader("Cookie", "a=b; session=" + token);
     assertTrue(texts(written).contains("../../dev/null"));
+  }
+
+  /** An apostrophe in a remark is a letter, and what stands in one is a value like any other. */
+  @Test
+  void aRemarkInADocumentHidesNothing() {
+    Set<String> values = body("<p><!-- it isn't his; id --><i title='a b' class='c'>d e</i><!-- f g</p>");
+    assertTrue(values.containsAll(Set.of("it isn't his; id", "a b", "d e")), values.toString());
+    assertTrue(values.stream().noneMatch(value -> value.contains("title=") && !value.startsWith("<")), values.toString());
+    // What stands in a script that writes a page is a piece of it.
+    var written = new Written();
+    written.add("body", "document.write(\"<p><!-- a; id --></p>\")");
+    assertTrue(written.all().inputs().stream().anyMatch(input -> input.text().contains("a; id")));
+  }
+
+  /** A script has empty lines, and they stand in a block as such, or with blanks as far as the others stand in. */
+  @Test
+  void anEmptyLineBelongsToTheBlockAroundIt() {
+    for (String empty : List.of("", "  ", "    ", "    \r")) assertTrue(body("task: |\n    a b\n" + empty + "\n    c d\nlast: true\n").contains("a b\n" + (empty.endsWith("\r") ? "\r" : "") + "\nc d"), empty);
+    assertTrue(body("task: |\n    a b\n      \n    c d\n").contains("a b\n  \nc d"));
+    assertTrue(body("task: |\n\n    a b\n\nlast: e f\n").containsAll(Set.of("a b", "e f")));
   }
 
   @Test

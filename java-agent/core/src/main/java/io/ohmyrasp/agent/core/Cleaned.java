@@ -41,6 +41,7 @@ final class Cleaned {
   /**
    * A value from its first word to its last, and the signs around them from {@code first} to {@code last}.
    *
+   * @param origin where it was taken from: the number of a text, and where in it
    * @param tail from where on a program may cut the value off at any sign, as it does with the end of a file's name
    * @param second its second letter, or a blank when nobody knows which one is left there: a sign stands there, or a word begins inside of
    *     itself, as in {@code sselectelect}
@@ -49,39 +50,47 @@ final class Cleaned {
    * @param asks for each language whether the whole of it asks for anything, once somebody wanted to know: one bit for that and one for
    *     the answer. Several threads may write there, and then the worst that happens is that it is worked out twice
    */
-  private record Value(Input source, int first, int from, int tail, int to, int last, char second, boolean isCut, char blank, long[] asks) {}
+  private record Value(Input source, int[] origin, int first, int from, int tail, int to, int last, char second, boolean isCut, char blank, long[] asks) {}
 
   /** Where the rest of a value ends in the text of the operation, and where it did in the value. */
   private record End(int here, int there) {}
 
+  private final Index sent;
   /** The values by their first two letters. */
   private final Map<Integer, List<Value>> values = new HashMap<>();
   /** One bit for each of these letters. Most words begin with another one, and that has to take no time. */
   private long letters;
+
+  Cleaned(Index sent) {
+    this.sent = sent;
+  }
+
   /**
    * Adds what stands in the text of {@code source} from {@code first} to {@code last}, as it is and without tags.
    *
    * @param isDocument whether what is in there also stands there by itself, so that nobody has to cut it
+   * @param number the number of the text
    */
-  void add(Input source, int first, int last, boolean isDocument) {
-    addFields(source, first, last, isDocument);
+  void add(Input source, int first, int last, boolean isDocument, int number) {
+    var origin = new int[] {number, first, last};
+    addFields(source, origin, first, last, isDocument);
     String text = source.text().substring(first, last);
     // What begins behind the last end of one is no tag.
     int end = text.lastIndexOf('>') + 1;
     if (end == 0) return;
     // Some leave a blank there, and any sign may be gone as well.
     String rest = TAG.matcher(text.substring(0, end)).replaceAll(" ") + text.substring(end);
-    addFields(new Input(source.place(), rest), 0, rest.length(), isDocument);
+    addFields(new Input(source.place(), rest), origin, 0, rest.length(), isDocument);
   }
 
   /** Whoever reads an address takes the values out of it first. */
-  private void addFields(Input source, int first, int last, boolean isDocument) {
+  private void addFields(Input source, int[] origin, int first, int last, boolean isDocument) {
     Matcher field = FIELD.matcher(source.text()).region(first, last);
-    if (!field.lookingAt()) addWords(source, first, last, isDocument);
-    else do addWords(source, field.start(1), field.end(1), isDocument); while (field.find());
+    if (!field.lookingAt()) addWords(source, origin, first, last, isDocument);
+    else do addWords(source, origin, field.start(1), field.end(1), isDocument); while (field.find());
   }
 
-  private void addWords(Input source, int first, int last, boolean isDocument) {
+  private void addWords(Input source, int[] origin, int first, int last, boolean isDocument) {
     String text = source.text();
     int from = first;
     int to = last;
@@ -93,10 +102,10 @@ final class Cleaned {
     char blank = words.contains(" ") ? ' ' : '+';
     int tail = to;
     while (tail != from && to - tail < MOST_TAKEN && text.charAt(tail - 1) != blank) tail--;
-    add(new Value(source, first, from, tail, to, last, second(text, from), false, blank, new long[1]));
+    add(new Value(source, origin, first, from, tail, to, last, second(text, from), false, blank, new long[1]));
     if (isDocument || Written.countWords(words.replace(blank, ' '), 0, to - from) < 2) return;
     Matcher sign = DIVIDES.matcher(text).region(from, from + Math.min((words + blank).indexOf(blank), MOST_TAKEN));
-    while (sign.find()) add(new Value(source, sign.start(1), sign.end(), tail, to, last, second(text, sign.end()), true, blank, new long[1]));
+    while (sign.find()) add(new Value(source, origin, sign.start(1), sign.end(), tail, to, last, second(text, sign.end()), true, blank, new long[1]));
   }
 
   private void add(Value value) {
@@ -125,12 +134,14 @@ final class Cleaned {
   }
 
   /** One search for what is left of the values in {@code text}. Several threads may search at the same time. */
-  private static final class Search {
+  private final class Search {
     private final String text;
     private final Query query;
     private final Found found;
     /** The steps that are left. */
     private long left = MOST_STEPS;
+    /** How far what stands in the text as it was sent reaches there, by where it was sent. */
+    private final Map<List<Integer>, int[]> unchanged = new HashMap<>();
 
     Search(String text, Query query, Found found) {
       this.text = text;
@@ -151,8 +162,25 @@ final class Cleaned {
         if (end == null || query != null && !asks(value, end.there)) continue;
         int to = end.here;
         for (int behind = value.to; to < text.length() && behind < value.last; behind++) if (text.charAt(to) == sent.charAt(behind)) to++;
-        found.at(new Input(value.source.place(), text.substring(begin, to)), begin, to);
+        left -= text.length();
+        if (!isUnchanged(begin, to, value.origin)) found.at(new Input(value.source.place(), text.substring(begin, to)), begin, to);
       }
+    }
+
+    /**
+     * Whether what stands there is a piece of something that stands there as it was sent. Then the program made no other form of it. The
+     * {@code 20} in {@code like '%20%'} is no blank.
+     */
+    private boolean isUnchanged(int begin, int end, int[] origin) {
+      int[] root = sent.root(origin);
+      int[] reach = unchanged.computeIfAbsent(List.of(root[0], root[1], root[2]), key -> {
+        left -= VALUE * (text.length() + root[2] - root[1]);
+        return sent.reach(text, root);
+      });
+      // Blanks at the ends are nobody's.
+      String rest = text.substring(begin, end).trim();
+      int from = text.indexOf(rest, begin);
+      return reach[from] >= from + rest.length();
     }
 
     /**

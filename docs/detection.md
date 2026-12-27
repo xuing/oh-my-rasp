@@ -101,7 +101,7 @@ Some products exist to do what would be an attack elsewhere: a database console 
 | `query_grammar` | the question stands in a template that a logged-in user sent, as in the preview of a wiki page. |
 | `write_code`, `run_script` | a template came in an earlier request that was already answered, and its sender is not known to be logged out. Products keep the templates that people write, for mails and pages, and fill them in later for others. |
 | `query_grammar` | a logged-in user looks for `jo*` in a directory. Anybody else could log in as `*` that way, so it is blocked. |
-| `write_runnable` | a logged-in user edits a page and sends all of it, and the program's own code knows how the names of pages end. When the program puts his text into a page of its own, code in that text, such as `<% %>` or `${}`, is blocked. |
+| `write_runnable` | a logged-in user edits a page and sends all of it, and the program's own code knows how the names of pages end. When the program puts a text into a page of its own, code in that text, such as `<% %>` or `${}`, is blocked. |
 | `read_elsewhere`, `write_elsewhere` | the agent cannot tell whether the client is logged in, and it gives the **whole** path to an ordinary file. For a logged-in user that passes without a record, unless it puts code in place. Somebody who is known not to be logged in is blocked. A path with `../`, or a place of the operating system, is blocked for everybody. |
 | `read_private` | a logged-in user reads by its whole path what the program itself wrote and keeps for itself. |
 | `read_memory` | the client is in the same private network. For a user who is logged in it passes without a record, and so it does when the program writes its memory down by itself. |

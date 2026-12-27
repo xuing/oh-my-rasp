@@ -59,7 +59,7 @@ public record Evaluate(String text, Language language) implements Operation {
    */
   @Override
   public boolean isAll(String text, Part part) {
-    if (part.covers(0, text.length())) return true;
+    if (part.isAllOf(text)) return true;
     int line = text.lastIndexOf('\n', part.from() - 1) + 1;
     boolean isImport = IMPORT.matcher(text).region(line, part.from()).matches();
     if (language.use != Use.LINES || !(isImport ? new Part(part.author(), line, part.to(), null, null) : part).isLinesOf(text)) return false;
@@ -147,7 +147,7 @@ public record Evaluate(String text, Language language) implements Operation {
       // Many programs begin with the same imports, and these run nothing.
       case ';' -> part.covers(token.from(), after.to()) && !tokens.is(after, "import");
       // A page that is asked for with size=20 did not write the size=20 of a script.
-      case '=' -> !tokens.isComparison(token.from()) && part.covers(before.from(), token.to()) && (part.covers(0, text.length()) || !isPlain(tokens, i - 1));
+      case '=' -> !tokens.isComparison(token.from()) && part.covers(before.from(), token.to()) && (part.isAllOf(text) || !isPlain(tokens, i - 1));
       default -> false;
     };
   }

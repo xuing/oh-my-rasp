@@ -57,23 +57,23 @@ record PageScript(Tokens tokens, Part part) {
         && (before.kind() == Kind.WORD || ")]}.".indexOf(sign(before)) >= 0) && !(isSearch && sign == '(' && sign(after) == ')');
     if (token.kind() == Kind.WORD) return (tokens.is(token, "new") && !isSearch || tokens.isOneOf(i, List.of("import", "export"))) && part.covers(token.from(), after.to());
     // There may be code in a text between backquotes.
-    if (token.kind() != Kind.SYMBOL) return isCall || sign == '`' && hasCode(token, Math.max(token.from(), part.from()), Math.min(token.to(), part.to()));
+    if (token.kind() != Kind.SYMBOL) return isCall || sign == '`' && hasCode(Math.max(token.from(), part.from()), Math.min(token.to(), part.to()));
     return switch (sign) {
       case '(' -> isCall;
       case '@', '#', ';' -> part.covers(token.from(), after.to());
-      case '=' -> i > 0 && !tokens.isComparison(token.from()) && part.covers(before.from(), token.to()) && (part.covers(0, tokens.text().length()) || !tokens.isName(i - 1)
+      case '=' -> i > 0 && !tokens.isComparison(token.from()) && part.covers(before.from(), token.to()) && (part.isAllOf(tokens.text()) || !tokens.isName(i - 1)
           || part.covers(token.from(), after.from() + 1) && !(isSearch && isLookedFor(i, first, after)));
       default -> false;
     };
   }
 
   /** Whether code begins in that stretch of a text between backquotes. A backslash takes away what the sign behind it means. */
-  private boolean hasCode(Token literal, int from, int to) {
+  private boolean hasCode(int from, int to) {
     String text = tokens.text();
     for (int at = from; at + 1 < to; at++) {
       if (!text.startsWith("${", at)) continue;
       int before = at;
-      while (before > literal.from() && text.charAt(before - 1) == '\\') before--;
+      while (text.charAt(before - 1) == '\\') before--;
       if ((at - before) % 2 == 0) return true;
     }
     return false;

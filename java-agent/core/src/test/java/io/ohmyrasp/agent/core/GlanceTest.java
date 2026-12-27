@@ -67,14 +67,14 @@ class GlanceTest {
     WAYS.put("quotes in the middle", text -> each(text, c -> c == 'o' || c == '0' ? c + "\"\"" : String.valueOf(c)));
     WAYS.put("one quote in the middle", text -> text.replaceFirst("o", "o'"));
     WAYS.put("large", text -> text.toUpperCase());
-    WAYS.put("with letters that become ordinary ones", text -> text.replace('k', '\u212A').replace('s', '\u017F'));
+    WAYS.put("with letters that become ordinary ones", text -> text.replace('k', '\u212A').replace('s', '\u017F').replace('i', '\u0131'));
     WAYS.put("wide", text -> each(text, c -> c > ' ' && c < 127 ? String.valueOf((char) (c + 0xFEE0)) : String.valueOf(c)));
     WAYS.put("other digits and dots", text -> each(text, c -> c >= '1' && c <= '9' ? String.valueOf((char) ('①' + c - '1')) : c == '.' ? "。" : String.valueOf(c)));
     WAYS.put("in two parts", text -> "<![CDATA[" + text.substring(0, text.length() / 2) + "]]><![CDATA[" + text.substring(text.length() / 2) + "]]>");
     WAYS.put("one number", text -> text.replace("10.0.0.7", "167772167"));
     WAYS.put("another number", text -> text.replace("10.0.0.7", "0x0A.7"));
     WAYS.put("in groups", text -> text.replace("10.0.0.7", "[::ffff:a00:7]"));
-    WAYS.put("in all eight groups", text -> text.replace("10.0.0.7", "[0:0:0:0:0:ffff:a00:7]"));
+    WAYS.put("in all eight groups", text -> text.replace("10.0.0.7", "[0:0:0:0:0:FFFF:A00:7]"));
   }
 
   private static String each(String text, Function<Character, String> way) {
@@ -105,6 +105,8 @@ class GlanceTest {
     Index index = written.all();
     var found = index.inputs().stream().flatMap(input -> NAME.matcher(input.text()).results()).map(MatchResult::group).collect(Collectors.toSet());
     var missed = NAME.matcher(Index.fold(said)).results().map(MatchResult::group).filter(name -> found.contains(name) && !glance.mayName(name)).collect(Collectors.toCollection(ArrayList::new));
+    // An address in numbers is a name, and may be written in another way there.
+    if (!said.contains("10.0.0.") && index.inputs().stream().anyMatch(input -> input.text().contains(Index.fold(said))) && !glance.mayHold(said)) missed.add("all of it");
     if (index.goesUp() && !index.glance(Glance.For.PATHS).mayGoUp()) missed.add("a step up");
     if (index.namesFiles() && !index.glance(Glance.For.PATHS).mayNameFiles()) missed.add("a path");
     if (index.mayRun() && !index.glance(Glance.For.SCRIPTS).mayRun()) missed.add("a script");
@@ -139,8 +141,44 @@ class GlanceTest {
   void everyWordIsSeenHoweverItIsWritten() {
     for (String said : SAID) WAYS.forEach((way, inner) -> assertEquals(List.of(), missed(said, "parameter url", inner.apply(said)), way));
     lookAtEachWay(23);
+  }
+
+  private static void isSeenByBoth(String name, String place, String text) {
+    var written = new Written();
+    written.add(place, text);
+    assertTrue(written.all().inputs().stream().anyMatch(input -> NAME.matcher(input.text()).results().anyMatch(found -> found.group().equals(name))), "the whole reading of " + text);
+    assertEquals(List.of(), missed(name, place, text), text);
+  }
+
+  /** Each of these is read in a way of its own. */
+  @Test
+  void whatIsHardToReadIsSeenByBoth() {
+    String name = "stock.internal";
     // The first letter or two of a text between programs may say how long it is.
-    for (String length : List.of("", "\u000e", "x", "xy")) assertEquals(List.of(), missed("stock.internal", "message", length + "stock.internal"), length);
+    for (String length : List.of("", "\u000e", "x", "xy")) isSeenByBoth(name, "message", length + "stock.internal/a b");
+    // A semicolon ends the number of a letter, or a step of the path.
+    isSeenByBoth("shop.xml", "path", "a=b;c=&#x2e&#x2e&#x2f&#x63;&#x6f&#x6e&#x66;&#x2f&#x73&#x68&#x6f&#x70&#x2e&#x78&#x6d&#x6c;d=e");
+    // Quotes stand within a name.
+    isSeenByBoth(name, "parameter q", "a sto\"'\"ck.internal b");
+    // A blank or a sign stands within or before a text in Base64, and one that ends with a sign may be short.
+    isSeenByBoth(name, "parameter q", "c3RvY2su aW50ZXJu YWw=");
+    isSeenByBoth(name, "query", "+c3RvY2suaW50ZXJuYWw=");
+    isSeenByBoth("ab", "parameter q", "YWI=");
+    // One byte in eight may be none that a text has, and a letter may take four.
+    isSeenByBoth(name, "parameter q", Base64.getEncoder().encodeToString(bytes("\0\0" + name)));
+    isSeenByBoth(name, "parameter q", Base64.getEncoder().encodeToString(bytes("\ud83d\ude00".repeat(30) + ' ' + name)));
+    isSeenByBoth(name, "parameter q", Base64.getEncoder().encodeToString(bytes(name + " and so on".repeat(60))));
+  }
+
+  /** Any character may stand anywhere, those included that are the first ones of another alphabet. */
+  @Test
+  void noCharacterIsTooMuchForIt() {
+    for (char c = 0; c < 0x300; c++) {
+      for (String text : List.of("" + c, "ab" + c, c + "ab", "YWJj" + c + "YWJj", "a'" + c + "b", "http://a" + c + "b/")) {
+        for (Glance.For sought : Glance.For.values()) new Glance(sought).add("body", text);
+        for (String place : List.of("parameter q", "path", "message")) assertEquals(List.of(), missed("ab", place, text), (int) c + " in " + place);
+      }
+    }
   }
 
   /** The mutation check leaves out what takes this long. */
@@ -164,6 +202,14 @@ class GlanceTest {
         assertEquals(!Request.Input.isOfReturn(name), glance.mayChoose(said), name);
       }
     });
+    // There is room for so many, and another one may have been in that place before.
+    String first = "goods.internal";
+    String second = IntStream.range(0, 100_000).mapToObj(i -> "stock" + i + ".internal").filter(value -> place(value) == place(first)).findFirst().orElseThrow();
+    for (String value : List.of(first, second, first)) {
+      var glance = new Glance(Glance.For.WORDS);
+      glance.addHeader("x-shop", value);
+      for (String asked : List.of(first, second)) assertEquals(asked.equals(value), glance.mayName(asked), asked);
+    }
     var paths = new Glance(Glance.For.PATHS);
     paths.addHeader("x-file", "../a");
     paths.addHeader("x-file", null);
@@ -171,6 +217,10 @@ class GlanceTest {
     var scripts = new Glance(Glance.For.SCRIPTS);
     scripts.addHeader("x-page", "<script>alert(1)</script>");
     assertFalse(scripts.mayRun());
+  }
+
+  private static int place(String value) {
+    return Hash.mark(Hash.of(value, 0, value.length())) & Glance.HEADERS.length - 1;
   }
 
   /** For which places it is enough to know the words of a request. */

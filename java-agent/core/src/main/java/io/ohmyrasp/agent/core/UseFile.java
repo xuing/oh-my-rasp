@@ -151,7 +151,7 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
   }
 
   private Choice decidedInCode(Part part) {
-    boolean isWhole = part.covers(0, content.length());
+    boolean isWhole = part.isAllOf(content);
     // Anybody may hand in a script to keep. That matters when it is started. Nobody may add to the program's own.
     if (isWhole && !isPage()) return null;
     if (language() instanceof Language language) return new Evaluate(content, language).decidedBy(0, part);
@@ -166,7 +166,7 @@ public record UseFile(String path, Use use, Kept kept, String content) implement
   /** People who write scripts type them, and the program puts lines of its own around that. A page is the program's as a whole. */
   @Override
   public boolean isAll(String text, Part part) {
-    return isPage() ? part.covers(0, text.length()) : Commands.isWhole(text, language(), part);
+    return isPage() ? part.isAllOf(text) : Commands.isWhole(text, language(), part);
   }
 
   /** Whether the part is the end of the page's name, with more than its suffix. A page that is asked for may only have to be made again. */

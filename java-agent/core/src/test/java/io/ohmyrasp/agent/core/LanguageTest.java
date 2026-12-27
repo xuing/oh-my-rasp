@@ -19,9 +19,9 @@ import org.junit.jupiter.api.Test;
 /** What a quote, a comment and a name are. Each language has its own answer, and what does nothing in one is an attack in another. */
 class LanguageTest {
 
-  /** {@code text} as an expression, as a script and as a class in Java. */
+  /** {@code text} as an expression, as a script, as one for a browser or a server, and as a class in Java. */
   private static List<Seen> code(String text) {
-    return List.of(evaluate(text), script(text), compile(text));
+    return List.of(evaluate(text), script(text), evaluate(Language.JAVASCRIPT, text), compile(text));
   }
 
   /** The client sent what stands between {@code before} and {@code behind}. */
@@ -172,6 +172,12 @@ class LanguageTest {
     start("sh", "-c", "cat /srv/shop#1/a.txt; id").sends("form file", "a.txt; id").isBlocked(Choice.COMMAND_GRAMMAR);
     start("sh", "-c", "cp /*.txt a; id").sends("form directory", "a; id").isBlocked(Choice.COMMAND_GRAMMAR);
     start("cmd", "/c", "copy /*.txt a & whoami").sends("form directory", "a & whoami").isBlocked(Choice.COMMAND_GRAMMAR);
+  }
+
+  /** Whoever may write a script may write a line of one. */
+  @Test
+  void anEngineForTheScriptsOfBrowsersIsOneForScripts() {
+    for (Language language : List.of(Language.SCRIPT, Language.JAVASCRIPT)) evaluate(language, "var a = 1;\nrun(2);\nshow(a);").sends("form script", "run(2);").byUser().isRecorded(Choice.WRITE_CODE);
   }
 
   @Test

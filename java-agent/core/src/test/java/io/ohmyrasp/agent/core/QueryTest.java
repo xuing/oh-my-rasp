@@ -136,6 +136,20 @@ class QueryTest {
     }
   }
 
+  /** The database reads what somebody typed, and not what it would be in an address or without its tags. */
+  @Test
+  void aTypedStatementIsWhatItSays() {
+    for (String typed : new String[] {"select * from goods where name like '%5%' and (a = 1 or name like '%20%')", "select count(*) from goods where name like concat(concat('%', ?), '%')", "select * from goods where (price < 5 or size > 3)", "purge goods \n", "\n line 1; line 2;\n"}) {
+      sql(typed).sends("form sql", typed).byUser().isRecorded(Choice.QUERY_GRAMMAR);
+    }
+    // What the program made another form of is not there as it was sent.
+    for (String sent : new String[] {"5%20or%201=1", "5 <b>or</b> 1=1"}) {
+      String read = sent.contains("%") ? "5 or 1=1" : "5 or 1=1";
+      sql("select name from goods where id = " + read).sends("form id", sent).writes("select name from goods where id = ").byUser().isBlocked(Choice.QUERY_GRAMMAR);
+      sql("select '" + sent + "', name from goods where id = " + read).sends("form id", sent).writes("select '", "', name from goods where id = ").byUser().isBlocked(Choice.QUERY_GRAMMAR);
+    }
+  }
+
   /** People paste a list of numbers out of another program into a report that runs each day. */
   @Test
   void aLongStatementMayHavePlacesToo() {

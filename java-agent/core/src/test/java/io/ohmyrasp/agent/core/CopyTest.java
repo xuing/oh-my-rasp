@@ -66,6 +66,15 @@ class CopyTest {
   }
 
   /** People try a script in the browser, and then they put it where the product finds it, with a line more or less. */
+  /** Hardly two signs stand side by side in both, and yet it is the same script. */
+  @Test
+  void aProgramMayWriteEveryBlankAnew() {
+    String sent = "a=b(goods);\nc.d(goods);\ne=f(goods);\ng.h(goods);";
+    String made = "a = b (goods) ;\nc . d (goods) ;\ne = f (goods) ;\ng . h (goods) ;";
+    Seen.script(made).sends("body", sent).byStranger().isBlocked(Choice.WRITE_CODE);
+    Seen.script(made).sends("body", "e=f(goods) is what I need").byStranger().isAllowed();
+  }
+
   @Test
   void aScriptMayHaveChangedSinceSomebodySentIt() {
     String script = lines(FIRST);

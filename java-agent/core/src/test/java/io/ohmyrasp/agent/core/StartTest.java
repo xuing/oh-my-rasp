@@ -401,10 +401,12 @@ class StartTest {
   void whoeverWroteTheBeginningOfAScriptMayNotAnswerForAnother() {
     for (String header : List.of("#!/bin/bash\n", "#!/usr/bin/env bash\n")) {
       write("/tmp/3-4.sh", header + "echo one; ls").sends("form script", header + "echo two; ls").isAllowed();
-      write("/tmp/3-4.sh", header + "echo \"hello from the shop, one\"\n").sends("form script", header + "echo \"hello from the shop, $1 & $2\"").byUser().isRecorded(Choice.WRITE_CODE);
+      write("/tmp/3-4.sh", header + "echo \"hello from the shop, one\"\n").sends("form script", header + "echo \"hello from the shop, $1 & $2\"").byUser().isAllowed();
+      write("/tmp/3-4.sh", header + "echo \"hello from the shop, one\"\nls /srv\n").sends("form script", header + "echo \"hello from the shop, $1 & $2\"").byUser().isRecorded(Choice.WRITE_CODE);
     }
     // It is his script in which the program filled something in.
-    write("/tmp/3-4.sh", "echo 9 pots\nls -la | sort\n").sends("form script", "echo @option.size@ pots\nls -la | sort").byUser().isRecorded(Choice.WRITE_CODE);
+    write("/tmp/3-4.sh", "echo 9 pots\nls -la | sort\n").sends("form script", "echo @option.size@ pots\nls -la | sort").byUser().isAllowed();
+    write("/tmp/3-4.sh", "cd /srv\necho 9 pots\nls -la | sort\n").sends("form script", "echo @option.size@ pots\nls -la | sort").byUser().isRecorded(Choice.WRITE_CODE);
     write("/tmp/3-4.sh", "echo 9 pots\nls -la | sort\n").sends("form size", " pots\nls -la | sort").byUser().isBlocked(Choice.WRITE_CODE);
   }
 

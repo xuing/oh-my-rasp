@@ -184,8 +184,8 @@ class IndexTest {
   @Test
   void whatWasSentIsKeptLetterByLetter() {
     index.add("query q", "C:\\Data%20\u00C4");
-    index.add(0, "c:/data \u00e4", true);
-    assertEquals(List.of(new Input("query q", "C:\\Data%20\u00C4")), index.sent());
+    index.add(0, 0, 12, "c:/data \u00e4", true);
+    assertEquals(List.of(new Input("query q", "C:\\Data%20\u00C4")), List.copyOf(index.sent()));
   }
 
   @Test

@@ -27,7 +27,7 @@ public final class Written implements Taker {
   private static final Pattern JSON = Pattern.compile("(?:\\[\\s*+)*+\\{\\s*+(?:[\"'}]|[\\w$-]++\\s*+:[\\s\"'{\\[\\d-])"
       + "|\\[[\\[\\s]*+(?:[\"'\\]\\d-]|(?:true|false|null)\\b)|\"(?:[^\"\\\\]++|\\\\.|\"\")*+\"\\s*+(?:$|[,;:])", Pattern.DOTALL);
   /** A line of YAML with the name of a setting at the left, or an item, a comment or something that belongs to the line above. */
-  private static final Pattern LINE = Pattern.compile("(?:(?:-[ \\t]++)*+([\\w\\p{L}\\p{N}.\"'/$-]++[ \\t]*+:)(?=\\s|$)|-[ \\t]|-{3}|\\.{3}|#|[ \\t]|(?=\\r?\\n)).*+(?:\\n|$)|-(?:\\n|$)");
+  private static final Pattern LINE = Pattern.compile("(?:(?:-[ \\t]++)*+([\\w\\p{L}\\p{N}.\"'/$-]++[ \\t]*+:)(?=\\s|$)|-[ \\t]|-{3}|\\.{3}|#|[ \\t]|(?=\\r?\\n))[^\\n]*+(?:\\n|$)|-\\r?(?:\\n|$)");
   /** What stands in such a line in front of the value: the distance, dashes and a name. */
   private static final Pattern SETTING = Pattern.compile("([ \\t]*+)(?:-[ \\t]++)*+(?:[\\w\\p{L}\\p{N}.\"'/$-]++[ \\t]*+:(?:[ \\t]++|$))?+");
   /** With this the query of an address begins, and a form as a browser sends it. */
@@ -144,7 +144,7 @@ public final class Written implements Taker {
 
   private void lookInto(String place, int number, String text, int from, int to, int depth, int decoded, boolean isOwn) {
     int kinds = Kinds.in(text, from, to);
-    if (!Kinds.isPlain(kinds) || Kinds.mayBeBase64(kinds) || Kinds.mayBeHost(kinds) || isToken(text, from, to)) waiting.add(new Piece(place, number, text, from, to, kinds, depth, decoded, isOwn));
+    if (!Kinds.isPlain(kinds) || Kinds.mayBeBase64(kinds) || Kinds.mayBeHost(kinds) || isToken(text, from)) waiting.add(new Piece(place, number, text, from, to, kinds, depth, decoded, isOwn));
   }
 
   // Taking it apart.
@@ -199,14 +199,12 @@ public final class Written implements Taker {
     if (piece.has(Kinds.BACKSLASH)) addDecoded(piece, Decoded.unicode(piece.value()));
     if (piece.has(Kinds.AMPERSAND)) addDecoded(piece, Decoded.entities(piece.value()));
     if (Kinds.mayBeBase64(piece.kinds)) addDecoded(piece, Decoded.base64(piece.value()));
-    if (isToken(piece.text, piece.from, piece.to)) for (String part : piece.value().split("\\.")) addDecoded(piece, Decoded.base64(part));
+    if (isToken(piece.text, piece.from)) for (String part : piece.value().split("\\.")) addDecoded(piece, Decoded.base64(part));
   }
 
-  /** Whether documents in Base64 begin here, with a dot between them. The first one begins with a brace and a quote. */
-  private static boolean isToken(String text, int from, int to) {
-    int dot = text.startsWith("eyJ", from) ? from : to;
-    while (dot < to && text.charAt(dot) != '.') dot++;
-    return dot < to;
+  /** Whether documents in Base64 may begin here, with a dot between them. The first one begins with a brace and a quote. */
+  private static boolean isToken(String text, int from) {
+    return text.startsWith("eyJ", from);
   }
 
   private void addDecoded(Piece piece, String text) {
@@ -222,7 +220,7 @@ public final class Written implements Taker {
 
   private int addForm(Piece piece, String text, boolean isOwn) {
     if (text.length() > room) return -1;
-    int number = index.add(piece.number, text, isOwn);
+    int number = index.add(piece.number, piece.from, piece.to, text, isOwn);
     if (number >= 0) room -= text.length();
     return number;
   }
@@ -383,14 +381,14 @@ public final class Written implements Taker {
     var block = new StringBuilder();
     int distance = 0;
     while (at < piece.to) {
-      int end = Math.min(piece.next('\n', at) + 1, piece.to);
+      int end = piece.next('\n', at);
       int first = at;
       while (first != end && piece.text.charAt(first) <= ' ') first++;
       // A line without text belongs to the block, however short it is.
       if (first != end && first - at <= outside) break;
       if (first != end && distance == 0) distance = first - at;
-      block.append(piece.text, Math.min(at + distance, first), end);
-      at = end;
+      block.append(piece.text, Math.min(at + distance, first), Math.min(end + 1, piece.to));
+      at = end + 1;
     }
     addForm(piece, block.toString(), piece.depth + 1, piece.decoded, piece.isOwn);
     return at;
@@ -409,6 +407,13 @@ public final class Written implements Taker {
       if (tag == piece.to) return;
       if (text.startsWith(VERBATIM, tag)) {
         at = addVerbatim(piece, tag);
+        continue;
+      }
+      // An apostrophe in a remark begins no value.
+      int remark = text.startsWith("<!--", tag) ? text.indexOf("-->", tag + 2) : -1;
+      if (remark > 0 && remark < piece.to) {
+        addTrimmed(piece, Math.min(tag + 4, remark), remark, piece.isOwn);
+        at = remark + 3;
         continue;
       }
       int close = addAttributes(piece, tag);

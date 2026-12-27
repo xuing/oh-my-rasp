@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -345,12 +346,28 @@ final class Seen {
     Request request = serving ? new Request.Known(sent(), caller, from, isAnswered, isCut, port, cause) : null;
     Verdict worst = null;
     for (Operation operation : operations) {
-      Verdict verdict = Judge.judge(new Observation.Known(operation, stack, silent, request, interpreted, literals, running, isUsual, isBrought));
+      var seen = new Observation.Known(operation, stack, silent, request, interpreted, literals, running, isUsual, isBrought);
+      Verdict verdict = Judge.judge(seen);
+      // What a glance decides, the judge decides as well when he looks closely.
+      assertEquals(told(Judge.judge(looksClosely(seen))), told(verdict), operation::toString);
       // The agent looks at a page only when these two say so.
       if (operation instanceof Show && verdict.action() != Action.ALLOW) assertTrue(sent().mayRun() && sent().mayShare(operation.texts().get(0)), "nobody looks at " + operation);
       if (worst == null || verdict.action().compareTo(worst.action()) > 0) worst = verdict;
     }
     return worst == null ? Verdict.NOTHING : worst;
+  }
+
+  private static String told(Verdict verdict) {
+    return verdict.action() + " " + verdict.choice() + " by " + verdict.author() + " in " + verdict.place();
+  }
+
+  /** The same when a glance at the request says nothing, so that it has to be taken apart. */
+  static Observation.Known looksClosely(Observation.Known seen) {
+    if (!(seen.request() instanceof Request.Known sent)) return seen;
+    var hidden = new Glance(Glance.For.WORDS);
+    hidden.hide();
+    Request request = (Request) Proxy.newProxyInstance(Request.class.getClassLoader(), new Class<?>[] {Request.class}, (proxy, method, arguments) -> method.getName().equals("glance") ? hidden : method.invoke(sent, arguments));
+    return new Observation.Known(seen.operation(), seen.stack(), seen.silent(), request, seen.content(), seen.literals(), seen.runningLiterals(), seen.isUsual(), seen.isBrought());
   }
 
   private Index sent() {

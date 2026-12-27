@@ -80,6 +80,12 @@ class AddressTest {
     }
   }
 
+  /** With four slashes it is another machine for Windows, and with two it is one for Java. */
+  @Test
+  void aPartOfADocumentOnAnotherMachineIsNotBesideIt() {
+    include("file:////stock/books/a.xml", "file://stock/books/book.xml").sends("body", "<include href='file:////stock/books/a.xml'/>").byStranger().isBlocked(Choice.READ_ELSEWHERE);
+  }
+
   @Test
   void aPageMayBeAskedForInEveryUsualWay() {
     for (String scheme : List.of("http", "HTTPS", "ws", "wss")) opens(scheme + "://example.com/news").isAllowed();

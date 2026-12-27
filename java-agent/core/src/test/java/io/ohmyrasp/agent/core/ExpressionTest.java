@@ -17,6 +17,7 @@ class ExpressionTest {
   void aComparisonIsAQuestion() {
     for (String sign : new String[] {"==", "!=", "<=", ">=", "=~", "~=", "<", ">"}) evaluate("age " + sign + " 18").sends("query filter", "age " + sign + " 18").isAllowed();
     for (String text : new String[] {"admin=true", "admin = true", "new int[9]"}) evaluate(text).sends("query filter", text).isBlocked(Choice.WRITE_CODE);
+    evaluate(" admin=true\n").sends("query filter", "admin=true").isBlocked(Choice.WRITE_CODE);
     // The last step of a path names something that belongs to the program.
     evaluate("find(user.admin=true)").sends("query filter", "user.admin=true").isBlocked(Choice.WRITE_CODE);
     evaluate("#vip=true, id != null").sends("query field", "vip=true, id").writes("#", " != null").isBlocked(Choice.WRITE_CODE);
@@ -256,7 +257,7 @@ class ExpressionTest {
   /** Parentheses hold a condition together, and only behind a name they are a call. */
   @Test
   void aConditionMayStandInParentheses() {
-    String sent = "@stock > 0 and (@lang = 'ja' or (@lang = 'en')) or (@pages mod (2) = 1)";
+    String sent = "@stock > 0 and (@lang = 'ja' or (@lang = 'en')) or (@pages mod (2) = 1 and @pages div (2) > 9)";
     path("//book[" + sent + "]").sends("query filter", sent).writes("//book[", "]").byStranger().isAllowed();
     path("//book[@stock > 0 and run(1)]").sends("query filter", "@stock > 0 and run(1)").writes("//book[", "]").byStranger().isBlocked(Choice.WRITE_CODE);
   }

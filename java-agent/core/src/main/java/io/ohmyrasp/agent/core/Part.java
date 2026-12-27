@@ -275,6 +275,11 @@ public record Part(Author author, int from, int to, String known, String place) 
     return known.regionMatches(at, word, 0, word.length()) && Operand.isWhole(known, at, word.length());
   }
 
+  /** Whether nothing but space stands beside this in {@code text}. */
+  boolean isAllOf(String text) {
+    return text.substring(0, from).isBlank() && text.substring(to).isBlank();
+  }
+
   /** Whether nothing but space stands beside this on its lines of {@code text}. */
   boolean isLinesOf(String text) {
     int end = text.charAt(to - 1) == '\n' ? to : text.indexOf('\n', to);

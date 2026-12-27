@@ -20,7 +20,7 @@ import org.junit.jupiter.api.Test;
  */
 class FormatTest {
   /** What else stands in the document. Names have apostrophes in them. */
-  private static final Map<String, UnaryOperator<String>> FORMATS = new LinkedHashMap<>();
+  static final Map<String, UnaryOperator<String>> FORMATS = new LinkedHashMap<>();
 
   static {
     FORMATS.put("JSON", text -> "{\"title\": \"Ann's teas\", \"text\": " + json(text) + ", \"size\": 5}");
@@ -34,6 +34,7 @@ class FormatTest {
     FORMATS.put("a field with the lines of Windows", text -> text.replace("\n", "\r\n"));
     FORMATS.put("a page", text -> "<p>Ann's <b class=\"x\">teas</b></p>\r\n<pre>" + xml(text).replace("\n", "\r\n") + "</pre>");
     FORMATS.put("a block of YAML", text -> "title: Ann's teas\ntext: |\n  " + text.replace("\n", "\n  ") + "\nlast: true\n");
+    FORMATS.put("a block of YAML with the lines of Windows", text -> "title: Ann's teas\r\nteas:\r\n-\r\n  text: |\r\n    " + text.replace("\n", "\r\n    ") + "\r\n  last: true\r\n");
     FORMATS.put("a block of YAML, further in", text -> "id: teas\ntasks:\n  - id: a\n    texts:\n      - |-\n        " + text.replace("\n", "\n        ").replace("\n        \n", "\n\n") + "\n    last: true\n");
     FORMATS.put("a block of YAML with empty lines", text -> "text: |\n\n    " + text.replace("\n", "\n    ").replace("\n    \n", "\n\n") + "\n\nlast: true\n");
     FORMATS.put("YAML with quotes", text -> "title: Ann's\ntext: " + json(text) + "\n");

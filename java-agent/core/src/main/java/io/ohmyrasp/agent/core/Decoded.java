@@ -162,7 +162,7 @@ final class Decoded {
 
   /** Whether {@code count} bytes that begin like this may be packed. Without a head the first bits say how, and two of the four ways are for text. */
   static boolean mayBePacked(int first, int second, int count) {
-    return count > 1 && (isGzip(first, second) || isZlib(first, second)) || count >= LEAST_PACKED && (first >> 1 & 3) % 3 != 0;
+    return isGzip(first, second) || isZlib(first, second) || count >= LEAST_PACKED && (first >> 1 & 3) % 3 != 0;
   }
 
   /**

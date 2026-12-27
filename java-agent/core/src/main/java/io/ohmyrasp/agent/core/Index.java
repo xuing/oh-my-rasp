@@ -8,8 +8,10 @@ import io.ohmyrasp.agent.core.Request.Input;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -105,10 +107,12 @@ public final class Index {
     for (char c = 0; c < FOLDED.length; c++) FOLDED[c] = c >= 'A' && c <= 'Z' ? (char) (c + 32) : c == '\\' ? '/' : c;
   }
 
-  /** What was sent, letter by letter. */
-  private final List<Input> sent = new ArrayList<>();
+  /** What was sent, letter by letter, by the number of the text. */
+  private final Map<Integer, Input> sent = new LinkedHashMap<>();
   /** The texts in one case. */
   private final List<Input> texts = new ArrayList<>();
+  /** Of what each of them is another form: the number of that text, and where in it. Null for those that were sent like this. */
+  private final List<int[]> origins = new ArrayList<>();
   /** What the client wrote, for each way to look at it that somebody asked for: first what tells most about him, and last the return addresses. */
   private final Map<Look, List<List<Input>>> sources = new ConcurrentHashMap<>();
   /** The values that he sent as such, for whoever asks what a program left of them, or null while nobody did. */
@@ -156,14 +160,14 @@ public final class Index {
    * @return its number, or -1 when it tells nothing new
    */
   int add(String place, String text) {
-    int number = add(place, text, true);
-    if (number >= 0) sent.add(new Input(place, text));
+    int number = add(place, text, true, null);
+    if (number >= 0) sent.put(number, new Input(place, text));
     return number;
   }
 
-  /** Adds a form that a program may give to something in text {@code number}. */
-  int add(int number, String form, boolean isOwn) {
-    return add(texts.get(number).place(), form, isOwn);
+  /** Adds a form that a program may give to what stands in text {@code number} from {@code from} to {@code to}. */
+  int add(int number, int from, int to, String form, boolean isOwn) {
+    return add(texts.get(number).place(), form, isOwn, new int[] {number, from, to});
   }
 
   /** As much of a text as there is room for. */
@@ -171,16 +175,18 @@ public final class Index {
     return text.length() > LONGEST ? text.substring(0, LONGEST) : text;
   }
 
-  private int add(String place, String text, boolean isOwn) {
+  private int add(String place, String text, boolean isOwn, int[] origin) {
     int number = texts.size();
     if (number == MOST) return -1;
     var input = new Input(place, fold(kept(text)));
     texts.add(input);
+    origins.add(origin);
     if (add(number, 0, input.text().length(), isOwn)) {
       characters += input.text().length();
       return number;
     }
     texts.remove(number);
+    origins.remove(number);
     return -1;
   }
 
@@ -279,7 +285,7 @@ public final class Index {
   /** What was added can be found from now on. While somebody searches, nothing may be added. */
   public Index ready() {
     for (int value = fresh.nextSetBit(0); value >= 0; value = fresh.nextSetBit(value + 1)) {
-      if (cleaned != null && own.get(value)) addTo(cleaned, value);
+      if (cleaned != null && isSent(value)) addTo(cleaned, value);
       for (Map.Entry<Look, List<List<Input>>> each : sources.entrySet()) addTo(each.getValue(), each.getKey(), value);
     }
     if (!fresh.isEmpty()) Arrays.fill(glances, null);
@@ -326,13 +332,13 @@ public final class Index {
     Glance known = glances[sought.ordinal()];
     if (known != null) return known;
     known = new Glance(sought);
-    for (Input input : sent) known.add(input.place(), input.text());
+    for (Input input : sent.values()) known.add(input.place(), input.text());
     return glances[sought.ordinal()] = known;
   }
 
   /** What was sent, letter by letter, so that all of this can be made again. */
-  public List<Input> sent() {
-    return sent;
+  public Collection<Input> sent() {
+    return sent.values();
   }
 
   /** Every value, the texts themselves among them, and the letters. */
@@ -503,15 +509,40 @@ public final class Index {
   void findCleaned(String text, Query query, Found found) {
     Cleaned all = cleaned;
     if (all == null) {
-      all = new Cleaned();
-      for (int value = own.nextSetBit(0); value >= 0; value = own.nextSetBit(value + 1)) addTo(all, value);
+      all = new Cleaned(this);
+      for (int value = 0; value < count; value++) if (isSent(value)) addTo(all, value);
       cleaned = all;
     }
     all.find(text, query, found);
   }
 
   private void addTo(Cleaned all, int value) {
-    all.add(sourceOf(value), begin(value), begin(value) + length(value), documents.get(value));
+    all.add(sourceOf(value), begin(value), begin(value) + length(value), documents.get(value), (int) (values[value] >>> 44));
+  }
+
+  /** From where in what was sent it comes in the end: the number of a text, and where in it. */
+  int[] root(int[] origin) {
+    int[] root = origin;
+    while (origins.get(root[0]) instanceof int[] made) root = made;
+    return root;
+  }
+
+  /**
+   * How far a value reaches in {@code text} that begins at each place or before it, when a program reads what was sent at {@code root} and
+   * changes nothing of it.
+   */
+  int[] reach(String text, int[] root) {
+    Input source = sent.get(root[0]);
+    var written = new Written();
+    written.add(source.place(), source.text().substring(root[1], root[2]));
+    Index alone = written.all();
+    var reach = new int[text.length()];
+    alone.search(text, (value, from, length) -> {
+      if (alone.isSent(value)) reach[from] = Math.max(reach[from], from + length);
+      return false;
+    });
+    for (int i = 1; i < reach.length; i++) reach[i] = Math.max(reach[i], reach[i - 1]);
+    return reach;
   }
 
   /** Leaves out what says nothing by itself. */
@@ -570,7 +601,7 @@ public final class Index {
       boolean isClimb = climb != null && (climb.isSent || !Places.isDirectory(text, end)) && Places.isName(text, from, end)
           && (climb.isCut ? end == text.length() : !text.startsWith("../", from - 3));
       if (isClimb) found.at(climb.end, from, end);
-      else if (isOwn && length < text.length() && (inside == null || !inside.knows(text.substring(from, end)))) found.at(input(value), from, end);
+      else if (isOwn && length < text.length() && (inside == null || !inside.knows(text.substring(from, end).trim()))) found.at(input(value), from, end);
       return false;
     });
   }
