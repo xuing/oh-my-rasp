@@ -193,7 +193,7 @@ echo '{"mode":"block"}' > /tmp/ohmyrasp-control.json
 
 ### Attach the agent: daemonless shirudo mode
 
-For immutable, daemonless deployments without `/tmp/ohmyrasp-control.json` or `/tmp/ohmyrasp-events.jsonl`, install the shirudo upatch `ohmyrasp` (`ohmyrasp.jar`, built by `:agents:all:shirudoUpatchJar`): it protects the JVMs on the host from Java 8 on. The JAR embeds signed `META-INF/ohmyrasp-shirudo.properties` (`standalone=true`, `lock_config=true`, `mode=block`, `outside_request=block`, `control=none`, `log=stderr`, `latency_sample=0`), starts zero background threads by default (no control poller, and no file-writer thread unless `log` is overridden to a file at start-up), and writes detections to the standard error of the JVM.
+For immutable, daemonless deployments without `/tmp/ohmyrasp-control.json` or `/tmp/ohmyrasp-events.jsonl`, install the shirudo upatch `ohmyrasp` (`ohmyrasp.jar`, built by `:agents:all:shirudoUpatchJar`): it protects the JVMs on the host from Java 8 on. The JAR embeds signed `META-INF/ohmyrasp-shirudo.properties` (`standalone=true`, `lock_config=true`, `mode=block`, `outside_request=block`, `control=none`, `log=stderr`, `latency_sample=0`), starts no control poller, and no file-writer thread unless `log` is overridden to a file at start-up, and writes detections to the standard error of the JVM.
 
 ```bash
 sudo shirudo bpm install <repository>/java-agent   # shirudo's own agent, which runs the package in each JVM
