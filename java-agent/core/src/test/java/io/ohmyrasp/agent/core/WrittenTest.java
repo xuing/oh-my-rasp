@@ -223,10 +223,7 @@ class WrittenTest {
     Set<String> values = body("<p><!-- it isn't his; id --><i title='a b' class='c'>d e</i><!-- f g</p>");
     assertTrue(values.containsAll(Set.of("it isn't his; id", "a b", "d e")), values.toString());
     assertTrue(values.stream().noneMatch(value -> value.contains("title=") && !value.startsWith("<")), values.toString());
-    // What stands in a script that writes a page is a piece of it.
-    var written = new Written();
-    written.add("body", "document.write(\"<p><!-- a; id --></p>\")");
-    assertTrue(written.all().inputs().stream().anyMatch(input -> input.text().contains("a; id")));
+    Seen.script("run(1); stop()").sends("body", "<p><!-- run(1); stop() --></p>").byStranger().isBlocked(Choice.WRITE_CODE);
   }
 
   /** A script has empty lines, and they stand in a block as such, or with blanks as far as the others stand in. */
@@ -343,6 +340,7 @@ class WrittenTest {
     // Whoever speaks the protocol of a database may ask for all of it, and what he changes another statement with is his all the same.
     sql(statement).sends("message", statement).byPeer().isAllowed();
     for (String before : List.of("", "\"", "*\"")) sql(statement).sends("message", statement).sends("message", before + sent).byPeer().isBlocked(Choice.QUERY_GRAMMAR);
+    for (String before : List.of("", "A", "AB")) Seen.script("run(1); stop()").sends("message", before + "run(1); stop()").byStranger().isBlocked(Choice.WRITE_CODE);
   }
 
   private static Set<String> withName(String value) {

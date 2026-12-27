@@ -52,8 +52,10 @@ CommandLine.runsCode: edge of index < program
 Draft.Comparison.translation: edge of there < draft.size
 Glance.take: edge of from < word.length()
 Index.explains: edge of line < to
+Index.findCleaned: edge of value < count
 Lexer.template: edge of at < text.length()
 Part.each: edge of from < part.to
+Written.addBlock: edge of at < piece.to
 Written.addFields: edge of at < piece.to
 Written.addLines: edge of at < piece.to
 Written.addMarkup: edge of at < piece.to
@@ -82,6 +84,9 @@ Glance.look: edge of at >= 4
 
 == When his first sign is the only one that calls or sets something, nothing stands in front of it.
 PageScript.runs: edge of last >= part.from()
+
+== What a bracket begins behind the sign of a currency is a command of its own either way.
+Lexer.inWord: without '(' in "{(@*#?$!-'\""
 
 == The first word of a statement is asked for either way.
 Query.isExplained: edge of at >= 0

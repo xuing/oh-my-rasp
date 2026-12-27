@@ -177,7 +177,7 @@ class LanguageTest {
   /** Whoever may write a script may write a line of one. */
   @Test
   void anEngineForTheScriptsOfBrowsersIsOneForScripts() {
-    for (Language language : List.of(Language.SCRIPT, Language.JAVASCRIPT)) evaluate(language, "var a = 1;\nrun(2);\nshow(a);").sends("form script", "run(2);").byUser().isRecorded(Choice.WRITE_CODE);
+    for (Language language : List.of(Language.SCRIPT, Language.JAVASCRIPT)) evaluate(language, "var a = 1;\nshop.total = run(2);\nshow(a);").sends("form script", "shop.total = run(2);").byUser().isRecorded(Choice.WRITE_CODE);
   }
 
   @Test

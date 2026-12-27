@@ -537,9 +537,10 @@ public final class Index {
     written.add(source.place(), source.text().substring(root[1], root[2]));
     Index alone = written.all();
     var reach = new int[text.length()];
+    // At each place the longest one comes first.
     alone.search(text, (value, from, length) -> {
-      if (alone.isSent(value)) reach[from] = Math.max(reach[from], from + length);
-      return false;
+      if (alone.isSent(value)) reach[from] = from + length;
+      return alone.isSent(value);
     });
     for (int i = 1; i < reach.length; i++) reach[i] = Math.max(reach[i], reach[i - 1]);
     return reach;

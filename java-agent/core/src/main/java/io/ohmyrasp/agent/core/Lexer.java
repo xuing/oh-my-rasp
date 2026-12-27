@@ -199,7 +199,7 @@ final class Lexer {
   private boolean inWord(int at) {
     char c = text.charAt(at);
     // The sign of a currency is one like any other when no name follows.
-    if (language == Language.SHELL && c == '$') return at + 1 == text.length() || !Part.isWordCharacter(text.charAt(at + 1)) && "{@*#?$!-'\"".indexOf(text.charAt(at + 1)) < 0;
+    if (language == Language.SHELL && c == '$') return at + 1 == text.length() || !Part.isWordCharacter(text.charAt(at + 1)) && "{(@*#?$!-'\"".indexOf(text.charAt(at + 1)) < 0;
     if (language != Language.LDAP || !isValue || c != '=' && c != '\\') return language.inWord(c);
     while (at < text.length() && text.charAt(at) == '\\') at++;
     return at == text.length() || text.charAt(at) != ')';
