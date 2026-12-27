@@ -153,13 +153,13 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Breaks the judgement in one place after the other and asks whether a test notices. That is much work, so four machines share it.
+  # Breaks the judgement in one place after the other and asks whether a test notices. Split by name so a listed exception and its mutation always run together.
   mutation-check:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        share: ["1/4", "2/4", "3/4", "4/4"]
+        share: ["1/6", "2/6", "3/6", "4/6", "5/6", "6/6"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Reuse downloaded Gradle dependencies

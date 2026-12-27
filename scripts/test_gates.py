@@ -88,6 +88,14 @@ class GatesTest(unittest.TestCase):
                 p.startswith(directory + "/") or directory + "/" == p[:len(directory) + 1] for p in g.paths)]
             self.assertTrue(covered, f"no gate lists a path under {directory}/ (for example {sample})")
 
+    def test_mutation_shares_cover_the_entire_judgement_once(self):
+        workflow = (WORKFLOWS / "agent.yml").read_text().split("  mutation-check:", 1)[1]
+        matrix = re.search(r"^        share: \[(.*)\]", workflow, re.M).group(1)
+        shares = re.findall(r'"(\d+/\d+)"', matrix)
+        self.assertTrue(shares)
+        self.assertCountEqual(shares, [f"{i + 1}/{len(shares)}" for i in range(len(shares))])
+        self.assertIn('"-Pshare=${{ matrix.share }}"', workflow)
+
     def test_the_probe_sweep_covers_every_jdk_of_the_ci_matrix(self):
         rows = re.findall(r'^ +- line: (\S+)$', (WORKFLOWS / "agent.yml").read_text(), re.M)
         self.assertEqual(gates.BY_ID["agent-probes"].commands,

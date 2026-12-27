@@ -11,11 +11,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.ZipException;
 
@@ -121,7 +123,32 @@ final class Recording {
     return packed ? untilItBreaksOff(new GZIPInputStream(in, 1 << 16)) : in;
   }
 
+  /**
+   * Each mutation worker holds the whole corpus. Keep one immutable frame per distinct call in this
+   * batch, and discard the index after loading. Stack order and the calls marked silent belong to each line.
+   */
+  static List<Observation.Known> observations(List<Map<String, Object>> lines) {
+    var frames = new HashMap<String, Frame>();
+    Function<String, Frame> read = text -> frames.computeIfAbsent(text, Recording::frame);
+    return lines.stream().map(line -> observation(line, read)).toList();
+  }
+
+  private static Frame frame(String text) {
+    int space = text.indexOf(' ');
+    int dot = text.lastIndexOf('.');
+    Frame.Kind kind = switch (text.substring(text.startsWith("!") ? 1 : 0, space)) {
+      case "jdk" -> Frame.Kind.PLATFORM;
+      case "file" -> Frame.Kind.PROGRAM;
+      default -> Frame.Kind.GENERATED;
+    };
+    return new Frame(text.substring(space + 1, dot), text.substring(dot + 1), kind);
+  }
+
   static Observation.Known observation(Map<?, ?> json) {
+    return observation(json, Recording::frame);
+  }
+
+  private static Observation.Known observation(Map<?, ?> json, Function<String, Frame> frames) {
     var stack = new ArrayList<Frame>();
     var silent = new HashSet<String>();
     Frame reached = null;
@@ -129,18 +156,11 @@ final class Recording {
       String text = (String) call;
       // Older recordings mark a class that does not hold the name, and leave out what stood between.
       boolean marked = text.startsWith("!");
-      int space = text.indexOf(' ');
-      int dot = text.lastIndexOf('.');
-      Frame.Kind kind = switch (text.substring(marked ? 1 : 0, space)) {
-        case "jdk" -> Frame.Kind.PLATFORM;
-        case "file" -> Frame.Kind.PROGRAM;
-        default -> Frame.Kind.GENERATED;
-      };
-      var frame = new Frame(text.substring(space + 1, dot), text.substring(dot + 1), kind);
+      Frame frame = frames.apply(text);
       if (marked && reached != null) {
         stack.add(new Frame("java.lang.reflect.Method", "invoke", Frame.Kind.PLATFORM));
         silent.add(Observation.Known.call(reached, frame));
-      } else if (kind == Frame.Kind.PLATFORM) {
+      } else if (frame.kind() == Frame.Kind.PLATFORM) {
         reached = frame;
       }
       stack.add(frame);
