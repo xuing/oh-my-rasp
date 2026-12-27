@@ -3,25 +3,34 @@ Copyright 2026 The OhMyRASP Authors
 Licensed under the Apache License, Version 2.0: https://www.apache.org/licenses/LICENSE-2.0
 Source: https://github.com/xuing/oh-my-rasp
 
-This JAR embeds code from two other projects. Their licence terms continue to
-apply to that code.
+This JAR embeds ASM (org.ow2.asm:asm, org.ow2.asm:asm-commons), relocated to
+io.ohmyrasp.agent.shaded.asm. Its licence, the 3-Clause BSD License, continues to
+apply to it:
 
-ASM (org.ow2.asm:asm, org.ow2.asm:asm-commons), relocated to
-io.ohmyrasp.agent.shaded.asm
+  ASM: a very small and fast Java bytecode manipulation framework
   Copyright (c) 2000-2011 INRIA, France Telecom
-  License: BSD-3-Clause, https://asm.ow2.io/license.html
+  All rights reserved.
 
-JvmDowngrader API stand-in classes (xyz.wagyourtail.jvmdowngrader, version
-2.0.1), relocated to io.ohmyrasp.agent.lowered
-  Copyright (C) 2024 William Gray
-  License: GNU Lesser General Public License, version 2.1. The full text is in
-  this JAR at META-INF/licenses/LGPL-2.1.txt.
-  Source: https://github.com/unimined/JvmDowngrader (tag 2.0.1)
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions
+  are met:
+  1. Redistributions of source code must retain the above copyright
+     notice, this list of conditions and the following disclaimer.
+  2. Redistributions in binary form must reproduce the above copyright
+     notice, this list of conditions and the following disclaimer in the
+     documentation and/or other materials provided with the distribution.
+  3. Neither the name of the copyright holders nor the names of its
+     contributors may be used to endorse or promote products derived from
+     this software without specific prior written permission.
 
-  The agent is written for Java 21. The build lowers its class files to Java 8
-  with JvmDowngrader, which replaces calls to newer library methods with these
-  stand-in classes. The classes under io.ohmyrasp.agent.lowered are that
-  library, unmodified apart from the package name, and stay under the LGPL.
-  You may modify them and rebuild this JAR with your modified version: the
-  complete source of the agent and the build that produces this JAR are at the
-  address above (java-agent/agents/all/build.gradle.kts runs the lowering).
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+  AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+  IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+  ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+  LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+  CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+  SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+  INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+  CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+  ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
+  THE POSSIBILITY OF SUCH DAMAGE.

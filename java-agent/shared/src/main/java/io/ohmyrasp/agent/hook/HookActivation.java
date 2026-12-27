@@ -12,9 +12,9 @@ package io.ohmyrasp.agent.hook;
  * {@code FacadeTest} calls them all while the flag is off.
  *
  * <p>The flag is off until {@code BootstrapAgent} commits the start (the last step, after which nothing of the start
- * can fail) and is turned off as the first step of undoing a start that failed. It is one static volatile field of a
- * class on the bootstrap search, so the injected calls of every loader see the same value: one volatile read per hook
- * entry once the agent runs. The warm-up calls the hooks before the flag is on, on its own thread only
+ * can fail), and then stays on: whatever code runs in this JVM finds no method that turns it off. It is one static
+ * volatile field of a class on the bootstrap search, so the injected calls of every loader see the same value: one
+ * volatile read per hook entry once the agent runs. The warm-up calls the hooks before the flag is on, on its own thread only
  * ({@link #warmingUp}); no other thread sees them act before the commit.
  */
 public final class HookActivation {
@@ -28,12 +28,12 @@ public final class HookActivation {
 
   private HookActivation() {}
 
-  /** True when a hook entry must do nothing: the start has not committed, or it failed and was undone. */
+  /** True when a hook entry must do nothing: the start has not committed, or it failed. */
   public static boolean inactive() {
     return !active && warmingUp != Thread.currentThread();
   }
 
-  /** Whether a start committed and was not undone. */
+  /** Whether a start committed. */
   public static boolean active() {
     return active;
   }
@@ -43,8 +43,8 @@ public final class HookActivation {
     active = true;
   }
 
-  /** Turns the hooks off. The undo of a failed start calls it first. */
-  public static void deactivate() {
+  /** Turns the hooks off for a test. */
+  static void deactivate() {
     active = false;
     lifetime = new Object();
   }

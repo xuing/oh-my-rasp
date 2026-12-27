@@ -16,10 +16,10 @@ Agent 只有一个，可在 Java 8 及之后的所有版本上运行。源码由
 构建依次分为三步：
 
 1. **编译。** 全部代码都用 JDK 25 工具链编译：`core` 和 `agents/java21` 的 `options.release` 为 `21`，`shared` 为 `8`。`shared` 中只有 `shared/src/jdk9` 会调用更新的 JDK 类，它面向 Java 9 编译，也只在 Java 9 及更高版本上加载。
-2. **降级。** `downgradeAgent` 用 [JvmDowngrader](https://github.com/unimined/JvmDowngrader) 把 `core` 和 `agents/java21` 的类转成 Java 8 字节码；对 Java 8 所没有的库方法的调用，会改为调用该工具加入的替身类（位于 `io/ohmyrasp/agent/lowered/`）。构建只接受 [`agents/all/build.gradle.kts`](../java-agent/agents/all/build.gradle.kts) 中 `allowedStandIns` 列出的替身。随后 `lowerAgent` 把每个 lambda 和方法引用改写成普通类，因此 JAR 中没有 `invokedynamic` 调用点。
+2. **降级。** `downgradeAgent` 用 [JvmDowngrader](https://github.com/unimined/JvmDowngrader) 把 `core` 和 `agents/java21` 的类转成 Java 8 字节码。随后 `lowerAgent` 把对 Java 8 所没有的库方法的调用，改为调用我们自己写的、行为相同的类（[`agents/all/src/standins`](../java-agent/agents/all/src/standins/java/io/ohmyrasp/agent/lowered)）；遇到没有写过的方法，构建失败。它还把每个 lambda 和方法引用改写成普通类，因此 JAR 中没有 `invokedynamic` 调用点。
 3. **打包。** ShadowJar 加入 `shared` 的类与 ASM（`asm` 与 `asm-commons`），并把 ASM 重定位到 `io.ohmyrasp.agent.shaded.asm` 下，避免与业务应用自带的 ASM 副本（如 Spring CGLIB、Hibernate 或 Struts2）冲突。
 
-替身类属于 JvmDowngrader，沿用 LGPL-2.1 许可。两种 JAR 都带有 `META-INF/NOTICE` 与许可证全文，再分发时请一并保留（见 [`NOTICE`](../NOTICE)）。
+两种 JAR 都带有 `META-INF/NOTICE`，其中有 ASM 的许可证，再分发时请保留（见 [`NOTICE`](../NOTICE)）。JvmDowngrader 采用 LGPL-2.1 许可，但只是构建工具：JAR 中没有它的任何类。
 
 所有 Agent JAR 均不声明 `Boot-Class-Path`：Agent 会把启动它的那个 JAR 追加到引导类搜索路径，从而使 OpenJDK 8 引导搜索在 1024 字节的 `JAVA_TOOL_OPTIONS` 限制下也能直接使用封装路径 `/run/shirudo-java/ohmyrasp.jar`。每个 JAR 还包含由 [`gradle/preload-index.gradle.kts`](../java-agent/gradle/preload-index.gradle.kts) 生成的 `META-INF/ohmyrasp/preload/java21.txt`，列出 Agent 的类、替身类、它们可达的 `shared` 类，以及这些类用到的 ASM 类；Agent 会在安装任何 hook 之前加载清单中的类。
 
@@ -39,7 +39,7 @@ docker run --rm -v "$PWD/java-agent":/workspace -w /workspace "$GRADLE_IMAGE" \
 
 `shirudoUpatchJar` 接受可选 Gradle 属性：`-PshirudoMode=block|monitor`（默认 `block`）、`-PshirudoOutsideRequest=block|log`（默认 `block`，烘焙为 `outside_request`，见[请求之外](detection.zh-CN.md#请求之外)）与 `-PshirudoLockConfig=true|false`（默认 `true`）。
 
-`check` 会执行 `verifyAgentAllJars`，对两种 JAR 做以下校验：`Premain-Class` 与 `Agent-Class` 均为入口类；不含 `Boot-Class-Path`；除供 Java 9 及更高版本使用的平台类外，类文件版本都不超出 Java 8 可加载的范围；`io.ohmyrasp.agent` 之外没有任何类；没有构建清单之外的替身；预加载清单中的类都在 JAR 内；带有生成的[预期表](#未生效的-hook)，以及声明与许可证文件。对 `ohmyrasp.jar` 还会校验 `< 16 MiB` 体积上限、`OhMyRasp-Shirudo-Upatch: true` 清单头和烘焙的 `META-INF/ohmyrasp-shirudo.properties`。
+`check` 会执行 `verifyAgentAllJars`，对两种 JAR 做以下校验：`Premain-Class` 与 `Agent-Class` 均为入口类；不含 `Boot-Class-Path`；除供 Java 9 及更高版本使用的平台类外，类文件版本都不超出 Java 8 可加载的范围；`io.ohmyrasp.agent` 之外没有任何类；没有 JvmDowngrader 的类；预加载清单中的类都在 JAR 内；带有生成的[预期表](#未生效的-hook)，以及声明文件。对 `ohmyrasp.jar` 还会校验 `< 16 MiB` 体积上限、`OhMyRasp-Shirudo-Upatch: true` 清单头和烘焙的 `META-INF/ohmyrasp-shirudo.properties`。
 
 ### 选择要挂载的 JAR
 
@@ -162,6 +162,17 @@ Agent 刻意把类加载开销前置到启动阶段，避免 hook 在业务线�
 
 - `agentmain` 在 JVM 的 `Attach Listener` 线程上运行，预加载、预热与重转换都在该线程完成，不占用业务线程。
 - 业务线程仅在 JVM 对每个已加载目标类执行重转换的 safepoint 期间短暂暂停（逐类进行），这是业务线程可见的最长停顿。
+
+### 一个请求的开销
+
+Agent 在应用自己的线程上、操作发生之前做检查，所以代价是处理器时间。多花多少，取决于请求有多大，以及页面执行多少次查询、文件访问和连接，和页面自己算多久无关。下面两个程序除此之外几乎什么都不做，所以 Agent 占的比例已是最大（Java 21 上的 Tomcat 10.1，2 个处理器，32 个客户端，运行几分钟之后）：
+
+| 程序 | 没装 Agent | 装了 Agent |
+|---|---|---|
+| 一个网页：两次内存数据库查询，一次对另一台服务器的请求 | 1.1 毫秒 | 1.6 毫秒 |
+| 一个订单：1 KB 的 JSON，用六条语句入库 | 0.7 毫秒 | 1.1 毫秒 |
+
+**刚启动后的一段时间会慢得多。** JVM 起初运行的是几乎没有优化过的代码，而 Agent 要逐个字母读请求，比多数程序更吃亏。在只有 2 个处理器、一启动就接到全部客户端的容器里，前半分钟每个订单要 21 毫秒，没装 Agent 是 1.7 毫秒；约三分钟后才降到表中的数字，没装时约半分钟。处理器越多，这段时间越短：8 个处理器时约十秒就过去了。如果服务器重启后会立刻承受全部流量，请让流量逐步增加，或者逐台重启。
 
 ### 读取应用对象的 hook
 

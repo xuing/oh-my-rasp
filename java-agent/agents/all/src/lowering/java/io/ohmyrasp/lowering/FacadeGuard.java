@@ -29,9 +29,6 @@ import org.objectweb.asm.tree.TryCatchBlockNode;
  * A method that returns something knows itself what to return when it fails.
  */
 final class FacadeGuard {
-  /** What the agent and its tests call themselves. They want to hear of a failure. */
-  private static final String FOR_US = "installPolicy";
-
   private FacadeGuard() {}
 
   /** @param findings the class that has {@code failed} */
@@ -40,7 +37,7 @@ final class FacadeGuard {
     new ClassReader(facade).accept(node, 0);
     for (MethodNode method : node.methods) {
       boolean isHook = (method.access & Opcodes.ACC_PUBLIC) != 0 && (method.access & Opcodes.ACC_STATIC) != 0
-          && Type.getReturnType(method.desc) == Type.VOID_TYPE && !method.name.equals(FOR_US);
+          && Type.getReturnType(method.desc) == Type.VOID_TYPE;
       if (isHook) guard(method, findings);
     }
     ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);

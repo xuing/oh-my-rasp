@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.core;
 
 import io.ohmyrasp.agent.core.Request.Input;
 import java.text.Normalizer;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -39,18 +40,33 @@ public final class Glance implements Taker {
   /** For the words by which a request says to whom it was sent and from where it came. */
   private static final long RETURN = 0x5555555555555555L;
 
-  /** What is in a header with this hash. Many hold secrets, so the text itself is not kept. */
+  /** What is in a header with this number. Many hold secrets, so the text itself is not kept. */
   record Header(long hash, Glance words) {}
 
   /** A browser sends most of its headers again with every request, and there may be two who look at each. */
   static final Header[] HEADERS = new Header[1 << 10];
   private static final int LONGEST_HEADER = 1 << 10;
 
+  /** What stands in a header, and by what its words are told from those elsewhere. */
+  private record Others(Glance glance, long mark) {}
+
+  /** A text of which nobody has needed the words yet. */
+  record Unread(String place, String text, long mark) {}
+
+  /** The first and the last letter of the alphabets of which none stands for a letter of ours, whatever else it is. */
+  private static final String ALPHABETS = "\u00C0\u00FF\u0386\u1CFF\u3041\u318F\u3400\u9FFF\uAC00\uD7A3";
+  /** So many questions, two for each name, are answered by a quick look. It takes half as long as to read the texts. */
+  private static final int FEW = 1 << 2;
+
   private final For sought;
   private final int most;
   /** The words by their hashes, each in its place or in the next one that is free. */
   private long[] words;
   private int count;
+  /** The same headers come again and again, so their words stay where they are. */
+  private final List<Others> others = new ArrayList<>();
+  final List<Unread> unread = new ArrayList<>();
+  private int asked;
   private final Budget room = new Budget(ROOM);
   /** Tells the words that are looked at now from the same ones elsewhere. */
   private long mark;
@@ -88,13 +104,22 @@ public final class Glance implements Taker {
   }
 
   @Override
-  public void add(String place, String text) {
-    if (text == null || text.isEmpty() || sought == For.SCRIPTS && (mayRun || !Input.isFromLink(place))) return;
+  public synchronized void add(String place, String text) {
+    if (text == null || text.isEmpty() || isHidden || mayRun || !takes(place)) return;
     room.add((long) FORMS * text.length());
-    mark = Input.isReturnAddress(place) ? RETURN : 0;
-    take(place, text, 0);
+    unread.add(new Unread(place, text, Input.isReturnAddress(place) ? RETURN : 0));
+    if (sought != For.WORDS) readAll();
+  }
+
+  private void readAll() {
+    while (!unread.isEmpty()) read(unread.remove(unread.size() - 1));
+  }
+
+  private void read(Unread one) {
+    mark = one.mark;
+    take(one.place, one.text, 0);
     // Where a letter is written by its number, nobody can tell whether a semicolon belongs to that or ends a step of the path.
-    if (place.equals("path") && text.contains("&#")) for (String step : STEPS.split(text)) take(place, step, 0);
+    if (one.place.equals("path") && one.text.contains("&#")) for (String step : STEPS.split(one.text)) take(one.place, step, 0);
   }
 
   @Override
@@ -102,45 +127,58 @@ public final class Glance implements Taker {
     return true;
   }
 
+  @Override
+  public boolean takes(String place) {
+    return sought != For.SCRIPTS || Input.isFromLink(place);
+  }
+
   /** Cookies need not be told apart. What a client shows to log in stands behind a word that says how. */
   @Override
-  public void addHeader(String name, String value) {
+  public synchronized void addHeader(String name, String value) {
     if (value == null || sought == For.SCRIPTS) return;
-    if (sought == For.WORDS && value.length() < LONGEST_HEADER) add(wordsOf(value), Input.isOfReturn(name) ? RETURN : 0);
-    else add("header " + name, value);
+    if (sought == For.WORDS && value.length() < LONGEST_HEADER && wordsOf(value) instanceof Glance known) {
+      others.add(new Others(known, Input.isOfReturn(name) ? RETURN : 0));
+      isHidden |= known.isHidden;
+      hasGroups |= known.hasGroups;
+    } else add("header " + name, value);
     if (name.equalsIgnoreCase("authorization")) add("header", value.substring(value.indexOf(' ') + 1));
   }
 
+  /** The words of a header that comes again, or null when it is new. Many headers come only once. */
   private static Glance wordsOf(String value) {
-    long hash = Hash.of(value, 0, value.length());
+    long hash = Hash.certain(value);
     int place = Hash.mark(hash) & HEADERS.length - 1;
     Header known = HEADERS[place];
-    if (known != null && known.hash == hash) return known.words;
-    var words = new Glance(For.WORDS, 1 << 5, MOST_OF_ONE);
-    words.add("header", value);
+    boolean isNew = known == null || known.hash != hash;
+    if (!isNew && known.words != null) return known.words;
+    var words = isNew ? null : new Glance(For.WORDS, 1 << 5, MOST_OF_ONE);
+    if (words != null) words.read(new Unread("header", value, 0));
     HEADERS[place] = new Header(hash, words);
     return words;
   }
 
-  /** Takes over the words that the other one has seen. */
-  public void add(Glance other) {
-    add(other, 0);
+  /** Takes over the words of the other one. */
+  public synchronized void add(Glance other) {
+    if (other.isHidden()) hide();
+    else add(other, 0);
   }
 
   private void add(Glance other, long mark) {
     for (long word : other.words) if (word != 0) add(word ^ mark);
-    isHidden |= other.isHidden;
+    for (Others each : other.others) add(each.glance, each.mark ^ mark);
     hasGroups |= other.hasGroups;
   }
 
   /** Nobody can tell from here what else was sent. */
-  public void hide() {
+  public synchronized void hide() {
     isHidden = true;
     words = new long[2];
     count = 0;
+    unread.clear();
   }
 
-  public boolean isHidden() {
+  public synchronized boolean isHidden() {
+    readAll();
     return isHidden;
   }
 
@@ -156,13 +194,77 @@ public final class Glance implements Taker {
     return isNamed(host, 0);
   }
 
-  private boolean isNamed(String host, long mark) {
+  private synchronized boolean isNamed(String host, long mark) {
     String name = Index.fold(host);
     boolean isSeen = !name.isEmpty() && name.length() < LONGEST && isInWord(name.charAt(0)) && isInWord(name.charAt(name.length() - 1));
     for (int i = 0; isSeen && i < name.length(); i++) isSeen = isInName(name.charAt(i));
-    if (isHidden || !isSeen || sought != For.WORDS || has(name, mark)) return true;
+    if (!isSeen || sought != For.WORDS) return true;
     String address = Address.inNumbers(name);
-    return address != null && (hasGroups || has(address, mark));
+    // An address in numbers may be written in other ways.
+    boolean isQuick = address == null && ++asked <= FEW;
+    for (int i = unread.size() - 1; i >= 0 && !isHidden; i--) {
+      if (!isQuick || unread.get(i).mark == mark && mayHave(unread.get(i).text, name, new Budget(FORMS / 2L * unread.get(i).text.length()))) read(unread.remove(i));
+    }
+    return isHidden || has(hash(name) ^ mark) || address != null && (hasGroups || has(hash(address) ^ mark));
+  }
+
+  /**
+   * Whether the text may have the name in it. A quick look says so as well where a letter may be written in another way, or when it
+   * would take too long: very many texts may be packed in one.
+   */
+  static boolean mayHave(String text, String name, Budget steps) {
+    if (!steps.spend(text.length())) return true;
+    int kinds = 0;
+    for (int at = 0, end = 0; at < text.length(); at++) {
+      char c = text.charAt(at);
+      int kind = c < 128 ? Sign.OF[c] : Sign.FOREIGN;
+      kinds |= kind;
+      if (kind == Sign.FOREIGN && mayBeLetter(c)) return true;
+      if ((kind & (Sign.AMPERSAND | Sign.BACKSLASH)) != 0 && isWritten(text, at) || (kind & Sign.MARKUP) != 0 && text.startsWith("<![CDATA[", at)) return true;
+      if (Index.fold(c) == name.charAt(0) && begins(text, at, name)) return true;
+      if (at < end || !InBase64.isLetter(c)) continue;
+      end = InBase64.end(text, at);
+      if (mayUnpack(text, at, end, name, steps)) return true;
+    }
+    String decoded = (kinds & Sign.PERCENT) != 0 ? Decoded.percent(text) : text;
+    String unquoted = (kinds & Sign.BACKSLASH) != 0 ? Written.unquoted(text, 0, text.length(), '\uFFFF') : text;
+    return !decoded.equals(text) && mayHave(decoded, name, steps) || !unquoted.equals(text) && mayHave(unquoted, name, steps);
+  }
+
+  /** Whether some other letter than itself may be meant by it. */
+  static boolean mayBeLetter(char c) {
+    for (int i = 0; i < ALPHABETS.length(); i += 2) if (c >= ALPHABETS.charAt(i) && c <= ALPHABETS.charAt(i + 1)) return false;
+    return true;
+  }
+
+  /** Whether a letter or a sign may be written there by the ampersand or the backslash at {@code at}, as in {@code &#97;} but not in {@code \n}. */
+  private static boolean isWritten(String text, int at) {
+    int end = at + 1;
+    while (end < text.length() && isInWord(text.charAt(end))) end++;
+    if (text.charAt(at) == '&') return end < text.length() && (text.charAt(end) == ';' || text.charAt(end) == '#');
+    return end > at + 1 && "nrtbf".indexOf(text.charAt(at + 1)) < 0;
+  }
+
+  /** Whether the name stands there, when nobody writes the quotes in it. */
+  private static boolean begins(String text, int from, String name) {
+    int at = from;
+    for (int i = 0; i < name.length(); i++, at++) {
+      while (at < text.length() && (text.charAt(at) == '"' || text.charAt(at) == '\'')) at++;
+      if (at == text.length() || Index.fold(text.charAt(at)) != name.charAt(i)) return false;
+    }
+    return true;
+  }
+
+  /** Whether the letters from one of them on may say so in Base64, or it takes too long to tell. */
+  private static boolean mayUnpack(String text, int from, int end, String name, Budget steps) {
+    for (int at = from; !InBase64.isTooShort(text, at, end); at++) {
+      if (!InBase64.begins(text, at)) continue;
+      var packed = new InBase64(text, at, end);
+      List<String> texts = packed.mayBeText() ? packed.texts() : List.of();
+      if (!steps.spend(packed.size()) || texts == null) return true;
+      for (String plain : texts) if (mayHave(plain, name, steps)) return true;
+    }
+    return false;
   }
 
   /** Whether {@code text} may stand there. What it begins and ends with may be a piece of a longer word. */
@@ -214,7 +316,7 @@ public final class Glance implements Taker {
       decode(place, text, Written.unquoted(text, 0, text.length(), '\uFFFF'), decoded);
     }
     if ((kinds & Sign.AMPERSAND) != 0) decode(place, text, Decoded.entities(text), decoded);
-    if ((kinds & Sign.JOINS) != 0) decode(place, text, text.replace("'", "").replace("\"", ""), decoded);
+    if ((kinds & Sign.JOINS) != 0) join(place, text, decoded);
     if ((kinds & Sign.MARKUP) != 0 && text.contains(NEXT_PART)) decode(place, text, text.replace(NEXT_PART, ""), decoded);
     if ((kinds & Sign.FOREIGN) != 0) decode(place, text, Normalizer.normalize(text, Normalizer.Form.NFKC).replace('\u3002', '.'), decoded);
     unpack(place, text, decoded);
@@ -226,19 +328,30 @@ public final class Glance implements Taker {
     else take(place, plain, decoded + 1);
   }
 
+  /** Takes what stands around each quote that joins two words, without the quotes. All the rest says the same with them. */
+  private void join(String place, String text, int decoded) {
+    for (int at = 1, end = 0; at < text.length(); at++) {
+      if ((Sign.of(text.charAt(at)) & Sign.QUOTE) == 0 || !joins(text, at, text.charAt(at - 1))) continue;
+      int from = at;
+      while (from > end && (Sign.of(text.charAt(from - 1)) & Sign.ENDS) == 0) from--;
+      for (end = at; end < text.length() && (Sign.of(text.charAt(end)) & Sign.ENDS) == 0; ) end++;
+      String part = text.substring(from, end);
+      decode(place, part, part.replace("'", "").replace("\"", ""), decoded);
+      at = end;
+    }
+  }
+
   /** Looks for texts in Base64. One may begin wherever a value does. */
   private void unpack(String place, String text, int decoded) {
-    boolean isInside = false;
-    for (int at = 0; at < text.length() && !isHidden; at++) {
-      char c = text.charAt(at);
-      if (c <= ' ') continue;
-      boolean begins = !isInside && InBase64.isLetter(c);
-      isInside = InBase64.isLetter(c);
-      if (!begins) continue;
-      var packed = new InBase64(text, at);
-      List<String> texts = packed.mayBeText() ? packed.texts() : List.of();
-      if (!room.spend(packed.size()) || texts == null) hide();
-      else for (String plain : texts) decode(place, text, plain, decoded);
+    for (int from = 0, end; from < text.length() && !isHidden; from = end + 1) {
+      end = InBase64.end(text, from);
+      for (int at = from; !isHidden && !InBase64.isTooShort(text, at, end); at++) {
+        if (!InBase64.begins(text, at)) continue;
+        var packed = new InBase64(text, at, end);
+        List<String> texts = packed.mayBeText() ? packed.texts() : List.of();
+        if (!room.spend(packed.size()) || texts == null) hide();
+        else for (String plain : texts) decode(place, text, plain, decoded);
+      }
     }
   }
 
@@ -350,6 +463,8 @@ public final class Glance implements Taker {
     static final int NAME = 1 << 10;
     /** Without one of these a browser runs nothing. */
     static final int RUNS = 1 << 11;
+    /** No word goes on behind one of these, nor does any way to write one. */
+    static final int ENDS = 1 << 12;
     private static final int[] OF = new int[128];
 
     static {
@@ -363,6 +478,7 @@ public final class Glance implements Taker {
       OF['<'] = MARKUP;
       OF['/'] = SLASH;
       for (char c : new char[] {'<', '"', '\'', '`', '(', ';', ':', '/', '\\', '='}) OF[c] |= RUNS;
+      for (char c : new char[] {',', '(', ')', '{', '}', '<', '>', '|', '!', '?', '$', '*', '^', '~', '`', '@'}) OF[c] |= ENDS;
     }
 
     static int of(char c) {
@@ -385,8 +501,10 @@ public final class Glance implements Taker {
     return Hash.next(hash, Index.fold(c));
   }
 
-  private boolean has(String word, long mark) {
-    return words[place(hash(word) ^ mark)] != 0;
+  private boolean has(long word) {
+    if (words[place(word)] != 0) return true;
+    for (Others each : others) if (each.glance.has(word ^ each.mark)) return true;
+    return false;
   }
 
   private void add(long word) {

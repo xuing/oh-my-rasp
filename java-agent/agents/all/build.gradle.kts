@@ -5,13 +5,12 @@ import java.util.jar.JarFile
 
 // The agent JAR. The agent (:agents:java21) is written in Java 21; here its classes are lowered to class-file
 // version 52 and packed with :shared and shaded ASM, so that one JAR runs on Java 8 and every later Java.
-// Nothing is compiled here.
 //
 // The lowering has two steps. JvmDowngrader rewrites the newer bytecode forms (records, sealed types, pattern
-// switches) and redirects each call of a library method newer than Java 8 to a stand-in class it adds under
-// io/ohmyrasp/agent/lowered/. Then src/lowering turns every lambda and method reference into a plain class, so the
-// JAR holds no invokedynamic call site: one would be linked on its first use, inside a hook. It also puts a handler
-// around every method that hooks call, so that no failure of the agent gets into the program.
+// switches) and marks each call of a library method newer than Java 8. Then src/lowering sends these calls to our own
+// classes in src/standins (StandIns), and turns every lambda and method reference into a plain class, so the JAR holds
+// no invokedynamic call site: one would be linked on its first use, inside a hook. It also puts a handler around every
+// method that hooks call, so that no failure of the agent gets into the program.
 // :shared is Java 8 source without lambdas already, and its classes for Java 9 and later (shared/src/jdk9, loaded
 // only there) must stay as they are, so only the agent's own classes go through the lowering. Of all classes one
 // attribute is taken away that old releases of Tomcat 7 trip over (src/lowering, Parameters).
@@ -33,17 +32,23 @@ val sharedJar = configurations.create("sharedJar") {
     isTransitive = false
 }
 dependencies {
-    // A build tool whose stand-in classes end up in our JAR (LGPL-2.1, see NOTICE). The version and the checksum
-    // below change together.
+    // A build tool under the LGPL-2.1. None of its classes gets into our JAR (verifyAgentAllJars). The version and the
+    // checksum below change together.
     jvmDowngrader("xyz.wagyourtail.jvmdowngrader:jvmdowngrader:2.0.1:all")
     agentClasses(project(":agents:java21", "agentClasses"))
     agentClasses(project(":core", "agentClasses"))
     agentRuntime(project(":shared"))
     sharedJar(project(":shared"))
 }
-// The second lowering step, ours (src/lowering).
+// The second lowering step, ours (src/lowering), and what takes the place of the methods that Java 8 lacks.
 val lowering = sourceSets.create("lowering")
+val standIns = sourceSets.create("standins")
+tasks.named<JavaCompile>("compileStandinsJava") {
+    options.release.set(8)
+    options.compilerArgs.add("-Xlint:-options")
+}
 dependencies {
+    testImplementation(standIns.output)
     "loweringImplementation"("org.ow2.asm:asm:9.11.1")
     "loweringImplementation"("org.ow2.asm:asm-commons:9.11.1")
     "loweringImplementation"("org.ow2.asm:asm-tree:9.11.1")
@@ -58,25 +63,8 @@ dependencies {
 tasks.named<JavaCompile>("compileTestJava") { options.compilerArgs.add("-XDstringConcat=inline") }
 
 val jvmDowngraderSha256 = "60a5bd57846fb4be1756fb93e6f63b3d9a63c2759a63e763c44553b086326107"
-val standInPrefix = "io/ohmyrasp/agent/lowered"
-val downgradedDir = layout.buildDirectory.dir("lowered/downgraded")
+val downgradedDir = layout.buildDirectory.dir("lowered/work/downgraded")
 val loweredDir = layout.buildDirectory.dir("lowered/classes")
-
-// The stand-in classes the JAR may hold, by the name the tool gives them under the prefix. Each one only calls
-// methods Java 8 has. A stand-in that is not listed fails the build: read what it does before adding it, because a
-// stand-in can change behaviour (a slower path, a different exception) and it runs inside hooks.
-val allowedStandIns = setOf(
-    "xyz/wagyourtail/jvmdg/j9/stub/java_base/J_U_List",        // List.of
-    "xyz/wagyourtail/jvmdg/j9/stub/java_base/J_U_Map",         // Map.of, Map.entry
-    "xyz/wagyourtail/jvmdg/j9/stub/java_base/J_U_Set",         // Set.of
-    "xyz/wagyourtail/jvmdg/j10/stub/java_base/J_N_URLEncoder", // URLEncoder.encode(String, Charset), URLDecoder likewise
-    "xyz/wagyourtail/jvmdg/j10/stub/java_base/J_U_List",       // List.copyOf
-    "xyz/wagyourtail/jvmdg/j10/stub/java_base/J_U_Map",        // Map.copyOf
-    "xyz/wagyourtail/jvmdg/j11/stub/java_base/J_L_String",     // String.isBlank, strip, lines, repeat
-    "xyz/wagyourtail/jvmdg/j11/stub/java_base/J_N_F_Path",     // Path.of
-    "xyz/wagyourtail/jvmdg/j16/stub/java_base/J_L_Record",     // the superclass of a lowered record
-    "xyz/wagyourtail/jvmdg/j21/stub/java_base/J_L_MatchException", // thrown by a lowered switch with no match
-)
 
 // The tool lowers one directory: the agent's classes and the algorithm's (:core) are put into one.
 val gatherAgentClasses = tasks.register<Sync>("gatherAgentClasses") {
@@ -89,13 +77,12 @@ val gatherAgentClasses = tasks.register<Sync>("gatherAgentClasses") {
 
 val downgradeAgent = tasks.register<JavaExec>("downgradeAgent") {
     group = "build"
-    description = "Lowers the agent's classes to class-file version 52 and adds the stand-ins they call."
+    description = "Lowers the agent's classes to class-file version 52."
     val tool: FileCollection = jvmDowngrader.incoming.files
     val input: FileCollection = files(gatherAgentClasses)
     val library: FileCollection = agentRuntime.incoming.files
     val output = downgradedDir
     val expected = jvmDowngraderSha256
-    val prefix = standInPrefix
     val scratch = layout.buildDirectory.dir("lowered/work")
     inputs.files(tool).withPropertyName("tool")
     inputs.files(input).withPropertyName("agentClasses")
@@ -107,11 +94,8 @@ val downgradeAgent = tasks.register<JavaExec>("downgradeAgent") {
     // The tool keeps a downgraded copy of its API JAR in ./.jvmdg.
     workingDir = scratch.get().asFile
     argumentProviders.add(CommandLineArgumentProvider {
-        val between = scratch.get().dir("downgraded").asFile.absolutePath
         listOf(
             "--classVersion", "52",
-            // A stand-in stays a class of its own, so the build can list which ones the JAR holds.
-            "--disable-inlining",
             // Calls left as they are, because Java 8 has the method and the stand-in only wraps the same call:
             // Class.isArray (which Java 12 moved to TypeDescriptor.OfField) and System.getProperty (which Java 18
             // taught native.encoding). Each is named by the tool's stand-in for it.
@@ -121,8 +105,7 @@ val downgradeAgent = tasks.register<JavaExec>("downgradeAgent") {
             "--skipStub", "Lxyz/wagyourtail/jvmdg/j9/stub/java_base/J_N_Buffer;",
             "--skipStub", "Lxyz/wagyourtail/jvmdg/j12/stub/java_base/J_L_I_TypeDescriptor\$OfField;",
             "--skipStub", "Lxyz/wagyourtail/jvmdg/j18/stub/java_base/J_L_System;getProperty;(Ljava/lang/String;)Ljava/lang/String;",
-            "downgrade", "--classpath", library.asPath, "--target", input.singleFile.absolutePath, between,
-            "shade", "--prefix", prefix, "--target", between, output.get().asFile.absolutePath,
+            "downgrade", "--classpath", library.asPath, "--target", input.singleFile.absolutePath, output.get().asFile.absolutePath,
         )
     })
     doFirst {
@@ -130,7 +113,6 @@ val downgradeAgent = tasks.register<JavaExec>("downgradeAgent") {
         val actual = MessageDigest.getInstance("SHA-256").digest(jar.readBytes()).joinToString("") { "%02x".format(it) }
         require(actual == expected) { "${jar.name} has SHA-256 $actual, the build pins $expected" }
         scratch.get().asFile.deleteRecursively()
-        output.get().asFile.deleteRecursively()
         scratch.get().asFile.mkdirs()
     }
 }
@@ -138,17 +120,19 @@ val downgradeAgent = tasks.register<JavaExec>("downgradeAgent") {
 
 val lowerAgent = tasks.register<JavaExec>("lowerAgent") {
     group = "build"
-    description = "Replaces every lambda of the downgraded agent with a plain class, and guards the methods that hooks call."
+    description = "Sends calls of newer methods to src/standins, makes a plain class of each lambda, and guards the methods that hooks call."
     val input = downgradedDir
+    val ours: FileCollection = standIns.output.classesDirs
     val output = loweredDir
     dependsOn(downgradeAgent)
     inputs.dir(input).withPropertyName("downgraded")
+    inputs.files(ours).withPropertyName("standIns")
     inputs.files(lowering.runtimeClasspath).withPropertyName("tool")
     outputs.dir(output)
     classpath = lowering.runtimeClasspath
     mainClass.set("io.ohmyrasp.lowering.Lowering")
     argumentProviders.add(CommandLineArgumentProvider {
-        listOf(input.get().asFile.absolutePath, output.get().asFile.absolutePath)
+        listOf(input.get().asFile.absolutePath, output.get().asFile.absolutePath, ours.singleFile.absolutePath)
     })
     doFirst { output.get().asFile.deleteRecursively() }
 }
@@ -245,9 +229,8 @@ fun ShadowJar.agentContent(title: String) {
     from(lowerAgent)
     from(plainShared)
     from(tasks.named("generatePreloadIndex"))
-    // What the JAR embeds from others, and the licence text the stand-ins require to travel with them.
+    // What the JAR embeds from others, with its licence.
     from(rootProject.file("licenses/NOTICE.txt")) { into("META-INF"); rename { "NOTICE" } }
-    from(rootProject.file("licenses/LGPL-2.1.txt")) { into("META-INF/licenses") }
     // The agent JAR is appended to the bootstrap search. ASM under its own package name there would shadow the
     // instrumented application's ASM (Spring CGLIB, Hibernate, Byte Buddy, Groovy) and break it on any version
     // mismatch, so it is relocated into a package of ours.
@@ -305,7 +288,7 @@ val shirudoProperties = "META-INF/ohmyrasp-shirudo.properties"
 
 val verifyAgentAllJars = tasks.register("verifyAgentAllJars") {
     group = "verification"
-    description = "Verifies the agent JARs: manifest, entry class, class-file versions, stand-ins, preload list, hook table, shirudo properties."
+    description = "Verifies the agent JARs: manifest, entry class, class-file versions, foreign classes, preload list, hook table, shirudo properties."
     val general = agentAllJar.flatMap { it.archiveFile }
     val shirudo = shirudoUpatchJar.flatMap { it.archiveFile }
     val hookTable = project(":shared").layout.projectDirectory
@@ -315,15 +298,13 @@ val verifyAgentAllJars = tasks.register("verifyAgentAllJars") {
     val lockConfig = shirudoLockConfig
     val entry = entryClass
     val propertiesEntry = shirudoProperties
-    val standIns = standInPrefix
-    val allowed = allowedStandIns
+    val standIns = "io/ohmyrasp/agent/lowered"
     inputs.file(general)
     inputs.file(shirudo)
     inputs.file(hookTable)
     inputs.property("shirudoMode", mode)
     inputs.property("shirudoOutsideRequest", outsideRequest)
     inputs.property("shirudoLockConfig", lockConfig)
-    inputs.property("allowedStandIns", allowed.sorted())
     doLast {
         val entryPath = entry.replace('.', '/') + ".class"
         for (jarFile in listOf(general.get().asFile, shirudo.get().asFile)) {
@@ -338,7 +319,7 @@ val verifyAgentAllJars = tasks.register("verifyAgentAllJars") {
                 val tooNew = mutableListOf<String>()
                 val withParameters = mutableListOf<String>()
                 val foreign = mutableListOf<String>()
-                val heldStandIns = sortedSetOf<String>()
+                val ofTheTool = mutableListOf<String>()
                 val classes = HashSet<String>()
                 var propertiesCount = 0
                 for (item in jar.entries().asSequence()) {
@@ -348,11 +329,11 @@ val verifyAgentAllJars = tasks.register("verifyAgentAllJars") {
                     val name = item.name.removeSuffix(".class")
                     classes += name
                     if (!name.startsWith("io/ohmyrasp/agent/")) foreign += name
-                    if (name.startsWith("$standIns/")) heldStandIns += name.removePrefix("$standIns/").substringBefore('$')
                     val type = jar.getInputStream(item).use { it.readBytes() }
                     val major = ((type[6].toInt() and 0xFF) shl 8) or (type[7].toInt() and 0xFF)
                     // The shaded ASM has the name in its code.
                     if (!name.startsWith("io/ohmyrasp/agent/shaded/") && "MethodParameters" in String(type, Charsets.ISO_8859_1)) withParameters += name
+                    if ("wagyourtail" in String(type, Charsets.ISO_8859_1)) ofTheTool += name
                     // Java 8 loads everything but the platform classes for Java 9 and later, and the entry class is
                     // Java 5 bytecode so that a Java 6 or 7 JVM can load it and say why the agent does not start.
                     val limit = when {
@@ -368,13 +349,7 @@ val verifyAgentAllJars = tasks.register("verifyAgentAllJars") {
                 require(withParameters.isEmpty()) {
                     "Classes in ${jarFile.name} with the attribute MethodParameters, which keeps applications on Tomcat 7.0.54 from starting: ${withParameters.take(10)}"
                 }
-                val unlisted = heldStandIns - allowed
-                require(unlisted.isEmpty()) {
-                    "${jarFile.name} holds stand-ins of the lowering tool that agents/all/build.gradle.kts does not allow: " +
-                        "$unlisted. Read what each does on Java 8 before adding it to allowedStandIns."
-                }
-                val stale = allowed - heldStandIns
-                require(stale.isEmpty()) { "allowedStandIns lists stand-ins ${jarFile.name} no longer holds: $stale" }
+                require(ofTheTool.isEmpty()) { "Classes in ${jarFile.name} that are JvmDowngrader's or call one of its classes: ${ofTheTool.take(10)}" }
 
                 // The agent reads these two from the JAR it was started from and cannot start, or report hook misses, without them.
                 val preload = jar.getJarEntry("META-INF/ohmyrasp/preload/java21.txt")
@@ -390,9 +365,7 @@ val verifyAgentAllJars = tasks.register("verifyAgentAllJars") {
                 require(jar.getInputStream(table).use { it.readBytes() }.contentEquals(hookTable.asFile.readBytes())) {
                     "${jarFile.name}: the hook-expectation table differs from the generated one in :shared"
                 }
-                for (licence in listOf("META-INF/NOTICE", "META-INF/licenses/LGPL-2.1.txt")) {
-                    require(jar.getJarEntry(licence) != null) { "${jarFile.name} has no $licence" }
-                }
+                require(jar.getJarEntry("META-INF/NOTICE") != null) { "${jarFile.name} has no META-INF/NOTICE" }
 
                 val isShirudo = jarFile == shirudo.get().asFile
                 if (!isShirudo) {

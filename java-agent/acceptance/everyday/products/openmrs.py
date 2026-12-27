@@ -1,6 +1,7 @@
 """OpenMRS: the records of a hospital. It takes about eight minutes until it has made its tables."""
 import datetime
 import re
+import time
 import urllib.parse
 
 REST = "/openmrs/ws/rest/v1"
@@ -27,7 +28,12 @@ MODULE = {"META-INF/MANIFEST.MF": "Manifest-Version: 1.0\n", "config.xml": """<?
 
 def token(user):
     """A script of each page puts this into its forms."""
-    return re.search(r"masterTokenValue = '([^']+)'", user.get("/openmrs/csrfguard").text).group(1)
+    # Right after the start the script comes without one.
+    for _ in range(60):
+        if found := re.search(r"masterTokenValue = '([^']+)'", user.get("/openmrs/csrfguard").text):
+            return found.group(1)
+        time.sleep(1)
+    raise AssertionError("/openmrs/csrfguard names no token")
 
 
 def login(product, name, password, is_let_in=True):

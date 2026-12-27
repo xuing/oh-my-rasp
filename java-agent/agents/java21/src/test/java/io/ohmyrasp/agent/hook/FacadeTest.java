@@ -50,7 +50,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 /** Every method that injected code calls: what it takes its arguments for, and that it does no harm. */
 class FacadeTest extends ProgramTest {
-  private static final Set<String> NOT_INJECTED = Set.of("currentRequest", "blockingEnabled", "installPolicy");
+  private static final Set<String> NOT_INJECTED = Set.of("currentRequest", "blockingEnabled");
   /** How often something was asked that belongs to the program. */
   private static int asked;
 

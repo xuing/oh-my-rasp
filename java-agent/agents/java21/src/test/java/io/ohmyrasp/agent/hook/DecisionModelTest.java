@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.ohmyrasp.agent.fake.FakeRequest;
 import io.ohmyrasp.agent.policy.AgentPolicy;
-import io.ohmyrasp.agent.runtime.AgentRuntime;
 import io.ohmyrasp.agent.runtime.Installation;
 import io.ohmyrasp.agent.semantic.SemanticConfig;
 import io.ohmyrasp.agent.semantic.SemanticDecisionEngine;
@@ -30,13 +29,13 @@ class DecisionModelTest extends ProgramTest {
 
   @AfterEach
   void disconnect() {
-    AgentRuntime.get().installDecisionModel(SemanticConfig.DISABLED);
+    Installation.asks(SemanticConfig.DISABLED);
     SemanticDecisionEngine.sharedClient().resetCircuitBreaker();
     broker.close();
   }
 
   private void asks(int when) {
-    AgentRuntime.get().installDecisionModel(new SemanticConfig(true, broker.endpoint(), FakeDecisionBroker.TOKEN, 0.85d, 0.50d, 1500, false,
+    Installation.asks(new SemanticConfig(true, broker.endpoint(), FakeDecisionBroker.TOKEN, 0.85d, 0.50d, 1500, false,
         when, true, SemanticConfig.ALL_HOOKS_MASK, null, null));
   }
 
@@ -121,12 +120,12 @@ class DecisionModelTest extends ProgramTest {
 
     Installation.is("{\"mode\":\"block\"}");
     asks(SemanticConfig.TRIGGER_SUSPICIOUS_MISS);
-    OhMyRaspHooks.installPolicy(policy("log"), "");
+    Installation.has(policy("log"));
     answers(0.92);
     serve(FakeRequest.get("/workflow"), () -> allowed(DecisionModelTest::queries));
     onlyObserved();
 
-    OhMyRaspHooks.installPolicy(policy("ignore"), "");
+    Installation.has(policy("ignore"));
     answers(0.92);
     serve(FakeRequest.get("/workflow"), () -> allowed(DecisionModelTest::queries));
     assertEquals("", broker.observed.get() + broker.evaluated.get());

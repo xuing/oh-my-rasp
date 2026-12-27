@@ -401,7 +401,10 @@ class Product:
             except (Refused, OSError, http.client.HTTPException) as no:
                 last = str(no)
             time.sleep(1)
-        raise Refused(f"it did not start within {seconds} s: {last[:300]}")
+        # Every JVM of it writes down what its threads do. That goes to container.log.
+        docker("exec", self.container, "sh", "-c", 'for each in /proc/[0-9]*; do [ "$(cat $each/comm)" = java ] && kill -3 ${each#/proc/}; done', check=False)
+        time.sleep(3)
+        raise Refused(f"it did not start within {seconds} s, and container.log has its threads: {last[:300]}")
 
     def user(self, basic: str = "", is_program: bool = False, **headers: str) -> User:
         """Somebody new. `basic` is a name and a password, as in ann:secret, that he sends each time."""

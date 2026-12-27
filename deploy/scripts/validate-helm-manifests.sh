@@ -25,14 +25,27 @@ render() {
 validate() {
   local label="$1"
   local manifest="$2"
+  local attempt
   echo "Validating ${label} manifests"
-  docker run --rm \
-    -v "$tmp_dir":/work \
-    "$kubeconform_image" \
-    -strict \
-    -summary \
-    -kubernetes-version "$kubernetes_version" \
-    "/work/$(basename "$manifest")"
+  mkdir -p -m 777 "$tmp_dir/schemas"
+  # The schemas come from GitHub, which does not answer every time. What was fetched once is kept.
+  for attempt in 1 2 3; do
+    if docker run --rm \
+      -v "$tmp_dir":/work \
+      "$kubeconform_image" \
+      -strict \
+      -summary \
+      -cache /work/schemas \
+      -kubernetes-version "$kubernetes_version" \
+      "/work/$(basename "$manifest")" > "$tmp_dir/result.txt" 2>&1; then
+      cat "$tmp_dir/result.txt"
+      return 0
+    fi
+    cat "$tmp_dir/result.txt"
+    grep -q "failed downloading schema" "$tmp_dir/result.txt" || return 1
+    [[ $attempt == 3 ]] || sleep $((attempt * 20))
+  done
+  return 1
 }
 
 render "$tmp_dir/default.yaml"
