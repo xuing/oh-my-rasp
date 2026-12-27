@@ -1,6 +1,8 @@
 package io.ohmyrasp.agent.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -104,6 +106,28 @@ final class CorpusTest {
   private static void miss(String miss, String example) {
     misses.add(miss);
     if (example != null) examples.putIfAbsent(miss, example.length() > 400 ? example.substring(0, 400) + "..." : example);
+  }
+
+  @Test
+  void onlyTheFramesAreSharedWithinOneBatch() {
+    String call = "file shop.Order.total";
+    Map<String, Object> order = Map.of("operation", "Resolve", "texts", List.of("shop.example"),
+        "stack", List.of("jdk java.util.List.size", call, call));
+    Map<String, Object> invoice = Map.of("operation", "Resolve", "texts", List.of("office.example"),
+        "stack", List.of("jdk java.util.List.size", "!" + call, new String(call), "generated shop.Order.total"));
+    var seen = Recording.observations(List.of(order, invoice));
+    var first = seen.getFirst();
+    var second = seen.getLast();
+    assertEquals(3, first.stack().size());
+    assertEquals(5, second.stack().size());
+    assertSame(first.stack().get(1), first.stack().get(2));
+    assertSame(first.stack().get(1), second.stack().get(3));
+    assertNotSame(first.stack().get(1), Recording.observations(List.of(order)).getFirst().stack().get(1));
+    assertEquals(Frame.Kind.PROGRAM, first.stack().get(1).kind());
+    assertEquals(Frame.Kind.GENERATED, second.stack().getLast().kind());
+    assertEquals("java.lang.reflect.Method.invoke", second.stack().get(1).toString());
+    assertTrue(first.silent().isEmpty());
+    assertEquals(Set.of("shop.Order > java.util.List.size"), second.silent());
   }
 
   @Test
