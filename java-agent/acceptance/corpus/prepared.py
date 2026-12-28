@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keeps an application of apps.toml as `prepare` and a first run of its tests left it, so that the live check need not
+"""Keeps an application of apps.toml with its build and test libraries, so that the live check need not
 clone and build it each time, nor ask a repository in the Internet for anything.
 
 The checkout CACHE/src/APP and the home CACHE/home/APP go into one archive, which live-prepare.yml uploads as an
@@ -7,6 +7,7 @@ artifact of GitHub Actions. The name of the archive holds a hash of everything t
 changed entry of apps.toml asks for an archive that does not exist yet. The store only makes a run faster: where there
 is no archive, or a damaged one, live.py gets the application ready as if nothing had ever been kept.
 
+  prepared.py build APP FOLDER               prepare a new checkout with the test libraries and pack it
   prepared.py name APP                       prepared-APP-KEY
   prepared.py missing [--days N] [APP...]    the applications (default: all) that have no archive, or one that is gone in
                                              N days, as JSON: the matrix of the job that makes them
@@ -48,7 +49,11 @@ THIS_RUN = int(os.environ.get("GITHUB_RUN_ID", 0))
 
 
 def name_of(app: dict) -> str:
-    decided = json.dumps([FORMAT, {field: app[field] for field in DECIDES}], sort_keys=True)
+    fields = {field: app[field] for field in DECIDES}
+    # Keep existing keys for applications that still warm the cache with a test run.
+    if app["test_runtime_prepared"]:
+        fields["test_runtime_prepared"] = True
+    decided = json.dumps([FORMAT, fields], sort_keys=True)
     return f"prepared-{app['name']}-{hashlib.sha256(decided.encode()).hexdigest()[:16]}"
 
 
@@ -60,6 +65,17 @@ def forget_failures(name: str) -> None:
     """Maven notes what a repository did not hand out, and does not ask for it again on the same day."""
     for note in (run.CACHE / "home" / name).rglob("*.lastUpdated"):
         note.unlink()
+
+
+def build(app: dict, folder: Path) -> Path:
+    """Populate a new cache. Only the later live check measures the application."""
+    command = [sys.executable, str(Path(run.__file__).resolve()), "--no-archive", "--app", app["name"]]
+    subprocess.run([*command, "--prepare-only"], check=True)
+    if not app["test_runtime_prepared"]:
+        # Some build tools fetch test dependencies only when tests actually run.
+        # As before, a failed warm-up can still leave useful dependencies in the cache.
+        subprocess.run([*command, "--skip-prepare", "--arm", "baseline", "--chosen", "--limit", "600"], check=False)
+    return pack(app, folder)
 
 
 def pack(app: dict, folder: Path) -> Path:
@@ -163,9 +179,10 @@ def missing(apps: list[dict], days: float) -> list[str]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    for command in ("name", "pack", "fetch"):
+    for command in ("name", "pack", "build", "fetch"):
         commands.add_parser(command).add_argument("app")
-    commands.choices["pack"].add_argument("folder", type=Path)
+        if command in ("pack", "build"):
+            commands.choices[command].add_argument("folder", type=Path)
     commands.add_parser("missing").add_argument("app", nargs="*")
     commands.choices["missing"].add_argument("--days", type=float, default=0)
     options = parser.parse_args()
@@ -176,8 +193,8 @@ def main() -> None:
     app = apps[options.app]
     if options.command == "name":
         print(name_of(app))
-    elif options.command == "pack":
-        archive = pack(app, options.folder)
+    elif options.command in ("pack", "build"):
+        archive = build(app, options.folder) if options.command == "build" else pack(app, options.folder)
         print(f"{archive}: {archive.stat().st_size >> 20} MB")
     elif not fetch(app):
         raise SystemExit(1)

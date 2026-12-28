@@ -306,6 +306,7 @@ image = "maven:3.9.11-eclipse-temurin-17"
 java = 17
 # JUnit prints Object.toString() for each fresh scanner. Name the same instances
 # by their implementation so all ten methods retain two distinct, repeatable IDs.
+test_runtime_prepared = true
 prepare = '''
 set -eu
 source=connect/runtime/src/test/java/org/apache/kafka/connect/runtime/isolation/PluginScannerTest.java
@@ -322,7 +323,30 @@ sed -i -e '/latchTask1\.countDown();/d' \
         /doAnswer(invocation -> {/a\            latchTask1.countDown();
     }' "$reader"
 test "$(grep -Fc 'latchTask1.countDown();' "$reader")" = 1
-./gradlew --no-daemon --no-build-cache :connect:runtime:compileTestJava :clients:clients-integration-tests:compileTestJava :streams:integration-tests:compileTestJava
+# Resolve the test libraries in their own projects. Compilation alone omits the JUnit engine.
+init=$(mktemp --suffix=.gradle)
+trap 'rm -f "$init"' EXIT
+cat > "$init" <<'GRADLE'
+allprojects { owner ->
+    owner.tasks.register('prepareTestLibraries') {
+        def suite = owner.tasks.named('test').get()
+        // Kafka runs Checkstyle and SpotBugs before its tests. Their libraries
+        // are separate from the classpath that runs JUnit.
+        dependsOn(suite.dependsOn)
+        def runtime = suite.classpath
+        inputs.files(runtime)
+        doLast {
+            def jars = runtime.files.findAll { it.name.endsWith('.jar') }
+            if (jars.isEmpty() || jars.any { !it.isFile() }) throw new GradleException("Incomplete test classpath for $path")
+            println "$path resolved " + jars.size() + " test libraries"
+        }
+    }
+}
+GRADLE
+./gradlew --no-daemon --no-build-cache --no-configuration-cache --init-script "$init" \
+    :connect:runtime:compileTestJava :connect:runtime:prepareTestLibraries \
+    :clients:clients-integration-tests:compileTestJava :clients:clients-integration-tests:prepareTestLibraries \
+    :streams:integration-tests:compileTestJava :streams:integration-tests:prepareTestLibraries
 '''
 test = [
     "./gradlew --no-daemon --continue --no-build-cache :connect:runtime:test",

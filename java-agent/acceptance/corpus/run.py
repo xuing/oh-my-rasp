@@ -103,6 +103,7 @@ REQUIRED = ("name", "what", "repo", "ref", "image", "java", "test")
 OPTIONAL = {
     "prepare": "", "timeout_minutes": 45, "agent_timeout_factor": 2, "min_tests": 50,
     "docker_socket": False, "docker_args": [], "reports": list(REPORT_GLOBS), "submodules": False,
+    "test_runtime_prepared": False,
     "prepared_fixture": "", "fresh_prepare": False, "aggregate_report": "", "chromium": False, "toolchain": "base", "testcontainers_api": "", "junit_platform_ids": False, "quiet_jfr_startup": False,
 }
 SAMPLES_PER_GROUP = 5
@@ -135,6 +136,9 @@ def load_apps() -> dict[str, dict]:
             fail(f"apps.toml: app {entry['name']!r}: ref must be a full commit id, got {entry['ref']!r}")
         if not isinstance(entry.get("junit_platform_ids", False), bool):
             fail(f"apps.toml: app {entry['name']}: junit_platform_ids must be true or false")
+        runtime_ready = entry.get("test_runtime_prepared", False)
+        if not isinstance(runtime_ready, bool) or (runtime_ready and not entry["prepare"]):
+            fail(f"apps.toml: {entry['name']}: test_runtime_prepared must be boolean and requires a preparation command")
         quiet_jfr = entry.get("quiet_jfr_startup", False)
         if not isinstance(quiet_jfr, bool) or (quiet_jfr and entry["java"] < 17):
             fail(f"apps.toml: app {entry['name']}: quiet_jfr_startup requires a JDK 17+ workload")

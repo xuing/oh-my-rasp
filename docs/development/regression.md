@@ -185,11 +185,15 @@ baseline and retry still applies.
 
 ## What the live check keeps
 
-Cloning an application, downloading what it needs and compiling it gives the same result every time and took a third
-of the live check. So the result is kept: the checkout and the home directory of each application, as `prepare` in
-`apps.toml` and a first run of the chosen tests left them, are one archive, an artifact of the workflow run that made
-it. A build tool fetches what runs the tests only when it runs some, so without that first run each share would still
-ask repositories in the Internet, and fail when they do not answer. The name of the archive is
+The live check keeps each prepared checkout and its home directory together as a workflow artifact. Some build
+tools download the test runner only when a test starts. For those applications, `prepared.py build` runs the
+chosen tests for up to ten minutes to populate the cache. Its results do not count towards acceptance.
+
+Kafka's preparation resolves the runtime classpath of all three Gradle test tasks and runs their prerequisites,
+including Checkstyle and SpotBugs. It sets `test_runtime_prepared = true` in `apps.toml`. A failure to
+resolve these libraries stops preparation. Every scheduled application check still runs its usual tests.
+
+The name of the archive is
 `prepared-<application>-<key>`. The key is a hash of what decides the content (the commit, the image, the commands of
 `prepare`), so a change of one of these asks for an archive that does not exist yet. A changed `test` command does not.
 `java-agent/acceptance/corpus/prepared.py` packs, finds and unpacks them.

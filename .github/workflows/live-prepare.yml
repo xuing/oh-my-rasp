@@ -52,8 +52,8 @@ jobs:
           DAYS: ${{ inputs.days }}
         run: |
           set -euo pipefail
-          read -ra apps <<< "$APPS"
-          missing="$(python3 java-agent/acceptance/corpus/prepared.py missing --days "$DAYS" "${apps[@]}")"
+          read -ra requested <<< "$APPS"
+          missing="$(python3 java-agent/acceptance/corpus/prepared.py missing --days "$DAYS" "${requested[@]}")"
           echo "missing=$missing" | tee -a "$GITHUB_OUTPUT"
 
   prepare:
@@ -73,11 +73,7 @@ jobs:
           OHMYRASP_CORPUS_CACHE: "${{ runner.temp }}/ohmyrasp-corpus"
         run: |
           set -euo pipefail
-          python3 java-agent/acceptance/corpus/run.py --no-archive --prepare-only --app "$APP"
-          # A build tool fetches what runs the tests only when it runs some. With that in the archive, no later run depends on
-          # whether a repository in the Internet answers. What the tests say does not matter here.
-          python3 java-agent/acceptance/corpus/run.py --no-archive --skip-prepare --arm baseline --chosen --limit 600 --app "$APP" || true
-          python3 java-agent/acceptance/corpus/prepared.py pack "$APP" "$RUNNER_TEMP/prepared"
+          python3 java-agent/acceptance/corpus/prepared.py build "$APP" "$RUNNER_TEMP/prepared"
       # The artifact has the name of the file.
       - name: Keep the archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
