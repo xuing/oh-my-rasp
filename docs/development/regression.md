@@ -50,6 +50,24 @@ can stop asking other unit tests about that mutation. It still checks the record
 A mutation that no test catches must still go through all relevant tests and recordings. Changing the number
 of shares redistributes the same names, including entries in `unnoticed.txt`.
 
+To check the distribution, start the **agent** workflow manually with `mutation_only` selected. It runs the
+offline checks and retains each worker's report for seven days. The normal PR, scheduled and push checks
+do not accept this option. Download the reports into an empty directory and compare with an unsharded
+report from the same commit. From the repository root with Docker available, run
+
+```bash
+(cd java-agent && source acceptance/lib/agent-build.sh && ohmyrasp_build :core:mutation -Preport=reference.tsv)
+gh run download "$RUN_ID" --pattern 'mutation-*' --dir reports
+python3 scripts/compare_mutations.py java-agent/reference.tsv reports/mutation-*/mutation.tsv
+```
+
+A worker that exits without reporting a selected mutation fails its share. A hit on the first recording
+and a completed miss both count as finished.
+
+The comparison rejects missing, extra or repeated names and changes in whether each mutation was noticed.
+It reports differences in which test or recorded operation noticed a mutation first. The same mutation can
+have more than one witness. A comparison of two empty reports fails.
+
 ## The files
 
 - `java-agent/corpus/ordinary/<application>.jsonl.gz`, `everyday/<product>.jsonl.gz` and
