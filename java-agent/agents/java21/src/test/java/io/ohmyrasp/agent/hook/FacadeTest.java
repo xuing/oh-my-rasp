@@ -56,7 +56,7 @@ class FacadeTest extends ProgramTest {
 
   @AfterEach
   void on() {
-    HookActivation.activate();
+    HooksActiveListener.turnOn();
   }
 
   // ---- What each method takes its arguments for ----
@@ -158,9 +158,9 @@ class FacadeTest extends ProgramTest {
     }
     assertEquals(List.of(), judged(), "the agent did it itself");
 
-    HookActivation.deactivate();
+    HooksActiveListener.turnOff();
     call.execute();
-    HookActivation.activate();
+    HooksActiveListener.turnOn();
     assertEquals(List.of(), judged(), "the agent has not started");
 
     Installation.is("{\"mode\":\"off\"}");
@@ -336,7 +336,7 @@ class FacadeTest extends ProgramTest {
 
   @Test
   void beforeTheAgentHasStartedNothingOfTheProgramIsTouched() throws Exception {
-    HookActivation.deactivate();
+    HooksActiveListener.turnOff();
     asked = 0;
     for (Method method : injected()) assertEquals(List.of(), failuresOf(method), method.getName());
     assertEquals(0, asked);

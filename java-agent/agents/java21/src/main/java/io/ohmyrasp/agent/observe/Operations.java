@@ -24,6 +24,7 @@ import io.ohmyrasp.agent.core.UseFile;
 import io.ohmyrasp.agent.core.Verdict;
 import io.ohmyrasp.agent.file.HostFileSystem;
 import io.ohmyrasp.agent.hook.Findings;
+import io.ohmyrasp.agent.hook.HookActivation;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.model.RequestContext;
@@ -818,6 +819,17 @@ public final class Operations {
    */
   public static void answered(boolean isAwaited) {
     if (!off()) privately(() -> Arrivals.answered(ServedRequest.object(), isAwaited));
+  }
+
+  /**
+   * The agent was taken out. What clients sent takes room that the program can use. And we read a connection piece by piece, so
+   * when the agent comes back it knows nothing of those that are open: it has missed what came over them.
+   */
+  public static void forgetAll() {
+    if (HookActivation.active()) return;
+    Arrivals.forgetAll();
+    Redirects.forgetAll();
+    ServedRequest.forgetAll();
   }
 
   /** The request is answered. This thread will serve others. */

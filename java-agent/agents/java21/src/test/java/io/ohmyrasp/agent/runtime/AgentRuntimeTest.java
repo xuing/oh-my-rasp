@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.ohmyrasp.agent.hookmiss.HookExpectations;
 import io.ohmyrasp.agent.hookmiss.HookMisses;
-import io.ohmyrasp.agent.log.HookMissLines;
+import io.ohmyrasp.agent.log.OwnLines;
 import io.ohmyrasp.agent.log.JsonEventLogger;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
@@ -56,7 +56,7 @@ final class AgentRuntimeTest {
   @Test
   void theHostSeesWhetherTheAgentChecksAnything() throws Exception {
     AgentRuntime runtime = AgentRuntime.newForTesting();
-    HookMisses.startHeld(HookExpectations.parse(""), new HookMissLines(JsonEventLogger.discarding()));
+    HookMisses.startHeld(HookExpectations.parse(""), OwnLines.to(JsonEventLogger.discarding()));
     try {
       runtime.apply("{\"mode\":\"off\"}");
       HookMisses.release();

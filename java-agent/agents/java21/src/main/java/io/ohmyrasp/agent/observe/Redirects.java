@@ -58,6 +58,10 @@ final class Redirects {
     }
   }
 
+  static void forgetAll() {
+    OPENED.clear();
+  }
+
   /** The program connects {@code socket} to {@code server}. */
   static void opened(Object socket, String server) {
     String client = socket.getClass().getName();

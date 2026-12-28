@@ -58,8 +58,9 @@ final class HookEmission {
     return AgentRuntime.get().policy();
   }
 
+  /** Whether nothing is to be looked at now, also for what goes on after the agent was taken out in the middle of it. */
   static boolean detectionDisabled() {
-    return AgentRuntime.get().mode() == DetectionMode.OFF || AgentOwnIo.active();
+    return HookActivation.inactive() || AgentRuntime.get().mode() == DetectionMode.OFF || AgentOwnIo.active();
   }
 
   static boolean runtimeRepairEnabled() {

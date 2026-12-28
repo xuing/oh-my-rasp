@@ -1,7 +1,7 @@
 #!/bin/sh
 # Validate the OhMyRASP Beefile (and the staged JAR unless --beefile-only is passed)
-# against shirudo's exact Beefile parser and Java upatch JAR rules. The JAR's Premain-Class must be
-# the agent's entry class, and the JAR must hold the agent, its preload list and the baked properties, once.
+# against shirudo's exact Beefile parser and Java upatch JAR rules. The JAR must be a shield that shirudo's agent
+# takes, and an agent for a JVM without shirudo. It must hold the agent, its preload list and the baked properties, once.
 
 set -eu
 
@@ -53,6 +53,11 @@ BEEFILE_ONLY = sys.argv[2] == "1"
 VERSION = sys.argv[3]
 
 PACKAGE = "ohmyrasp"
+# What shirudo's agent installs, and the version of what the two expect of each other.
+SHIELD_CLASS = "io.ohmyrasp.agent.shirudo.OhMyRaspShield"
+SHIELD_VERSION = "2"
+# The names of all that the shield hands to the JVM, which is everything but itself.
+SHIELD_LIST = "META-INF/ohmyrasp/shield.txt"
 # The Premain-Class of the JAR, the agent it starts, and the list of classes the agent loads while it starts.
 ENTRY_CLASS = "io.ohmyrasp.agent.launch.AgentEntry"
 AGENT_CLASS = "io/ohmyrasp/agent/OhMyRaspAgent.class"
@@ -507,10 +512,29 @@ def validate_jar(pkg_name):
     if manifest_main_attribute(manifest_bytes, "Boot-Class-Path") is not None:
         fail(f"{jar_path}: META-INF/MANIFEST.MF must not contain Boot-Class-Path:")
 
+    # shirudo refuses an attribute that is there twice or is not set off by exactly one space.
+    for attribute, wanted in (("Shirudo-Shield-Class", SHIELD_CLASS), ("Shirudo-Agent-Version", SHIELD_VERSION)):
+        lines = [line for line in manifest_bytes.decode("utf-8", errors="replace").splitlines()
+                 if line.lower().startswith(attribute.lower() + ":")]
+        if lines != [f"{attribute}: {wanted}"]:
+            fail(f"{jar_path}: the manifest says {lines}, expected one line '{attribute}: {wanted}'")
+    # A JVM must start without us rather than not at all.
+    if manifest_main_attribute(manifest_bytes, "Shirudo-Shield-Required") is not None:
+        fail(f"{jar_path}: META-INF/MANIFEST.MF must not contain Shirudo-Shield-Required:")
+
     try:
         names = zip_names(data)
     except ValueError as exc:
         fail(f"{jar_path}: {exc}")
+    if names[:2] != ["META-INF/", "META-INF/MANIFEST.MF"] and names[:1] != ["META-INF/MANIFEST.MF"]:
+        fail(f"{jar_path}: the manifest is not in front, where shirudo's agent looks for it: {names[:3]}")
+    shield = SHIELD_CLASS.replace(".", "/") + ".class"
+    if shield not in names or SHIELD_LIST not in names:
+        fail(f"{jar_path}: the shield is missing: no {shield} or no {SHIELD_LIST}")
+    carried = zip_read_entry(data, zip_find_entry(data, SHIELD_LIST)).decode("utf-8").splitlines()
+    left_out = {n for n in names if not n.endswith("/")} - set(carried)
+    if left_out != {"META-INF/MANIFEST.MF", SHIELD_LIST, shield}:
+        fail(f"{jar_path}: {SHIELD_LIST} does not name {sorted(left_out)}")
     baked = names.count("META-INF/ohmyrasp-shirudo.properties")
     if baked != 1:
         fail(f"{jar_path}: META-INF/ohmyrasp-shirudo.properties appears {baked} times, expected exactly once")
@@ -576,7 +600,7 @@ def validate_jar(pkg_name):
     if missing_classes:
         fail(f"{jar_path}: {PRELOAD_LIST} names classes missing from JAR: {missing_classes[:10]}")
 
-    print(f"OK jar: {pkg_name}.jar ({size} bytes, Premain-Class {premain}, {len(listed)} classes to preload)")
+    print(f"OK jar: {pkg_name}.jar ({size} bytes, Shirudo-Shield-Class {SHIELD_CLASS}, Premain-Class {premain}, {len(listed)} classes to preload)")
 
 
 def baked_mode(pkg_name):

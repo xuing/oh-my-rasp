@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Install or remove OhMyRASP without restarting the JVM.** The `ohmyrasp` package now works as a shield for shirudo's `java-agent` package. Use shirudo from 18 December 2026 or later. When switching from a standalone installation, remove the old `-javaagent` entry before using shirudo's agent. After removal, `ohmyrasp.agent.state` reads `removed`.
+- **Plan for a gap during an upgrade.** The old shield stops before the new one starts. In tests on busy Java 8 and 11 applications, the JVM ran without protection for up to seven seconds. See [installing and upgrading the package](deploy/shirudo/README.md) for timing and memory costs.
+
+### Fixed
+
+- **Code inside the JVM can no longer turn the agent off.** Three public methods of the agent stopped its checks, two of them for the whole JVM and one for a single thread. Whoever wanted to use them had to run code in the application first. Version 0.6.0 has these methods, however the agent is attached.
+
 ## [0.6.0] - 2026-12-28
 
 ### Highlights

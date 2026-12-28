@@ -5,6 +5,7 @@ import io.ohmyrasp.agent.hookmiss.HookMissSink;
 import io.ohmyrasp.agent.hookmiss.HookMisses;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import io.ohmyrasp.agent.util.ThreadMark;
+import java.io.File;
 
 /**
  * The agent's hook-miss writer: each diagnostic is one {@code "kind":"diagnostic"} line through
@@ -14,7 +15,7 @@ import io.ohmyrasp.agent.util.ThreadMark;
 public final class HookMissLines implements HookMissSink {
   private final JsonEventLogger logger;
 
-  public HookMissLines(JsonEventLogger logger) {
+  HookMissLines(JsonEventLogger logger) {
     this.logger = logger;
   }
 
@@ -24,14 +25,10 @@ public final class HookMissLines implements HookMissSink {
    * has committed ({@link HookMisses#stop} drops it when the start fails). Without a table that can be read no miss
    * is found, and the rest goes on: the agent protects, its own failures are written, and the host sees that it runs.
    */
-  public static void start() {
-    start("primary");
-  }
-
-  static void start(String family) {
+  public static void start(File agentJar) {
     HookExpectations expected;
     try {
-      expected = HookExpectations.load(family);
+      expected = HookExpectations.load("primary", agentJar);
     } catch (Throwable unavailable) {
       // One status line, whatever the debug flag.
       System.err.println("[OHMYRASP] hook-miss report unavailable (protection is not affected): " + unavailable);

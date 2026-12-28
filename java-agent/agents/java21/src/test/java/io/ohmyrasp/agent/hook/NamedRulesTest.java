@@ -237,6 +237,13 @@ class NamedRulesTest extends ProgramTest {
     assertFalse(OhMyRaspHooks.currentRequest().active());
     assertEquals(4, events().size());
 
+    // The agent was away for a moment, and did not see that the program took this back.
+    Object away = OhMyRaspHooks.enterRequest(FakeRequest.get("/me"), new FakeResponse("application/json"));
+    OhMyRaspHooks.observeResponseBytes(answer, 0, answer.length);
+    HooksActiveListener.turnOff();
+    HooksActiveListener.turnOn();
+    allowed(() -> OhMyRaspHooks.exitRequest(away));
+
     allowed(() -> answers(new FakeResponse("application/json"), CARD.replace("1111 1111\"", "1111 1112\"")));
     allowed(() -> answers(new FakeResponse("text/csv"), CARD));
     allowed(() -> answers(new FakeResponse("image/png"), CARD));

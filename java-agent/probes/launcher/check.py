@@ -224,7 +224,7 @@ def main():
                 fixture.write(file, file.name)
         # A control file and an event file, so that the agent's poller and writer threads run and must stop.
         options = ["-Dohmyrasp.mode=block", f"-Dohmyrasp.control={work / 'control.json'}", f"-Dohmyrasp.log={work / 'events.jsonl'}"]
-        undone = "flaky: transformers added=1 left=0, classes rewritten=1 restored=1, threads left=0, hooks active=false"
+        undone = "flaky: transformers added=1 left=0, classes rewritten=true restored=true, threads left=0, hooks active=false"
         for name, agents, state, blocked in (("a start that fails half-way is undone", [flaky], "failed", False),
                                              ("the agent starts after a start that was undone", [flaky, agent], "installed", True)):
             run = probe.run(name, options, agents, extra_classpath=[agent]).expect(state, blocked, FAILED)

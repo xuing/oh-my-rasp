@@ -3,12 +3,15 @@ package io.ohmyrasp.agent.launch;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.ohmyrasp.agent.OhMyRaspAgent;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.PrintStream;
 import java.io.UnsupportedEncodingException;
 import java.lang.instrument.Instrumentation;
@@ -105,9 +108,30 @@ class AgentLauncherTest {
       Method recorded = other.getDeclaredMethod("recorded", Instrumentation.class);
       recorded.setAccessible(true);
       assertEquals("installed", recorded.invoke(null, loadedClasses(other, AgentLauncher.class)));
+      // A shield has its release in a package of its own.
+      Class<?> ofAShield = new ClassLoader(null) {
+        Class<?> define(byte[] file) {
+          return defineClass(null, file, 0, file.length);
+        }
+      }.define(new String(classFile(), "ISO-8859-1").replace("ohmyrasp/agent/launch", "r1a2b3c4/agent/launch").getBytes("ISO-8859-1"));
+      assertEquals("io.r1a2b3c4.agent.launch.AgentLauncher", ofAShield.getName());
+      assertEquals("installed", recorded.invoke(null, loadedClasses(ofAShield, AgentLauncher.class)));
+      setState(null);
+      field = ofAShield.getDeclaredField("state");
+      field.setAccessible(true);
+      field.set(null, "installed");
+      assertFalse(AgentLauncher.launch("premain", "", loadedClasses(ofAShield), getClass().getClassLoader(), Starting.class.getName(), err));
     } finally {
       loader.close();
     }
+  }
+
+  /** Its state is none of ours. And whoever asks for it has it set itself up, which may wait for the program to start. */
+  @Test
+  void aClassOfTheProgramWithANameLikeOursIsLeftAlone() throws Exception {
+    Class<?> other = Class.forName("com.vendor.agent.launch.AgentLauncher", false, getClass().getClassLoader());
+    assertTrue(AgentLauncher.launch("premain", "", loadedClasses(other), getClass().getClassLoader(), Starting.class.getName(), err), output());
+    assertNull(System.getProperty("com.vendor.agent.launch"));
   }
 
   @Test
@@ -137,6 +161,14 @@ class AgentLauncherTest {
     assertEquals(1, Slow.calls);
     assertTrue(Boolean.TRUE.equals(results[0]) != Boolean.TRUE.equals(results[1]), results[0] + " " + results[1]);
     assertTrue(output().contains("\"reason\":\"already-active\""), output());
+  }
+
+  private static byte[] classFile() throws IOException {
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    InputStream in = AgentLauncher.class.getResourceAsStream("AgentLauncher.class");
+    for (int next = in.read(); next >= 0; next = in.read()) out.write(next);
+    in.close();
+    return out.toByteArray();
   }
 
   /** An Instrumentation whose getAllLoadedClasses returns {@code classes}; nothing else is called. */
@@ -242,6 +274,40 @@ class AgentLauncherTest {
       assertEquals("installed", System.getProperty(AgentLauncher.STATE_PROPERTY),
           "failed attempt must publish failed under lock before releasing claim");
     }
+  }
+
+  @Test
+  void aShieldIsTakenOutAndComesBack() throws Exception {
+    int starts = OhMyRaspAgent.starts;
+    int ends = OhMyRaspAgent.ends;
+    for (int turn = 1; turn <= 2; turn++) {
+      AutoCloseable running = AgentLauncher.startShield(null, temp);
+      assertEquals("installed", System.getProperty(AgentLauncher.STATE_PROPERTY));
+      assertEquals(starts + turn, OhMyRaspAgent.starts);
+      running.close();
+      assertEquals("removed", System.getProperty(AgentLauncher.STATE_PROPERTY));
+      assertEquals(ends + turn, OhMyRaspAgent.ends);
+    }
+    assertTrue(launch(Starting.class.getName()), "the JVM takes no other agent after the shield is out");
+  }
+
+  @Test
+  void aShieldDoesNotStartBesideAnAgentOfTheCommandLine() {
+    launch(Starting.class.getName());
+    int starts = OhMyRaspAgent.starts;
+    Exception refused = assertThrows(IllegalStateException.class, () -> AgentLauncher.startShield(null, temp));
+    assertTrue(refused.getMessage().contains("-javaagent"), refused.getMessage());
+    assertEquals(starts, OhMyRaspAgent.starts);
+    assertEquals("installed", System.getProperty(AgentLauncher.STATE_PROPERTY));
+  }
+
+  /** Whoever installs the shield gets the reason itself, and the next one can start. */
+  @Test
+  void aShieldThatFailsSaysWhyAndLeavesTheWayFree() throws Exception {
+    Exception failure = assertThrows(IllegalStateException.class, () -> AgentLauncher.startShield(null, null));
+    assertEquals("no JAR", failure.getMessage());
+    assertEquals("failed", System.getProperty(AgentLauncher.STATE_PROPERTY));
+    AgentLauncher.startShield(null, temp).close();
   }
 
   @Test

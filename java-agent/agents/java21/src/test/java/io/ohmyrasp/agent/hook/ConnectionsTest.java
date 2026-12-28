@@ -12,6 +12,7 @@ import io.ohmyrasp.agent.fake.Directory;
 import io.ohmyrasp.agent.fake.FakeApplication;
 import io.ohmyrasp.agent.fake.FakeRequest;
 import io.ohmyrasp.agent.observe.Login;
+import io.ohmyrasp.agent.observe.Operations;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetAddress;
@@ -1076,6 +1077,18 @@ class ConnectionsTest extends ProgramTest {
       refused(ConnectionsTest::connectsInside);
     });
     assertEquals(List.of("connect_private block"), events());
+  }
+
+  /** The agent is taken out and comes back while the program works for a request. Of the answer it has seen all that counts. */
+  @Test
+  void anAnswerThatSendsTheProgramInsideCountsAlsoWhenTheAgentWasAway() {
+    serve(FakeRequest.get("/fetch?from=http://192.0.2.9/a"), () -> {
+      fetches("channel", SENT_INSIDE);
+      HooksActiveListener.turnOff();
+      Operations.forgetAll();
+      HooksActiveListener.turnOn();
+      refused(ConnectionsTest::connectsInside);
+    });
   }
 
   @Test

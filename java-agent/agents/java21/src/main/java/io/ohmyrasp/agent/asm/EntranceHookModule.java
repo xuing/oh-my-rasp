@@ -22,9 +22,14 @@ final class EntranceHookModule implements HookModule {
   private static final String TOMCAT_ENTRANCE = "invoke(Lorg/apache/catalina/connector/Request;Lorg/apache/catalina/connector/Response;)V";
 
   @Override
+  public boolean names(String className) {
+    return className.equals(TOMCAT);
+  }
+
+  @Override
   public boolean concerns(ClassShape type) {
     for (String each : ENTRANCES) if (type.declares(each)) return true;
-    return type.name().equals(TOMCAT);
+    return names(type.name());
   }
 
   @Override

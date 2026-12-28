@@ -12,19 +12,20 @@ The pre-built JAR and the `deploy/shirudo/` bundle
 [GitHub Releases](https://github.com/xuing/oh-my-rasp/releases), ready to sign
 with `shirudo bpm build`.
 
-**The present shirudo does not take this package yet.** Since 18 December 2026 its own `java-agent` package is the only agent that it loads into a JVM, and every other Java upatch is a shield that this agent runs. This package still is an agent of its own. `shirudo bpm build` has refused it since 30 November 2026, because its manifest names no `Shirudo-Agent-Version`. Until it is a shield, give the JAR to the JVMs yourself: put it on the host and add `Environment=JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp.jar` to the unit of each service, or name it on the command line. It needs neither a daemon nor a control plane. What follows is about a shirudo from before that.
+In a JVM the package is a *shield*: a module that shirudo's own Java agent installs, and takes out again. So the target needs the `java-agent` package of shirudo as well.
 
 ## Quick start
 
-Install the `ohmyrasp` package. It protects every JVM on the host from Java 8 on:
+Install shirudo's `java-agent` and then `ohmyrasp`, on a shirudo of 18 December 2026 or later:
 
 ```sh
+sudo shirudo bpm install <repository>/java-agent
 sudo shirudo bpm install <repository>/ohmyrasp
 ```
 
-`ohmyrasp.jar` is one agent for Java 8 and every later version, so a host with Java 8, 11, 17 and 21 applications needs no per-version setup. The agent never stops a JVM from starting: when the agent cannot start, one JSON line on stderr says why and the application runs without protection.
+`ohmyrasp.jar` is one shield for Java 8 and every later version, so a host with Java 8, 11, 17 and 21 applications needs no per-version setup. JVMs that already run take it within seconds, without a restart. [Which JVMs get it](#which-jvms-get-it) says which ones do not.
 
-A JVM that is given the agent more than once runs it once. The first copy the JVM reads starts, with its own settings, and each later one writes `"reason":"already-active"` and does nothing more. The JVM reads `JAVA_TOOL_OPTIONS` before its command line, so this package takes the place of an OhMyRASP agent that the command line names.
+**Without shirudo**, the same file is an agent of its own, with the same settings. Put it on the host and add `Environment=JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp.jar` to the unit of each service, or name it on the command line. It needs neither a daemon nor a control plane. Do not do both in one JVM.
 
 ## What the package contains
 
@@ -42,15 +43,33 @@ A protected JVM writes one line to its standard error when it starts, before the
 
 JVMs that start a Java agent with an appended bootstrap path may also print `OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended`. It is the JVM's notice that class-data sharing is limited, not an error.
 
-A JVM that was already running when the package was loaded shows none of this: it has to restart. A JVM that a systemd user manager starts also needs a manager that has read the change. The manager reads `/run/environment.d/shirudo.conf` when it starts and when it reloads, so a manager that started before the upatch was loaded (or unloaded) still passes the old options, and a restarted JVM starts without the agent. Run `systemctl --user daemon-reload` as the JVM's user, check with `systemctl --user show-environment | grep JAVA_TOOL_OPTIONS` that the manager now names the agent, then restart the JVM.
+To ask a running JVM, read its system properties:
 
-To see whether a running JVM has the agent, look for the start line in its log, or ask the JVM: `jcmd <pid> VM.system_properties | grep ohmyrasp.agent.state` prints `ohmyrasp.agent.state=installed` when the agent runs in it, `failed` when the agent could not start, and nothing when the JVM was started without it.
+```sh
+jcmd <pid> VM.system_properties | grep -E 'ohmyrasp.agent.state|shirudo.agent'
+```
 
-When the agent does not start, one JSON line on standard error says why, and the application starts all the same:
+| Property | Meaning |
+|---|---|
+| `ohmyrasp.agent.state=installed` | The agent runs. |
+| `ohmyrasp.agent.state=removed` | The agent was taken out of this JVM. |
+| `ohmyrasp.agent.state=failed` | The agent could not start. The JVM runs without it. |
+| `shirudo.agent.ohmyrasp=<payload>` | shirudo's agent installed the package with this payload digest. |
+| `shirudo.agent=<digest>` | The JVM runs every shield that shirudo has loaded. |
 
-- `{"event":"ohmyrasp-agent-skipped","reason":"unsupported-java", ...}`: the JVM is Java 7 or older. It runs without protection.
-- `{"event":"ohmyrasp-agent-skipped","reason":"already-active", ...}`: the JVM was given the agent more than once, and an earlier copy runs. The JVM is protected.
-- `{"event":"ohmyrasp-agent-start-failed", ...}`: the agent threw while starting. Protection is inactive or incomplete.
+After an installation or upgrade, check each target JVM. Look for both `ohmyrasp.agent.state=installed` and `shirudo.agent.ohmyrasp` with the expected payload digest. A JVM that missed the upgrade may still have the previous digest. The separate `shirudo.agent` property reports the status of the entire set of shields.
+
+**If replacement fails**, shirudo does not automatically reinstall the shield it took out. The application keeps running without that shield. The state can be `removed` if shirudo rejected the new package before the agent started, or `failed` if startup failed. Check the reason on standard error, load a compatible shield and verify its digest and state again. You can do this in the same JVM.
+
+When the shield cannot start, the JVM writes the reason to standard error. For a running JVM, shirudo receives the error and reports that the installation failed.
+
+```text
+shirudo agent: not installed: ohmyrasp: <reason>
+```
+
+When the reason is `OhMyRASP runs in this JVM already` or `NoClassDefFoundError: com/shirudo/agent/api/v1/Shield`, the JVM has our agent from a `-javaagent` option as well. It is protected, but shirudo cannot manage it. Take the option away and restart the JVM.
+
+The message `OhMyRASP cannot watch these classes of this Java` means the agent could not instrument a required Java platform class. The shield cancels installation. Try a release that supports this JVM. If only application classes could not be changed, the shield starts and lists them under `These classes are not watched`. A direct `-javaagent` installation also uses this warning for platform classes.
 
 Detections are JSON objects on the JVM's standard error, one per line after the prefix `[OHMYRASP]` (`"kind":"detection"`, with the hook, the rule in `algorithm`, and `action`: `block`, or `log` when the operation ran). Nothing is written to a file. Read them where the JVM's stderr goes: `journalctl -u <unit>` for a systemd unit, `docker logs <container>` for a container.
 
@@ -97,7 +116,7 @@ A rule works without a policy unless its text says otherwise. The optional decis
 
 ### Blocking Semantics
 
-- In block mode the agent blocks a finding when the evidence at the hook shows an attack, and logs one that only shows that an operation happened. A blocked call throws `OhMyRaspBlockException`; a request blocked at the servlet entry ends before application code runs.
+- In block mode the agent blocks a finding when the evidence at the hook shows an attack, and logs one that only shows that an operation happened. A blocked call throws `OhMyRaspBlockException`; a request blocked at the servlet entry ends before application code runs. As a shield, each release has its classes in a package of its own, so a stack trace shows `io.r1a2b3c4.agent.hook.OhMyRaspBlockException`, with other digits.
 - A finding outside an HTTP request (a scheduled job, a consumer, start-up code) is decided by what shows the attack: one whose argument is the exploit itself blocks, a cloud provider's own credential client reading instance metadata is logged, the rest (a remote class, a remote DTD, the metadata address included) blocks as inside a request. `ohmyrasp` bakes `outside_request` (`--outside-request log` at build time records those last findings and lets the operation run). [Outside an HTTP request](../../docs/detection.md#outside-an-http-request)
 
 ## Standalone Profile (`META-INF/ohmyrasp-shirudo.properties`)
@@ -128,49 +147,39 @@ Stage only the JAR without invoking `shirudo bpm build` (for example before veri
 
 `build.sh` accepts `--mode block|monitor` and `--outside-request block|log` (both default to `block`) and honors `SHIRUDO_BIN` when `shirudo` is not on `PATH`. If `gradle` is not installed locally, it runs the Gradle Docker image that `java-agent/Dockerfile` pins, under the caller's UID/GID.
 
-## Load, Unload, and How `shirudo` Attaches the Agent
-
-Install a built `.bee` package (or load a signed `.upatch` directly) on a shirudo target:
+## Load, Upgrade and Unload
 
 ```sh
-sudo shirudo bpm install <repository>/ohmyrasp
-# or load a standalone signed artifact:
-sudo shirudo upatch load ohmyrasp.upatch
+sudo shirudo bpm install <repository>/ohmyrasp     # or: shirudo upatch load ohmyrasp.upatch
+sudo shirudo bpm uninstall ohmyrasp                # or: shirudo upatch unload ohmyrasp.unload.upatch
 ```
 
-Unload on the target:
+None of the three needs a restart:
 
-```sh
-sudo shirudo bpm uninstall ohmyrasp
-# or unload a standalone signed artifact:
-sudo shirudo upatch unload ohmyrasp.unload.upatch
-```
+- **Load.** shirudo checks the signature, measures the load and puts the JAR into `/run/shirudo-java`, sealed. Its agent installs the shield in each JVM that it reaches. A request that a JVM is answering at that moment goes on unwatched, and the next one is checked.
+- **Upgrade.** The old release goes out and the new one comes in. In a small application that takes about one second on Java 17 and later. On Java 8 and 11 it takes up to three seconds, and up to seven while the application is busy, and a little longer for each further upgrade of the same JVM. In between, the JVM runs without protection. The JVM keeps the classes of the old release until it ends, which takes about 5 MB for each release.
+- **Unload.** The hooks do nothing from the first moment on. Then the changed classes get their own bytes back and the agent's threads end. One line on standard error says so: `[OHMYRASP] agent taken out`. When it names classes as well, these keep a call that does nothing, because the JVM cannot restore a class whose class loader is closed.
 
-When a Java upatch `<name>` is loaded, `shirudo`:
+While classes are changed or restored, the application stands still for moments. With 20,000 loaded classes these took up to 0.03 seconds on Java 17 and later, and up to 0.12 seconds on Java 8.
 
-1. Verifies the ML-DSA-87 signature against the target's sealed `.bpf` keyring, extends the TPM2 measurement register with a `java_load` event, and seals the signed JAR at `/run/shirudo-java/<name>.jar` (mode `0644`).
-2. Writes `/run/environment.d/shirudo.conf` with `-javaagent:/run/shirudo-java/<name>.jar` for each loaded Java upatch in name order, appended to `JAVA_TOOL_OPTIONS`.
+## Which JVMs Get It
 
-On `unload`, `shirudo` measures a `java_unload` event, replaces `/run/shirudo-java/<name>.jar` with a no-op stub JAR (so JVMs started from an already-running systemd user manager do not abort on a missing `-javaagent` path), and updates `/run/environment.d/shirudo.conf`.
+shirudo's agent decides that, for every shield alike:
 
-## Java 8 `JAVA_TOOL_OPTIONS` Limit
+- **JVMs that a systemd user manager starts** get the agent from `/run/environment.d/shirudo.conf`. A manager reads that file when it starts or reloads. After the first load of `java-agent`, run `systemctl --user daemon-reload` as the user of the JVM.
+- **System services and direct logins** do not read it. Name shirudo's agent in the unit: `Environment=JAVA_TOOL_OPTIONS=-javaagent:/run/shirudo-java/java-agent.jar`. It then installs every loaded shield.
+- **Containers** do not see `/run/shirudo-java`. Mount the directory read-only at the same path, and set the same option.
+- **JVMs that already run** are asked to load the agent. One with `-XX:+DisableAttachMechanism`, for example, refuses. shirudo lists those that it did not reach. Restart them.
 
-OpenJDK 8 does not honor a `JAVA_TOOL_OPTIONS` of **1024 bytes** or more, or more than **64 options**, and reports no error (JDK-8288483). shirudo's documentation says the trailing options are dropped; the control run in `smoke-test.sh` saw Temurin 8 ignore the whole variable at 1024 bytes, so the agent was lost. The package name is deliberately kept short: `-javaagent:/run/shirudo-java/ohmyrasp.jar` takes 41 bytes, which leaves the rest for other upatches and for what other `environment.d` files set. `ohmyrasp.jar` omits `Boot-Class-Path`: the agent appends the JAR it was started from, the sealed `/run/shirudo-java/ohmyrasp.jar`, to the bootstrap search itself.
-
-## Containers and System Services
-
-`systemd` user managers read `/run/environment.d/shirudo.conf` at startup and pass `JAVA_TOOL_OPTIONS` to JVMs they launch afterwards.
-
-- **Containers, system services, and direct logins** do not inherit user-manager `environment.d` files. Pass `-javaagent:/run/shirudo-java/<name>.jar` explicitly on the unit or container (for example via `JAVA_TOOL_OPTIONS` with the sealed JAR bind-mounted read-only).
-- **Already-running JVMs** only read `JAVA_TOOL_OPTIONS` at process start and must be restarted to pick up a newly loaded or unloaded upatch.
-- **A user manager that started before a load or unload** still passes the old options. Run `systemctl --user daemon-reload` as the JVM's user (or restart the manager) before restarting the JVM.
+The shield writes its classes to a private directory below `java.io.tmpdir`, has the JVM open them, and deletes them at once. shirudo's agent needs a writable directory there too. A container with a read-only file system therefore needs a `tmpfs` at `/tmp`.
 
 ## Security Boundary
 
 A Java upatch is **an application-level mitigation inside the JVM**, not a kernel security boundary:
 
-- `shirudo`'s seal protects `/run/shirudo-java/<name>.jar` from tampering by unprivileged tasks, while `/run/environment.d/shirudo.conf` is not sealed.
-- `root` or the user launching a JVM can override `JAVA_TOOL_OPTIONS` or start a JVM without `-javaagent`. Use BPF upatches for policies that `root` must not bypass.
+- `shirudo`'s seal protects the JARs and the index in `/run/shirudo-java` from every task but its own, while `/run/environment.d/shirudo.conf` is not sealed.
+- `root` or the user launching a JVM can override `JAVA_TOOL_OPTIONS`, start a JVM without `-javaagent` or refuse an attach. Use BPF upatches for policies that `root` must not bypass.
+- Code of the application cannot take the agent out by calling a method of it. Only shirudo's agent holds what does that. Code that already runs in the JVM can still get around the agent ([known limitations](../../docs/detection.md#known-limitations)).
 - A Java agent cannot query or call BPF upatches because shirudo's BPF LSM denies `BPF_OBJ_GET` and `BPF_PROG_TEST_RUN` to all tasks except `shirudo`.
 
 ## Verification and Smoke Tests
@@ -183,8 +192,8 @@ python3 deploy/shirudo/gen-readmes.py --check
 ./deploy/shirudo/verify-shirudo-upatch.sh
 ```
 
-Run the real-JVM Docker integration suite across Temurin 8, 11, 17, 21, and 25, including a JVM that is given the agent twice:
+Run the package in real JVMs on Java 8, 11, 17, 21 and 25, with shirudo's own agent. It goes in at the start of a JVM and by an attach, comes out, goes in again, is exchanged for another release, and runs beside shirudo's `java-base64` and `java-pqc-tls`, while threads work and attack:
 
 ```sh
-./deploy/shirudo/smoke-test.sh
+java-agent/scripts/check-agent.sh --line java8,java11,java17,java21,java25 shirudo-shield
 ```

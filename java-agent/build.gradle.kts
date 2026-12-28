@@ -135,6 +135,37 @@ tasks.register<Sync>("stageConnectionsProbe") {
     into(layout.buildDirectory.dir("connections-probe"))
 }
 
+// shirudo's agent and two of its shields, for the package that we have for it. Its own scripts make them, from its sources in
+// probes/shirudo-shield/shirudo and the libraries that it names there with their checksums.
+val shirudoSources = tasks.register<Sync>("shirudoSources") {
+    val bouncyCastle = "1.87"
+    val libraries = listOf("org.bouncycastle:bcprov-jdk18on:$bouncyCastle", "org.bouncycastle:bcutil-jdk18on:$bouncyCastle",
+        "org.bouncycastle:bctls-jdk18on:$bouncyCastle", "org.ow2.asm:asm:9.11.1")
+        .map { rootProject.dependencies.create(it) }
+    from("probes/shirudo-shield/shirudo")
+    into("upatches/java-pqc-tls/target/libs") {
+        from(rootProject.configurations.detachedConfiguration(*libraries.toTypedArray()).apply { isTransitive = false })
+    }
+    into(layout.buildDirectory.dir("shirudo-sources"))
+}
+val buildShirudo = tasks.register<Exec>("buildShirudo") {
+    val compiler = javaToolchains.compilerFor { languageVersion.set(JavaLanguageVersion.of(25)) }
+        .get().metadata.installationPath.file("bin").asFile.path
+    dependsOn(shirudoSources)
+    workingDir(layout.buildDirectory.dir("shirudo-sources/upatches"))
+    environment("PATH", compiler + File.pathSeparator + System.getenv("PATH"))
+    commandLine("sh", "-ec", "for each in java-agent java-base64 java-pqc-tls; do sh \$each/build.sh --jar-only; done")
+}
+tasks.register<Sync>("stageShirudoProbe") {
+    dependsOn(buildShirudo)
+    from(layout.buildDirectory.dir("shirudo-sources/upatches")) {
+        include("*/*.jar")
+        eachFile { path = name }
+        includeEmptyDirs = false
+    }
+    into(layout.buildDirectory.dir("shirudo-probe"))
+}
+
 // Expression languages, object builders and databases as applications have them, some at a version with a known hole. They
 // run beside the Tomcat 9 of stageEntrancesProbe, on Java 8 too. The versions stand apart from the names because Dependabot
 // would close the holes.
