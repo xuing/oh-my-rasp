@@ -24,12 +24,31 @@ only the observation, so what real programs did is recorded once and judged agai
 `scripts/gates.py` knows the first three as the gate `judgement` and the live check as the slow gate `live`. The gate
 `vulnerabilities` checks the cards against the tests they name.
 
+## Updating the examples
+
+A change confined to the two playground `build.gradle.kts` files runs the `playground` workflow in place of the
+Java agent and live suites. The workflow starts both JDK 25 WARs on the three Tomcat lines used by Compose and
+both compatibility WARs on Java 8. It checks a query, an expression and a template against their expected answers.
+Run `java-agent/playgrounds/check.sh` locally. The regular nightly Tomcat suite still covers the wider JDK matrix.
+
+The servlet probes have their own API dependencies in `stageServletProbe`. Changes to shared Gradle configuration,
+the compatibility script or Java sources still select the wider checks, even alongside an example dependency update.
+
 ## Mutation workers
 
 Before allocating the workers, CI compares the tested tree with the PR base or the previous push. The comparison
 covers the judgement, its tests, the corpus, and the shared build and verification inputs in `scripts/gates.py`.
 A release note or a product readiness check alone leaves those inputs unchanged. Other agent checks still run.
 Manual and scheduled runs and pushes without a usable base run every share.
+
+Each worker reads the same operations in a separate class loader. A recorded method call can occur millions of
+times across the corpus. Each worker keeps one immutable frame per distinct call for this batch. The position,
+multiplicity, and surrounding calls remain part of each observation.
+
+The initial run records every test that reaches each decision. When one test notices a mutation, the worker
+can stop asking other unit tests about that mutation. It still checks the recorded operations independently.
+A mutation that no test catches must still go through all relevant tests and recordings. Changing the number
+of shares redistributes the same names, including entries in `unnoticed.txt`.
 
 To check the distribution, start the **agent** workflow manually with `mutation_only` selected. It runs the
 offline checks and retains each worker's report for seven days. The normal PR, scheduled and push checks
@@ -41,6 +60,9 @@ report from the same commit. From the repository root with Docker available, run
 gh run download "$RUN_ID" --pattern 'mutation-*' --dir reports
 python3 scripts/compare_mutations.py java-agent/reference.tsv reports/mutation-*/mutation.tsv
 ```
+
+A worker that exits without reporting a selected mutation fails its share. A hit on the first recording
+and a completed miss both count as finished.
 
 The comparison rejects missing, extra or repeated names and changes in whether each mutation was noticed.
 It reports differences in which test or recorded operation noticed a mutation first. The same mutation can

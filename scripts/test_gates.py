@@ -58,6 +58,26 @@ class GatesTest(unittest.TestCase):
             self.assertIn("  workflow_call:", text)
             self.assertIn(f"uses: ./.github/workflows/{name}", (WORKFLOWS / "pr-compatibility.yml").read_text())
 
+    def test_only_example_builds_are_excluded_from_agent_and_live(self):
+        builds = {f"java-agent/playgrounds/{kind}/build.gradle.kts" for kind in ("javax", "jakarta")}
+        for suite in ("agent", "live"):
+            workflow = (WORKFLOWS / f"{suite}.yml").read_text()
+            paths = re.search(r"^    paths:\n((?:      .*\n)+)", workflow, re.M).group(1)
+            filters = re.findall(r'^      - "([^"]+)"$', paths, re.M)
+            self.assertIn("java-agent/**", filters)
+            self.assertEqual({p for p in filters if p.startswith("!")}, {"!" + path for path in builds})
+            self.assertTrue(all(p.startswith("!") for p in filters[-len(builds):]))
+        paths = re.findall(r'^      - "([^"]+)"$', (WORKFLOWS / "playground.yml").read_text(), re.M)
+        self.assertEqual(tuple(p.removesuffix("**") for p in paths), gates.BY_ID["playground-examples"].paths)
+
+        def chosen(*paths):
+            return {g.id for g, _ in gates.select(list(paths), slow=False)}
+
+        for build in builds:
+            self.assertIn("playground-examples", chosen(build))
+            self.assertNotIn("judgement", chosen(build))
+            self.assertIn("judgement", chosen(build, "java-agent/core/src/main/java/Example.java"))
+
     def test_every_source_directory_has_a_gate_beyond_docs(self):
         # A new top-level component with no gate would get only the docs check.
         tracked = subprocess.run(["git", "-C", str(gates.ROOT), "ls-files"], capture_output=True, text=True, check=True)

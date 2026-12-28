@@ -256,6 +256,8 @@ From `java-agent/`, [`docker-compose.yml`](../java-agent/docker-compose.yml) run
 
 The playground is one servlet whose addresses each do something dangerous with what the request brings: open the file, start the program, send the query. `/rasp/ui` lists an attack and an ordinary request for each, from [`cases.json`](../java-agent/playgrounds/javax/src/main/webapp/cases.json). No attack may stand in the servlet's code, because the agent takes a text in the program for the program's own. The source is in `playgrounds/javax`, and `playgrounds/jakarta` compiles it for Tomcat 10 and later.
 
+Compose uses the `-jdk25.war` builds. The same sources also produce compatibility WARs for the cross-JDK suite, with the dependencies in [compatibility.gradle.kts](../java-agent/playgrounds/compatibility.gradle.kts). Run `playgrounds/check.sh` from `java-agent/` to check ordinary database queries, expressions and templates on both builds.
+
 Protected containers write events to `logs/tomcat{9,10,11}-protected/events.jsonl`. [`docker-compose.daemon.yml`](../java-agent/docker-compose.daemon.yml) pairs Tomcat 11 (`18090`) with the host daemon console (`7070`) over a shared spool/control volume.
 
 End-to-end verification scripts in `java-agent/acceptance/`:

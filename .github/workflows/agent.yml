@@ -9,6 +9,9 @@ on:
       - "java-agent/**"
       - "deploy/shirudo/**"
       - ".github/workflows/agent.yml"
+      # These two builds supply the examples only. playground.yml starts the WARs.
+      - "!java-agent/playgrounds/javax/build.gradle.kts"
+      - "!java-agent/playgrounds/jakarta/build.gradle.kts"
   workflow_call:
   schedule:
     # Re-resolve each JDK major every week so new CPU releases are tested even

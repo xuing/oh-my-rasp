@@ -18,6 +18,7 @@ jobs:
     outputs:
       code: ${{ steps.paths.outputs.code }}
       agent: ${{ steps.paths.outputs.agent }}
+      playground: ${{ steps.paths.outputs.playground }}
       control: ${{ steps.paths.outputs.control }}
       daemon: ${{ steps.paths.outputs.daemon }}
     steps:
@@ -41,21 +42,26 @@ jobs:
           all = ENV.fetch("BASE").empty? || files.include?(".github/workflows/pr-compatibility.yml")
           # CodeQL and the dependency audits read nothing in a document.
           puts "code=#{all || files.any? { |f| !f.end_with?('.md') && !f.start_with?('docs/') }}"
-          %w[agent control daemon].each do |suite|
+          %w[agent playground control daemon].each do |suite|
             config = YAML.load_file(".github/workflows/#{suite}.yml")
             events = config.fetch("on") { config.fetch(true) }
             patterns = events.fetch("push").fetch("paths")
-            # Current filters are literal paths or directory prefixes. Run the suite for unfamiliar globs.
+            # Only trailing, exact exclusions can be subtracted up front. An unfamiliar
+            # pattern below still selects the entire suite, including on a mixed change.
+            candidates = files.dup
+            while patterns.last&.match?(/\A![A-Za-z0-9_.\/-]+\z/)
+              candidates.delete(patterns.pop.delete_prefix("!"))
+            end
             selected = all || patterns.any? do |p|
               prefix = p.delete_suffix("**")
               if prefix.match?(/[^A-Za-z0-9_\.\/-]/)
                 true
               elsif p.end_with?("/**")
-                files.any? { |f| f.start_with?(prefix) }
+                candidates.any? { |f| f.start_with?(prefix) }
               elsif p != prefix
                 true
               else
-                files.include?(p)
+                candidates.include?(p)
               end
             end
             puts "#{suite}=#{selected}"
@@ -66,6 +72,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.agent == 'true'
     uses: ./.github/workflows/agent.yml
+  playground:
+    needs: changes
+    if: needs.changes.outputs.playground == 'true'
+    uses: ./.github/workflows/playground.yml
   control:
     needs: changes
     if: needs.changes.outputs.control == 'true'
@@ -92,7 +102,7 @@ jobs:
   compatibility:
     name: PR compatibility
     if: always()
-    needs: [changes, agent, control, daemon, docs, supply-chain, codeql]
+    needs: [changes, agent, playground, control, daemon, docs, supply-chain, codeql]
     runs-on: ubuntu-latest
     steps:
       - env:
@@ -100,5 +110,6 @@ jobs:
         run: |
           jq -e '
             all((.changes, .docs); .result == "success") and
+            (.playground.result == (if .changes.outputs.playground == "true" then "success" else "skipped" end)) and
             all((.agent, .control, .daemon, ."supply-chain", .codeql); .result == "success" or .result == "skipped")
           ' <<< "$RESULTS"
