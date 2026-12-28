@@ -24,6 +24,86 @@ complete-suites (1)\tRun\t2026-12-25T09:00:00.8Z | shop | 20 | 200 | all | nothi
 
 
 class LiveTest(unittest.TestCase):
+    def test_partial_output_is_not_a_completed_suite_or_a_new_timing(self):
+        # The second PDFBox recording wrote only 66 of 203 classes. All reported tests passed.
+        for arm in ("block", "record"):
+            with self.subTest(arm=arm), tempfile.TemporaryDirectory() as work:
+                folder = Path(work) / "shop" / arm
+                folder.mkdir(parents=True)
+                (folder / "classes.tsv").write_text("ShopTest\t70\t1075\t0\n")
+                (folder / "tests.json").write_text("{}")
+                summary = {"tests": {"total": 1075, "failed": 0}, "agent": {"starts": {"java21": 3},
+                           "startup_modes": {"block" if arm == "block" else "monitor": 3}},
+                           "timed_out": False, "exit_code": 1, "seconds": 74}
+                (folder / "summary.json").write_text(json.dumps(summary))
+                options = mock.Mock(skip_prepare=True, agent=Path(work) / "agent.jar")
+                with mock.patch.multiple(live, RESULTS=Path(work), run_anew=mock.Mock(return_value=0),
+                                         said=mock.Mock(return_value=[]), broken=mock.Mock(return_value=([], 0))), \
+                        mock.patch.object(live.subprocess, "run") as choose:
+                    choose.return_value = mock.Mock(stdout="shop: chosen", stderr="")
+                    if arm == "record":
+                        row = live.complete_suite("shop", options)
+                        table = live.complete_table([row])
+                    else:
+                        row = live.application("shop", options)
+                        table = live.applications_table([row])
+                    self.assertIn("incomplete run", str(row["problems"]))
+                    choose.assert_not_called()
+                    self.assertEqual({}, live.table_seconds("\n".join(table)))
+
+
+    def test_reports_must_be_complete_before_the_selection_is_replaced(self):
+        good = {"exit_code": 0, "timed_out": False, "tests": {"total": 5, "failed": 0},
+                "agent": {"starts": {"java21": 1}, "startup_modes": {"block": 1}}}
+        self.assertEqual(live.incomplete_run(good, "block"), [])
+        # Test failures are attributed by broken(), not classified as build failures.
+        self.assertEqual(live.incomplete_run(dict(good, exit_code=1, tests={"total": 5, "failed": 1}), "block"), [])
+        for change in [{"timed_out": True}, {"agent_changed": True}, {"test_fork_crashed": True},
+                       {"command": ["first", "second"], "test_step_exits": [0, None]},
+                       {"gradle_worker_exits": [{"exit_code": 137}]}, {"agent": {"starts": {}}},
+                       {"tests": {"total": 5, "foreign_report_files": 1}}, {"tests": {"total": 0}}]:
+            with self.subTest(change=change):
+                self.assertTrue(live.incomplete_run(good | change, "block"))
+        self.assertTrue(live.incomplete_run(good, "record"))
+        with mock.patch.object(live.run, "chosen_classes", return_value=["shop.A", "shop.B"]):
+            self.assertEqual(live.missing_classes("shop", {"shop.A", "Enhanced:B"}), [])
+            self.assertIn("shop.B", live.missing_classes("shop", {"shop.A"})[0])
+
+    def test_full_block_mode_uses_the_whole_duration_and_no_class_selector(self):
+        seconds = {"shop": [15, 20, 1200]}
+        with tempfile.TemporaryDirectory() as work, \
+                mock.patch.object(live, "measured", return_value=seconds), \
+                mock.patch.object(live, "RESULTS", Path(work)), \
+                mock.patch.object(live, "is_without_libraries", return_value=False), \
+                mock.patch.object(live, "run_anew", return_value=1) as execute:
+            options = mock.Mock(skip_prepare=True, agent=Path(work) / "candidate.jar")
+            live.application("shop", options, all_classes=True)
+            command = execute.call_args.args[1]
+            self.assertEqual("block", command[command.index("--arm") + 1])
+            self.assertNotIn("--chosen", command)
+            self.assertNotIn("--part", command)
+            self.assertEqual("2122", command[command.index("--limit") + 1])
+            with self.assertRaises(ValueError):
+                live.application("shop 1/2", options, all_classes=True)
+            with mock.patch.object(live, "CHOSEN", Path(work)):
+                self.assertEqual({"shop": 1215}, live.units(["shop"], False))
+            self.assertIn("classes | tests", live.applications_table([], all_classes=True)[0])
+            self.assertNotIn("chosen", live.applications_table([], all_classes=True)[0])
+
+    def test_invalid_parts_never_fall_back_to_all_or_the_last_class(self):
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(live.run, "CHOSEN", Path(work)):
+            app = {"name": "shop"}
+            self.assertIsNone(live.run.chosen_classes(app))
+            with self.assertRaises(ValueError):
+                live.run.chosen_classes(app, "1/2")
+            (Path(work) / "shop.txt").write_text("A\nB\n")
+            self.assertEqual(["A"], live.run.chosen_classes(app, "1/2"))
+            for invalid in ("0/2", "3/2", "1/3"):
+                with self.assertRaises(ValueError):
+                    live.run.chosen_classes(app, invalid)
+            with self.assertRaises(ValueError):
+                live.share_of("0/2", ["shop"])
+
     def test_an_application_without_its_libraries_is_not_a_finding(self):
         for said, total, expected in (("Received status code 429 from server: Too Many Requests", 0, True),
                                       ("Failed to collect dependencies at org.apache.maven.surefire", 0, True),

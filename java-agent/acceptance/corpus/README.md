@@ -89,6 +89,43 @@ Workloads marked `junit_platform_ids` in `apps.toml` add a read-only test listen
 
 `platform_identity_comparison` compares the multiset of task, ID, node type and outcome across both arms. The JSON also shows XML and platform outcome counts, including skipped containers. A passing XML group can use native identity only when its report task or module, Java class, precise display name, outcome and occurrence count agree in that arm, and each native ID belongs exclusively to that group. Failed, skipped and ambiguous entries retain their exact XML keys. The report can resolve changed display names when both the complete native multiset and the complete linked XML multiset match. This yields `matched-tests-different-labels` for a nonblocking comparison. The original differences remain in `xml_display_comparison`, and strict clean acceptance still requires matching labels. Missing or changed native identities prevent a clean verdict for a workload requesting the listener. Native IDs establish which iterations executed. Parameter values can still change between runs.
 
+## Checking a complete workload in parts
+
+Use a clean baseline from the same pinned application. The example below runs the entire Flink workload once
+without the agent and then in two parts with the same candidate. It keeps the baseline separate from the
+individual part directories. Start in `java-agent/` with the candidate JAR already built.
+
+```bash
+runner=acceptance/corpus/run.py
+check=acceptance/corpus/suite_parts.py
+base=logs/corpus/flink/baseline
+jar=agents/all/build/libs/ohmyrasp-agent-all.jar
+python3 "$runner" --app flink --arm baseline --no-archive
+python3 "$check" "$base" --plan 2
+for part in 1/2 2/2; do
+  python3 "$runner" --app flink --arm block --agent "$jar" --no-archive --skip-prepare \
+    --split-from "$base" --part "$part"
+done
+python3 "$check" "$base" --agent "$jar" logs/corpus/parts/{1,2}-of-2/flink/block
+```
+
+For concurrent runs, give each part a separate prepared checkout and home with `OHMYRASP_CORPUS_CACHE`.
+The example runs them in sequence so they can reuse one checkout. Keep the same CPU and memory limits. Assign
+the longest class to the lightest group first. Class times can overlap inside a JVM or across JVMs, so the plan
+shows summed class times, not predicted elapsed time.
+
+A summary written by this runner records `selected_classes` as null for an unfiltered command or as the list
+given to the build tool. An older summary without this field cannot establish the baseline. Use an unsplit
+comparison for workloads requiring native JUnit Platform identities or classes with names the build tool cannot
+select literally. The comparison needs the baseline's `summary.json`, `classes.tsv` and `tests.json`; keep
+`events.jsonl` as well for each block part.
+
+One successful part does not establish equivalence. The final check requires the same candidate and workload,
+every planned part, each reported class once across the group, and the same test IDs, outcomes and occurrence
+counts. Repeated IDs must also match by report. A test engine may run a child with its parent in another part.
+The check names those moves and still rejects missing or duplicated classes. A detection or failed test requires
+review. This comparison uses the recorded results and is separate from verification of a sealed archive.
+
 ## Offline checks
 
 Use a trusted checkout of these tools. The following commands read saved data without starting the application, Docker, or an archived JAR.

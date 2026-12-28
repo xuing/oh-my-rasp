@@ -149,8 +149,15 @@ job fails only when the choice lacked a kind with a request, with content or wit
 The recorder names the class that stands right below the test engine, because that is the class a build tool can
 select. The live check fails for a chosen class that did not run.
 
-ofbiz has no list, because it hands its test classes to JUnit in a way that the recorder does not see. Its complete
-suite runs.
+An application without a list runs its complete workload. OFBiz hands its tests to JUnit in a way the recorder
+cannot see. For PDFBox, an interrupted recording produced a list from just two of the four modules. A new selection
+from an intact recording also missed operations when run by itself, so PDFBox runs all four modules.
+
+A recording with incomplete test results must not replace the selection or update the timing estimate. A build
+that fails after writing successful XML files can still have zero reported test failures. The runner checks the
+build exit, individual command receipts, test workers, reports, agent mode and previously selected classes before
+choosing a new list. For a single command that exits with reported test failures, the existing comparison with the
+baseline and retry still applies.
 
 ## What the live check keeps
 
@@ -195,6 +202,22 @@ fails both times with the agent counts against it. What `acceptance/corpus/expec
 
 An application that takes one and a half times its seconds and five more minutes is ended. Its share then fails with
 `timed out`, and `threads.txt` in the artifact of that share says where every thread of its JVMs stood.
+
+## Complete application workloads in block mode
+
+The daily check runs selected classes. The weekly check records operations in monitor mode. To run every class
+in the workload defined by each `apps.toml` command with blocking enabled, add `--all-classes` to the application
+check. An entry in that file can itself select modules or tests. A complete workload means the declared command.
+
+```bash
+python3 java-agent/acceptance/live.py --all-classes --plan 16
+python3 java-agent/acceptance/live.py --applications 1/1 --app mybatis-3 --all-classes --fetch
+```
+
+The planner uses the recorded whole-suite column. Its estimates do not include time in the runner queue. A check
+of coverage and outcomes against a full baseline is independent of the duration estimate. For a long workload,
+[split the baseline by class time](../../java-agent/acceptance/corpus/README.md#checking-a-complete-workload-in-parts)
+and verify all parts together before counting that workload as complete.
 
 ## Running the live check here
 

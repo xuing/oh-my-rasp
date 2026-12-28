@@ -8,6 +8,7 @@ CorpusTest in core; here the question is whether the agent still captures them i
 and leaves the application's tests as they are. docs/development/regression.md has the whole picture.
 
   python3 java-agent/acceptance/live.py --applications 3/16 --agent ohmyrasp-agent-all.jar
+  python3 java-agent/acceptance/live.py --applications 3/16 --all-classes  # full workload in block mode
   python3 java-agent/acceptance/live.py --applications 1/1 --app flink --app nacos     # these two, here
                                                          # (--skip-prepare when they are prepared already)
                                                          # (--fetch: with what an earlier run on GitHub prepared)
@@ -62,6 +63,7 @@ LONGEST = 780
 START = 30
 
 sys.path.insert(0, str(HERE / "corpus"))
+import suite_parts  # noqa: E402
 import prepared  # noqa: E402  (what earlier runs got ready)
 import run  # noqa: E402  (the runner of one application, beside this file's corpus directory)
 
@@ -98,7 +100,7 @@ def table_seconds(log: str) -> dict[tuple[str, int], list[tuple[int, int]]]:
         if header := re.search(r"\| application \| (chosen )?classes", line):
             column = 1 if header.group(1) else 2
         row = re.search(r"\| ([\w.-]+)(?: (\d+)/(\d+))? \|(.*)\| (\d+) \+ (\d+)[^|]*\|$", line)
-        if row and not re.search(r"did not run \(|timed out|no test ran", row.group(4)):
+        if row and not re.search(r"did not run \(|timed out|no test ran|incomplete run", row.group(4)):
             found.setdefault((row.group(1), column), {})[row.group(2) or "1"] = (int(row.group(5)), int(row.group(6)))
             parts[row.group(1), column] = int(row.group(3) or 1)
     return {key: list(times.values()) for key, times in found.items() if len(times) == parts[key]}
@@ -116,8 +118,9 @@ def units(names: list[str], complete: bool) -> dict[str, float]:
     units: dict[str, float] = {}
     for name in names:
         ready, chosen, whole = seconds.get(name, [0, UNMEASURED, UNMEASURED])
-        fixed, tests = ready + START, (whole if complete else chosen) - START
-        parts = 1 if complete or not (CHOSEN / f"{name}.txt").is_file() else max(1, -(-tests // max(60, LONGEST - fixed)))
+        full = complete or not (CHOSEN / f"{name}.txt").is_file()
+        fixed, tests = ready + START, (whole if full else chosen) - START
+        parts = 1 if full else max(1, -(-tests // max(60, LONGEST - fixed)))
         for index in range(1, parts + 1):
             units[name if parts == 1 else f"{name} {index}/{parts}"] = fixed + tests / parts
     return units
@@ -136,7 +139,7 @@ def shares(names: list[str], total: int, complete: bool = False) -> list[list[st
 
 
 def share_of(spec: str, names: list[str], complete: bool = False) -> list[str]:
-    index, total = (int(part) for part in spec.split("/"))
+    index, total = suite_parts.fraction(spec)
     return shares(names, total, complete)[index - 1]
 
 
@@ -154,6 +157,20 @@ def purge(name: str) -> None:
         shutil.rmtree(run.CACHE / part, ignore_errors=True)
 
 
+def incomplete_run(summary: dict, arm: str) -> list[str]:
+    return ["incomplete run: " + reason for reason in suite_parts.problems(summary, arm)]
+
+
+def missing_classes(name: str, ran: set[str], part: str = "1/1") -> list[str]:
+    """A complete recording must also contain the classes that the previous run selected."""
+    wanted = set(run.chosen_classes({"name": name}, part) or [])
+    # A class that Hibernate has changed calls itself "Enhanced:" and its name without the package.
+    absent = {each for each in wanted - ran if not any(other.endswith(":" + each.split(".")[-1]) for other in ran)}
+    if absent:
+        return [f"incomplete run: {len(absent)} chosen classes did not run: " + ", ".join(sorted(absent)[:3])]
+    return []
+
+
 def complete_suite(name: str, options: argparse.Namespace) -> dict:
     """Records the complete suite of one application and chooses its test classes again."""
     started = time.time()
@@ -166,9 +183,13 @@ def complete_suite(name: str, options: argparse.Namespace) -> dict:
     else:
         ran = classes_of(record)
         row["classes"] = len(ran)
-        row["tests"] = json.loads((record / "summary.json").read_text())["tests"]["total"]
+        summary = json.loads((record / "summary.json").read_text())
+        row["tests"] = summary["tests"]["total"]
+        row["problems"] += incomplete_run(summary, "record")
+        row["problems"] += missing_classes(name, ran)
         row["problems"] += [f"would be: {each}" for each in said(name, record, ran)]
         row["problems"] += broken(name, "record")[0]
+    if not row["problems"]:
         chosen = subprocess.run(
             ["bash", "-c", "source acceptance/lib/agent-build.sh && ohmyrasp_build -q :core:choose "
                            f"-Precording=logs/corpus/{name}/record -Pchosen=acceptance/corpus/classes/{name}.txt"],
@@ -265,12 +286,15 @@ def said(name: str, arm: Path, ran: set[str]) -> list[str]:
     return problems
 
 
-def application(unit: str, options: argparse.Namespace) -> dict:
-    """Runs the chosen classes of one application, or one part of them, in block mode and says what happened."""
+def application(unit: str, options: argparse.Namespace, *, all_classes: bool = False) -> dict:
+    """Runs a full workload, the chosen classes, or one part of those classes in block mode."""
     started = time.time()
     name, _, part = unit.partition(" ")
-    limit = 1.5 * units([name], False).get(unit, UNMEASURED) + 300
-    command = runner(name, options, "--arm", "block", "--chosen", "--part", part or "1/1", "--recheck", "--limit", str(round(limit)))
+    if all_classes and part:
+        raise ValueError("a selected-class part cannot represent a complete suite")
+    limit = 1.5 * units([name], all_classes).get(unit, UNMEASURED) + 300
+    selection = [] if all_classes else ["--chosen", "--part", part or "1/1"]
+    command = runner(name, options, "--arm", "block", *selection, "--recheck", "--limit", str(round(limit)))
     block = RESULTS / name / "block"
     exit_code = run_anew(name, command, "block")
     if is_without_libraries(block):
@@ -286,18 +310,10 @@ def application(unit: str, options: argparse.Namespace) -> dict:
     ran = classes_of(block)
     row["classes"] = len(ran)
     row["tests"] = summary["tests"]["total"]
-    wanted = set(run.chosen_classes({"name": name}, part or "1/1") or [])
-    # A class that Hibernate has changed calls itself "Enhanced:" and its name without the package.
-    absent = {each for each in wanted - ran if not any(other.endswith(":" + each.split(".")[-1]) for other in ran)}
-    if absent:
-        # What such a class shows is missing from this run. The build cannot choose it by this name, or it is gone.
-        row["problems"].append(f"{len(absent)} chosen classes did not run: " + ", ".join(sorted(absent)[:3]))
-    if summary["timed_out"]:
-        row["problems"].append("timed out")
-    if not summary["agent"]["starts"]:
-        row["problems"].append("no JVM started the agent")
-    if summary["tests"]["total"] == 0:
-        row["problems"].append("no test ran")
+    if all_classes and summary.get("selected_classes", []) is not None:
+        row["problems"].append("incomplete run: no evidence of an unfiltered workload")
+    row["problems"] += missing_classes(name, ran, part or "1/1")
+    row["problems"] += incomplete_run(summary, "block")
     row["problems"] += said(name, block, ran)
     problems, row["failed_anyway"] = broken(name, "block")
     row["problems"] += problems
@@ -314,8 +330,9 @@ def one_by_one(runs: Callable[[str, argparse.Namespace], dict], units: list[str]
     return rows
 
 
-def applications_table(rows: list[dict]) -> list[str]:
-    lines = ["| application | chosen classes | tests | wrongly blocked, recorded or broken by the agent | seconds: ready + tests |", "|---|---:|---:|---|---:|"]
+def applications_table(rows: list[dict], *, all_classes: bool = False) -> list[str]:
+    column = "classes" if all_classes else "chosen classes"
+    lines = [f"| application | {column} | tests | wrongly blocked, recorded or broken by the agent | seconds: ready + tests |", "|---|---:|---:|---|---:|"]
     for row in rows:
         problems = "; ".join(row["problems"]) or ("none" + (f" ({row['failed_anyway']} tests fail for another reason)" if row.get("failed_anyway") else ""))
         lines.append(f"| {row['name']} | {row.get('classes', '')} | {row.get('tests', '')} | {problems} | {row['seconds']} |")
@@ -343,6 +360,7 @@ def attacks(spec: str, cache: Path, more: list[str]) -> tuple[list[str], bool]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--all-classes", action="store_true", help="with --applications or --plan, use each full apps.toml workload in block mode")
     parser.add_argument("--applications", metavar="INDEX/TOTAL", help="run this share of the applications")
     parser.add_argument("--attacks", metavar="INDEX/TOTAL", help="run this shard of the attack scenarios")
     parser.add_argument("--complete", metavar="INDEX/TOTAL", help="record the complete suites of this share and choose their classes again")
@@ -356,13 +374,29 @@ def main() -> None:
     preparation.add_argument("--fetch", action="store_true", help="use what an earlier run on GitHub prepared (corpus/prepared.py), where it is kept")
     parser.add_argument("--cache-dir", type=Path, default=Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "ohmyrasp-vulhub")
     options, more = parser.parse_known_args()
+    if options.all_classes and (not (options.applications or options.plan) or options.complete or options.attacks or options.measured):
+        parser.error("--all-classes needs --applications or --plan")
+    if options.plan is not None and options.plan < 1:
+        parser.error("--plan needs at least one share")
+    if options.applications or options.complete or options.plan:
+        if len(options.app) != len(set(options.app)) or set(options.app) - run.load_apps().keys():
+            parser.error("select each application of apps.toml at most once")
+        for spec in (options.applications, options.complete):
+            if spec is not None:
+                try:
+                    suite_parts.fraction(spec)
+                except ValueError as error:
+                    parser.error(str(error))
+    if more and not options.attacks:
+        parser.error("unknown arguments: " + " ".join(more))
     names = options.app or list(run.load_apps())
     if options.measured:
         measure(options.measured)
         return
     if options.plan:
-        seconds = units(names, bool(options.complete))
-        for index, share in enumerate(shares(names, options.plan, bool(options.complete)), 1):
+        full = bool(options.complete or options.all_classes)
+        seconds = units(names, full)
+        for index, share in enumerate(shares(names, options.plan, full), 1):
             print(f"{index:2}/{options.plan}  {sum(seconds[unit] for unit in share):5.0f} s  {', '.join(share)}")
         return
     if options.attacks:
@@ -371,8 +405,9 @@ def main() -> None:
         rows = one_by_one(complete_suite, share_of(options.complete, names, True), options)
         lines, good = complete_table(rows), not any(row["problems"] for row in rows)
     elif options.applications:
-        rows = one_by_one(application, share_of(options.applications, names), options)
-        lines, good = applications_table(rows), not any(row["problems"] for row in rows)
+        selected = share_of(options.applications, names, options.all_classes)
+        rows = one_by_one(lambda unit, args: application(unit, args, all_classes=options.all_classes), selected, options)
+        lines, good = applications_table(rows, all_classes=options.all_classes), not any(row["problems"] for row in rows)
     else:
         parser.error("one of --applications, --attacks, --complete, --plan or --measured")
     print("\n".join(lines))

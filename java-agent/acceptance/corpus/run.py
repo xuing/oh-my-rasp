@@ -17,6 +17,7 @@ reuse their checkout across arms.
 
 Every arm also writes classes.tsv: each test class of the JUnit reports with its seconds, tests and failures.
 With --chosen an arm runs only the test classes that classes/<app>.txt names (see CHOSEN below).
+With --split-from BASELINE --part I/K, one block arm runs one balanced part of a full baseline.
 With --recheck, test classes that failed in an agent arm run once more in the baseline arm, so that a test
 which fails without the agent too is not held against it; live.py reads both.
 
@@ -726,11 +727,17 @@ def chosen_classes(app: dict, part: str = "1/1") -> list[str] | None:
 
     `part` I/K takes every K-th class from the I-th on, for an app whose chosen classes are too long for one job.
     """
+    import suite_parts
+    index, parts = suite_parts.fraction(part)
     path = CHOSEN / f"{app['name']}.txt"
     if not path.is_file():
+        if parts != 1:
+            raise ValueError(f"{app['name']}: no chosen classes to split")
         return None
-    index, parts = (int(number) for number in part.split("/"))
-    return [line.strip() for line in path.read_text().splitlines() if line.strip() and not line.startswith("#")][index - 1::parts]
+    classes = [line.strip() for line in path.read_text().splitlines() if line.strip() and not line.startswith("#")]
+    if parts > len(classes) or len(set(classes)) != len(classes):
+        raise ValueError(f"{path}: empty part or duplicate class")
+    return classes[index - 1::parts]
 
 
 def may_fail(name: str) -> Callable[[str], bool]:
@@ -890,7 +897,8 @@ def summarize_arm(app, arm, src, out, agent, identity, run, archive, source_tree
     launcher, crashed = scan_console(out / "test.console.log", worker_exits=worker_exits)
     summary = {
         "app": app["name"], "arm": arm, "ref": app["ref"], "image": app["image"], "java": app["java"],
-        "command": app["test"], **run, "test_fork_crashed": crashed, "gradle_worker_exits": worker_exits,
+        "command": app["test"], "selected_classes": app.get("only"),
+        **run, "test_fork_crashed": crashed, "gradle_worker_exits": worker_exits,
         "jvm_capture": ("jfr" if archive.jfr else "sampled") if archive else "none",
         "capture_signature": archive.capture_signature if archive else None,
         "quiet_jfr_startup": bool(archive and archive.jfr and app.get("quiet_jfr_startup")),
@@ -903,6 +911,8 @@ def summarize_arm(app, arm, src, out, agent, identity, run, archive, source_tree
         "identity": identity,
         "agent_changed": identity is not None and identity["sha256"] != hashlib.sha256(agent.read_bytes()).hexdigest(),
     }
+    if app.get("part"):
+        summary["part"] = app["part"]
     if source_tree is not None:
         summary["source_tree"] = source_tree
     if failures:
@@ -1185,6 +1195,7 @@ def verify_pair_receipt(path, app):
 
 
 def main() -> None:
+    global RESULTS
     if str(HERE) not in sys.path:
         sys.path.insert(0, str(HERE))
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1192,8 +1203,10 @@ def main() -> None:
     parser.add_argument("--arm", action="append", default=[], choices=ARMS, help="default: baseline, block")
     parser.add_argument("--agent", type=Path, help="the universal agent JAR (also checks its identity with --report)")
     parser.add_argument("--recorder", type=Path, help="the recording JAR for the record arm (default: beside the agent JAR)")
-    parser.add_argument("--chosen", action="store_true", help="run only the test classes of classes/<app>.txt")
-    parser.add_argument("--part", default="1/1", metavar="I/K", help="with --chosen: every K-th class of the list from the I-th on")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--chosen", action="store_true", help="run only the test classes of classes/<app>.txt")
+    selection.add_argument("--split-from", type=Path, metavar="BASELINE", help="divide an unfiltered baseline by class time for one block arm")
+    parser.add_argument("--part", default="1/1", metavar="I/K", help="part of the selected classes or of the complete baseline")
     parser.add_argument("--limit", type=float, metavar="SECONDS",
                         help="end an arm after so long, also when apps.toml gives it more time, and keep a thread dump in threads.txt")
     parser.add_argument("--recheck", action="store_true",
@@ -1241,6 +1254,24 @@ def main() -> None:
         fail("unknown app in selection")
     if len(set(arms)) != len(arms) or len(set(options.app)) != len(options.app):
         fail("select each app and arm once per run")
+    selections = {}
+    if options.chosen:
+        try:
+            selections = {name: chosen_classes(apps[name], options.part) for name in options.app}
+        except ValueError as error:
+            parser.error(str(error))
+    if options.split_from is not None:
+        import suite_parts
+        if len(options.app) != 1 or arms != ["block"] or options.recheck:
+            parser.error("--split-from needs one --app and --arm block, without --recheck")
+        try:
+            name = options.app[0]
+            selections[name] = suite_parts.select(options.split_from, apps[name], options.part)
+        except (KeyError, ValueError, OSError) as error:
+            parser.error(str(error))
+        RESULTS = RESULTS / "parts" / options.part.replace("/", "-of-")
+    elif options.part != "1/1" and not options.chosen:
+        parser.error("--part requires --chosen or --split-from")
     for name in options.app:
         check_socket_access(apps[name])
     root = options.archive_dir
@@ -1294,7 +1325,9 @@ def main() -> None:
             platform_ids.built_listener()
         for name in options.app:
             with lock_app(name, RESULTS, CACHE), measurement_slot(CACHE, host_budget().get("corpusMaxApps")), contextlib.ExitStack() as temporary:
-                app = {**apps[name], "only": chosen_classes(apps[name], options.part) if options.chosen else None, "limit": options.limit, "offline": options.offline}
+                app = {**apps[name], "only": selections.get(name), "limit": options.limit, "offline": options.offline}
+                if options.split_from is not None:
+                    app["part"] = options.part
                 new = not (CACHE / "src" / name).exists()
                 if options.prepare_only and not new:
                     fail(f"{name}: --prepare-only makes a new checkout; remove {CACHE / 'src' / name}")
