@@ -56,6 +56,7 @@ class CandidateReportTest(unittest.TestCase):
         self.base["agent"] = {"starts": {}}
         event = dict(event="ohmyrasp-java17-agent-start", kind="lifecycle", startup_mode="block", java_version="17.0.12")
         (folder / "block" / "events.jsonl").write_text(json.dumps(event) + "\n")
+        (folder / "block" / "test.console.log").write_text("Tests complete\n")
         return folder
 
     def test_full_comparison_requires_two_unfiltered_receipts(self):
@@ -79,9 +80,25 @@ class CandidateReportTest(unittest.TestCase):
             cases.clear()
         self.assertEqual(self.report("candidate", require_full=True), (False, "invalid-full-evidence"))
 
+    def test_even_a_skipped_suite_without_a_marker_needs_review(self):
+        folder = self.full_receipts()
+        file = folder / "TEST-Disabled.xml"
+        file.write_text('<testsuite name="Disabled"><properties/><testcase name="conditional">'
+                        '<skipped message="Disabled on this JRE"/></testcase></testsuite>')
+        reports = {}
+        totals, cases, counts = corpus.parse_reports([file], "block", folder, unmarked_reports=reports)
+        self.assertEqual(reports, {"TEST-Disabled.xml": {"total": 1, "skipped": 1}})
+        self.assertEqual(counts["unmarked_report_files"], 1)
+        self.assertEqual(totals["passed"], 0)
+        self.assertEqual(list(cases.values()), ["skipped"])
+        self.arm["unmarked_reports"] = reports
+        self.arm["tests"] = self.arm["tests"] | counts
+        self.assertEqual(self.report("candidate", require_full=True), (False, "unmarked-reports"))
+
     def test_full_pair_needs_original_class_and_runtime_evidence(self):
         block = self.full_receipts() / "block"
         for path, suffix in ((block / "events.jsonl", '{"diagnostic":"hook_failure"}\n'),
+                             (block / "test.console.log", "[OHMYRASP] These classes are not watched, because they could not be changed: [shop.Widget]\n"),
                              (block / "classes.tsv", "Different\t0\t0\t0\n")):
             saved = path.read_text()
             with self.subTest(file=path.name):

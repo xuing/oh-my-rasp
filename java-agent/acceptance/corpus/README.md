@@ -95,10 +95,13 @@ From `java-agent/`, use `python3 acceptance/corpus/run.py --app flink --report -
 to compare saved baseline and block results for a specific JAR. Both summaries must explicitly show that the
 runner passed no class filter to the pinned test command. Receipts made before scope was recorded give
 `unknown-test-scope`. Two otherwise identical runs of just the selected classes give `filtered-tests`. This
-option checks only block pairs and rejects unmarked test reports. Keep `classes.tsv`, `tests.json` and
-`summary.json` for both runs, any input receipts, and the block run's `events.jsonl`. The check verifies
-an agent-free baseline, matching class sets and test counts, and the original startup events. Missing files,
-hook failures and inconsistent counts invalidate a clean comparison. It does not start an application.
+option checks only block pairs and rejects unmarked test reports. The JSON output lists the file names
+and how many tests were skipped when the runner recorded that detail. Keep `classes.tsv`, `tests.json` and
+`summary.json` for both runs, any input receipts, and the block run's `events.jsonl` and `test.console.log`.
+The check verifies an agent-free baseline, matching class sets and test counts, and the original startup
+events. The direct agent can start even when it cannot instrument a class. A warning about unwatched classes
+in the captured console, a hook failure or missing evidence invalidates a clean comparison. The report
+does not start an application.
 
 To check several workloads in a directory of saved runs, name each partitioned application explicitly.
 For example, the following command checks a whole Flink run and a Kafka run in parts.
@@ -120,7 +123,9 @@ Kafka's `PluginScannerTest` passes fresh scanner instances to ten parameterized 
 representation of each instance contains an object hash. Preparation uses JUnit's `Named` wrapper to display
 the implementation class name and pass the original scanner to the test. Each method still runs with both
 implementations. The comparison keeps every character of the resulting IDs. Refresh any Kafka cache prepared
-before this change.
+before this change. In `OffsetStorageReaderTest` the first task now signals from inside the mocked
+`Future.get()`. Signalling before the store returns that future lets the test verify a call that the
+worker has yet to make. The checks of both the call and cancellation and the original timeout stay in place.
 
 Keycloak's HTTP encoding tests include the input text in four JUnit names. The upstream parameter provider
 generates new values on each run, which makes equal totals inconclusive. During preparation we use the same
@@ -158,7 +163,7 @@ A summary written by this runner records `selected_classes` as null for an unfil
 given to the build tool. An older summary without this field cannot establish the baseline. Use an unsplit
 comparison for workloads requiring native JUnit Platform identities or classes with names the build tool cannot
 select literally. The comparison needs the baseline's `summary.json`, `classes.tsv` and `tests.json`; keep
-`events.jsonl` as well for each block part. Keep `initial-fixture.json` on both sides when the workload has
+`events.jsonl` and `test.console.log` as well for each block part. Keep `initial-fixture.json` on both sides when the workload has
 a prepared fixture. Its path and digest must match.
 
 For a fresh comparison, you can schedule from a previous clean baseline of the same workload and run the new

@@ -200,6 +200,13 @@ def check_runtime(path: Path, data: dict) -> None:
     runtime = data["agent"]
     if data["detections"]:
         raise ValueError(f"{path}: agent detections require review")
+    # The direct agent can report a successful start after a failed class
+    # transformation. The list of unwatched classes goes to stderr only.
+    warning = "[OHMYRASP] These classes are not watched, because they could not be changed: "
+    with (path / "test.console.log").open(encoding="utf-8", errors="replace") as console:
+        for line in console:
+            if warning in line:
+                raise ValueError(f"{path}: unwatched classes: {line.partition(warning)[2].strip()[:500]}")
     lines, versions = Counter(), Counter()
     with (path / "events.jsonl").open() as events:
         for line in events:

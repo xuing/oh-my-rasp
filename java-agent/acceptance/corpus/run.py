@@ -512,7 +512,7 @@ def failure_digest(messages):
 
 
 def parse_reports(files: list[Path], arm: str, src: Path, platform_rows=None, aggregate_report="",
-                  failure_messages=None) -> tuple[dict, dict[str, str], dict]:
+                  failure_messages=None, unmarked_reports=None) -> tuple[dict, dict[str, str], dict]:
     """Totals, testcase id -> worst status over its occurrences, and counts of the report files."""
     status: dict[str, str] = {}
     totals = Counter()
@@ -530,6 +530,11 @@ def parse_reports(files: list[Path], arm: str, src: Path, platform_rows=None, ag
         named = report_arm(root)
         if named is None:
             kinds["unmarked_report_files"] += 1
+            if unmarked_reports is not None:
+                cases = list(root.iter("testcase"))
+                skipped = sum(case.find("skipped") is not None and case.find("failure") is None
+                              and case.find("error") is None for case in cases)
+                unmarked_reports[report] = {"total": len(cases), "skipped": skipped}
         elif named != arm:
             # Not this arm's run: its testcases are not counted.
             kinds["foreign_report_files"] += 1
@@ -893,7 +898,8 @@ def summarize_arm(app, arm, src, out, agent, identity, run, archive, source_tree
     files = report_files(src, app["reports"])
     platform_rows = Counter() if app.get("junit_platform_ids") else None
     failures = []
-    totals, status, file_counts = parse_reports(files, arm, src, platform_rows, app.get("aggregate_report", ""), failures)
+    unmarked = {}
+    totals, status, file_counts = parse_reports(files, arm, src, platform_rows, app.get("aggregate_report", ""), failures, unmarked)
     events = parse_events(out / "events.jsonl")
     worker_exits = []
     launcher, crashed = scan_console(out / "test.console.log", worker_exits=worker_exits)
@@ -915,6 +921,9 @@ def summarize_arm(app, arm, src, out, agent, identity, run, archive, source_tree
     }
     if app.get("prepared_fixture"):
         summary["prepared_fixture"] = app["prepared_fixture"]
+    if unmarked:
+        # Keep diagnostics out of the exact test counts checked against old archives.
+        summary["unmarked_reports"] = unmarked
     if app.get("part"):
         summary["part"] = app["part"]
         summary["plan_sha256"] = app["plan_sha256"]
@@ -1098,6 +1107,11 @@ def compare(app: dict, arm: str, *, require_full: bool = False) -> dict | None:
         verdict = "filtered-tests"
     elif require_full and any(sample["tests"].get("unmarked_report_files") for _, sample in receipts):
         verdict = "unmarked-reports"
+        row["unmarked_reports"] = {
+            side: {"count": sample["tests"]["unmarked_report_files"], "files": sample.get("unmarked_reports", {})}
+            for side, sample in receipts if sample["tests"].get("unmarked_report_files")}
+        row["evidence_error"] = ", ".join(f"unmarked reports in {side} ({details['count']})"
+                                         for side, details in row["unmarked_reports"].items())
     elif base_summary["tests"]["passed"] < app["min_tests"]:
         verdict = "baseline-too-small"
     elif base_summary["timed_out"]:

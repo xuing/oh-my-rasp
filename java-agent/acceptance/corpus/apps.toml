@@ -313,6 +313,15 @@ sed -i \
     -e 's/static Stream<PluginScanner> parameters()/static Stream<org.junit.jupiter.api.Named<PluginScanner>> parameters()/' \
     -e 's/return Stream\.of(new ReflectionScanner(), new ServiceLoaderScanner());/return Stream.<PluginScanner>of(new ReflectionScanner(), new ServiceLoaderScanner())\n                .map(scanner -> org.junit.jupiter.api.Named.of(scanner.getClass().getName(), scanner));/' "$source"
 test "$(grep -Fc 'Named.of(scanner.getClass().getName(), scanner)' "$source")" = 1
+# The test verifies that Future.get() has been called. Signal from inside that
+# call, after the store has returned the future and the reader has registered it.
+reader=connect/runtime/src/test/java/org/apache/kafka/connect/storage/OffsetStorageReaderTest.java
+test "$(grep -Fc 'latchTask1.countDown();' "$reader")" = 1
+sed -i -e '/latchTask1\.countDown();/d' \
+    -e '/CountDownLatch latchTask1 =/,/when(hangingFuture)\.get();/ {
+        /doAnswer(invocation -> {/a\            latchTask1.countDown();
+    }' "$reader"
+test "$(grep -Fc 'latchTask1.countDown();' "$reader")" = 1
 ./gradlew --no-daemon --no-build-cache :connect:runtime:compileTestJava :clients:clients-integration-tests:compileTestJava :streams:integration-tests:compileTestJava
 '''
 test = [

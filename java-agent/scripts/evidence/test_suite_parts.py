@@ -43,6 +43,7 @@ class PartsTest(unittest.TestCase):
                                    start_failed=0, malformed_event_lines=0))
             event = dict(kind="lifecycle", event="ohmyrasp-java21-agent-start", startup_mode="block", java_version="17.0.3")
             (folder / "events.jsonl").write_text(json.dumps(event) + "\n")
+            (folder / "test.console.log").write_text("Tests complete\n")
         (folder / "summary.json").write_text(json.dumps(data))
         (folder / "tests.json").write_text(json.dumps(cases))
         (folder / "classes.tsv").write_text("".join(f"{name}\t1\t1\t0\n" for name in selected))
@@ -183,6 +184,14 @@ class PartsTest(unittest.TestCase):
         file.write_text(json.dumps(original))
         (self.first / "events.jsonl").write_text("")
         with self.assertRaisesRegex(ValueError, "runtime evidence"):
+            self.check()
+
+    def test_a_successful_start_can_still_leave_classes_unwatched(self):
+        log = self.first / "test.console.log"
+        log.write_text("Mentioning classes that are not watched in a passing test\n")
+        self.check()
+        log.write_text("[INFO] [OHMYRASP] These classes are not watched, because they could not be changed: [shop.Widget]\n")
+        with self.assertRaisesRegex(ValueError, "unwatched classes.*shop.Widget"):
             self.check()
 
     def test_separate_input_receipts_must_exist_and_match(self):

@@ -1,6 +1,7 @@
 """What the live check reads from a run on GitHub, how it cuts the shares, and what it runs again."""
 import json
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -24,6 +25,38 @@ complete-suites (1)\tRun\t2026-12-25T09:00:00.8Z | shop | 20 | 200 | all | nothi
 
 
 class LiveTest(unittest.TestCase):
+    def test_kafka_preparation_names_parameters_and_signals_only_inside_future_get(self):
+        prepare = live.run.load_apps()["kafka"]["prepare"].split("./gradlew", 1)[0]
+        with tempfile.TemporaryDirectory() as work:
+            package = Path(work) / "connect/runtime/src/test/java/org/apache/kafka/connect"
+            scanner = package / "runtime/isolation/PluginScannerTest.java"
+            reader = package / "storage/OffsetStorageReaderTest.java"
+            for source in (reader, scanner):
+                source.parent.mkdir(parents=True)
+            scanner.write_text("""static Stream<PluginScanner> parameters() {
+    return Stream.of(new ReflectionScanner(), new ServiceLoaderScanner());
+}
+""")
+            reader.write_text("""doAnswer(invocation -> {
+    otherTask.countDown();
+}).when(otherFuture).get();
+CountDownLatch latchTask1 = new CountDownLatch(1);
+doAnswer(invocation -> {
+    waitForClose();
+}).when(hangingFuture).get();
+latchTask1.countDown();
+return hangingFuture;
+""")
+            subprocess.run(["bash", "-c", prepare], cwd=work, check=True)
+            once = scanner.read_text(), reader.read_text()
+            self.assertIn("Named.of(scanner.getClass().getName(), scanner)", once[0])
+            self.assertIn("new ReflectionScanner(), new ServiceLoaderScanner()", once[0])
+            self.assertEqual(once[1].count("latchTask1.countDown();"), 1)
+            self.assertLess(once[1].index("otherFuture"), once[1].index("latchTask1.countDown();"))
+            self.assertLess(once[1].index("latchTask1.countDown();"), once[1].index("waitForClose();"))
+            subprocess.run(["bash", "-c", prepare], cwd=work, check=True)
+            self.assertEqual((scanner.read_text(), reader.read_text()), once)
+
     def test_partial_output_is_not_a_completed_suite_or_a_new_timing(self):
         # The second PDFBox recording wrote only 66 of 203 classes. All reported tests passed.
         for arm in ("block", "record"):
