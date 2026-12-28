@@ -93,12 +93,17 @@ def summary(folder: Path, arm: str) -> dict:
         raise ValueError(f"{folder}: failing or unverified test reports")
     if data["container_limits"] != data["container_end_limits"]:
         raise ValueError(f"{folder}: container limits changed")
+    if "source_tree" in data:
+        tree = data["source_tree"] or {}
+        if tree.get("state") != "observed" or tree.get("commit") != data["ref"]:
+            raise ValueError(f"{folder}: missing or different source tree")
     if data.get("platform_ids") is not None:
         raise ValueError(f"{folder}: this workload requires the unpartitioned JUnit Platform comparison")
     receipt = folder / "initial-fixture.json"
     if receipt.is_file():
         fixture = json.loads(receipt.read_text())
-        if not fixture.get("path") or not fixture.get("sha256"):
+        if (not fixture.get("path") or not re.fullmatch("[a-f0-9]{64}", fixture.get("sha256", "")) or
+                data.get("prepared_fixture", fixture["path"]) != fixture["path"]):
             raise ValueError(f"{folder}: invalid input fixture receipt")
         data["initial_fixture"] = (fixture["path"], fixture["sha256"])
     elif data.get("prepared_fixture"):
@@ -118,10 +123,7 @@ def unprotected(data: dict) -> bool:
             and not data["agent"].get("start_failed") and not data.get("detections"))
 
 
-def profile(folder: Path, app: dict) -> dict[str, float]:
-    """The same validation precedes both scheduling a baseline and using it on a worker."""
-    data = reference(folder)
-    outcomes(folder, data["tests"])
+def check_workload(folder: Path, data: dict, app: dict) -> None:
     if (data["app"] != app["name"] or data["command"] != app["test"] or
             any(data[key] != app[key] for key in ("ref", "image", "java"))):
         raise ValueError(f"{folder}: the reference does not match the pinned workload")
@@ -131,12 +133,29 @@ def profile(folder: Path, app: dict) -> dict[str, float]:
         raise ValueError(f"{folder}: different or missing input fixture")
     if data["tests"]["passed"] < app["min_tests"]:
         raise ValueError(f"{folder}: too few baseline tests")
+
+
+def profile(folder: Path, app: dict) -> dict[str, float]:
+    """Validate the baseline both when scheduling it and on each worker."""
+    data = reference(folder)
+    check_workload(folder, data, app)
+    outcomes(folder, data["tests"])
     return class_times(folder / "classes.tsv")
 
 
-def select(folder: Path, app: dict, part: str) -> list[str]:
+def plan_digest(groups: list[list[str]]) -> str:
+    """The ordered assignment is stable even if a fresh baseline takes different times."""
+    return hashlib.sha256(json.dumps(groups, separators=(",", ":")).encode()).hexdigest()
+
+
+def assignment(folder: Path, app: dict, part: str) -> tuple[list[str], str]:
     index, count = fraction(part)
-    return divide(profile(folder, app), count)[index - 1]
+    groups = divide(profile(folder, app), count)
+    return groups[index - 1], plan_digest(groups)
+
+
+def select(folder: Path, app: dict, part: str) -> list[str]:
+    return assignment(folder, app, part)[0]
 
 
 def output(root: Path, part: str) -> Path:
@@ -149,6 +168,8 @@ def outcomes(folder: Path, tests: dict, cases: dict | None = None) -> Counter:
     if cases is None:
         cases = json.loads((folder / "tests.json").read_text())
     repeats = tests["repeated_cases"]
+    if not isinstance(cases, dict) or not isinstance(repeats, dict):
+        raise ValueError(f"{folder}: invalid test occurrences")
     if not repeats.keys() <= cases.keys():
         raise ValueError(f"{folder}: repeated test ID missing from tests.json")
     counts = Counter()
@@ -189,7 +210,8 @@ def check_runtime(path: Path, data: dict) -> None:
                 raise ValueError(f"{path}: invalid event")
             if event.get("diagnostic") == "hook_failure" or event.get("kind") == "detection":
                 raise ValueError(f"{path}: agent failure or detection")
-            if event.get("kind") == "lifecycle" and (start := re.fullmatch(r"ohmyrasp-(java\d+)-agent-start", str(event.get("event")))):
+            start = re.fullmatch(r"ohmyrasp-(java\d+)-agent-start", str(event.get("event")))
+            if event.get("kind") == "lifecycle" and start:
                 if event.get("startup_mode") != "block":
                     raise ValueError(f"{path}: wrong startup mode")
                 lines[start.group(1)] += 1
@@ -201,24 +223,32 @@ def check_runtime(path: Path, data: dict) -> None:
         raise ValueError(f"{path}: runtime evidence missing or inconsistent")
 
 
-def check(folder: Path, parts: list[Path], agent: Path) -> None:
+def verify(folder: Path, parts: list[Path], digest: str, app: dict | None = None) -> dict:
+    """Return a single result only after every part has been accounted for."""
     base = reference(folder)
+    if app is not None:
+        check_workload(folder, base, app)
+    if not parts:
+        raise ValueError(f"{folder}: no block parts")
     expected = outcomes(folder, base["tests"])
     classes = class_times(folder / "classes.tsv")
-    groups = divide(classes, len(parts))
     executed = Counter()
     moved = set()
-    digest = hashlib.sha256(agent.read_bytes()).hexdigest()
+    lines, versions = Counter(), Counter()
+    seconds = {}
     actual = Counter()
-    remaining = dict(enumerate(groups, 1))
+    assignments = {}
+    plans = set()
     for path in parts:
         data = summary(path, "block")
         index, count = fraction(data["part"])
-        if count != len(parts) or index not in remaining:
+        if count != len(parts) or index in assignments:
             raise ValueError(f"{path}: wrong or repeated part {data['part']}")
-        wanted = remaining.pop(index)
-        if data["selected_classes"] != wanted:
-            raise ValueError(f"{path}: selected classes differ from the plan")
+        wanted = data["selected_classes"]
+        if not isinstance(wanted, list) or not wanted:
+            raise ValueError(f"{path}: no selected classes")
+        assignments[index] = wanted
+        plans.add(data.get("plan_sha256"))
         # A parent test can run a child that has a report of its own. Check ownership
         # across the batch so that every class, including those with zero cases, occurs once.
         ran = class_times(path / "classes.tsv").keys()
@@ -236,16 +266,38 @@ def check(folder: Path, parts: list[Path], agent: Path) -> None:
         if not data.get("identity") or data["identity"]["sha256"] != digest:
             raise ValueError(f"{path}: different agent JAR")
         check_runtime(path, data)
+        lines.update(data["agent"]["starts"])
+        versions.update(data["agent"]["startup_versions"])
+        seconds[data["part"]] = data["seconds"]
         actual.update(outcomes(path, data["tests"]))
+    groups = [assignments[i] for i in range(1, len(parts) + 1)]
+    # Older parts are verifiable only against the original timing profile. New
+    # workers commit to every assignment, so the comparison can run in parallel.
+    if plans == {None}:
+        if groups != divide(classes, len(parts)):
+            raise ValueError("selected classes differ from the plan")
+    elif plans != {plan_digest(groups)}:
+        raise ValueError("workers did not use the same plan")
+    if Counter(name for group in groups for name in group) != Counter(classes.keys()):
+        raise ValueError("selected classes differ from the full baseline")
     if executed != Counter(classes.keys()):
         missing = Counter(classes.keys()) - executed
         extra = executed - Counter(classes.keys())
         raise ValueError(f"test classes differ: {missing.total()} missing, {extra.total()} extra or repeated")
     if actual != expected:
         raise ValueError(f"test outcomes differ: {(expected - actual).total()} missing, {(actual - expected).total()} extra")
-    if moved:
-        print(f"{len(moved)} classes reported by a different part: " + ", ".join(sorted(moved)[:3]))
-    print(f"{base['app']}: {len(parts)} parts, {sum(map(len, groups))} classes, {expected.total()} matching test occurrences")
+    return {"app": base["app"], "java": base["java"], "agent_sha256": digest, "lines": dict(lines),
+            "startup_versions": dict(versions), "part_seconds": seconds, "classes": len(classes),
+            "plan_sha256": plan_digest(groups), "moved_classes": sorted(moved),
+            "tests": actual.total(), "baseline_tests": expected.total(),
+            "baseline_passed": base["tests"]["passed"], "baseline_seconds": base["seconds"]}
+
+
+def check(folder: Path, parts: list[Path], agent: Path) -> None:
+    result = verify(folder, parts, hashlib.sha256(agent.read_bytes()).hexdigest())
+    if moved := result["moved_classes"]:
+        print(f"{len(moved)} classes reported by a different part: " + ", ".join(moved[:3]))
+    print(f"{result['app']}: {len(parts)} parts, {result['classes']} classes, {result['tests']} matching test occurrences")
 
 
 def main() -> None:

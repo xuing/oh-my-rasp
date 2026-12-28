@@ -236,6 +236,23 @@ class LiveTest(unittest.TestCase):
             self.assertEqual(set(both), {"first 1/2", "first 2/2", "second 1/2", "second 2/2"})
             self.assertLess(max(both.values()), 1040)
 
+    def test_a_third_worker_can_help_but_a_single_long_class_limits_the_gain(self):
+        with mock.patch.object(live, "measured", return_value={"app": [20, 45, 1530]}):
+            weights = {"app": {"A": 600, "B": 410, "C": 250, "D": 240}}
+            plan = live.balanced(["app"], 8, weights)
+            self.assertEqual(set(plan), {"app 1/3", "app 2/3", "app 3/3"})
+            self.assertEqual(max(plan.values()), 650)
+            self.assertEqual(len(live.balanced(["app"], 2, weights)), 2)
+
+    def test_an_extra_part_needs_its_own_worker(self):
+        times = {"a": [0, 0, 930], "b": [0, 0, 300], "c": [0, 0, 400]}
+        with mock.patch.object(live, "measured", return_value=times):
+            plan = live.balanced(list(times), 3, {"a": {str(i): 100 for i in range(9)}})
+        self.assertEqual(set(plan), {"a 1/2", "a 2/2", "b", "c"})
+        units = {"b": 400, "a 1/3": 330, "a 2/3": 330, "a 3/3": 330}
+        self.assertTrue(all(sum(x.startswith("a ") for x in row) == 1 for row in live.place(units, 3)))
+        self.assertCountEqual(live.place(units, 1)[0], units)
+
     def test_no_split_when_startup_dominates_or_one_class_already_fills_the_slot(self):
         times = {"short": [11, 39, 51], "long": [10, 200, 800]}
         with mock.patch.object(live, "measured", return_value=times):

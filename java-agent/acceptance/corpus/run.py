@@ -48,6 +48,7 @@ attack; nothing here decides that.
 With an explicit JAR, the report requires a clean block arm for every selected app from that exact
 artifact. Missing or older measurements remain visible, and the process exits nonzero.
 Add --require-full to check only the block pairs and require explicit, unfiltered scope on both sides.
+With --from-parts APP, verify that application's parts together against its full baseline.
 
 With local archiving enabled, evidence.py rechecks saved inputs without running Docker or the app.
 See README.md in this directory for capture options and the offline command.
@@ -916,6 +917,7 @@ def summarize_arm(app, arm, src, out, agent, identity, run, archive, source_tree
         summary["prepared_fixture"] = app["prepared_fixture"]
     if app.get("part"):
         summary["part"] = app["part"]
+        summary["plan_sha256"] = app["plan_sha256"]
     if source_tree is not None:
         summary["source_tree"] = source_tree
     if failures:
@@ -1185,12 +1187,27 @@ def compare(app: dict, arm: str, *, require_full: bool = False) -> dict | None:
     return row
 
 
-def print_report(apps: dict[str, dict], as_json: bool, expected_sha: str | None, *, require_full: bool = False) -> bool:
+def print_report(apps: dict[str, dict], as_json: bool, expected_sha: str | None, *,
+                 require_full: bool = False, from_parts: tuple[str, ...] = ()) -> bool:
     rows = []
     arms = ("block",) if require_full else AGENT_ARMS
     for app in apps.values():
         for arm in arms:
-            row = compare(app, arm, require_full=require_full)
+            name = app["name"]
+            try:
+                if name in from_parts:
+                    import suite_parts
+                    paths = sorted((RESULTS / "parts").glob(f"*/{name}/block"))
+                    result = suite_parts.verify(RESULTS / name / "baseline", paths, expected_sha, app)
+                    row = dict(result, arm="block", verdict="clean", detections=0, blocked=0, rules=[],
+                               new_failures=[], lost=[], uncompared=[], unmatched_ids=[], outcome_changes={})
+                else:
+                    row = compare(app, arm, require_full=require_full)
+            except (OSError, TypeError, KeyError, ValueError) as error:
+                if not require_full:
+                    raise
+                rows.append({"app": name, "arm": arm, "verdict": "invalid-full-evidence", "evidence_error": str(error)})
+                continue
             if row is None:
                 if expected_sha is not None and arm == "block":
                     rows.append({"app": app["name"], "arm": arm, "verdict": "not-run"})
@@ -1205,8 +1222,10 @@ def print_report(apps: dict[str, dict], as_json: bool, expected_sha: str | None,
     print(f"{'app':28} {'arm':8} {'java':>4} {'verdict':20} {'tests':>7} {'base':>7} {'det':>5} {'blk':>5} "
           f"{'newfail':>7} {'lost':>6} {'unc':>4} {'changed':>7}  rules")
     for row in rows:
-        if row["verdict"] == "not-run":
-            print(f"{row['app']:28} {row['arm']:8}      not-run")
+        if row["verdict"] == "not-run" or "tests" not in row:
+            print(f"{row['app']:28} {row['arm']:8}      {row['verdict']}")
+            if "evidence_error" in row:
+                print(f"  {row['evidence_error']}")
             continue
         print(f"{row['app'][:28]:28} {row['arm']:8} {row['java']:>4} {row['verdict']:20} {row['tests']:>7} "
               f"{row.get('baseline_tests', '-'):>7} {row['detections']:>5} {row['blocked']:>5} "
@@ -1214,6 +1233,8 @@ def print_report(apps: dict[str, dict], as_json: bool, expected_sha: str | None,
               f"{len(row['outcome_changes']):>7}  {', '.join(row['rules'])}")
         if "evidence_error" in row:
             print(f"  {row['evidence_error']}")
+        if "part_seconds" in row:
+            print(f"  {len(row['part_seconds'])} parts checked together against one baseline")
     verdicts = Counter(row["verdict"] for row in rows if row["arm"] == "block")
     print("\nblock arms: " + ", ".join(f"{count} {verdict}" for verdict, count in sorted(verdicts.items())))
 
@@ -1254,8 +1275,11 @@ def main() -> None:
                              help="prepare a temporary clean checkout at the pinned commit using the existing dependency cache")
     parser.add_argument("--purge", action="store_true", help="remove the app's checkout and home afterwards")
     parser.add_argument("--list", action="store_true")
-    parser.add_argument("--report", action="store_true")
+    parser.add_argument("--report", type=Path, nargs="?", const=RESULTS, metavar="DIR",
+                        help="compare saved results in DIR (default: logs/corpus) without starting any application")
     parser.add_argument("--require-full", action="store_true", help="with --report --agent, require both arms to have run the entire declared workload")
+    parser.add_argument("--from-parts", action="append", default=[], metavar="APP",
+                        help="with --require-full, read this app's block results from parts/ (repeat per split app)")
     parser.add_argument("--json", action="store_true", help="with --report: the rows as JSON")
     parser.add_argument("--archive-dir", type=Path, help="parent for immutable local run directories (git config ohmyrasp.evidenceDir)")
     parser.add_argument("--no-archive", action="store_true", help="keep nothing but logs/corpus/<app>, whatever git config says")
@@ -1265,19 +1289,25 @@ def main() -> None:
     options = parser.parse_args()
     if options.require_full and not (options.report and options.agent):
         parser.error("--require-full needs --report and --agent")
+    if options.from_parts and not options.require_full:
+        parser.error("--from-parts needs --require-full")
     if options.report and (options.split_from or options.chosen or options.part != "1/1"):
-        parser.error("--report reads the saved runs; use suite_parts.py to check split results")
+        parser.error("--report reads saved runs. Use --from-parts APP to check split results")
     apps = load_apps()
     if options.list:
         for app in apps.values():
             print(f"{app['name']:28} java {app['java']:<3} {app['what']}")
         return
     if options.report:
+        RESULTS = options.report
         selected = {name: apps[name] for name in options.app if name in apps} if options.app else apps
         if set(options.app) - selected.keys():
             fail("unknown app in --report selection")
+        if set(options.from_parts) - selected.keys() or len(set(options.from_parts)) != len(options.from_parts):
+            parser.error("each --from-parts app must be selected and named only once")
         expected = hashlib.sha256(options.agent.read_bytes()).hexdigest() if options.agent else None
-        clean = print_report(selected, options.json, expected, require_full=options.require_full)
+        clean = print_report(selected, options.json, expected, require_full=options.require_full,
+                             from_parts=tuple(options.from_parts))
         if expected and not clean:
             raise SystemExit(1)
         return
@@ -1306,7 +1336,7 @@ def main() -> None:
             parser.error("--split-from needs one --app and --arm block, without --recheck")
         try:
             name = options.app[0]
-            selections[name] = suite_parts.select(options.split_from, apps[name], options.part)
+            selections[name], plan_sha256 = suite_parts.assignment(options.split_from, apps[name], options.part)
         except (KeyError, ValueError, OSError) as error:
             parser.error(str(error))
         RESULTS = suite_parts.output(RESULTS, options.part)
@@ -1368,6 +1398,7 @@ def main() -> None:
                 app = {**apps[name], "only": selections.get(name), "limit": options.limit, "offline": options.offline}
                 if options.split_from is not None:
                     app["part"] = options.part
+                    app["plan_sha256"] = plan_sha256
                 new = not (CACHE / "src" / name).exists()
                 if options.prepare_only and not new:
                     fail(f"{name}: --prepare-only makes a new checkout; remove {CACHE / 'src' / name}")

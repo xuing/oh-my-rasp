@@ -100,7 +100,27 @@ option checks only block pairs and rejects unmarked test reports. Keep `classes.
 an agent-free baseline, matching class sets and test counts, and the original startup events. Missing files,
 hook failures and inconsistent counts invalidate a clean comparison. It does not start an application.
 
+To check several workloads in a directory of saved runs, name each partitioned application explicitly.
+For example, the following command checks a whole Flink run and a Kafka run in parts.
+
+```bash
+python3 acceptance/corpus/run.py --report "$results" --require-full --agent "$jar" \
+    --app flink --app kafka --from-parts kafka --json
+```
+
+Put each baseline under `$results/APP/baseline`. Keep an unsplit candidate under `$results/APP/block` and
+split candidates under `$results/parts/I-of-K/APP/block`. Each `--from-parts` application contributes one row.
+The report checks all parts in that directory. Keep different plans in separate directories. A missing worker
+or a mixture of plans fails the comparison even if there is also a successful unsplit result for that application.
+Omit `--app` to require every declared workload. Any missing or inconclusive result gives a nonzero exit.
+
 ## Matching inputs across arms
+
+Kafka's `PluginScannerTest` passes fresh scanner instances to ten parameterized methods. The standard string
+representation of each instance contains an object hash. Preparation uses JUnit's `Named` wrapper to display
+the implementation class name and pass the original scanner to the test. Each method still runs with both
+implementations. The comparison keeps every character of the resulting IDs. Refresh any Kafka cache prepared
+before this change.
 
 Keycloak's HTTP encoding tests include the input text in four JUnit names. The upstream parameter provider
 generates new values on each run, which makes equal totals inconclusive. During preparation we use the same
@@ -140,6 +160,12 @@ comparison for workloads requiring native JUnit Platform identities or classes w
 select literally. The comparison needs the baseline's `summary.json`, `classes.tsv` and `tests.json`; keep
 `events.jsonl` as well for each block part. Keep `initial-fixture.json` on both sides when the workload has
 a prepared fixture. Its path and digest must match.
+
+For a fresh comparison, you can schedule from a previous clean baseline of the same workload and run the new
+baseline alongside the candidate. Each worker records a digest of the ordered lists of selected classes for
+**all** parts. The check reconstructs the plan from the workers and checks its digest against each of them.
+The new baseline must still match the complete selection and all observed results. For older receipts without
+the digest, keep the original baseline because its class times determine the assignment.
 
 One successful part does not establish equivalence. The final check requires the same candidate and workload,
 every planned part, each reported class once across the group, and the same test IDs, outcomes and occurrence

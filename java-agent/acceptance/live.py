@@ -31,14 +31,16 @@ it. The lists it changed and the recordings are what to commit and to make the c
 
 The shares are cut from corpus/seconds.tsv: how long it took the last time somebody measured to get an application
 ready, to run its chosen classes, and to run its complete suite. An application that is not in the file counts as
-ten minutes. One whose chosen classes take longer than LONGEST is cut into parts that run in different shares. What
-takes half as long again and five more minutes is ended, so that a share with it still ends within half an hour.
+ten minutes. One whose chosen classes take longer than LONGEST is cut into parts that run in different shares.
+An application is stopped at one and a half times its estimate plus five minutes. Measure the actual end-to-end
+time separately, including preparation, the queue and retries.
 vulhub/seconds.tsv says the same of the attack scenarios.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -135,8 +137,18 @@ def shares(names: list[str], total: int, complete: bool = False) -> list[list[st
 def place(seconds: dict[str, float], total: int) -> list[list[str]]:
     cut: list[list[str]] = [[] for _ in range(total)]
     length = [0.0] * total
+    owners: dict[str, set[int]] = {}
     for unit in sorted(seconds, key=lambda unit: (-seconds[unit], unit)):
-        shortest = length.index(min(length))
+        name, _, part = unit.partition(" ")
+        if part:
+            used = owners.setdefault(name, set())
+            # A local daily check can request fewer workers than its fixed parts.
+            if len(used) == total:
+                used.clear()
+            shortest = min((i for i in range(total) if i not in used), key=length.__getitem__)
+            used.add(shortest)
+        else:
+            shortest = length.index(min(length))
         cut[shortest].append(unit)
         length[shortest] += seconds[unit]
     return cut
@@ -144,7 +156,7 @@ def place(seconds: dict[str, float], total: int) -> list[list[str]]:
 
 def balanced(names: list[str], total: int, profiles: dict[str, dict[str, float]],
              observed: dict[str, float] | None = None) -> dict[str, float]:
-    """Split a full workload only if the longest share gets shorter, including a second start."""
+    """Split a full workload only if the longest share gets shorter, including additional starts."""
     seconds = units(names, True)
     if not profiles:
         return seconds
@@ -166,20 +178,24 @@ def balanced(names: list[str], total: int, profiles: dict[str, dict[str, float]]
         if total < 2 or len(weights) < 2 or not weight:
             continue
         fixed = timings.get(name, [0])[0] + START
-        trial = seconds.copy()
-        work = trial.pop(name) - fixed
-        # No extra worker when preparing it would cost as much as all the divisible work.
-        if work <= fixed:
-            continue
-        for index, group in enumerate(suite_parts.divide(weights, 2), 1):
-            estimate = work * sum(weights[key] for key in group) / weight
-            # Classes may overlap within a run, but one class cannot run across two workers.
-            trial[f"{name} {index}/2"] = fixed + max(estimate, max(weights[key] for key in group))
-        elapsed = longest(trial)
-        if elapsed <= best_time:
-            seconds = trial
-        if elapsed < best_time:
-            best, best_time = trial, elapsed
+        work = seconds[name] - fixed
+        # One class cannot span workers. Stop when either that class or the
+        # cost of starting another worker outweighs an average part.
+        limit = min(total, len(weights), math.ceil(work / max(fixed, max(weights.values()))))
+        candidate = None
+        for count in range(2, limit + 1):
+            trial = seconds.copy()
+            del trial[name]
+            for index, group in enumerate(suite_parts.divide(weights, count), 1):
+                estimate = work * sum(weights[key] for key in group) / weight
+                trial[f"{name} {index}/{count}"] = fixed + max(estimate, max(weights[key] for key in group))
+            elapsed = longest(trial)
+            if elapsed <= best_time and (candidate is None or elapsed < candidate[0]):
+                candidate = elapsed, trial
+        if candidate is not None:
+            elapsed, seconds = candidate
+            if elapsed < best_time:
+                best, best_time = seconds, elapsed
     return best
 
 
@@ -463,7 +479,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--all-classes", action="store_true", help="with --applications or --plan, use each full apps.toml workload in block mode")
     parser.add_argument("--balance-with", type=Path, action="append", default=[], metavar="BASELINE",
-                        help="with --all-classes, try two parts for this clean unfiltered baseline; repeat per application")
+                        help="with --all-classes, use this unfiltered baseline to plan parts. Repeat per application")
     parser.add_argument("--applications", metavar="INDEX/TOTAL", help="run this share of the applications")
     parser.add_argument("--attacks", metavar="INDEX/TOTAL", help="run this shard of the attack scenarios")
     parser.add_argument("--complete", metavar="INDEX/TOTAL", help="record the complete suites of this share and choose their classes again")

@@ -245,10 +245,9 @@ and verify all parts together before counting that workload as complete.
 
 Use `--balance-with` to offer a baseline to the planner. Pass it once for each long application with a
 clean baseline, using the same folders and inputs on every runner. Keep each baseline outside the results tree,
-since a later run replaces files there. The planner tries two parts, accounts for preparing and starting a second
-worker, and keeps a split only when the longest estimated share gets shorter. Each part has to accommodate
-its slowest individual class. The planner keeps a workload whole when its preparation and startup cost as
-much as the tests themselves, or when there is no baseline for it.
+since a later run replaces files there. The planner tries more workers while the average part exceeds the
+cost of another start and the duration of the longest class. It includes preparation on each worker and keeps
+a split only when the longest estimated share gets shorter. A workload without a baseline stays whole.
 
 ```bash
 python3 java-agent/acceptance/live.py --plan 16 --all-classes --balance-with "$BASELINES/kafka"
@@ -256,8 +255,10 @@ python3 java-agent/acceptance/live.py --applications 1/16 --all-classes --balanc
 ```
 
 Each split worker writes to `logs/corpus/parts/I-of-K/APP/block/` under `java-agent/`. Collect the outputs
-and run `suite_parts.py` as described above. A worker reports that comparison is pending. These timings do
-not replace the whole-suite estimates. A successful run of one share says nothing about the other shares.
+with an unfiltered baseline for each application. Run `suite_parts.py` for one group or
+[check whole and partitioned workloads together](../../java-agent/acceptance/corpus/README.md#confirming-a-complete-workload)
+with `run.py --report`. A worker reports that comparison is pending. These timings do not replace whole-suite
+estimates. A successful run of one share says nothing about the other shares.
 
 ## Running the live check here
 

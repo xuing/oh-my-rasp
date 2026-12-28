@@ -304,7 +304,17 @@ repo = "https://github.com/apache/kafka.git"
 ref = "1156b2752aaa28eafc0b4c4d387e63356793268d"
 image = "maven:3.9.11-eclipse-temurin-17"
 java = 17
-prepare = "./gradlew --no-daemon --no-build-cache :connect:runtime:compileTestJava :clients:clients-integration-tests:compileTestJava :streams:integration-tests:compileTestJava"
+# JUnit prints Object.toString() for each fresh scanner. Name the same instances
+# by their implementation so all ten methods retain two distinct, repeatable IDs.
+prepare = '''
+set -eu
+source=connect/runtime/src/test/java/org/apache/kafka/connect/runtime/isolation/PluginScannerTest.java
+sed -i \
+    -e 's/static Stream<PluginScanner> parameters()/static Stream<org.junit.jupiter.api.Named<PluginScanner>> parameters()/' \
+    -e 's/return Stream\.of(new ReflectionScanner(), new ServiceLoaderScanner());/return Stream.<PluginScanner>of(new ReflectionScanner(), new ServiceLoaderScanner())\n                .map(scanner -> org.junit.jupiter.api.Named.of(scanner.getClass().getName(), scanner));/' "$source"
+test "$(grep -Fc 'Named.of(scanner.getClass().getName(), scanner)' "$source")" = 1
+./gradlew --no-daemon --no-build-cache :connect:runtime:compileTestJava :clients:clients-integration-tests:compileTestJava :streams:integration-tests:compileTestJava
+'''
 test = [
     "./gradlew --no-daemon --continue --no-build-cache :connect:runtime:test",
     "./gradlew --no-daemon --continue --no-build-cache :clients:clients-integration-tests:test --tests 'org.apache.kafka.clients.consumer.PlaintextConsumerTest' --tests 'org.apache.kafka.clients.producer.ProducerIntegrationTest' --tests 'org.apache.kafka.clients.CreateTopicsRequestTest'",

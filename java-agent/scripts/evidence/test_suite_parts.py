@@ -7,8 +7,10 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "acceptance" / "corpus"))
+import run  # noqa: E402
 import suite_parts as parts  # noqa: E402
 
 
@@ -65,6 +67,67 @@ class PartsTest(unittest.TestCase):
         self.check()
         self.assertIn("2 matching test occurrences", self.output.getvalue())
 
+    def test_a_fresh_baseline_can_have_different_timings_but_workers_must_share_one_plan(self):
+        for index, path in enumerate([self.first, self.last], 1):
+            selected, digest = parts.assignment(self.base, self.app, f"{index}/2")
+            file = path / "summary.json"
+            data = json.loads(file.read_text())
+            self.assertEqual(selected, data["selected_classes"])
+            file.write_text(json.dumps(data | {"plan_sha256": digest}))
+        (self.base / "classes.tsv").write_text("shop.A\t1\t1\t0\nshop.B\t20\t1\t0\n")
+        self.assertEqual(["shop.B"], parts.select(self.base, self.app, "1/2"))
+        self.check()
+        for change in ({"plan_sha256": "other"}, {}, {"plan_sha256": digest, "selected_classes": ["shop.A"]}):
+            file.write_text(json.dumps(data | change))
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "plan"):
+                self.check()
+
+    def test_a_consistent_plan_still_has_to_select_the_entire_baseline_once(self):
+        groups = [["shop.A"], ["shop.A"]]
+        for path, selected in zip([self.first, self.last], groups):
+            file = path / "summary.json"
+            data = json.loads(file.read_text())
+            file.write_text(json.dumps(data | {"plan_sha256": parts.plan_digest(groups), "selected_classes": selected}))
+        with self.assertRaisesRegex(ValueError, "selected classes"):
+            self.check()
+
+    def test_full_report_counts_verified_parts_once_and_keeps_missing_apps_visible(self):
+        folder = self.root / "saved"
+        (folder / "shop").mkdir(parents=True)
+        (folder / "shop" / "baseline").symlink_to(self.base)
+        for index, path in enumerate((self.first, self.last), 1):
+            directory = parts.output(folder, f"{index}/2") / "shop" / "block"
+            directory.parent.mkdir(parents=True)
+            directory.symlink_to(path)
+        apps = {"shop": self.app, "other": self.app | {"name": "other"}}
+        argv = ["run.py", "--report", str(folder), "--agent", str(self.agent), "--require-full", "--from-parts", "shop", "--json"]
+
+        def report(*more):
+            output = io.StringIO()
+            with patch.object(sys, "argv", argv + list(more)), patch.object(run, "RESULTS", self.root), \
+                    patch.object(run, "load_apps", return_value=apps), contextlib.redirect_stdout(output):
+                try:
+                    run.main()
+                except SystemExit as error:
+                    self.assertEqual(error.code, 1)
+                    return False, json.loads(output.getvalue())
+                return True, json.loads(output.getvalue())
+
+        ok, rows = report()
+        self.assertFalse(ok)
+        self.assertEqual([r["verdict"] for r in rows], ["clean", "not-run"])
+        self.assertEqual(rows[0]["tests"], 2)
+        self.assertEqual(rows[0]["lines"], {"java21": 2})
+        self.assertEqual(rows[0]["part_seconds"], {"1/2": 12, "2/2": 12})
+        self.assertTrue(report("--app", "shop")[0])
+        apps["shop"] = self.app | {"ref": "different"}
+        self.assertFalse(report("--app", "shop")[0])
+        apps["shop"] = self.app
+        directory.unlink()
+        ok, rows = report()
+        self.assertFalse(ok)
+        self.assertEqual([r["verdict"] for r in rows], ["invalid-full-evidence", "not-run"])
+
     def test_an_implicit_child_may_run_with_its_parent_but_must_run_once(self):
         first, last = (p / "classes.tsv" for p in (self.first, self.last))
         first.write_text(first.read_text() + last.read_text())
@@ -83,6 +146,7 @@ class PartsTest(unittest.TestCase):
         file = self.base / "summary.json"
         original = json.loads(file.read_text())
         for change in (dict(exit_code=1), dict(seconds=float("nan")), dict(timed_out=True), dict(test_fork_crashed=True), dict(selected_classes=["shop.A"]),
+                       dict(source_tree={"state": "unknown"}), dict(source_tree={"state": "observed", "commit": "other"}),
                        dict(command=["a", "b"], test_step_exits=[0, None]), dict(gradle_worker_exits=[{"exit_code": 1}])):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 file.write_text(json.dumps(original | change))
@@ -135,6 +199,10 @@ class PartsTest(unittest.TestCase):
         receipt.write_text(json.dumps({"path": "samples", "sha256": "b" * 64}))
         with self.assertRaisesRegex(ValueError, "workload"):
             self.check()
+        for path, digest in [("other", "a" * 64), ("samples", "short")]:
+            receipt.write_text(json.dumps({"path": path, "sha256": digest}))
+            with self.assertRaisesRegex(ValueError, "fixture"):
+                self.check()
         receipt.unlink()
         with self.assertRaisesRegex(ValueError, "fixture"):
             self.check()
