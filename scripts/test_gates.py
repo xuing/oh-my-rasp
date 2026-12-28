@@ -2,9 +2,11 @@
 
 Run: python3 -m unittest discover -s scripts -p 'test_gates.py'
 """
+import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -67,6 +69,48 @@ class GatesTest(unittest.TestCase):
             covered = [g.id for g in gates.GATES if g.paths and any(
                 p.startswith(directory + "/") or directory + "/" == p[:len(directory) + 1] for p in g.paths)]
             self.assertTrue(covered, f"no gate lists a path under {directory}/ (for example {sample})")
+
+    def test_mutation_decision_compares_the_committed_inputs(self):
+        with tempfile.TemporaryDirectory() as directory, unittest.mock.patch.object(gates, "ROOT", Path(directory)):
+            env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+
+            def git(*args):
+                return subprocess.check_output(["git", "-C", directory, *args], env=env, text=True).strip()
+
+            def tree(*files):
+                git("read-tree", "--empty")
+                for name in files:
+                    path = Path(directory) / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("sample")
+                    git("add", "--", name)
+                return git("write-tree")
+
+            git("init", "-q")
+            base = tree("java-agent/core/test.txt")
+            release = ("CHANGELOG.md", "deploy/shirudo/fixes.toml", "deploy/shirudo/ohmyrasp/README.md")
+            self.assertFalse(gates.mutation_needed(base, tree("java-agent/core/test.txt", *release)))
+            self.assertTrue(gates.mutation_needed(base, tree(*release)), "deleting a core input must trigger the check")
+            self.assertTrue(gates.mutation_needed("", base), "manual and scheduled runs have no base")
+            for name in ("java-agent/corpus/summary.txt", "java-agent/core/src/test/A.java",
+                         "java-agent/gradle.properties", "java-agent/gradle/libs.versions.toml",
+                         "java-agent/build.gradle.kts", "java-agent/settings.gradle.kts",
+                         "java-agent/Dockerfile", "java-agent/acceptance/lib/agent-build.sh",
+                         ".github/workflows/agent.yml", "scripts/gates.py"):
+                with self.subTest(name=name):
+                    self.assertTrue(gates.mutation_needed(base, tree("java-agent/core/test.txt", name, *release)))
+
+    def test_a_missing_push_base_keeps_all_mutation_workers(self):
+        with unittest.mock.patch.object(gates.subprocess, "run", return_value=subprocess.CompletedProcess([], 128)):
+            self.assertTrue(gates.mutation_needed("unknown"))
+
+    def test_mutation_shares_cover_the_entire_judgement_once(self):
+        workflow = (WORKFLOWS / "agent.yml").read_text().split("  mutation-check:", 1)[1]
+        matrix = re.search(r"^        share: \[(.*)\]", workflow, re.M).group(1)
+        shares = re.findall(r'"(\d+/\d+)"', matrix)
+        self.assertTrue(shares)
+        self.assertCountEqual(shares, [f"{i + 1}/{len(shares)}" for i in range(len(shares))])
+        self.assertIn('"-Pshare=${{ matrix.share }}"', workflow)
 
     def test_the_probe_sweep_covers_every_jdk_of_the_ci_matrix(self):
         rows = re.findall(r'^ +- line: (\S+)$', (WORKFLOWS / "agent.yml").read_text(), re.M)

@@ -15,12 +15,18 @@ on:
     # when no source file changed.
     - cron: "19 3 * * 1"
   workflow_dispatch:
+    inputs:
+      mutation_only:
+        description: "Run only the offline mutation checks and keep their reports"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   build-agent:
+    if: github.event_name != 'workflow_dispatch' || !inputs.mutation_only
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -149,13 +155,35 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Breaks the judgement in one place after the other and asks whether a test notices. That is much work, so four machines share it.
+  # Compare the actual test inputs before allocating any of the mutation runners.
+  mutation-inputs:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.compare.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: compare
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import os
+          from scripts.gates import mutation_needed
+          print("changed=" + str(mutation_needed(os.environ["BASE"])).lower())
+          PY
+
+  # Each mutation and its entry in the list of known exceptions go to the same worker.
   mutation-check:
+    needs: mutation-inputs
+    if: needs.mutation-inputs.outputs.changed != 'false'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        share: ["1/4", "2/4", "3/4", "4/4"]
+        share: ["1/6", "2/6", "3/6", "4/6", "5/6", "6/6"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Reuse downloaded Gradle dependencies
@@ -173,7 +201,15 @@ jobs:
         run: |
           set -euo pipefail
           source java-agent/acceptance/lib/agent-build.sh
-          ohmyrasp_build -q :core:mutation "-Pshare=${{ matrix.share }}"
+          ohmyrasp_build -q :core:mutation "-Pshare=${{ matrix.share }}" -Preport=mutation.tsv
+      - name: Save the test and recording that noticed each mutation
+        if: github.event_name == 'workflow_dispatch' && inputs.mutation_only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-${{ strategy.job-index }}
+          path: java-agent/mutation.tsv
+          if-no-files-found: error
+          retention-days: 7
 
   windows-file-streams:
     needs: build-agent

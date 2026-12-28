@@ -55,9 +55,11 @@ GATES = (
           "python3 -m unittest discover -s scripts -p 'test_check_docs.py'",
           "python3 scripts/check-docs.py"), ci="docs.yml"),
     Gate("gates", "this table still matches the CI workflows",
-         ("scripts/gates.py", "scripts/test_gates.py", "scripts/test-suite.py", "scripts/vulhub_runner.py",
+         ("scripts/gates.py", "scripts/test_gates.py", "scripts/compare_mutations.py", "scripts/test_compare_mutations.py",
+          "scripts/test-suite.py", "scripts/vulhub_runner.py",
           "scripts/test_test_suite.py", "scripts/project_storage.py", "scripts/test_project_storage.py", ".github/workflows/"),
          ("python3 -m unittest discover -s scripts -p 'test_gates.py'",
+          "python3 -m unittest discover -s scripts -p 'test_compare_mutations.py'",
           "python3 -m unittest discover -s scripts -p 'test_test_suite.py'",
           "python3 -m unittest discover -s scripts -p 'test_project_storage.py'"), ci="docs.yml"),
     Gate("offline-acceptance", "coverage dashboard: what it reads from saved test results, and what it makes of them",
@@ -78,7 +80,7 @@ GATES = (
     Gate("judgement", "the judgement of core: its unit tests, the recorded corpus, and the breakages that no test notices",
          ("java-agent/core/", "java-agent/corpus/"),
          ("cd java-agent && bash -c 'source acceptance/lib/agent-build.sh && ohmyrasp_build -q :core:test :core:mutation'",),
-         needs="docker", local="agent.yml runs the tests with `gradle check`, and the breakages in four shares"),
+         needs="docker", local="agent.yml runs the tests with `gradle check`, and the breakages in parallel shares"),
     Gate("live", "block mode on real JVMs: the chosen test classes of two short applications (CI: every application and every attack scenario)",
          ("java-agent/agents/", "java-agent/shared/", "java-agent/core/src/main/", "java-agent/acceptance/corpus/", "java-agent/acceptance/live.py"),
          ("python3 java-agent/acceptance/live.py --applications 1/1 --app keycloak --app flink",), needs="docker", slow=True,
@@ -127,6 +129,20 @@ BY_ID = {gate.id: gate for gate in GATES}
 
 def git(*args: str) -> list[str]:
     return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, check=True).stdout.split("\n")
+
+
+def mutation_needed(base: str, head: str = "HEAD") -> bool:
+    """Only a proven match of the test, corpus and build inputs can skip the CI mutation workers."""
+    if not base:
+        return True
+    inputs = (*BY_ID["judgement"].paths, "java-agent/build.gradle*", "java-agent/settings.gradle*",
+              "java-agent/gradle*", "java-agent/buildSrc/", "java-agent/Dockerfile",
+              "java-agent/acceptance/lib/agent-build.sh", ".github/workflows/agent.yml",
+              ".github/workflows/pr-compatibility.yml", "scripts/gates.py")
+    # Check the actual merge tree. A shallow checkout can lack a push's previous commit.
+    diff = subprocess.run(["git", "-C", str(ROOT), "diff", "--quiet", "--no-renames",
+                           "--end-of-options", base, head, "--", *inputs], check=False)
+    return diff.returncode != 0
 
 
 def changed_paths(base: str | None) -> list[str]:
