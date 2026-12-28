@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.core;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -106,6 +107,31 @@ final class CorpusTest {
   private static void miss(String miss, String example) {
     misses.add(miss);
     if (example != null) examples.putIfAbsent(miss, example.length() > 400 ? example.substring(0, 400) + "..." : example);
+  }
+
+  @Test
+  void aWorkerMustFinishEveryMutationInItsOwnShare() {
+    var first = new Breakages.Breakage(0, "first", false);
+    var last = new Breakages.Breakage(2, "last", true);
+    Integer[] lines = {0, null, null};
+    var selected = List.of(first, last);
+    var failure = assertThrows(IllegalStateException.class, () -> Mutation.requireResults(selected, lines));
+    assertTrue(failure.getMessage().contains(last.name()));
+    lines[2] = -1;
+    Mutation.requireResults(selected, lines);
+  }
+
+  @Test
+  void everyMutationBelongsToExactlyOneValidShare() {
+    for (String bad : List.of("0/6", "7/6", "1/0", "2/6/1", "1/", "x/6", "6")) {
+      assertThrows(IllegalArgumentException.class, () -> Mutation.selection("", bad), bad);
+    }
+    for (String name : List.of("Order.price", "Customer.address", "Invoice.total")) {
+      int matches = 0;
+      for (int i = 1; i <= 6; i++) if (Mutation.selection("", i + "/6").test(name)) matches++;
+      assertEquals(1, matches);
+      assertEquals(name.startsWith("Order."), Mutation.selection("Order.", "1/1").test(name));
+    }
   }
 
   @Test

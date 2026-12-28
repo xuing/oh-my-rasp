@@ -44,12 +44,13 @@ final class Mutation {
   public static void main(String[] arguments) throws Exception {
     Path corpus = Path.of(arguments[0]);
     Path unnoticed = Path.of(arguments[1]);
+    String only = System.getProperty("only", "");
+    String share = System.getProperty("share", "1/1");
+    Predicate<String> isAsked = selection(only, share);
     Path work = Files.createTempDirectory(Files.createDirectories(Path.of("build")), "broken-judgement");
     List<Breakage> all = Breakages.build(Path.of("src/main/java"), work.resolve("source"), work.resolve("classes"));
-    String only = System.getProperty("only", "");
-    String[] share = System.getProperty("share", "1/1").split("/");
-    Predicate<String> isAsked = name -> name.startsWith(only) && Math.floorMod(name.hashCode(), Integer.parseInt(share[1])) == Integer.parseInt(share[0]) - 1;
     List<Breakage> breakages = all.stream().filter(each -> isAsked.test(each.name())).toList();
+    if (breakages.isEmpty()) throw new IllegalArgumentException("No mutations selected for prefix '" + only + "' in share " + share);
     var names = new ArrayList<String>();
     var lines = new ArrayList<Map<String, Object>>();
     for (Path file : recordings(corpus)) {
@@ -62,7 +63,8 @@ final class Mutation {
     }
     List<String> tests = tests(Path.of("src/test/java"));
     String[] byTest = new String[all.size()];
-    int[] byLine = new int[all.size()];
+    // null means the worker did not finish. Zero is the first recording and -1 is a completed miss.
+    Integer[] byLine = new Integer[all.size()];
 
     var places = new ConcurrentLinkedQueue<Breakage>(breakages.stream().filter(each -> !each.atStart()).toList());
     var atStart = new ConcurrentLinkedQueue<Breakage>(breakages.stream().filter(Breakage::atStart).toList());
@@ -98,12 +100,14 @@ final class Mutation {
           failures.add(String.valueOf(failure.getCause() == null ? failure : failure.getCause()));
         }
       }, "judging", DEEP);
+      worker.setUncaughtExceptionHandler((thread, failure) -> failures.add(failure.toString()));
       worker.start();
       workers.add(worker);
     }
     for (Thread worker : workers) worker.join();
     if (!failures.isEmpty()) throw new IllegalStateException(failures.peek());
 
+    requireResults(breakages, byLine);
     long tested = breakages.stream().filter(each -> byTest[each.id()] != null).count();
     long replayed = breakages.stream().filter(each -> byLine[each.id()] >= 0).count();
     List<String> missed = breakages.stream().filter(each -> byTest[each.id()] == null && byLine[each.id()] < 0).map(Breakage::name).toList();
@@ -128,7 +132,22 @@ final class Mutation {
     if (!added.isEmpty() || !stale.isEmpty()) System.exit(1);
   }
 
-  private static void note(Breakage place, Object[] noticed, String[] byTest, int[] byLine) {
+  static Predicate<String> selection(String only, String share) {
+    String[] parts = share.split("/", -1);
+    if (parts.length != 2) throw new IllegalArgumentException("Expected share k/n, got " + share);
+    int k = Integer.parseInt(parts[0]);
+    int n = Integer.parseInt(parts[1]);
+    if (k < 1 || k > n) throw new IllegalArgumentException("Expected 1 <= k <= n, got " + share);
+    return name -> name.startsWith(only) && Math.floorMod(name.hashCode(), n) == k - 1;
+  }
+
+  static void requireResults(List<Breakage> selected, Integer[] byLine) {
+    for (Breakage place : selected) {
+      if (byLine[place.id()] == null) throw new IllegalStateException("Missing mutation result: " + place.name());
+    }
+  }
+
+  private static void note(Breakage place, Object[] noticed, String[] byTest, Integer[] byLine) {
     byTest[place.id()] = (String) noticed[0];
     byLine[place.id()] = (Integer) noticed[1];
   }

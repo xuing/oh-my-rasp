@@ -18,12 +18,18 @@ on:
     # when no source file changed.
     - cron: "19 3 * * 1"
   workflow_dispatch:
+    inputs:
+      mutation_only:
+        description: "Run only the offline mutation checks and keep their reports"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   build-agent:
+    if: github.event_name != 'workflow_dispatch' || !inputs.mutation_only
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -199,7 +205,15 @@ jobs:
         run: |
           set -euo pipefail
           source java-agent/acceptance/lib/agent-build.sh
-          ohmyrasp_build -q :core:mutation "-Pshare=${{ matrix.share }}"
+          ohmyrasp_build -q :core:mutation "-Pshare=${{ matrix.share }}" -Preport=mutation.tsv
+      - name: Save the test and recording that noticed each mutation
+        if: github.event_name == 'workflow_dispatch' && inputs.mutation_only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-${{ strategy.job-index }}
+          path: java-agent/mutation.tsv
+          if-no-files-found: error
+          retention-days: 7
 
   windows-file-streams:
     needs: build-agent
