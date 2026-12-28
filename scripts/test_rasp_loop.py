@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import os
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -97,6 +98,18 @@ class RaspLoopTest(unittest.TestCase):
             self.assertFalse(card["ok"])
             self.assertIsNone(card["decisions"])
             self.assertIn("missing groups", card["steps"][-1]["reason"])
+
+    def test_measurements_can_run_beside_other_gradle_builds(self):
+        with patch.object(rasp_loop, "run_cmd", return_value=(1, "build failed", 1)) as run, \
+                patch.object(rasp_loop, "git_head", return_value="test"), \
+                patch.object(rasp_loop.rb, "collect_metrics", return_value={}), \
+                patch.object(rasp_loop.rb, "evaluate", return_value=([], [])):
+            for configured, expected in [("", "/cache/scorecard-gradle"), ("/chosen", "/chosen")]:
+                with patch.dict(os.environ, {"OHMYRASP_GRADLE_HOME": configured}):
+                    card = rasp_loop.run_scorecard("quick", "/cache", None, accuracy=True)
+                self.assertFalse(card["ok"])
+                self.assertEqual(run.call_args.kwargs["env"]["OHMYRASP_GRADLE_HOME"], expected)
+                self.assertIn("exit", card["steps"][-1]["reason"])
 
     def test_even_without_a_comparison_wrong_decisions_fail_the_scorecard(self):
         groups = decisions()

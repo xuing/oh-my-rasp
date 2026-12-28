@@ -24,6 +24,8 @@ python3 scripts/rasp-loop.py scorecard --mode quick --accuracy --compare "$RESUL
 
 `--accuracy` adds the offline measurement to quick mode. Standard and full include it automatically. The judge reads stored observations and in-memory controls. It never runs a recorded program or submits a query. `--benign-only` selects JVM rule cases and leaves these fixed samples intact.
 
+The measurement uses `scorecard-gradle` under `--agent-cache` unless you supply `OHMYRASP_GRADLE_HOME`. This lets a separate checkout measure decisions while another Gradle container holds the default cache lock.
+
 | JSON group under `decisions` | Unit and denominator | How to read the result |
 |---|---|---|
 | `searches` | Each search phrase × distinct query including dialect × caller category, for queries in `statements.txt` or the ordinary or everyday recordings | A block is a false positive in this experiment. The application query is independent of the search. |

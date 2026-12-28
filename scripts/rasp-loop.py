@@ -118,12 +118,15 @@ def run_scorecard(
 
     decisions = None
     if accuracy or mode != "quick":
+        # Other Gradle containers can hold the shared user-home lock for the whole mutation run.
+        home = os.environ.get("OHMYRASP_GRADLE_HOME") or str(Path(agent_cache).resolve() / "scorecard-gradle")
         code, output, seconds = run_cmd(
             ["bash", "-c", "source acceptance/lib/agent-build.sh && ohmyrasp_build -q :core:accuracy"],
-            env=env, cwd=ROOT / "java-agent")
+            env={**env, "OHMYRASP_GRADLE_HOME": home}, cwd=ROOT / "java-agent")
         step = {"name": "offline-decisions", "ok": False, "seconds": seconds}
         if code:
-            step["tail"] = report_lines(output, 10)
+            step["reason"] = f":core:accuracy exited with status {code}"
+            step["tail"] = report_lines(output, 25)
         else:
             try:
                 decisions = decision_quality.parse(output)
