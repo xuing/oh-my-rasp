@@ -189,6 +189,41 @@ class LiveTest(unittest.TestCase):
                 expected.write_text('expected = [{app = "shop", tests = ["org.shop.CartTest", "org.shop.PayTest#huge", "org.shop.PayTest#hugeRefund"]}]')
                 self.assertEqual(["org.shop.ShipTest", "org.shop.DeadTest"], live.run.failed_classes("shop", "block"))
 
+    def test_splitting_counts_another_start_and_requires_a_shorter_schedule(self):
+        times = {"first": [40, 50, 1000], "second": [40, 50, 1000]}
+        weights = {"A": 55, "B": 45}
+        with mock.patch.object(live, "measured", return_value=times):
+            one = live.balanced(["first"], 2, {"first": weights})
+            self.assertEqual(1040 + 40 + live.START, sum(one.values()))
+            self.assertLess(max(one.values()), 1040)
+            self.assertEqual({"first": 1040}, live.balanced(["first"], 1, {"first": weights}))
+            self.assertEqual({"first": 1040, "second": 1040},
+                             live.balanced(list(times), 4, {"first": weights}))
+            both = live.balanced(list(times), 4, {"first": weights, "second": weights})
+            self.assertEqual(set(both), {"first 1/2", "first 2/2", "second 1/2", "second 2/2"})
+            self.assertLess(max(both.values()), 1040)
+
+    def test_an_unverified_part_does_not_update_a_full_workload_timing(self):
+        rows = [dict(name="shop 1/2", tests=3, classes=2, problems=[], needs_comparison=True, seconds="12 + 50"),
+                dict(name="shop 2/2", tests=4, classes=2, problems=[], needs_comparison=True, seconds="12 + 52")]
+        table = live.applications_table(rows, all_classes=True)
+        self.assertIn("verify all parts together", table[2])
+        self.assertEqual(live.table_seconds("\n".join(table)), {})
+
+    def test_a_full_part_has_its_own_results_and_uses_the_baseline_only_for_selection(self):
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(live, "RESULTS", Path(work)), \
+                mock.patch.object(live, "is_without_libraries", return_value=False), \
+                mock.patch.object(live, "run_anew", return_value=1) as execute:
+            options = mock.Mock(skip_prepare=True, agent=Path(work) / "candidate.jar")
+            live.application("shop 2/2", options, all_classes=True, baseline=Path(work) / "baseline", estimate=300)
+            result, command, arm = execute.call_args.args
+            self.assertEqual(result, "parts/2-of-2/shop")
+            self.assertEqual(arm, "block")
+            self.assertEqual(command[command.index("--split-from") + 1], str(Path(work) / "baseline"))
+            self.assertEqual(command[command.index("--part") + 1], "2/2")
+            self.assertNotIn("--chosen", command)
+            self.assertNotIn("--recheck", command)
+
     def test_the_agent_answers_for_what_it_says_and_for_what_only_fails_with_it(self):
         def event(rule, details):
             return json.dumps({"kind": "detection", "action": "log", "algorithm": rule, "details": details}, separators=(",", ":")) + "\n"

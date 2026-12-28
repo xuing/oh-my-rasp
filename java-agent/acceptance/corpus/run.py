@@ -1269,7 +1269,7 @@ def main() -> None:
             selections[name] = suite_parts.select(options.split_from, apps[name], options.part)
         except (KeyError, ValueError, OSError) as error:
             parser.error(str(error))
-        RESULTS = RESULTS / "parts" / options.part.replace("/", "-of-")
+        RESULTS = suite_parts.output(RESULTS, options.part)
     elif options.part != "1/1" and not options.chosen:
         parser.error("--part requires --chosen or --split-from")
     for name in options.app:

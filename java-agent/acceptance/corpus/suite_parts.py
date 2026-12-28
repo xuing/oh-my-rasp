@@ -101,8 +101,8 @@ def reference(folder: Path) -> dict:
     return data
 
 
-def select(folder: Path, app: dict, part: str) -> list[str]:
-    index, count = fraction(part)
+def profile(folder: Path, app: dict) -> dict[str, float]:
+    """The same validation precedes both scheduling a baseline and using it on a worker."""
     data = reference(folder)
     outcomes(folder, data["tests"])
     if (data["app"] != app["name"] or data["command"] != app["test"] or
@@ -112,7 +112,17 @@ def select(folder: Path, app: dict, part: str) -> list[str]:
         raise ValueError("this workload requires the unpartitioned JUnit Platform comparison")
     if data["tests"]["passed"] < app["min_tests"]:
         raise ValueError(f"{folder}: too few baseline tests")
-    return divide(class_times(folder / "classes.tsv"), count)[index - 1]
+    return class_times(folder / "classes.tsv")
+
+
+def select(folder: Path, app: dict, part: str) -> list[str]:
+    index, count = fraction(part)
+    return divide(profile(folder, app), count)[index - 1]
+
+
+def output(root: Path, part: str) -> Path:
+    index, count = fraction(part)
+    return root / "parts" / f"{index}-of-{count}"
 
 
 def outcomes(folder: Path, tests: dict) -> Counter:

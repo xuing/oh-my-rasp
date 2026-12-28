@@ -100,7 +100,7 @@ def table_seconds(log: str) -> dict[tuple[str, int], list[tuple[int, int]]]:
         if header := re.search(r"\| application \| (chosen )?classes", line):
             column = 1 if header.group(1) else 2
         row = re.search(r"\| ([\w.-]+)(?: (\d+)/(\d+))? \|(.*)\| (\d+) \+ (\d+)[^|]*\|$", line)
-        if row and not re.search(r"did not run \(|timed out|no test ran|incomplete run", row.group(4)):
+        if row and not re.search(r"did not run \(|timed out|no test ran|incomplete run|verify all parts together", row.group(4)):
             found.setdefault((row.group(1), column), {})[row.group(2) or "1"] = (int(row.group(5)), int(row.group(6)))
             parts[row.group(1), column] = int(row.group(3) or 1)
     return {key: list(times.values()) for key, times in found.items() if len(times) == parts[key]}
@@ -128,7 +128,10 @@ def units(names: list[str], complete: bool) -> dict[str, float]:
 
 def shares(names: list[str], total: int, complete: bool = False) -> list[list[str]]:
     """The applications in `total` shares of about the same length: the longest first, each into the shortest share."""
-    seconds = units(names, complete)
+    return place(units(names, complete), total)
+
+
+def place(seconds: dict[str, float], total: int) -> list[list[str]]:
     cut: list[list[str]] = [[] for _ in range(total)]
     length = [0.0] * total
     for unit in sorted(seconds, key=lambda unit: (-seconds[unit], unit)):
@@ -136,6 +139,53 @@ def shares(names: list[str], total: int, complete: bool = False) -> list[list[st
         cut[shortest].append(unit)
         length[shortest] += seconds[unit]
     return cut
+
+
+def balanced(names: list[str], total: int, profiles: dict[str, dict[str, float]]) -> dict[str, float]:
+    """Split a full workload only if the longest share gets shorter, including a second start."""
+    seconds = units(names, True)
+    timings = measured()
+
+    def longest(plan):
+        return max(sum(plan[unit] for unit in group) for group in place(plan, total))
+
+    # Two apps can tie for the longest share. Consider a tie while trying the next
+    # one, but never pay the extra startup cost unless the whole plan improves.
+    best = seconds
+    best_time = longest(best)
+    for name in sorted(profiles, key=lambda item: (-seconds[item], item)):
+        weights = profiles[name]
+        weight = sum(weights.values())
+        if total < 2 or len(weights) < 2 or not weight:
+            continue
+        fixed = timings.get(name, [0])[0] + START
+        trial = seconds.copy()
+        work = trial.pop(name) - fixed
+        if work <= 0:
+            continue
+        for index, group in enumerate(suite_parts.divide(weights, 2), 1):
+            trial[f"{name} {index}/2"] = fixed + work * sum(weights[key] for key in group) / weight
+        elapsed = longest(trial)
+        if elapsed <= best_time:
+            seconds = trial
+        if elapsed < best_time:
+            best, best_time = trial, elapsed
+    return best
+
+
+def full_plan(names: list[str], total: int, folders: list[Path]) -> tuple[dict[str, float], dict[str, Path]]:
+    apps = run.load_apps()
+    sources = {}
+    profiles = {}
+    for folder in folders:
+        name = suite_parts.reference(folder)["app"]
+        if name not in names or name in sources:
+            raise ValueError(f"{folder}: need one baseline per selected application")
+        if folder.resolve().is_relative_to(RESULTS.resolve()):
+            raise ValueError(f"copy the baseline outside {RESULTS} before distributing it")
+        profiles[name] = suite_parts.profile(folder, apps[name])
+        sources[name] = folder.resolve()
+    return balanced(names, total, profiles), sources
 
 
 def share_of(spec: str, names: list[str], complete: bool = False) -> list[str]:
@@ -286,23 +336,32 @@ def said(name: str, arm: Path, ran: set[str]) -> list[str]:
     return problems
 
 
-def application(unit: str, options: argparse.Namespace, *, all_classes: bool = False) -> dict:
+def application(unit: str, options: argparse.Namespace, *, all_classes: bool = False,
+                baseline: Path | None = None, estimate: float | None = None) -> dict:
     """Runs a full workload, the chosen classes, or one part of those classes in block mode."""
     started = time.time()
     name, _, part = unit.partition(" ")
-    if all_classes and part:
+    split = all_classes and bool(part)
+    if split and baseline is None:
         raise ValueError("a selected-class part cannot represent a complete suite")
-    limit = 1.5 * units([name], all_classes).get(unit, UNMEASURED) + 300
-    selection = [] if all_classes else ["--chosen", "--part", part or "1/1"]
-    command = runner(name, options, "--arm", "block", *selection, "--recheck", "--limit", str(round(limit)))
-    block = RESULTS / name / "block"
-    exit_code = run_anew(name, command, "block")
+    seconds = estimate if estimate is not None else units([name], all_classes).get(unit, UNMEASURED)
+    limit = round(1.5 * seconds + 300)
+    selection = ["--recheck"]
+    result = name
+    if split:
+        selection = ["--split-from", str(baseline), "--part", part]
+        result = str(suite_parts.output(Path(), part) / name)
+    elif not all_classes:
+        selection += ["--chosen", "--part", part or "1/1"]
+    command = runner(name, options, "--arm", "block", *selection, "--limit", str(limit))
+    block = RESULTS / result / "block"
+    exit_code = run_anew(result, command, "block")
     if is_without_libraries(block):
         print(f"{unit}: a library is missing, once more in a minute", flush=True)
         prepared.forget_failures(name)
         time.sleep(60)
-        exit_code = run_anew(name, [each for each in command if each != "--offline"], "block")
-    row = {"name": unit, "seconds": took(name, time.time() - started, "block", "baseline", "again"), "problems": []}
+        exit_code = run_anew(result, [each for each in command if each != "--offline"], "block")
+    row = {"name": unit, "seconds": took(result, time.time() - started, "block", "baseline", "again"), "problems": []}
     if exit_code != 0 or not (block / "summary.json").is_file():
         row["problems"].append(f"did not run (run.py exit {exit_code})")
         return row
@@ -310,6 +369,15 @@ def application(unit: str, options: argparse.Namespace, *, all_classes: bool = F
     ran = classes_of(block)
     row["classes"] = len(ran)
     row["tests"] = summary["tests"]["total"]
+    if split:
+        row["needs_comparison"] = True
+        row["problems"] += incomplete_run(summary, "block")
+        row["problems"] += said(name, block, ran)
+        if summary.get("part") != part or summary.get("selected_classes") != suite_parts.select(baseline, run.load_apps()[name], part):
+            row["problems"].append("incomplete run: the worker used different selectors")
+        if summary["tests"]["failed"]:
+            row["problems"].append("a test failed in the partition")
+        return row
     if all_classes and summary.get("selected_classes", []) is not None:
         row["problems"].append("incomplete run: no evidence of an unfiltered workload")
     row["problems"] += missing_classes(name, ran, part or "1/1")
@@ -335,6 +403,8 @@ def applications_table(rows: list[dict], *, all_classes: bool = False) -> list[s
     lines = [f"| application | {column} | tests | wrongly blocked, recorded or broken by the agent | seconds: ready + tests |", "|---|---:|---:|---|---:|"]
     for row in rows:
         problems = "; ".join(row["problems"]) or ("none" + (f" ({row['failed_anyway']} tests fail for another reason)" if row.get("failed_anyway") else ""))
+        if row.get("needs_comparison"):
+            problems += " (verify all parts together)"
         lines.append(f"| {row['name']} | {row.get('classes', '')} | {row.get('tests', '')} | {problems} | {row['seconds']} |")
     return lines
 
@@ -361,6 +431,8 @@ def attacks(spec: str, cache: Path, more: list[str]) -> tuple[list[str], bool]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--all-classes", action="store_true", help="with --applications or --plan, use each full apps.toml workload in block mode")
+    parser.add_argument("--balance-with", type=Path, action="append", default=[], metavar="BASELINE",
+                        help="with --all-classes, try two parts for this clean unfiltered baseline; repeat per application")
     parser.add_argument("--applications", metavar="INDEX/TOTAL", help="run this share of the applications")
     parser.add_argument("--attacks", metavar="INDEX/TOTAL", help="run this shard of the attack scenarios")
     parser.add_argument("--complete", metavar="INDEX/TOTAL", help="record the complete suites of this share and choose their classes again")
@@ -374,6 +446,8 @@ def main() -> None:
     preparation.add_argument("--fetch", action="store_true", help="use what an earlier run on GitHub prepared (corpus/prepared.py), where it is kept")
     parser.add_argument("--cache-dir", type=Path, default=Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "ohmyrasp-vulhub")
     options, more = parser.parse_known_args()
+    if options.balance_with and not options.all_classes:
+        parser.error("--balance-with needs --all-classes")
     if options.all_classes and (not (options.applications or options.plan) or options.complete or options.attacks or options.measured):
         parser.error("--all-classes needs --applications or --plan")
     if options.plan is not None and options.plan < 1:
@@ -393,10 +467,17 @@ def main() -> None:
     if options.measured:
         measure(options.measured)
         return
+    sources = {}
+    if options.all_classes:
+        total = options.plan or suite_parts.fraction(options.applications)[1]
+        try:
+            seconds, sources = full_plan(names, total, options.balance_with)
+        except (KeyError, ValueError, OSError) as error:
+            parser.error(str(error))
     if options.plan:
-        full = bool(options.complete or options.all_classes)
-        seconds = units(names, full)
-        for index, share in enumerate(shares(names, options.plan, full), 1):
+        if not options.all_classes:
+            seconds = units(names, bool(options.complete))
+        for index, share in enumerate(place(seconds, options.plan), 1):
             print(f"{index:2}/{options.plan}  {sum(seconds[unit] for unit in share):5.0f} s  {', '.join(share)}")
         return
     if options.attacks:
@@ -405,8 +486,16 @@ def main() -> None:
         rows = one_by_one(complete_suite, share_of(options.complete, names, True), options)
         lines, good = complete_table(rows), not any(row["problems"] for row in rows)
     elif options.applications:
-        selected = share_of(options.applications, names, options.all_classes)
-        rows = one_by_one(lambda unit, args: application(unit, args, all_classes=options.all_classes), selected, options)
+        if not options.all_classes:
+            seconds = units(names, False)
+        index, total = suite_parts.fraction(options.applications)
+        selected = place(seconds, total)[index - 1]
+
+        def execute(unit, args):
+            return application(unit, args, all_classes=options.all_classes,
+                               baseline=sources.get(unit.partition(" ")[0]), estimate=seconds[unit])
+
+        rows = one_by_one(execute, selected, options)
         lines, good = applications_table(rows, all_classes=options.all_classes), not any(row["problems"] for row in rows)
     else:
         parser.error("one of --applications, --attacks, --complete, --plan or --measured")
