@@ -1,7 +1,10 @@
 package io.ohmyrasp.agent;
 
+import io.ohmyrasp.agent.asm.OhMyRaspTransformer;
+import io.ohmyrasp.agent.hook.DeserializationGuard;
 import io.ohmyrasp.agent.hook.HookActivation;
 import io.ohmyrasp.agent.log.JsonEventLogger;
+import io.ohmyrasp.agent.runtime.AgentRuntime;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.PrintStream;
@@ -30,6 +33,10 @@ import java.util.TreeSet;
  *   <li>{@code fails-after-rewrite}: the same, and the application's standard error then refuses the banner, so the
  *       start fails after those classes were rewritten. The lookup after it reaches the rewritten code and must do
  *       what it does without the agent: the JDK's own naming failure (nothing listens on the port).
+ *   <li>{@code ends}: the start commits, and whoever made it ends it. The lookup then does what it does without the
+ *       agent, and nothing of ours is left. Before that, code of the program tries to stop our threads, in vain. A second
+ *       start works like the first, whatever the program did meanwhile, and a second end as well.
+ *   <li>{@code comes-and-goes}: the hooks are turned on and off without a pause, while the application reads objects.
  *   <li>{@code during-shutdown}: the start runs from a shutdown hook, while the JVM exits. It must fail and leave
  *       nothing running, and the event logger must still be usable.
  *   <li>{@code hosts-file-after-start}: after a start that preloaded what deals with addresses, the application points
@@ -95,6 +102,34 @@ public final class RealJvmStartMain {
       OUT.flush();
       Runtime.getRuntime().halt(0);
     }
+    if (scenario.equals("ends")) {
+      List<String> steps = new ArrayList<>();
+      for (int turn = 0; turn < 2; turn++) {
+        AutoCloseable running = BootstrapAgent.start("", counted, jar, false);
+        // Code of the program finds these, and gets nowhere with them.
+        JsonEventLogger.get().stop();
+        JsonEventLogger.get().cancel();
+        AgentRuntime.get().stop();
+        steps.add(lookup() + " " + registered.size() + " " + HookActivation.active() + " " + ourThreads());
+        running.close();
+        steps.add(lookup() + " " + registered.size() + " " + HookActivation.active() + " " + ourThreads());
+        running.close();
+        // Nor do these keep the agent from coming back, or have it come back as they like it.
+        HookActivation.activate("of the program");
+        AgentRuntime.forStart().start("mode=off,control=none");
+      }
+      report("started", String.join(" | ", steps), registered, "-");
+      OUT.flush();
+      Runtime.getRuntime().halt(0);
+    }
+    if (scenario.equals("comes-and-goes")) {
+      real.addTransformer(new OhMyRaspTransformer(), true);
+      real.retransformClasses(java.io.ObjectInputStream.class);
+      DeserializationGuard.install();
+      report("started", readsWhileTheAgentComesAndGoes(), registered, "-");
+      OUT.flush();
+      Runtime.getRuntime().halt(0);
+    }
     boolean fail = scenario.equals("fails-after-rewrite");
     String[] before = {"-"};
     System.setErr(new PrintStream(new ByteArrayOutputStream()) {
@@ -121,9 +156,34 @@ public final class RealJvmStartMain {
     Runtime.getRuntime().halt(0);
   }
 
+  /** @return what went wrong, or that nothing did */
+  private static String readsWhileTheAgentComesAndGoes() throws Exception {
+    Object key = new Object();
+    Thread comesAndGoes = new Thread(() -> {
+      while (true) {
+        HookActivation.activate(key);
+        HookActivation.deactivate(key);
+      }
+    });
+    comesAndGoes.setDaemon(true);
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    try (java.io.ObjectOutputStream out = new java.io.ObjectOutputStream(bytes)) {
+      out.writeObject(new ArrayList<>(List.of("a", 1)));
+    }
+    comesAndGoes.start();
+    for (long end = System.nanoTime() + 3_000_000_000L; System.nanoTime() < end; ) {
+      try (java.io.ObjectInputStream in = new java.io.ObjectInputStream(new java.io.ByteArrayInputStream(bytes.toByteArray()))) {
+        in.readObject();
+      } catch (java.io.IOException refused) {
+        return refused.toString();
+      }
+    }
+    return "every object was read";
+  }
+
   private static String start(Instrumentation instrumentation, File jar) {
     try {
-      BootstrapAgent.start("", instrumentation, jar);
+      BootstrapAgent.start("", instrumentation, jar, false);
       return "started";
     } catch (Throwable failure) {
       return "threw " + failure.getClass().getSimpleName() + ": " + failure.getMessage();

@@ -32,6 +32,10 @@ public final class WeakOwners<T> {
     entries.put(new Key(owner, collected), value);
   }
 
+  public void clear() {
+    entries.clear();
+  }
+
   private static final class Key extends WeakReference<Object> {
     private final int hash;
     Key(Object connection, ReferenceQueue<Object> queue) {

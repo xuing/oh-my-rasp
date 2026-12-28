@@ -42,8 +42,9 @@ public final class HookRegistry {
   private static final Set<String> LOOKS = Set.of("java.lang.ClassLoader",
       "java.sql.Connection", "java.sql.Statement", "java.sql.Driver", "javax.sql.DataSource",
       "javax.persistence.EntityManager", "jakarta.persistence.EntityManager",
-      "javax.servlet.Filter", "javax.servlet.Servlet", "javax.servlet.ServletRequest", "javax.servlet.ServletContext", "javax.servlet.ServletInputStream",
-      "jakarta.servlet.Filter", "jakarta.servlet.Servlet", "jakarta.servlet.ServletRequest", "jakarta.servlet.ServletContext", "jakarta.servlet.ServletInputStream");
+      "javax.servlet.Filter", "javax.servlet.Servlet", "javax.servlet.ServletRequest", "javax.servlet.ServletContext", "javax.servlet.ServletInputStream", "javax.servlet.http.Part",
+      "jakarta.servlet.Filter", "jakarta.servlet.Servlet", "jakarta.servlet.ServletRequest", "jakarta.servlet.ServletContext", "jakarta.servlet.ServletInputStream", "jakarta.servlet.http.Part",
+      "org.springframework.security.web.server.context.ServerSecurityContextRepository");
 
   private static final Pattern PLATFORM = Pattern.compile("(java|javax|jdk|sun|com/sun)/");
 

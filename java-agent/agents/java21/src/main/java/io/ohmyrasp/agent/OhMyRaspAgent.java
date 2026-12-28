@@ -37,13 +37,27 @@ public final class OhMyRaspAgent {
 
   private static void start(String agentArgs, Instrumentation instrumentation) {
     File agentJar = appendSelfToBootstrap(instrumentation);
+    // Nobody keeps what would end this start, so it is for the life of the JVM.
+    start(agentArgs, instrumentation, agentJar, OhMyRaspAgent.class.getClassLoader(), false);
+  }
+
+  /**
+   * Starts the agent out of {@code agentJar}, which is on the bootstrap search, for a shield of shirudo.
+   *
+   * @return takes the agent out when it is closed
+   */
+  public static AutoCloseable startShield(Instrumentation instrumentation, File agentJar) {
+    return start(null, instrumentation, agentJar, ClassLoader.getSystemClassLoader(), true);
+  }
+
+  private static AutoCloseable start(String agentArgs, Instrumentation instrumentation, File agentJar, ClassLoader own, boolean strict) {
     if (agentJar != null) {
-      requireBootstrapDefined(OhMyRaspAgent.class.getClassLoader(), INJECTED_TARGETS);
+      requireBootstrapDefined(own, INJECTED_TARGETS);
     }
     try {
       Class<?> bootstrapAgent = Class.forName("io.ohmyrasp.agent.BootstrapAgent", true, null);
-      Method start = bootstrapAgent.getMethod("start", String.class, Instrumentation.class, File.class);
-      start.invoke(null, agentArgs, instrumentation, agentJar);
+      Method start = bootstrapAgent.getMethod("start", String.class, Instrumentation.class, File.class, boolean.class);
+      return (AutoCloseable) start.invoke(null, agentArgs, instrumentation, agentJar, strict);
     } catch (InvocationTargetException e) {
       // The start's own failure, not the reflection around it: the launcher reports its message.
       Throwable cause = e.getCause();

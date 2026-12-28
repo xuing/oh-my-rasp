@@ -28,7 +28,10 @@ public final class Lowering {
     List<Path> others = new ArrayList<>();
     Map<String, byte[]> classes = read(in, others);
     Map<String, byte[]> lowered = isPlain ? classes : LambdaLowering.lower(StandIns.use(classes, read(Path.of(args[2]), new ArrayList<>())));
-    if (!isPlain) lowered.put(FACADE, FacadeGuard.guard(lowered.get(FACADE), FINDINGS));
+    if (!isPlain) {
+      lowered.replaceAll((name, type) -> Nest.closed(type));
+      lowered.put(FACADE, FacadeGuard.guard(lowered.get(FACADE), FINDINGS));
+    }
     for (Map.Entry<String, byte[]> each : lowered.entrySet()) {
       Path target = out.resolve(each.getKey() + ".class");
       Files.createDirectories(target.getParent());

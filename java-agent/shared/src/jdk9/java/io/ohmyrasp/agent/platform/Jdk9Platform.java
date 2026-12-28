@@ -8,6 +8,8 @@ import java.util.function.Function;
 import java.util.stream.Stream;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
+import org.objectweb.asm.commons.LocalVariablesSorter;
 
 /** Java 9 and later: the real {@code StackWalker}, modules and {@code java.io.ObjectInputFilter}. */
 final class Jdk9Platform extends Platform {
@@ -141,11 +143,22 @@ final class Jdk9Platform extends Platform {
 
   @Override public MethodVisitor serialClassCheck(MethodVisitor visitor, String name, String descriptor) {
     if (!"filterCheck".equals(name) || !"(Ljava/lang/Class;I)V".equals(descriptor)) return visitor;
-    return new MethodVisitor(Opcodes.ASM9, visitor) {
+    return new LocalVariablesSorter(Opcodes.ASM9, Opcodes.ACC_PRIVATE, descriptor, visitor) {
+      /** The method asks for the filter up to four times. We may be turned on meanwhile, and it has to get the same answer. */
+      private int watching;
+
+      @Override public void visitCode() {
+        super.visitCode();
+        super.visitMethodInsn(Opcodes.INVOKESTATIC, GUARD, "watches", "()Z", false);
+        watching = newLocal(Type.BOOLEAN_TYPE);
+        mv.visitVarInsn(Opcodes.ISTORE, watching);
+      }
+
       @Override public void visitFieldInsn(int opcode, String owner, String field, String desc) {
         super.visitFieldInsn(opcode, owner, field, desc);
         if (opcode == Opcodes.GETFIELD && STREAM.equals(owner) && "serialFilter".equals(field) && FILTER.equals(desc)) {
-          super.visitMethodInsn(Opcodes.INVOKESTATIC, GUARD, "filterOrGuard", "(" + FILTER + ")" + FILTER, false);
+          mv.visitVarInsn(Opcodes.ILOAD, watching);
+          super.visitMethodInsn(Opcodes.INVOKESTATIC, GUARD, "filterOrGuard", "(" + FILTER + "Z)" + FILTER, false);
         }
       }
 

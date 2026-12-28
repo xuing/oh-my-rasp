@@ -1,10 +1,12 @@
 package io.ohmyrasp.agent.launch;
 
+import java.io.File;
 import java.io.PrintStream;
 import java.lang.instrument.Instrumentation;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.regex.Pattern;
 
 /**
  * Starts the agent from the JAR its entry class came from, once per JVM, and never lets the JVM stop
@@ -28,14 +30,19 @@ public final class AgentLauncher {
    * One committed start per JVM, across premain and agentmain and across our JARs: null, then
    * {@code starting}, then {@code installed}. If a start attempt fails before committing,
    * the in-memory claim is released back to null (while {@link #STATE_PROPERTY} records
-   * {@code failed} for operators) so a subsequent healthy load can proceed. This is the
+   * {@code failed} for operators) so a subsequent healthy load can proceed. The same happens, with
+   * {@code removed}, when a shield is taken out ({@link #startShield}). This is the
    * state of this definition of the class. A JVM can hold more than one: the agent appends its JAR
    * to the bootstrap search while it starts, and the entry of a JAR attached later resolves
    * AgentLauncher through the system class loader, whose parent then finds a second definition on
    * that search. So the launcher decides from every loaded definition's state ({@link #recorded}),
-   * read under {@link #lock()}, and never from anything the command line can set.
+   * read under {@link #lock()}, and never from anything the command line can set. A shield puts each release into
+   * a package of its own, so the definitions may differ in that part of their names.
    */
   private static String state;
+
+  /** What this class is called in each release. No other class counts: asking it for its state would run code of the program. */
+  private static final Pattern LAUNCHER = Pattern.compile("io\\.(ohmyrasp|r[0-9a-f]{7})\\.agent\\.launch\\.AgentLauncher");
 
   /** The class the launcher starts: its {@code premain} or {@code agentmain}. */
   static final String AGENT_CLASS = "io.ohmyrasp.agent.OhMyRaspAgent";
@@ -51,6 +58,52 @@ public final class AgentLauncher {
       // Reached only when the launcher itself fails, for example on an unreadable agent JAR.
       report(err, "{\"event\":\"ohmyrasp-agent-start-failed\","
           + "\"protection\":\"inactive\"," + failureFields(failure) + "}");
+    }
+  }
+
+  /**
+   * Starts the agent for a shield of shirudo, which can take it out again. The caller got this class from the
+   * bootstrap search, and {@code agentJar} holds the same release.
+   *
+   * @return takes the agent out when it is closed. Nobody else can do that, so whoever gets it must not give it out.
+   * @throws Exception when the agent does not run; the message is for the operator
+   */
+  public static AutoCloseable startShield(Instrumentation instrumentation, File agentJar) throws Exception {
+    if (claim(instrumentation) != null) {
+      throw new IllegalStateException("OhMyRASP runs in this JVM already, from a -javaagent option or an attach of its own."
+          + " Take that away and restart the JVM, so that shirudo can manage it");
+    }
+    try {
+      // Made first: once the agent runs, nothing may fail that takes it out again.
+      Shield shield = new Shield();
+      shield.running = (AutoCloseable) Class.forName(AGENT_CLASS, true, AgentLauncher.class.getClassLoader())
+          .getMethod("startShield", Instrumentation.class, File.class).invoke(null, instrumentation, agentJar);
+      settle("installed");
+      return shield;
+    } catch (InvocationTargetException failure) {
+      release("failed");
+      Throwable cause = failure.getCause();
+      if (cause instanceof Error) {
+        throw (Error) cause;
+      }
+      throw cause instanceof Exception ? (Exception) cause : failure;
+    } catch (Exception | Error failure) {
+      release("failed");
+      throw failure;
+    }
+  }
+
+  /** An agent that runs for a shield. */
+  private static final class Shield implements AutoCloseable {
+    private AutoCloseable running;
+
+    @Override
+    public void close() throws Exception {
+      try {
+        running.close();
+      } finally {
+        release("removed");
+      }
     }
   }
 
@@ -87,7 +140,7 @@ public final class AgentLauncher {
       if (failure instanceof InvocationTargetException && failure.getCause() != null) {
         cause = failure.getCause();
       }
-      releaseFailure();
+      release("failed");
       report(err, "{\"event\":\"ohmyrasp-agent-start-failed\","
           + "\"protection\":\"inactive or incomplete\","
           + "\"java_version\":\"" + javaVersion + "\"," + failureFields(cause) + "}");
@@ -120,11 +173,10 @@ public final class AgentLauncher {
     if (state != null || instrumentation == null) {
       return state;
     }
-    String name = AgentLauncher.class.getName();
     Class<?>[] loaded = instrumentation.getAllLoadedClasses();
     for (int i = 0; i < loaded.length; i++) {
       Class<?> other = loaded[i];
-      if (other == null || other == AgentLauncher.class || !name.equals(other.getName())) {
+      if (other == null || other == AgentLauncher.class || !LAUNCHER.matcher(other.getName()).matches()) {
         continue;
       }
       try {
@@ -135,7 +187,7 @@ public final class AgentLauncher {
           return (String) value;
         }
       } catch (Throwable unreadable) {
-        // Not one of our launchers after all; it records nothing we can use.
+        // It records nothing we can use.
       }
     }
     return null;
@@ -167,16 +219,14 @@ public final class AgentLauncher {
   }
 
   /**
-   * Releases the in-memory one-start claim when an attempt failed before committing, while still
-   * publishing {@code failed} under the launcher lock BEFORE releasing the claim, so a
+   * Releases the in-memory one-start claim after a start that failed before committing, or whose agent was
+   * taken out. {@code outcome} is published under the launcher lock BEFORE the claim is released, so a
    * concurrent healthy retry cannot have its published state overwritten.
    */
-  private static void releaseFailure() {
+  private static void release(String outcome) {
     synchronized (lock()) {
-      publish(STATE_PROPERTY, "failed");
-      if ("starting".equals(state)) {
-        state = null;
-      }
+      publish(STATE_PROPERTY, outcome);
+      state = null;
     }
   }
 

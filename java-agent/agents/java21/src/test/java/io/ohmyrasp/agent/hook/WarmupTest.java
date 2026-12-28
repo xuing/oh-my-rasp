@@ -105,12 +105,12 @@ final class WarmupTest {
   /** The warm-up acts with the hooks off, as a start runs it before it commits, and leaves them off. */
   @Test
   void theWarmUpActsBeforeTheStartCommitsAndLeavesTheHooksOff() {
-    HookActivation.deactivate();
+    HooksActiveListener.turnOff();
     try {
       assertEquals(Warmup.STEPS, Warmup.run());
       assertTrue(HookActivation.inactive(), "the warm-up turned the hooks on");
     } finally {
-      HookActivation.activate();
+      HooksActiveListener.turnOn();
     }
   }
 
@@ -167,7 +167,7 @@ final class WarmupTest {
     AtomicReference<Boolean> discardsAfterCancel = new AtomicReference<>();
     CountDownLatch stalled = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
-    HookActivation.deactivate();
+    HooksActiveListener.turnOff();
     try {
       String stderr = stderrOf(() -> {
         int completed = Warmup.run(2000, step -> {
@@ -205,7 +205,7 @@ final class WarmupTest {
       assertEquals(null, inherited.get(), "the worker inherited a thread-local of the thread that started it");
     } finally {
       release.countDown();
-      HookActivation.activate();
+      HooksActiveListener.turnOn();
       application.remove();
     }
   }
@@ -220,7 +220,7 @@ final class WarmupTest {
     CountDownLatch release = new CountDownLatch(1);
     AtomicReference<Integer> completed = new AtomicReference<>();
     AtomicReference<Boolean> interruptKept = new AtomicReference<>();
-    HookActivation.deactivate();
+    HooksActiveListener.turnOff();
     try {
       Thread starter = new Thread(() -> {
         completed.set(Warmup.run(10_000, step -> {
@@ -246,7 +246,7 @@ final class WarmupTest {
       assertEquals(Boolean.TRUE, inactiveAfterCancel.get(), "the worker kept its activation exception");
     } finally {
       release.countDown();
-      HookActivation.activate();
+      HooksActiveListener.turnOn();
     }
   }
 

@@ -53,7 +53,7 @@ final class ResponseHooks {
   /** The answer that this thread is writing, or null when nobody has to look at more of it. */
   private static Answer open() {
     RequestScope scope = RequestScope.current();
-    if (scope == null || scope.response == null) return null;
+    if (scope == null || scope.response == null || !scope.isWhole()) return null;
     try {
       if (scope.answer == null) scope.answer = OwnRights.run((PrivilegedAction<Answer>) () -> new Answer(scope.response));
     } catch (OhMyRaspBlockException refused) {
@@ -132,7 +132,7 @@ final class ResponseHooks {
   /** The answer is about to go out. */
   static void inspect() {
     RequestScope scope = RequestScope.current();
-    if (scope == null || scope.answer == null || scope.answer.text == null || scope.answer.text.length() == 0) return;
+    if (scope == null || !scope.isWhole() || scope.answer == null || scope.answer.text == null || scope.answer.text.length() == 0) return;
     Answer answer = scope.answer;
     try {
       String kind = personalDataIn(answer.text.toString(), scope.response);

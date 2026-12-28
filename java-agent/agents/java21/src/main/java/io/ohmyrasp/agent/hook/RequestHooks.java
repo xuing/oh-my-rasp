@@ -168,7 +168,7 @@ final class RequestHooks {
 
   private static void takeOverBody(RequestScope scope) {
     RequestBody body = RequestBodyCapture.current();
-    if (body == null || !body.saysMore() || HookEmission.detectionDisabled()) return;
+    if (body == null || !scope.isWhole() || !body.saysMore() || HookEmission.detectionDisabled()) return;
     RequestBodySnapshot read = body.next();
     if (read == null) return;
     scope.context.observeBody(read);

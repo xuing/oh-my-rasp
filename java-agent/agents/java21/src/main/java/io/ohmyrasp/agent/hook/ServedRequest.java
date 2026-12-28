@@ -12,6 +12,11 @@ public final class ServedRequest {
 
   private ServedRequest() {}
 
+  /** The agent was taken out. The server may use the object of a request that it answers later for another one meanwhile. */
+  public static void forgetAll() {
+    if (!HookActivation.active()) RequestScope.LATER.clear();
+  }
+
   /** Whether that is {@code request}. Other threads may be working for it, too. */
   public static boolean is(RequestContext request) {
     RequestScope scope = RequestScope.current();

@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.observe;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -17,7 +18,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Objects;
+import java.util.stream.IntStream;
 import java.util.zip.Deflater;
+import java.util.zip.Inflater;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -294,6 +298,21 @@ class EnvelopesTest {
         assertEquals(HIDDEN, Arrivals.here().context().body());
       }
     }
+  }
+
+  /** Each that unpacks takes memory that is not Java's, and the classes of an agent that was taken out stay in the JVM. */
+  @Test
+  void anAgentThatIsTakenOutKeepsNothingThatUnpacks() {
+    assertSeen(HANDSHAKE, masked(0xC1, 0x01020304, packed(ascii(HIDDEN), 9)));
+    List<Inflater> open = unpacking();
+    assertFalse(open.isEmpty());
+    Arrivals.forgetAll();
+    assertEquals(List.of(), unpacking());
+    for (Inflater each : open) assertThrows(RuntimeException.class, each::getBytesRead, "it was not closed");
+  }
+
+  private static List<Inflater> unpacking() {
+    return IntStream.range(0, WebSocket.INFLATERS.length()).mapToObj(WebSocket.INFLATERS::get).filter(Objects::nonNull).toList();
   }
 
   @Test
