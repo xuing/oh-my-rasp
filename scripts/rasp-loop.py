@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Continuous Agent Quality Loop scorecard and regression gate for OhMyRASP.
 
-Measures and enforces the four north-star metrics across all components:
-  1. No false positive: ordinary operations in the unit tests and rule cases, and ordinary traffic in block mode
-  2. Vulnerability Recall == 100% of targeted rule cases (and 12/12 Vulhub replays in --mode full)
+Quality targets, with sample sizes and decisions reported separately:
+  1. No false blocks on ordinary operations, rule cases and independent searches
+  2. No lost signals or blocks on the fixed positive observations and rule cases
   3. Runtime Performance & Footprint (0 invokedynamic in the agent JAR, 0 lazy classloads, optional A/B startup bench)
   4. Architecture, Contract, & Doc Integrity == 0 drift (gates + shrink-only ratchets + OpenAPI/RBAC)
 
 Usage:
-  python3 scripts/rasp-loop.py scorecard [--mode quick|standard|full] [--bench-json PATH] [--out report.json] [--compare prev.json]
+  python3 scripts/rasp-loop.py scorecard [--mode quick|standard|full] [--accuracy] [--bench-json PATH] [--out report.json] [--compare prev.json]
   python3 scripts/rasp-loop.py ratchet [--prune]
 """
 from __future__ import annotations
@@ -24,6 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import gates  # noqa: E402
+import decision_quality  # noqa: E402
 import ratchet_baseline as rb  # noqa: E402
 from cve_loop import report_lines  # noqa: E402
 
@@ -72,6 +73,12 @@ def compare_scorecards(prev: dict, curr: dict) -> list[dict]:
 def apply_comparison(card: dict, prev: dict) -> list[dict]:
     """Attach baseline comparison deltas and unify card['ok'] so text, JSON, and exit status agree."""
     deltas = compare_scorecards(prev, card)
+    if "decisions" in card or "decisions" in prev:
+        try:
+            deltas.extend(decision_quality.compare(prev.get("decisions"), card.get("decisions")))
+        except ValueError as error:
+            card["comparison_error"] = str(error)
+            card["ok"] = False
     regressed = any(d["status"] == "REGRESSED" for d in deltas)
     card["comparison"] = deltas
     card["comparison_regressed"] = regressed
@@ -85,6 +92,7 @@ def run_scorecard(
     vulhub_root: str | None,
     bench_json: Path | None = None,
     benign_only: bool = False,
+    accuracy: bool = False,
 ) -> dict:
     steps: list[dict] = []
     env = {"RASP_AGENT_CACHE": agent_cache}
@@ -107,6 +115,25 @@ def run_scorecard(
         "failures": ratchet_failures,
         "prunable": ratchet_prunable,
     })
+
+    decisions = None
+    if accuracy or mode != "quick":
+        code, output, seconds = run_cmd(
+            ["bash", "-c", "source acceptance/lib/agent-build.sh && ohmyrasp_build -q :core:accuracy"],
+            env=env, cwd=ROOT / "java-agent")
+        step = {"name": "offline-decisions", "ok": False, "seconds": seconds}
+        if code:
+            step["tail"] = report_lines(output, 10)
+        else:
+            try:
+                decisions = decision_quality.parse(output)
+                problems = decision_quality.failures(decisions, baseline["invariants"]["refused_phrases"])
+                step["ok"] = not problems
+                if problems:
+                    step["reason"] = ", ".join(problems)
+            except ValueError as error:
+                step["reason"] = str(error)
+        steps.append(step)
 
     # 3. The agent's own checks (unit tests, no invokedynamic), then rule-cases recall per JDK
     if mode != "quick":
@@ -180,6 +207,7 @@ def run_scorecard(
         "mode": mode,
         "ok": overall_ok,
         "case_selection": "benign" if benign_only else "all",
+        **({"decisions": decisions} if accuracy or mode != "quick" else {}),
         "performance": performance,
         "metrics": {
             "hook_registry_instanceof": measured.get("invariant:hook_registry_instanceof"),
@@ -197,6 +225,20 @@ def print_scorecard(card: dict, deltas: list[dict] | None) -> None:
     print(f"  HookRegistry instanceof (0):    {m['hook_registry_instanceof']}")
     print(f"  Unmapped Wired Rules (0):       {m['registry_unmapped_rules']}")
     print(f"  strict.go code_bytes:           {m['strict_go_code_bytes']}")
+    if groups := card.get("decisions"):
+        print("\nOffline judge (fixed samples, before runtime policy):")
+        for name in decision_quality.NEGATIVES:
+            row = groups[name]
+            print(f"  {name}: {row['blocks']}/{row['total']} false blocks "
+                  f"({row['false_positive_rate']:.5%}), {row['records']} record-only")
+        for name in decision_quality.POSITIVES:
+            row = groups[name]
+            print(f"  {name}: {row['not_blocked']}/{row['total']} not blocked "
+                  f"({row['not_blocked_rate']:.5%}), {row['false_negatives']} without a signal "
+                  f"({row['false_negative_rate']:.5%})")
+        for name in decision_quality.MIXED:
+            row = groups[name]
+            print(f"  {name}: {row['blocks']} blocked, {row['records']} recorded, {row['total']} total (mixed labels)")
     perf = card.get("performance", {})
     print(f"  Startup A/B Benchmark:          {perf.get('status')} ({perf.get('verdict', perf.get('reason', ''))})")
     print("\nSteps:")
@@ -204,10 +246,15 @@ def print_scorecard(card: dict, deltas: list[dict] | None) -> None:
         status = "PASS" if step["ok"] else "FAIL"
         secs = f" ({step['seconds']}s)" if "seconds" in step else ""
         print(f"  [{status}] {step['name']}{secs}")
+        if not step["ok"] and step.get("reason"):
+            print(f"    {step['reason']}")
     if deltas is not None:
         print("\nBaseline comparison:")
+        if error := card.get("comparison_error"):
+            print(f"  INCOMPARABLE: {error}")
         for d in deltas:
-            print(f"  {d['status']:9} {d['metric']}: {d['prev']} -> {d['curr']} ({d['delta']:+d})")
+            cases = f", {len(d['new_errors'])} new errors, {len(d['resolved'])} resolved" if "new_errors" in d else ""
+            print(f"  {d['status']:9} {d['metric']}: {d['prev']} -> {d['curr']} ({d['delta']:+d}{cases})")
 
 
 def main() -> int:
@@ -217,6 +264,7 @@ def main() -> int:
     sc = sub.add_parser("scorecard", help="run north-star quality loop checks and emit JSON scorecard")
     sc.add_argument("--mode", choices=("quick", "standard", "full"), default="quick")
     sc.add_argument("--benign-only", action="store_true", help="limit JVM rule replay to benign cases")
+    sc.add_argument("--accuracy", action="store_true", help="also measure offline decisions in quick mode (automatic in standard and full)")
     sc.add_argument("--out", type=Path, help="save scorecard JSON to PATH")
     sc.add_argument("--compare", type=Path, help="compare against previous scorecard JSON")
     sc.add_argument("--bench-json", type=Path, help="attach calibrated A/B startup benchmark JSON")
@@ -231,7 +279,7 @@ def main() -> int:
         flag = "--prune" if args.prune else "--check"
         return subprocess.run(["python3", "scripts/ratchet_baseline.py", flag], cwd=ROOT).returncode
 
-    card = run_scorecard(args.mode, args.agent_cache, args.vulhub_root, args.bench_json, args.benign_only)
+    card = run_scorecard(args.mode, args.agent_cache, args.vulhub_root, args.bench_json, args.benign_only, args.accuracy)
     deltas = None
     if args.compare:
         prev = json.loads(args.compare.read_text(encoding="utf-8"))

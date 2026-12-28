@@ -62,3 +62,5 @@ tool("mutation", "Breaks the judgement in every place where it decides, and fail
 tool("choose", "Chooses the test classes of an application from -Precording=DIRECTORY, a complete run with the recorder, into -Pchosen=FILE. "
     + "With -Prerun=DIRECTORY, a run of the chosen classes, it says instead which kinds that run did not show.",
     "Classes") { given("recording") + given("chosen") + given("rerun") }
+tool("accuracy", "Judge the fixed controls and recorded operations offline for the quality scorecard.",
+    "Accuracy") { emptyList() }

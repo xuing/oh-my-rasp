@@ -6,6 +6,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.function.BiConsumer;
 import org.junit.jupiter.api.Test;
 
 /** What ordinary programs do for ordinary clients is allowed. The operations are in src/test/resources/ordinary.txt. */
@@ -15,7 +17,16 @@ class OrdinaryTest {
   @Test
   void isAllowedWhoeverAsks() throws IOException {
     var stopped = new ArrayList<String>();
-    int seen = 0;
+    judgeEach((key, verdict) -> {
+      // The judge may report a command for which nobody can account without blaming the client.
+      boolean isUnexplained = verdict.action() == Action.RECORD && verdict.author() == Author.UNKNOWN;
+      if (verdict.action() != Action.ALLOW && !isUnexplained) stopped.add(key + ": " + verdict.explain());
+    });
+    assertEquals("", String.join("\n", stopped));
+  }
+
+  static void judgeEach(BiConsumer<String, Verdict> result) throws IOException {
+    var cases = new HashSet<String>();
     String operation = null;
     for (String line : Files.readAllLines(Path.of("src", "test", "resources", "ordinary.txt"))) {
       if (line.startsWith("== ")) {
@@ -23,20 +34,17 @@ class OrdinaryTest {
       } else if (!line.isEmpty() && !line.startsWith("#")) {
         String[] parts = line.split(" <- ", 2);
         for (Request.Caller caller : new Request.Caller[] {Request.Caller.NOT_KNOWN, Request.Caller.STRANGER}) {
-          seen++;
+          String key = operation + " " + line + "\n    " + caller;
+          if (!cases.add(key)) throw new IOException("duplicate operation in ordinary.txt");
           Seen described = describe(operation, parts[0]);
           for (String[] parameter : SHORT) described.sends("query " + parameter[0], parameter[1]).sends("name", parameter[0]);
           if (parts.length > 1) described.sends("form input", parts[1]);
           if (caller == Request.Caller.STRANGER) described.byStranger();
-          Verdict verdict = described.judged();
-          // Nobody told the judge what the program's code says. It may report that it cannot explain a command, and blames nobody.
-          boolean isUnexplained = verdict.action() == Action.RECORD && verdict.author() == Author.UNKNOWN;
-          if (verdict.action() != Action.ALLOW && !isUnexplained) stopped.add(operation + " " + line + "\n    " + caller + ": " + verdict.explain());
+          result.accept(key, described.judged());
         }
       }
     }
-    assertEquals("", String.join("\n", stopped));
-    assertEquals(true, seen > 0, "no operations");
+    if (cases.isEmpty()) throw new IOException("no operations in ordinary.txt");
   }
 
   private static Seen describe(String operation, String text) {
