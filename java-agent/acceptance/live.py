@@ -44,6 +44,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 from collections import Counter
@@ -141,10 +142,16 @@ def place(seconds: dict[str, float], total: int) -> list[list[str]]:
     return cut
 
 
-def balanced(names: list[str], total: int, profiles: dict[str, dict[str, float]]) -> dict[str, float]:
+def balanced(names: list[str], total: int, profiles: dict[str, dict[str, float]],
+             observed: dict[str, float] | None = None) -> dict[str, float]:
     """Split a full workload only if the longest share gets shorter, including a second start."""
     seconds = units(names, True)
+    if not profiles:
+        return seconds
     timings = measured()
+    # A local baseline can be slower than the last measurement on a CI machine.
+    for name, elapsed in (observed or {}).items():
+        seconds[name] = max(seconds[name], timings.get(name, [0])[0] + elapsed)
 
     def longest(plan):
         return max(sum(plan[unit] for unit in group) for group in place(plan, total))
@@ -161,10 +168,13 @@ def balanced(names: list[str], total: int, profiles: dict[str, dict[str, float]]
         fixed = timings.get(name, [0])[0] + START
         trial = seconds.copy()
         work = trial.pop(name) - fixed
-        if work <= 0:
+        # No extra worker when preparing it would cost as much as all the divisible work.
+        if work <= fixed:
             continue
         for index, group in enumerate(suite_parts.divide(weights, 2), 1):
-            trial[f"{name} {index}/2"] = fixed + work * sum(weights[key] for key in group) / weight
+            estimate = work * sum(weights[key] for key in group) / weight
+            # Classes may overlap within a run, but one class cannot run across two workers.
+            trial[f"{name} {index}/2"] = fixed + max(estimate, max(weights[key] for key in group))
         elapsed = longest(trial)
         if elapsed <= best_time:
             seconds = trial
@@ -177,15 +187,18 @@ def full_plan(names: list[str], total: int, folders: list[Path]) -> tuple[dict[s
     apps = run.load_apps()
     sources = {}
     profiles = {}
+    observed = {}
     for folder in folders:
-        name = suite_parts.reference(folder)["app"]
+        data = suite_parts.reference(folder)
+        name = data["app"]
         if name not in names or name in sources:
             raise ValueError(f"{folder}: need one baseline per selected application")
         if folder.resolve().is_relative_to(RESULTS.resolve()):
             raise ValueError(f"copy the baseline outside {RESULTS} before distributing it")
         profiles[name] = suite_parts.profile(folder, apps[name])
+        observed[name] = data["seconds"]
         sources[name] = folder.resolve()
-    return balanced(names, total, profiles), sources
+    return balanced(names, total, profiles, observed), sources
 
 
 def share_of(spec: str, names: list[str], complete: bool = False) -> list[str]:
@@ -221,6 +234,36 @@ def missing_classes(name: str, ran: set[str], part: str = "1/1") -> list[str]:
     return []
 
 
+def update_selection(name: str, record: Path, row: dict) -> None:
+    """Leave full workloads unfiltered and keep the previous list if the selector fails."""
+    target = CHOSEN / f"{name}.txt"
+    if not any(record.glob("operations-*.jsonl.gz")):
+        row["problems"].append("incomplete run: no operation recordings")
+        return
+    if not target.is_file():
+        row["choice"] = "complete workload (no class list)"
+        return
+    with tempfile.TemporaryDirectory(dir=CHOSEN) as tmp:
+        candidate = Path(tmp) / target.name
+        shutil.copyfile(target, candidate)
+        # Gradle sees java-agent/ at /workspace, not at the host checkout path.
+        chosen = subprocess.run(
+            ["bash", "-c", 'source acceptance/lib/agent-build.sh && ohmyrasp_build -q :core:choose "$@"',
+             "choose", f"-Precording={record.relative_to(HERE.parent)}", f"-Pchosen={candidate.relative_to(HERE.parent)}"],
+            cwd=HERE.parent, capture_output=True, text=True, check=False)
+        choice = [line.split(": ", 1)[1] for line in chosen.stdout.splitlines() if line.startswith(name + ": ")]
+        if chosen.returncode or not choice:
+            why = next((line for line in chosen.stderr.splitlines() if "Exception" in line), "")
+            row["problems"].append(f"the classes could not be chosen (exit {chosen.returncode}) {why}".rstrip())
+            return
+        candidate.replace(target)
+    row["choice"] = "; ".join(choice)
+    # A kind in which only the caller differs comes and goes with the order in which classes load.
+    lacked = re.search(r"lacked \d+ kinds that the complete suite shows, (\d+) of them", row["choice"])
+    if lacked and int(lacked.group(1)):
+        row["problems"].append(f"the choice lacked {lacked.group(1)} kinds with somebody but the program in them")
+
+
 def complete_suite(name: str, options: argparse.Namespace) -> dict:
     """Records the complete suite of one application and chooses its test classes again."""
     started = time.time()
@@ -240,19 +283,7 @@ def complete_suite(name: str, options: argparse.Namespace) -> dict:
         row["problems"] += [f"would be: {each}" for each in said(name, record, ran)]
         row["problems"] += broken(name, "record")[0]
     if not row["problems"]:
-        chosen = subprocess.run(
-            ["bash", "-c", "source acceptance/lib/agent-build.sh && ohmyrasp_build -q :core:choose "
-                           f"-Precording=logs/corpus/{name}/record -Pchosen=acceptance/corpus/classes/{name}.txt"],
-            cwd=HERE.parent, capture_output=True, text=True, check=False)
-        choice = [line.split(": ", 1)[1] for line in chosen.stdout.splitlines() if line.startswith(name + ": ")]
-        why = next((line for line in chosen.stderr.splitlines() if "Exception" in line), "")
-        row["choice"] = "; ".join(choice) or f"the classes could not be chosen: {why}"
-        # A kind in which only the caller differs comes and goes with the order in which classes load.
-        lacked = re.search(r"lacked \d+ kinds that the complete suite shows, (\d+) of them", row["choice"])
-        if not choice:
-            row["problems"].append("the classes could not be chosen")
-        elif lacked and int(lacked.group(1)):
-            row["problems"].append(f"the choice lacked {lacked.group(1)} kinds with somebody but the program in them")
+        update_selection(name, record, row)
     row["seconds"] = took(name, seconds, "record", "baseline", "again")
     return row
 

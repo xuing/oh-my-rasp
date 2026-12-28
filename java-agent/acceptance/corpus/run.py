@@ -47,6 +47,7 @@ attack; nothing here decides that.
 
 With an explicit JAR, the report requires a clean block arm for every selected app from that exact
 artifact. Missing or older measurements remain visible, and the process exits nonzero.
+Add --require-full to check only the block pairs and require explicit, unfiltered scope on both sides.
 
 With local archiving enabled, evidence.py rechecks saved inputs without running Docker or the app.
 See README.md in this directory for capture options and the offline command.
@@ -911,6 +912,8 @@ def summarize_arm(app, arm, src, out, agent, identity, run, archive, source_tree
         "identity": identity,
         "agent_changed": identity is not None and identity["sha256"] != hashlib.sha256(agent.read_bytes()).hexdigest(),
     }
+    if app.get("prepared_fixture"):
+        summary["prepared_fixture"] = app["prepared_fixture"]
     if app.get("part"):
         summary["part"] = app["part"]
     if source_tree is not None:
@@ -955,7 +958,24 @@ def load_arm(name: str, arm: str) -> tuple[dict, dict[str, str]] | None:
     return summary, json.loads((out / "tests.json").read_text())
 
 
-def compare(app: dict, arm: str) -> dict | None:
+def check_full_pair(app: dict, baseline: tuple, block: tuple) -> None:
+    """The same missing cases in two reports must not turn a partial run into a clean one."""
+    import suite_parts
+    folder = RESULTS / app["name"]
+    if not suite_parts.unprotected(baseline[0]):
+        raise ValueError("baseline ran with an agent")
+    classes = []
+    for arm, (data, cases) in (("baseline", baseline), ("block", block)):
+        if (data["app"], data["arm"], data["java"]) != (app["name"], arm, app["java"]):
+            raise ValueError(f"unexpected {arm} receipt")
+        suite_parts.outcomes(folder / arm, data["tests"], cases)
+        classes.append(suite_parts.class_times(folder / arm / "classes.tsv", selectable=False).keys())
+    if classes[0] != classes[1]:
+        raise ValueError("reported classes differ")
+    suite_parts.check_runtime(folder / "block", block[0])
+
+
+def compare(app: dict, arm: str, *, require_full: bool = False) -> dict | None:
     """What the agent arm did against the baseline, or None when the arm has not run."""
     loaded = load_arm(app["name"], arm)
     if loaded is None:
@@ -1070,6 +1090,12 @@ def compare(app: dict, arm: str) -> dict | None:
     elif app.get("aggregate_report") and any(sample["tests"].get("aggregate_report_status") != "matched"
                                              for sample in (base_summary, summary)):
         verdict = "inconsistent-aggregate-report"
+    elif require_full and any("selected_classes" not in sample for _, sample in receipts):
+        verdict = "unknown-test-scope"
+    elif require_full and any(sample["selected_classes"] is not None or sample.get("part") for _, sample in receipts):
+        verdict = "filtered-tests"
+    elif require_full and any(sample["tests"].get("unmarked_report_files") for _, sample in receipts):
+        verdict = "unmarked-reports"
     elif base_summary["tests"]["passed"] < app["min_tests"]:
         verdict = "baseline-too-small"
     elif base_summary["timed_out"]:
@@ -1149,15 +1175,22 @@ def compare(app: dict, arm: str) -> dict | None:
         before = base_summary.get("failure_messages_sha256")
         after = summary.get("failure_messages_sha256")
         verdict = "different-failure-messages" if before and after and before != after else "shared-failures"
+    if require_full and verdict == "clean":
+        try:
+            check_full_pair(app, base, loaded)
+        except (KeyError, TypeError, ValueError, OSError) as error:
+            verdict = "invalid-full-evidence"
+            row["evidence_error"] = str(error)
     row["verdict"] = verdict
     return row
 
 
-def print_report(apps: dict[str, dict], as_json: bool, expected_sha: str | None) -> bool:
+def print_report(apps: dict[str, dict], as_json: bool, expected_sha: str | None, *, require_full: bool = False) -> bool:
     rows = []
+    arms = ("block",) if require_full else AGENT_ARMS
     for app in apps.values():
-        for arm in AGENT_ARMS:
-            row = compare(app, arm)
+        for arm in arms:
+            row = compare(app, arm, require_full=require_full)
             if row is None:
                 if expected_sha is not None and arm == "block":
                     rows.append({"app": app["name"], "arm": arm, "verdict": "not-run"})
@@ -1179,6 +1212,8 @@ def print_report(apps: dict[str, dict], as_json: bool, expected_sha: str | None)
               f"{row.get('baseline_tests', '-'):>7} {row['detections']:>5} {row['blocked']:>5} "
               f"{len(row['new_failures']):>7} {len(row['lost']):>6} {(len(row['uncompared']) + len(row['unmatched_ids'])):>4} "
               f"{len(row['outcome_changes']):>7}  {', '.join(row['rules'])}")
+        if "evidence_error" in row:
+            print(f"  {row['evidence_error']}")
     verdicts = Counter(row["verdict"] for row in rows if row["arm"] == "block")
     print("\nblock arms: " + ", ".join(f"{count} {verdict}" for verdict, count in sorted(verdicts.items())))
 
@@ -1220,6 +1255,7 @@ def main() -> None:
     parser.add_argument("--purge", action="store_true", help="remove the app's checkout and home afterwards")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--report", action="store_true")
+    parser.add_argument("--require-full", action="store_true", help="with --report --agent, require both arms to have run the entire declared workload")
     parser.add_argument("--json", action="store_true", help="with --report: the rows as JSON")
     parser.add_argument("--archive-dir", type=Path, help="parent for immutable local run directories (git config ohmyrasp.evidenceDir)")
     parser.add_argument("--no-archive", action="store_true", help="keep nothing but logs/corpus/<app>, whatever git config says")
@@ -1227,6 +1263,10 @@ def main() -> None:
     parser.add_argument("--jfr", action=argparse.BooleanOptionalAction, default=None,
                         help="record each HotSpot JVM when archiving (git config ohmyrasp.evidenceJfr)")
     options = parser.parse_args()
+    if options.require_full and not (options.report and options.agent):
+        parser.error("--require-full needs --report and --agent")
+    if options.report and (options.split_from or options.chosen or options.part != "1/1"):
+        parser.error("--report reads the saved runs; use suite_parts.py to check split results")
     apps = load_apps()
     if options.list:
         for app in apps.values():
@@ -1237,7 +1277,7 @@ def main() -> None:
         if set(options.app) - selected.keys():
             fail("unknown app in --report selection")
         expected = hashlib.sha256(options.agent.read_bytes()).hexdigest() if options.agent else None
-        clean = print_report(selected, options.json, expected)
+        clean = print_report(selected, options.json, expected, require_full=options.require_full)
         if expected and not clean:
             raise SystemExit(1)
         return

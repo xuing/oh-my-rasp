@@ -29,7 +29,7 @@ class PartsTest(unittest.TestCase):
         folder = self.root / str(index)
         folder.mkdir()
         data = dict(app="shop", ref=self.app["ref"], java=17, image="maven", command="mvn test",
-                    arm="block" if index else "baseline", container_limits={}, container_end_limits={},
+                    arm="block" if index else "baseline", seconds=12, container_limits={}, container_end_limits={},
                     image_id="one", selected_classes=selected if index else None, exit_code=0, timed_out=False,
                     test_fork_crashed=False, gradle_worker_exits=[], agent_changed=False, agent={"starts": {}},
                     tests=dict(total=len(cases), passed=list(cases.values()).count("passed"), failed=0,
@@ -82,7 +82,7 @@ class PartsTest(unittest.TestCase):
                 parts.select(self.base, self.app | change, "1/2")
         file = self.base / "summary.json"
         original = json.loads(file.read_text())
-        for change in (dict(exit_code=1), dict(timed_out=True), dict(test_fork_crashed=True), dict(selected_classes=["shop.A"]),
+        for change in (dict(exit_code=1), dict(seconds=float("nan")), dict(timed_out=True), dict(test_fork_crashed=True), dict(selected_classes=["shop.A"]),
                        dict(command=["a", "b"], test_step_exits=[0, None]), dict(gradle_worker_exits=[{"exit_code": 1}])):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 file.write_text(json.dumps(original | change))
@@ -109,6 +109,9 @@ class PartsTest(unittest.TestCase):
         original = json.loads(file.read_text())
         for change in (dict(agent_changed=True), dict(identity={"sha256": "other"}), dict(image_id="two"),
                        dict(agent=original["agent"] | {"startup_modes": {"monitor": 1}}),
+                       dict(agent=original["agent"] | {"startup_modes": {"block": 2}}),
+                       dict(agent=original["agent"] | {"starts": {"java17": 1}}),
+                       dict(java_launches=2), dict(jvm_capture="jfr"), dict(source_tree={"state": "unknown"}),
                        dict(selected_classes=["shop.B"]), dict(ref="other"), dict(detections=[{"count": 1}])):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 file.write_text(json.dumps(original | change))
@@ -116,6 +119,24 @@ class PartsTest(unittest.TestCase):
         file.write_text(json.dumps(original))
         (self.first / "events.jsonl").write_text("")
         with self.assertRaisesRegex(ValueError, "runtime evidence"):
+            self.check()
+
+    def test_separate_input_receipts_must_exist_and_match(self):
+        app = self.app | {"prepared_fixture": "samples"}
+        with self.assertRaisesRegex(ValueError, "fixture"):
+            parts.select(self.base, app, "1/2")
+        for folder in (self.base, self.first, self.last):
+            file = folder / "summary.json"
+            file.write_text(json.dumps(json.loads(file.read_text()) | {"prepared_fixture": "samples"}))
+            (folder / "initial-fixture.json").write_text(json.dumps({"path": "samples", "sha256": "a" * 64}))
+        self.assertEqual(parts.select(self.base, app, "1/2"), ["shop.A"])
+        self.check()
+        receipt = self.last / "initial-fixture.json"
+        receipt.write_text(json.dumps({"path": "samples", "sha256": "b" * 64}))
+        with self.assertRaisesRegex(ValueError, "workload"):
+            self.check()
+        receipt.unlink()
+        with self.assertRaisesRegex(ValueError, "fixture"):
             self.check()
 
     def test_equal_totals_cannot_hide_a_different_case(self):

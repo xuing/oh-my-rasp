@@ -52,6 +52,39 @@ class LiveTest(unittest.TestCase):
                     self.assertEqual({}, live.table_seconds("\n".join(table)))
 
 
+    def test_weekly_selection_preserves_full_workloads_and_survives_a_failed_selector(self):
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(live, "CHOSEN", Path(work)), \
+                mock.patch.object(live, "HERE", Path(work) / "acceptance"), \
+                mock.patch.object(live.subprocess, "run") as choose:
+            folder = Path(work)
+            target = folder / "shop.txt"
+            row = {"problems": []}
+            live.update_selection("shop", folder, row)
+            self.assertIn("no operation recordings", row["problems"][0])
+            (folder / "operations-1.jsonl.gz").touch()
+            row = {"problems": []}
+            live.update_selection("shop", folder, row)
+            choose.assert_not_called()
+            self.assertIn("complete workload", row["choice"])
+            self.assertFalse(target.exists())
+            target.write_text("Original\n")
+
+            def select(command, **kwargs):
+                self.assertFalse(Path(command[-2].removeprefix("-Precording=")).is_absolute())
+                path = Path(command[-1].removeprefix("-Pchosen="))
+                self.assertFalse(path.is_absolute())
+                candidate = kwargs["cwd"] / path
+                self.assertEqual(candidate.read_text(), "Original\n")
+                candidate.write_text("Updated\n")
+                return mock.Mock(stdout="shop: new selection", stderr="", returncode=exit_code)
+
+            choose.side_effect = select
+            for exit_code, wanted in ((1, "Original"), (0, "Updated")):
+                row = {"problems": []}
+                live.update_selection("shop", folder, row)
+                self.assertEqual(bool(row["problems"]), bool(exit_code))
+                self.assertEqual(target.read_text(), wanted + "\n")
+
     def test_reports_must_be_complete_before_the_selection_is_replaced(self):
         good = {"exit_code": 0, "timed_out": False, "tests": {"total": 5, "failed": 0},
                 "agent": {"starts": {"java21": 1}, "startup_modes": {"block": 1}}}
@@ -202,6 +235,14 @@ class LiveTest(unittest.TestCase):
             both = live.balanced(list(times), 4, {"first": weights, "second": weights})
             self.assertEqual(set(both), {"first 1/2", "first 2/2", "second 1/2", "second 2/2"})
             self.assertLess(max(both.values()), 1040)
+
+    def test_no_split_when_startup_dominates_or_one_class_already_fills_the_slot(self):
+        times = {"short": [11, 39, 51], "long": [10, 200, 800]}
+        with mock.patch.object(live, "measured", return_value=times):
+            self.assertEqual({"short": 62}, live.balanced(["short"], 2, {"short": {"A": 18, "B": 20}}))
+            self.assertEqual({"long": 810}, live.balanced(["long"], 2, {"long": {"A": 780, "B": 500}}))
+            parts = live.balanced(["long"], 2, {"long": {"A": 780, "B": 500}}, {"long": 1000})
+            self.assertEqual(820, parts["long 1/2"])
 
     def test_an_unverified_part_does_not_update_a_full_workload_timing(self):
         rows = [dict(name="shop 1/2", tests=3, classes=2, problems=[], needs_comparison=True, seconds="12 + 50"),

@@ -432,7 +432,34 @@ repo = "https://github.com/keycloak/keycloak.git"
 ref = "e514445f9dcdabc5bdcf67cab56c1e49655de067"
 image = "maven:3.9.11-eclipse-temurin-21"
 java = 21
-prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl services,server-spi-private,model/jpa -am install"
+# The two long HTTP samples appear in the JUnit names. Generate them once per
+# preparation, with the pinned project's own generator, so every arm gets the same bytes.
+fresh_prepare = true
+prepared_fixture = "server-spi-private/src/test/resources/encoding-samples.properties"
+prepare = '''
+set -eu
+mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl services,server-spi-private,model/jpa -am install
+cat > /tmp/EncodingSamples.java <<'JAVA'
+import org.keycloak.common.util.SecretGenerator;
+class EncodingSamples {
+    public static void main(String[] args) {
+        for (int length : new int[] {1000, 1024}) {
+            String value = SecretGenerator.getInstance().randomString(length);
+            if (value.length() != length || !value.matches("[a-zA-Z0-9]+")) throw new IllegalStateException();
+            System.out.println(length + "=" + value);
+        }
+    }
+}
+JAVA
+tests=server-spi-private/src/test
+mkdir -p "$tests/resources"
+java -cp common/target/classes /tmp/EncodingSamples.java > "$tests/resources/encoding-samples.properties"
+source="$tests/java/org/keycloak/http/simple/SimpleHttpTest.java"
+for length in 1000 1024; do
+    test "$(grep -Fc "SecretGenerator.getInstance().randomString($length)" "$source")" = 1
+    sed -i "s/SecretGenerator\.getInstance()\.randomString($length)/java.util.ResourceBundle.getBundle(\"encoding-samples\").getString(\"$length\")/" "$source"
+done
+'''
 test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl services,server-spi-private,model/jpa test"
 timeout_minutes = 45
 min_tests = 300

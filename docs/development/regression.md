@@ -174,6 +174,8 @@ select. The live check fails for a chosen class that did not run.
 An application without a list runs its complete workload. OFBiz hands its tests to JUnit in a way the recorder
 cannot see. For PDFBox, an interrupted recording produced a list from just two of the four modules. A new selection
 from an intact recording also missed operations when run by itself, so PDFBox runs all four modules.
+The weekly job updates existing lists only. To start a new one, run `:core:choose` explicitly and compare a
+recording of the selected classes with the complete recording before committing the list.
 
 A recording with incomplete test results must not replace the selection or update the timing estimate. A build
 that fails after writing successful XML files can still have zero reported test failures. The runner checks the
@@ -244,8 +246,9 @@ and verify all parts together before counting that workload as complete.
 Use `--balance-with` to offer a baseline to the planner. Pass it once for each long application with a
 clean baseline, using the same folders and inputs on every runner. Keep each baseline outside the results tree,
 since a later run replaces files there. The planner tries two parts, accounts for preparing and starting a second
-worker, and keeps a split only when the longest estimated share gets shorter. Applications without a baseline
-stay whole.
+worker, and keeps a split only when the longest estimated share gets shorter. Each part has to accommodate
+its slowest individual class. The planner keeps a workload whole when its preparation and startup cost as
+much as the tests themselves, or when there is no baseline for it.
 
 ```bash
 python3 java-agent/acceptance/live.py --plan 16 --all-classes --balance-with "$BASELINES/kafka"

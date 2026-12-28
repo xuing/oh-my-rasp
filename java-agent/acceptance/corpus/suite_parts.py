@@ -15,16 +15,18 @@ from pathlib import Path
 import re
 
 
-def class_times(file: Path) -> dict[str, float]:
-    """Only class names that the build tools can select literally can be split."""
+def class_times(file: Path, *, selectable: bool = True) -> dict[str, float]:
+    """Only a split needs class names that build tools can select literally."""
     seconds = {}
     for row in file.read_text().splitlines():
         name, elapsed, _, _ = row.split("\t")
-        if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*", name) or name in seconds:
+        if not name or name in seconds or (selectable and not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*", name)):
             raise ValueError(f"{file}: ambiguous or repeated test class {name!r}")
         seconds[name] = float(elapsed)
         if not math.isfinite(seconds[name]) or seconds[name] < 0:
             raise ValueError(f"{file}: invalid duration for {name}")
+    if not seconds:
+        raise ValueError(f"{file}: no test classes")
     return seconds
 
 
@@ -83,6 +85,8 @@ def summary(folder: Path, arm: str) -> dict:
     data = json.loads((folder / "summary.json").read_text())
     tests = data["tests"]
     why = problems(data, arm)
+    if not math.isfinite(data["seconds"]) or data["seconds"] < 0:
+        raise ValueError(f"{folder}: invalid elapsed time")
     if data["arm"] != arm or why:
         raise ValueError(f"{folder}: incomplete {arm} run: {', '.join(why) or 'wrong arm'}")
     if tests["failed"] or tests["unmarked_report_files"]:
@@ -91,14 +95,27 @@ def summary(folder: Path, arm: str) -> dict:
         raise ValueError(f"{folder}: container limits changed")
     if data.get("platform_ids") is not None:
         raise ValueError(f"{folder}: this workload requires the unpartitioned JUnit Platform comparison")
+    receipt = folder / "initial-fixture.json"
+    if receipt.is_file():
+        fixture = json.loads(receipt.read_text())
+        if not fixture.get("path") or not fixture.get("sha256"):
+            raise ValueError(f"{folder}: invalid input fixture receipt")
+        data["initial_fixture"] = (fixture["path"], fixture["sha256"])
+    elif data.get("prepared_fixture"):
+        raise ValueError(f"{folder}: missing input fixture receipt")
     return data
 
 
 def reference(folder: Path) -> dict:
     data = summary(folder, "baseline")
-    if "selected_classes" not in data or data["selected_classes"] is not None or data["agent"]["starts"]:
+    if data.get("selected_classes", []) is not None or data.get("part") or not unprotected(data):
         raise ValueError(f"{folder}: need a new baseline without an agent or any class selection")
     return data
+
+
+def unprotected(data: dict) -> bool:
+    return (data["arm"] == "baseline" and not data.get("identity") and not data["agent"]["starts"]
+            and not data["agent"].get("start_failed") and not data.get("detections"))
 
 
 def profile(folder: Path, app: dict) -> dict[str, float]:
@@ -110,6 +127,8 @@ def profile(folder: Path, app: dict) -> dict[str, float]:
         raise ValueError(f"{folder}: the reference does not match the pinned workload")
     if app.get("junit_platform_ids"):
         raise ValueError("this workload requires the unpartitioned JUnit Platform comparison")
+    if app.get("prepared_fixture", "") != data.get("initial_fixture", ("", ""))[0]:
+        raise ValueError(f"{folder}: different or missing input fixture")
     if data["tests"]["passed"] < app["min_tests"]:
         raise ValueError(f"{folder}: too few baseline tests")
     return class_times(folder / "classes.tsv")
@@ -125,9 +144,10 @@ def output(root: Path, part: str) -> Path:
     return root / "parts" / f"{index}-of-{count}"
 
 
-def outcomes(folder: Path, tests: dict) -> Counter:
+def outcomes(folder: Path, tests: dict, cases: dict | None = None) -> Counter:
     """Reconstruct all occurrences. tests.json alone keeps only the worst outcome of a repeated ID."""
-    cases = json.loads((folder / "tests.json").read_text())
+    if cases is None:
+        cases = json.loads((folder / "tests.json").read_text())
     repeats = tests["repeated_cases"]
     if not repeats.keys() <= cases.keys():
         raise ValueError(f"{folder}: repeated test ID missing from tests.json")
@@ -148,9 +168,37 @@ def outcomes(folder: Path, tests: dict) -> Counter:
     totals = Counter()
     for key, times in counts.items():
         totals[key[1]] += times
-    if totals.total() != tests["total"] or any(totals[key] != tests[key] for key in ("passed", "failed", "skipped")):
+    if (totals.keys() - {"passed", "failed", "skipped"} or totals.total() != tests["total"] or
+            any(totals[key] != tests[key] for key in ("passed", "failed", "skipped"))):
         raise ValueError(f"{folder}: test occurrences do not match the summary")
     return counts
+
+
+def check_runtime(path: Path, data: dict) -> None:
+    """Check the original start events, including their counts and the actual JDK."""
+    runtime = data["agent"]
+    if data["detections"]:
+        raise ValueError(f"{path}: agent detections require review")
+    lines, versions = Counter(), Counter()
+    with (path / "events.jsonl").open() as events:
+        for line in events:
+            if not line.strip():
+                continue
+            event = json.loads(line)
+            if not isinstance(event, dict):
+                raise ValueError(f"{path}: invalid event")
+            if event.get("diagnostic") == "hook_failure" or event.get("kind") == "detection":
+                raise ValueError(f"{path}: agent failure or detection")
+            if event.get("kind") == "lifecycle" and (start := re.fullmatch(r"ohmyrasp-(java\d+)-agent-start", str(event.get("event")))):
+                if event.get("startup_mode") != "block":
+                    raise ValueError(f"{path}: wrong startup mode")
+                lines[start.group(1)] += 1
+                versions[event["java_version"]] += 1
+    if (lines != runtime["starts"] or versions != runtime["startup_versions"] or
+            runtime["startup_modes"] != {"block": lines.total()} or
+            data.get("java_launches", lines.total()) != lines.total() or
+            not any(re.match(rf"^(?:1\.)?{data['java']}(?:[._+-]|$)", version) for version in versions)):
+        raise ValueError(f"{path}: runtime evidence missing or inconsistent")
 
 
 def check(folder: Path, parts: list[Path], agent: Path) -> None:
@@ -177,31 +225,17 @@ def check(folder: Path, parts: list[Path], agent: Path) -> None:
         executed.update(ran)
         moved.update(ran - set(wanted))
         if any(data.get(key) != base.get(key) for key in ("app", "ref", "java", "image", "command", "initial_fixture",
-                                                         "container_limits", "jvm_budget", "testcontainers_api")):
+                                                         "container_limits", "jvm_budget", "testcontainers_api", "jvm_capture",
+                                                         "capture_signature", "quiet_jfr_startup", "source_tree")):
             raise ValueError(f"{path}: workload changed")
+        if "java_launches" in base and (not base["java_launches"] or not data.get("java_launches")):
+            raise ValueError(f"{path}: unverified JVM launches")
         image = "image_manifest" if base.get("image_manifest") and data.get("image_manifest") else "image_id"
         if not data.get(image) or data[image] != base[image]:
             raise ValueError(f"{path}: runtime image changed")
         if not data.get("identity") or data["identity"]["sha256"] != digest:
             raise ValueError(f"{path}: different agent JAR")
-        runtime = data["agent"]
-        if data["detections"]:
-            raise ValueError(f"{path}: agent detections require review")
-        starts = Counter()
-        with (path / "events.jsonl").open() as events:
-            for line in events:
-                if not line.strip():
-                    continue
-                event = json.loads(line)
-                if event.get("diagnostic") == "hook_failure" or event.get("kind") == "detection":
-                    raise ValueError(f"{path}: agent failure or detection")
-                if event.get("kind") == "lifecycle" and event.get("event", "").endswith("-agent-start"):
-                    if event.get("startup_mode") != "block":
-                        raise ValueError(f"{path}: wrong startup mode")
-                    starts[event["java_version"]] += 1
-        if starts != runtime["startup_versions"] or starts.total() != sum(runtime["starts"].values()) or not any(
-                re.match(rf"^(?:1\.)?{data['java']}(?:[._+-]|$)", version) for version in starts):
-            raise ValueError(f"{path}: runtime evidence missing or inconsistent")
+        check_runtime(path, data)
         actual.update(outcomes(path, data["tests"]))
     if executed != Counter(classes.keys()):
         missing = Counter(classes.keys()) - executed

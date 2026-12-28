@@ -89,6 +89,26 @@ Workloads marked `junit_platform_ids` in `apps.toml` add a read-only test listen
 
 `platform_identity_comparison` compares the multiset of task, ID, node type and outcome across both arms. The JSON also shows XML and platform outcome counts, including skipped containers. A passing XML group can use native identity only when its report task or module, Java class, precise display name, outcome and occurrence count agree in that arm, and each native ID belongs exclusively to that group. Failed, skipped and ambiguous entries retain their exact XML keys. The report can resolve changed display names when both the complete native multiset and the complete linked XML multiset match. This yields `matched-tests-different-labels` for a nonblocking comparison. The original differences remain in `xml_display_comparison`, and strict clean acceptance still requires matching labels. Missing or changed native identities prevent a clean verdict for a workload requesting the listener. Native IDs establish which iterations executed. Parameter values can still change between runs.
 
+## Confirming a complete workload
+
+From `java-agent/`, use `python3 acceptance/corpus/run.py --app flink --report --require-full --agent "$jar"`
+to compare saved baseline and block results for a specific JAR. Both summaries must explicitly show that the
+runner passed no class filter to the pinned test command. Receipts made before scope was recorded give
+`unknown-test-scope`. Two otherwise identical runs of just the selected classes give `filtered-tests`. This
+option checks only block pairs and rejects unmarked test reports. Keep `classes.tsv`, `tests.json` and
+`summary.json` for both runs, any input receipts, and the block run's `events.jsonl`. The check verifies
+an agent-free baseline, matching class sets and test counts, and the original startup events. Missing files,
+hook failures and inconsistent counts invalidate a clean comparison. It does not start an application.
+
+## Matching inputs across arms
+
+Keycloak's HTTP encoding tests include the input text in four JUnit names. The upstream parameter provider
+generates new values on each run, which makes equal totals inconclusive. During preparation we use the same
+Keycloak generator for the 1,000- and 1,024-character samples and put them in a test resource. The only source
+edits in the prepared checkout are the two reads in that parameter provider. The test bodies, assertions and
+application classes stay unchanged. Each arm receives a copy of the prepared fixture and records its digest.
+A new preparation generates new samples. Rebuild old Keycloak caches before using `--skip-prepare`.
+
 ## Checking a complete workload in parts
 
 Use a clean baseline from the same pinned application. The example below runs the entire Flink workload once
@@ -118,7 +138,8 @@ A summary written by this runner records `selected_classes` as null for an unfil
 given to the build tool. An older summary without this field cannot establish the baseline. Use an unsplit
 comparison for workloads requiring native JUnit Platform identities or classes with names the build tool cannot
 select literally. The comparison needs the baseline's `summary.json`, `classes.tsv` and `tests.json`; keep
-`events.jsonl` as well for each block part.
+`events.jsonl` as well for each block part. Keep `initial-fixture.json` on both sides when the workload has
+a prepared fixture. Its path and digest must match.
 
 One successful part does not establish equivalence. The final check requires the same candidate and workload,
 every planned part, each reported class once across the group, and the same test IDs, outcomes and occurrence
