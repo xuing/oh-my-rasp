@@ -38,9 +38,11 @@ jcmd <pid> VM.system_properties | grep -E 'ohmyrasp.agent.state|shirudo.agent'
 | `shirudo.agent.ohmyrasp=<payload>` | shirudo's agent installed the package with this payload digest. |
 | `shirudo.agent=<digest>` | The JVM runs every shield that shirudo has loaded. |
 
-A JVM that shirudo did not reach has none of the last two. `shirudo` names such JVMs when it loads the package.
+After an installation or upgrade, check each target JVM. Look for both `ohmyrasp.agent.state=installed` and `shirudo.agent.ohmyrasp` with the expected payload digest. A JVM that missed the upgrade may still have the previous digest. The separate `shirudo.agent` property reports the status of the entire set of shields.
 
-The application always starts. When the package cannot, the reason stands on the JVM's standard error, and shirudo gets it as the JVM's answer and does not count that JVM as reached:
+**If replacement fails**, shirudo does not automatically reinstall the shield it took out. The application keeps running without that shield. The state can be `removed` if shirudo rejected the new package before the agent started, or `failed` if startup failed. Check the reason on standard error, load a compatible shield and verify its digest and state again. You can do this in the same JVM.
+
+When the shield cannot start, the JVM writes the reason to standard error. For a running JVM, shirudo receives the error and reports that the installation failed.
 
 ```text
 shirudo agent: not installed: ohmyrasp: <reason>
@@ -48,7 +50,7 @@ shirudo agent: not installed: ohmyrasp: <reason>
 
 When the reason is `OhMyRASP runs in this JVM already` or `NoClassDefFoundError: com/shirudo/agent/api/v1/Shield`, the JVM has our agent from a `-javaagent` option as well. It is protected, but shirudo cannot manage it. Take the option away and restart the JVM.
 
-When it is `OhMyRASP cannot watch these classes of this Java`, the Java is mostly newer than this release of OhMyRASP knows. Install a newer release. A line that says `These classes are not watched` names classes of the application that the JVM did not let the agent change. The rest is protected.
+The message `OhMyRASP cannot watch these classes of this Java` means the agent could not instrument a required Java platform class. The shield cancels installation. Try a release that supports this JVM. If only application classes could not be changed, the shield starts and lists them under `These classes are not watched`. A direct `-javaagent` installation also uses this warning for platform classes.
 
 Detections are JSON objects on the JVM's standard error, one per line after the prefix `[OHMYRASP]` (`"kind":"detection"`, with the hook, the rule in `algorithm`, and `action`: `block`, or `log` when the operation ran). Nothing is written to a file. Read them where the JVM's stderr goes: `journalctl -u <unit>` for a systemd unit, `docker logs <container>` for a container.
 

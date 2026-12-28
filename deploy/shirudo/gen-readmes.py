@@ -92,10 +92,17 @@ def render_active_section(w) -> None:
     w(f"| `shirudo.agent.{PACKAGE}=<payload>` | shirudo's agent installed the package with this payload digest. |")
     w("| `shirudo.agent=<digest>` | The JVM runs every shield that shirudo has loaded. |")
     w("")
-    w("A JVM that shirudo did not reach has none of the last two. `shirudo` names such JVMs when it loads the package.")
+    w("After an installation or upgrade, check each target JVM. Look for both `ohmyrasp.agent.state=installed` and "
+      f"`shirudo.agent.{PACKAGE}` with the expected payload digest. A JVM that missed the upgrade may still "
+      "have the previous digest. The separate `shirudo.agent` property reports the status of the entire set of shields.")
     w("")
-    w("The application always starts. When the package cannot, the reason stands on the JVM's standard error, and shirudo "
-      "gets it as the JVM's answer and does not count that JVM as reached:")
+    w("**If replacement fails**, shirudo does not automatically reinstall the shield it took out. The application "
+      "keeps running without that shield. The state can be `removed` if shirudo rejected the new package before "
+      "the agent started, or `failed` if startup failed. Check the reason on standard error, load a compatible "
+      "shield and verify its digest and state again. You can do this in the same JVM.")
+    w("")
+    w("When the shield cannot start, the JVM writes the reason to standard error. For a running JVM, "
+      "shirudo receives the error and reports that the installation failed.")
     w("")
     w("```text")
     w(f"shirudo agent: not installed: {PACKAGE}: <reason>")
@@ -105,9 +112,10 @@ def render_active_section(w) -> None:
       "the JVM has our agent from a `-javaagent` option as well. It is protected, but shirudo cannot manage it. Take the "
       "option away and restart the JVM.")
     w("")
-    w("When it is `OhMyRASP cannot watch these classes of this Java`, the Java is mostly newer than this release of "
-      "OhMyRASP knows. Install a newer release. A line that says `These classes are not watched` names classes of the "
-      "application that the JVM did not let the agent change. The rest is protected.")
+    w("The message `OhMyRASP cannot watch these classes of this Java` means the agent could not instrument "
+      "a required Java platform class. The shield cancels installation. Try a release that supports this JVM. "
+      "If only application classes could not be changed, the shield starts and lists them under "
+      "`These classes are not watched`. A direct `-javaagent` installation also uses this warning for platform classes.")
     w("")
     w("Detections are JSON objects on the JVM's standard error, one per line after the prefix `[OHMYRASP]` "
       "(`\"kind\":\"detection\"`, with the hook, the rule in `algorithm`, and `action`: `block`, or `log` when the "
