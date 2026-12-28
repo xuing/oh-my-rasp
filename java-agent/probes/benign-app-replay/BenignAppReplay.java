@@ -22,6 +22,7 @@ import java.lang.reflect.Proxy;
 import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -60,6 +61,7 @@ import org.xml.sax.InputSource;
  */
 public final class BenignAppReplay {
   private static int operations = 0;
+  private static int savedNotes = 0;
   private static boolean markerReached;
   private static int appErrors = 0;
 
@@ -127,6 +129,12 @@ public final class BenignAppReplay {
       // 7. Real Benign Subprocess Launches inside servlet request (6 ops)
       runServletAction(servlet, "/api/internal/proc-ops", "op=proc&label=weekly", mapOf("op", "proc", "label", "weekly"), "proc");
 
+      // A reader saves examples from a database tutorial. Only the application resource supplies SQL.
+      for (String note : Arrays.asList("create table books (id int primary key, label varchar(120))",
+          "insert into books (id, label) values (?, ?)")) {
+        runServletAction(servlet, "/reports/notes", "id=10&q=" + URLEncoder.encode(note, "UTF-8"),
+            mapOf("id", "10", "q", note), "jdbc");
+      }
       runServletAction(servlet, "/reports/search", "id=10&or=asc", mapOf("id", "10", "or", "asc"), "jdbc");
       for (String name : Arrays.asList("invoice.pdf", "chart.png", "orders.csv")) {
         runServletPost(servlet, "/reports/upload", "multipart/form-data; boundary=ReportPart",
@@ -156,7 +164,7 @@ public final class BenignAppReplay {
             + ",\"elapsed_ms\":"
             + elapsedMs
             + "}");
-    if (appErrors != 0 || operations < 60) {
+    if (appErrors != 0 || operations < 60 || savedNotes != 2) {
       System.exit(1);
     }
   }
@@ -283,7 +291,7 @@ public final class BenignAppReplay {
       } else if ("codec".equals(action)) {
         runCodecAndDeserOps();
       } else if ("jdbc".equals(action)) {
-        runJdbc(req.getParameter("id"));
+        runJdbc(req.getParameter("id"), req.getParameter("q"));
       } else if ("proc".equals(action)) {
         runBenignProcessOps();
       }
@@ -291,21 +299,25 @@ public final class BenignAppReplay {
       resp.getWriter().write("ok");
     }
 
-    private void runJdbc(String id) throws IOException {
-      try (java.sql.Connection db = java.sql.DriverManager.getConnection("jdbc:h2:mem:reports");
+    private void runJdbc(String id, String note) throws IOException {
+      String label = note == null ? "Report" : note;
+      try (BufferedReader sql = new BufferedReader(new InputStreamReader(
+               BenignAppReplay.class.getResourceAsStream("/reports.sql"), StandardCharsets.UTF_8));
+           java.sql.Connection db = java.sql.DriverManager.getConnection("jdbc:h2:mem:reports");
            java.sql.Statement schema = db.createStatement()) {
-        schema.executeUpdate("CREATE TABLE grid_orders (id INT PRIMARY KEY, label VARCHAR(32))");
+        schema.executeUpdate(sql.readLine());
         schema.executeUpdate("ALTER TABLE grid_orders ADD COLUMN amount INT DEFAULT 0");
-        try (java.sql.PreparedStatement insert = db.prepareStatement("INSERT INTO grid_orders(id,label) VALUES (?,?)")) {
+        try (java.sql.PreparedStatement insert = db.prepareStatement(sql.readLine())) {
           insert.setInt(1, Integer.parseInt(id));
-          insert.setString(2, "Report");
+          insert.setString(2, label);
           if (insert.executeUpdate() != 1) throw new IOException("missing inserted order");
         }
         try (java.sql.ResultSet rows = schema.executeQuery("WITH report AS (SELECT id,label FROM grid_orders) "
             + "SELECT label,ROW_NUMBER() OVER (ORDER BY id) FROM report LIMIT 1024")) {
-          if (!rows.next() || !"Report".equals(rows.getString(1)) || rows.getInt(2) != 1 || rows.next())
+          if (!rows.next() || !label.equals(rows.getString(1)) || rows.getInt(2) != 1 || rows.next())
             throw new IOException("incorrect report rows");
         }
+        if (note != null) savedNotes++;
         operations += 4;
       } catch (java.sql.SQLException error) {
         throw new IOException(error);
