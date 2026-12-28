@@ -37,6 +37,8 @@ jobs:
         run: python3 scripts/ratchet_baseline.py --check --against-git-ref "origin/${{ github.base_ref }}"
       - name: Test the gate table against the workflows
         run: python3 -m unittest discover -s scripts -p 'test_gates.py'
+      - name: Test the mutation report comparison
+        run: python3 -m unittest discover -s scripts -p 'test_compare_mutations.py'
       - name: Test the layered test runner and Vulhub orchestrator
         run: python3 -m unittest discover -s scripts -p 'test_test_suite.py'
       - name: Test canonical shared storage paths
