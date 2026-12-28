@@ -177,6 +177,10 @@ from an intact recording also missed operations when run by itself, so PDFBox ru
 The weekly job updates existing lists only. To start a new one, run `:core:choose` explicitly and compare a
 recording of the selected classes with the complete recording before committing the list.
 
+Some modules require a test even if other classes cover all their operations. Spring Boot's JUnit Vintage
+smoke test fails the build when its task executes no tests. Keep its only class,
+`smoketest.SampleJUnitVintageApplicationTests`, in the selection and run the Spring Boot workload in one part.
+
 A recording with incomplete test results must not replace the selection or update the timing estimate. A build
 that fails after writing successful XML files can still have zero reported test failures. The runner checks the
 build exit, individual command receipts, test workers, reports, agent mode and previously selected classes before

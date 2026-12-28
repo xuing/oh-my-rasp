@@ -25,6 +25,15 @@ complete-suites (1)\tRun\t2026-12-25T09:00:00.8Z | shop | 20 | 200 | all | nothi
 
 
 class LiveTest(unittest.TestCase):
+    def test_spring_boot_selection_keeps_the_required_vintage_smoke_test(self):
+        # This subproject's afterSuite fails when its only class is filtered out.
+        name = "spring-boot"
+        app = live.run.load_apps()[name]
+        for unit in live.units([name], False):
+            selected = live.run.chosen_classes(app, unit.partition(" ")[2] or "1/1")
+            if selected is not None:
+                self.assertIn("smoketest.SampleJUnitVintageApplicationTests", selected)
+
     def test_kafka_preparation_names_parameters_and_signals_only_inside_future_get(self):
         prepare = live.run.load_apps()["kafka"]["prepare"].split("./gradlew", 1)[0]
         with tempfile.TemporaryDirectory() as work:
