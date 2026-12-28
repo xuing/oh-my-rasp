@@ -19,17 +19,14 @@ sourceSets {
 }
 
 dependencies {
-    providedCompile("jakarta.servlet:jakarta.servlet-api:5.0.0")
-    implementation("com.h2database:h2:2.1.214")
+    providedCompile("jakarta.servlet:jakarta.servlet-api:6.0.0")
+    implementation("com.h2database:h2:2.6.260")
     implementation("org.apache.velocity:velocity-engine-core:2.5")
-    implementation("org.springframework:spring-expression:5.3.39")
-}
-
-tasks.withType<JavaCompile>().configureEach {
-    options.release.set(8)
+    implementation("org.springframework:spring-expression:7.1.1")
 }
 
 tasks.war {
-    archiveFileName.set("playground-jakarta.war")
     webAppDirectory.set(javax.dir("src/main/webapp"))
 }
+
+apply(from = "../compatibility.gradle.kts")

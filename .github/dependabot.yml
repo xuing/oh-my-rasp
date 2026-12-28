@@ -91,8 +91,7 @@ updates:
         patterns: ["*"]
         update-types: [minor, patch]
 
-  # Both playgrounds run on Java 8, from Tomcat 8.5 (Servlet 3.1) and Tomcat 10.0 (Servlet 5.0) on. Later lines of
-  # these libraries need a newer Java or Tomcat.
+  # Track the JDK 25 examples. The cross-JDK fixtures live in compatibility.gradle.kts.
   - package-ecosystem: gradle
     directories:
       - /java-agent/playgrounds/jakarta
@@ -104,13 +103,8 @@ updates:
     labels: [dependencies, java]
     ignore:
       - dependency-name: jakarta.servlet:jakarta.servlet-api
-        versions: [">=6.0.0"]
-      - dependency-name: javax.servlet:javax.servlet-api
-        versions: [">=4.0.0"]
-      - dependency-name: com.h2database:h2
-        versions: [">=2.2.0"]
-      - dependency-name: org.springframework:spring-expression
-        versions: [">=6.0.0"]
+        # Tomcat 10.1 and 11 share one example.
+        versions: [">=6.1.0"]
     groups:
       playground-compatible:
         patterns: ["*"]
