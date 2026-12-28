@@ -140,7 +140,7 @@ The daemon only reads `/proc`. It never attaches to a JVM, sends it a signal or 
 | `not_protected` | `mode_off` | The agent runs, but its own mode is `off`: from this daemon, or from the options of the JVM |
 | `unknown` | `starting` | The JVM has run for less than a minute, or loaded the agent since the last look. So a JVM that ends within a minute is no alarm |
 | `unknown` | `stopping` | The agent ran and has ended, as it does when the JVM exits |
-| `unknown` | `unclear` | The JVM loaded the agent, but nothing says whether its hooks are on. The agent comes from before 0.6.0, or its start hangs |
+| `unknown` | `unclear` | The JVM loaded the agent, but nothing says whether its hooks are on. The agent may predate the status thread, or it may have stalled during startup |
 | `unknown` | `unreadable` | The system does not give the daemon the names of the threads |
 
 What the daemon cannot see:
@@ -148,7 +148,7 @@ What the daemon cannot see:
 - **A daemon in a container** sees only the JVMs in it, and says so. Start it with the process numbers of the host (`docker run --pid=host`).
 - **A host that hides processes** (`/proc` mounted with `hidepid`) shows a daemon that is not root only its own. The list says so.
 - **The files of other users.** A daemon that is not root cannot see whether a JVM of another user has the agent's JAR open. It then says `no_agent` also when the start failed, unless the command line names the JAR. It recognises such a JVM by its program `java` or its thread `VM Thread`. One of an older JDK 8 that another program started has neither and is missing.
-- **An older JDK 8**, such as 8u171, names no thread, so the agent names its own. A start that failed looks there like an agent from before 0.6.0, or one that may not write to `/proc`, and the answer is `unclear`. On a Linux before 3.17 the agent cannot name its thread. The answer is then `unclear` or `unreadable`, unless no Java agent was ever loaded.
+- **An older JDK 8**, such as 8u171, names no thread, so the agent names its own. A failed start, an older agent without a status thread, and an agent unable to write to `/proc` can all give the same result, `unclear`. On a Linux before 3.17 the agent cannot name its thread. The answer is then `unclear` or `unreadable`, unless no Java agent was ever loaded.
 - **A program that loads a JVM into itself** later than at its start. The daemon finds it within five minutes.
 - **A renamed JAR.** The daemon knows the agent's JAR by `ohmyrasp` in its path. With another name, a failed start is reported as `no_agent`. A running agent is recognised under any name.
 
