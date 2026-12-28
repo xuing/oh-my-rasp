@@ -28,14 +28,14 @@ class CandidateReportTest(unittest.TestCase):
                         agent={"starts": {"java17": 1}, "startup_versions": {"17.0.12": 1}, "startup_modes": {"block": 1},
                                "start_failed": 0, "malformed_event_lines": 0})
 
-    def report(self, expected):
+    def report(self, expected, *, require_full=False):
         def sample(name, arm):
             saved = self.base if arm == "baseline" else self.arm if arm == "block" else None
             return (saved, self.cases[arm]) if saved is not None else None
 
         output = io.StringIO()
         with patch.object(corpus, "load_arm", sample), contextlib.redirect_stdout(output):
-            success = corpus.print_report({"reports": self.app}, True, expected)
+            success = corpus.print_report({"reports": self.app}, True, expected, require_full=require_full)
         return success, json.loads(output.getvalue())[0]["verdict"]
 
     def test_candidate_identity_and_absent_measurement(self):
@@ -43,6 +43,71 @@ class CandidateReportTest(unittest.TestCase):
         self.assertEqual(self.report("other"), (False, "different-agent"))
         self.arm = None
         self.assertEqual(self.report("candidate"), (False, "not-run"))
+
+    def full_receipts(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(corpus, "RESULTS", Path(tmp)))
+        folder = Path(tmp) / "reports"
+        for arm, data in (("baseline", self.base), ("block", self.arm)):
+            data.update(app="reports", arm=arm, java=17, selected_classes=None)
+            data["tests"].update(failed=0, skipped=0, repeated_cases={}, unmarked_report_files=0)
+            (folder / arm).mkdir(parents=True)
+            (folder / arm / "classes.tsv").write_text("Report\t1.0\t1\t0\n")
+        self.base["agent"] = {"starts": {}}
+        event = dict(event="ohmyrasp-java17-agent-start", kind="lifecycle", startup_mode="block", java_version="17.0.12")
+        (folder / "block" / "events.jsonl").write_text(json.dumps(event) + "\n")
+        (folder / "block" / "test.console.log").write_text("Tests complete\n")
+        return folder
+
+    def test_full_comparison_requires_two_unfiltered_receipts(self):
+        self.assertEqual(self.report("candidate", require_full=True), (False, "unknown-test-scope"))
+        self.arm["selected_classes"] = self.base["selected_classes"] = ["Report"]
+        self.assertEqual(self.report("candidate"), (True, "clean"))
+        self.assertEqual(self.report("candidate", require_full=True), (False, "filtered-tests"))
+        self.arm["selected_classes"] = None
+        self.assertEqual(self.report("candidate", require_full=True), (False, "filtered-tests"))
+        self.full_receipts()
+        self.assertEqual(self.report("candidate", require_full=True), (True, "clean"))
+        self.arm["tests"]["unmarked_report_files"] = 1
+        self.assertEqual(self.report("candidate", require_full=True), (False, "unmarked-reports"))
+
+    def test_full_pair_requires_a_real_baseline_and_all_occurrences(self):
+        self.full_receipts()
+        self.base["agent"]["starts"] = {"java17": 1}
+        self.assertEqual(self.report("candidate", require_full=True), (False, "invalid-full-evidence"))
+        self.base["agent"]["starts"] = {}
+        for cases in self.cases.values():
+            cases.clear()
+        self.assertEqual(self.report("candidate", require_full=True), (False, "invalid-full-evidence"))
+
+    def test_even_a_skipped_suite_without_a_marker_needs_review(self):
+        folder = self.full_receipts()
+        file = folder / "TEST-Disabled.xml"
+        file.write_text('<testsuite name="Disabled"><properties/><testcase name="conditional">'
+                        '<skipped message="Disabled on this JRE"/></testcase></testsuite>')
+        reports = {}
+        totals, cases, counts = corpus.parse_reports([file], "block", folder, unmarked_reports=reports)
+        self.assertEqual(reports, {"TEST-Disabled.xml": {"total": 1, "skipped": 1}})
+        self.assertEqual(counts["unmarked_report_files"], 1)
+        self.assertEqual(totals["passed"], 0)
+        self.assertEqual(list(cases.values()), ["skipped"])
+        self.arm["unmarked_reports"] = reports
+        self.arm["tests"] = self.arm["tests"] | counts
+        self.assertEqual(self.report("candidate", require_full=True), (False, "unmarked-reports"))
+
+    def test_full_pair_needs_original_class_and_runtime_evidence(self):
+        block = self.full_receipts() / "block"
+        for path, suffix in ((block / "events.jsonl", '{"diagnostic":"hook_failure"}\n'),
+                             (block / "test.console.log", "[OHMYRASP] These classes are not watched, because they could not be changed: [shop.Widget]\n"),
+                             (block / "classes.tsv", "Different\t0\t0\t0\n")):
+            saved = path.read_text()
+            with self.subTest(file=path.name):
+                path.write_text(saved + suffix)
+                self.assertEqual(self.report("candidate", require_full=True), (False, "invalid-full-evidence"))
+                path.unlink()
+                self.assertEqual(self.report("candidate", require_full=True), (False, "invalid-full-evidence"))
+                path.write_text(saved)
+        self.assertEqual(self.report("candidate", require_full=True), (True, "clean"))
 
     def test_crashed_surefire_fork_invalidates_matching_partial_reports(self):
         with tempfile.TemporaryDirectory() as tmp:

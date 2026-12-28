@@ -1,6 +1,7 @@
 """What the live check reads from a run on GitHub, how it cuts the shares, and what it runs again."""
 import json
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -24,6 +25,160 @@ complete-suites (1)\tRun\t2026-12-25T09:00:00.8Z | shop | 20 | 200 | all | nothi
 
 
 class LiveTest(unittest.TestCase):
+    def test_spring_boot_selection_keeps_the_required_vintage_smoke_test(self):
+        # This subproject's afterSuite fails when its only class is filtered out.
+        name = "spring-boot"
+        app = live.run.load_apps()[name]
+        for unit in live.units([name], False):
+            selected = live.run.chosen_classes(app, unit.partition(" ")[2] or "1/1")
+            if selected is not None:
+                self.assertIn("smoketest.SampleJUnitVintageApplicationTests", selected)
+
+    def test_kafka_preparation_names_parameters_and_signals_only_inside_future_get(self):
+        prepare = live.run.load_apps()["kafka"]["prepare"].split("./gradlew", 1)[0]
+        with tempfile.TemporaryDirectory() as work:
+            package = Path(work) / "connect/runtime/src/test/java/org/apache/kafka/connect"
+            scanner = package / "runtime/isolation/PluginScannerTest.java"
+            reader = package / "storage/OffsetStorageReaderTest.java"
+            for source in (reader, scanner):
+                source.parent.mkdir(parents=True)
+            scanner.write_text("""static Stream<PluginScanner> parameters() {
+    return Stream.of(new ReflectionScanner(), new ServiceLoaderScanner());
+}
+""")
+            reader.write_text("""doAnswer(invocation -> {
+    otherTask.countDown();
+}).when(otherFuture).get();
+CountDownLatch latchTask1 = new CountDownLatch(1);
+doAnswer(invocation -> {
+    waitForClose();
+}).when(hangingFuture).get();
+latchTask1.countDown();
+return hangingFuture;
+""")
+            subprocess.run(["bash", "-c", prepare], cwd=work, check=True)
+            once = scanner.read_text(), reader.read_text()
+            self.assertIn("Named.of(scanner.getClass().getName(), scanner)", once[0])
+            self.assertIn("new ReflectionScanner(), new ServiceLoaderScanner()", once[0])
+            self.assertEqual(once[1].count("latchTask1.countDown();"), 1)
+            self.assertLess(once[1].index("otherFuture"), once[1].index("latchTask1.countDown();"))
+            self.assertLess(once[1].index("latchTask1.countDown();"), once[1].index("waitForClose();"))
+            subprocess.run(["bash", "-c", prepare], cwd=work, check=True)
+            self.assertEqual((scanner.read_text(), reader.read_text()), once)
+
+    def test_partial_output_is_not_a_completed_suite_or_a_new_timing(self):
+        # The second PDFBox recording wrote only 66 of 203 classes. All reported tests passed.
+        for arm in ("block", "record"):
+            with self.subTest(arm=arm), tempfile.TemporaryDirectory() as work:
+                folder = Path(work) / "shop" / arm
+                folder.mkdir(parents=True)
+                (folder / "classes.tsv").write_text("ShopTest\t70\t1075\t0\n")
+                (folder / "tests.json").write_text("{}")
+                summary = {"tests": {"total": 1075, "failed": 0}, "agent": {"starts": {"java21": 3},
+                           "startup_modes": {"block" if arm == "block" else "monitor": 3}},
+                           "timed_out": False, "exit_code": 1, "seconds": 74}
+                (folder / "summary.json").write_text(json.dumps(summary))
+                options = mock.Mock(skip_prepare=True, agent=Path(work) / "agent.jar")
+                with mock.patch.multiple(live, RESULTS=Path(work), run_anew=mock.Mock(return_value=0),
+                                         said=mock.Mock(return_value=[]), broken=mock.Mock(return_value=([], 0))), \
+                        mock.patch.object(live.subprocess, "run") as choose:
+                    choose.return_value = mock.Mock(stdout="shop: chosen", stderr="")
+                    if arm == "record":
+                        row = live.complete_suite("shop", options)
+                        table = live.complete_table([row])
+                    else:
+                        row = live.application("shop", options)
+                        table = live.applications_table([row])
+                    self.assertIn("incomplete run", str(row["problems"]))
+                    choose.assert_not_called()
+                    self.assertEqual({}, live.table_seconds("\n".join(table)))
+
+
+    def test_weekly_selection_preserves_full_workloads_and_survives_a_failed_selector(self):
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(live, "CHOSEN", Path(work)), \
+                mock.patch.object(live, "HERE", Path(work) / "acceptance"), \
+                mock.patch.object(live.subprocess, "run") as choose:
+            folder = Path(work)
+            target = folder / "shop.txt"
+            row = {"problems": []}
+            live.update_selection("shop", folder, row)
+            self.assertIn("no operation recordings", row["problems"][0])
+            (folder / "operations-1.jsonl.gz").touch()
+            row = {"problems": []}
+            live.update_selection("shop", folder, row)
+            choose.assert_not_called()
+            self.assertIn("complete workload", row["choice"])
+            self.assertFalse(target.exists())
+            target.write_text("Original\n")
+
+            def select(command, **kwargs):
+                self.assertFalse(Path(command[-2].removeprefix("-Precording=")).is_absolute())
+                path = Path(command[-1].removeprefix("-Pchosen="))
+                self.assertFalse(path.is_absolute())
+                candidate = kwargs["cwd"] / path
+                self.assertEqual(candidate.read_text(), "Original\n")
+                candidate.write_text("Updated\n")
+                return mock.Mock(stdout="shop: new selection", stderr="", returncode=exit_code)
+
+            choose.side_effect = select
+            for exit_code, wanted in ((1, "Original"), (0, "Updated")):
+                row = {"problems": []}
+                live.update_selection("shop", folder, row)
+                self.assertEqual(bool(row["problems"]), bool(exit_code))
+                self.assertEqual(target.read_text(), wanted + "\n")
+
+    def test_reports_must_be_complete_before_the_selection_is_replaced(self):
+        good = {"exit_code": 0, "timed_out": False, "tests": {"total": 5, "failed": 0},
+                "agent": {"starts": {"java21": 1}, "startup_modes": {"block": 1}}}
+        self.assertEqual(live.incomplete_run(good, "block"), [])
+        # Test failures are attributed by broken(), not classified as build failures.
+        self.assertEqual(live.incomplete_run(dict(good, exit_code=1, tests={"total": 5, "failed": 1}), "block"), [])
+        for change in [{"timed_out": True}, {"agent_changed": True}, {"test_fork_crashed": True},
+                       {"command": ["first", "second"], "test_step_exits": [0, None]},
+                       {"gradle_worker_exits": [{"exit_code": 137}]}, {"agent": {"starts": {}}},
+                       {"tests": {"total": 5, "foreign_report_files": 1}}, {"tests": {"total": 0}}]:
+            with self.subTest(change=change):
+                self.assertTrue(live.incomplete_run(good | change, "block"))
+        self.assertTrue(live.incomplete_run(good, "record"))
+        with mock.patch.object(live.run, "chosen_classes", return_value=["shop.A", "shop.B"]):
+            self.assertEqual(live.missing_classes("shop", {"shop.A", "Enhanced:B"}), [])
+            self.assertIn("shop.B", live.missing_classes("shop", {"shop.A"})[0])
+
+    def test_full_block_mode_uses_the_whole_duration_and_no_class_selector(self):
+        seconds = {"shop": [15, 20, 1200]}
+        with tempfile.TemporaryDirectory() as work, \
+                mock.patch.object(live, "measured", return_value=seconds), \
+                mock.patch.object(live, "RESULTS", Path(work)), \
+                mock.patch.object(live, "is_without_libraries", return_value=False), \
+                mock.patch.object(live, "run_anew", return_value=1) as execute:
+            options = mock.Mock(skip_prepare=True, agent=Path(work) / "candidate.jar")
+            live.application("shop", options, all_classes=True)
+            command = execute.call_args.args[1]
+            self.assertEqual("block", command[command.index("--arm") + 1])
+            self.assertNotIn("--chosen", command)
+            self.assertNotIn("--part", command)
+            self.assertEqual("2122", command[command.index("--limit") + 1])
+            with self.assertRaises(ValueError):
+                live.application("shop 1/2", options, all_classes=True)
+            with mock.patch.object(live, "CHOSEN", Path(work)):
+                self.assertEqual({"shop": 1215}, live.units(["shop"], False))
+            self.assertIn("classes | tests", live.applications_table([], all_classes=True)[0])
+            self.assertNotIn("chosen", live.applications_table([], all_classes=True)[0])
+
+    def test_invalid_parts_never_fall_back_to_all_or_the_last_class(self):
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(live.run, "CHOSEN", Path(work)):
+            app = {"name": "shop"}
+            self.assertIsNone(live.run.chosen_classes(app))
+            with self.assertRaises(ValueError):
+                live.run.chosen_classes(app, "1/2")
+            (Path(work) / "shop.txt").write_text("A\nB\n")
+            self.assertEqual(["A"], live.run.chosen_classes(app, "1/2"))
+            for invalid in ("0/2", "3/2", "1/3"):
+                with self.assertRaises(ValueError):
+                    live.run.chosen_classes(app, invalid)
+            with self.assertRaises(ValueError):
+                live.share_of("0/2", ["shop"])
+
     def test_an_application_without_its_libraries_is_not_a_finding(self):
         for said, total, expected in (("Received status code 429 from server: Too Many Requests", 0, True),
                                       ("Failed to collect dependencies at org.apache.maven.surefire", 0, True),
@@ -108,6 +263,66 @@ class LiveTest(unittest.TestCase):
                 self.assertEqual(["org.shop.PayTest", "org.shop.ShipTest", "org.shop.DeadTest"], live.run.failed_classes("shop", "block"))
                 expected.write_text('expected = [{app = "shop", tests = ["org.shop.CartTest", "org.shop.PayTest#huge", "org.shop.PayTest#hugeRefund"]}]')
                 self.assertEqual(["org.shop.ShipTest", "org.shop.DeadTest"], live.run.failed_classes("shop", "block"))
+
+    def test_splitting_counts_another_start_and_requires_a_shorter_schedule(self):
+        times = {"first": [40, 50, 1000], "second": [40, 50, 1000]}
+        weights = {"A": 55, "B": 45}
+        with mock.patch.object(live, "measured", return_value=times):
+            one = live.balanced(["first"], 2, {"first": weights})
+            self.assertEqual(1040 + 40 + live.START, sum(one.values()))
+            self.assertLess(max(one.values()), 1040)
+            self.assertEqual({"first": 1040}, live.balanced(["first"], 1, {"first": weights}))
+            self.assertEqual({"first": 1040, "second": 1040},
+                             live.balanced(list(times), 4, {"first": weights}))
+            both = live.balanced(list(times), 4, {"first": weights, "second": weights})
+            self.assertEqual(set(both), {"first 1/2", "first 2/2", "second 1/2", "second 2/2"})
+            self.assertLess(max(both.values()), 1040)
+
+    def test_a_third_worker_can_help_but_a_single_long_class_limits_the_gain(self):
+        with mock.patch.object(live, "measured", return_value={"app": [20, 45, 1530]}):
+            weights = {"app": {"A": 600, "B": 410, "C": 250, "D": 240}}
+            plan = live.balanced(["app"], 8, weights)
+            self.assertEqual(set(plan), {"app 1/3", "app 2/3", "app 3/3"})
+            self.assertEqual(max(plan.values()), 650)
+            self.assertEqual(len(live.balanced(["app"], 2, weights)), 2)
+
+    def test_an_extra_part_needs_its_own_worker(self):
+        times = {"a": [0, 0, 930], "b": [0, 0, 300], "c": [0, 0, 400]}
+        with mock.patch.object(live, "measured", return_value=times):
+            plan = live.balanced(list(times), 3, {"a": {str(i): 100 for i in range(9)}})
+        self.assertEqual(set(plan), {"a 1/2", "a 2/2", "b", "c"})
+        units = {"b": 400, "a 1/3": 330, "a 2/3": 330, "a 3/3": 330}
+        self.assertTrue(all(sum(x.startswith("a ") for x in row) == 1 for row in live.place(units, 3)))
+        self.assertCountEqual(live.place(units, 1)[0], units)
+
+    def test_no_split_when_startup_dominates_or_one_class_already_fills_the_slot(self):
+        times = {"short": [11, 39, 51], "long": [10, 200, 800]}
+        with mock.patch.object(live, "measured", return_value=times):
+            self.assertEqual({"short": 62}, live.balanced(["short"], 2, {"short": {"A": 18, "B": 20}}))
+            self.assertEqual({"long": 810}, live.balanced(["long"], 2, {"long": {"A": 780, "B": 500}}))
+            parts = live.balanced(["long"], 2, {"long": {"A": 780, "B": 500}}, {"long": 1000})
+            self.assertEqual(820, parts["long 1/2"])
+
+    def test_an_unverified_part_does_not_update_a_full_workload_timing(self):
+        rows = [dict(name="shop 1/2", tests=3, classes=2, problems=[], needs_comparison=True, seconds="12 + 50"),
+                dict(name="shop 2/2", tests=4, classes=2, problems=[], needs_comparison=True, seconds="12 + 52")]
+        table = live.applications_table(rows, all_classes=True)
+        self.assertIn("verify all parts together", table[2])
+        self.assertEqual(live.table_seconds("\n".join(table)), {})
+
+    def test_a_full_part_has_its_own_results_and_uses_the_baseline_only_for_selection(self):
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(live, "RESULTS", Path(work)), \
+                mock.patch.object(live, "is_without_libraries", return_value=False), \
+                mock.patch.object(live, "run_anew", return_value=1) as execute:
+            options = mock.Mock(skip_prepare=True, agent=Path(work) / "candidate.jar")
+            live.application("shop 2/2", options, all_classes=True, baseline=Path(work) / "baseline", estimate=300)
+            result, command, arm = execute.call_args.args
+            self.assertEqual(result, "parts/2-of-2/shop")
+            self.assertEqual(arm, "block")
+            self.assertEqual(command[command.index("--split-from") + 1], str(Path(work) / "baseline"))
+            self.assertEqual(command[command.index("--part") + 1], "2/2")
+            self.assertNotIn("--chosen", command)
+            self.assertNotIn("--recheck", command)
 
     def test_the_agent_answers_for_what_it_says_and_for_what_only_fails_with_it(self):
         def event(rule, details):

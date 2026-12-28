@@ -89,6 +89,95 @@ Workloads marked `junit_platform_ids` in `apps.toml` add a read-only test listen
 
 `platform_identity_comparison` compares the multiset of task, ID, node type and outcome across both arms. The JSON also shows XML and platform outcome counts, including skipped containers. A passing XML group can use native identity only when its report task or module, Java class, precise display name, outcome and occurrence count agree in that arm, and each native ID belongs exclusively to that group. Failed, skipped and ambiguous entries retain their exact XML keys. The report can resolve changed display names when both the complete native multiset and the complete linked XML multiset match. This yields `matched-tests-different-labels` for a nonblocking comparison. The original differences remain in `xml_display_comparison`, and strict clean acceptance still requires matching labels. Missing or changed native identities prevent a clean verdict for a workload requesting the listener. Native IDs establish which iterations executed. Parameter values can still change between runs.
 
+## Confirming a complete workload
+
+From `java-agent/`, use `python3 acceptance/corpus/run.py --app flink --report --require-full --agent "$jar"`
+to compare saved baseline and block results for a specific JAR. Both summaries must explicitly show that the
+runner passed no class filter to the pinned test command. Receipts made before scope was recorded give
+`unknown-test-scope`. Two otherwise identical runs of just the selected classes give `filtered-tests`. This
+option checks only block pairs and rejects unmarked test reports. The JSON output lists the file names
+and how many tests were skipped when the runner recorded that detail. Keep `classes.tsv`, `tests.json` and
+`summary.json` for both runs, any input receipts, and the block run's `events.jsonl` and `test.console.log`.
+The check verifies an agent-free baseline, matching class sets and test counts, and the original startup
+events. The direct agent can start even when it cannot instrument a class. A warning about unwatched classes
+in the captured console, a hook failure or missing evidence invalidates a clean comparison. The report
+does not start an application.
+
+To check several workloads in a directory of saved runs, name each partitioned application explicitly.
+For example, the following command checks a whole Flink run and a Kafka run in parts.
+
+```bash
+python3 acceptance/corpus/run.py --report "$results" --require-full --agent "$jar" \
+    --app flink --app kafka --from-parts kafka --json
+```
+
+Put each baseline under `$results/APP/baseline`. Keep an unsplit candidate under `$results/APP/block` and
+split candidates under `$results/parts/I-of-K/APP/block`. Each `--from-parts` application contributes one row.
+The report checks all parts in that directory. Keep different plans in separate directories. A missing worker
+or a mixture of plans fails the comparison even if there is also a successful unsplit result for that application.
+Omit `--app` to require every declared workload. Any missing or inconclusive result gives a nonzero exit.
+
+## Matching inputs across arms
+
+Kafka's `PluginScannerTest` passes fresh scanner instances to ten parameterized methods. The standard string
+representation of each instance contains an object hash. Preparation uses JUnit's `Named` wrapper to display
+the implementation class name and pass the original scanner to the test. Each method still runs with both
+implementations. The comparison keeps every character of the resulting IDs. Refresh any Kafka cache prepared
+before this change. In `OffsetStorageReaderTest` the first task now signals from inside the mocked
+`Future.get()`. Signalling before the store returns that future lets the test verify a call that the
+worker has yet to make. The checks of both the call and cancellation and the original timeout stay in place.
+
+Keycloak's HTTP encoding tests include the input text in four JUnit names. The upstream parameter provider
+generates new values on each run, which makes equal totals inconclusive. During preparation we use the same
+Keycloak generator for the 1,000- and 1,024-character samples and put them in a test resource. The only source
+edits in the prepared checkout are the two reads in that parameter provider. The test bodies, assertions and
+application classes stay unchanged. Each arm receives a copy of the prepared fixture and records its digest.
+A new preparation generates new samples. Rebuild old Keycloak caches before using `--skip-prepare`.
+
+## Checking a complete workload in parts
+
+Use a clean baseline from the same pinned application. The example below runs the entire Flink workload once
+without the agent and then in two parts with the same candidate. It keeps the baseline separate from the
+individual part directories. Start in `java-agent/` with the candidate JAR already built.
+
+```bash
+runner=acceptance/corpus/run.py
+check=acceptance/corpus/suite_parts.py
+base=logs/corpus/flink/baseline
+jar=agents/all/build/libs/ohmyrasp-agent-all.jar
+python3 "$runner" --app flink --arm baseline --no-archive
+python3 "$check" "$base" --plan 2
+for part in 1/2 2/2; do
+  python3 "$runner" --app flink --arm block --agent "$jar" --no-archive --skip-prepare \
+    --split-from "$base" --part "$part"
+done
+python3 "$check" "$base" --agent "$jar" logs/corpus/parts/{1,2}-of-2/flink/block
+```
+
+For concurrent runs, give each part a separate prepared checkout and home with `OHMYRASP_CORPUS_CACHE`.
+The example runs them in sequence so they can reuse one checkout. Keep the same CPU and memory limits. Assign
+the longest class to the lightest group first. Class times can overlap inside a JVM or across JVMs, so the plan
+shows summed class times, not predicted elapsed time.
+
+A summary written by this runner records `selected_classes` as null for an unfiltered command or as the list
+given to the build tool. An older summary without this field cannot establish the baseline. Use an unsplit
+comparison for workloads requiring native JUnit Platform identities or classes with names the build tool cannot
+select literally. The comparison needs the baseline's `summary.json`, `classes.tsv` and `tests.json`; keep
+`events.jsonl` and `test.console.log` as well for each block part. Keep `initial-fixture.json` on both sides when the workload has
+a prepared fixture. Its path and digest must match.
+
+For a fresh comparison, you can schedule from a previous clean baseline of the same workload and run the new
+baseline alongside the candidate. Each worker records a digest of the ordered lists of selected classes for
+**all** parts. The check reconstructs the plan from the workers and checks its digest against each of them.
+The new baseline must still match the complete selection and all observed results. For older receipts without
+the digest, keep the original baseline because its class times determine the assignment.
+
+One successful part does not establish equivalence. The final check requires the same candidate and workload,
+every planned part, each reported class once across the group, and the same test IDs, outcomes and occurrence
+counts. Repeated IDs must also match by report. A test engine may run a child with its parent in another part.
+The check names those moves and still rejects missing or duplicated classes. A detection or failed test requires
+review. This comparison uses the recorded results and is separate from verification of a sealed archive.
+
 ## Offline checks
 
 Use a trusted checkout of these tools. The following commands read saved data without starting the application, Docker, or an archived JAR.

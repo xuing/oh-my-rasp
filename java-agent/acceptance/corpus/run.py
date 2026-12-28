@@ -17,6 +17,7 @@ reuse their checkout across arms.
 
 Every arm also writes classes.tsv: each test class of the JUnit reports with its seconds, tests and failures.
 With --chosen an arm runs only the test classes that classes/<app>.txt names (see CHOSEN below).
+With --split-from BASELINE --part I/K, one block arm runs one balanced part of a full baseline.
 With --recheck, test classes that failed in an agent arm run once more in the baseline arm, so that a test
 which fails without the agent too is not held against it; live.py reads both.
 
@@ -46,6 +47,8 @@ attack; nothing here decides that.
 
 With an explicit JAR, the report requires a clean block arm for every selected app from that exact
 artifact. Missing or older measurements remain visible, and the process exits nonzero.
+Add --require-full to check only the block pairs and require explicit, unfiltered scope on both sides.
+With --from-parts APP, verify that application's parts together against its full baseline.
 
 With local archiving enabled, evidence.py rechecks saved inputs without running Docker or the app.
 See README.md in this directory for capture options and the offline command.
@@ -100,6 +103,7 @@ REQUIRED = ("name", "what", "repo", "ref", "image", "java", "test")
 OPTIONAL = {
     "prepare": "", "timeout_minutes": 45, "agent_timeout_factor": 2, "min_tests": 50,
     "docker_socket": False, "docker_args": [], "reports": list(REPORT_GLOBS), "submodules": False,
+    "test_runtime_prepared": False,
     "prepared_fixture": "", "fresh_prepare": False, "aggregate_report": "", "chromium": False, "toolchain": "base", "testcontainers_api": "", "junit_platform_ids": False, "quiet_jfr_startup": False,
 }
 SAMPLES_PER_GROUP = 5
@@ -132,6 +136,9 @@ def load_apps() -> dict[str, dict]:
             fail(f"apps.toml: app {entry['name']!r}: ref must be a full commit id, got {entry['ref']!r}")
         if not isinstance(entry.get("junit_platform_ids", False), bool):
             fail(f"apps.toml: app {entry['name']}: junit_platform_ids must be true or false")
+        runtime_ready = entry.get("test_runtime_prepared", False)
+        if not isinstance(runtime_ready, bool) or (runtime_ready and not entry["prepare"]):
+            fail(f"apps.toml: {entry['name']}: test_runtime_prepared must be boolean and requires a preparation command")
         quiet_jfr = entry.get("quiet_jfr_startup", False)
         if not isinstance(quiet_jfr, bool) or (quiet_jfr and entry["java"] < 17):
             fail(f"apps.toml: app {entry['name']}: quiet_jfr_startup requires a JDK 17+ workload")
@@ -509,7 +516,7 @@ def failure_digest(messages):
 
 
 def parse_reports(files: list[Path], arm: str, src: Path, platform_rows=None, aggregate_report="",
-                  failure_messages=None) -> tuple[dict, dict[str, str], dict]:
+                  failure_messages=None, unmarked_reports=None) -> tuple[dict, dict[str, str], dict]:
     """Totals, testcase id -> worst status over its occurrences, and counts of the report files."""
     status: dict[str, str] = {}
     totals = Counter()
@@ -527,6 +534,11 @@ def parse_reports(files: list[Path], arm: str, src: Path, platform_rows=None, ag
         named = report_arm(root)
         if named is None:
             kinds["unmarked_report_files"] += 1
+            if unmarked_reports is not None:
+                cases = list(root.iter("testcase"))
+                skipped = sum(case.find("skipped") is not None and case.find("failure") is None
+                              and case.find("error") is None for case in cases)
+                unmarked_reports[report] = {"total": len(cases), "skipped": skipped}
         elif named != arm:
             # Not this arm's run: its testcases are not counted.
             kinds["foreign_report_files"] += 1
@@ -726,11 +738,17 @@ def chosen_classes(app: dict, part: str = "1/1") -> list[str] | None:
 
     `part` I/K takes every K-th class from the I-th on, for an app whose chosen classes are too long for one job.
     """
+    import suite_parts
+    index, parts = suite_parts.fraction(part)
     path = CHOSEN / f"{app['name']}.txt"
     if not path.is_file():
+        if parts != 1:
+            raise ValueError(f"{app['name']}: no chosen classes to split")
         return None
-    index, parts = (int(number) for number in part.split("/"))
-    return [line.strip() for line in path.read_text().splitlines() if line.strip() and not line.startswith("#")][index - 1::parts]
+    classes = [line.strip() for line in path.read_text().splitlines() if line.strip() and not line.startswith("#")]
+    if parts > len(classes) or len(set(classes)) != len(classes):
+        raise ValueError(f"{path}: empty part or duplicate class")
+    return classes[index - 1::parts]
 
 
 def may_fail(name: str) -> Callable[[str], bool]:
@@ -884,13 +902,15 @@ def summarize_arm(app, arm, src, out, agent, identity, run, archive, source_tree
     files = report_files(src, app["reports"])
     platform_rows = Counter() if app.get("junit_platform_ids") else None
     failures = []
-    totals, status, file_counts = parse_reports(files, arm, src, platform_rows, app.get("aggregate_report", ""), failures)
+    unmarked = {}
+    totals, status, file_counts = parse_reports(files, arm, src, platform_rows, app.get("aggregate_report", ""), failures, unmarked)
     events = parse_events(out / "events.jsonl")
     worker_exits = []
     launcher, crashed = scan_console(out / "test.console.log", worker_exits=worker_exits)
     summary = {
         "app": app["name"], "arm": arm, "ref": app["ref"], "image": app["image"], "java": app["java"],
-        "command": app["test"], **run, "test_fork_crashed": crashed, "gradle_worker_exits": worker_exits,
+        "command": app["test"], "selected_classes": app.get("only"),
+        **run, "test_fork_crashed": crashed, "gradle_worker_exits": worker_exits,
         "jvm_capture": ("jfr" if archive.jfr else "sampled") if archive else "none",
         "capture_signature": archive.capture_signature if archive else None,
         "quiet_jfr_startup": bool(archive and archive.jfr and app.get("quiet_jfr_startup")),
@@ -903,6 +923,14 @@ def summarize_arm(app, arm, src, out, agent, identity, run, archive, source_tree
         "identity": identity,
         "agent_changed": identity is not None and identity["sha256"] != hashlib.sha256(agent.read_bytes()).hexdigest(),
     }
+    if app.get("prepared_fixture"):
+        summary["prepared_fixture"] = app["prepared_fixture"]
+    if unmarked:
+        # Keep diagnostics out of the exact test counts checked against old archives.
+        summary["unmarked_reports"] = unmarked
+    if app.get("part"):
+        summary["part"] = app["part"]
+        summary["plan_sha256"] = app["plan_sha256"]
     if source_tree is not None:
         summary["source_tree"] = source_tree
     if failures:
@@ -945,7 +973,24 @@ def load_arm(name: str, arm: str) -> tuple[dict, dict[str, str]] | None:
     return summary, json.loads((out / "tests.json").read_text())
 
 
-def compare(app: dict, arm: str) -> dict | None:
+def check_full_pair(app: dict, baseline: tuple, block: tuple) -> None:
+    """The same missing cases in two reports must not turn a partial run into a clean one."""
+    import suite_parts
+    folder = RESULTS / app["name"]
+    if not suite_parts.unprotected(baseline[0]):
+        raise ValueError("baseline ran with an agent")
+    classes = []
+    for arm, (data, cases) in (("baseline", baseline), ("block", block)):
+        if (data["app"], data["arm"], data["java"]) != (app["name"], arm, app["java"]):
+            raise ValueError(f"unexpected {arm} receipt")
+        suite_parts.outcomes(folder / arm, data["tests"], cases)
+        classes.append(suite_parts.class_times(folder / arm / "classes.tsv", selectable=False).keys())
+    if classes[0] != classes[1]:
+        raise ValueError("reported classes differ")
+    suite_parts.check_runtime(folder / "block", block[0])
+
+
+def compare(app: dict, arm: str, *, require_full: bool = False) -> dict | None:
     """What the agent arm did against the baseline, or None when the arm has not run."""
     loaded = load_arm(app["name"], arm)
     if loaded is None:
@@ -1060,6 +1105,17 @@ def compare(app: dict, arm: str) -> dict | None:
     elif app.get("aggregate_report") and any(sample["tests"].get("aggregate_report_status") != "matched"
                                              for sample in (base_summary, summary)):
         verdict = "inconsistent-aggregate-report"
+    elif require_full and any("selected_classes" not in sample for _, sample in receipts):
+        verdict = "unknown-test-scope"
+    elif require_full and any(sample["selected_classes"] is not None or sample.get("part") for _, sample in receipts):
+        verdict = "filtered-tests"
+    elif require_full and any(sample["tests"].get("unmarked_report_files") for _, sample in receipts):
+        verdict = "unmarked-reports"
+        row["unmarked_reports"] = {
+            side: {"count": sample["tests"]["unmarked_report_files"], "files": sample.get("unmarked_reports", {})}
+            for side, sample in receipts if sample["tests"].get("unmarked_report_files")}
+        row["evidence_error"] = ", ".join(f"unmarked reports in {side} ({details['count']})"
+                                         for side, details in row["unmarked_reports"].items())
     elif base_summary["tests"]["passed"] < app["min_tests"]:
         verdict = "baseline-too-small"
     elif base_summary["timed_out"]:
@@ -1139,15 +1195,37 @@ def compare(app: dict, arm: str) -> dict | None:
         before = base_summary.get("failure_messages_sha256")
         after = summary.get("failure_messages_sha256")
         verdict = "different-failure-messages" if before and after and before != after else "shared-failures"
+    if require_full and verdict == "clean":
+        try:
+            check_full_pair(app, base, loaded)
+        except (KeyError, TypeError, ValueError, OSError) as error:
+            verdict = "invalid-full-evidence"
+            row["evidence_error"] = str(error)
     row["verdict"] = verdict
     return row
 
 
-def print_report(apps: dict[str, dict], as_json: bool, expected_sha: str | None) -> bool:
+def print_report(apps: dict[str, dict], as_json: bool, expected_sha: str | None, *,
+                 require_full: bool = False, from_parts: tuple[str, ...] = ()) -> bool:
     rows = []
+    arms = ("block",) if require_full else AGENT_ARMS
     for app in apps.values():
-        for arm in AGENT_ARMS:
-            row = compare(app, arm)
+        for arm in arms:
+            name = app["name"]
+            try:
+                if name in from_parts:
+                    import suite_parts
+                    paths = sorted((RESULTS / "parts").glob(f"*/{name}/block"))
+                    result = suite_parts.verify(RESULTS / name / "baseline", paths, expected_sha, app)
+                    row = dict(result, arm="block", verdict="clean", detections=0, blocked=0, rules=[],
+                               new_failures=[], lost=[], uncompared=[], unmatched_ids=[], outcome_changes={})
+                else:
+                    row = compare(app, arm, require_full=require_full)
+            except (OSError, TypeError, KeyError, ValueError) as error:
+                if not require_full:
+                    raise
+                rows.append({"app": name, "arm": arm, "verdict": "invalid-full-evidence", "evidence_error": str(error)})
+                continue
             if row is None:
                 if expected_sha is not None and arm == "block":
                     rows.append({"app": app["name"], "arm": arm, "verdict": "not-run"})
@@ -1162,13 +1240,19 @@ def print_report(apps: dict[str, dict], as_json: bool, expected_sha: str | None)
     print(f"{'app':28} {'arm':8} {'java':>4} {'verdict':20} {'tests':>7} {'base':>7} {'det':>5} {'blk':>5} "
           f"{'newfail':>7} {'lost':>6} {'unc':>4} {'changed':>7}  rules")
     for row in rows:
-        if row["verdict"] == "not-run":
-            print(f"{row['app']:28} {row['arm']:8}      not-run")
+        if row["verdict"] == "not-run" or "tests" not in row:
+            print(f"{row['app']:28} {row['arm']:8}      {row['verdict']}")
+            if "evidence_error" in row:
+                print(f"  {row['evidence_error']}")
             continue
         print(f"{row['app'][:28]:28} {row['arm']:8} {row['java']:>4} {row['verdict']:20} {row['tests']:>7} "
               f"{row.get('baseline_tests', '-'):>7} {row['detections']:>5} {row['blocked']:>5} "
               f"{len(row['new_failures']):>7} {len(row['lost']):>6} {(len(row['uncompared']) + len(row['unmatched_ids'])):>4} "
               f"{len(row['outcome_changes']):>7}  {', '.join(row['rules'])}")
+        if "evidence_error" in row:
+            print(f"  {row['evidence_error']}")
+        if "part_seconds" in row:
+            print(f"  {len(row['part_seconds'])} parts checked together against one baseline")
     verdicts = Counter(row["verdict"] for row in rows if row["arm"] == "block")
     print("\nblock arms: " + ", ".join(f"{count} {verdict}" for verdict, count in sorted(verdicts.items())))
 
@@ -1185,6 +1269,7 @@ def verify_pair_receipt(path, app):
 
 
 def main() -> None:
+    global RESULTS
     if str(HERE) not in sys.path:
         sys.path.insert(0, str(HERE))
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1192,8 +1277,10 @@ def main() -> None:
     parser.add_argument("--arm", action="append", default=[], choices=ARMS, help="default: baseline, block")
     parser.add_argument("--agent", type=Path, help="the universal agent JAR (also checks its identity with --report)")
     parser.add_argument("--recorder", type=Path, help="the recording JAR for the record arm (default: beside the agent JAR)")
-    parser.add_argument("--chosen", action="store_true", help="run only the test classes of classes/<app>.txt")
-    parser.add_argument("--part", default="1/1", metavar="I/K", help="with --chosen: every K-th class of the list from the I-th on")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--chosen", action="store_true", help="run only the test classes of classes/<app>.txt")
+    selection.add_argument("--split-from", type=Path, metavar="BASELINE", help="divide an unfiltered baseline by class time for one block arm")
+    parser.add_argument("--part", default="1/1", metavar="I/K", help="part of the selected classes or of the complete baseline")
     parser.add_argument("--limit", type=float, metavar="SECONDS",
                         help="end an arm after so long, also when apps.toml gives it more time, and keep a thread dump in threads.txt")
     parser.add_argument("--recheck", action="store_true",
@@ -1206,7 +1293,11 @@ def main() -> None:
                              help="prepare a temporary clean checkout at the pinned commit using the existing dependency cache")
     parser.add_argument("--purge", action="store_true", help="remove the app's checkout and home afterwards")
     parser.add_argument("--list", action="store_true")
-    parser.add_argument("--report", action="store_true")
+    parser.add_argument("--report", type=Path, nargs="?", const=RESULTS, metavar="DIR",
+                        help="compare saved results in DIR (default: logs/corpus) without starting any application")
+    parser.add_argument("--require-full", action="store_true", help="with --report --agent, require both arms to have run the entire declared workload")
+    parser.add_argument("--from-parts", action="append", default=[], metavar="APP",
+                        help="with --require-full, read this app's block results from parts/ (repeat per split app)")
     parser.add_argument("--json", action="store_true", help="with --report: the rows as JSON")
     parser.add_argument("--archive-dir", type=Path, help="parent for immutable local run directories (git config ohmyrasp.evidenceDir)")
     parser.add_argument("--no-archive", action="store_true", help="keep nothing but logs/corpus/<app>, whatever git config says")
@@ -1214,17 +1305,27 @@ def main() -> None:
     parser.add_argument("--jfr", action=argparse.BooleanOptionalAction, default=None,
                         help="record each HotSpot JVM when archiving (git config ohmyrasp.evidenceJfr)")
     options = parser.parse_args()
+    if options.require_full and not (options.report and options.agent):
+        parser.error("--require-full needs --report and --agent")
+    if options.from_parts and not options.require_full:
+        parser.error("--from-parts needs --require-full")
+    if options.report and (options.split_from or options.chosen or options.part != "1/1"):
+        parser.error("--report reads saved runs. Use --from-parts APP to check split results")
     apps = load_apps()
     if options.list:
         for app in apps.values():
             print(f"{app['name']:28} java {app['java']:<3} {app['what']}")
         return
     if options.report:
+        RESULTS = options.report
         selected = {name: apps[name] for name in options.app if name in apps} if options.app else apps
         if set(options.app) - selected.keys():
             fail("unknown app in --report selection")
+        if set(options.from_parts) - selected.keys() or len(set(options.from_parts)) != len(options.from_parts):
+            parser.error("each --from-parts app must be selected and named only once")
         expected = hashlib.sha256(options.agent.read_bytes()).hexdigest() if options.agent else None
-        clean = print_report(selected, options.json, expected)
+        clean = print_report(selected, options.json, expected, require_full=options.require_full,
+                             from_parts=tuple(options.from_parts))
         if expected and not clean:
             raise SystemExit(1)
         return
@@ -1241,6 +1342,24 @@ def main() -> None:
         fail("unknown app in selection")
     if len(set(arms)) != len(arms) or len(set(options.app)) != len(options.app):
         fail("select each app and arm once per run")
+    selections = {}
+    if options.chosen:
+        try:
+            selections = {name: chosen_classes(apps[name], options.part) for name in options.app}
+        except ValueError as error:
+            parser.error(str(error))
+    if options.split_from is not None:
+        import suite_parts
+        if len(options.app) != 1 or arms != ["block"] or options.recheck:
+            parser.error("--split-from needs one --app and --arm block, without --recheck")
+        try:
+            name = options.app[0]
+            selections[name], plan_sha256 = suite_parts.assignment(options.split_from, apps[name], options.part)
+        except (KeyError, ValueError, OSError) as error:
+            parser.error(str(error))
+        RESULTS = suite_parts.output(RESULTS, options.part)
+    elif options.part != "1/1" and not options.chosen:
+        parser.error("--part requires --chosen or --split-from")
     for name in options.app:
         check_socket_access(apps[name])
     root = options.archive_dir
@@ -1294,7 +1413,10 @@ def main() -> None:
             platform_ids.built_listener()
         for name in options.app:
             with lock_app(name, RESULTS, CACHE), measurement_slot(CACHE, host_budget().get("corpusMaxApps")), contextlib.ExitStack() as temporary:
-                app = {**apps[name], "only": chosen_classes(apps[name], options.part) if options.chosen else None, "limit": options.limit, "offline": options.offline}
+                app = {**apps[name], "only": selections.get(name), "limit": options.limit, "offline": options.offline}
+                if options.split_from is not None:
+                    app["part"] = options.part
+                    app["plan_sha256"] = plan_sha256
                 new = not (CACHE / "src" / name).exists()
                 if options.prepare_only and not new:
                     fail(f"{name}: --prepare-only makes a new checkout; remove {CACHE / 'src' / name}")
