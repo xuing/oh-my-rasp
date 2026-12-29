@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **SQL examples that somebody saves or searches for no longer block similar statements of the program.** After somebody had sent `create table users (id int primary key, name varchar(255))` or `insert into users (id, name) values (?, ?)` as text, the agent refused statements of the program that only end the same way.
 - **Code inside the JVM can no longer turn the agent off.** Three public methods of the agent stopped its checks, two of them for the whole JVM and one for a single thread. Whoever wanted to use them had to run code in the application first. Version 0.6.0 has these methods, however the agent is attached.
 
 ## [0.6.0] - 2026-12-28
