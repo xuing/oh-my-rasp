@@ -3,7 +3,9 @@ package io.ohmyrasp.agent.core;
 import static io.ohmyrasp.agent.core.Seen.query;
 import static io.ohmyrasp.agent.core.Seen.sql;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Base64;
 import java.util.List;
@@ -14,6 +16,60 @@ import org.junit.jupiter.api.Test;
 
 /** What a client may write into a query of the program. */
 class QueryTest {
+
+  @Test
+  void aQueryHasToBalanceItsOwnBracketsEvenWhenAnExpressionCanShareThem() {
+    Tokens tokens = Tokens.of("total(price);", Language.SQL);
+    Part beforeEnd = new Part(Author.OUTSIDE, 0, 11, null, null);
+    assertFalse(tokens.areClosed(beforeEnd));
+    assertTrue(tokens.areClosed(beforeEnd, true));
+    Part afterStart = new Part(Author.OUTSIDE, 6, tokens.text().length(), null, null);
+    assertFalse(tokens.areClosed(afterStart));
+    assertTrue(tokens.areClosed(afterStart, true));
+    Tokens more = Tokens.of("total(price) + other", Language.SQL);
+    assertFalse(more.areClosed(new Part(Author.OUTSIDE, 6, more.text().length(), null, null), true));
+  }
+
+  @Test
+  void differentStatementsCanShareTheEndOfAColumnList() {
+    for (Language language : List.of(Language.SQL, Language.SQL_BACKSLASH)) {
+      String schema = "create table books (id int primary key, title varchar(120))";
+      String insert = "insert into books (id, title) values (?, ?)";
+      for (String own : List.of("CREATE TABLE catalog (code INT, subtitle VARCHAR(120))",
+          "CREATE TABLE catalog (code INT, label VARCHAR(120))",
+          "create table archive (code int, title varchar(120));")) {
+        query(language, own).sends("parameter q", schema).byStranger().isAllowed();
+      }
+      for (String own : List.of("INSERT INTO catalog (code, subtitle) VALUES (?, ?)",
+          "insert into catalog (code, series, subtitle) values (?, ?, ?)")) {
+        query(language, own).sends("parameter q", insert).byStranger().isAllowed();
+      }
+      // A submitted statement is still the request's, even when it has bind markers.
+      for (String own : List.of(schema, insert)) {
+        query(language, own).sends("parameter q", own).byStranger().isBlocked(Choice.QUERY_GRAMMAR);
+      }
+    }
+  }
+
+  @Test
+  void aListEndingHasToBelongToTheSameKindOfStatement() {
+    String declaration = "create table books (id int, title varchar(120))";
+    String insert = "insert into books (id, title) values (?, ?)";
+    // A cast has the same closing punctuation as a declaration.
+    keep("select cast(label as varchar(120))", "varchar(120))", declaration);
+    keep("insert into catalog (code, title) values (?, 5)", "title) values (?", insert);
+    keep("insert into catalog (code, title) values (?, ?) returning code", "title) values (?", insert);
+    keep("create table catalog (label varchar(120))", "varchar(120))", "varchar(120))");
+    keep("create table catalog (label varchar(120)); select label from catalog", "varchar(120))", declaration);
+    keep("create table catalog (code int)", "code int", null);
+  }
+
+  private static void keep(String text, String piece, String sent) {
+    int at = text.indexOf(piece);
+    assertTrue(at >= 0);
+    Part part = new Part(Author.OUTSIDE, at, at + piece.length(), sent, "parameter q");
+    assertTrue(new Query(text, Language.SQL).mayBePicked(0, text, part), text);
+  }
 
   @Test
   void whoeverSendsTheQuoteHasLeftHisPlace() {

@@ -83,6 +83,9 @@ public record Query(String text, Language language) implements Operation {
       + "|values (?:\\( \\?(?: , \\?)*+ \\)(?: , |$))++");
   /** Whoever writes no more leaves it to the program to say from where. */
   private static final Pattern FIRST_COLUMN = Pattern.compile("(?i)select " + NAME);
+  private static final Pattern END_COLUMN = Pattern.compile("(?i)(?:" + NAME + " )?" + TYPE + "\\)");
+  private static final Pattern BOUND_ROW = Pattern.compile("(?i)" + NAME + " \\) values \\( \\?(?: , \\?)*+");
+  private static final Pattern REMAINING_BINDS = Pattern.compile("\\s*+(?:,\\s*+\\?\\s*+)*+\\)\\s*+;?\\s*+");
   /** Takes away what stands behind it. */
   private static final Pattern BEGINS_A_COMMENT = Pattern.compile("[^-#/*](?:#|--|/\\*)");
 
@@ -99,7 +102,7 @@ public record Query(String text, Language language) implements Operation {
   @Override
   public Choice decidedBy(int index, Part part) {
     Tokens tokens = Tokens.of(text, language);
-    if (tokens.fillsInValues(part) || isEnd(part) || asksNothing(tokens, part) || isFirstColumn(tokens, part)) return null;
+    if (tokens.fillsInValues(part) || isEnd(part.from()) || asksNothing(tokens, part) || isFirstColumn(tokens, part)) return null;
     return runsCode(tokens, part) ? Choice.LOAD_CODE : Choice.QUERY_GRAMMAR;
   }
 
@@ -119,8 +122,8 @@ public record Query(String text, Language language) implements Operation {
   }
 
   /** Whether the part only ends the text, where nothing stands behind it that it could cut off. People type that sign, and a tool may write the rest anew. */
-  private boolean isEnd(Part part) {
-    return END.matcher(text).region(part.from(), text.length()).matches();
+  private boolean isEnd(int from) {
+    return END.matcher(text).region(from, text.length()).matches();
   }
 
   /** Whatever reads the filters of a directory has a star in its own code. Only a text with a word in it says that the program asks for everybody. */
@@ -131,7 +134,25 @@ public record Query(String text, Language language) implements Operation {
 
   @Override
   public boolean mayBePicked(int index, String text, Part part) {
+    if (sharesListEnd(text, part)) return false;
     return Operation.super.mayBePicked(index, text, part) || BEGINS_A_COMMENT.matcher(text).region(part.from(), part.to()).find();
+  }
+
+  /**
+   * Splitting a pasted statement at commas leaves a column type with the outer closing bracket, or the
+   * last column and the start of the bind list. The same punctuation belongs to unrelated statements.
+   * Check the entire remaining clause. Whole fields and the statement itself still have their own say.
+   */
+  private boolean sharesListEnd(String sql, Part part) {
+    if (!language.isSql() || part.known() == null || part.size() == 0) return false;
+    boolean schema = part.known().startsWith("create table ") && sql.charAt(part.to() - 1) == ')';
+    if (!schema && !(part.known().startsWith("insert into ") && sql.charAt(part.to() - 1) == '?')) return false;
+    Tokens tokens = Tokens.of(text, language);
+    int first = tokens.at(part.from());
+    while (first > 0 && !tokens.is(first - 1, ';')) first--;
+    if (!tokens.has(schema ? List.of("create", "table") : List.of("insert", "into"), first)) return false;
+    return schema ? END_COLUMN.matcher(tokens.shape(part)).matches() && (part.to() == sql.length() || isEnd(part.to()))
+        : BOUND_ROW.matcher(tokens.words(part)).matches() && REMAINING_BINDS.matcher(sql).region(part.to(), sql.length()).matches();
   }
 
   @Override

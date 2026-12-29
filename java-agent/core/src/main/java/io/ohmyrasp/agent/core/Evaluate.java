@@ -63,7 +63,7 @@ public record Evaluate(String text, Language language) implements Operation {
     int line = text.lastIndexOf('\n', part.from() - 1) + 1;
     boolean isImport = IMPORT.matcher(text).region(line, part.from()).matches();
     if (language.use != Use.LINES || !(isImport ? new Part(part.author(), line, part.to(), null, null) : part).isLinesOf(text)) return false;
-    for (Tokens tokens : Tokens.readings(text, language)) if (tokens.areClosedAtLast(part)) return true;
+    for (Tokens tokens : Tokens.readings(text, language)) if (tokens.areClosed(part, true)) return true;
     return false;
   }
 

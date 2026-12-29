@@ -38,6 +38,7 @@ def main() -> None:
             api = api_jar(namespace, Path(work), args.api_dir)
             cp = os.pathsep.join(map(str, (work, api, jdbc.resolve())))
             fixture = Path(work) / source.name
+            (Path(work) / "reports.sql").write_bytes(source.with_name("reports.sql").read_bytes())
             fixture.write_text(
                 source.read_text(encoding="utf-8").replace(
                     "import javax.servlet", f"import {namespace}.servlet"
@@ -60,9 +61,14 @@ def main() -> None:
             control = Path(work) / "control.json"
             for action in ("log", "block"):
                 marker = "benign_replay_marker"
+                notes = "benign_note_request"
                 control.write_text('{"mode":"block"}')
                 pending = control.with_suffix(".pending")
+                # Both saves must run inside an observed request. Successful JDBC alone cannot prove this.
                 pending.write_text(json.dumps({"mode": "block", "custom_rules": [{
+                    "id": notes, "hook": "request", "action": "log",
+                    "when": [{"field": "request.uri", "op": "equals", "value": "/reports/notes"}]
+                }, {
                     "id": marker, "hook": "request", "action": action,
                     "when": [{"field": "request.uri", "op": "equals", "value": "/reports/replay-marker"}]
                 }]}))
@@ -79,7 +85,7 @@ def main() -> None:
                     raise SystemExit(f"{namespace}: application outcome changed: {summary}")
                 events = [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
                 decisions = [(e["algorithm"], e["action"]) for e in events if e.get("algorithm")]
-                if decisions != [(marker, action)]:
+                if decisions != [(notes, "log"), (notes, "log"), (marker, action)]:
                     raise SystemExit(f"{namespace}: unexpected detections: {decisions}; {proc.stderr}")
                 if summary["elapsed_ms"] > max(base_summary["elapsed_ms"] * 10 + 5000, 20000):
                     raise SystemExit(f"{namespace}: elapsed time exceeded baseline budget: {summary}")

@@ -1,8 +1,9 @@
 # Queries that a program makes anyway and that are refused by chance, because somebody typed the phrase in front of them just before. Nobody
 # told the judge that the program's own code holds the query. PhrasesTest fails for a pair that is not here, and for one that is refused no
 # more. The number of lines is the ceiling "refused_phrases" in scripts/ratchets.json, so this list may only get shorter.
+# SQL uses the plain query text. Other dialects are named so identical statements cannot share a refusal.
 
-(uid=*) | STRANGER | (&(objectClass=inetOrgPerson)(uid=*)((|(uid=fry)(uid=leela))))
+(uid=*) | STRANGER | LDAP | (&(objectClass=inetOrgPerson)(uid=*)((|(uid=fry)(uid=leela))))
 SELECT * FROM orders | STRANGER | SELECT * FROM (select * from orders where customer = 'O''Brien') AS "tmp" OFFSET 0 ROWS FETCH NEXT 1... 1c68d02b
 and 1=1 | NOT_KNOWN | select count(*) from users where 1=1
 and 1=1 | NOT_KNOWN | select count(0) from (select deleteUser.name AS delete_user_id,test_case.delete_time, test_case.id, ... 55ab4283
@@ -22,20 +23,6 @@ and 1=1 | STRANGER | select doc.id from XWikiDocument as doc , BaseObject as use
 and 1=1 | STRANGER | select id, name, code, description, user_id, flag, create_time, update_time from t_ds_project dp whe... 4790c069
 and 1=1 | STRANGER | select id, name, note, type, user_id, connection_params, create_time, update_time from t_ds_datasour... fe19c7a3
 and 1=1 | STRANGER | select xwikidocum0_.XWD_ID as col_0_0_ from xwikidoc xwikidocum0_ cross join xwikiobjects baseobject... 92e1707d
-create table users (id int primary key, name varchar(255)) | NOT_KNOWN | CREATE TABLE PUBLIC.REALM_ENABLED_EVENT_TYPES (REALM_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
-create table users (id int primary key, name varchar(255)) | NOT_KNOWN | CREATE TABLE PUBLIC.REALM_EVENTS_LISTENERS (REALM_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
-create table users (id int primary key, name varchar(255)) | NOT_KNOWN | CREATE TABLE PUBLIC.REALM_SUPPORTED_LOCALES (REALM_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
-create table users (id int primary key, name varchar(255)) | NOT_KNOWN | CREATE TABLE PUBLIC.REDIRECT_URIS (CLIENT_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
-create table users (id int primary key, name varchar(255)) | NOT_KNOWN | CREATE TABLE PUBLIC.WEB_ORIGINS (CLIENT_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
-create table users (id int primary key, name varchar(255)) | NOT_KNOWN | CREATE TABLE Persons (PersonID int, LastName varchar(255))
-create table users (id int primary key, name varchar(255)) | NOT_KNOWN | DROP TABLE IF EXISTS test_table; CREATE TABLE test_table(id varchar(255), name varchar(255));
-create table users (id int primary key, name varchar(255)) | STRANGER | CREATE TABLE PUBLIC.REALM_ENABLED_EVENT_TYPES (REALM_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
-create table users (id int primary key, name varchar(255)) | STRANGER | CREATE TABLE PUBLIC.REALM_EVENTS_LISTENERS (REALM_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
-create table users (id int primary key, name varchar(255)) | STRANGER | CREATE TABLE PUBLIC.REALM_SUPPORTED_LOCALES (REALM_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
-create table users (id int primary key, name varchar(255)) | STRANGER | CREATE TABLE PUBLIC.REDIRECT_URIS (CLIENT_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
-create table users (id int primary key, name varchar(255)) | STRANGER | CREATE TABLE PUBLIC.WEB_ORIGINS (CLIENT_ID VARCHAR(36) NOT NULL, "VALUE" VARCHAR(255))
-create table users (id int primary key, name varchar(255)) | STRANGER | CREATE TABLE Persons (PersonID int, LastName varchar(255))
-create table users (id int primary key, name varchar(255)) | STRANGER | DROP TABLE IF EXISTS test_table; CREATE TABLE test_table(id varchar(255), name varchar(255));
 create table users | STRANGER | CREATE TABLE users ( username varchar(50) NOT NULL PRIMARY KEY, password varchar(500) NOT NULL, enab... c8a98a7d
 create table users | STRANGER | CREATE TABLE users (uuid VARCHAR (255) NOT NULL,login VARCHAR (255) NOT NULL,name VARCHAR (200) NULL... 8958cc14
 create table users | STRANGER | create table users ( id int, name varchar(20) )
@@ -50,6 +37,7 @@ from users | NOT_KNOWN | SELECT u.login as login, g.name as groupName FROM users
 from users | NOT_KNOWN | SELECT username FROM users WHERE username LIKE ?
 from users | NOT_KNOWN | SELECT username,password FROM users WHERE 1 = 1 OFFSET ? ROWS FETCH NEXT ? ROWS ONLY
 from users | NOT_KNOWN | SELECT username,password FROM users WHERE username=?
+from users | NOT_KNOWN | SQL_BACKSLASH | select user0_.user_id as user_id1_228_, user0_.uuid as uuid2_228_, user0_.changed_by as changed_8_22... 1ae55d3d
 from users | NOT_KNOWN | select count(*) from users where 1=1
 from users | NOT_KNOWN | select count(id) from users
 from users | NOT_KNOWN | select count(id) from users where username = ?
@@ -74,6 +62,7 @@ from users | STRANGER | SELECT u.login as login, g.name as groupName FROM users 
 from users | STRANGER | SELECT username FROM users WHERE username LIKE ?
 from users | STRANGER | SELECT username,password FROM users WHERE 1 = 1 OFFSET ? ROWS FETCH NEXT ? ROWS ONLY
 from users | STRANGER | SELECT username,password FROM users WHERE username=?
+from users | STRANGER | SQL_BACKSLASH | select user0_.user_id as user_id1_228_, user0_.uuid as uuid2_228_, user0_.changed_by as changed_8_22... 1ae55d3d
 from users | STRANGER | select count(*) from users where 1=1
 from users | STRANGER | select count(id) from users
 from users | STRANGER | select count(id) from users where username = ?
@@ -120,20 +109,6 @@ id = 1 | STRANGER | SELECT node_id FROM node_id WHERE id = 1;
 id = 1 | STRANGER | UPDATE ai_statistics_health SET incomplete_calls = incomplete_calls + (SELECT COUNT(*) FROM ai_calls... 3a6190f0
 id = 1 | STRANGER | UPDATE remote_sync_worktree SET id = 1 WHERE is_default = TRUE AND id <> 1
 id = 1 | STRANGER | select schemaVersion, buildNumber, buildDate, state_, testString from Release_ where releaseId = 1
-insert into users (id, name) values (?, ?) | NOT_KNOWN | INSERT INTO blob_store_metrics (blob_store_name) VALUES (?);
-insert into users (id, name) values (?, ?) | NOT_KNOWN | INSERT INTO roles (role, username) VALUES (?, ?)
-insert into users (id, name) values (?, ?) | NOT_KNOWN | insert into CLIENT_ATTRIBUTES (VALUE,CLIENT_ID,NAME) values (?,?,?)
-insert into users (id, name) values (?, ?) | NOT_KNOWN | insert into users (uuid, changed_by, creator, date_changed, date_created, date_retired, email, perso... 6773e0c3
-insert into users (id, name) values (?, ?) | NOT_KNOWN | insert into xwikidates (XWS_VALUE, XWS_ID, XWS_NAME) values (?, ?, ?)
-insert into users (id, name) values (?, ?) | NOT_KNOWN | insert into xwikilongs (XWL_VALUE, XWL_ID, XWL_NAME) values (?, ?, ?)
-insert into users (id, name) values (?, ?) | NOT_KNOWN | insert into xwikipasswords (XWP_VALUE, XWP_ID, XWP_NAME) values (?, ?, ?)
-insert into users (id, name) values (?, ?) | STRANGER | INSERT INTO blob_store_metrics (blob_store_name) VALUES (?);
-insert into users (id, name) values (?, ?) | STRANGER | INSERT INTO roles (role, username) VALUES (?, ?)
-insert into users (id, name) values (?, ?) | STRANGER | insert into CLIENT_ATTRIBUTES (VALUE,CLIENT_ID,NAME) values (?,?,?)
-insert into users (id, name) values (?, ?) | STRANGER | insert into users (uuid, changed_by, creator, date_changed, date_created, date_retired, email, perso... 6773e0c3
-insert into users (id, name) values (?, ?) | STRANGER | insert into xwikidates (XWS_VALUE, XWS_ID, XWS_NAME) values (?, ?, ?)
-insert into users (id, name) values (?, ?) | STRANGER | insert into xwikilongs (XWL_VALUE, XWL_ID, XWL_NAME) values (?, ?, ?)
-insert into users (id, name) values (?, ?) | STRANGER | insert into xwikipasswords (XWP_VALUE, XWP_ID, XWP_NAME) values (?, ?, ?)
 insert into users | STRANGER | INSERT INTO users (username, password, enabled) VALUES (?, ?, ?)
 insert into users | STRANGER | insert into users ( uuid, login, name, email, active, external_id, external_login, external_identity... 21b8cd39
 insert into users | STRANGER | insert into users (uuid, changed_by, creator, date_changed, date_created, date_retired, email, perso... 6773e0c3
