@@ -13,7 +13,7 @@ five items into another. Real pages take longer, and the agent does the same for
 Java compiles what is used most again and again for minutes, and a run that waits for the end of that would take a quarter of an
 hour. So each server is measured twice, and both times Java stops at a step on the way. "settled" compiles everything once, which says
 how much there is to do. "starting" is the step before the last: there Java counts each branch and each call, and all threads count in
-the same place. A loop with a branch for each letter costs next to nothing once a server has settled, and can make an order ninety
+the same place. A loop with a branch for each letter costs next to nothing once a server has settled, and can make an order several
 times as dear in the first minutes, because every processor waits for the others. With very many processors that happens to the server
 by itself, too, so both run on four.
 """

@@ -45,6 +45,20 @@ final class SkimTest {
     }
   }
 
+  /** What people write costs no more than to go through it once. Whoever has less time than that says that the name may be there. */
+  @Test
+  void ordinaryTextIsLookedAtOnce() {
+    for (String text : List.of("red, blue; 7 (x)", "ÀÿÉ, ß", "礼物，价格。「贈り物」です、お願い：？！（한）", "Это, подарок", "\u3042\u30A2\u3400\uAC00")) {
+      assertFalse(new Skim(text, new Budget(text.length())).mayHave("merge"), text);
+      assertTrue(new Skim(text, new Budget(text.length() - 1)).mayHave("merge"), text);
+    }
+    // To make another form costs as much, and then somebody has to go through that.
+    for (String text : List.of("ａ, x", "%41, x")) {
+      assertTrue(new Skim(text, new Budget(2 * text.length() - 1)).mayHave("merge"), text);
+      assertFalse(new Skim(text, new Budget(3 * text.length())).mayHave("merge"), text);
+    }
+  }
+
   /** A name stands there in one case and without quotes, whatever is around it. */
   @Test
   void quotesAndCasesDoNotHideAName() {

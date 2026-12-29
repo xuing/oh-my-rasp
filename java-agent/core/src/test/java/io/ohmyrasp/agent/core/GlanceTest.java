@@ -566,6 +566,14 @@ class GlanceTest {
     }
   }
 
+  /** Nor is one that is shorter, or that has the same letters elsewhere. Nothing is a letter, too. */
+  @Test
+  void eachTextHasANumberOfItsOwn() {
+    List<String> texts = List.of("", "\0", "\0\0", "\0\0\0\0", "\0\0\0\0\0", "a", "a\0", "\0a", "a\0\0\0", "abcd", "bacd", "acbd", "abdc", "abcde", "abcdef", "abcdefgh", "efghabcd", "abcdefgi");
+    assertEquals(texts.size(), texts.stream().map(Hash::certain).distinct().count());
+    for (String text : texts) assertEquals(Hash.certain(text), Hash.certain(new StringBuilder(text).toString()));
+  }
+
   /** Of two long texts the sums can be the same whatever the base is, as with this sequence and its mirror image. The headers are not taken for each other. */
   @Test
   void aHeaderIsNotTakenForAnotherOne() {

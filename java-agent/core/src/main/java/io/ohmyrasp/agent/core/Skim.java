@@ -56,20 +56,18 @@ final class Skim {
     KINDS['<'] |= MARKUP;
     KINDS['"'] |= QUOTE;
     KINDS['\''] |= QUOTE;
-    addRow('\u3000', 2 * BLOCK);
-    addRow('\uFF00', 3 * BLOCK);
-  }
-
-  /** Gives each character of the block that begins with {@code first} a place of its own. */
-  private static void addRow(char first, int row) {
-    for (int i = 0; i != BLOCK; i++) KINDS[row + i] = END | (Glance.mayBeLetter((char) (first + i)) ? COMPATIBLE : 0);
-    ROWS[first >> 8] = row;
-    BITS[first >> 8] = BLOCK - 1;
+    int row = 2 * BLOCK;
+    for (char first : new char[] {'\u3000', '\uFF00'}) {
+      for (int i = 0; i != BLOCK; i++) KINDS[row + i] = END | (Glance.mayBeLetter((char) (first + i)) ? COMPATIBLE : 0);
+      ROWS[first >> 8] = row;
+      BITS[first >> 8] = BLOCK - 1;
+      row += BLOCK;
+    }
     for (int i = 0; i < SIGNS.length(); i += 2) {
       char sign = SIGNS.charAt(i);
-      if (sign >> 8 != first >> 8) continue;
-      KINDS[row + (sign & BLOCK - 1)] = END;
-      FOLDED[row + (sign & BLOCK - 1)] = SIGNS.charAt(i + 1);
+      int place = ROWS[sign >> 8] + (sign & BLOCK - 1);
+      KINDS[place] = END;
+      FOLDED[place] = SIGNS.charAt(i + 1);
     }
   }
 
@@ -127,8 +125,10 @@ final class Skim {
     if ((kinds & BACKSLASH) != 0) takeOther(text, Written.unquoted(text, 0, text.length(), '\uFFFF'), steps);
   }
 
+  /** Takes the other form of the text. To make it costs as much as to go through it. */
   private void takeOther(String text, String other, Budget steps) {
-    if (!other.equals(text)) take(other, steps);
+    if (!steps.spend(text.length())) isOpen = true;
+    else if (!other.equals(text)) take(other, steps);
   }
 
   /** Whether a letter or a sign may be written there by {@code sign}, as in {@code &#97;} but not in {@code \n}. */

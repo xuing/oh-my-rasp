@@ -745,9 +745,8 @@ public final class Index {
   }
 
   static char fold(char c) {
-    if (c < 128) return FOLDED[c];
-    // The scripts of East Asia know only one case. Of the others there are letters that only become the same when they are large.
-    return c >= '\u2E80' && c < '\uA640' || c >= '\uAC00' && c < '\uD800' ? c : Character.toLowerCase(Character.toUpperCase(c));
+    // There are letters that only become the same when they are large.
+    return c < 128 ? FOLDED[c] : Character.toLowerCase(Character.toUpperCase(c));
   }
 
   /**

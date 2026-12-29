@@ -49,21 +49,21 @@ final class Hash {
    * texts of a thousand letters that have the same one, whatever the base is. Of remainders by a prime nobody can without the bases.
    */
   static long certain(String text) {
-    char[] letters = text.toCharArray();
-    return certain(letters, BASES[0]) << 32 | certain(letters, BASES[1]);
+    // What is missing of the last four letters counts as nothing, so the length has to count as well.
+    char[] letters = new char[text.length() + 3 & ~3];
+    text.getChars(0, text.length(), letters, 0);
+    return certain(text.length(), letters, BASES[0]) << 32 | certain(text.length(), letters, BASES[1]);
   }
 
   /** Takes four letters at a time, because every request brings a dozen headers and Java counts each turn: see {@link Skim}. */
-  private static long certain(char[] letters, long base) {
+  private static long certain(int length, char[] letters, long base) {
     long square = remainder(base * base);
     long cube = remainder(square * base);
     long fourth = remainder(square * square);
-    long hash = 0;
-    int at = 0;
-    for (; at + 4 <= letters.length; at += 4) {
-      hash = remainder(hash * fourth + (letters[at] + 1) * cube + (letters[at + 1] + 1) * square + (letters[at + 2] + 1) * base + letters[at + 3] + 1);
+    long hash = length;
+    for (int at = 0; at < letters.length; at += 4) {
+      hash = remainder(hash * fourth + letters[at] * cube + letters[at + 1] * square + letters[at + 2] * base + letters[at + 3]);
     }
-    for (; at < letters.length; at++) hash = remainder(hash * base + letters[at] + 1);
     return hash;
   }
 
