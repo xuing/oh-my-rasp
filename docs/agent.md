@@ -185,7 +185,7 @@ The agent looks at an operation on the application's own thread, before the oper
 | A page: two queries to a database in memory, and a request to another server | 0.8 ms | 1.0 ms |
 | An order: a JSON document of a kilobyte, stored with six statements | 0.4 ms | 0.7 ms |
 
-**After a start it takes longer for a while.** A JVM first runs code that it has hardly optimised, with the agent or without it. In a container with two processors that gets all its clients at once, an order took 2.3 ms in the first half minute, against 0.8 ms without the agent, and it was a minute and a half until the numbers of the table were reached, against half a minute. With eight processors it was over after twenty seconds. If your server has little to spare and gets its full load at once after a restart, restart one instance after the other.
+**After a start it takes longer for a while.** A JVM first runs code that it has hardly optimised, with the agent or without it. In a container with two processors that gets all its clients at once, an order took 2 to 3 ms in the first half minute, against about 1 ms without the agent, and it was about two minutes until the numbers of the table were reached, against half a minute. With eight processors it was over after twenty seconds. If your server has little to spare and gets its full load at once after a restart, restart one instance after the other.
 
 ### Hooks that read application objects
 

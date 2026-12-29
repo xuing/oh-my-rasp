@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A server that has just started keeps up with its load.** For minutes after a start, the agent could make a request take ten times as long, above all in a container with few processors on a large machine. It now reads what was sent in a way that the JVM runs well from the first second, in any language. With two processors and all clients at once, an order takes 2.3 ms in the first half minute, against 0.8 ms without the agent ([what a request costs](docs/agent.md#what-a-request-costs)).
+- **A server that has just started keeps up with its load.** For minutes after a start, the agent could make a request take ten times as long, above all in a container with few processors on a large machine. It now reads what was sent in a way that the JVM runs well from the first second, in any language. With two processors and all clients at once, an order takes 2 to 3 ms in the first half minute, against about 1 ms without the agent ([what a request costs](docs/agent.md#what-a-request-costs)).
 
 ## [0.7.0] - 2026-12-29
 
