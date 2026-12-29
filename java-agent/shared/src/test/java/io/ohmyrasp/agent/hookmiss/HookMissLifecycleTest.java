@@ -91,6 +91,8 @@ final class HookMissLifecycleTest {
     nameless.start();
     nameless.join(5000);
     assertEquals(Collections.singletonList(HookMisses.RUNNING), read);
+    // join() can return a moment before the system has removed the thread and its name.
+    assertShown();
 
     Recorder recorder = new Recorder();
     HookMisses.startHeld(TABLE, recorder);
