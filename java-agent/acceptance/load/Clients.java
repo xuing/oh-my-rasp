@@ -74,16 +74,16 @@ public final class Clients {
     return pages;
   }
 
-  /** What people write into the fields of an order, with the signs that also stand in statements, paths and scripts. */
+  /** What people write into the fields of an order, with the signs that also stand in statements, paths and scripts. Every other one writes in Chinese or Japanese. */
   private static String order(Random random) {
+    String wish = random.nextBoolean() ? "It's a gift for " + word(random) + "; please don't write the price on it, and call " : "这是送给朋友的礼物，请不要写价格。「贈り物」です、よろしくお願いします。電話は";
     var items = new StringBuilder();
     for (int i = 0; i < 5; i++) {
       items.append(i == 0 ? "" : ",").append("{\"id\":").append(random.nextInt(100_000)).append(",\"name\":\"").append(word(random)).append(" & ").append(word(random))
           .append(" (large)\",\"price\":").append(random.nextInt(9000) / 100.0).append(",\"picture\":\"/img/goods/").append(word(random)).append(".jpg\"}");
     }
     return "{\"customer\":\"" + word(random) + " O'" + word(random) + "\",\"mail\":\"" + word(random) + "@example.org\",\"address\":{\"street\":\"" + random.nextInt(300) + " " + word(random)
-        + " St. (rear)\",\"city\":\"" + word(random) + "\",\"zip\":\"" + random.nextInt(100_000) + "\"},\"items\":[" + items + "],\"note\":\"It's a gift for " + word(random)
-        + "; please don't write the price on it, and call +81 761 51 " + random.nextInt(10_000) + " or see https://example.org/wish?list=" + random.nextInt(1000)
+        + " St. (rear)\",\"city\":\"" + word(random) + "\",\"zip\":\"" + random.nextInt(100_000) + "\"},\"items\":[" + items + "],\"note\":\"" + wish + "+81 761 51 " + random.nextInt(10_000) + " or see https://example.org/wish?list=" + random.nextInt(1000)
         + "&from=" + word(random) + " when the size = " + random.nextInt(50) + " is gone :)\",\"time\":\"2026-12-27T08:15:30Z\",\"back\":\"/shop/list?page=" + random.nextInt(40) + "\"}";
   }
 

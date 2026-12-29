@@ -178,14 +178,14 @@ What an attach does to a running application:
 
 ### What a request costs
 
-The agent looks at an operation on the application's own thread, before the operation happens. So the price is processor time. What it adds depends on how much was sent and on how many queries, files and connections a page makes, and not on how long the page computes. These programs do next to nothing else, so the agent's share is as large as it gets (Tomcat 10.1 on Java 21, two processors, 32 clients, after a few minutes of work):
+The agent looks at an operation on the application's own thread, before the operation happens. So the price is processor time. What it adds depends on how much was sent and on how many queries, files and connections a page makes, and not on how long the page computes. These programs do next to nothing else, so the agent's share is as large as it gets (Tomcat 10.1 on Java 21, two processors, 32 clients, after two minutes of work):
 
 | Program | Without the agent | With it |
 |---|---|---|
-| A page: two queries to a database in memory, and a request to another server | 1.1 ms | 1.6 ms |
-| An order: a JSON document of a kilobyte, stored with six statements | 0.7 ms | 1.1 ms |
+| A page: two queries to a database in memory, and a request to another server | 0.8 ms | 1.0 ms |
+| An order: a JSON document of a kilobyte, stored with six statements | 0.4 ms | 0.7 ms |
 
-**After a start it takes much longer for a while.** A JVM first runs code that it has hardly optimised, and the agent, which reads what was sent letter by letter, suffers more from that than most programs. In a container with two processors that gets all its clients at once, an order took 21 ms in the first half minute, against 1.7 ms without the agent, and it was three minutes until the numbers of the table were reached, against half a minute. More processors shorten this: with eight it was over after about ten seconds. If your server gets its full load at once after a restart, let it take the load step by step, or restart one instance after the other.
+**After a start it takes longer for a while.** A JVM first runs code that it has hardly optimised, with the agent or without it. In a container with two processors that gets all its clients at once, an order took 2.3 ms in the first half minute, against 0.8 ms without the agent, and it was a minute and a half until the numbers of the table were reached, against half a minute. With eight processors it was over after twenty seconds. If your server has little to spare and gets its full load at once after a restart, restart one instance after the other.
 
 ### Hooks that read application objects
 

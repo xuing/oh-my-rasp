@@ -49,13 +49,22 @@ final class Hash {
    * texts of a thousand letters that have the same one, whatever the base is. Of remainders by a prime nobody can without the bases.
    */
   static long certain(String text) {
-    long one = 0;
-    long other = 0;
-    for (int at = 0; at < text.length(); at++) {
-      one = remainder(one * BASES[0] + text.charAt(at) + 1);
-      other = remainder(other * BASES[1] + text.charAt(at) + 1);
+    char[] letters = text.toCharArray();
+    return certain(letters, BASES[0]) << 32 | certain(letters, BASES[1]);
+  }
+
+  /** Takes four letters at a time, because every request brings a dozen headers and Java counts each turn: see {@link Skim}. */
+  private static long certain(char[] letters, long base) {
+    long square = remainder(base * base);
+    long cube = remainder(square * base);
+    long fourth = remainder(square * square);
+    long hash = 0;
+    int at = 0;
+    for (; at + 4 <= letters.length; at += 4) {
+      hash = remainder(hash * fourth + (letters[at] + 1) * cube + (letters[at + 1] + 1) * square + (letters[at + 2] + 1) * base + letters[at + 3] + 1);
     }
-    return one << 32 | other;
+    for (; at < letters.length; at++) hash = remainder(hash * base + letters[at] + 1);
+    return hash;
   }
 
   /** What is left of it by the prime, or once more than that. As 2^31 leaves one, nobody has to divide. */

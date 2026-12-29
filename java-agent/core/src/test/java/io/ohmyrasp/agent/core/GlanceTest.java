@@ -517,14 +517,14 @@ class GlanceTest {
   }
 
   private static boolean quickly(String text, String name) {
-    return Glance.mayHave(text, name, new Budget(8L * text.length()));
+    return new Skim(text, new Budget(8L * text.length())).mayHave(name);
   }
 
   /** The first questions get their answer from the texts. Whoever asks more gets it from the words. */
   @Test
   void textsAreReadWhenMuchIsAsked() {
     Glance glance = ordinary(Glance.For.WORDS);
-    for (String other : List.of("select", "merge")) assertFalse(glance.mayName(other) || glance.unread.isEmpty(), other);
+    for (int i = 0; i < 32; i++) assertFalse(glance.mayName("merge") || glance.unread.isEmpty());
     assertFalse(glance.mayName("delete"));
     assertTrue(glance.unread.isEmpty());
     // Where the text may say so, it is read at once. So it is for an address in numbers.

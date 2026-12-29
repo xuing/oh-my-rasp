@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -52,10 +53,24 @@ public final class KnownVulnerabilities {
       CVE-2022-1040 | Sophos Firewall | address /(userportal|webconsole)/controller & parameter:json .*\\\\u0000[^"]{0,64}"\\s{0,8}:.*
       """;
 
-  /** Something that the request has. */
-  private record Mark(String place, Pattern says) {
+  /**
+   * Something that the request has.
+   *
+   * @param begins the letters with which all of it begins. Those of nearly every value are others, and that is seen in no time
+   */
+  record Mark(String place, String begins, Pattern says) {
+    private static final Pattern LETTERS = Pattern.compile("[\\w/:-]++(?![?*+{])");
+    private static final Pattern GROUP = Pattern.compile("\\([^()]*\\)");
+
+    static Mark of(String place, Pattern says) {
+      String outside = says.pattern();
+      for (String before = ""; !before.equals(outside); ) outside = GROUP.matcher(before = outside).replaceAll("()");
+      Matcher letters = LETTERS.matcher(says.pattern());
+      return new Mark(place, !outside.contains("|") && letters.lookingAt() ? letters.group() : "", says);
+    }
+
     boolean isIn(Function<String, List<String>> request) {
-      for (String value : request.apply(place)) if (says.matcher(value).matches()) return true;
+      for (String value : request.apply(place)) if (value.regionMatches(true, 0, begins, 0, begins.length()) && says.matcher(value).matches()) return true;
       return false;
     }
   }
@@ -80,7 +95,7 @@ public final class KnownVulnerabilities {
       for (String mark : cells[2].split(" & ")) {
         String[] words = mark.split(" ", 2);
         if (words[0].equals("runs")) PRODUCTS.add(words[1]);
-        marks.add(new Mark(words[0], Pattern.compile(words.length > 1 ? words[1] : "", Pattern.CASE_INSENSITIVE | Pattern.DOTALL)));
+        marks.add(Mark.of(words[0], Pattern.compile(words.length > 1 ? words[1] : "", Pattern.CASE_INSENSITIVE | Pattern.DOTALL)));
       }
       ALL.add(new Known(cells[0], cells[1], marks));
     }

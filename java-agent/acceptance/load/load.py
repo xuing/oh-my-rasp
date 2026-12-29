@@ -10,12 +10,17 @@ The work of a page is next to nothing here: two questions to a database in memor
 lines. An order is a document of a kilobyte with the signs that people write, and the server puts it into a table, and each of its
 five items into another. Real pages take longer, and the agent does the same for them. So this is about the worst that it does to anybody.
 
-Java compiles what is used most again and again for minutes. Here it does so once, or a run would take a quarter of an hour.
-So the numbers say how much there is to do, and not how fast a server is that has been up for a while.
+Java compiles what is used most again and again for minutes, and a run that waits for the end of that would take a quarter of an
+hour. So each server is measured twice, and both times Java stops at a step on the way. "settled" compiles everything once, which says
+how much there is to do. "starting" is the step before the last: there Java counts each branch and each call, and all threads count in
+the same place. A loop with a branch for each letter costs next to nothing once a server has settled, and can make an order ninety
+times as dear in the first minutes, because every processor waits for the others. With very many processors that happens to the server
+by itself, too, so both run on four.
 """
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -25,7 +30,9 @@ import urllib.request
 HERE = Path(__file__).resolve().parent
 OUT = HERE.parents[1] / "logs" / "load"
 MOST = 2.5
-PARTS = 4
+# Each state with the last step to which Java compiles, how many times as long as asked it takes to get used to the work, and how many measurements follow.
+STATES = {"settled": (1, 1, 4), "starting": (3, 0.5, 2)}
+PROCESSORS = f"0-{min(4, os.cpu_count() or 1) - 1}"
 JAVA = "eclipse-temurin:25"
 TOMCAT = "tomcat:10.1.63-jdk21-temurin-noble"
 H2 = ("https://repo1.maven.org/maven2/com/h2database/h2/2.3.232/h2-2.3.232.jar", "8dae62d22db8982c3dcb3826edb9c727c5d302063a67eef7d63d82de401f07d3")
@@ -44,6 +51,11 @@ def docker(*words: str, check: bool = True) -> str:
     if check and done.returncode:
         raise SystemExit(f"docker {' '.join(words)}: {done.stderr.strip()[-600:]}")
     return done.stdout.strip()
+
+
+def log_of_shop() -> str:
+    """The end of what the server said, most of it as an error."""
+    return subprocess.run(["docker", "logs", "--tail", "40", f"{NAME}-shop"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
 
 
 def database() -> Path:
@@ -67,32 +79,33 @@ def used() -> int:
     return int(docker("exec", f"{NAME}-shop", "cat", "/sys/fs/cgroup/cpu.stat").split()[1])
 
 
-def page(program: str, agent: Path | None, warm: int, seconds: int) -> float:
+def page(program: str, agent: Path | None, state: str, warm: int, seconds: int) -> float:
     """How many microseconds of a processor one page takes."""
     image, command, files, work = PROGRAMS[program]
+    step, part, times_measured = STATES[state]
     log = OUT / f"{program}.jsonl"
     log.write_text("")
     log.chmod(0o666)
-    options = "-Xmx1g -XX:TieredStopAtLevel=1" + (" -javaagent:/agent.jar -Dohmyrasp.log=/events.jsonl -Dohmyrasp.mode=block" if agent else "")
+    options = f"-Xmx1g -XX:TieredStopAtLevel={step}" + (" -javaagent:/agent.jar -Dohmyrasp.log=/events.jsonl -Dohmyrasp.mode=block" if agent else "")
     mounts = {**files, log: "/events.jsonl", **({agent: "/agent.jar"} if agent else {})}
     volumes = [word for here, there in mounts.items() for word in ("-v", f"{OUT / here if isinstance(here, str) else here}:{there}{'' if here == log else ':ro'}")]
-    docker("run", "-d", "--name", f"{NAME}-shop", "--network", NAME, "--cpus", "2", "-e", f"JAVA_TOOL_OPTIONS={options}", "-e", f"STOCK=http://{NAME}-stock:9000", *volumes, image, *command)
+    docker("run", "-d", "--name", f"{NAME}-shop", "--network", NAME, "--cpus", "2", "--cpuset-cpus", PROCESSORS, "-e", f"JAVA_TOOL_OPTIONS={options}", "-e", f"STOCK=http://{NAME}-stock:9000", *volumes, image, *command)
     try:
         for _ in range(120):
             if docker("run", "--rm", "--network", f"container:{NAME}-shop", JAVA, "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && echo open", check=False) == "open":
                 break
             time.sleep(1)
-        browse(warm, *work)
+        browse(max(1, int(warm * part)), *work)
         times = []
-        for _ in range(PARTS):
+        for _ in range(times_measured):
             before = used()
             pages = browse(seconds, *work)
             if not pages:
-                raise SystemExit(f"{program}: nobody got a page\n{docker('logs', f'{NAME}-shop', check=False)[-2000:]}")
+                raise SystemExit(f"{program}: nobody got a page\n{log_of_shop()}")
             times.append((used() - before) / pages)
         found = [line for line in log.read_text().splitlines() if '"kind":"detection"' in line or "hook_failure" in line]
         if agent and "agent-start" not in log.read_text():
-            raise SystemExit(f"{program}: the agent did not start\n{docker('logs', f'{NAME}-shop', check=False)[-2000:]}")
+            raise SystemExit(f"{program}: the agent did not start\n{log_of_shop()}")
         if found:
             raise SystemExit(f"{program}: the agent found something in ordinary work: {json.loads(found[0])}")
         return min(times)
@@ -115,12 +128,12 @@ def main() -> int:
     dear = 0
     try:
         docker("run", "-d", "--name", f"{NAME}-stock", "--network", NAME, "-v", f"{HERE}/Clients.java:/Clients.java:ro", JAVA, "java", "/Clients.java", "stock")
-        print(f"{'program':9} {'without':>9} {'with the agent':>15} {'times':>6}   microseconds of a processor for each page", flush=True)
+        print(f"{'program':9} {'server':9} {'without':>9} {'with the agent':>15} {'times':>6}   microseconds of a processor for each page", flush=True)
         for program in options.program or PROGRAMS:
-            without = page(program, None, options.warm, options.seconds)
-            guarded = page(program, options.agent.resolve(), options.warm, options.seconds)
-            dear += guarded > MOST * without
-            print(f"{program:9} {without:9.0f} {guarded:15.0f} {guarded / without:6.2f}{f'   more than {MOST:g} times' if guarded > MOST * without else ''}", flush=True)
+            for state in STATES:
+                without, guarded = (page(program, agent, state, options.warm, options.seconds) for agent in (None, options.agent.resolve()))
+                dear += guarded > MOST * without
+                print(f"{program:9} {state:9} {without:9.0f} {guarded:15.0f} {guarded / without:6.2f}{f'   more than {MOST:g} times' if guarded > MOST * without else ''}", flush=True)
     finally:
         docker("rm", "-f", f"{NAME}-stock", check=False)
         docker("network", "rm", NAME, check=False)

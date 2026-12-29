@@ -165,6 +165,7 @@ public final class BodyValues {
     int depth = 0;
     int length = text.length();
     StringBuilder scratch = new StringBuilder();
+    int escape = text.indexOf('\\'); // the first one that was not passed yet
     int i = 0;
     scan:
     while (i < length && !out.full()) {
@@ -196,10 +197,14 @@ public final class BodyValues {
           i++;
           break;
         case '"': {
-          int end = readString(text, i, scratch);
+          // Nearly every string goes on to the next quote. The platform finds that, and not a loop of ours: see Skim in core.
+          int quote = text.indexOf('"', i + 1);
+          if (escape >= 0 && escape < i) escape = text.indexOf('\\', i);
+          boolean isPlain = quote >= 0 && (escape < 0 || quote < escape);
+          int end = isPlain ? quote + 1 : readString(text, i, scratch);
           if (end < 0) break scan;
-          String value = scratch.toString();
-          if (scratch.length() > MAX_VALUE_CHARS) {
+          String value = isPlain ? text.substring(i + 1, Math.min(quote, i + 2 + MAX_VALUE_CHARS)) : scratch.toString();
+          if (value.length() > MAX_VALUE_CHARS) {
             value = value.substring(0, MAX_VALUE_CHARS);
             out.cut = true;
           }
