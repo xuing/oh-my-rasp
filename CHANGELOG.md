@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-29
+
 ### Added
 
 - **Install or remove OhMyRASP without restarting the JVM.** The `ohmyrasp` package now works as a shield for shirudo's `java-agent` package. Use shirudo from 18 December 2026 or later. When switching from a standalone installation, remove the old `-javaagent` entry before using shirudo's agent. After removal, `ohmyrasp.agent.state` reads `removed`.
