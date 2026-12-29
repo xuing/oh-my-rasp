@@ -610,7 +610,7 @@ These are about Java and stand in the [catalogue of CISA](https://www.cisa.gov/k
 | [The same operation is stopped in a test](#answer-card) | 179 | The product itself was not attacked here. The test makes the operation that the description names, with a request of the same form. |
 | [Stopped in one way and not in another](#answer-partly) | 11 | The reason says which way is left. |
 | [Only recorded](#answer-recorded) | 6 | The agent sees the operation and writes an event. It does not stop it, because ordinary use looks the same. |
-| [Not stopped](#answer-none) | 63 | The harm is done without an operation that somebody from outside decided, as far as the agent can tell. |
+| [Not stopped](#answer-none) | 64 | The harm is done without an operation that somebody from outside decided, as far as the agent can tell. |
 | [Not known](#answer-unknown) | 20 | What is public does not say enough about the operation. |
 
 <a id="answer-scenario"></a>
@@ -889,6 +889,7 @@ These are about Java and stand in the [catalogue of CISA](https://www.cisa.gov/k
 | Vulnerability | Product | Card | Why |
 |---|---|---|---|
 | CVE-2026-156441 | Quantum CatDV | [Nobody checks who asks, or what he may do](#who) | A page creates users without asking who wants them. |
+| CVE-2026-152654 | SonicWall SMA1000 Appliances | [Nobody checks who asks, or what he may do](#who) | An interface of the management console can be reached on a way that does not ask for a login. What it then does is what it is for. |
 | CVE-2026-136858 | JetBrains TeamCity | [Nobody checks who asks, or what he may do](#who) | Whoever says he is a known build agent is believed. |
 | CVE-2026-133146 | Ping Identity PingAM | [The login and the program read one path in two ways](#misread) | A new user gets a name that the product takes for one of its own. |
 | CVE-2026-105133 | AhsayCBS | [Nobody checks who asks, or what he may do](#who) | As far as known the product compares a password with something that it computes from a number of the client. |
