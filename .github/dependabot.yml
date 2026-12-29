@@ -25,7 +25,7 @@ updates:
     ignore:
       # The code @hey-api/openapi-ts 0.99.0 generates does not type-check against it.
       - dependency-name: "@tanstack/react-query"
-        versions: ["5.108.9"]
+        versions: ["5.108.9", "5.108.10"]
     groups:
       npm-compatible:
         patterns: ["*"]

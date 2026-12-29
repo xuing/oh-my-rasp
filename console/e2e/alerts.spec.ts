@@ -100,7 +100,8 @@ test("an open rule keeps its edits through another administrator's change, and a
     .getByRole("button", { name: t.alerts.deleteRule })
     .click();
   await expect(page.getByText(t.alerts.deleted(name))).toBeVisible();
-  await expect(sheet).toBeHidden();
+  // The confirmation has the name in its title as well, and both fade out at the same time.
+  await expect(sheet).toHaveCount(0);
   await expect(page.getByRole("dialog", { name: t.common.discardTitle })).toHaveCount(0);
   await expect(page).not.toHaveURL(/[?&]rule=/);
 });
