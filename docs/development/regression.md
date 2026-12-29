@@ -7,6 +7,10 @@ sends) as an observation, and it **judges** the observation: allow, record or bl
 That is what the regression is built on. Capturing needs a running JVM and takes minutes per program. Judging needs
 only the observation, so what real programs did is recorded once and judged again in seconds on every build.
 
+Use the [offline decision scorecard](../subsystems/quality-loop.md#compare-decisions-on-the-same-inputs) to compare
+two judgements on the same controls. It keeps record-only decisions separate from blocks and reports both
+recording-level coverage and the retention of individual reference blocks.
+
 ## The steps
 
 | Step | Runs | Takes | Shows | Cannot show |
@@ -83,7 +87,8 @@ have more than one witness. A comparison of two empty reports fails.
 - `java-agent/core/unnoticed.txt`: the breakages that nobody notices, under their reasons, with the ceiling
   `unnoticed_breakages`.
 - `java-agent/core/src/test/resources/refused.txt`: the queries that a phrase stops by chance, each with the phrase and
-  who sent it, with the ceiling `refused_phrases`. `phrases.txt` and `statements.txt` beside it hold what is tried.
+  who sent it, with the ceiling `refused_phrases`. Each dialect counts separately even when the query text is identical.
+  The default SQL dialect has no prefix. `phrases.txt` and `statements.txt` beside it hold what is tried.
 - `java-agent/acceptance/corpus/classes/<application>.txt`: the test classes the live check runs. An application
   without such a file runs its complete suite.
 - `java-agent/acceptance/corpus/seconds.tsv`: how long each application took to get ready, to run its chosen classes

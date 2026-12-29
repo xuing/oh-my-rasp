@@ -102,27 +102,17 @@ record Tokens(String text, Language language, List<Token> list) {
       // The program may go on with a name or a number that the part began.
       boolean value = token.kind == Kind.WORD || token.kind == Kind.NUMBER;
       if (!value && !part.covers(token.from, token.to)) return false;
-      switch (token.kind) {
-        case COMMENT -> {
-          return false;
-        }
+      if (token.kind == Kind.COMMENT) return false;
+      if (token.kind != Kind.SYMBOL) {
         // Two values in a row are a clause, unless the second one only says how to sort.
-        case WORD, NUMBER, LITERAL, TEXT -> {
-          if (before != null && before.kind != Kind.SYMBOL && !isOneOf(i, SORTS)) return false;
-        }
-        case SYMBOL -> {
-          char c = text.charAt(token.from);
-          if (c == '(') {
-            // A word before a parenthesis makes a call. When the program wrote it, this is the list that it asks for.
-            if (before != null && before.kind == Kind.WORD) return false;
-            depth++;
-          } else if (c == ')') {
-            if (--depth < 0) return false;
-          } else if (language == Language.LDAP || ",.+-*/%".indexOf(c) < 0) {
-            return false;
-          }
-        }
-      }
+        if (before != null && before.kind != Kind.SYMBOL && !isOneOf(i, SORTS)) return false;
+      } else if (is(i, '(')) {
+        // A word before a parenthesis makes a call.
+        if (before != null && before.kind == Kind.WORD) return false;
+        depth++;
+      } else if (is(i, ')')) {
+        if (--depth < 0) return false;
+      } else if (language == Language.LDAP || ",.+-*/%".indexOf(text.charAt(token.from)) < 0) return false;
       before = token;
     }
     return depth == 0;
@@ -192,29 +182,21 @@ record Tokens(String text, Language language, List<Token> list) {
     return Part.all(text);
   }
 
-  /** Whether the part closes what it opens, or only brackets behind it do. Those at its end may be the program's as well. */
-  boolean areClosedAtLast(Part part) {
+  /** A query must close its own brackets. An expression can share closing brackets with its enclosing text. */
+  boolean areClosed(Part part, boolean sharedEnd) {
     int depth = 0;
-    for (int i = at(part.from()); i < list.size() && (list.get(i).from < part.to() || depth > 0); i++) {
+    for (int i = at(part.from()); i < list.size() && (list.get(i).from < part.to() || sharedEnd && depth > 0); i++) {
       Token token = list.get(i);
-      // Behind him, and once he has closed more than he opened, there is only the end of what somebody began.
       boolean isEnd = depth < 0 || token.from >= part.to();
       if (isEnd ? bracket(token) != -1 && !is(i, ';') : !token.closed || !part.covers(token.from, token.to)) return false;
       depth += bracket(token);
+      if (!sharedEnd && depth < 0) return false;
     }
     return depth <= 0;
   }
 
-  /** Whether everything that is opened in the part is closed there, and nothing else. */
   boolean areClosed(Part part) {
-    int depth = 0;
-    for (int i : in(part)) {
-      Token token = list.get(i);
-      if (!token.closed || !part.covers(token.from, token.to)) return false;
-      depth += bracket(token);
-      if (depth < 0) return false;
-    }
-    return depth == 0;
+    return areClosed(part, false);
   }
 
   /** Whether a sign or a line in the part ends a statement or an argument, and not only one within brackets. */

@@ -69,11 +69,19 @@ final class Recording {
   }
 
   /** Calls {@code each} for every line, up to where a process that was killed stopped writing. */
-  @SuppressWarnings("unchecked")
   static void read(Path file, Consumer<Line> each) throws IOException {
-    try (var lines = new BufferedReader(new InputStreamReader(open(file), StandardCharsets.UTF_8), 1 << 16)) {
+    read(file, each, false);
+  }
+
+  /** A finished corpus must not lose a tail in the way a live recorder can. */
+  @SuppressWarnings("unchecked")
+  static void read(Path file, Consumer<Line> each, boolean complete) throws IOException {
+    try (var lines = new BufferedReader(new InputStreamReader(open(file, complete), StandardCharsets.UTF_8), 1 << 16)) {
       for (String line; (line = lines.readLine()) != null; ) {
-        if (!line.endsWith("}")) return;
+        if (!line.endsWith("}")) {
+          if (complete) throw new IOException("incomplete recording: " + file);
+          return;
+        }
         Map<String, Object> json = parse(line);
         if (json.get("request") instanceof Map<?, ?> request && request.containsKey("inputs")) keepWhatWasSent((Map<String, Object>) request);
         each.accept(new Line(json));
@@ -115,12 +123,14 @@ final class Recording {
     return (Map<String, Object>) new Json(line).value();
   }
 
-  private static InputStream open(Path file) throws IOException {
+  private static InputStream open(Path file, boolean complete) throws IOException {
     var in = new BufferedInputStream(Files.newInputStream(file), 1 << 16);
     in.mark(2);
     boolean packed = in.read() == 0x1f && in.read() == 0x8b;
     in.reset();
-    return packed ? untilItBreaksOff(new GZIPInputStream(in, 1 << 16)) : in;
+    if (!packed) return in;
+    var stream = new GZIPInputStream(in, 1 << 16);
+    return complete ? stream : untilItBreaksOff(stream);
   }
 
   /**

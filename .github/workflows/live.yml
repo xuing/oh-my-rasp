@@ -202,6 +202,7 @@ jobs:
           path: |
             java-agent/logs/**/events.jsonl
             java-agent/logs/**/container.log
+            java-agent/logs/**/*java-version*
             java-agent/logs/**/hs_err*.log
           if-no-files-found: ignore
           retention-days: 7

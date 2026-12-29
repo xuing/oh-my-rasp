@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.BiConsumer;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -26,23 +27,43 @@ class PhrasesTest {
   /** They are read once, because the mutation check runs this for many breakages. */
   private static Set<Query> queries;
 
-  @Test
-  void aPhraseStopsNoQueryThatTheProgramMakesAnyway() throws IOException {
+  record Example(String phrase, Request.Caller caller, Query query) {
+    String description() {
+      String dialect = query.language() == Language.SQL ? "" : query.language() + " | ";
+      return phrase + " | " + caller + " | " + dialect + inOneLine(query.text());
+    }
+  }
+
+  static Verdict judge(Query query, Index sent, Request.Caller caller) {
+    var request = new Typed.Search(sent, caller);
+    return Judge.judge(new Observation.Known(query, List.of(), Set.of(), request, null, List.of(), List.of(), false));
+  }
+
+  static void judgeEach(BiConsumer<Example, Verdict> result) throws IOException {
     List<String> phrases = lines("phrases.txt");
+    if (phrases.isEmpty() || queries().isEmpty()) throw new IOException("empty query comparison");
+    if (new LinkedHashSet<>(phrases).size() != phrases.size()) throw new IOException("duplicate search phrase");
     List<Index> sent = phrases.stream().map(Typed::search).toList();
-    // Each refusal as the list names it, and the piece of the query that was taken for the phrase.
-    var refused = new TreeMap<String, String>();
     for (Query query : queries()) {
       for (int i = 0; i < sent.size(); i++) {
-        // Nobody is asked for more than a stranger.
         for (Request.Caller caller : List.of(Request.Caller.STRANGER, Request.Caller.NOT_KNOWN)) {
-          Verdict verdict = Judge.judge(new Observation.Known(query, List.of(), Set.of(), new Typed.Search(sent.get(i), caller), null, List.of(), List.of(), false));
-          if (verdict.action() != Action.BLOCK) break;
-          refused.put(phrases.get(i) + " | " + caller + " | " + inOneLine(query.text()), verdict.part());
+          result.accept(new Example(phrases.get(i), caller, query), judge(query, sent.get(i), caller));
         }
       }
     }
-    Set<String> known = new LinkedHashSet<>(lines("refused.txt"));
+  }
+
+  @Test
+  void aPhraseStopsNoQueryThatTheProgramMakesAnyway() throws IOException {
+    var refused = new TreeMap<String, String>();
+    judgeEach((example, verdict) -> {
+      if (verdict.action() == Action.BLOCK && refused.putIfAbsent(example.description(), verdict.part()) != null) {
+        throw new AssertionError("Two different refusals have the same description: " + example.description());
+      }
+    });
+    List<String> listed = lines("refused.txt");
+    Set<String> known = new LinkedHashSet<>(listed);
+    assertEquals(listed.size(), known.size(), "duplicate refusal");
     var more = new TreeSet<>(refused.keySet());
     more.removeAll(known);
     known.removeAll(refused.keySet());
@@ -55,8 +76,12 @@ class PhrasesTest {
     if (queries != null) return queries;
     var found = new LinkedHashSet<Query>();
     for (Path file : Mutation.recordings(Path.of("..", "corpus"))) Recording.read(file, line -> { if (line.operation() instanceof Query query) found.add(query); });
-    for (String line : lines("statements.txt")) found.add(new Query(line.replace("\\n", "\n").replace("\\t", "\t"), Language.SQL));
+    found.addAll(statements());
     return queries = found;
+  }
+
+  static List<Query> statements() throws IOException {
+    return lines("statements.txt").stream().map(line -> new Query(line.replace("\\n", "\n").replace("\\t", "\t"), Language.SQL)).toList();
   }
 
   static List<String> lines(String resource) throws IOException {
