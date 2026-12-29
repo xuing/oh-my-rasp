@@ -41,6 +41,8 @@ else:
     from report_observations import attach
 
 ROOT = Path(__file__).resolve().parent.parent
+# What `docker run` ends with when it did not start the container. No script of ours ends with it by itself.
+DOCKER_FAILED = 125
 # What Docker says when a registry, or the way to it, failed.
 REGISTRY_FAILED = re.compile(r"unexpected status from \w+ request to https://\S+: 5\d\d|received unexpected HTTP status: 5\d\d|TLS handshake timeout|Client\.Timeout exceeded")
 VULHUB_SCRIPTS_DIR = ROOT / "java-agent" / "acceptance" / "vulhub"
@@ -582,9 +584,11 @@ def prebuild_agent_jar(gradle_home: Path) -> None:
     subprocess.run(["bash", "-c", cmd], cwd=ROOT, env=env, check=True)
 
 
-def registry_failed(log_file: Path) -> bool:
-    """Whether the script ended because a registry of images had a failure of its own. Then nothing was attacked yet."""
-    return bool(REGISTRY_FAILED.search(log_file.read_text(encoding="utf-8", errors="replace")[-6000:]))
+def docker_failed(exit_code: int, log_file: Path) -> bool:
+    """Whether the script ended because Docker did not start a container, as when a registry has a failure of its own.
+
+    That says nothing about the agent. Many scripts send what Docker says to a file of theirs, so its exit code has to do."""
+    return exit_code == DOCKER_FAILED or bool(REGISTRY_FAILED.search(log_file.read_text(encoding="utf-8", errors="replace")[-6000:]))
 
 
 def _terminate_process_group(proc: subprocess.Popen) -> None:
@@ -745,9 +749,9 @@ def run_single_target(
                         rc = 124
                         status = "timeout"
                         err = f"timed out after {timeout_sec}s"
-                if status != "failed" or wait is None or not registry_failed(log_file):
+                if status != "failed" or wait is None or not docker_failed(rc, log_file):
                     break
-                print(f"[vulhub] a registry did not hand out an image; {rel_script} runs again in {wait} s", file=sys.stderr)
+                print(f"[vulhub] Docker did not start a container; {rel_script} runs again in {wait} s", file=sys.stderr)
                 time.sleep(wait)
     except KeyboardInterrupt:
         interrupted = True

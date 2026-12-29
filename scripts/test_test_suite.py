@@ -1,10 +1,13 @@
 """Unit tests for scripts/vulhub_runner.py and scripts/test-suite.py."""
+import contextlib
 import importlib.util
+import io
 import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS_DIR))
@@ -188,6 +191,20 @@ class VulhubRunnerTest(unittest.TestCase):
         ):
             self.assertEqual(vulhub_runner.target_jdk(script), jdk)
         self.assertIn("java21", vulhub_runner.infer_script_tags("dataease/32966-java21.sh", ""))
+
+    def test_only_a_container_that_docker_did_not_start_is_tried_again(self):
+        """An attack that got through is never tried again. What Docker says may have gone to a file of the script."""
+        for ending, runs, status in (("exit 125", 3, "failed"), ('[ "$(wc -l < "$count")" -ge 2 ] || exit 125', 2, "passed"),
+                                     ("echo net/http: TLS handshake timeout; exit 1", 3, "failed"), ("echo the attack got through; exit 1", 1, "failed")):
+            with self.subTest(ending=ending), tempfile.TemporaryDirectory() as work:
+                work = Path(work)
+                (work / "scripts").mkdir()
+                (work / "scripts" / "shop.sh").write_text(f"count={work}/count; echo run >> \"$count\"; {ending}\n")
+                with mock.patch.object(vulhub_runner, "VULHUB_SCRIPTS_DIR", work / "scripts"), mock.patch.object(vulhub_runner.time, "sleep"), \
+                        mock.patch.object(vulhub_runner, "docker_image_tags", return_value=set()), contextlib.redirect_stderr(io.StringIO()):
+                    result = vulhub_runner.run_single_target("shop.sh", cache_dir=work, run_dir=work, min_root_free_gb=0, timeout_sec=60,
+                                                             archive_images=False, keep_images=True)
+                self.assertEqual((runs, status), (len((work / "count").read_text().splitlines()), result.status))
 
     def test_status_cli_and_tag_filtering(self):
         with tempfile.TemporaryDirectory() as tmp:
