@@ -28,8 +28,6 @@ final class Skim {
   /** Among these are the few that become a letter of ours in the other case. */
   private static final int CASED = 1 << 9;
   private static final String CASES = "\u0130i\u0131i\u017Fs\u212Ak";
-  /** The signs that people in East Asia write all the time, each with ours. They end a word, and mean nothing else. */
-  private static final String SIGNS = "\u3002.\u3001,\u300C(\u300D)\uFF0C,\uFF1A:\uFF1F?\uFF01!\uFF08(\uFF09)";
   private static final int BLOCK = 256;
   /** Where the characters of each block of 256 stand in the tables, and which bits of one say where. Most blocks have one place for all. */
   private static final int[] ROWS = new int[BLOCK];
@@ -63,11 +61,13 @@ final class Skim {
       BITS[first >> 8] = BLOCK - 1;
       row += BLOCK;
     }
-    for (int i = 0; i < SIGNS.length(); i += 2) {
-      char sign = SIGNS.charAt(i);
+    // The signs that people in East Asia write all the time, each with ours. They end a word, and mean nothing else.
+    String signs = "\u3002.\u3001,\u300C(\u300D)\uFF0C,\uFF1A:\uFF1F?\uFF01!\uFF08(\uFF09)";
+    for (int i = 0; i < signs.length(); i += 2) {
+      char sign = signs.charAt(i);
       int place = ROWS[sign >> 8] + (sign & BLOCK - 1);
       KINDS[place] = END;
-      FOLDED[place] = SIGNS.charAt(i + 1);
+      FOLDED[place] = signs.charAt(i + 1);
     }
   }
 
