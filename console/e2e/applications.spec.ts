@@ -180,6 +180,7 @@ test("a rotation someone else made unseen is refused, replaces nothing, and asks
   await expect(page.getByRole("dialog", { name: t.appSettings.rotatedTitle })).toHaveCount(0);
 
   await confirmation.getByRole("button", { name: t.common.cancel }).click();
+  await expect(confirmation).toHaveCount(0);
   await page.getByRole("button", { name: t.appSettings.rotate }).click();
   const again = page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname.endsWith("/secret/rotate"));
   await confirmation.getByRole("button", { name: t.appSettings.rotate }).click();
@@ -222,6 +223,7 @@ test("leaving while a new secret is on its way or on screen asks first, and stay
   await page.goBack();
   await expect(asked).toBeVisible();
   await asked.getByRole("button", { name: t.common.cancel }).click();
+  await expect(asked).toHaveCount(0);
   await expect(rotated.getByRole("textbox", { name: t.applications.secret })).toHaveValue(secret);
 
   await rotated.getByRole("button", { name: t.common.close, exact: true }).click();
