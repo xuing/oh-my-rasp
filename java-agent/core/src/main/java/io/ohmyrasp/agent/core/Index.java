@@ -724,12 +724,24 @@ public final class Index {
 
   /** {@code text} in one case, and with one kind of slash, because Windows takes both. Every character stays where it is. */
   static String fold(String text) {
-    int same = 0;
-    while (same < text.length() && fold(text.charAt(same)) == text.charAt(same)) same++;
-    if (same == text.length()) return text;
+    // The first loop has no branch: see Skim.
     char[] folded = text.toCharArray();
-    for (int i = same; i < folded.length; i++) folded[i] = fold(folded[i]);
-    return new String(folded);
+    int others = 0;
+    int changed = 0;
+    for (int i = 0; i < folded.length; i++) {
+      int c = folded[i];
+      int other = FOLDED.length - 1 - c >> 31;
+      int letter = FOLDED[c & ~other] | c & other;
+      others |= other;
+      changed |= letter ^ c;
+      folded[i] = (char) letter;
+    }
+    for (int i = 0; others != 0 && i < folded.length; i++) {
+      char letter = fold(folded[i]);
+      changed |= letter ^ folded[i];
+      folded[i] = letter;
+    }
+    return changed == 0 ? text : new String(folded);
   }
 
   static char fold(char c) {

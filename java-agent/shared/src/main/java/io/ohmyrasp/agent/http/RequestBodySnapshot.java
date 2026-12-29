@@ -67,16 +67,17 @@ public final class RequestBodySnapshot {
    */
   public byte[] bytes() {
     if (isOnlyText || kind == RequestBody.MULTIPART) return NO_BYTES;
-    boolean isText = true;
-    boolean isWide = false;
-    for (int i = 0; i < text.length(); i++) {
-      isText &= text.charAt(i) >= '\t';
-      isWide |= text.charAt(i) > 0xFF;
+    // Every request comes by here, and a branch or a call for each letter costs a server that has just started a lot: see Skim in core.
+    int all = 0;
+    int strange = 0;
+    for (char c : text.toCharArray()) {
+      all |= c;
+      strange |= c - '\t';
     }
-    isOnlyText = isText;
-    if (isText) return NO_BYTES;
+    isOnlyText = strange >= 0;
+    if (isOnlyText) return NO_BYTES;
     // What is no UTF-8 was read with a letter for each byte: see BodyText.
-    return text.getBytes(isWide ? StandardCharsets.UTF_8 : StandardCharsets.ISO_8859_1);
+    return text.getBytes(all > 0xFF ? StandardCharsets.UTF_8 : StandardCharsets.ISO_8859_1);
   }
 
   /** How many records into the request this state was taken; a later state has a larger number. */
