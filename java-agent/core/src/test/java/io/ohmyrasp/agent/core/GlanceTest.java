@@ -517,14 +517,14 @@ class GlanceTest {
   }
 
   private static boolean quickly(String text, String name) {
-    return Glance.mayHave(text, name, new Budget(8L * text.length()));
+    return new Skim(text, new Budget(8L * text.length())).mayHave(name);
   }
 
   /** The first questions get their answer from the texts. Whoever asks more gets it from the words. */
   @Test
   void textsAreReadWhenMuchIsAsked() {
     Glance glance = ordinary(Glance.For.WORDS);
-    for (String other : List.of("select", "merge")) assertFalse(glance.mayName(other) || glance.unread.isEmpty(), other);
+    for (int i = 0; i < 32; i++) assertFalse(glance.mayName("merge") || glance.unread.isEmpty());
     assertFalse(glance.mayName("delete"));
     assertTrue(glance.unread.isEmpty());
     // Where the text may say so, it is read at once. So it is for an address in numbers.
@@ -564,6 +564,14 @@ class GlanceTest {
         for (Glance.For sought : Glance.For.values()) assertTimeoutPreemptively(Duration.ofSeconds(4), () -> read(sought, place, text), again + " in " + place + " for " + sought);
       }
     }
+  }
+
+  /** Nor is one that is shorter, or that has the same letters elsewhere. Nothing is a letter, too. */
+  @Test
+  void eachTextHasANumberOfItsOwn() {
+    List<String> texts = List.of("", "\0", "\0\0", "\0\0\0\0", "\0\0\0\0\0", "a", "a\0", "\0a", "a\0\0\0", "abcd", "bacd", "acbd", "abdc", "abcde", "abcdef", "abcdefgh", "efghabcd", "abcdefgi");
+    assertEquals(texts.size(), texts.stream().map(Hash::certain).distinct().count());
+    for (String text : texts) assertEquals(Hash.certain(text), Hash.certain(new StringBuilder(text).toString()));
   }
 
   /** Of two long texts the sums can be the same whatever the base is, as with this sequence and its mirror image. The headers are not taken for each other. */

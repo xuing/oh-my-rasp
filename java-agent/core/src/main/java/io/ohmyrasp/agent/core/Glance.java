@@ -51,12 +51,29 @@ public final class Glance implements Taker {
   private record Others(Glance glance, long mark) {}
 
   /** A text of which nobody has needed the words yet. */
-  record Unread(String place, String text, long mark) {}
+  static final class Unread {
+    private final String place;
+    private final String text;
+    private final long mark;
+    private Skim skim;
+
+    Unread(String place, String text, long mark) {
+      this.place = place;
+      this.text = text;
+      this.mark = mark;
+    }
+
+    /** Whether the name may be in it. All that is worked out for the first question serves the others as well. */
+    boolean mayHave(String name) {
+      if (skim == null) skim = new Skim(text, new Budget(FORMS / 2L * text.length()));
+      return skim.mayHave(name);
+    }
+  }
 
   /** The first and the last letter of the alphabets of which none stands for a letter of ours, whatever else it is. */
-  private static final String ALPHABETS = "\u00C0\u00FF\u0386\u1CFF\u3041\u318F\u3400\u9FFF\uAC00\uD7A3";
-  /** So many questions, two for each name, are answered by a quick look. It takes half as long as to read the texts. */
-  private static final int FEW = 1 << 2;
+  private static final String ALPHABETS = "\0\u007F\u00C0\u00FF\u0386\u1CFF\u3041\u318F\u3400\u9FFF\uAC00\uD7A3";
+  /** So many questions are answered by a quick look. To read the texts takes longer than all of them. */
+  private static final int FEW = 1 << 6;
 
   private final For sought;
   private final int most;
@@ -203,68 +220,28 @@ public final class Glance implements Taker {
     // An address in numbers may be written in other ways.
     boolean isQuick = address == null && ++asked <= FEW;
     for (int i = unread.size() - 1; i >= 0 && !isHidden; i--) {
-      if (!isQuick || unread.get(i).mark == mark && mayHave(unread.get(i).text, name, new Budget(FORMS / 2L * unread.get(i).text.length()))) read(unread.remove(i));
+      if (!isQuick || unread.get(i).mark == mark && unread.get(i).mayHave(name)) read(unread.remove(i));
     }
     return isHidden || has(hash(name) ^ mark) || address != null && (hasGroups || has(hash(address) ^ mark));
   }
 
-  /**
-   * Whether the text may have the name in it. A quick look says so as well where a letter may be written in another way, or when it
-   * would take too long: very many texts may be packed in one.
-   */
-  static boolean mayHave(String text, String name, Budget steps) {
-    if (!steps.spend(text.length())) return true;
-    int kinds = 0;
-    for (int at = 0, end = 0; at < text.length(); at++) {
-      char c = text.charAt(at);
-      int kind = c < 128 ? Sign.OF[c] : Sign.FOREIGN;
-      kinds |= kind;
-      if (kind == Sign.FOREIGN && mayBeLetter(c)) return true;
-      if ((kind & (Sign.AMPERSAND | Sign.BACKSLASH)) != 0 && isWritten(text, at) || (kind & Sign.MARKUP) != 0 && text.startsWith("<![CDATA[", at)) return true;
-      if (Index.fold(c) == name.charAt(0) && begins(text, at, name)) return true;
-      if (at < end || !InBase64.isLetter(c)) continue;
-      end = InBase64.end(text, at);
-      if (mayUnpack(text, at, end, name, steps)) return true;
-    }
-    String decoded = (kinds & Sign.PERCENT) != 0 ? Decoded.percent(text) : text;
-    String unquoted = (kinds & Sign.BACKSLASH) != 0 ? Written.unquoted(text, 0, text.length(), '\uFFFF') : text;
-    return !decoded.equals(text) && mayHave(decoded, name, steps) || !unquoted.equals(text) && mayHave(unquoted, name, steps);
+  /** The text with the letters and signs that a machine takes for those in it. */
+  static String compatible(String text) {
+    return Normalizer.normalize(text, Normalizer.Form.NFKC).replace('\u3002', '.');
   }
 
-  /** Whether some other letter than itself may be meant by it. */
+  /** Whether something else than itself may be meant by it. */
   static boolean mayBeLetter(char c) {
     for (int i = 0; i < ALPHABETS.length(); i += 2) if (c >= ALPHABETS.charAt(i) && c <= ALPHABETS.charAt(i + 1)) return false;
     return true;
   }
 
   /** Whether a letter or a sign may be written there by the ampersand or the backslash at {@code at}, as in {@code &#97;} but not in {@code \n}. */
-  private static boolean isWritten(String text, int at) {
+  static boolean isWritten(String text, int at) {
     int end = at + 1;
     while (end < text.length() && isInWord(text.charAt(end))) end++;
     if (text.charAt(at) == '&') return end < text.length() && (text.charAt(end) == ';' || text.charAt(end) == '#');
     return end > at + 1 && "nrtbf".indexOf(text.charAt(at + 1)) < 0;
-  }
-
-  /** Whether the name stands there, when nobody writes the quotes in it. */
-  private static boolean begins(String text, int from, String name) {
-    int at = from;
-    for (int i = 0; i < name.length(); i++, at++) {
-      while (at < text.length() && (text.charAt(at) == '"' || text.charAt(at) == '\'')) at++;
-      if (at == text.length() || Index.fold(text.charAt(at)) != name.charAt(i)) return false;
-    }
-    return true;
-  }
-
-  /** Whether the letters from one of them on may say so in Base64, or it takes too long to tell. */
-  private static boolean mayUnpack(String text, int from, int end, String name, Budget steps) {
-    for (int at = from; !InBase64.isTooShort(text, at, end); at++) {
-      if (!InBase64.begins(text, at)) continue;
-      var packed = new InBase64(text, at, end);
-      List<String> texts = packed.mayBeText() ? packed.texts() : List.of();
-      if (!steps.spend(packed.size()) || texts == null) return true;
-      for (String plain : texts) if (mayHave(plain, name, steps)) return true;
-    }
-    return false;
   }
 
   /** Whether {@code text} may stand there. What it begins and ends with may be a piece of a longer word. */
@@ -318,7 +295,7 @@ public final class Glance implements Taker {
     if ((kinds & Sign.AMPERSAND) != 0) decode(place, text, Decoded.entities(text), decoded);
     if ((kinds & Sign.JOINS) != 0) join(place, text, decoded);
     if ((kinds & Sign.MARKUP) != 0 && text.contains(NEXT_PART)) decode(place, text, text.replace(NEXT_PART, ""), decoded);
-    if ((kinds & Sign.FOREIGN) != 0) decode(place, text, Normalizer.normalize(text, Normalizer.Form.NFKC).replace('\u3002', '.'), decoded);
+    if ((kinds & Sign.FOREIGN) != 0) decode(place, text, compatible(text), decoded);
     unpack(place, text, decoded);
   }
 

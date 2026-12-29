@@ -1,15 +1,18 @@
 package io.ohmyrasp.agent.hook;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import example.Program;
 import io.ohmyrasp.agent.fake.FakeRequest;
+import java.util.Map;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -129,6 +132,20 @@ class KnownVulnerabilitiesTest extends ProgramTest {
       missing.removeIf(known -> known.contains(cells[0]));
     }
     assertEquals(Set.of(), missing);
+  }
+
+  private static KnownVulnerabilities.Mark mark(String says) {
+    return KnownVulnerabilities.Mark.of("page", Pattern.compile(says, Pattern.CASE_INSENSITIVE | Pattern.DOTALL));
+  }
+
+  /** The letters with which something begins are only taken for that where nothing else may stand in their place. */
+  @Test
+  void whatBeginsInAnotherWayIsAskedInFull() {
+    Map<String, String> beginnings = Map.of("/app/rest/.+", "/app/rest/", "name\\..+", "name", "POST", "POST", "/api/(a|b)", "/api/", "1|true", "", "ab?c", "", "a(b(c|d))e|f", "", ".*x", "", "", "");
+    beginnings.forEach((says, begins) -> assertEquals(begins, mark(says).begins(), says));
+    for (String value : List.of("1", "TRUE")) assertTrue(mark("1|true").isIn(place -> List.of("no", value)));
+    assertTrue(mark("/App/.+").isIn(place -> List.of("/aPP/x")));
+    assertFalse(mark("/app/.+").isIn(place -> List.of("/app/", "x/app/x")));
   }
 
   /** A client may repeat whatever a line looks for. */

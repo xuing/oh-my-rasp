@@ -48,8 +48,13 @@ final class InBase64 {
   /** Where the letters end that begin at {@code from} or go on there. An equals sign stands only behind the last one. */
   static int end(String text, int from) {
     int end = from;
-    while (end < text.length() && (text.charAt(end) <= ' ' || text.charAt(end) < 128 && VALUES[text.charAt(end)] >= 0)) end++;
+    while (end < text.length() && goesOn(text.charAt(end))) end++;
     return end;
+  }
+
+  /** Whether it may stand between two letters. */
+  static boolean goesOn(char c) {
+    return c <= ' ' || c < 128 && VALUES[c] >= 0;
   }
 
   static boolean isLetter(char c) {
