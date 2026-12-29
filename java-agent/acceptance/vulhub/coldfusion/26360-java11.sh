@@ -124,8 +124,8 @@ send_metadata_lfi() {
 }
 
 response_contains_environment() {
-  local file="$1"
-  tr '\000' '\n' < "$file" | grep -Fq 'USER=cfuser'
+  # Not through a pipe: grep leaves at the first match, and pipefail would make the end of the writer the answer.
+  grep -aFq 'USER=cfuser' "$1"
 }
 
 assert_protected_startup_quiet() {
@@ -141,13 +141,8 @@ run_baseline() {
   wait_for_coldfusion "$baseline_name" "$baseline_port" "$baseline_dir"
 
   local status
-  # Right after the start ColdFusion sometimes only says that the method is not there.
-  for _ in $(seq 1 10); do
-    status="$(send_metadata_lfi "$baseline_port" "${baseline_dir}/environ.response")"
-    printf 'baseline_lfi_status=%s\n' "$status" >> "${baseline_dir}/attempts.log"
-    if response_contains_environment "${baseline_dir}/environ.response"; then break; fi
-    sleep 2
-  done
+  status="$(send_metadata_lfi "$baseline_port" "${baseline_dir}/environ.response")"
+  printf 'baseline_lfi_status=%s\n' "$status" >> "${baseline_dir}/attempts.log"
   if ! response_contains_environment "${baseline_dir}/environ.response"; then
     cat "${baseline_dir}/environ.response" >&2 || true
     echo "baseline ColdFusion CVE-2023-26360 did not disclose /proc/self/environ" >&2
