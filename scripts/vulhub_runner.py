@@ -44,7 +44,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # What `docker run` ends with when it did not start the container. No script of ours ends with it by itself.
 DOCKER_FAILED = 125
 # What Docker says when a registry, or the way to it, failed.
-REGISTRY_FAILED = re.compile(r"unexpected status from \w+ request to https://\S+: 5\d\d|received unexpected HTTP status: 5\d\d|TLS handshake timeout|Client\.Timeout exceeded")
+REGISTRY_FAILED = re.compile(r"unexpected status from \w+ request to https://\S+: 5\d\d|received unexpected HTTP status: 5\d\d|TLS handshake timeout|Client\.Timeout exceeded|failed to copy: (?:read tcp|httpReadSeeker)")
 VULHUB_SCRIPTS_DIR = ROOT / "java-agent" / "acceptance" / "vulhub"
 
 # Curated 5-target smoke suite (~3-5 min): Java 8/11/17 across RCE, Deser/JNDI, SQLi, FileWrite, PathTraversal.

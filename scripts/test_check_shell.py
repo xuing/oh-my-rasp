@@ -30,6 +30,13 @@ class CheckShellTest(unittest.TestCase):
             with self.subTest(statement=statement):
                 self.assertEqual([], check_shell.problems(statement))
 
+    def test_whoever_starts_a_listener_waits_for_it(self):
+        """2026-12-30: the attack on h2database/42392 came first, and was refused by a port on which nobody listened yet."""
+        starts = "start_listener() {\n  python3 -u - \"$1\" <<'PY' &\nsock.listen(1)\nPY\n%s}\n"
+        self.assertTrue(check_shell.races(starts % ""))
+        self.assertFalse(check_shell.races(starts % '  ohmyrasp_listening "$1"\n'))
+        self.assertFalse(check_shell.races("docker run -d image \\\n    python -c 's.listen(5)'\n"))
+
     def test_only_what_may_run_with_pipefail_counts(self):
         with tempfile.TemporaryDirectory() as work:
             for name, text, expected in (

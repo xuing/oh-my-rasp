@@ -7,6 +7,8 @@ cd "$(dirname "$0")/../../.."
 source acceptance/lib/agent-build.sh
 # shellcheck source=acceptance/lib/events.sh
 source acceptance/lib/events.sh
+# shellcheck source=acceptance/lib/containers.sh
+source acceptance/lib/containers.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 
 ohmyrasp_build :agents:all:agentAllJar
@@ -82,6 +84,7 @@ except Exception as exc:
 finally:
     sock.close()
 PY
+  ohmyrasp_listening "$port"
 }
 
 payload_1224() {

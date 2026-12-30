@@ -476,11 +476,16 @@ def attacks(spec: str, cache: Path, more: list[str]) -> tuple[list[str], bool]:
 
 
 def attacks_done(reports: Path) -> tuple[list[str], bool]:
-    """Whether the reports of all shards together say of every attack scenario that it was stopped. A share that leaves one out is no failure of its own."""
+    """Whether the reports of all shards together say of every attack scenario that it was stopped. A share that leaves one out is no failure of its own.
+    When a shard ran again, what it said last counts. The number of the attempt stands in the name of its report."""
     said: dict[str, set[str]] = {}
+    attempts: dict[int, dict[str, set[str]]] = {}
     for report in reports.rglob("summary.json"):
+        attempt = re.search(r"-attempt-(\d+)", str(report.relative_to(reports)))
         for result in json.loads(report.read_text())["results"]:
-            said.setdefault(result["script"], set()).add(result["status"])
+            attempts.setdefault(int(attempt[1]) if attempt else 1, {}).setdefault(result["script"], set()).add(result["status"])
+    for _, results in sorted(attempts.items()):
+        said.update(results)
     wanted = set(vulhub_runner.discover_scripts(skip_legacy=True))
     missing = sorted(wanted - said.keys())
     other = sorted(f"{script} ({', '.join(sorted(status))})" for script, status in said.items() if status != {"passed"})

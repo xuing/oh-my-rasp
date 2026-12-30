@@ -12,6 +12,7 @@ import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -20,6 +21,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -64,21 +66,30 @@ final class Settings {
   /** What Spring read from every kind of source, one for each application, with the references between them resolved. */
   static final List<WeakReference<Object>> ENVIRONMENTS = new CopyOnWriteArrayList<>();
   static volatile Settings last;
+  /** How often the program was told more. Also the lock of whoever takes apart what it was told. */
+  private static final AtomicInteger CHANGES = new AtomicInteger();
+
+  /** One text that the program was told, and how it is called. A file is one text without a name. */
+  private record Told(String name, String value) {}
 
   private final long at = System.currentTimeMillis();
+  private final int changes;
   private final Set<String> places = new LinkedHashSet<>();
   /** Every server in there whose port is known, as a connection to it. */
   private final Set<Connect> servers = new HashSet<>();
   private final Set<String> secrets = new HashSet<>();
 
-  private Settings() {
-    forEach((name, value) -> {
-      if (name != null && NEIGHBOUR.matcher(name).find()) return;
+  private Settings(List<Told> told, int changes) {
+    this.changes = changes;
+    for (Told each : told) {
+      String name = each.name;
+      String value = each.value;
+      if (name != null && NEIGHBOUR.matcher(name).find()) continue;
       addPlaces(value, places, servers);
       // The whole list of the directories with programs, too, as whoever starts another program hands it on.
       if (name != null && isPlace(value)) places.add(value);
       addSecrets(name, value, secrets);
-    });
+    }
     // A program may start another of its own kind.
     places.add(System.getProperty("java.home") + "/bin/java");
     // Whoever says "/srv/shop/" says no more than the program does with "/srv/shop".
@@ -86,12 +97,21 @@ final class Settings {
   }
 
   private static Settings now() {
+    int changes = CHANGES.get();
     Settings known = last;
+    if (known != null && known.changes < changes) known = null;
     if (known != null && System.currentTimeMillis() - known.at <= FRESH) return known;
     // While one thread looks, the others go on with what was known.
     if (known != null && !LOOKING.compareAndSet(false, true)) return known;
     try {
-      return last = new Settings();
+      // This asks objects of the program, so nobody may hold a lock of ours.
+      List<Told> told = new ArrayList<>();
+      forEach((name, value) -> told.add(new Told(name, value)));
+      // To take it apart is long work, and the first requests all need it at once. So one does it, and the others wait.
+      synchronized (CHANGES) {
+        Settings done = last;
+        return done != null && done != known && done.changes >= changes ? done : (last = new Settings(told, changes));
+      }
     } finally {
       LOOKING.set(false);
     }
@@ -125,7 +145,7 @@ final class Settings {
     for (WeakReference<Object> each : ENVIRONMENTS) if (each.get() == environment) return;
     ENVIRONMENTS.removeIf(each -> each.get() == null);
     ENVIRONMENTS.add(new WeakReference<>(environment));
-    last = null;
+    CHANGES.incrementAndGet();
   }
 
   /** Adds {@code value} when its name says that it is a secret, or those in a whole file when {@code name} is null. */
@@ -166,7 +186,7 @@ final class Settings {
 
   /** The program opens {@code file}, and no request asked for it. */
   static void opened(String file) {
-    if (READ.size() < MOST_FILES && isConfiguration(file) && Keeping.path(file) instanceof Path path && READ.add(path)) last = null;
+    if (READ.size() < MOST_FILES && isConfiguration(file) && Keeping.path(file) instanceof Path path && READ.add(path)) CHANGES.incrementAndGet();
   }
 
   static boolean hasRead(Path file) {

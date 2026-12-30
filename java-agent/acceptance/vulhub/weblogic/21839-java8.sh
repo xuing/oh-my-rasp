@@ -90,6 +90,7 @@ finally:
     sock.close()
 ' "$port" "$marker" > "$output" 2>&1 &
   listener_pid="$!"
+  ohmyrasp_listening "$port"
 }
 
 wait_listener() {

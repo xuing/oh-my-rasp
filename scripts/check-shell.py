@@ -13,6 +13,9 @@ took a leak for none that way. So no pipe may end in grep -q, grep -m, head, or 
     [[ "$(curl -s "$url")" == ok ]]            # all of a short answer
     sed -n '/id=/{s/.*id=//p;q}' file          # the first line that matches
 
+It also fails where a script starts a listener on this machine and does not wait for it with `ohmyrasp_listening "$port"`: an attack that
+comes before is refused, and the scenario fails or, worse, takes the refusal for a block.
+
 A script counts when it sets pipefail, and so does a library, because whoever sources it may. The steps of the workflows
 that set it count as well.
 
@@ -107,6 +110,11 @@ def problems(text: str) -> list[tuple[int, str]]:
     return found
 
 
+def races(text: str) -> bool:
+    """Whether a script starts a listener of its own on this machine and goes on before it listens."""
+    return ".listen(" in text and bool(re.search(r"^\s*python3 -u ", text, re.M)) and "ohmyrasp_listening " not in text
+
+
 def parts(path: Path):
     """(line before the first, text) of each script in the file that may run with pipefail."""
     text = path.read_text(encoding="utf-8", errors="replace")
@@ -126,6 +134,9 @@ def main(arguments: list[str]) -> int:
         path = ROOT / name
         if not path.is_file():
             continue
+        if path.suffix == ".sh" and races(path.read_text(encoding="utf-8", errors="replace")):
+            print(f"{name}: starts a listener and does not wait for it. Call `ohmyrasp_listening \"$port\"` after it (java-agent/acceptance/lib/containers.sh)", file=sys.stderr)
+            failures += 1
         for before, text in parts(path):
             for number, what in problems(text):
                 print(f"{name}:{before + number}: `{what}` ends the writer early, and pipefail makes that the answer. Use ohmyrasp_running for a container, "
