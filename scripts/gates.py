@@ -60,7 +60,7 @@ GATES = (
          ("scripts/gates.py", "scripts/test_gates.py", "scripts/compare_mutations.py", "scripts/test_compare_mutations.py",
           "scripts/rasp-loop.py", "scripts/decision_quality.py", "scripts/test_rasp_loop.py",
           "scripts/test-suite.py", "scripts/vulhub_runner.py",
-          "scripts/test_test_suite.py", "scripts/branches.py", "scripts/test_branches.py", "scripts/cve_loop.py", "scripts/test_cve_loop.py", "scripts/import_feedback.py", "scripts/test_import_feedback.py", "scripts/project_storage.py", "scripts/test_project_storage.py", ".github/workflows/"),
+          "scripts/test_test_suite.py", "java-agent/acceptance/live.py", "java-agent/acceptance/load/load.py", "scripts/branches.py", "scripts/test_branches.py", "scripts/cve_loop.py", "scripts/test_cve_loop.py", "scripts/import_feedback.py", "scripts/test_import_feedback.py", "scripts/project_storage.py", "scripts/test_project_storage.py", ".github/workflows/"),
          ("python3 -m unittest discover -s scripts -p 'test_gates.py'",
           "python3 -m unittest discover -s scripts -p 'test_compare_mutations.py'",
           "python3 -m unittest discover -s scripts -p 'test_rasp_loop.py'",

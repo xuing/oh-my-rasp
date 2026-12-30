@@ -185,7 +185,9 @@ The agent looks at an operation on the application's own thread, before the oper
 | A page: two queries to a database in memory, and a request to another server | 0.8 ms | 1.0 ms |
 | An order: a JSON document of a kilobyte, stored with six statements | 0.4 ms | 0.7 ms |
 
-**After a start it takes longer for a while.** A JVM first runs code that it has hardly optimised, with the agent or without it. In a container with two processors that gets all its clients at once, an order took 2 to 3 ms in the first half minute, against about 1 ms without the agent, and it was about two minutes until the numbers of the table were reached, against half a minute. With eight processors it was over after twenty seconds. If your server has little to spare and gets its full load at once after a restart, restart one instance after the other.
+**After a start it takes longer for a while.** A JVM first runs code that it has hardly optimised, with the agent or without it. In a container with two processors that had been up for a dozen seconds and then got all its clients at once, an order took 2 to 6 ms in the first half minute, against 1 to 2 ms without the agent, which is three to four times as much. It was about two minutes until the numbers of the table were reached, against half a minute. With eight processors it was over after twenty seconds.
+
+**Clients that come the moment the port opens have to wait.** The agent looks closely at each statement that the program makes for the first time, and then every thread does so at once, with code that the JVM has not optimised yet. Of 32 orders sent at that moment none was answered before some twenty seconds had passed. Without the agent the server had answered about 3,000 after eight. So let a new instance be up for ten to fifteen seconds before it gets its share of the load, for example with `initialDelaySeconds` of its readiness probe, and restart one instance after the other.
 
 ### Hooks that read application objects
 

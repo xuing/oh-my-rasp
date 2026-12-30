@@ -225,6 +225,27 @@ class VulhubRunnerTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as empty:
             self.assertFalse(live.attacks_done(Path(empty))[1])
 
+    def test_a_number_is_only_said_when_it_was_measured(self):
+        """2026-12-30: 2.3 ms stood in the documents after one run, and the next gave 3.3."""
+        sys.path.insert(0, str(vulhub_runner.ROOT / "java-agent" / "acceptance" / "load"))
+        import load
+        names = ("without", "with")
+
+        def sides(one, other, busy=0.97):
+            return tuple([load.Cost(each, 1000, busy) for each in side] for side in (one, other))
+
+        said, good = load.verdict(names, sides([1000, 1010, 990, 1020, 980], [2300, 3300, 2500, 2400, 2600]))
+        self.assertTrue(good and said.startswith("with takes 2.50 times as much as without: without 1,000 us (980 to 1,020); with 2,500 us (2,300 to 3,300)"), said)
+        self.assertIn("10,000 answers", said)
+        self.assertEqual((True, True), tuple(part in load.verdict(names, sides([970], [3310]))[0] for part in ("no verdict", "too few")))
+        self.assertFalse(load.verdict(names, sides([970] * 4, [3310] * 4))[1])
+        # Two runs of each once said that a page had become 6 % cheaper.
+        said, good = load.verdict(names, sides([1193, 1229, 1181, 1196, 1239], [1124, 1201, 1144, 1230, 1190]))
+        self.assertTrue(good and said.startswith("no difference"), said)
+        self.assertFalse(load.verdict(names, sides([1000] * 5, [2000] * 5, busy=0.4))[1])
+        self.assertAlmostEqual(2 / 252, load.chance([1, 2, 3, 4, 5], [6, 7, 8, 9, 10]))
+        self.assertEqual(1, load.chance([1, 1, 1], [1, 1, 1]))
+
     def test_status_cli_and_tag_filtering(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(vulhub_runner.main(["--cache-dir", tmp, "--status", "--skip-legacy"]), 0)
