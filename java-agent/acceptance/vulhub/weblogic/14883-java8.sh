@@ -10,6 +10,7 @@ baseline_port="${OHMYRASP_VULHUB_WEBLOGIC_14883_BASELINE_PORT:-19601}"
 protected_port="${OHMYRASP_VULHUB_WEBLOGIC_14883_PROTECTED_PORT:-19602}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+source acceptance/lib/containers.sh
 # shellcheck source=acceptance/lib/events.sh
 source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
@@ -96,8 +97,7 @@ wait_for_weblogic() {
       cp "${dir}/ready-${attempt}.html" "${dir}/console-ready.html"
       return
     fi
-    if ! docker ps --filter "name=${name}" --filter status=running --format '{{.Names}}' \
-      | grep -Fq "$name"; then
+    if ! ohmyrasp_running "$name"; then
       docker logs "$name" >&2 || true
       echo "WebLogic container ${name} stopped before readiness" >&2
       exit 1

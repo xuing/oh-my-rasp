@@ -5,6 +5,7 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+source acceptance/lib/containers.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 image="${OHMYRASP_VULHUB_WEBLOGIC_10271_IMAGE:-vulhub/weblogic:10.3.6.0-2017}"
 baseline_name="${OHMYRASP_VULHUB_WEBLOGIC_10271_BASELINE_NAME:-ohmyrasp-weblogic10271-baseline}"
@@ -97,8 +98,7 @@ wait_for_weblogic() {
       cp "${baseline_dir}/ready-${attempt}.html" "${baseline_dir}/root-ready.html"
       return
     fi
-    if ! docker ps --filter "name=${baseline_name}" --filter status=running --format '{{.Names}}' \
-      | grep -Fq "$baseline_name"; then
+    if ! ohmyrasp_running "$baseline_name"; then
       docker logs "$baseline_name" >&2 || true
       echo "WebLogic baseline container stopped before readiness" >&2
       exit 1

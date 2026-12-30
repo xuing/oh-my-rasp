@@ -16,6 +16,7 @@ protected_port="${OHMYRASP_VULHUB_LINKIS_44645_PROTECTED_PORT:-19311}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
 source acceptance/lib/events.sh
+source acceptance/lib/containers.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-linkis-1.3.0-44645-java8-baseline"
 protected_dir="logs/vulhub-linkis-1.3.0-44645-java8-protected"
@@ -154,8 +155,7 @@ wait_for_login() {
     if [[ "$status" == "200" ]] && grep -Fq 'login successful' "$login_json"; then
       return
     fi
-    if ! docker ps --filter "name=${name}" --filter status=running --format '{{.Names}}' \
-      | grep -Fq "$name"; then
+    if ! ohmyrasp_running "$name"; then
       docker logs "$name" >&2 || true
       echo "Linkis container ${name} stopped before login readiness" >&2
       exit 1

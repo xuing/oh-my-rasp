@@ -3,7 +3,7 @@ import { createClient, createConfig } from "../src/api/gen/client";
 import { createUser, logout } from "../src/api/gen/sdk.gen";
 import { signOut } from "./api";
 import { adminCredentials, baseURL } from "./env";
-import { expect, t, test } from "./fixtures";
+import { close, expect, t, test } from "./fixtures";
 
 test.describe("signed out", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
@@ -61,14 +61,14 @@ test.describe("signed in through the form", () => {
     // Staying keeps the edit and the session: nothing has been revoked yet.
     await signOut();
     const ask = page.getByRole("dialog", { name: t.common.discardTitle });
-    await ask.getByRole("button", { name: t.common.cancel }).click();
+    await close(ask, t.common.cancel);
     await expect(description).toHaveValue(`${seed.tag} unsaved`);
     await page.reload();
     await expect(page.getByRole("heading", { level: 1, name: t.nav.appSettings })).toBeVisible();
 
     await description.fill(`${seed.tag} unsaved`);
     await signOut();
-    await ask.getByRole("button", { name: t.common.discard }).click();
+    await close(ask, t.common.discard);
     await expect(page.getByRole("heading", { name: t.auth.title })).toBeVisible();
     await page.goto(`/apps/${seed.application.id}/overview`);
     await expect(page.getByRole("heading", { name: t.auth.title })).toBeVisible();

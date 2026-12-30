@@ -206,6 +206,25 @@ class VulhubRunnerTest(unittest.TestCase):
                                                              archive_images=False, keep_images=True)
                 self.assertEqual((runs, status), (len((work / "count").read_text().splitlines()), result.status))
 
+    def test_the_attacks_are_done_when_each_scenario_was_stopped(self):
+        """On 2026-12-29 a skipped scenario still counted as stopped, and nobody asked whether the shards had all of them."""
+        sys.path.insert(0, str(vulhub_runner.ROOT / "java-agent" / "acceptance"))
+        import live
+        every = vulhub_runner.discover_scripts(skip_legacy=True)
+        self.assertGreater(len(every), 100)
+        for name, statuses, good in (("all", {}, True), ("one was skipped", {every[3]: "skipped"}, False), ("one got through", {every[3]: "failed"}, False), ("one is in no shard", {every[3]: None}, False)):
+            with self.subTest(name), tempfile.TemporaryDirectory() as work:
+                for shard in range(2):
+                    report = Path(work) / f"vulhub-report-shard-{shard}" / "run" / "summary.json"
+                    report.parent.mkdir(parents=True)
+                    report.write_text(json.dumps({"results": [{"script": script, "status": statuses.get(script, "passed")} for script in every[shard::2] if statuses.get(script, "") is not None]}))
+                lines, is_good = live.attacks_done(Path(work))
+                self.assertEqual(good, is_good, lines)
+                if not good:
+                    self.assertIn(every[3], "\n".join(lines))
+        with tempfile.TemporaryDirectory() as empty:
+            self.assertFalse(live.attacks_done(Path(empty))[1])
+
     def test_status_cli_and_tag_filtering(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(vulhub_runner.main(["--cache-dir", tmp, "--status", "--skip-legacy"]), 0)

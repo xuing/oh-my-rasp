@@ -73,7 +73,7 @@ h2_session() {
   local jsessionid
   curl -sS -o "${dir}/h2-root.html" "http://127.0.0.1:${port}/h2-console/"
   jsessionid="$(
-    sed -n "s/.*login.jsp?jsessionid=\\([a-f0-9]*\\).*/\\1/p" "${dir}/h2-root.html" | head -n1
+    sed -n "/login.jsp?jsessionid=/{s/.*login.jsp?jsessionid=\\([a-f0-9]*\\).*/\\1/p;q}" "${dir}/h2-root.html"
   )"
   if [[ -z "$jsessionid" ]]; then
     cat "${dir}/h2-root.html" >&2

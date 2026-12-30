@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { listAuditLogs } from "../src/api/gen/sdk.gen";
-import { expect, t, test } from "./fixtures";
+import { close, expect, t, test } from "./fixtures";
 
 const creation = "application.create";
 const created = t.audit.actions[creation];
@@ -32,8 +32,7 @@ test("the log says in words who created the seeded application, filters by actio
   await expect(sheet).toContainText(creation);
   await expect(sheet).toContainText(seed.application.id);
 
-  await page.keyboard.press("Escape");
-  await expect(sheet).toBeHidden();
+  await close(sheet, "Escape");
 });
 
 test("the filtered log exports as a CSV file naming the action", async ({ page, seed }) => {

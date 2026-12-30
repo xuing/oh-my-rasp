@@ -11,6 +11,7 @@ protected_port="${OHMYRASP_VULHUB_WEBLOGIC_2894_PROTECTED_PORT:-19621}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
 source acceptance/lib/events.sh
+source acceptance/lib/containers.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-weblogic-12.2.1.3-2894-java8-baseline"
 protected_dir="logs/vulhub-weblogic-12.2.1.3-2894-java8-protected"
@@ -102,8 +103,7 @@ wait_for_weblogic() {
       cp "${dir}/ready-wsutc-${attempt}.html" "${dir}/wsutc-ready.html"
       return
     fi
-    if ! docker ps --filter "name=${name}" --filter status=running --format '{{.Names}}' \
-      | grep -Fq "$name"; then
+    if ! ohmyrasp_running "$name"; then
       docker logs "$name" >&2 || true
       echo "WebLogic container ${name} stopped before readiness" >&2
       exit 1
@@ -174,7 +174,7 @@ run_baseline() {
     echo "baseline WebLogic CVE-2018-2894 JSP upload did not succeed" >&2
     exit 1
   fi
-  upload_id="$(sed -n 's/.*<id>\([^<][^<]*\)<\/id>.*/\1/p' "${baseline_dir}/upload.response" | head -n 1)"
+  upload_id="$(sed -n '/<id>[^<]/{s/.*<id>\([^<][^<]*\)<\/id>.*/\1/p;q}' "${baseline_dir}/upload.response")"
   if [[ -z "$upload_id" ]]; then
     cat "${baseline_dir}/upload.response" >&2 || true
     echo "baseline WebLogic CVE-2018-2894 upload response did not include an id" >&2

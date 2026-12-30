@@ -5,6 +5,7 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+source acceptance/lib/containers.sh
 # shellcheck source=acceptance/lib/events.sh
 source acceptance/lib/events.sh
 # shellcheck source=acceptance/lib/attack-tools.sh
@@ -112,7 +113,7 @@ start_jrmp_listener() {
       printf 'jrmp_ready_attempt=%s port=%s\n' "$attempt" "$port" >> "${dir}/attempts.log"
       return
     fi
-    if ! docker ps --filter "name=${name}" --filter "status=running" --format '{{.Names}}' | grep -q .; then
+    if ! ohmyrasp_running "$name"; then
       cat "${dir}/jrmp-listener.log" >&2 || true
       echo "JRMP listener ${name} exited before becoming ready" >&2
       exit 1

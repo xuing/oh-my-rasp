@@ -99,7 +99,7 @@ trap copy_probe_updates EXIT
 # The JDK's operating-system login asks for the name of the user it runs as. The image names its own users only, and
 # a CI host's user id is not among them.
 docker run --rm "$image" cat /etc/passwd >"$state/passwd"
-if ! cut -d: -f3 "$state/passwd" | grep -qx "$uid"; then
+if ! awk -F: -v uid="$uid" '$3 == uid { found = 1 } END { exit !found }' "$state/passwd"; then
   echo "probe:x:$uid:$(id -g):probe:/tmp:/bin/sh" >>"$state/passwd"
 fi
 container=(docker run --rm -i --read-only --tmpfs /tmp:rw,exec -u "$uid:$(id -g)"
@@ -161,7 +161,8 @@ CONTAINER
 # Probes marked isolated run again in a container without network, as CI runs them.
 if [[ -n "$probe" ]]; then
   for line in "${line_ids[@]}"; do
-    if ! python3 "$registry" plan --line "$line" --isolated "${selection[@]}" | grep -qv '^#'; then continue; fi
+    plan=$(python3 "$registry" plan --line "$line" --isolated "${selection[@]}")
+    if [[ -z "$(grep -v '^#' <<<"$plan")" ]]; then continue; fi
     jdk=${line#java}
     "${container[@]}" --network none --hostname localhost \
       -e "JAVA_HOME=/opt/jdk/$jdk" -e "PATH=/opt/jdk/$jdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \

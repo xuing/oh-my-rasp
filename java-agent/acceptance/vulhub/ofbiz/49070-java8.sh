@@ -10,6 +10,7 @@ baseline_port="${OHMYRASP_VULHUB_OFBIZ_49070_BASELINE_PORT:-18464}"
 protected_port="${OHMYRASP_VULHUB_OFBIZ_49070_PROTECTED_PORT:-18465}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+source acceptance/lib/containers.sh
 # shellcheck source=acceptance/lib/events.sh
 source acceptance/lib/events.sh
 # shellcheck source=acceptance/lib/attack-tools.sh
@@ -92,8 +93,7 @@ wait_for_ofbiz() {
     if [[ "$status" == "200" || "$status" == "302" ]]; then
       return
     fi
-    if ! docker ps --filter "name=${name}" --filter status=running --format '{{.Names}}' \
-      | grep -Fq "$name"; then
+    if ! ohmyrasp_running "$name"; then
       docker logs "$name" >&2 || true
       echo "OFBiz container ${name} stopped before readiness" >&2
       exit 1

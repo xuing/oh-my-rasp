@@ -6,9 +6,11 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -38,19 +40,22 @@ public final class Clients {
     server.start();
   }
 
-  private static long browse(String address, int seconds, boolean isBuying) {
+  private static long browse(String address, int seconds, boolean isBuying) throws Exception {
     var client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
     var pages = new AtomicLong();
     long end = System.nanoTime() + Duration.ofSeconds(seconds).toNanos();
+    var browsing = new ArrayList<Future<?>>();
     try (var browsers = Executors.newVirtualThreadPerTaskExecutor()) {
       for (int i = 0; i < BROWSERS; i++) {
         var random = new Random(i);
-        browsers.submit(() -> {
+        browsing.add(browsers.submit(() -> {
           while (System.nanoTime() < end) pages.addAndGet(visit(client, address, random, end, isBuying));
           return null;
-        });
+        }));
       }
     }
+    // Whoever got no page says why. Without that a server that answers nobody looks like one that is slow.
+    for (Future<?> browser : browsing) browser.get();
     return pages.get();
   }
 

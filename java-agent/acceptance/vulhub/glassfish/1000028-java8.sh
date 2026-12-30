@@ -12,6 +12,7 @@ admin_password="${OHMYRASP_VULHUB_GLASSFISH_1000028_ADMIN_PASSWORD:-vulhub_defau
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
 source acceptance/lib/events.sh
+source acceptance/lib/containers.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-glassfish-1000028-java8-baseline"
 protected_dir="logs/vulhub-glassfish-1000028-java8-protected"
@@ -59,8 +60,7 @@ wait_for_glassfish() {
     if [[ "$status" == "200" ]] && grep -Eq 'GlassFish|Login|login' "$output"; then
       return
     fi
-    if ! docker ps --filter "name=${name}" --filter status=running --format '{{.Names}}' \
-        | grep -q .; then
+    if ! ohmyrasp_running "$name"; then
       docker logs "$name" >&2 || true
       echo "${name} exited before exposing GlassFish admin at ${port}" >&2
       exit 1

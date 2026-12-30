@@ -11,6 +11,7 @@ current_net=""
 run_tag="${OHMYRASP_VULHUB_CONFLUENCE_RUN_TAG:-$$}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+source acceptance/lib/containers.sh
 # shellcheck source=acceptance/lib/events.sh
 source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
@@ -80,8 +81,7 @@ wait_for_setup_redirect() {
       cp "${dir}/root-${attempt}.html.headers" "${dir}/root-redirect.headers"
       return
     fi
-    if ! docker ps --filter "name=${current_web}" --filter status=running --format '{{.Names}}' \
-      | grep -Fq "$current_web"; then
+    if ! ohmyrasp_running "$current_web"; then
       docker logs "$current_web" >&2 || true
       echo "Confluence container stopped before setup redirect: ${current_web}" >&2
       exit 1

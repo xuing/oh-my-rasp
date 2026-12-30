@@ -55,7 +55,7 @@ metabase_setup_token() {
     echo "Metabase session properties returned unexpected status ${status}" >&2
     exit 1
   fi
-  sed -n 's/.*"setup-token":"\([^"]*\)".*/\1/p' "$output" | head -n1
+  sed -n '/"setup-token":"/{s/.*"setup-token":"\([^"]*\)".*/\1/p;q}' "$output"
 }
 
 metabase_setup_validate_payload() {

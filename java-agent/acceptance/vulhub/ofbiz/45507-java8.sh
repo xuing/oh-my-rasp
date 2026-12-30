@@ -13,6 +13,7 @@ attacker_host="${OHMYRASP_VULHUB_OFBIZ_45507_ATTACKER_HOST:-attacker.com}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
 source acceptance/lib/events.sh
+source acceptance/lib/containers.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-ofbiz-18.12.15-45507-java8-baseline"
 protected_dir="logs/vulhub-ofbiz-18.12.15-45507-java8-protected"
@@ -107,8 +108,7 @@ wait_for_ofbiz() {
     if [[ "$status" == "200" || "$status" == "302" ]]; then
       return
     fi
-    if ! docker ps --filter "name=${name}" --filter status=running --format '{{.Names}}' \
-      | grep -Fq "$name"; then
+    if ! ohmyrasp_running "$name"; then
       docker logs "$name" >&2 || true
       echo "OFBiz container ${name} stopped before readiness" >&2
       exit 1

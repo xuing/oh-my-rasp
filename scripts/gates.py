@@ -48,8 +48,10 @@ class Gate:
 
 
 GATES = (
-    Gate("docs", "docs match their sources of truth; Java files and architecture ratchets stay within limits", (),
+    Gate("docs", "docs match their sources of truth; Java files and architecture ratchets stay within limits; no shell pipe lies", (),
          ("python3 scripts/check-java-size.py",
+          "python3 -m unittest discover -s scripts -p 'test_check_shell.py'",
+          "python3 scripts/check-shell.py",
           "python3 -m unittest discover -s scripts -p 'test_ratchet_baseline.py'",
           "python3 scripts/ratchet_baseline.py --check",
           "python3 -m unittest discover -s scripts -p 'test_check_docs.py'",
@@ -58,11 +60,14 @@ GATES = (
          ("scripts/gates.py", "scripts/test_gates.py", "scripts/compare_mutations.py", "scripts/test_compare_mutations.py",
           "scripts/rasp-loop.py", "scripts/decision_quality.py", "scripts/test_rasp_loop.py",
           "scripts/test-suite.py", "scripts/vulhub_runner.py",
-          "scripts/test_test_suite.py", "scripts/project_storage.py", "scripts/test_project_storage.py", ".github/workflows/"),
+          "scripts/test_test_suite.py", "scripts/branches.py", "scripts/test_branches.py", "scripts/cve_loop.py", "scripts/test_cve_loop.py", "scripts/import_feedback.py", "scripts/test_import_feedback.py", "scripts/project_storage.py", "scripts/test_project_storage.py", ".github/workflows/"),
          ("python3 -m unittest discover -s scripts -p 'test_gates.py'",
           "python3 -m unittest discover -s scripts -p 'test_compare_mutations.py'",
           "python3 -m unittest discover -s scripts -p 'test_rasp_loop.py'",
           "python3 -m unittest discover -s scripts -p 'test_test_suite.py'",
+          "python3 -m unittest discover -s scripts -p 'test_cve_loop.py'",
+          "python3 -m unittest discover -s scripts -p 'test_branches.py'",
+          "python3 -m unittest discover -s scripts -p 'test_import_feedback.py'",
           "python3 -m unittest discover -s scripts -p 'test_project_storage.py'"), ci="docs.yml"),
     Gate("offline-acceptance", "coverage dashboard: what it reads from saved test results, and what it makes of them",
          ("scripts/coverage-dashboard/", "scripts/vulhub_runner.py", "scripts/report_observations.py"),

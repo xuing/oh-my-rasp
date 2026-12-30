@@ -6,6 +6,7 @@ cd "$(dirname "$0")/../../.."
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
 source acceptance/lib/events.sh
+source acceptance/lib/containers.sh
 ohmyrasp_build :agents:all:agentAllJar
 
 image="${OHMYRASP_VULHUB_TEAMCITY_27198_IMAGE:-vulhub/teamcity:2023.11.3}"
@@ -63,8 +64,7 @@ wait_for_teamcity() {
     if [[ "$status" == "200" ]] && docker logs "$name" 2>&1 | grep -F 'Admin user created' >/dev/null; then
       return
     fi
-    if ! docker ps --filter "name=${name}" --filter status=running --format '{{.Names}}' \
-      | grep -Fq "$name"; then
+    if ! ohmyrasp_running "$name"; then
       docker logs "$name" >&2 || true
       echo "TeamCity CVE-2024-27198 container ${name} stopped before readiness" >&2
       exit 1

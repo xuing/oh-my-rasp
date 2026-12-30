@@ -15,6 +15,7 @@ protected_tribes_port="${OHMYRASP_VULHUB_TOMCAT_34486_PROTECTED_TRIBES_PORT:-194
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
 source acceptance/lib/events.sh
+source acceptance/lib/containers.sh
 # shellcheck source=acceptance/lib/attack-tools.sh
 source acceptance/lib/attack-tools.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
@@ -97,8 +98,7 @@ wait_for_tomcat() {
       cp "${dir}/ready-${attempt}.response" "${dir}/home.response"
       return
     fi
-    if ! docker ps --filter "name=${name}" --filter status=running --format '{{.Names}}' \
-      | grep -Fq "$name"; then
+    if ! ohmyrasp_running "$name"; then
       docker logs "$name" >&2 || true
       echo "Tomcat CVE-2026-34486 container ${name} stopped before readiness" >&2
       exit 1

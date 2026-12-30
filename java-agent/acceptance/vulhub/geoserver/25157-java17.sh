@@ -16,6 +16,7 @@ baseline_port="${OHMYRASP_VULHUB_GEOSERVER_25157_BASELINE_PORT:-18630}"
 protected_port="${OHMYRASP_VULHUB_GEOSERVER_25157_PROTECTED_PORT:-18631}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+source acceptance/lib/containers.sh
 # shellcheck source=acceptance/lib/events.sh
 source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
@@ -56,8 +57,7 @@ wait_for_postgres() {
     if docker exec "$name" pg_isready -U postgres -d geoserver >/dev/null 2>&1; then
       return
     fi
-    if ! docker ps --filter "name=${name}" --filter status=running --format '{{.Names}}' \
-        | grep -q .; then
+    if ! ohmyrasp_running "$name"; then
       docker logs "$name" >&2 || true
       echo "${name} exited before PostGIS was ready" >&2
       exit 1
@@ -81,8 +81,7 @@ wait_for_feature_type() {
     if [[ "$status" == "200" ]] && grep -q '"example"' "$output"; then
       return
     fi
-    if ! docker ps --filter "name=${name}" --filter status=running --format '{{.Names}}' \
-        | grep -q .; then
+    if ! ohmyrasp_running "$name"; then
       docker logs "$name" >&2 || true
       echo "${name} exited before GeoServer feature type initialization" >&2
       exit 1

@@ -26,7 +26,7 @@ check_war() (
     fi
   }
   for _ in {1..60}; do
-    if curl --noproxy '*' -fs --max-time 2 "$base/health" | grep -qx ok; then break; fi
+    if [[ "$(curl --noproxy '*' -fs --max-time 2 "$base/health")" == ok ]]; then break; fi
     sleep 1
   done
   expect health ok

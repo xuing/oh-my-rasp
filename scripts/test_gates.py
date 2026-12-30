@@ -33,6 +33,18 @@ class GatesTest(unittest.TestCase):
                                     f"{gate.id}: `{command}` is not in .github/workflows/{gate.ci}; "
                                     "update the gate or the workflow so they run the same thing")
 
+    def test_every_python_test_is_run_by_a_gate(self):
+        # test_cve_loop.py and test_import_feedback.py ran nowhere until 2026-12-30.
+        runs = [match.groups() for gate in gates.GATES for command in gate.commands
+                for match in [re.search(r"unittest discover -s (\S+) -p '([^']+)'", command)] if match]
+        files = subprocess.run(["git", "ls-files", "*test_*.py"], cwd=gates.ROOT, check=True, capture_output=True, text=True).stdout.split()
+        self.assertGreater(len(files), 50)
+        for file in files:
+            path = Path(file)
+            if path.name.startswith("test_"):
+                self.assertTrue(any(path.parent.as_posix() == start and path.match(pattern) for start, pattern in runs),
+                                f"no gate runs {file}; add `python3 -m unittest discover -s {path.parent.as_posix()} -p '{path.name}'` to scripts/gates.py and its workflow")
+
     def test_the_api_tests_get_their_services_from_one_script(self):
         # A test whose service variable is unset fails, so every caller goes through the script that sets them.
         self.assertIn(f"run: {gates.WITH_TEST_SERVICES} go -C api test ./...", (WORKFLOWS / "control.yml").read_text())

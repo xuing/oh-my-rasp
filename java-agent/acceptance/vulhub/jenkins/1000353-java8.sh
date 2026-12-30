@@ -12,6 +12,7 @@ marker="${OHMYRASP_VULHUB_JENKINS_1000353_MARKER:-/tmp/ohmyrasp-jenkins-1000353-
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
 source acceptance/lib/events.sh
+source acceptance/lib/containers.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 payload_tool_url="${OHMYRASP_JENKINS_1000353_TOOL_URL:-https://github.com/vulhub/CVE-2017-1000353/releases/download/1.1/CVE-2017-1000353-1.1-SNAPSHOT-all.jar}"
 payload_tool_dir="${OHMYRASP_JENKINS_1000353_TOOL_DIR:-/tmp/ohmyrasp-jenkins-1000353}"
@@ -58,8 +59,7 @@ wait_for_jenkins() {
     if [[ "$status" == "200" || "$status" == "403" ]]; then
       return
     fi
-    if ! docker ps --filter "name=${name}" --filter status=running --format '{{.Names}}' \
-      | grep -Fq "$name"; then
+    if ! ohmyrasp_running "$name"; then
       docker logs "$name" >&2 || true
       echo "Jenkins CVE-2017-1000353 container ${name} stopped before readiness" >&2
       exit 1

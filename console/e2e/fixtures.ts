@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { z } from "zod";
-import { test as base, type BrowserContext, expect, type Page, type Response } from "@playwright/test";
+import { test as base, type BrowserContext, expect, type Locator, type Page, type Response } from "@playwright/test";
 import { en } from "../src/i18n/en";
 import { adminClient, type Client, signOut } from "./api";
 import { statePath } from "./env";
@@ -81,6 +81,30 @@ export const test = base.extend<{ seed: Seed; own: Reporter; attack: { message: 
 });
 
 export { expect, en as t };
+
+/**
+ * Closes a dialog, a sheet or a menu with its button of this name or with "Escape", and waits until it is gone. One that
+ * fades out is still on the page: its title and its buttons are found beside those of what opens next, and it takes the
+ * next Escape.
+ */
+export async function close(surface: Locator, by: string) {
+  await startClosing(surface, by);
+  await expect(surface).toHaveCount(0);
+}
+
+/** Tries to close what has an edit that is not saved, and gives the question that is asked then. */
+export async function closeUnsaved(surface: Locator, by: string) {
+  await startClosing(surface, by);
+  const question = surface.page().getByRole("dialog", { name: en.common.discardTitle });
+  await expect(question).toBeVisible();
+  return question;
+}
+
+/** The same without waiting, for a test of the moment in which it fades out. */
+export async function startClosing(surface: Locator, by: string) {
+  if (by === "Escape") await surface.page().keyboard.press("Escape");
+  else await surface.getByRole("button", { name: by, exact: true }).click();
+}
 
 /**
  * Past the reads' staleTime and back to the tab: what is on screen refetches, as when an operator returns to it.

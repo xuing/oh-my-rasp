@@ -3,6 +3,7 @@ import importlib.util
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -263,6 +264,33 @@ final class Preloaded {
             with self.subTest(code=code):
                 self.tree.write(CORE + "A.java", source % code)
                 self.assertEqual([], rules.check_patterns(self.root))
+
+    def test_no_task_fails_without_a_word(self):
+        source = "final class A {\n  void a(ExecutorService all) throws Exception {\n    %s\n  }\n}\n"
+        # The first is Clients.java of the load test until 2026-12-30: a server that answered nobody looked like a slow one.
+        for code in ("browsers.submit(() -> {\n      visit();\n      return null;\n    });", "all.submit(this::a);", "this.all.submit(() -> a(all));"):
+            with self.subTest(code=code):
+                self.tree.write("acceptance/load/A.java", source % code)
+                self.assertEqual(["A.java:3"], [f"{each.path.name}:{each.line}" for each in rules.check_futures(self.root)])
+        for code in ("all.submit(this::a).get();", "Future<?> one = all.submit(this::a);", "waiting.add(all.submit(this::a));", "all.execute(this::a);", "return all.submit(this::a);"):
+            with self.subTest(code=code):
+                self.tree.write("acceptance/load/A.java", source % code)
+                self.assertEqual([], rules.check_futures(self.root))
+
+    def test_a_file_was_read_at_once_before_java_9(self):
+        source = "package io.ohmyrasp.agent.observe;\nfinal class A {\n  Object a() { return %s; }\n}\n"
+        self.tree.write("agents/java21/src/main/java/io/ohmyrasp/agent/observe/A.java", source % "in.readAllBytes()")
+        self.assertIn("Java 8 has no readAllBytes()", self.messages(rules.check_library(self.root)))
+        self.tree.write("agents/java21/src/main/java/io/ohmyrasp/agent/observe/A.java", source % "Files.readAllBytes(path)")
+        self.assertEqual([], rules.check_library(self.root))
+
+    def test_every_check_runs(self):
+        # check_library stood here from 2026-12-26 to 2026-12-30 and nobody called it.
+        self.assertIn(rules.check_library, rules.checks())
+        self.assertGreater(len(rules.checks()), 10)
+        self.tree.write("agents/java21/src/main/java/io/ohmyrasp/agent/observe/A.java", "package io.ohmyrasp.agent.observe;\nfinal class A {\n  Object a() { return in.readAllBytes(); }\n}\n")
+        with unittest.mock.patch.object(rules, "checks", lambda: [rules.check_library]):
+            self.assertEqual(1, len(rules.check_tree(self.root)))
 
     def test_core_names_products_only_where_that_belongs(self):
         self.tree.write(CORE + "Judge.java", """package io.ohmyrasp.agent.core;

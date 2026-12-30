@@ -8,6 +8,7 @@ image_25826="${OHMYRASP_VULHUB_OPENTSDB_25826_IMAGE:-vulhub/opentsdb:2.4.1}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
 source acceptance/lib/events.sh
+source acceptance/lib/containers.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 base_dir="logs/vulhub-opentsdb-java8"
 
@@ -46,7 +47,7 @@ wait_for_http() {
     if [[ "$status" == "200" ]]; then
       return
     fi
-    if ! docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null | grep -q true; then
+    if ! ohmyrasp_running "$name"; then
       echo "OpenTSDB container ${name} exited before readiness" >&2
       exit 1
     fi

@@ -29,9 +29,7 @@ ohmyrasp_blocked_by() {
   local log=$1 rules event
   shift
   rules=$(IFS='|'; printf '%s' "$*")
-  # The second grep stops at the first match, which would fail the first one under the caller's pipefail.
-  event=$(set +o pipefail; grep -F -- "${OHMYRASP_EVENT_TEXT:-}" "$log" 2>/dev/null \
-    | grep -m1 -oE "\"algorithm\":\"(${rules})\".*\"action\":\"block\"") || return 1
+  event=$(grep -m1 -oE "\"algorithm\":\"(${rules})\".*\"action\":\"block\"" <(grep -F -- "${OHMYRASP_EVENT_TEXT:-}" "$log" 2>/dev/null)) || return 1
   event=${event#\"algorithm\":\"}
   printf '%s\n' "${event%%\"*}"
 }

@@ -70,6 +70,22 @@ export default defineConfig(
     languageOptions: { globals: globals.node },
   },
   {
+    files: ["e2e/**/*.spec.ts"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        ...[
+          "CallExpression[callee.property.name='press'][arguments.0.value='Escape']",
+          "CallExpression[callee.property.name='click'][callee.object.callee.property.name='getByRole'] Property[key.name='name'] > MemberExpression[object.property.name='common'][property.name=/^(cancel|close|discard)$/]",
+        ].map((selector) => ({
+          selector,
+          message:
+            "Use close(surface, by) from ./fixtures: it waits until the surface is gone. closeUnsaved gives the question that an unsaved edit asks, and startClosing is for a test of the fading itself.",
+        })),
+      ],
+    },
+  },
+  {
     // Playwright reads a fixture's dependencies from its parameter pattern; one with none is written `({}, use)`.
     files: ["e2e/**/*.ts"],
     rules: { "no-empty-pattern": "off" },
