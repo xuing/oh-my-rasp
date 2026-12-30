@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, t, test } from "./fixtures";
+import { close, expect, t, test } from "./fixtures";
 import { pages } from "./pages";
 
 /** How far the page, or any table inside its scrolling wrapper, reaches past the screen's width. */
@@ -48,7 +48,6 @@ test("the phone menu is a modal surface: announced as modal, and Escape gives fo
   await open.click();
   const menu = page.getByRole("dialog", { name: t.nav.openMenu });
   await expect(menu).toHaveAttribute("aria-modal", "true");
-  await page.keyboard.press("Escape");
-  await expect(menu).toBeHidden();
+  await close(menu, "Escape");
   await expect(open).toBeFocused();
 });

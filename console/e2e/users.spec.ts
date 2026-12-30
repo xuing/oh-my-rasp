@@ -1,7 +1,7 @@
 import { createClient, createConfig } from "../src/api/gen/client";
 import { createUser, deleteUser, login, updateUser } from "../src/api/gen/sdk.gen";
 import { baseURL } from "./env";
-import { expect, refetchInBackground, t, test } from "./fixtures";
+import { closeUnsaved, expect, refetchInBackground, t, test } from "./fixtures";
 
 test("a user is added, reset, disabled, enabled and deleted", async ({ page, seed }) => {
   const name = `${seed.tag} operator`;
@@ -121,8 +121,7 @@ test("a search still being committed when a user is opened does not ask to disca
   await expect(page.getByRole("dialog", { name: t.common.discardTitle })).toHaveCount(0);
   await expect(name).toHaveValue(`${user.name} draft`);
   // Leaving with the draft still asks.
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog", { name: t.common.discardTitle })).toBeVisible();
+  await closeUnsaved(page.getByRole("dialog", { name: user.name }), "Escape");
 });
 
 test("your own row says You, and your role and access cannot be changed", async ({ page }) => {

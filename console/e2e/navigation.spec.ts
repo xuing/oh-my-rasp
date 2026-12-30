@@ -4,7 +4,7 @@ import { ja } from "../src/i18n/ja";
 import { zh } from "../src/i18n/zh";
 import { pagePaths, pages } from "./pages";
 import { adminPages, appPages, installationPages } from "../src/shell/nav";
-import { expect, expectServerError, t, test } from "./fixtures";
+import { close, expect, expectServerError, t, test } from "./fixtures";
 
 const heading = (page: Page, name: string) => page.getByRole("heading", { level: 1, name, exact: true });
 
@@ -158,7 +158,6 @@ test("the command menu is a modal surface: announced as modal, and Escape gives 
   await search.click();
   const menu = page.getByRole("dialog", { name: t.shell.commandMenu });
   await expect(menu).toHaveAttribute("aria-modal", "true");
-  await page.keyboard.press("Escape");
-  await expect(menu).toBeHidden();
+  await close(menu, "Escape");
   await expect(search).toBeFocused();
 });

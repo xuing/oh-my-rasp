@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { createAlertRule, createApplication, createPolicy, createUser, deleteEnvironment } from "../src/api/gen/sdk.gen";
-import { expect, refetchInBackground, t, test } from "./fixtures";
+import { close, closeUnsaved, expect, refetchInBackground, t, test } from "./fixtures";
 import { changeApplication, changeEnvironment } from "./elsewhere";
 
 test.describe("as a person of its own", () => {
@@ -69,11 +69,9 @@ test("a discard the operator confirmed closes the sheet without asking again", a
   await page.goto(`/alerts?rule=${rule.id}`);
   const sheet = page.getByRole("dialog", { name: rule.name });
   await sheet.getByLabel(t.alerts.descriptionLabel).fill("Not kept");
-  await sheet.getByRole("button", { name: t.common.cancel }).click();
-  const ask = page.getByRole("dialog", { name: t.common.discardTitle });
-  await ask.getByRole("button", { name: t.common.discard }).click();
-  await expect(sheet).toBeHidden();
-  await expect(ask).toHaveCount(0);
+  const ask = await closeUnsaved(sheet, t.common.cancel);
+  await close(ask, t.common.discard);
+  await expect(sheet).toHaveCount(0);
   await expect(page).not.toHaveURL(/[?&]rule=/);
 });
 
@@ -111,7 +109,7 @@ test("leaving while a copied policy is still being read creates nothing", async 
   // The copy is one action: Cancel waits for it, and leaving asks, then abandons it.
   await expect(dialog.getByRole("button", { name: t.common.cancel })).toBeDisabled();
   await page.goBack();
-  await page.getByRole("dialog", { name: t.common.discardTitle }).getByRole("button", { name: t.common.discard }).click();
+  await close(page.getByRole("dialog", { name: t.common.discardTitle }), t.common.discard);
   held?.();
   await expect(dialog).toBeHidden();
   await page.waitForTimeout(1_000);

@@ -1,7 +1,7 @@
 import { createApplication } from "../src/api/gen/sdk.gen";
 import { zCleanupOperationalDataResponse } from "../src/api/gen/zod.gen";
 import { agentClient } from "./agent";
-import { contract, expect, expectServerError, t, test } from "./fixtures";
+import { close, contract, expect, expectServerError, t, test } from "./fixtures";
 
 /** A day as a date input holds it, in the browser's time zone, `offset` days from today. */
 function day(offset: number) {
@@ -50,8 +50,7 @@ test("old data of one application is previewed, then deleted once its phrase is 
   await open.click();
   const dialog = page.getByRole("dialog", { name: t.system.confirmTitle });
   await expect(dialog).toContainText(t.system.confirmRows(1, "1"));
-  await dialog.getByRole("button", { name: t.common.cancel }).click();
-  await expect(dialog).toBeHidden();
+  await close(dialog, t.common.cancel);
 
   await open.click();
   const confirm = dialog.getByRole("button", { name: t.system.applyDelete, exact: true });

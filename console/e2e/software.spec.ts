@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { expect, t, test } from "./fixtures";
+import { close, expect, t, test } from "./fixtures";
 
 test("a vulnerable dependency shows its risk, and its sheet shows the advisory and the fix", async ({ page, seed }) => {
   await page.goto(`/apps/${seed.application.id}/software`);
@@ -17,8 +17,7 @@ test("a vulnerable dependency shows its risk, and its sheet shows the advisory a
   await expect(sheet.getByText(seed.dependency.fixedVersion, { exact: true })).toBeVisible();
   await expect(sheet.getByText(t.software.kev, { exact: true })).toBeVisible();
 
-  await page.keyboard.press("Escape");
-  await expect(sheet).toBeHidden();
+  await close(sheet, "Escape");
   await expect(page).not.toHaveURL(/[?&]dependency=/);
 });
 

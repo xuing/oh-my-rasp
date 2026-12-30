@@ -4,7 +4,7 @@ import { createApplication, createPolicy, createPolicyAssignment, previewPolicyA
 import { agentClient } from "./agent";
 import { signOut } from "./api";
 import { adminCredentials } from "./env";
-import { contract, expect, t, test } from "./fixtures";
+import { close, closeUnsaved, contract, expect, t, test } from "./fixtures";
 
 test("the seeded policy is listed with its owner and assignment", async ({ page, seed }) => {
   await page.goto("/policies");
@@ -50,14 +50,11 @@ test("a policy is created, gets a rule in the draft editor, and is saved as a ne
   await page.getByRole("row").filter({ hasText: rule }).click();
   const editing = page.getByRole("dialog", { name: t.policies.editRule });
   await editing.getByLabel(t.policies.name, { exact: true }).fill(`${rule} renamed`);
-  await page.keyboard.press("Escape");
-  const discard = page.getByRole("dialog", { name: t.common.discardTitle });
-  await expect(discard).toBeVisible();
-  await discard.getByRole("button", { name: t.common.cancel }).click();
-  await expect(discard).toBeHidden();
+  const discard = await closeUnsaved(editing, "Escape");
+  await close(discard, t.common.cancel);
   await expect(editing.getByLabel(t.policies.name, { exact: true })).toHaveValue(`${rule} renamed`);
-  await page.keyboard.press("Escape");
-  await discard.getByRole("button", { name: t.common.discard }).click();
+  await closeUnsaved(editing, "Escape");
+  await close(discard, t.common.discard);
   await expect(editing).toBeHidden();
   await expect(page.getByRole("row").filter({ hasText: `${rule} renamed` })).toHaveCount(0);
   await expect(page.getByText(t.policies.allValid)).toBeVisible();
@@ -81,8 +78,7 @@ test("a policy is created, gets a rule in the draft editor, and is saved as a ne
   await expect(viewing).toBeVisible();
   await page.reload();
   await expect(viewing).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(viewing).toBeHidden();
+  await close(viewing, "Escape");
   // The open rule was modal; behind it, the filter came back with the page.
   await expect(page.getByRole("searchbox", { name: t.policies.filterRules })).toHaveValue(rule);
   await expect(page).not.toHaveURL(/[?&]rule=/);
@@ -118,10 +114,10 @@ test("JSON edits are the draft, and text that is not rules holds Save and asks b
 
   const discard = page.getByRole("dialog", { name: t.common.discardTitle });
   await page.getByRole("radio", { name: t.policies.viewTable }).click();
-  await discard.getByRole("button", { name: t.common.cancel }).click();
+  await close(discard, t.common.cancel);
   await expect(json).toHaveValue(`${logged},`);
   await page.getByRole("radio", { name: t.policies.viewTable }).click();
-  await discard.getByRole("button", { name: t.common.discard }).click();
+  await close(discard, t.common.discard);
   await expect(page.getByText(t.policies.changed(1))).toBeVisible();
   await expect(saveVersion).toBeEnabled();
 
@@ -378,8 +374,7 @@ test("an earlier default for all applications is listed and restoring it asks fi
   await history.getByRole("listitem").nth(1).getByRole("button", { name: t.protection.restore }).click();
   const confirm = page.getByRole("dialog", { name: t.protection.restoreTitle(seed.policy.name, 1) });
   await expect(confirm.getByRole("button", { name: t.protection.restore })).toBeEnabled();
-  await confirm.getByRole("button", { name: t.common.cancel }).click();
-  await expect(confirm).toBeHidden();
+  await close(confirm, t.common.cancel);
   expect(changes).toEqual([]);
 });
 
@@ -441,7 +436,7 @@ test("a rule that reads the server's URI says so, tests against what was recorde
   await sheet.getByLabel(t.policies.attributes).fill('{"container_uri":"/reports","uri_source":"container"}');
   await sheet.getByRole("button", { name: t.policies.runTest }).click();
   await expect(sheet.getByText(t.policies.matched, { exact: true })).toBeVisible();
-  await page.keyboard.press("Escape");
+  await close(sheet, "Escape");
 
   await page.getByRole("button", { name: t.policies.assignAction }).click();
   const dialog = page.getByRole("dialog");

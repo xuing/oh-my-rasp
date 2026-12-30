@@ -1,7 +1,7 @@
 import { deleteEvents, getMe, listEvents } from "../src/api/gen/sdk.gen";
 import type { AgentList } from "../src/api/gen/types.gen";
 import { zExportEventCaseResponse, zListAgentsResponse } from "../src/api/gen/zod.gen";
-import { contract, expect, expectServerError, t, test } from "./fixtures";
+import { close, contract, expect, expectServerError, t, test } from "./fixtures";
 import { reportAttack, startInstance } from "./seed";
 
 test("an attack opens from the keyboard, shows what the agent reported, and closes back to its row", async ({ page, seed }) => {
@@ -28,8 +28,7 @@ test("an attack opens from the keyboard, shows what the agent reported, and clos
 
   // From a control without a tooltip, whose own Escape comes first.
   await sheet.getByRole("button", { name: t.common.close, exact: true }).focus();
-  await page.keyboard.press("Escape");
-  await expect(sheet).toBeHidden();
+  await close(sheet, "Escape");
   await expect(page).not.toHaveURL(/[?&]event=/);
   await expect(row.getByRole("link")).toBeFocused();
 
@@ -131,7 +130,7 @@ test("an instance filter is picked by name, kept in the URL, and the list says h
   await picker.click();
   await expect(page.getByPlaceholder(t.threats.instance)).toHaveValue("");
   await expect(page.getByRole("option", { name: ghostName })).toBeVisible();
-  await page.keyboard.press("Escape");
+  await close(page.getByPlaceholder(t.threats.instance), "Escape");
 
   await page.reload();
   await expect(page.getByRole("button", { name: new RegExp(`^${t.threats.instance}`) })).toContainText(seed.agent.hostname);

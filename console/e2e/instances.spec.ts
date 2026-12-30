@@ -1,6 +1,6 @@
 import type { Agent, AgentList } from "../src/api/gen/types.gen";
 import { zAgent, zListAgentsResponse } from "../src/api/gen/zod.gen";
-import { contract, expect, refetchInBackground, t, test } from "./fixtures";
+import { close, contract, expect, refetchInBackground, startClosing, t, test } from "./fixtures";
 
 test("the seeded host is listed online with its version and policy", async ({ page, seed }) => {
   await page.goto(`/apps/${seed.application.id}/instances`);
@@ -21,7 +21,7 @@ test("a cancelled rename cannot be sent while its dialog fades out", async ({ pa
   await dialog.getByLabel(t.instances.alias).fill(`${seed.tag}-cancelled`);
   const submit = await dialog.getByRole("button", { name: t.instances.rename }).boundingBox();
   await page.addStyleTag({ content: "[data-state=closed] { animation-duration: 1s !important }" });
-  await dialog.getByRole("button", { name: t.common.cancel }).click();
+  await startClosing(dialog, t.common.cancel);
 
   const closing = page.locator("[role=dialog][data-state=closed]");
   await expect(closing).toBeVisible();
@@ -54,18 +54,15 @@ test("an instance opens from the keyboard, and its alias shows in the list", asy
   await page.getByRole("button", { name: t.instances.rename }).click();
   let renaming = page.getByRole("dialog", { name: t.instances.rename });
   await renaming.getByLabel(t.instances.alias).fill(`${seed.tag}-discarded`);
-  await renaming.getByRole("button", { name: t.common.cancel }).click();
-  await expect(renaming).toBeHidden();
+  await close(renaming, t.common.cancel);
   await page.getByRole("button", { name: t.instances.rename }).click();
   renaming = page.getByRole("dialog", { name: t.instances.rename });
   await expect(renaming.getByLabel(t.instances.alias)).toHaveValue("");
-  await renaming.getByRole("button", { name: t.common.cancel }).click();
-  await expect(renaming).toHaveCount(0);
+  await close(renaming, t.common.cancel);
 
   await rename(alias);
   await expect(page.getByText(t.instances.renamed(seed.agent.hostname, alias))).toBeVisible();
-  await expect(page.getByRole("dialog", { name: alias })).toBeVisible();
-  await page.keyboard.press("Escape");
+  await close(page.getByRole("dialog", { name: alias }), "Escape");
   await expect(page).not.toHaveURL(/[?&]agent=/);
   const renamed = page.getByRole("row").filter({ hasText: alias });
   await expect(renamed).toBeVisible();
@@ -74,7 +71,7 @@ test("an instance opens from the keyboard, and its alias shows in the list", asy
   // Put the seeded host back as it was.
   await renamed.getByRole("link").click();
   await rename("");
-  await page.keyboard.press("Escape");
+  await close(sheet, "Escape");
   await expect(page.getByRole("row").filter({ hasText: alias })).toHaveCount(0);
   await expect(page.getByRole("row").filter({ hasText: seed.agent.hostname })).toBeVisible();
 });

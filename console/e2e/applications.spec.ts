@@ -1,6 +1,6 @@
 import type { Response } from "@playwright/test";
 import { createApplication, getApplication, rotateApplicationSecret } from "../src/api/gen/sdk.gen";
-import { expect, expectServerError, refetchInBackground, t, test } from "./fixtures";
+import { close, expect, expectServerError, refetchInBackground, t, test } from "./fixtures";
 import { changeApplication } from "./elsewhere";
 
 const isRequest = (method: string, suffix: string) => (response: Response) =>
@@ -34,8 +34,7 @@ test("an application is created, renamed, given an environment, rotated and dele
   await expect(ready.getByText(secret)).toBeVisible(); // as the daemon reads it
   await ready.getByRole("button", { name: t.common.copy(t.applications.secret), exact: true }).click();
   await expect(ready.getByRole("button", { name: t.common.copy(t.applications.secret), exact: true })).toBeFocused();
-  await ready.getByRole("button", { name: t.common.close, exact: true }).click();
-  await expect(ready).toBeHidden();
+  await close(ready, t.common.close);
   await expect(page.getByRole("textbox", { name: t.applications.secret })).toHaveCount(0);
   await expect(page.getByText(secret)).toHaveCount(0);
 
@@ -72,7 +71,7 @@ test("an application is created, renamed, given an environment, rotated and dele
   const rotated = page.getByRole("dialog", { name: t.appSettings.rotatedTitle });
   await expect(rotated.getByRole("textbox", { name: t.applications.secret })).toHaveValue(next.secret);
   await expect(rotated.getByText(next.secret)).toBeVisible(); // as the daemon reads it
-  await rotated.getByRole("button", { name: t.common.close, exact: true }).click();
+  await close(rotated, t.common.close);
   await expect(page.getByText(t.appSettings.secretPreview(next.secret_preview))).toBeVisible();
   await expect(page.getByRole("textbox", { name: t.applications.secret })).toHaveCount(0);
   await expect(page.getByText(next.secret)).toHaveCount(0);
@@ -179,8 +178,7 @@ test("a rotation someone else made unseen is refused, replaces nothing, and asks
   await expect(confirmation.getByRole("button", { name: t.appSettings.rotate })).toBeDisabled();
   await expect(page.getByRole("dialog", { name: t.appSettings.rotatedTitle })).toHaveCount(0);
 
-  await confirmation.getByRole("button", { name: t.common.cancel }).click();
-  await expect(confirmation).toHaveCount(0);
+  await close(confirmation, t.common.cancel);
   await page.getByRole("button", { name: t.appSettings.rotate }).click();
   const again = page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname.endsWith("/secret/rotate"));
   await confirmation.getByRole("button", { name: t.appSettings.rotate }).click();
@@ -212,7 +210,7 @@ test("leaving while a new secret is on its way or on screen asks first, and stay
   const asked = page.getByRole("dialog", { name: t.applications.secretLeaveTitle });
   await page.goBack();
   await expect(asked).toBeVisible();
-  await asked.getByRole("button", { name: t.common.cancel }).click();
+  await close(asked, t.common.cancel);
   await expect(page).toHaveURL(/\/settings/);
 
   const answer = page.waitForResponse((response) => response.url().endsWith("/secret/rotate"));
@@ -222,11 +220,10 @@ test("leaving while a new secret is on its way or on screen asks first, and stay
   await expect(rotated).toBeVisible();
   await page.goBack();
   await expect(asked).toBeVisible();
-  await asked.getByRole("button", { name: t.common.cancel }).click();
-  await expect(asked).toHaveCount(0);
+  await close(asked, t.common.cancel);
   await expect(rotated.getByRole("textbox", { name: t.applications.secret })).toHaveValue(secret);
 
-  await rotated.getByRole("button", { name: t.common.close, exact: true }).click();
+  await close(rotated, t.common.close);
   await page.goBack();
   await expect(page).toHaveURL(/\/overview/);
   await expect(asked).toHaveCount(0);
@@ -253,8 +250,7 @@ test("nothing can be typed into the form while it creates, and the secret it sho
   release?.();
 
   const ready = page.getByRole("dialog", { name: t.applications.createdTitle(name) });
-  await ready.getByRole("button", { name: t.common.close, exact: true }).click();
-  await expect(ready).toBeHidden();
+  await close(ready, t.common.close);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page).not.toHaveURL(/[?&]create=/);
 });
