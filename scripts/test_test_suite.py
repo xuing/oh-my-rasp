@@ -225,6 +225,21 @@ class VulhubRunnerTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as empty:
             self.assertFalse(live.attacks_done(Path(empty))[1])
 
+    def test_what_a_shard_said_last_counts(self):
+        """2026-12-30: h2database/42392 failed, was stopped when its shard ran again, and the summary still had the first report."""
+        sys.path.insert(0, str(vulhub_runner.ROOT / "java-agent" / "acceptance"))
+        import live
+        every = sorted(vulhub_runner.discover_scripts(skip_legacy=True))
+        for first, second, good in (("failed", "passed", True), ("passed", "failed", False)):
+            with self.subTest(second=second), tempfile.TemporaryDirectory() as work:
+                for shard, attempt, scripts, status in ((1, 1, every[1:], "passed"), (2, 1, every[:1], first), (2, 2, every[:1], second)):
+                    report = Path(work) / f"vulhub-report-shard-{shard}-attempt-{attempt}" / "run" / "summary.json"
+                    report.parent.mkdir(parents=True)
+                    report.write_text(json.dumps({"results": [{"script": script, "status": status} for script in scripts]}))
+                lines, is_good = live.attacks_done(Path(work))
+                self.assertEqual(good, is_good, lines)
+                self.assertIn(f"{len(every) - (not good)} of {len(every)} attack", lines[0])
+
     def test_a_number_is_only_said_when_it_was_measured(self):
         """2026-12-30: 2.3 ms stood in the documents after one run, and the next gave 3.3."""
         sys.path.insert(0, str(vulhub_runner.ROOT / "java-agent" / "acceptance" / "load"))

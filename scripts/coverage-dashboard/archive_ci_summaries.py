@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from project_storage import guard_output  # noqa: E402
 import report_observations  # noqa: E402
 
-ARTIFACT = re.compile(r"vulhub-report-shard-([1-9]\d*)\Z")
+ARTIFACT = re.compile(r"vulhub-report-shard-([1-9]\d*)(?:-attempt-[1-9]\d*)?\Z")
 MEMBER = re.compile(r"(\d{8}T\d{6}Z)/summary\.json\Z")
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
 
