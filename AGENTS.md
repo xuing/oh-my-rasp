@@ -12,6 +12,7 @@ Each has something that fails when it comes back. When a person corrects you, re
 |---|---|
 | Only `main` and the branches of open pull requests are on GitHub. Open the pull request when you push | `scripts/branches.py`: `branches.yml` deletes what is over every two hours, and fails for a branch without a pull request |
 | No pipe ends in a reader that leaves early (`grep -q`, `head`). Ask `ohmyrasp_running` whether a container runs | `scripts/check-shell.py`, in the gate `docs` |
+| A script that starts a listener waits until it listens, with `ohmyrasp_listening` | the same |
 | A test closes a dialog with `close()`, `closeUnsaved()` or `startClosing()`, and goes on when it is gone | ESLint, for `console/e2e/*.spec.ts` |
 | Every test file is run by a gate, and every gate by CI | `scripts/test_gates.py` |
 | A function named `check_…` in `check-agent-rules.py` runs | `checks()` there finds them by their names |

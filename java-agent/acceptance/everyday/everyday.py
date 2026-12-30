@@ -46,6 +46,9 @@ from collections.abc import Callable, Container
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from vulhub_runner import REGISTRY_FAILED  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
 RESULTS = HERE.parents[1] / "logs" / "everyday"
 # The addresses of the first network are kept for documentation (RFC 5737). They are public ones to the agent.
@@ -64,10 +67,6 @@ while read -r word more; do
   esac
 done
 """
-
-
-# What Docker says when a registry of images, or the way to it, failed.
-REGISTRY_FAILED = re.compile(r"unexpected status from \w+ request to https://\S+: 5\d\d|received unexpected HTTP status: 5\d\d|TLS handshake timeout|Client\.Timeout exceeded")
 
 
 def docker(*command: str, check: bool = True) -> str:

@@ -120,6 +120,7 @@ finally:
     sock.close()
 PY
   listener_pid="$!"
+  ohmyrasp_listening "$listener_port"
 }
 
 start_baseline() {
@@ -172,7 +173,6 @@ wait_for_ssrf_callback() {
   local listener_output="${baseline_dir}/listener.log"
   local status marker_present
   start_listener "$marker" "$request_output" "$listener_output"
-  sleep 1
 
   for attempt in $(seq 1 60); do
     status="$(send_uddi_ssrf_request "${baseline_dir}/ssrf-${attempt}.response")"
