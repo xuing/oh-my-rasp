@@ -484,6 +484,27 @@ def check_acceptance_layout(root: Path) -> list[Violation]:
     return found
 
 
+SUBMITS = re.compile(r"\.\s*submit\s*\(")
+
+
+def check_futures(root: Path) -> list[Violation]:
+    """What fails in a task that is handed to `submit` is in its Future and nowhere else. Who drops that never hears of it."""
+    found: list[Violation] = []
+    for path in sorted(path for path in root.rglob("*.java") if not {"build", "logs"} & set(path.relative_to(root).parts)):
+        masked = mask_java(path.read_text(encoding="utf-8"))
+        for match in SUBMITS.finditer(masked):
+            depth, end = 0, match.end() - 1
+            while end < len(masked):
+                depth += {"(": 1, ")": -1}.get(masked[end], 0)
+                end += 1
+                if depth == 0:
+                    break
+            before = masked[max(masked.rfind(sign, 0, match.start()) for sign in ";{}") + 1:match.start()]
+            if masked[end:].lstrip().startswith(";") and re.fullmatch(r"\s*[\w.]+\s*", before):
+                found.append(Violation(path.relative_to(root), line_of(masked, match.start()), "drops the Future of submit(), and with it whatever fails in there; keep it and call get(), or use execute()"))
+    return found
+
+
 def checks() -> list[Callable[[Path], list[Violation]]]:
     """Every function here whose name begins with check_, so that nobody can write one and forget to call it."""
     return [each for name, each in sorted(globals().items()) if name.startswith("check_") and name != "check_tree"]

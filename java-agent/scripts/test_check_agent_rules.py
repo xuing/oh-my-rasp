@@ -265,6 +265,18 @@ final class Preloaded {
                 self.tree.write(CORE + "A.java", source % code)
                 self.assertEqual([], rules.check_patterns(self.root))
 
+    def test_no_task_fails_without_a_word(self):
+        source = "final class A {\n  void a(ExecutorService all) throws Exception {\n    %s\n  }\n}\n"
+        # The first is Clients.java of the load test until 2026-12-30: a server that answered nobody looked like a slow one.
+        for code in ("browsers.submit(() -> {\n      visit();\n      return null;\n    });", "all.submit(this::a);", "this.all.submit(() -> a(all));"):
+            with self.subTest(code=code):
+                self.tree.write("acceptance/load/A.java", source % code)
+                self.assertEqual(["A.java:3"], [f"{each.path.name}:{each.line}" for each in rules.check_futures(self.root)])
+        for code in ("all.submit(this::a).get();", "Future<?> one = all.submit(this::a);", "waiting.add(all.submit(this::a));", "all.execute(this::a);", "return all.submit(this::a);"):
+            with self.subTest(code=code):
+                self.tree.write("acceptance/load/A.java", source % code)
+                self.assertEqual([], rules.check_futures(self.root))
+
     def test_a_file_was_read_at_once_before_java_9(self):
         source = "package io.ohmyrasp.agent.observe;\nfinal class A {\n  Object a() { return %s; }\n}\n"
         self.tree.write("agents/java21/src/main/java/io/ohmyrasp/agent/observe/A.java", source % "in.readAllBytes()")
