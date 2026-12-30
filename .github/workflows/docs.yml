@@ -45,6 +45,8 @@ jobs:
         run: python3 -m unittest discover -s scripts -p 'test_test_suite.py'
       - name: Test the loop for a new vulnerability
         run: python3 -m unittest discover -s scripts -p 'test_cve_loop.py'
+      - name: Test the branch keeper
+        run: python3 -m unittest discover -s scripts -p 'test_branches.py'
       - name: Test the import of feedback
         run: python3 -m unittest discover -s scripts -p 'test_import_feedback.py'
       - name: Test canonical shared storage paths
