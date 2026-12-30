@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -414,8 +415,8 @@ def check_patterns(root: Path) -> list[Violation]:
     return found
 
 
-# Methods newer than Java 8 for which agents/all/src/standins has nothing. Collectors.toList() is old.
-NOT_IN_JAVA_8 = re.compile(r"(?<!Collectors)\.(toList|mapMulti|takeWhile|dropWhile|formatted|stripIndent|translateEscapes|readAllBytes|readNBytes|transferTo|toArray\((?=\w+\[\]::new))\b")
+# Methods newer than Java 8 for which agents/all/src/standins has nothing. Collectors.toList() and Files.readAllBytes() are old.
+NOT_IN_JAVA_8 = re.compile(r"(?<!Collectors)(?<!\bFiles)\.(toList|mapMulti|takeWhile|dropWhile|formatted|stripIndent|translateEscapes|readAllBytes|readNBytes|transferTo|toArray\((?=\w+\[\]::new))\b")
 
 
 def check_library(root: Path) -> list[Violation]:
@@ -483,9 +484,13 @@ def check_acceptance_layout(root: Path) -> list[Violation]:
     return found
 
 
+def checks() -> list[Callable[[Path], list[Violation]]]:
+    """Every function here whose name begins with check_, so that nobody can write one and forget to call it."""
+    return [each for name, each in sorted(globals().items()) if name.startswith("check_") and name != "check_tree"]
+
+
 def check_tree(root: Path = ROOT) -> list[Violation]:
-    return (check_launcher(root) + check_static_initializers(root) + check_hooks_facade(root) +
-            check_table_hooks(root) + check_questions(root) + check_used_up(root) + check_patterns(root) + check_core(root) + check_acceptance_layout(root))
+    return [violation for check in checks() for violation in check(root)]
 
 
 def main(argv: list[str] | None = None) -> int:

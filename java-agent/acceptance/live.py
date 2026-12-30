@@ -468,11 +468,23 @@ def attacks(spec: str, cache: Path, more: list[str]) -> tuple[list[str], bool]:
     if not reports:
         return ["The attack runner left no report."], False
     results = json.loads(reports[-1].read_text())["results"]
-    through = [result for result in results if result["status"] not in ("passed", "skipped")]
+    through = [result for result in results if result["status"] != "passed"]
     lines = ["| attack scenarios | stopped | not stopped, or the application broke | seconds |", "|---:|---:|---|---:|",
              f"| {len(results)} | {sum(result['status'] == 'passed' for result in results)} | "
              f"{', '.join(result['script'] + ' (' + result['status'] + ')' for result in through) or 'none'} | {round(time.time() - started)} |"]
     return lines, not through and bool(results)
+
+
+def attacks_done(reports: Path) -> tuple[list[str], bool]:
+    """Whether the reports of all shards together say of every attack scenario that it was stopped. A share that leaves one out is no failure of its own."""
+    said: dict[str, set[str]] = {}
+    for report in reports.rglob("summary.json"):
+        for result in json.loads(report.read_text())["results"]:
+            said.setdefault(result["script"], set()).add(result["status"])
+    wanted = set(vulhub_runner.discover_scripts(skip_legacy=True))
+    missing = sorted(wanted - said.keys())
+    other = sorted(f"{script} ({', '.join(sorted(status))})" for script, status in said.items() if status != {"passed"})
+    return [f"{len(wanted) - len(missing) - len(other)} of {len(wanted)} attack scenarios were stopped.", *(f"- nobody tried {script}" for script in missing), *(f"- {each}" for each in other)], bool(wanted) and not missing and not other
 
 
 def main() -> None:
@@ -482,6 +494,7 @@ def main() -> None:
                         help="with --all-classes, use this unfiltered baseline to plan parts. Repeat per application")
     parser.add_argument("--applications", metavar="INDEX/TOTAL", help="run this share of the applications")
     parser.add_argument("--attacks", metavar="INDEX/TOTAL", help="run this shard of the attack scenarios")
+    parser.add_argument("--attacks-done", type=Path, metavar="REPORTS", help="check that the reports below this directory have every attack scenario, and stop")
     parser.add_argument("--complete", metavar="INDEX/TOTAL", help="record the complete suites of this share and choose their classes again")
     parser.add_argument("--plan", type=int, metavar="TOTAL", help="print the shares of the applications and stop")
     parser.add_argument("--measured", metavar="RUN", help="write the seconds of this run on GitHub into seconds.tsv and stop")
@@ -527,7 +540,9 @@ def main() -> None:
         for index, share in enumerate(place(seconds, options.plan), 1):
             print(f"{index:2}/{options.plan}  {sum(seconds[unit] for unit in share):5.0f} s  {', '.join(share)}")
         return
-    if options.attacks:
+    if options.attacks_done:
+        lines, good = attacks_done(options.attacks_done)
+    elif options.attacks:
         lines, good = attacks(options.attacks, options.cache_dir, more)
     elif options.complete:
         rows = one_by_one(complete_suite, share_of(options.complete, names, True), options)
@@ -545,7 +560,7 @@ def main() -> None:
         rows = one_by_one(execute, selected, options)
         lines, good = applications_table(rows, all_classes=options.all_classes), not any(row["problems"] for row in rows)
     else:
-        parser.error("one of --applications, --attacks, --complete, --plan or --measured")
+        parser.error("one of --applications, --attacks, --attacks-done, --complete, --plan or --measured")
     print("\n".join(lines))
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:

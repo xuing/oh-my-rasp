@@ -43,6 +43,10 @@ jobs:
         run: python3 -m unittest discover -s scripts -p 'test_rasp_loop.py'
       - name: Test the layered test runner and Vulhub orchestrator
         run: python3 -m unittest discover -s scripts -p 'test_test_suite.py'
+      - name: Test the loop for a new vulnerability
+        run: python3 -m unittest discover -s scripts -p 'test_cve_loop.py'
+      - name: Test the import of feedback
+        run: python3 -m unittest discover -s scripts -p 'test_import_feedback.py'
       - name: Test canonical shared storage paths
         run: python3 -m unittest discover -s scripts -p 'test_project_storage.py'
       - name: Test offline acceptance and the coverage dashboard
