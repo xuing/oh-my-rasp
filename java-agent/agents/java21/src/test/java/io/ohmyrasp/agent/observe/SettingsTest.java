@@ -1,17 +1,59 @@
 package io.ohmyrasp.agent.observe;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.ohmyrasp.agent.core.Connect;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class SettingsTest {
+
+  /** Thirty-two orders that came the moment a port opened waited for twenty seconds, because each of them read all settings. */
+  @Test
+  void theFirstRequestsTakeTheSettingsApartOnce(@TempDir Path directory) throws Exception {
+    Forgotten.applications();
+    Settings.opened(file(directory, "shop.properties", "files=/srv/shop/files\n" + "name=value\n".repeat(20_000)));
+    int clients = 16;
+    var together = new CyclicBarrier(clients);
+    Set<Set<String>> answers = Collections.newSetFromMap(new IdentityHashMap<>());
+    var threads = Executors.newFixedThreadPool(clients);
+    try {
+      List<Future<Set<String>>> asked = IntStream.range(0, clients).mapToObj(each -> threads.submit(() -> {
+        together.await();
+        return Settings.places();
+      })).toList();
+      for (Future<Set<String>> each : asked) answers.add(each.get());
+    } finally {
+      threads.shutdownNow();
+    }
+    assertEquals(1, answers.size(), "so many threads did the same work");
+    assertTrue(Settings.places().contains("/srv/shop/files"));
+
+    Settings.opened(file(directory, "more.properties", "more=/srv/more/files"));
+    assertTrue(Settings.places().containsAll(Set.of("/srv/shop/files", "/srv/more/files")), "what the program reads later counts at once");
+    Forgotten.applications();
+  }
+
+  /** A file that was there before the program started. */
+  private static String file(Path directory, String name, String text) throws Exception {
+    return Files.setLastModifiedTime(Files.writeString(directory.resolve(name), text), FileTime.fromMillis(1_000)).toString();
+  }
 
   @Test
   void placesAreTakenFromEveryKindOfFile() {

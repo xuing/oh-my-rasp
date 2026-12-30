@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Requests that come the moment a server opens its port no longer wait for twenty seconds.** Each of them read all settings of the program anew, all at the same time. Now one does it for all. A new instance still answers faster when it is up for ten to fifteen seconds before it gets its load ([what a request costs](docs/agent.md#what-a-request-costs)).
+
 ## [0.7.1] - 2026-12-30
 
 ### Fixed
