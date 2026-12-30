@@ -11,6 +11,7 @@ protected_name="${OHMYRASP_VULHUB_KKFILEVIEW_PROTECTED_NAME:-ohmyrasp-vulhub-kkf
 marker="${OHMYRASP_VULHUB_KKFILEVIEW_MARKER:-/tmp/ohmyrasp-kkfileview-success}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+source acceptance/lib/containers.sh
 # shellcheck source=acceptance/lib/events.sh
 source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
@@ -103,7 +104,7 @@ wait_for_http() {
     if [[ "$status" == "200" ]]; then
       return
     fi
-    if ! docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null | grep -q true; then
+    if ! ohmyrasp_running "$name"; then
       copy_log "$name" "$dir"
       echo "kkFileView container ${name} exited before readiness" >&2
       exit 1

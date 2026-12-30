@@ -48,8 +48,10 @@ class Gate:
 
 
 GATES = (
-    Gate("docs", "docs match their sources of truth; Java files and architecture ratchets stay within limits", (),
+    Gate("docs", "docs match their sources of truth; Java files and architecture ratchets stay within limits; no shell pipe lies", (),
          ("python3 scripts/check-java-size.py",
+          "python3 -m unittest discover -s scripts -p 'test_check_shell.py'",
+          "python3 scripts/check-shell.py",
           "python3 -m unittest discover -s scripts -p 'test_ratchet_baseline.py'",
           "python3 scripts/ratchet_baseline.py --check",
           "python3 -m unittest discover -s scripts -p 'test_check_docs.py'",

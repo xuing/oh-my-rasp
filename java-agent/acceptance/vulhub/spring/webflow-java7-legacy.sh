@@ -5,6 +5,7 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+source acceptance/lib/containers.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 
 ohmyrasp_build :agents:all:agentAllJar
@@ -187,7 +188,7 @@ if ! grep -Fq '{"event":"ohmyrasp-agent-skipped","reason":"unsupported-java","ja
   echo "Spring WebFlow Java 7 container did not print the agent's unsupported-java skip line" >&2
   exit 1
 fi
-if ! docker ps --filter "name=${protected_name}" --filter "status=running" --format '{{.Names}}' | grep -q .; then
+if ! ohmyrasp_running "$protected_name"; then
   sed -n '1,180p' "${protected_dir}/container.log" >&2
   echo "Spring WebFlow Java 7 container stopped with the agent attached" >&2
   exit 1

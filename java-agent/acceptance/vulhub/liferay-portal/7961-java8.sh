@@ -12,6 +12,7 @@ http_port="${OHMYRASP_VULHUB_LIFERAY_7961_HTTP_PORT:-8000}"
 readme="${OHMYRASP_VULHUB_LIFERAY_7961_README:-${OHMYRASP_VULHUB_ROOT:?set OHMYRASP_VULHUB_ROOT to a Vulhub checkout}/liferay-portal/CVE-2020-7961/README.md}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+source acceptance/lib/containers.sh
 # shellcheck source=acceptance/lib/events.sh
 source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
@@ -25,7 +26,7 @@ if [[ ! -f "$readme" ]]; then
   echo "missing Vulhub Liferay CVE-2020-7961 README: ${readme}" >&2
   exit 1
 fi
-if ss -ltn "sport = :${http_port}" | grep -q LISTEN; then
+if [[ -n "$(ss -Hltn "sport = :${http_port}")" ]]; then
   echo "port ${http_port} is required by the fixed Vulhub C3P0 payload and is already in use" >&2
   exit 1
 fi
@@ -80,7 +81,7 @@ wait_for() {
     if [[ "$status" =~ ^(200|302)$ ]]; then
       return
     fi
-    if ! docker ps --format '{{.Names}}' | grep -q "^${name}$"; then
+    if ! ohmyrasp_running "$name"; then
       echo "${name} exited before readiness" >&2
       docker logs "$name" 2>&1 | tail -180 >&2 || true
       exit 1

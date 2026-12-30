@@ -11,6 +11,7 @@ protected_port="${OHMYRASP_VULHUB_GEOSERVER_24816_PROTECTED_PORT:-19483}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
 source acceptance/lib/events.sh
+source acceptance/lib/containers.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-geoserver-2.17.2-24816-java17-baseline"
 protected_dir="logs/vulhub-geoserver-2.17.2-24816-java17-protected"
@@ -103,8 +104,7 @@ wait_for_geoserver() {
     if [[ "$status" == "200" || "$status" == "302" ]]; then
       return
     fi
-    if ! docker ps --filter "name=${name}" --filter status=running --format '{{.Names}}' \
-      | grep -Fq "$name"; then
+    if ! ohmyrasp_running "$name"; then
       docker logs "$name" >&2 || true
       echo "GeoServer container ${name} stopped before readiness" >&2
       exit 1

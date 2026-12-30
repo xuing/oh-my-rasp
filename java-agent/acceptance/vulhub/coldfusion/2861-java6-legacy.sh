@@ -8,6 +8,7 @@ baseline_name="${OHMYRASP_VULHUB_COLDFUSION_2861_BASELINE_NAME:-ohmyrasp-coldfus
 baseline_port="${OHMYRASP_VULHUB_COLDFUSION_2861_BASELINE_PORT:-19660}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+source acceptance/lib/containers.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-coldfusion-8.0.1-2861-java6-baseline"
 protected_dir="logs/vulhub-coldfusion-8.0.1-2861-java6-protected"
@@ -98,8 +99,7 @@ wait_for_admin() {
       cp "${baseline_dir}/ready-${attempt}.html" "${baseline_dir}/administrator-enter.html"
       return
     fi
-    if ! docker ps --filter "name=${baseline_name}" --filter status=running --format '{{.Names}}' \
-      | grep -Fq "$baseline_name"; then
+    if ! ohmyrasp_running "$baseline_name"; then
       docker logs "$baseline_name" >&2 || true
       echo "ColdFusion baseline container stopped before readiness" >&2
       exit 1

@@ -6,6 +6,7 @@ cd "$(dirname "$0")/../../.."
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
 source acceptance/lib/events.sh
+source acceptance/lib/containers.sh
 ohmyrasp_build :agents:all:agentAllJar
 
 image="${OHMYRASP_VULHUB_METERSPHERE_45788_IMAGE:-vulhub/metersphere:1.15.4}"
@@ -71,8 +72,7 @@ wait_for_metersphere() {
     if [[ "$status" != "000" ]]; then
       return
     fi
-    if ! docker ps --filter "name=${name}" --filter status=running --format '{{.Names}}' \
-      | grep -Fq "$name"; then
+    if ! ohmyrasp_running "$name"; then
       docker logs "$name" >&2 || true
       echo "MeterSphere container ${name} stopped before readiness" >&2
       exit 1

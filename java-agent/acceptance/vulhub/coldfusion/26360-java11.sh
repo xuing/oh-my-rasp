@@ -12,6 +12,7 @@ protected_debug_port="${OHMYRASP_VULHUB_COLDFUSION_26360_PROTECTED_DEBUG_PORT:-1
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
 source acceptance/lib/events.sh
+source acceptance/lib/containers.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-coldfusion-2018.0.15-26360-java11-baseline"
 protected_dir="logs/vulhub-coldfusion-2018.0.15-26360-java11-protected"
@@ -101,8 +102,7 @@ wait_for_coldfusion() {
       cp "${dir}/ready-${attempt}.html" "${dir}/administrator-index.html"
       return
     fi
-    if ! docker ps --filter "name=${name}" --filter status=running --format '{{.Names}}' \
-      | grep -Fq "$name"; then
+    if ! ohmyrasp_running "$name"; then
       docker logs "$name" >&2 || true
       echo "ColdFusion container ${name} stopped before readiness" >&2
       exit 1

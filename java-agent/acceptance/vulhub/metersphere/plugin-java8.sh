@@ -6,6 +6,7 @@ cd "$(dirname "$0")/../../.."
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
 source acceptance/lib/events.sh
+source acceptance/lib/containers.sh
 ohmyrasp_build :agents:all:agentAllJar
 
 image="${OHMYRASP_VULHUB_METERSPHERE_PLUGIN_IMAGE:-vulhub/metersphere:1.16.3}"
@@ -141,8 +142,7 @@ wait_for_plugin_api() {
       cp "${dir}/plugin-list-ready-${attempt}.response" "${dir}/plugin-list.response"
       return
     fi
-    if ! docker ps --filter "name=${name}" --filter status=running --format '{{.Names}}' \
-      | grep -Fq "$name"; then
+    if ! ohmyrasp_running "$name"; then
       docker logs "$name" >&2 || true
       echo "MeterSphere container ${name} stopped before plugin API readiness" >&2
       exit 1

@@ -12,6 +12,7 @@ protected_port="${OHMYRASP_VULHUB_TOMCAT_24813_PROTECTED_PORT:-19147}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
 source acceptance/lib/events.sh
+source acceptance/lib/containers.sh
 # shellcheck source=acceptance/lib/attack-tools.sh
 source acceptance/lib/attack-tools.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
@@ -82,8 +83,7 @@ PY
   for attempt in $(seq 1 30); do
     dns_host="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$dns_name" 2>/dev/null || true)"
     if [[ -n "$dns_host" ]] \
-      && docker ps --filter "name=${dns_name}" --filter status=running --format '{{.Names}}' \
-        | grep -Fq "$dns_name"; then
+      && ohmyrasp_running "$dns_name"; then
       printf 'dns_container_ip=%s\n' "$dns_host" >> "${payload_dir}/attempts.log"
       return
     fi
@@ -132,8 +132,7 @@ wait_for_tomcat() {
     if [[ "$status" == "200" || "$status" == "302" || "$status" == "404" ]]; then
       return
     fi
-    if ! docker ps --filter "name=${name}" --filter status=running --format '{{.Names}}' \
-      | grep -Fq "$name"; then
+    if ! ohmyrasp_running "$name"; then
       docker logs "$name" >&2 || true
       echo "Tomcat CVE-2025-24813 container ${name} stopped before readiness" >&2
       exit 1

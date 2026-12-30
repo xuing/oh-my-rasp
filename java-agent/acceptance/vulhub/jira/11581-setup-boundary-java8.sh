@@ -2,6 +2,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../../.."
+source acceptance/lib/containers.sh
 
 image="${OHMYRASP_VULHUB_JIRA_11581_IMAGE:-vulhub/jira:8.1.0}"
 name="${OHMYRASP_VULHUB_JIRA_11581_NAME:-ohmyrasp-jira-11581-setup-boundary}"
@@ -80,8 +81,7 @@ wait_for_startup_redirect() {
       cp "${base_dir}/root-${attempt}.html.headers" "${base_dir}/root-startup-redirect.headers"
       return
     fi
-    if ! docker ps --filter "name=${name}" --filter status=running --format '{{.Names}}' \
-      | grep -Fq "$name"; then
+    if ! ohmyrasp_running "$name"; then
       docker logs "$name" >&2 || true
       echo "Jira CVE-2019-11581 container stopped before startup redirect" >&2
       exit 1
