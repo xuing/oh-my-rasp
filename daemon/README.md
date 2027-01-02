@@ -54,6 +54,8 @@ ohmyrasp-daemon \
   --console-bind 127.0.0.1:7070
 ```
 
+Run the daemon as root, or as the user the application runs as. Otherwise the agent does not trust what the daemon writes, and blocks nothing: [which user runs the daemon](../docs/getting-started.md#which-user-runs-the-daemon).
+
 ## CLI Flags and Configuration
 
 Flags defined in `src/cli.rs`:
@@ -174,7 +176,7 @@ Example files for both formats, tested by the agents and by this daemon, are in 
 - `decision_model`: optional secret-free agent policy projection emitted whenever semantic probing is explicitly configured by the host or cloud (carrying probability thresholds, timeout, `fail_mode`, `trigger_mode`, `enabled_hooks`, and URI filters, or an explicit `enabled: false` projection when disabled, `enabled_hooks` is empty, or no local listener is bound; omitted only on an untouched default host with no cloud overlay; never carries broker tokens, transport paths, upstream provider URLs, or API keys). Local broker transport (`unix_socket` and/or loopback `endpoint`) and the rotated 32-byte broker authentication token live exclusively in a restricted bootstrap file (`decision-broker.json`, written adjacent to `control.json` by default or at `--decision-bootstrap` / `OHMYRASP_DECISION_MODEL_BOOTSTRAP_PATH` with mode `<= 0640`, never copied into `.bak`) which Java agents hot-reload across daemon restarts.
 - `revision`: monotonic counter incremented on state changes.
 
-**Atomic zero-TOCTOU file permissions (`0640`/`0600`) and last-good backup**: `util::atomic_write_file` creates a random/PID sibling temp file with `O_CREAT | O_EXCL | O_NOFOLLOW` and the target mode, applies `fchmod` on the open descriptor so umask cannot mask group-read bits, `fsync`s the file, atomically `rename`s it into place, and `fsync`s the parent directory. `Controller` (`src/control.rs`) defaults to `0600` when the control file lives in `/tmp` and `0640` elsewhere (configurable via `[control] file_mode`) so a separate-UID JVM in the shared group can read `control.json` without making it world-readable. Each valid write also preserves a sibling `<control>.bak` last-known-good backup: if `control.json` is corrupted on restart, the daemon recovers from `.bak`, or refuses to clobber a corrupted file when no valid backup exists.
+**Atomic zero-TOCTOU file permissions and last-good backup**: `util::atomic_write_file` creates a random/PID sibling temp file with `O_CREAT | O_EXCL | O_NOFOLLOW` and the target mode, applies `fchmod` on the open descriptor so umask cannot mask group-read bits, `fsync`s the file, atomically `rename`s it into place, and `fsync`s the parent directory. `Controller` (`src/control.rs`) defaults to `0644` when the daemon runs as root, so that applications of every user can read `control.json`, which holds the policy and no secret. Otherwise it defaults to `0600` when the control file lives in `/tmp` and `0640` elsewhere (configurable via `[control] file_mode`). Each valid write also preserves a sibling `<control>.bak` last-known-good backup: if `control.json` is corrupted on restart, the daemon recovers from `.bak`, or refuses to clobber a corrupted file when no valid backup exists.
 
 ## Cloud Forwarding and Durability
 
@@ -212,7 +214,7 @@ When `cloud.usable()` is true (`enabled = true` with non-empty `backend_url`, `a
 | `src/outbox.rs` | Pure-Rust `0600` segmented WAL outbox, atomic `outbox.ack.json`, and rotating `deadletter.ndjson` |
 | `src/model.rs` | Agent NDJSON parsing, severity mapping, `/api/v1/events/attack` enrichment |
 | `src/store.rs` | Bounded in-memory event ring, capped (512-key) counters, 32-entry JVM lifecycle list, latency reservoir |
-| `src/control.rs` | `ControlState` controller, atomic `0640`/`0600` writes, and `.bak` last-good recovery |
+| `src/control.rs` | `ControlState` controller, atomic writes, and `.bak` last-good recovery |
 | `src/declarative.rs` | Declarative `custom_rules` validation, control-size error/status DTOs, and passthrough persistence |
 | `src/peer.rs` | Where a request holds the address it came from (`remote_addr` and the proxy headers), taken out of what leaves the host apart from the uploaded event |
 | `src/case_export.rs` | Secret-redacted offline feedback case exporter backing `GET /api/events/export-cases` |

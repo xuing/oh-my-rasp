@@ -100,9 +100,8 @@ pub struct ControlConfig {
     /// One of `off`, `monitor`, `block`.
     pub default_mode: String,
     /// Optional explicit Unix octal file mode (e.g. `"0640"` or `"0600"`).
-    /// When omitted, defaults to `0600` under `/tmp` and `0640` elsewhere so
-    /// a separate-UID JVM in the shared group can read the file without making
-    /// it world-readable.
+    /// When omitted, `0644` for a daemon that runs as root, otherwise `0600` under
+    /// `/tmp` and `0640` elsewhere (see `default_file_mode`).
     pub file_mode: Option<String>,
 }
 
