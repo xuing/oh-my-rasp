@@ -307,6 +307,7 @@ export const zh: Catalog = {
     getBody: "守护进程运行在主机上，负责和控制台通信；探针运行在你的 Java 服务里。把两个文件都放到主机上，这里以 /opt/ohmyrasp 为例。",
     releases: "打开发布页",
     start: "启动守护进程",
+    daemonUser: "请用 root 或运行你的服务的同一个用户来启动它，否则探针不信任守护进程写的设置，什么也不会拦截。",
     daemonCommand: "守护进程命令",
     mode: "发现攻击时",
     modes: { monitor: "只上报", block: "拦截" },

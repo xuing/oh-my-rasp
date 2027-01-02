@@ -831,19 +831,16 @@ fn a_host_setting_stands_through_policy_changes_until_the_host_clears_it() {
 }
 
 #[test]
-fn default_file_mode_uses_0600_in_tmp_and_0640_outside_tmp() {
-    assert_eq!(
-        default_file_mode(Path::new("/tmp/ohmyrasp-control.json")),
-        0o600
-    );
-    assert_eq!(
-        default_file_mode(Path::new("/run/ohmyrasp/control.json")),
-        0o640
-    );
-    assert_eq!(
-        default_file_mode(Path::new("/opt/ohmyrasp/shared/control.json")),
-        0o640
-    );
+fn the_applications_of_other_users_can_read_what_a_daemon_of_root_writes() {
+    for (path, root, other) in [
+        ("/tmp/ohmyrasp-control.json", 0o644, 0o600),
+        ("/run/ohmyrasp/control.json", 0o644, 0o640),
+        ("/opt/ohmyrasp/shared/control.json", 0o644, 0o640),
+    ] {
+        let path = Path::new(path);
+        assert_eq!(crate::util::default_file_mode_of(path, 0), root);
+        assert_eq!(crate::util::default_file_mode_of(path, 1000), other);
+    }
 }
 
 #[test]

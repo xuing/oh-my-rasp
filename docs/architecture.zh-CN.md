@@ -75,7 +75,7 @@ Agent 与宿主机守护进程协同运行时，仅通过宿主机本地的两�
 2. **控制文件（`control.json`，默认 `/tmp/ohmyrasp-control.json`）**：
    - 由守护进程拥有并写入（`control.rs`），`AgentRuntime` 轮询读取，无需重启 JVM。
    - 文档是一个 JSON 对象，包含 `mode`、单算法开关（设为 `false` 禁用对应算法，缺省表示启用）、可选的热更新声明式规则数组 `custom_rules`、可选的云端原始策略字符串 `policy`（守护进程撤回策略时省略该字段）、单调递增的 `revision` 与 `updated_at`。[`java-agent/contracts/agent-daemon/control/`](../java-agent/contracts/agent-daemon/control/)（[`README.md`](../java-agent/contracts/agent-daemon/README.md#files)）中的示例由守护进程的 `Controller` 生成并由 agent 生产轮询器解析；`control/rejected/` 存放 agent 必须忽略的非法文档。agent 通过 [`ControlDocument`](../java-agent/shared/src/main/java/io/ohmyrasp/agent/decision/ControlDocument.java) 和 [`ControlSnapshot`](../java-agent/shared/src/main/java/io/ohmyrasp/agent/decision/ControlSnapshot.java) 读取 `mode`、`outside_request`、`algorithms`、`custom_rules` 和 `policy`，接受与守护进程相同的模式拼写（含 `record`、`protect` 等别名，不区分大小写），并强制执行 [`control/limits.properties`](../java-agent/contracts/agent-daemon/control/limits.properties) 中的共享大小上限。遇到超限文档（如过大的云端策略或 `custom_rules`）时，守护进程拒绝写入，保留旧文档，记录实际大小与上限，并在 `/api/stats` 中上报 `control_status.write_refused`。启动时也会检查现有文件大小：若磁盘上存在被填充的超大文件而新文档未超限，则会替换之（`control_status.oversized_file_replaced`）；若新文档同样超限，则通过 `agents_apply_state` 为 `false` 标明 agent 当前未应用守护进程的内存状态。
-   - 通过 `O_CREAT | O_EXCL | O_NOFOLLOW` 创建同目录随机临时文件并赋予目标权限（`/tmp` 下默认 `0600`，`/tmp` 外可配 `0640`），经 `fsync` 与 `rename` 原子替换，并保留一份上次有效的 `.bak` 回退副本。
+   - 通过 `O_CREAT | O_EXCL | O_NOFOLLOW` 创建同目录随机临时文件并赋予目标权限（守护进程以 root 运行时为 `0644`，否则 `/tmp` 下为 `0600`、其他位置为 `0640`，可配置），经 `fsync` 与 `rename` 原子替换，并保留一份上次有效的 `.bak` 回退副本。
 
 修改任一格式时，请按[契约夹具 README](../java-agent/contracts/agent-daemon/README.md) 重新生成示例文件并审查 diff，另一侧的测试会自动指出还需要同步修改的地方。
 

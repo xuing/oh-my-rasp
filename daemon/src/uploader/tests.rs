@@ -2816,11 +2816,11 @@ async fn slow_rule_overhead_telemetry_never_blocks_attack_batch_uploads() {
     use crate::model::{RuleTimingBatch, RuleTimingSample};
 
     let mock = Arc::new(Mutex::new(BatchMock::default()));
-    // Stall /telemetry/rule-overhead for 500ms while attack batch runs concurrently.
+    // /telemetry/rule-overhead does not answer for as long as this test lasts.
     mock.lock()
         .unwrap()
         .telemetry_script
-        .push_back(ScriptedBatch::DelayMs(500));
+        .push_back(ScriptedBatch::DelayMs(60_000));
     let addr = mock_batch_control_plane(mock.clone()).await;
     let dir = tempfile::tempdir().unwrap();
     let outbox = Arc::new(
@@ -2889,27 +2889,32 @@ async fn slow_rule_overhead_telemetry_never_blocks_attack_batch_uploads() {
     let tel_join = tokio::spawn(telemetry.run());
     let ship_join = tokio::spawn(shipper.run());
 
-    // Let telemetry task start its 500ms stalled HTTP call.
+    // Let the telemetry task start its call.
     tokio::time::sleep(Duration::from_millis(80)).await;
 
-    // Enqueue an attack detection while telemetry is stalled — must upload quickly (< 250ms)!
+    // The attack is uploaded while that call waits. How long it takes is the machine's business.
     let start = Instant::now();
     outbox
         .append_batch(&[wal_event(1, "urgent-attack")])
         .unwrap();
     wal_notify.notify_one();
-    while status.snapshot().uploaded_total < 1 && start.elapsed() < Duration::from_secs(2) {
+    while status.snapshot().uploaded_total < 1 && start.elapsed() < Duration::from_secs(20) {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    let elapsed = start.elapsed();
-    assert_eq!(status.snapshot().uploaded_total, 1);
+    assert!(!tel_join.is_finished());
     assert!(
-        elapsed < Duration::from_millis(250),
-        "attack upload was blocked by stalled telemetry (took {elapsed:?})"
+        mock.lock().unwrap().telemetry_script.is_empty(),
+        "the telemetry call has begun"
+    );
+    assert_eq!(
+        status.snapshot().uploaded_total,
+        1,
+        "attack upload was blocked by stalled telemetry"
     );
 
     let _ = sd_tx.send(true);
-    let _ = tokio::join!(tel_join, ship_join);
+    tel_join.abort();
+    let _ = ship_join.await;
 }
 
 #[tokio::test]

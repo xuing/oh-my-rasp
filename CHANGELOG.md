@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.3] - 2027-01-03
+
 ### Fixed
 
+- **A daemon that runs as root now protects applications of other users with the default settings.** The control file in `/tmp` could only be read by the user of the daemon. So with the daemon as root and the application as an ordinary user, which is how most servers run them, the agent recorded attacks and blocked none, although the daemon was set to `block`. A daemon of root now lets every user read the file, and restarting it is enough to repair an installation. It holds the policy and no secret, and still only root can write it. A daemon that runs as another ordinary user than the application needs a directory of its own ([which user runs the daemon](docs/getting-started.md#which-user-runs-the-daemon)).
 - **An agent that does not follow its control file now says so.** The agent ignores a control file that others could change, for example in a directory that every user can write. Until now it did so without a word, and the console showed `block` while the agent only recorded. Now the application's error output names the file, the reason and the mode the agent keeps, the daemon warns in its log, and the console shows that mode and the policy as not applied. The same holds for a control file that cannot be read or is malformed ([when the agent does not follow the file](docs/agent.md#operating-modes)).
 
 ## [0.7.2] - 2026-12-30

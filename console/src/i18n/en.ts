@@ -307,6 +307,7 @@ export const en = {
       "The daemon runs on the host and talks to this console. The agent runs inside your Java service. Put both files on the host, here in /opt/ohmyrasp.",
     releases: "Open the releases",
     start: "Start the daemon",
+    daemonUser: "Run it as root, or as the user your service runs as. Otherwise the agent does not trust what the daemon writes and blocks nothing.",
     daemonCommand: "Daemon command",
     mode: "When it finds an attack",
     modes: { monitor: "Report only", block: "Block it" },
