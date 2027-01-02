@@ -1,5 +1,7 @@
 # OhMyRASP
 
+**[Website](https://ohmyrasp.xuing.cn/) · [Live demo](https://ohmyrasp-demo.xuing.cn/) · [Get started](docs/getting-started.md) · [Documentation](docs/README.md) · [简体中文](README.zh-CN.md)**
+
 OhMyRASP is security software that runs inside a Java application. You add one JAR file to the command that starts the JVM, and you change no application code. In `block` mode, OhMyRASP stops an OS command, a gadget deserialization, or an altered SQL query before it runs. You can first start in `monitor` mode, which records attacks and lets every call proceed.
 
 A firewall in front of an application sees only raw request bytes and has to guess what the application will do with them. OhMyRASP runs inside the JVM and inspects the actual arguments and call stack at execution time, so it stops attacks that bypass perimeter filters. Software of this kind is called RASP, short for runtime application self-protection. That protection matters more now. AI tools write application code faster than teams can review it, and [AI agents can turn public vulnerability notices into working exploits](https://arxiv.org/abs/2404.08144). When a source fix takes days or weeks to ship, OhMyRASP can block the exploit inside the running JVM.
@@ -14,11 +16,9 @@ Read [the trade-offs and limits](#trade-offs-and-limits) before you deploy OhMyR
 [![Java agent](https://img.shields.io/badge/Java-8%2B-ED8B00?logo=openjdk&logoColor=white)](java-agent/)
 [![Exploit scenarios](https://img.shields.io/badge/exploit_replay-Vulhub-success)](docs/development/vulhub-coverage.md)
 
-**Languages:** English | [简体中文](README.zh-CN.md)
+[![The Threats page of the OhMyRASP web console](docs/images/console-threats.png)](https://ohmyrasp-demo.xuing.cn/)
 
-![The Threats page of the OhMyRASP web console](docs/images/console-threats.png)
-
-The web console lists the attacks that OhMyRASP detected in the demo application.
+The web console lists the attacks that OhMyRASP detected in the demo application. Look around in [the live demo](https://ohmyrasp-demo.xuing.cn/): it is read-only, needs no sign-up, and its data is made up.
 
 ## Start here
 
