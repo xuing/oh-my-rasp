@@ -244,7 +244,7 @@ export const en = {
     below: (minimum: string) => `Below ${minimum}`,
     status: { online: "Online", offline: "Offline" },
     versionStatus: { current: "Meets minimum", outdated: "Below minimum", unknown: "Unknown version" },
-    policyStatus: { in_sync: "In sync", drift: "Out of sync", not_reported: "Not reported", refused: "Write refused", unassigned: "No policy" },
+    policyStatus: { in_sync: "In sync", drift: "Out of sync", not_reported: "Not reported", refused: "Not applied", unassigned: "No policy" },
     rollout: { full: "All instances", canary: "In canary", baseline: "Outside canary" },
     mode: { block: "Can block", monitor: "Reports only", off: "Turned off" },
     modeUnknown: "Mode not reported",
@@ -291,7 +291,8 @@ export const en = {
     effectivePolicy: "Effective policy",
     installedPolicy: "Installed policy",
     driftNote: "The daemon reports a different policy than the one assigned. It catches up on its next pull.",
-    refusedNote: "The daemon could not write the policy file on the host. Check the file's permissions.",
+    refusedNote:
+      "Nothing set here reaches the agent: the daemon could not write the policy file on the host, or the agent does not trust that file. Check the permissions of the file and its directory. The daemon's log and the application's error output name the reason.",
     unassignedNote: "No policy is assigned to this instance's application, or to all applications.",
     reportedStatus: (status: string) => `Reported status: ${status}`,
     modeLabel: "Blocking",

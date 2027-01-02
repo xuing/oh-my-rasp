@@ -1,0 +1,1 @@
+{"timestamp":"2026-01-01T00:00:00Z","kind":"diagnostic","diagnostic":"control_refused","path":"/opt/app/shared/control.json","reason":"directory /opt/app/shared can be written by every user","mode":"monitor"}

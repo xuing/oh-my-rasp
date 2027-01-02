@@ -120,6 +120,14 @@ shirudo 在一个 JVM 里只运行它自己的一个 Java agent，它的其他 J
    `control.json` 中的 `"policy"` 字符串字段会经 `AgentPolicy.parse` 解析并在内容变化时安装。若文档缺少 `policy`、为 null 或为空白，则会卸载由控制文件安装的策略（守护进程通过这种方式撤回策略），而程序化安装的策略保持不变。无法解析的策略文本不会产生任何更改，也不会被记为已应用。
 
    Agent 在每次轮询时都会读取控制文件，仅在内容与上次已应用内容不同时生效（不依赖文件修改时间）。只有格式合规的内容才会生效：不超过 1 MiB（与守护进程共享 [`limits.properties`](../java-agent/contracts/agent-daemon/control/limits.properties) 上限）、无 BOM 的严格 UTF-8、符合 RFC 8259 语法且嵌套深度不超过 64 的单个 JSON 对象；该对象还需通过 Agent 的 `SimpleJson` 解析，后者拒绝超出 64 位范围的整数。`mode` 仅从顶层读取，半截写入或非法格式会被忽略且不更新已应用状态。
+
+   **Agent 不采用控制文件的情况。** 谁能写控制文件，谁就能关掉防护，所以只有在别人都写不了时 Agent 才采用它。它必须是普通文件，同组用户和其他用户都不能写。它上面的每一级目录也一样，而且必须属于 root 或运行 JVM 的用户，最后一级还可以属于文件的所有者。`/tmp` 是例外，它允许所有人写，此时文件必须属于 root 或运行 JVM 的用户。如果因为权限、读不了或格式不对而连续两次无法采用，Agent 会保持原有设置，并输出：
+
+   ```text
+   [OHMYRASP] The control file /opt/app/shared/control.json is not followed: directory /opt/app/shared can be written by every user. The agent keeps mode=monitor, so it blocks nothing.
+   ```
+
+   这一行写在应用的标准错误输出里，每种原因只写一次，恢复采用时会再写一行。问题持续期间，事件日志每分钟会有一条 `control_refused` 诊断。守护进程据此在自己的日志里告警，并上报 Agent 实际的模式，控制台会把这个实例的策略显示为**未生效**。
 2. **独立模式（`standalone=true`）：** 关闭控制文件轮询，无论控制路径为何。未显式设置 `mode` 时，独立模式默认 `block`，`log` 默认 `stderr`，`latency_sample` 默认 `0`。
 3. **Shirudo 无守护进程锁定模式（`META-INF/ohmyrasp-shirudo.properties`）：** 供 `shirudoUpatchJar` 构建的 `ohmyrasp.jar` 使用，作为 shield 安装和用 `-javaagent` 挂载时都一样。烘焙属性为：
    ```properties

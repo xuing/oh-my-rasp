@@ -189,6 +189,7 @@ public final class BootstrapAgent {
     void commit() {
       try {
         if (logger != null && runtime != null) {
+          runtime.reportTo(logger);
           logger.recordLifecycleStart(
               MODULE, runtime.startupModeToken(), runtime.startupOutsideRequestToken());
         }
