@@ -26,8 +26,10 @@ path = "/tmp/ohmyrasp-control.json"
 # Env: OHMYRASP_DAEMON_DEFAULT_MODE; flag: --default-mode.
 default_mode = "monitor"
 # Unix octal permissions for control.json and its .bak backup.
-# Default when omitted: "0600" under /tmp, "0640" elsewhere (for cross-UID group reads).
-# file_mode = "0640"
+# Default when omitted: "0644" when the daemon runs as root, so that applications of other users can
+# read it. Otherwise "0600" under /tmp and "0640" elsewhere (for cross-UID group reads).
+# Env: OHMYRASP_DAEMON_CONTROL_FILE_MODE.
+# file_mode = "0644"
 
 [console]
 # Local single-host console (dashboard + JSON API). Bind to loopback by default.

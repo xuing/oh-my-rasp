@@ -131,11 +131,20 @@ pub fn is_in_tmp(path: &Path) -> bool {
         || (!temp_dir.as_os_str().is_empty() && path.starts_with(&temp_dir))
 }
 
-/// Default Unix mode for the control file: `0600` when stored inside world-writable `/tmp`,
-/// `0640` elsewhere so a JVM running under a separate UID in the shared group can read it without
-/// exposing the policy world-readable.
+/// Default Unix mode for the control file, which every JVM on the host has to read. A daemon that
+/// runs as root serves applications of other users, so they may read the file (`0644`): it says how
+/// they are protected and holds no secret. Otherwise `0600` inside `/tmp`, where an agent trusts
+/// only root and its own user, and `0640` elsewhere, for a JVM of another user in the shared group.
 pub fn default_file_mode(path: &Path) -> u32 {
-    if is_in_tmp(path) { 0o600 } else { 0o640 }
+    default_file_mode_of(path, current_euid())
+}
+
+pub fn default_file_mode_of(path: &Path, uid: u32) -> u32 {
+    match uid {
+        0 => 0o644,
+        _ if is_in_tmp(path) => 0o600,
+        _ => 0o640,
+    }
 }
 
 /// Parse an octal Unix file mode (e.g. `"0640"` or `"0600"`), rejecting world-writable,

@@ -231,6 +231,24 @@ java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar \
 | Control file path | `--control` / `OHMYRASP_DAEMON_CONTROL_PATH` | `-Dohmyrasp.control` / `OHMYRASP_CONTROL` |
 | Initial mode | `--default-mode` / `OHMYRASP_DAEMON_DEFAULT_MODE` | `-Dohmyrasp.mode` / `OHMYRASP_MODE` |
 
+#### Which user runs the daemon
+
+Run the daemon as **root**, or as the **same user as the application**. The agent follows the daemon's control file only when no other user could have written it. With a daemon of another ordinary user it keeps its start-up mode, which only records, and says so on the application's standard error: `The control file ... is not followed`.
+
+If the daemon has to run as another ordinary user, give it a directory of its own, and name the file on both sides:
+
+```bash
+sudo install -d -o <daemon-user> -m 0755 /var/lib/ohmyrasp
+
+# the daemon, in addition to the settings above
+OHMYRASP_DAEMON_CONTROL_FILE_MODE=0644 ohmyrasp-daemon --control /var/lib/ohmyrasp/control.json ...
+
+# the JVM, in addition to the options above
+-Dohmyrasp.control=/var/lib/ohmyrasp/control.json
+```
+
+#### Which JVMs are protected
+
 Then check that no JVM was left out. Open the daemon's console, `http://127.0.0.1:7070` by default, and look at **JVMs on this host**. It lists every JVM that the daemon sees, says whether the agent runs in it, and if not, what to do. A JVM that ran before you added the option has to restart. See [Which JVMs the agent protects](../daemon/README.md#which-jvms-the-agent-protects).
 
 ## 4. See It Block an Attack

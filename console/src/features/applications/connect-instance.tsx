@@ -90,6 +90,7 @@ export function ConnectInstance({ app, environmentId: shown, secret }: { app: Ap
             ) : null}
           </Notice>
         ) : null}
+        <p className="text-sm text-fg-muted">{t.connect.daemonUser}</p>
         <CodeBlock value={daemonCommand} name={t.connect.daemonCommand} />
         {secret ? null : (
           <p className="text-xs text-fg-muted">

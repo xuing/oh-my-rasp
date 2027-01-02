@@ -230,6 +230,24 @@ java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar \
 | 控制文件路径 | `--control` / `OHMYRASP_DAEMON_CONTROL_PATH` | `-Dohmyrasp.control` / `OHMYRASP_CONTROL` |
 | 初始运行模式 | `--default-mode` / `OHMYRASP_DAEMON_DEFAULT_MODE` | `-Dohmyrasp.mode` / `OHMYRASP_MODE` |
 
+#### 用哪个用户运行守护进程
+
+请用 **root**，或**和应用相同的用户**运行守护进程。只有确定别的用户写不了控制文件时，Agent 才会采用它。如果守护进程用的是另一个普通用户，Agent 会保持启动时的模式，也就是只记录，并在应用的标准错误输出里写明：`The control file ... is not followed`。
+
+如果守护进程必须用另一个普通用户运行，给它一个专用目录，并在两边都指明这个文件：
+
+```bash
+sudo install -d -o <daemon-user> -m 0755 /var/lib/ohmyrasp
+
+# 守护进程：在上面的设置之外加上
+OHMYRASP_DAEMON_CONTROL_FILE_MODE=0644 ohmyrasp-daemon --control /var/lib/ohmyrasp/control.json ...
+
+# JVM：在上面的选项之外加上
+-Dohmyrasp.control=/var/lib/ohmyrasp/control.json
+```
+
+#### 哪些 JVM 受到保护
+
 然后检查有没有漏掉的 JVM。打开守护进程的控制台（默认 `http://127.0.0.1:7070`），查看 **JVMs on this host**。它列出守护进程能看到的每个 JVM，说明 Agent 是否在其中运行；如果没有，还会说明该怎么做。在添加选项之前就已运行的 JVM 需要重启。详见 [Which JVMs the agent protects](../daemon/README.md#which-jvms-the-agent-protects)（英文）。
 
 ## 4. 体验一次实时拦截
