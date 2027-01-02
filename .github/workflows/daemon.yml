@@ -11,7 +11,7 @@ on:
       - "java-agent/contracts/**"
       # Which control file an agent trusts, and which one the daemon writes, have to fit.
       - "java-agent/shared/src/main/java/io/ohmyrasp/agent/util/**"
-      - "java-agent/acceptance/control-file-users.sh"
+      - "java-agent/acceptance/runtime/control-file-users.sh"
       - ".github/workflows/daemon.yml"
   workflow_call:
   schedule:
@@ -48,4 +48,4 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: The agent blocks as the daemon says, whichever user each runs as
-        run: java-agent/acceptance/control-file-users.sh
+        run: java-agent/acceptance/runtime/control-file-users.sh

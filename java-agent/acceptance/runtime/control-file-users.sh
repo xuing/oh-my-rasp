@@ -2,10 +2,10 @@
 # Whether the agent blocks as the daemon says, for the users that the two may run as and with the default files in /tmp.
 # A small program decodes the input of Java2Shell (docs/tutorial-block-java2shell.md) under a daemon in block mode.
 #
-#   java-agent/acceptance/control-file-users.sh
+#   java-agent/acceptance/runtime/control-file-users.sh
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
