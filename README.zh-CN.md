@@ -1,5 +1,7 @@
 # OhMyRASP
 
+**[官网](https://ohmyrasp.xuing.cn/zh/) · [在线演示](https://ohmyrasp-demo.xuing.cn/) · [快速上手](docs/getting-started.zh-CN.md) · [文档](docs/README.zh-CN.md) · [English](README.md)**
+
 OhMyRASP 是运行在 Java 应用内部的安全软件。你只需在启动 JVM 的命令里加上一个 JAR 文件，不用改任何应用代码。在 `block` 模式下，当攻击试图执行系统命令、反序列化利用链类或篡改数据库查询时，OhMyRASP 会在调用执行前把它拦下。你也可以先开启 `monitor` 模式，只记录攻击而不拦截。
 
 挡在应用前面的防火墙只能看到原始请求字节，只能猜测应用会拿它们做什么。OhMyRASP 运行在 JVM 内部，在执行的那一刻直接检查真实参数和调用栈，因此能拦住绕过边界防火墙的攻击。这类软件叫 RASP，全称是运行时应用自我保护。现在这种防护更加必要。AI 工具写代码的速度已经超过了团队审查的速度，[AI agent 也已经能根据公开的漏洞通告写出可用的攻击](https://arxiv.org/abs/2404.08144)。源码修复往往要几天甚至几周才能上线，这段时间里可以在运行中的 JVM 内用 OhMyRASP 拦住利用。
@@ -14,11 +16,9 @@ OhMyRASP 是运行在 Java 应用内部的安全软件。你只需在启动 JVM 
 [![Java agent](https://img.shields.io/badge/Java-8%2B-ED8B00?logo=openjdk&logoColor=white)](java-agent/)
 [![Exploit scenarios](https://img.shields.io/badge/exploit_replay-Vulhub-success)](docs/development/vulhub-coverage.md)
 
-**语言：** [English](README.md) | 简体中文
+[![OhMyRASP Web 控制台的“威胁”页](docs/images/console-threats.zh-CN.png)](https://ohmyrasp-demo.xuing.cn/)
 
-![OhMyRASP Web 控制台的“威胁”页](docs/images/console-threats.zh-CN.png)
-
-Web 控制台列出 OhMyRASP 在演示应用中检测到的攻击。
+Web 控制台列出 OhMyRASP 在演示应用中检测到的攻击。你可以到[在线演示](https://ohmyrasp-demo.xuing.cn/)里随便看看：只读，不用注册，数据是虚构的。
 
 ## 从这里开始
 
