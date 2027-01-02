@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OhMyRASP：Java 应用的免疫系统</title>
+<meta name="description" content="OhMyRASP 在 JVM 内部拦截攻击：危险调用执行前的那一刻拦下来。开源，支持 Java 8 及以后的版本。">
+<link rel="canonical" href="https://ohmyrasp.xuing.cn/"><link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="website"><meta property="og:url" content="https://ohmyrasp.xuing.cn/"><meta property="og:title" content="OhMyRASP：攻击进得来，动不了手。"><meta property="og:description" content="Java 应用的免疫系统。危险调用执行前的那一刻，从 JVM 内部拦下来。"><meta property="og:image" content="https://ohmyrasp.xuing.cn/share.jpg"><meta name="twitter:card" content="summary_large_image">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@300..500&family=JetBrains+Mono:wght@400&family=Noto+Sans+SC:wght@300..500&display=swap">
+<style>
+/* Hallmark · v2.0.0 · theme: custom · idea: "the page happens at the membrane, and red appears only where something was stopped" · vibe: "silent, exact, lit from behind" · job: try · paper: cool white and blue-black · accent: arterial red, a signal · display: Host Grotesk with Noto Sans SC 300 · hero: a live membrane under a left-set headline, a request bar at its foot · posture: Restrained · axes: dark/grotesk-light/warm */
+/* Hallmark · pre-emit critique: P5 H4 E4 S5 R5 V5 · weakest: E, the near beads met the headline; the crest was moved right and the type kept on the dark */
+:root{
+  --color-night:oklch(15% .012 235);--color-night-2:oklch(20% .014 235);--color-night-rule:oklch(32% .014 235);
+  --color-snow:oklch(96% .006 235);--color-mist:oklch(76% .014 235);
+  --color-paper:oklch(97.5% .004 235);--color-paper-2:oklch(93.5% .007 235);--color-rule:oklch(85% .01 235);
+  --color-ink:oklch(20% .014 235);--color-muted:oklch(46% .016 235);
+  --color-accent:oklch(53% .2 25);--color-accent-night:oklch(70% .18 25);--color-focus:oklch(62% .19 25);
+  --font-display:"Host Grotesk","Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  --font-body:var(--font-display);--font-mono:"JetBrains Mono","Noto Sans SC",ui-monospace,Menlo,monospace;
+  --space-xs:8px;--space-sm:12px;--space-md:16px;--space-lg:24px;--space-xl:40px;--space-2xl:64px;--space-3xl:96px;--space-4xl:144px;
+  --text-sm:15px;--text-body:17px;--text-lead:20px;--text-title:22px;--text-section:clamp(34px,4vw,56px);--text-display:clamp(46px,6.5vw,92px);
+  --ease-out:cubic-bezier(.2,.7,.2,1);--edge:max(5vw,20px);--wide:1320px}
+*{box-sizing:border-box;min-width:0}
+html,body{overflow-x:clip}html{scroll-padding-top:24px}
+body{margin:0;color-scheme:light;background:var(--color-paper);color:var(--color-ink);font:400 var(--text-body)/1.75 var(--font-body);font-synthesis:none;-webkit-font-smoothing:antialiased}
+h1,h2,h3,p,dl,dd,pre,ul{margin:0}h1,h2{font-family:var(--font-display);font-weight:300;letter-spacing:-.02em;text-wrap:balance;overflow-wrap:break-word}
+h1{font-size:var(--text-display);line-height:1.14}h2{font-size:var(--text-section);line-height:1.24}h3{font-size:var(--text-title);font-weight:400;line-height:1.4}
+h1 span,h2 span{display:inline-block}p{text-wrap:pretty}
+a{color:inherit;text-underline-offset:5px;text-decoration-thickness:1px}
+button:active,.btn:active,ui-segmented-control-item:active{opacity:.75}::selection{background:var(--color-accent);color:var(--color-paper)}
+:focus-visible{outline:2px solid var(--color-focus);outline-offset:3px}
+code,pre{font-family:var(--font-mono)}
+.wrap{max-width:var(--wide);margin-inline:auto}.pad{padding-inline:var(--edge)}
+.btn{display:inline-flex;align-items:center;min-height:50px;padding-inline:var(--space-lg);border-radius:25px;font-weight:500;font-size:var(--text-body);text-decoration:none;white-space:nowrap;transition:background-color .12s var(--ease-out)}
+.night{background:var(--color-night);color:var(--color-snow)}
+.night .btn{background:var(--color-snow);color:var(--color-night)}.night .btn:hover{background:var(--color-mist)}
+.day .btn{background:var(--color-ink);color:var(--color-paper)}.day .btn:hover{background:var(--color-muted)}
+
+.hero{display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:min(100svh,1000px)}
+.stage{position:relative;display:flex;flex-direction:column;background:var(--color-night) url(membrane.webp) 50% 50%/cover}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.stage>*{position:relative}
+nav{display:flex;align-items:center;gap:var(--space-xs) var(--space-xl);padding-block:var(--space-lg);width:100%}
+nav a{display:inline-flex;align-items:center;min-height:44px;text-decoration:none;font-size:var(--text-sm);color:var(--color-snow)}nav a:not(.mark):hover{text-decoration:underline}
+.mark{font-size:24px!important;font-weight:500;letter-spacing:-.02em;margin-right:auto}
+.say{width:100%;padding-block:clamp(var(--space-md),5.5vh,var(--space-3xl)) var(--space-4xl)}
+.say p{font-size:var(--text-lead);line-height:1.7;max-width:23em;margin-block:var(--space-lg) var(--space-xl);color:var(--color-snow)}
+.acts{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-md) var(--space-lg)}.acts a:not(.btn){display:inline-flex;align-items:center;min-height:44px}
+.hold{position:absolute;right:var(--edge);bottom:var(--space-md);min-height:44px;border:0;border-radius:22px;background:var(--color-night);color:var(--color-snow);font:400 var(--text-sm)/1 var(--font-body);cursor:pointer;padding:0 var(--space-md)}.hold:hover{text-decoration:underline;text-underline-offset:5px}
+.bar{border-top:1px solid var(--color-night-rule);padding-block:var(--space-lg)}
+.bar .wrap{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:var(--space-sm) var(--space-xl);align-items:center}
+ui-segmented-control{position:relative;display:inline-flex;isolation:isolate;background:var(--color-night-2);border-radius:25px;padding:4px}
+ui-segmented-control-item{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding-inline:var(--space-md);border-radius:20px;cursor:pointer;white-space:nowrap;font-size:var(--text-sm);user-select:none;transition:color .12s var(--ease-out)}
+ui-segmented-control-item[data-checked],ui-segmented-control-item[aria-checked=true]{color:var(--color-night)}
+ui-segmented-control-indicator{position:absolute;z-index:-1;top:var(--segmented-control-indicator-top);left:var(--segmented-control-indicator-left);width:var(--segmented-control-indicator-width);height:var(--segmented-control-indicator-height);background:var(--color-snow);border-radius:20px}
+.call{font-size:16px;line-height:1.5;overflow-wrap:anywhere;color:var(--color-mist)}.call b{font-weight:400;color:var(--color-snow)}
+.stop .call b{color:var(--color-accent-night)}
+.says{font-size:var(--text-body);min-width:15em;transition:opacity .22s var(--ease-out)}.says strong{font-weight:500}.stop .says strong{color:var(--color-accent-night)}.going .says{opacity:0}
+
+.why{padding-block:clamp(88px,11vw,168px)}
+.line{font:400 clamp(21px,3.35vw,48px)/1.5 var(--font-mono);letter-spacing:-.03em;margin-block:var(--space-2xl);overflow-wrap:break-word}.line b{font-weight:400;color:var(--color-accent);white-space:nowrap}
+.ask{display:grid;grid-template-columns:1fr 1.15fr 1.15fr;border-top:1px solid var(--color-ink)}.ask div{padding:var(--space-lg) var(--space-lg) 0 0}.ask div+div{padding-left:var(--space-lg);border-left:1px solid var(--color-rule)}
+.ask dt{color:var(--color-muted);font-size:var(--text-sm)}.ask dd{font-size:clamp(20px,1.9vw,26px);line-height:1.5;margin-top:var(--space-xs)}
+
+.see{background:var(--color-paper-2);padding-top:clamp(72px,8vw,120px)}
+.see .wrap{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:var(--space-2xl)}
+.see p{margin-top:var(--space-lg);max-width:22em}.see .cap{font-size:var(--text-sm);color:var(--color-muted)}
+.shot{align-self:end;margin-right:calc(-1*max(var(--edge),(100vw - var(--wide))/2));overflow:clip;border-top-left-radius:14px;box-shadow:0 0 0 1px var(--color-rule)}
+.shot img{display:block;width:100%;height:auto}
+
+.proof{padding-block:clamp(var(--space-3xl),12vw,184px)}
+.proof h2{line-height:1.45}.proof h2+h2{margin-top:var(--space-2xl)}
+.proof p{margin-top:var(--space-2xl);color:var(--color-mist)}
+
+.go{padding-block:clamp(88px,10vw,152px)}
+.go .wrap{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,8fr);gap:var(--space-2xl)}
+.go p{margin-top:var(--space-lg);max-width:25em}
+ui-tabs,ui-tabs-list,ui-tabs-panel{display:block}ui-tabs-list{display:flex;gap:var(--space-lg);border-bottom:1px solid var(--color-rule);margin-bottom:var(--space-lg)}ui-tabs-tab{display:contents}
+ui-tabs-tab button{min-height:48px;padding:0;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:none;color:var(--color-muted);font:400 var(--text-body)/1 var(--font-body);cursor:pointer}ui-tabs-tab button:hover{color:var(--color-ink)}ui-tabs-tab button[aria-selected=true]{color:var(--color-ink);border-color:var(--color-ink)}
+ui-tabs-panel[hidden]{display:none}
+.cmd{position:relative;margin-top:var(--space-lg)}.cmd{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;column-gap:var(--space-md)}.cmd span{padding-block:var(--space-xs)}.cmd pre{grid-column:1/-1;grid-row:2}
+pre{overflow-x:auto;background:var(--color-night);color:var(--color-snow);border-radius:10px;padding:var(--space-md) var(--space-lg);font-size:15px;line-height:1.75}pre.out{background:var(--color-paper-2);color:var(--color-ink)}
+.copy{grid-column:2;grid-row:1;min-height:44px;padding-inline:var(--space-xs);border:0;background:none;color:var(--color-ink);font:400 var(--text-sm)/1 var(--font-body);text-decoration:underline;text-underline-offset:5px;cursor:pointer}.copy:hover{color:var(--color-muted)}
+
+.run{padding-block:0 clamp(88px,10vw,152px)}
+table{width:100%;border-collapse:collapse;margin-top:var(--space-2xl)}th,td{text-align:left;vertical-align:top;padding:20px var(--space-lg) 20px 0;border-top:1px solid var(--color-rule);font-weight:400}
+thead td{border:0}thead th{border:0;font-size:clamp(22px,2.2vw,30px);line-height:1.4;padding-top:0}tbody th{color:var(--color-muted);width:24%}td{width:38%}tbody tr:first-child>*{border-color:var(--color-ink)}
+tfoot td,tfoot th{padding-top:28px}tfoot .soon{display:inline-flex;align-items:center;min-height:50px;color:var(--color-muted)}
+
+.know{padding-block:clamp(72px,8vw,120px)}.know .wrap{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:var(--space-2xl)}
+.know li{padding-block:20px;border-top:1px solid var(--color-night-rule);font-size:var(--text-lead)}.know li:first-child{border:0;padding-top:var(--space-xs)}.know ul{list-style:none;padding:0}
+footer{border-top:1px solid var(--color-night-rule);padding-block:var(--space-xl);font-size:var(--text-sm)}footer .wrap{display:flex;flex-wrap:wrap;gap:var(--space-xs) var(--space-xl);align-items:center}footer p{margin-right:auto;color:var(--color-mist)}footer a{display:inline-flex;align-items:center;min-height:44px}
+
+@media(max-width:1080px){.bar .wrap{grid-template-columns:minmax(0,1fr) auto}.bar ui-segmented-control{grid-column:1/-1;justify-self:start}}
+@media(max-width:820px){.see .wrap,.go .wrap,.know .wrap{grid-template-columns:minmax(0,1fr);gap:var(--space-xl)}.ask{grid-template-columns:minmax(0,1fr)}.ask div,.ask div+div{padding:var(--space-md) 0;border-left:0}.ask div+div{border-top:1px solid var(--color-rule)}
+  .shot{margin-left:0}.shot img{width:170%;max-width:none;transform:translateX(-41.2%)}}
+@media(max-width:600px){h2{font-size:min(7.2vw,34px)}nav{gap:var(--space-md)}nav a:nth-child(2),nav a:nth-child(3){display:none}.say{padding-block:var(--space-xs) 300px}.say p{font-size:18px}
+  ui-segmented-control{display:grid;grid-template-columns:1fr 1fr;width:100%}.bar ui-segmented-control{justify-self:stretch}.bar .wrap{grid-template-columns:minmax(0,1fr)}.call{min-height:3em}
+  pre{font-size:13px}
+  thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}tr{display:grid;padding-block:var(--space-md);border-top:1px solid var(--color-rule)}th,td,tfoot td{border:0;padding:4px 0;width:auto!important}tbody td::before{content:attr(data-l);color:var(--color-muted);margin-right:var(--space-sm)}tfoot th{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}.hold{display:none}}
+</style></head><body>
+<main id="top">
+<section class="hero night">
+  <div class="stage pad"><canvas id="membrane" aria-hidden="true"></canvas>
+    <nav class="wrap" aria-label="主导航"><a class="mark" href="#top">OhMyRASP</a><a href="#why">原理</a><a href="#see">控制台</a><a href="#go">接入</a><a href="#run">部署</a><a href="https://github.com/xuing/oh-my-rasp">GitHub</a></nav>
+    <div class="say wrap"><h1><span>攻击进得来，</span><br><span>动不了手。</span></h1>
+      <p>OhMyRASP 是 Java 应用的免疫系统。危险调用执行前的那一刻，它从 JVM 内部拦下来。</p>
+      <div class="acts"><a class="btn" href="#go">亲手拦一次</a><a href="https://github.com/xuing/oh-my-rasp">查看源代码</a></div></div>
+    <button class="hold" id="hold" type="button">暂停动画</button>
+  </div>
+  <div class="bar pad stop" id="bar"><div class="wrap">
+    <ui-segmented-control id="kinds" aria-label="向应用发一个请求（示意）" default-value="sql"><ui-segmented-control-indicator></ui-segmented-control-indicator><ui-segmented-control-item value="ok">正常查询</ui-segmented-control-item><ui-segmented-control-item value="sql">SQL 注入</ui-segmented-control-item><ui-segmented-control-item value="cmd">命令注入</ui-segmented-control-item><ui-segmented-control-item value="path">路径穿越</ui-segmented-control-item></ui-segmented-control>
+    <code class="call" id="call">SELECT * FROM orders WHERE id = <b>1 OR 1=1 --</b></code>
+    <p class="says" id="says" role="status"><strong>拦下。</strong>访客改写了查询条件。</p></div></div>
+</section>
+
+<section class="why day pad" id="why"><div class="wrap"><h2><span>请求可以千变万化，</span><br><span>它只盯即将执行的这一句。</span></h2>
+  <p class="line">SELECT * FROM orders WHERE id = <b>1 OR 1=1 --</b></p>
+  <dl class="ask"><div><dt>红色部分是谁写的</dt><dd>访客。</dd></div><div><dt>它决定了什么</dt><dd>原本只查一张订单，现在会查出全部。</dd></div><div><dt>访客有权这样决定吗</dt><dd>没有。调用不会执行，应用收到一个异常。</dd></div></dl></div></section>
+
+<section class="see day pad" id="see"><div class="wrap"><div><h2>每次拦截都有完整记录</h2>
+  <p>哪台机器、哪个请求、执行到哪一句、用了多久，都在一页里。误拦了，可以导出成测试用例。</p><p class="cap">真实控制台截图，数据为演示。</p></div>
+  <div class="shot"><img src="event.webp" width="2400" height="1800" alt="控制台里的一条 SQL 注入记录：高危，已拦截，附来源地址、实例、检测耗时和被改写的查询语句"></div></div></section>
+
+<section class="proof night pad" id="proof"><div class="wrap"><h2><span>140 个真实攻击场景，</span><span>每个跑两遍。</span><br><span>不装防护，必须攻破。</span><span>装上，必须失败。</span></h2>
+  <h2><span>52 个真实产品，</span><span>开着拦截照常使用。</span><br><span>误拦一次，就算没通过。</span></h2>
+  <p>攻击场景来自 Vulhub 漏洞环境。<a href="https://github.com/xuing/oh-my-rasp/blob/main/docs/development/vulhub-coverage.md">查看每一个场景</a></p></div></section>
+
+<section class="go day pad" id="go"><div class="wrap"><div><h2>一个 JAR，不改代码</h2><p>支持 Java 8 及以后的所有版本。建议先只记录、不拦截，看清楚了再打开拦截。</p></div>
+  <ui-tabs default-value="try"><ui-tabs-list aria-label="接入方式"><ui-tabs-tab value="try"><button type="button">亲手拦一次</button></ui-tabs-tab><ui-tabs-tab value="own"><button type="button">接入你的应用</button></ui-tabs-tab></ui-tabs-list>
+    <ui-tabs-panel value="try">
+      <div class="cmd"><span>下载 JAR</span><pre>curl -fsSLO https://github.com/xuing/oh-my-rasp/releases/latest/download/ohmyrasp-agent-all.jar</pre><button class="copy" type="button">复制</button></div>
+      <div class="cmd"><span>运行<a href="https://github.com/xuing/oh-my-rasp/blob/main/docs/tutorial-block-java2shell.zh-CN.md">教程里的演示程序</a>，它会触发 Java2Shell 漏洞（需要 Docker）</span><pre>docker run --rm -v "$PWD:/work" -w /work amazoncorretto:25 java \
+  -javaagent:ohmyrasp-agent-all.jar \
+  -Dohmyrasp.standalone=true DecodeDemo.java</pre><button class="copy" type="button">复制</button></div>
+      <div class="cmd"><span>正常输入照常解码，攻击输入被拦下（输出有删节）</span><pre class="out">benign input decoded: 48 bytes
+OhMyRaspBlockException: Base64.Decoder.decode0 rejected
+x64 AVX-512 tail-underflow candidate (CVE-2026-114938)</pre></div></ui-tabs-panel>
+    <ui-tabs-panel value="own">
+      <div class="cmd"><span>启动时挂上 JAR，先只记录</span><pre>java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar \
+  -Dohmyrasp.mode=monitor \
+  -Dohmyrasp.log=/var/log/ohmyrasp/events.jsonl \
+  -jar your-app.jar</pre><button class="copy" type="button">复制</button></div>
+      <div class="cmd"><span>确认没有误报后打开拦截，不用重启</span><pre>echo '{"mode":"block"}' &gt; /tmp/ohmyrasp-control.json</pre><button class="copy" type="button">复制</button></div></ui-tabs-panel></ui-tabs></div></section>
+
+<section class="run day pad" id="run"><div class="wrap"><h2><span>防护始终在你的 JVM 里，</span><br><span>控制台放哪里由你选。</span></h2>
+  <table><thead><tr><td></td><th scope="col">自己部署</th><th scope="col">OhMyRASP Cloud（规划中）</th></tr></thead><tbody>
+  <tr><th scope="row">检测能力</th><td data-l="自己部署">全部</td><td data-l="Cloud（规划中）">与开源版相同</td></tr>
+  <tr><th scope="row">控制台由谁运行</th><td data-l="自己部署">你</td><td data-l="Cloud（规划中）">我们</td></tr>
+  <tr><th scope="row">事件存在哪里</th><td data-l="自己部署">你自己的 PostgreSQL</td><td data-l="Cloud（规划中）">每个客户一套独立的数据库，可导出，可删除</td></tr>
+  <tr><th scope="row">控制台连不上时</th><td data-l="自己部署">防护照常，事件先存在本机</td><td data-l="Cloud（规划中）">防护照常，事件先存在本机</td></tr></tbody>
+  <tfoot><tr><th></th><td><a class="btn" href="https://github.com/xuing/oh-my-rasp/blob/main/docs/getting-started.zh-CN.md">阅读部署指南</a></td><td><span class="soon">尚未开放</span></td></tr></tfoot></table></div></section>
+
+<section class="know night pad"><div class="wrap"><h2>用之前该知道的</h2><ul><li>它还没到 1.0，接口、策略和打包格式仍可能变化。</li><li>应用加密过的内容，或隔天才从数据库取出的内容，它追不到是谁写的。</li><li>事件会带上攻击内容。敏感参数和请求头会先脱敏。</li></ul></div></section>
+</main>
+<footer class="night pad"><div class="wrap"><p>OhMyRASP，开源的 Java 运行时防护。</p><a href="https://github.com/xuing/oh-my-rasp/blob/main/README.zh-CN.md">文档</a><a href="https://github.com/xuing/oh-my-rasp/blob/main/SECURITY.md">报告漏洞</a><a href="https://github.com/xuing/oh-my-rasp/blob/main/LICENSE">Apache 2.0</a></div></footer>
+<!-- ui-sdk/ holds unchanged files of @ui-sdk/web 0.1.0-beta.26, browser/web/: these two and what they import. -->
+<script type="module" src="ui-sdk/segmented-control.js"></script>
+<script type="module" src="ui-sdk/tabs.js"></script>
+<script src="membrane.js"></script>
+<script>{
+const $=i=>document.getElementById(i);let skin=null;try{skin=membrane($('membrane'))}catch(e){console.warn(e)}if(!skin){$('membrane').remove();$('hold').remove()}window.skin=skin;
+const kinds={ok:['SELECT * FROM orders WHERE id = ','1042','放行。','只是一个订单号。'],sql:['SELECT * FROM orders WHERE id = ','1 OR 1=1 --','拦下。','访客改写了查询条件。'],cmd:['ping -c 1 ','10.0.0.8; sh','拦下。','访客指定了要启动的程序。'],path:['/srv/app/files/','../../../etc/passwd','拦下。','访客跳出了应用的目录。']};
+const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;let wait=0;
+const send=k=>{const[a,b,c,d]=kinds[k],bar=$('bar');$('call').replaceChildren(a,Object.assign(document.createElement('b'),{textContent:b}));bar.classList.add('going');bar.classList.remove('stop');clearTimeout(wait);skin?.send(k!=='ok');
+  wait=setTimeout(()=>{$('says').replaceChildren(Object.assign(document.createElement('strong'),{textContent:c}),d);bar.classList.remove('going');bar.classList.toggle('stop',k!=='ok')},skin&&!calm?1100:0)};
+let now='sql';$('kinds').addEventListener('valuechange',e=>{now=e.detail.value;send(now)});
+$('kinds').addEventListener('click',e=>{const v=e.target.closest('ui-segmented-control-item')?.getAttribute('value');if(v&&v===now&&!$('bar').classList.contains('going'))send(v)});
+if(skin&&!calm)setTimeout(()=>send(now),1400);
+let held=false;const hold=$('hold');if(hold)hold.onclick=()=>{held=!held;skin.pause(held);hold.textContent=held?'继续动画':'暂停动画'};
+document.querySelectorAll('.copy').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.parentElement.querySelector('pre').textContent);b.textContent='已复制'}catch{b.textContent='请手动选中'}setTimeout(()=>b.textContent='复制',1800)});
+}</script></body></html>
