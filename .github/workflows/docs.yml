@@ -61,3 +61,5 @@ jobs:
         run: python3 -m unittest discover -s scripts -p 'test_check_docs.py'
       - name: Check docs against their sources of truth
         run: python3 scripts/check-docs.py
+      - name: Check the homepage against the README and its own files
+        run: python3 scripts/check-site.py
