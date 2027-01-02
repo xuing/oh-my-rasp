@@ -129,6 +129,15 @@ pub enum DiagnosticFormat {
     Backport,
 }
 
+/// What an agent said about the control file that it does not follow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ControlRefused {
+    pub path: String,
+    pub reason: String,
+    /// What the agent does meanwhile, whatever the file says.
+    pub mode: String,
+}
+
 /// A hook that did not apply to a loaded library class, as the agent reported it. Every string is
 /// cut to [`MAX_DIAGNOSTIC_CHARS`] characters and every list to [`MAX_DIAGNOSTIC_LIST`] entries,
 /// so a malformed line cannot make the daemon keep an arbitrary amount of it.
@@ -228,8 +237,8 @@ impl AgentEvent {
         raw
     }
 
-    /// Which diagnostic this line is, when it is one: the writer and the name (`hook_miss` or
-    /// `hook_miss_suppressed`). The primary agent's line is named by its `diagnostic` member, a
+    /// Which diagnostic this line is, when it is one: the writer and the name (`hook_miss`,
+    /// `hook_miss_suppressed` or `control_refused`). The primary agent's line is named by its `diagnostic` member, a
     /// backport agent's by `event`; a line with a `kind` is never read through `event`.
     fn diagnostic_name(&self) -> Option<(DiagnosticFormat, &'static str)> {
         if self.kind != "diagnostic" {
@@ -241,6 +250,7 @@ impl AgentEvent {
                 Some("hook_miss_suppressed") => {
                     Some((DiagnosticFormat::Primary, "hook_miss_suppressed"))
                 }
+                Some("control_refused") => Some((DiagnosticFormat::Primary, "control_refused")),
                 _ => None,
             }
         } else {
@@ -290,6 +300,19 @@ impl AgentEvent {
             code_source: text("code_source"),
             code_source_path: text("code_source_path"),
             implementation_version: text("implementation_version"),
+        })
+    }
+
+    /// What an agent says when it does not follow its control file.
+    pub fn control_refused(&self) -> Option<ControlRefused> {
+        let (_, "control_refused") = self.diagnostic_name()? else {
+            return None;
+        };
+        let text = |key: &str| truncate_chars(&str_field(&self.raw, key).unwrap_or_default());
+        Some(ControlRefused {
+            path: text("path"),
+            reason: text("reason"),
+            mode: text("mode"),
         })
     }
 

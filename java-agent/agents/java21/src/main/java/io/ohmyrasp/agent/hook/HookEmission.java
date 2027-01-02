@@ -68,7 +68,7 @@ final class HookEmission {
   }
 
   static boolean blockingEnabled() {
-    return AgentRuntime.get().blockingAllowed() && (legacyBlockEnabled() || forceBlockEnabled());
+    return AgentRuntime.get().blockingAllowed() && (AgentRuntime.legacyBlockEnabled() || forceBlockEnabled());
   }
 
   static long elapsedMicros(long started) {
@@ -115,7 +115,7 @@ final class HookEmission {
     Detection event = policy.ignored() ? finding : policy.detection();
     Decision decision = DecisionCore.decide(
         new DecisionCore.Finding(event.algorithm(), event.requiresExplicitRule(), action, "block".equalsIgnoreCase(finding.action())), runtime.snapshot(),
-        DecisionCore.RequestEvidence.forPrimary(hasRequest(event), AgentOwnIo.active(), legacyBlockEnabled(), forceBlockEnabled()));
+        DecisionCore.RequestEvidence.forPrimary(hasRequest(event), AgentOwnIo.active(), AgentRuntime.legacyBlockEnabled(), forceBlockEnabled()));
     return decision.suppressed() ? null : new Ruling(event, decision);
   }
 
@@ -158,7 +158,7 @@ final class HookEmission {
     ControlSnapshot control = runtime.snapshot();
     if (!isWanted(finding, control)) return;
     boolean mayBlock = blockRequested && (hasRequest(finding) || allowOutsideRequest && control.outsideRequestBlocks) && blockScope(finding, control.outsideRequestBlocks);
-    boolean blocks = mayBlock && runtime.blockingAllowed() && (runtime.mode() == DetectionMode.BLOCK || legacyBlockEnabled() || forceBlockEnabled());
+    boolean blocks = mayBlock && runtime.blockingAllowed() && (runtime.mode() == DetectionMode.BLOCK || AgentRuntime.legacyBlockEnabled() || forceBlockEnabled());
     RuleTimer.recordDeclarative(finding.algorithm(), blocks, System.nanoTime() - started);
     if (blocks) throw refusal(finding.withAction("block"), mayRedirect, started, 0L);
     log(finding.withAction(mayBlock && runtime.mode() == DetectionMode.MONITOR ? "monitor" : "log"), started, 0L);
@@ -271,10 +271,6 @@ final class HookEmission {
     if (!messageChanged && details == null) return event;
     return new Detection(event.timestamp(), event.hook(), event.algorithm(), event.action(),
         event.confidence(), cleanMessage, event.request(), details == null ? event.details() : details);
-  }
-
-  private static boolean legacyBlockEnabled() {
-    return Boolean.getBoolean("ohmyrasp.block") || "true".equalsIgnoreCase(System.getenv("OHMYRASP_BLOCK"));
   }
 
   private static boolean forceBlockEnabled() {

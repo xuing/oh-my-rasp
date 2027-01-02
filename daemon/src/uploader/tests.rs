@@ -708,6 +708,38 @@ async fn a_refused_policy_is_reported_by_the_next_heartbeat_after_an_unrelated_c
     assert_eq!(state["installed_policy_id"], json!("pol_a"), "{state}");
 }
 
+/// The console shows what the agent does, not what the daemon wrote for it.
+#[tokio::test]
+async fn an_agent_that_does_not_follow_its_control_file_is_reported_with_the_mode_it_keeps() {
+    let mock = Arc::new(Mutex::new(BatchMock::default()));
+    let addr = mock_batch_control_plane(mock.clone()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let controller = fleet_controller(dir.path());
+    controller
+        .update(Some(crate::control::Mode::Block), None)
+        .unwrap();
+    let (mut control, _shipper, _outbox, _status) =
+        make_harness(dir.path(), addr, Some(controller));
+    let store = Arc::new(EventStore::new(10));
+    control.store = Some(store.clone());
+    control.ensure_registered().await;
+    let reported =
+        || mock.lock().unwrap().heartbeat_bodies.last().unwrap().1["runtime_state"].clone();
+
+    control.heartbeat().await;
+    assert_eq!(reported()["mode"], json!("block"));
+    assert_eq!(reported()["control_write_refused"], json!(false));
+
+    let line = std::fs::read_to_string(
+        "../java-agent/contracts/agent-daemon/events/primary/diagnostic-control-refused.json",
+    )
+    .unwrap();
+    store.record_diagnostic(&AgentEvent::parse_line(1, "t".into(), &line).unwrap());
+    control.heartbeat().await;
+    assert_eq!(reported()["mode"], json!("monitor"));
+    assert_eq!(reported()["control_write_refused"], json!(true));
+}
+
 #[test]
 fn a_policy_document_names_its_own_identity() {
     let named = |id: &str, version| DocumentPolicy::Named(assignment(id, version));

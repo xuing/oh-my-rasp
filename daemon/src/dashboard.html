@@ -636,6 +636,8 @@ async function tick(force){
           ? '. The agent keeps following the previous document.'
           : '. The agent is not applying the daemon state shown here.'));
     }
+    if (st.control_refused) notes.push('An agent does not follow the control file: ' + st.control_refused.reason
+        + '. It keeps the mode ' + st.control_refused.mode + ', whatever this page says.');
     if (cs.oversized_file_replaced) notes.push('Note: ' + cs.oversized_file_replaced.message + '.');
     $('ctl-refused').style.display = notes.length ? '' : 'none';
     $('ctl-refused').textContent = notes.join(' ');

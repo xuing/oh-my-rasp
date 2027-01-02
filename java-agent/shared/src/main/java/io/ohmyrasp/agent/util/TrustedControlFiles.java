@@ -33,7 +33,7 @@ public final class TrustedControlFiles {
    * chain with safe write permissions and a trusted owner.
    */
   public static boolean isTrustedFile(Path path, Integer expectedDaemonUid) {
-    return inspectTrustedPath(path, expectedDaemonUid, false, false) != null;
+    return inspectTrustedPath(path, expectedDaemonUid, false, false, null) != null;
   }
 
   /**
@@ -42,7 +42,7 @@ public final class TrustedControlFiles {
    * {@code 0640}), owned by a trusted principal in a trusted ancestor chain.
    */
   public static boolean isTrustedSecretFile(Path path, Integer expectedDaemonUid) {
-    return inspectTrustedPath(path, expectedDaemonUid, false, true) != null;
+    return inspectTrustedPath(path, expectedDaemonUid, false, true, null) != null;
   }
 
   /**
@@ -50,7 +50,7 @@ public final class TrustedControlFiles {
    * owned by a trusted principal in a trusted ancestor chain.
    */
   public static boolean isTrustedUnixSocket(Path path, Integer expectedDaemonUid) {
-    return inspectTrustedPath(path, expectedDaemonUid, true, false) != null;
+    return inspectTrustedPath(path, expectedDaemonUid, true, false, null) != null;
   }
 
   /**
@@ -63,13 +63,20 @@ public final class TrustedControlFiles {
    */
   public static String readTrustedFile(
       Path path, int maxBytes, Integer expectedDaemonUid, boolean secretFile) throws IOException {
+    return readTrustedFile(path, maxBytes, expectedDaemonUid, secretFile, null);
+  }
+
+  /** As above. Where it returns {@code null}, {@code why[0]} says to a person what is wrong, unless {@code why} is null. */
+  public static String readTrustedFile(
+      Path path, int maxBytes, Integer expectedDaemonUid, boolean secretFile, String[] why)
+      throws IOException {
     if (path == null) {
       return null;
     }
     if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) {
       throw new NoSuchFileException(path.toString());
     }
-    FileIdentity before = inspectTrustedPath(path, expectedDaemonUid, false, secretFile);
+    FileIdentity before = inspectTrustedPath(path, expectedDaemonUid, false, secretFile, why);
     if (before == null) {
       return null;
     }
@@ -95,8 +102,12 @@ public final class TrustedControlFiles {
     } finally {
       channel.close();
     }
-    FileIdentity after = inspectTrustedPath(path, expectedDaemonUid, false, secretFile);
-    if (after == null || !before.sameIdentity(after)) {
+    FileIdentity after = inspectTrustedPath(path, expectedDaemonUid, false, secretFile, why);
+    if (after == null) {
+      return null;
+    }
+    if (!before.sameIdentity(after)) {
+      refuse(why, "it was replaced while it was read");
       return null;
     }
     return ControlDocument.decodeUtf8(data, length);
@@ -111,7 +122,7 @@ public final class TrustedControlFiles {
   }
 
   private static FileIdentity inspectTrustedPath(
-      Path path, Integer expectedDaemonUid, boolean expectSocket, boolean secretFile) {
+      Path path, Integer expectedDaemonUid, boolean expectSocket, boolean secretFile, String[] why) {
     if (path == null) {
       return null;
     }
@@ -119,7 +130,7 @@ public final class TrustedControlFiles {
       Path absPath = path.toAbsolutePath().normalize();
       Path parent = absPath.getParent();
       if (parent == null) {
-        return null;
+        return refuse(why, "it is not in a directory");
       }
       Map<String, Object> attrs =
           Files.readAttributes(
@@ -127,40 +138,40 @@ public final class TrustedControlFiles {
               "unix:dev,ino,uid,gid,mode,isSymbolicLink,isRegularFile,isOther",
               LinkOption.NOFOLLOW_LINKS);
       if (Boolean.TRUE.equals(attrs.get("isSymbolicLink"))) {
-        return null;
+        return refuse(why, "it is a symbolic link");
       }
       if (expectSocket) {
         if (!Boolean.TRUE.equals(attrs.get("isOther"))) {
-          return null;
+          return refuse(why, "it is not a socket");
         }
       } else if (!Boolean.TRUE.equals(attrs.get("isRegularFile"))) {
-        return null;
+        return refuse(why, "it is not a regular file");
       }
       int mode = intAttr(attrs, "mode") & 0777;
       int fileUid = intAttr(attrs, "uid");
       long dev = longAttr(attrs, "dev");
       long ino = longAttr(attrs, "ino");
       if (fileUid < 0 || dev == Long.MIN_VALUE || ino == Long.MIN_VALUE) {
-        return null;
+        return refuse(why, "its owner is not known");
       }
       // Never trust a world-writable file or socket.
       if ((mode & 0002) != 0) {
-        return null;
+        return refuse(why, "every user can write it");
       }
       // Secret token-bearing files (decision-broker.json) must NEVER be world-readable or
       // group/world-writable (only 0600 or 0640).
       if (secretFile && (mode & 0026) != 0) {
-        return null;
+        return refuse(why, "other users can read or write it");
       }
       int curUid = currentProcessUid();
       if (expectedDaemonUid != null && fileUid != expectedDaemonUid.intValue()) {
-        return null;
+        return refuse(why, "it belongs to user " + fileUid + " and not to the daemon's user " + expectedDaemonUid);
       }
 
       // Walk and verify every ancestor directory from root down to `parent`.
       AncestorCheck ancestor = verifyAncestors(parent, fileUid, curUid, expectedDaemonUid);
-      if (!ancestor.trusted) {
-        return null;
+      if (ancestor.refusal != null) {
+        return refuse(why, ancestor.refusal);
       }
 
       // Non-secret regular files reject group-writable bits EXCEPT inside a strictly owner-private
@@ -173,7 +184,7 @@ public final class TrustedControlFiles {
                 && fileUid == curUid
                 && ancestor.parentUid == fileUid;
         if (!strictlyPrivateParent) {
-          return null;
+          return refuse(why, "its group can write it");
         }
       }
 
@@ -187,7 +198,8 @@ public final class TrustedControlFiles {
         if (fileUid == 0 || (curUid >= 0 && fileUid == curUid)) {
           return new FileIdentity(dev, ino, fileUid, mode);
         }
-        return null;
+        return refuse(why, "it is in a directory where every user can write, and belongs to user " + fileUid
+            + ", who is neither root nor the user of this JVM (" + curUid + ")");
       }
 
       // Dedicated non-world-writable directory hierarchy (e.g. /run/ohmyrasp 0750 daemon:group):
@@ -198,18 +210,26 @@ public final class TrustedControlFiles {
       if (fileUid == ancestor.parentUid || ancestor.parentUid == 0) {
         return new FileIdentity(dev, ino, fileUid, mode);
       }
-      return null;
+      return refuse(why, "it belongs to user " + fileUid + " and its directory to user " + ancestor.parentUid);
     } catch (Throwable err) {
       // Fail closed when POSIX attributes or ancestor verification are unavailable.
-      return null;
+      return refuse(why, "its owner and permissions cannot be read (" + err.getClass().getSimpleName() + ")");
     }
+  }
+
+  /** No identity, and the reason for the person who has to repair it. */
+  private static FileIdentity refuse(String[] why, String reason) {
+    if (why != null) {
+      why[0] = reason;
+    }
+    return null;
   }
 
   private static AncestorCheck verifyAncestors(
       Path parent, int fileUid, int curUid, Integer expectedDaemonUid) throws IOException {
     Path root = parent.getRoot();
     if (root == null) {
-      return AncestorCheck.UNTRUSTED;
+      return AncestorCheck.refused("its path has no root");
     }
     int nameCount = parent.getNameCount();
     Path current = root;
@@ -231,21 +251,21 @@ public final class TrustedControlFiles {
         // its resolved target also passes every directory check.
         int symUid = intAttr(linkAttrs, "uid");
         if (symUid != 0) {
-          return AncestorCheck.UNTRUSTED;
+          return AncestorCheck.refused(current + " is a symbolic link that root does not own");
         }
         Path resolved = current.toRealPath();
         Map<String, Object> targetAttrs =
             Files.readAttributes(
                 resolved, "unix:uid,mode,isDirectory", LinkOption.NOFOLLOW_LINKS);
         if (!Boolean.TRUE.equals(targetAttrs.get("isDirectory"))) {
-          return AncestorCheck.UNTRUSTED;
+          return AncestorCheck.refused(resolved + " is not a directory");
         }
         int dirUid = intAttr(targetAttrs, "uid");
         int fullMode = intAttr(targetAttrs, "mode");
         DirStatus status =
             checkDirectoryTrust(dirUid, fullMode, isLast, fileUid, curUid, expectedDaemonUid);
-        if (!status.ok) {
-          return AncestorCheck.UNTRUSTED;
+        if (status.refusal != null) {
+          return AncestorCheck.refused("directory " + resolved + " " + status.refusal);
         }
         if (status.stickyWorldWritable) {
           seenStickyWorldWritable = true;
@@ -257,14 +277,14 @@ public final class TrustedControlFiles {
       }
 
       if (!Boolean.TRUE.equals(linkAttrs.get("isDirectory"))) {
-        return AncestorCheck.UNTRUSTED;
+        return AncestorCheck.refused(current + " is not a directory");
       }
       int dirUid = intAttr(linkAttrs, "uid");
       int fullMode = intAttr(linkAttrs, "mode");
       DirStatus status =
           checkDirectoryTrust(dirUid, fullMode, isLast, fileUid, curUid, expectedDaemonUid);
-      if (!status.ok) {
-        return AncestorCheck.UNTRUSTED;
+      if (status.refusal != null) {
+        return AncestorCheck.refused("directory " + current + " " + status.refusal);
       }
       if (status.stickyWorldWritable) {
         seenStickyWorldWritable = true;
@@ -273,7 +293,7 @@ public final class TrustedControlFiles {
       lastDirPrivateToOwner = status.privateToOwner;
     }
 
-    return new AncestorCheck(true, seenStickyWorldWritable, lastDirUid, lastDirPrivateToOwner);
+    return new AncestorCheck(null, seenStickyWorldWritable, lastDirUid, lastDirPrivateToOwner);
   }
 
   private static DirStatus checkDirectoryTrust(
@@ -284,7 +304,7 @@ public final class TrustedControlFiles {
       int curUid,
       Integer expectedDaemonUid) {
     if (dirUid < 0 || fullMode < 0) {
-      return DirStatus.UNTRUSTED;
+      return DirStatus.refused("has an owner or permissions that are not known");
     }
     int perm = fullMode & 07777;
     boolean worldWritable = (perm & 0002) != 0;
@@ -296,14 +316,14 @@ public final class TrustedControlFiles {
       // Only root-owned sticky directories (e.g. /tmp 1777) are acceptable world-writable
       // ancestors; never trust a non-sticky or non-root world-writable directory.
       if (sticky && dirUid == 0) {
-        return new DirStatus(true, true, false);
+        return new DirStatus(null, true, false);
       }
-      return DirStatus.UNTRUSTED;
+      return DirStatus.refused("can be written by every user");
     }
     if (groupWritable) {
       // Reject group-writable directories (including intermediate ancestors) so another group
       // member cannot swap files or subtrees along the path.
-      return DirStatus.UNTRUSTED;
+      return DirStatus.refused("can be written by its group");
     }
     boolean ownerTrusted =
         dirUid == 0
@@ -311,9 +331,9 @@ public final class TrustedControlFiles {
             || (expectedDaemonUid != null && dirUid == expectedDaemonUid.intValue())
             || (isImmediateParent && dirUid == fileUid);
     if (!ownerTrusted) {
-      return DirStatus.UNTRUSTED;
+      return DirStatus.refused("belongs to user " + dirUid + ", who is neither root nor the user of this JVM (" + curUid + ")");
     }
-    return new DirStatus(true, false, privateToOwner);
+    return new DirStatus(null, false, privateToOwner);
   }
 
   private static int intAttr(Map<String, Object> attrs, String key) {
@@ -417,34 +437,42 @@ public final class TrustedControlFiles {
   }
 
   private static final class AncestorCheck {
-    static final AncestorCheck UNTRUSTED = new AncestorCheck(false, false, -1, false);
-    final boolean trusted;
+    /** Why the directories are not trusted; null when they are. */
+    final String refusal;
     final boolean hasWorldWritableStickyAncestor;
     final int parentUid;
     final boolean parentPrivateToOwner;
 
     AncestorCheck(
-        boolean trusted,
+        String refusal,
         boolean hasWorldWritableStickyAncestor,
         int parentUid,
         boolean parentPrivateToOwner) {
-      this.trusted = trusted;
+      this.refusal = refusal;
       this.hasWorldWritableStickyAncestor = hasWorldWritableStickyAncestor;
       this.parentUid = parentUid;
       this.parentPrivateToOwner = parentPrivateToOwner;
     }
+
+    static AncestorCheck refused(String why) {
+      return new AncestorCheck(why, false, -1, false);
+    }
   }
 
   private static final class DirStatus {
-    static final DirStatus UNTRUSTED = new DirStatus(false, false, false);
-    final boolean ok;
+    /** Why the directory is not trusted; null when it is. */
+    final String refusal;
     final boolean stickyWorldWritable;
     final boolean privateToOwner;
 
-    DirStatus(boolean ok, boolean stickyWorldWritable, boolean privateToOwner) {
-      this.ok = ok;
+    DirStatus(String refusal, boolean stickyWorldWritable, boolean privateToOwner) {
+      this.refusal = refusal;
       this.stickyWorldWritable = stickyWorldWritable;
       this.privateToOwner = privateToOwner;
+    }
+
+    static DirStatus refused(String why) {
+      return new DirStatus(why, false, false);
     }
   }
 }

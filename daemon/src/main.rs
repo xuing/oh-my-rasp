@@ -55,7 +55,7 @@ use crate::control::Controller;
 use crate::identity_store::{Deployment, identity_path};
 use crate::installed_policy::InstalledPolicy;
 use crate::jvms::Jvms;
-use crate::model::{AgentEvent, EventClass, HookMiss};
+use crate::model::{AgentEvent, ControlRefused, EventClass, HookMiss};
 use crate::outbox::{Outbox, WalRecord};
 use crate::store::{DiagnosticOutcome, EventStore};
 use crate::uploader::CloudStatusHandle;
@@ -66,6 +66,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Off-hot-path diagnostic warning forwarded from Task 1 to the rate-limited logger.
 enum DiagnosticNotice {
     NewHookMiss(Box<HookMiss>),
+    ControlRefused(ControlRefused),
     FirstSuppression,
 }
 
@@ -489,6 +490,13 @@ fn spawn_diagnostic_logger() -> (mpsc::Sender<DiagnosticNotice>, tokio::task::Jo
                     "a hook did not apply to a library class, so its protection is off for it; \
                      report the library and its version"
                 ),
+                DiagnosticNotice::ControlRefused(refused) => tracing::warn!(
+                    path = ?refused.path,
+                    reason = ?refused.reason,
+                    mode = ?refused.mode,
+                    "an agent does not follow its control file, so no mode or policy written \
+                     there reaches it; it goes on in the mode named here"
+                ),
                 DiagnosticNotice::FirstSuppression => tracing::warn!(
                     "an agent stopped reporting hooks that did not apply; further ones in its \
                      JVM are not listed (the status view says so from now on)"
@@ -687,6 +695,11 @@ fn route_with_diag(
                 match event.hook_miss() {
                     Some(miss) if outcome == DiagnosticOutcome::NewHookMiss => {
                         let _ = tx.try_send(DiagnosticNotice::NewHookMiss(Box::new(miss)));
+                    }
+                    None if outcome == DiagnosticOutcome::ControlRefused => {
+                        if let Some(refused) = event.control_refused() {
+                            let _ = tx.try_send(DiagnosticNotice::ControlRefused(refused));
+                        }
                     }
                     None if outcome == DiagnosticOutcome::FirstSuppression => {
                         let _ = tx.try_send(DiagnosticNotice::FirstSuppression);

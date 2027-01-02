@@ -451,8 +451,8 @@ public final class JsonEventLogger {
 
   /**
    * Record an agent diagnostic, not a detection: {@code {"timestamp":...,"kind":"diagnostic","diagnostic":<name>,
-   * <fields>}}, where {@code fields} is JSON members without braces. The hook-miss report is its only writer, and
-   * calls this on its own worker thread.
+   * <fields>}}, where {@code fields} is JSON members without braces. Its writers are the hook-miss report, on its own
+   * worker thread, and the control poller ({@link #recordControlRefused}).
    *
    * <p>A diagnostic shares nothing with the detections that could make one of them wait: not their queue, not their
    * batch (so a line that could not be encoded cannot make a batch fail), not their write lock, not their console
@@ -496,6 +496,15 @@ public final class JsonEventLogger {
     } catch (RuntimeException | Error failure) {
       diagnosticsDropped.incrementAndGet();
     }
+  }
+
+  /** Records that the agent does not do what its control file says, why, and in which mode it goes on. */
+  public void recordControlRefused(String path, String reason, String mode) {
+    var fields = new StringBuilder(160);
+    field(fields, "path", path).append(',');
+    field(fields, "reason", reason).append(',');
+    field(fields, "mode", mode);
+    recordDiagnostic("control_refused", fields.toString());
   }
 
   /** How a diagnostic line reaches its file. */
