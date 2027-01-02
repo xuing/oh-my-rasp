@@ -4,10 +4,13 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{AgentEvent, AgentInfo, HookMiss, RuleTimingBatch, RuleTimingSample};
+use crate::model::{
+    AgentEvent, AgentInfo, ControlRefused, HookMiss, RuleTimingBatch, RuleTimingSample,
+};
 use crate::util::{self, now_rfc3339};
 
 const LATENCY_SAMPLES: usize = 2000;
@@ -31,6 +34,9 @@ const MAX_HOOK_MISSES: usize = 64;
 const MAX_COUNTER_KEYS: usize = 512;
 /// Maximum JVM lifecycle (`agent-start`) entries retained in `agents`.
 const MAX_AGENTS: usize = 32;
+/// An agent repeats every minute that it does not follow its control file. Without a line for this
+/// long, it follows the file again or its JVM has ended.
+const CONTROL_REFUSED_FOR: Duration = Duration::from_secs(150);
 
 /// What the store did with one diagnostic line, for the caller that logs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +46,9 @@ pub enum DiagnosticOutcome {
     /// The first line saying that an agent stopped reporting further misses: it set
     /// `hook_misses_suppressed`.
     FirstSuppression,
+    /// An agent does not follow its control file, which no line of the last minutes said, or said
+    /// with another reason.
+    ControlRefused,
     /// Anything else: a repeat, a miss past the bound, a later suppression line, another diagnostic.
     Counted,
 }
@@ -100,12 +109,20 @@ struct Inner {
     hook_misses_dropped: u64,
     hook_misses_suppressed: bool,
     hook_misses_suppressed_events: u64,
+    control_refused: Option<(Instant, ControlRefused)>,
     agents: VecDeque<AgentInfo>,
     latencies: VecDeque<i64>,
     rule_timings: HashMap<(String, String), RuleTimingAccum>,
     pending_rule_rollups: HashMap<(String, String, String), RuleTimingAccum>,
     started_at: String,
     last_event_at: Option<String>,
+}
+
+impl Inner {
+    fn control_refused(&self) -> Option<ControlRefused> {
+        let (read, refused) = self.control_refused.as_ref()?;
+        (read.elapsed() < CONTROL_REFUSED_FOR).then(|| refused.clone())
+    }
 }
 
 /// One pending per-rule timing sample paired with its source UTC minute bucket.
@@ -150,6 +167,7 @@ pub struct HookMissEntry {
 pub struct RuntimeStateSummary {
     pub hook_misses_count: u64,
     pub hook_misses_suppressed: u64,
+    pub control_refused: Option<ControlRefused>,
     pub agent_line: String,
     pub java_version: String,
 }
@@ -197,6 +215,9 @@ pub struct StatsSnapshot {
     /// True once an agent said it stopped writing hook-miss lines for the rest of its JVM's life,
     /// so the list may be incomplete.
     pub hook_misses_suppressed: bool,
+    /// Set while an agent says that it does not follow its control file: nothing the daemon writes
+    /// there reaches it.
+    pub control_refused: Option<ControlRefused>,
     /// The agent as its last start line described it; absent until one was read.
     pub agent: Option<AgentInfo>,
     /// Recent JVM lifecycle (`agent-start`) entries, capped at 32.
@@ -243,6 +264,7 @@ impl EventStore {
                 hook_misses_dropped: 0,
                 hook_misses_suppressed: false,
                 hook_misses_suppressed_events: 0,
+                control_refused: None,
                 agents: VecDeque::new(),
                 latencies: VecDeque::new(),
                 rule_timings: HashMap::new(),
@@ -458,6 +480,7 @@ impl EventStore {
             hook_misses_suppressed: inner
                 .hook_misses_dropped
                 .saturating_add(inner.hook_misses_suppressed_events),
+            control_refused: inner.control_refused(),
             agent_line: latest.map(|a| a.line.clone()).unwrap_or_default(),
             java_version: latest.map(|a| a.java_version.clone()).unwrap_or_default(),
         }
@@ -481,6 +504,15 @@ impl EventStore {
                 inner.hook_misses_suppressed_events.saturating_add(1);
             return if first {
                 DiagnosticOutcome::FirstSuppression
+            } else {
+                DiagnosticOutcome::Counted
+            };
+        }
+        if let Some(refused) = event.control_refused() {
+            let news = inner.control_refused().as_ref() != Some(&refused);
+            inner.control_refused = Some((Instant::now(), refused));
+            return if news {
+                DiagnosticOutcome::ControlRefused
             } else {
                 DiagnosticOutcome::Counted
             };
@@ -549,6 +581,7 @@ impl EventStore {
             hook_misses: inner.hook_misses.clone(),
             hook_misses_dropped: inner.hook_misses_dropped,
             hook_misses_suppressed: inner.hook_misses_suppressed,
+            control_refused: inner.control_refused(),
             agent: inner.agents.back().cloned(),
             agents: inner.agents.iter().cloned().collect(),
         }
@@ -972,6 +1005,32 @@ mod tests {
         // A JVM after the first says it again: counted, and the transition has happened.
         assert_eq!(store.record_diagnostic(&event), DiagnosticOutcome::Counted);
         assert_eq!(store.stats().diagnostics, 2);
+    }
+
+    #[test]
+    fn a_refused_control_file_is_news_once_and_is_forgotten_without_further_lines() {
+        let store = EventStore::new(10);
+        let line = |reason: &str| {
+            let line = format!(
+                r#"{{"kind":"diagnostic","diagnostic":"control_refused","path":"/c.json","reason":"{reason}","mode":"monitor"}}"#
+            );
+            store.record_diagnostic(&AgentEvent::parse_line(1, "t".into(), &line).unwrap())
+        };
+        assert_eq!(store.stats().control_refused, None);
+        assert_eq!(line("a"), DiagnosticOutcome::ControlRefused);
+        assert_eq!(line("a"), DiagnosticOutcome::Counted);
+        assert_eq!(line("b"), DiagnosticOutcome::ControlRefused);
+        let refused = store.runtime_state_summary().control_refused.unwrap();
+        assert_eq!(
+            (refused.reason.as_str(), refused.mode.as_str()),
+            ("b", "monitor")
+        );
+
+        let mut inner = store.inner.lock().unwrap();
+        inner.control_refused.as_mut().unwrap().0 = Instant::now() - CONTROL_REFUSED_FOR;
+        drop(inner);
+        assert_eq!(store.stats().control_refused, None);
+        assert_eq!(line("b"), DiagnosticOutcome::ControlRefused);
     }
 
     #[test]

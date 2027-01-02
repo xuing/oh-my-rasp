@@ -32,7 +32,7 @@ pub(super) struct ControlHeartbeatTask {
     pub(super) identity_path: PathBuf,
     client: Arc<CloudClient>,
     controller: Option<Arc<Controller>>,
-    store: Option<Arc<EventStore>>,
+    pub(super) store: Option<Arc<EventStore>>,
     identity_tx: watch::Sender<Option<CloudIdentity>>,
     reregister_signal: ReregisterSignal,
     status: CloudStatusHandle,
@@ -247,6 +247,11 @@ impl ControlHeartbeatTask {
             let summary = store.runtime_state_summary();
             state.hook_misses_count = Some(clamp_nonneg_i64(summary.hook_misses_count));
             state.hook_misses_suppressed = Some(clamp_nonneg_i64(summary.hook_misses_suppressed));
+            // The controller knows what it wrote, and the agent what it does.
+            if let Some(refused) = summary.control_refused {
+                state.mode = Some(refused.mode);
+                state.control_write_refused = Some(true);
+            }
             if !summary.agent_line.is_empty() {
                 state.agent_line = Some(summary.agent_line);
             }

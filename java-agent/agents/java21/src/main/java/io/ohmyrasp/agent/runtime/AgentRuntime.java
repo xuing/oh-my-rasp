@@ -6,6 +6,7 @@ import io.ohmyrasp.agent.decision.ControlSnapshot;
 import io.ohmyrasp.agent.decision.DeclarativeRuleEngine;
 import io.ohmyrasp.agent.hook.HookActivation;
 import io.ohmyrasp.agent.hookmiss.HookMisses;
+import io.ohmyrasp.agent.log.JsonEventLogger;
 import io.ohmyrasp.agent.policy.AgentPolicy;
 import io.ohmyrasp.agent.rules.OutsideRequest;
 import io.ohmyrasp.agent.semantic.SemanticConfig;
@@ -223,6 +224,7 @@ public final class AgentRuntime {
   private volatile Integer argLatencySample;
 
   private Path controlPath;
+  private final ControlRefusal refusal = new ControlRefusal();
   // Guards poller and stopped against each other: a stop that runs while start is about to start the poller
   // either sees the poller or keeps it from starting.
   private final Object lifecycle = new Object();
@@ -491,6 +493,23 @@ public final class AgentRuntime {
     return state.blockingAllowed();
   }
 
+  /** Whether the old switch {@code ohmyrasp.block} is on, which makes an agent without a mode block. */
+  public static boolean legacyBlockEnabled() {
+    return Boolean.getBoolean("ohmyrasp.block") || "true".equalsIgnoreCase(System.getenv("OHMYRASP_BLOCK"));
+  }
+
+  /** What the agent does now, as one of the three modes: without a mode it blocks only with {@link #legacyBlockEnabled}. */
+  String modeInEffect() {
+    DetectionMode mode = state.mode();
+    if (mode == null) mode = legacyBlockEnabled() ? DetectionMode.BLOCK : DetectionMode.MONITOR;
+    return mode.token();
+  }
+
+  /** The start has committed: from now on a control file that is not followed is reported there and on standard error. */
+  public void reportTo(JsonEventLogger logger) {
+    refusal.reportTo(logger);
+  }
+
   /** An algorithm is enabled unless the control file explicitly disables it. */
   public boolean isAlgorithmEnabled(String algorithm) {
     return state.isAlgorithmEnabled(algorithm);
@@ -547,6 +566,7 @@ public final class AgentRuntime {
       running = poller;
       poller = null;
     }
+    refusal.end();
     if (running == null || running == Thread.currentThread()) {
       return;
     }
@@ -625,6 +645,7 @@ public final class AgentRuntime {
     String text;
     SemanticConfig.BootstrapInfo liveBootstrap;
     String bootSig;
+    String[] why = new String[1];
     ThreadMark ownIo = AgentOwnIo.enter();
     try {
       Path bootstrapPath = SemanticConfig.resolveBootstrapPath(startUpDecisionModel, path);
@@ -637,17 +658,20 @@ public final class AgentRuntime {
       // Bounded, strict UTF-8 anchored through ancestor + owner + mode verification.
       text =
           TrustedControlFiles.readTrustedFile(
-              path, MAX_CONTROL_BYTES, startUpDecisionModel.expectedDaemonUid, false);
+              path, MAX_CONTROL_BYTES, startUpDecisionModel.expectedDaemonUid, false, why);
       if (text == null) {
         // Control file exists on disk but failed POSIX trust checks (symlink, foreign owner,
         // untrusted ancestor, group/world-writable, or path swap): reject the ENTIRE update and
         // retain the last trusted state.
+        refusal.refused(path, why[0], modeInEffect());
         return;
       }
     } catch (java.nio.file.NoSuchFileException gone) {
+      refusal.forget();
       restoreStartUpSettings();
       return;
     } catch (RuntimeException | java.io.IOException e) {
+      refusal.refused(path, "it cannot be read (" + e.getClass().getSimpleName() + ")", modeInEffect());
       return;
     } finally {
       AgentOwnIo.exit(ownIo);
@@ -655,10 +679,14 @@ public final class AgentRuntime {
     // Read on every poll and applied when either control.json OR decision-broker.json differs from
     // what was last applied (so a daemon restart rotating the broker token reloads cleanly).
     if (text.equals(state.appliedContent) && bootSig.equals(appliedBootstrapSignature)) {
+      refusal.followed(path);
       return;
     }
     if (apply(text, true, liveBootstrap)) {
       appliedBootstrapSignature = bootSig;
+      refusal.followed(path);
+    } else if (!stopped) {
+      refusal.refused(path, "it is not a well-formed control document", modeInEffect());
     }
   }
 

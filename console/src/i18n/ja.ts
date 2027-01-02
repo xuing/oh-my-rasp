@@ -245,7 +245,7 @@ export const ja: Catalog = {
     below: (minimum) => `${minimum} 未満`,
     status: { online: "オンライン", offline: "オフライン" },
     versionStatus: { current: "最低要件を満たす", outdated: "最低要件未満", unknown: "バージョン不明" },
-    policyStatus: { in_sync: "同期済み", drift: "未同期", not_reported: "報告なし", refused: "書き込み拒否", unassigned: "ポリシーなし" },
+    policyStatus: { in_sync: "同期済み", drift: "未同期", not_reported: "報告なし", refused: "未適用", unassigned: "ポリシーなし" },
     rollout: { full: "すべてのインスタンス", canary: "カナリア対象", baseline: "カナリア対象外" },
     mode: { block: "ブロック可能", monitor: "報告のみ", off: "停止中" },
     modeUnknown: "モード未報告",
@@ -292,7 +292,8 @@ export const ja: Catalog = {
     effectivePolicy: "有効なポリシー",
     installedPolicy: "導入済みポリシー",
     driftNote: "デーモンが報告するポリシーが割り当てと異なります。次の取得で追いつきます。",
-    refusedNote: "デーモンがホスト上のポリシーファイルに書き込めませんでした。ファイルの権限を確認してください。",
+    refusedNote:
+      "ここでの設定はエージェントに適用されていません。デーモンがホスト上のポリシーファイルに書き込めなかったか、エージェントがそのファイルを信頼していません。ファイルとそのディレクトリの権限を確認してください。理由はデーモンのログとアプリケーションのエラー出力に記録されています。",
     unassignedNote: "このインスタンスのアプリケーションにも、すべてのアプリケーションにもポリシーが割り当てられていません。",
     reportedStatus: (status) => `報告された状態: ${status}`,
     modeLabel: "ブロック",

@@ -858,6 +858,7 @@ fn expectations() -> Vec<Expect> {
         e("primary/diagnostic-hook-miss.json", "diagnostic", "", "", "", 0, None, at, "low", Diagnostic),
         e("primary/diagnostic-hook-miss-suppressed.json", "diagnostic", "", "", "", 0, None, at, "low", Diagnostic),
         e("primary/diagnostic-hook-failure.json", "diagnostic", "UseFile", "", "", 0, None, at, "low", Diagnostic),
+        e("primary/diagnostic-control-refused.json", "diagnostic", "", "", "", 0, None, at, "low", Diagnostic),
         e("backport/hook-miss.json", "diagnostic", "", "", "", 0, None, at, "low", Diagnostic),
         e("backport/hook-miss-suppressed.json", "diagnostic", "", "", "", 0, None, at, "low", Diagnostic),
     ]
@@ -1180,7 +1181,7 @@ fn only_golden_detections_are_recorded_as_attacks() {
         // a failure of the agent itself is no miss.
         let is_diagnostic = want.class == EventClass::Diagnostic;
         let suppressed = name.contains("suppressed");
-        let is_miss = is_diagnostic && !suppressed && !name.contains("failure");
+        let is_miss = is_diagnostic && name.contains("hook-miss") && !suppressed;
         assert_eq!(
             stats.diagnostics,
             u64::from(is_diagnostic),

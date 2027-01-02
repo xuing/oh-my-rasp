@@ -245,7 +245,7 @@ export const zh: Catalog = {
     below: (minimum) => `低于 ${minimum}`,
     status: { online: "在线", offline: "离线" },
     versionStatus: { current: "符合最低版本", outdated: "低于最低版本", unknown: "版本未知" },
-    policyStatus: { in_sync: "已同步", drift: "未同步", not_reported: "未上报", refused: "拒绝写入", unassigned: "没有策略" },
+    policyStatus: { in_sync: "已同步", drift: "未同步", not_reported: "未上报", refused: "未生效", unassigned: "没有策略" },
     rollout: { full: "全部实例", canary: "在灰度内", baseline: "在灰度外" },
     mode: { block: "可以拦截", monitor: "只上报", off: "已关闭" },
     modeUnknown: "未上报模式",
@@ -292,7 +292,8 @@ export const zh: Catalog = {
     effectivePolicy: "生效策略",
     installedPolicy: "已安装策略",
     driftNote: "守护进程上报的策略与分配的不一致，下次拉取时会自动追上。",
-    refusedNote: "守护进程无法在主机上写入策略文件，请检查文件权限。",
+    refusedNote:
+      "这里的设置没有在 agent 上生效：守护进程无法在主机上写入策略文件，或者 agent 不信任这个文件。请检查文件及其目录的权限。守护进程日志和应用的错误输出里写有具体原因。",
     unassignedNote: "该实例所属的应用没有分配策略，所有应用范围也没有。",
     reportedStatus: (status) => `上报状态：${status}`,
     modeLabel: "拦截能力",

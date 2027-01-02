@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **An agent that does not follow its control file now says so.** The agent ignores a control file that others could change, for example in a directory that every user can write. Until now it did so without a word, and the console showed `block` while the agent only recorded. Now the application's error output names the file, the reason and the mode the agent keeps, the daemon warns in its log, and the console shows that mode and the policy as not applied. The same holds for a control file that cannot be read or is malformed ([when the agent does not follow the file](docs/agent.md#operating-modes)).
+
 ## [0.7.2] - 2026-12-30
 
 ### Fixed
